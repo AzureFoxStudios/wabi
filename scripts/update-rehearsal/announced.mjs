@@ -94,4 +94,5 @@ export const announcedRows = { update: world => ({ 'forum_votes added': { count:
 }, restore: { 'auth_revocations_v1 changed': { count: 1, text: 'the restore signs everybody out' } } };
 
 /** Side files that may differ, as a pattern of the line stored.mjs writes. */
-export const announcedFiles = { update: [{ line: /^seen_files\.json is new$/ }], used: [{ line: /^bot_audit\.jsonl has more lines$/ }], restore: [{ line: /^jwt_secret lost or changed a line$/ }] };
+// `torn`: the server notes once a minute which files it has, and was killed before that; the next start notes the new ones.
+export const announcedFiles = { torn: [{ line: /^seen_files\.json > seen > \d: (nothing|"voice_policies\.json") -> / }], update: [{ line: /^seen_files\.json is new$/ }], used: [{ line: /^bot_audit\.jsonl has more lines$/ }], restore: [{ line: /^jwt_secret lost or changed a line$/ }] };

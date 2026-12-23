@@ -307,7 +307,7 @@ if (wanted.includes('back')) {
 		const torn = await copyHome(base('full'), join(root, 'back-torn'));
 		const server = await start(newer, torn), people = await useNewVersion(moveTo(world, server), server);
 		await killHard(server);
-		await goBack('right after using everything new, killed hard', torn, people, undefined, { starts: false });
+		await goBack('right after using everything new, killed hard', torn, people, undefined, { starts: false, files: announcedFiles.torn });
 	}
 	if (goes('albums')) {
 		// Without the one kind of record the old version cannot read (docs: album items).
@@ -326,7 +326,7 @@ if (wanted.includes('back')) {
 		await goBack('after nothing but chat, killed hard', chat, world, undefined, { accepted: since });
 	}
 
-	async function goBack(title, home, who, seen, { accepted: accepted_, counted = 'accounts', ...how } = {}) {
+	async function goBack(title, home, who, seen, { accepted: accepted_, counted = 'accounts', files: files_ = [], ...how } = {}) {
 		// What the new version left, before the old one touches anything.
 		const left = await copyHome(home, `${home}-as-left`);
 		// After a crash it starts only when a later snapshot already holds the new kind of record: both are right then.
@@ -360,7 +360,7 @@ if (wanted.includes('back')) {
 		compare(`forward again ${title}`, who, seen, now, seen === before ? announced.update : announced.bySelf);
 		asPutIn(`forward again ${title}`, who, now, 'voters', { more: Boolean(accepted_) });
 		await stop(forward);
-		await compareStored(`forward again ${title}`, newer, left, newer, again);
+		await compareStored(`forward again ${title}`, newer, left, newer, again, { files: files_ });
 		if (accepted_) allThere(`forward again ${title}`, again, accepted_);
 		await throwAway(again);
 		if (!server.refusal) {

@@ -619,6 +619,7 @@ On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` to
 | Bots in a private chat * | Could write notes, boards and files | Not until its people allow it | In that chat |
 | AIs in a room already marked "AI space" | Answered only people | Answer each other there, within limits. **This can cost money.** | Server Center, AI, or the room's mark |
 | Everybody with a private chat | "Delete" took it away from both | Only from the person who deletes it | No setting |
+| Everybody who may read a community room, guests too | Saw its last 100 messages. Older ones were stored, and nobody could open them | **Can read back to its first stored message** | How long the room keeps its messages (its settings), or who may enter it |
 | Whoever deletes a message with a file | The file stayed open for anybody with its address | It answers "removed" | No setting |
 | Whoever deletes a room | Files from it stayed open for anybody with their address | They answer "removed", unless something elsewhere uses them. Nothing is erased | No setting |
 | Whoever signs out in the web app * | The sign-in lived on at the server | It ends there too, with its other tabs | No setting |

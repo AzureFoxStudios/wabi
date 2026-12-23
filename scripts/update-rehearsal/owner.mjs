@@ -64,9 +64,10 @@ export async function asLeftByNew(world, server) {
 	return wrong;
 }
 
-export async function rehearseOwner({ root, older, newer, say, report }) {
+export async function rehearseOwner({ root, older, newer, say, report, spoil }) {
 	const home = join(root, 'owner'), tell = (title, wrong) => { say(`${title}: ${wrong.length ? `${wrong.length} things are wrong` : 'as it has to be'}`); for (const line of wrong) { console.log(`    NOT AS IT HAS TO BE: ${line}`); report.findings.push({ title, line }); } };
 	const world = await fillOwner(older, home);
+	if (spoil) say(`SPOILED ON PURPOSE: ${await spoil(home, world)}`);
 	let server = await start(newer, home);
 	tell('the owner after the update', await asLeftByOld(world, server));
 	say(`codes of former owners that still open the server: ${world.heldByFormer}`);

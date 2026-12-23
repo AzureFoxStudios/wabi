@@ -17,6 +17,8 @@ export const NEW_SETTINGS = {
 };
 
 export async function useNewVersion(world, server, { albumItems = true } = {}) {
+	// Written on below; the next way back begins with the data of before.
+	world = { ...world, votes: structuredClone(world.votes), files: structuredClone(world.files), messages: structuredClone(world.messages), ids: { ...world.ids }, apps: { ...world.apps } };
 	const { people: P, rooms: R, ids: I, files } = world;
 	const { owner, member_01, member_02, member_03, member_05, member_17, member_18 } = P;
 	const fresh = (world.fresh = { settings: {} });

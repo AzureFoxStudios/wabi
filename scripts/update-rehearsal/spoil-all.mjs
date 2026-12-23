@@ -4,14 +4,16 @@
 //
 //   node scripts/update-rehearsal/spoil-all.mjs --old OLD --new NEW --keep FOLDER [--spoil one,two]
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { announced, announcedFiles, announcedRows } from './announced.mjs';
 import { differences, grouped, named } from './compare.mjs';
 import { notAsPutIn } from './expect.mjs';
 import { moveTo } from './fill.mjs';
 import { useNewVersion } from './use-new.mjs';
-import { argument, copyHome, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
-import { SPOILERS, SPOILERS_AFTER } from './spoil.mjs';
+import { argument, copyHome, killAll, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
+import { rehearseOwner } from './owner.mjs';
+import { SPOILERS, SPOILERS_AFTER, SPOILERS_OWNER } from './spoil.mjs';
 import { settle, filesDifferences, rowsFromTheLog, rowsWrittenBy, storedDifferences, storedRows } from './stored.mjs';
 import { look } from './view.mjs';
 import { load } from './world.mjs';
@@ -75,6 +77,13 @@ if (later.length) {
 	for (const name of later) {
 		try { const after = await again(name, SPOILERS_AFTER[name]); tell(name, { ...against(after), what: after.what }); } catch (error) { tell(name, refused(name, error)); }
 	}
+}
+for (const name of Object.keys(SPOILERS_OWNER).filter(name => !wanted || wanted.includes(name))) {
+	const folder = join(root, `owner-${name}`), report = { findings: [] };
+	let what = name;
+	await mkdir(folder);
+	try { await rehearseOwner({ root: folder, older, newer, report, say: () => {}, spoil: async (home, made) => (what = await SPOILERS_OWNER[name](home, made)) }); tell(name, { what, screens: report.findings.map(({ line }) => line), rows: [], files: [], log: [] }); } catch (error) { tell(name, refused(what, error)); }
+	killAll(); // A check that failed leaves its server running.
 }
 if (unseen) { console.error(`${unseen} kinds of damage were not noticed`); process.exitCode = 1; }
 await throwAway(root);
