@@ -149,6 +149,8 @@ pub struct AppState {
     /// Job queue for helper-node worker offload
     pub job_queue: JobQueue,
     /// Content-addressed blob registry
+    /// Which files that close something were there, and which are missed.
+    pub seen_files: crate::seen_files::SeenFiles,
     pub blob_registry: BlobRegistry,
     /// Bot account registry (opaque-token lifecycle: create/rotate/disable)
     pub bot_registry: BotRegistry,
@@ -601,6 +603,8 @@ impl AppState {
             let path = Path::new(&config.data_dir).join(name);
             move |error: anyhow::Error| crate::small_files::stops_the_start(name, &path, error)
         };
+        // First of all: what is missing must not look like a new server.
+        let seen_files = crate::seen_files::SeenFiles::open(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
         let blacklist = BlacklistManager::new(config.blacklist_file.clone());
         let ban_list_was_there = Path::new(&config.blacklist_file).exists();
         blacklist.load_from_file().await
@@ -771,8 +775,9 @@ impl AppState {
         // empty file made beforehand (for a container, say) means nothing there.
         let has_accounts = wdb.list_users().await.map_or(true, |users| !users.is_empty());
         if blacklist.is_unknown() && !has_accounts {
-            blacklist.nobody_is_banned().await?;
+            blacklist.nobody_was_banned_yet().await;
         }
+        blacklist.hold(seen_files.is_waiting() && has_accounts);
         if !ban_list_was_there && has_accounts {
             tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
         }
@@ -927,6 +932,7 @@ impl AppState {
             live_encrypted_files: Default::default(),
             upload_links,
             pending_closings,
+            seen_files,
             media_registry,
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),
@@ -971,6 +977,7 @@ impl AppState {
             operator_port: std::sync::OnceLock::new(),
         };
         crate::upload_uses::finish_closings(&state).await;
+        state.seen_files.note();
         Ok(state)
     }
 

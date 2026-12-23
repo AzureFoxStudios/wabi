@@ -20,7 +20,7 @@ For a normal Docker/Podman deployment, the important host paths are:
 | `plugins/` | Installed runtime plugin packages/configuration if plugin mode is used |
 | optional helper config/certs | TURN, reverse-proxy, tunnel, or other operator-managed files needed by your deployment |
 
-The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store.
+The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file. The version that is live on 23 December 2026 starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)). The audit branch refuses to start instead: see [the wrong root key](#the-wrong-root-key).
 
 JWT material is also sensitive. Losing/rotating it is primarily a session/login problem; losing the WabiDB root key is a data-recovery problem. Release builds refuse the known development JWT default and signing keys shorter than 32 bytes, including persisted files and legacy `JWT_SECRET` overrides. Configure a strong random `WABI_JWT_KEY` explicitly when upgrading such an installation; keys are never silently replaced. A signing-key change invalidates existing sessions. First-boot secret publication uses a permanent advisory publication lock and atomically publishes complete synced bytes, including on filesystems without hard-link support.
 
@@ -49,7 +49,7 @@ Two mistakes around this moment were repaired. In older versions an entry writte
 
 *On the audit branch only, 23 December 2026.*
 
-Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy, never switches something on, and never lets somebody in who was kept out. Admin › Rules overview names every damaged file to the owner and admins.
+Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy and never switches something on. Admin › Rules overview names every damaged file to the owner and admins.
 
 **These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
 
@@ -67,7 +67,22 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 **An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
 
-**A missing file is not a damaged one:** Wabi begins a new one, as on a new server. If `blacklist.txt` is missing on a server that has accounts, everybody who was banned can come in again; the log warns about it. After a restore, check that the small files are there.
+**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened:
+
+- The first five are put back as a file that cannot be read (an empty one for `blacklist.txt`), and everything said above about damaged files holds.
+- Without `server_center.json` or `channel_retention.json` **only the owner is let in**. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
+
+| What happened | What Wabi does |
+|---|---|
+| A new server, or a setting that was never saved | Starts as ever |
+| The first start with this version | Remembers the files that are there. One that was lost before that is not noticed |
+| The whole data folder is copied or restored | The list comes along and fits |
+| A backup from before this version is restored | There is no list: starts as ever, and makes one |
+| `seen_files.json` is gone or damaged too | Starts as ever. Damage is said in the log |
+| Back to an older version and forward again | The older version does not know the list. A file lost there is noticed at the first start of the newer one |
+| You remove a file on purpose | Stop the server and remove `seen_files.json` as well |
+
+A file is remembered within a minute after it is first saved. Wabi replaces its files whole, so it never leaves half of one; if another program cuts `blacklist.txt` off between two lines, nobody can see that. After such an accident put the backup back.
 
 **Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 
@@ -155,7 +170,7 @@ On the audit branch only, not in `main`.
   - **Cannot be read:** the server starts, and no Project Assistant request starts, resumes or goes on with any bot, and the server's bots answer nobody in chat. People's chat, cards and wiki work, and so do members' own AIs. Wabi never writes over the file. Damaged while the server runs, what was known holds and changes are refused.
   - **Repair:** put back the copy from the matching backup while the server is stopped. Or, as the owner, open the Assistant page of a Project and choose "Repair": the damaged file is kept as `bot_ai_sponsors.json.bad-<time>`, every bot is marked as the owner's own and shared with nobody, so that in chat they answer only the owner. Then the owner sets or removes the marks again.
   - **An older copy** can bring back an old mark or a share that was taken back. Look at the marks after a restore. A share for somebody who left the Project since does not come back.
-  - **Going back to an older version:** it ignores the file and leaves it in place, and **every member of a Project can then use every bot in it**, and call it in chat. If a member pays for one, take it out of the Project or stop its worker program first. After you upgrade again the marks hold as before. Not rehearsed with an older binary.
+  - **Going back to an older version:** it ignores the file and leaves it in place, and **every member of a Project can then use every bot in it**, and call it in chat. If a member pays for one, take it out of the Project or stop its worker program first. After you upgrade again the marks hold as before (rehearsed with `f66c6aa`, 23 December 2026).
 - `owner_handover.json` in the data directory holds when the server last got another owner, who that is, and whether they said that they know about old bot keys. No keys and no names. **Missing:** nothing is shown. **Cannot be read:** the server starts, and Server Center › AI says that the list of bots with an old key cannot be given; give every bot a new key, or remove the file. The next handover writes it anew and keeps a copy of the damaged one. An older version ignores the file.
 - `bot_requests.json` in the data directory holds the members' own AIs: who asked, the name and note of the request, the owner's answer, the AI account it became, and whether it is paused or retired. No keys. When a keeper changed who may call their AI, that is in the field `wake` of its entry.
   - **Missing:** nobody has an AI of their own. This is how every server starts. Never remove it to "repair" it: every member's AI would then look like the owner's, without the limits of its keeper.
@@ -258,7 +273,7 @@ On the branch `claude/bold-pasteur-gfch5s` only. Three small files in the data d
 
 A damaged file does not stop the start, and Wabi never writes over it. Stop the server, keep the damaged file for diagnosis, put back the copy from the matching backup, and start again: the files are read only when the server starts. Removing `conversation_hidden.json` opens the DMs again, but **people then see the DMs they had deleted, with everything in them that was not erased yet**. The same happens when an older copy, or only the database, is restored. A DM that both people deleted is erased from the live server only, not from earlier backups.
 
-**Going back to an older version.** An older server ignores the three files and leaves them in place. While it runs: a deleted DM shows in the list again, with its history, for the person who deleted it; one person's delete removes the DM for both, as it used to; bots may change things in private chats without the switch; everybody may send direct file offers to everybody. An erase that was not finished stays unfinished. After you upgrade again the saved choices hold as before. Not rehearsed with an older binary.
+**Going back to an older version.** An older server ignores the three files and leaves them in place. While it runs: a deleted DM shows in the list again, with its history, for the person who deleted it; one person's delete removes the DM for both, as it used to; bots may change things in private chats without the switch; everybody may send direct file offers to everybody. An erase that was not finished stays unfinished. After you upgrade again the saved choices hold as before (rehearsed with `f66c6aa`, 23 December 2026).
 
 ## Field pilot sessions
 
@@ -467,6 +482,8 @@ For the binary path, restoring the example backup above into a new, empty direct
 ```bash
 mkdir -p /srv/wabi-restored/data
 cp -a ../wabi-backups/2026-09-14/wabi-server /srv/wabi-restored/data/
+# Whatever else the backup holds: uploads (if you set WABI_UPLOADS_DIR), .env, wabi.config, plugins.
+for part in uploads .env wabi.config plugins; do if [ -e ../wabi-backups/2026-09-14/$part ]; then cp -a ../wabi-backups/2026-09-14/$part /srv/wabi-restored/; fi; done
 # Run as the user that will run wabi-server (the owner of the restored files).
 /path/to/wabi-instance-snapshot rotate-signing-key --data-dir /srv/wabi-restored/data/wabi-server
 cd /srv/wabi-restored
@@ -475,7 +492,27 @@ cd /srv/wabi-restored
 curl -f http://127.0.0.1:3000/livez && curl -f http://127.0.0.1:3000/readyz
 ```
 
+If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files the server does not start and says "published upload bytes are missing" (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
+
 Then sign in and check representative content (step 10). `core/crates/wabi-server/tests/install_from_nothing_contract.rs` runs this sequence in CI: stop, `cp -a` of the data directory, `cp -a` into an empty directory, `rotate-signing-key` on the copy, start, check that an access token from before the copy is refused, sign in with a password, read the channel and DM messages back.
+
+### Taking back an update on the same machine
+
+This puts back the backup you made just before the update, together with the version from before it. **Everything written since the update is lost** (messages, uploads, new accounts, bans), so decide soon. The newer data is set aside, not deleted: until you delete it, you can change your mind. Rehearsed with real servers and made-up data on 23 December 2026, for the binary; the Docker commands around it were not run.
+
+1. Stop the server. Docker: `docker compose stop wabi-server`.
+2. In the Wabi folder, set the newer data aside and put the backup in its place. Use the folder name of your own backup:
+
+   ```bash
+   mkdir -p ../wabi-set-aside/after-update
+   mv data/wabi-server ../wabi-set-aside/after-update/
+   if [ -d ../wabi-backups/2026-09-14/uploads ]; then mv uploads ../wabi-set-aside/after-update/ && cp -a ../wabi-backups/2026-09-14/uploads .; fi
+   cp -a ../wabi-backups/2026-09-14/wabi-server data/
+   ```
+
+3. Go back to the version from before the update: check out the commit you noted before it. Docker: `git checkout COMMIT` and then `docker compose build wabi-server`. Leave `.env` as it is, unless you changed it for the update; never change `WABIDB_ROOT_KEY`.
+4. Make every old sign-in invalid, as in step 7 above. If you cannot build that tool, start the server without it: people stay signed in, and whoever was banned or signed out since the update is not any more, so repeat that first.
+5. Start the server (`docker compose up -d wabi-server`), check `/livez` and `/readyz`, and sign in.
 
 Do not restore by copying selected `.wseg`/`.widx` files into an unrelated live data directory. WabiDB state has ordering, encryption, projection, and checkpoint relationships that should be recovered as one data set.
 
@@ -497,7 +534,8 @@ Messages moved to a SQLite read model (Task 3.5.1, PR 334), then channels (Task 
   - **Disk space:** the first start deletes `projections/read-model.sqlite3` and rebuilds it from the log. Keep about the size of that file free, roughly 120 MB for every 100,000 short messages; if the file is already gone, twice that. If the disk fills up, the server stops with "database or disk is full". Nothing is lost: free space and start again. Never quarantine a commit for a disk error; quarantine is for a damaged record and drops it for good.
   - **Time:** the port stays closed until the rebuild is done (38 seconds for 100,000 messages in a debug build). `logs/wabi-server.log` says "rebuilding the projection read model" when it starts and "the projection read model is rebuilt" when it ends.
   - **Going back** to the older build works only until the first message of the new layout is written. After that the older build refuses to start ("unknown record version 2; written by a newer build?"). It leaves the log alone but replaces the derived `read-model.sqlite3`, so the newer build, which still opens the directory, rebuilds once more. The older build's `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. Do not follow the older build's advice to quarantine the commit: it would drop the message. Going back then means restoring the backup, which loses everything written since (rehearsal with two binaries: `scripts/authority-message-restart-smoke.mjs --first-binary OLD --binary NEW`).
-- **Going back after somebody added a picture to an album (album item record version 2).** (23 December 2026, on the audit branch only.) An older build, the live `f66c6aa` included, either starts and does not show the items added since the upgrade, or, after a crash or when `projections/snapshot.json` is missing, **does not start at all** ("unknown record version 2; written by a newer build?"); go forward again and every item is back, or restore the backup from before the upgrade. Do not follow its advice to quarantine the commit: that drops the item for good. The older `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. An older build that already closes the files of deleted messages (`67227e6` or later; the live one does not) leaves a file open for good when its message is deleted there and the file was ever in such an item. (Rehearsed with real servers and made-up data: `scripts/authority-album-adder-restart-smoke.mjs --first-binary OLD --binary NEW`. An older experimental replication receiver refuses such an item and stops there: update it first.)
+- **Going back after somebody added a picture to an album (album item record version 2).** (23 December 2026, on the audit branch only.) From the first item added since the upgrade, an older build, the live `f66c6aa` included, **may not start at all** ("unknown record version 2; written by a newer build?"). That is what it does while the new item is only in the log: after a crash, when `projections/snapshot.json` is missing, and **also after an ordinary stop when anybody was still connected**, because the last snapshot is written only when nobody is (seen in the update rehearsal with both builds). When a later snapshot already holds the item, the older build starts and does not show the items added since the upgrade. Either way go forward again and every item is back, or restore the backup from before the upgrade. Do not follow its advice to quarantine the commit: that drops the item for good. The older `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. An older build that already closes the files of deleted messages (`67227e6` or later; the live one does not) leaves a file open for good when its message is deleted there and the file was ever in such an item. (Rehearsed with real servers and made-up data: `scripts/authority-album-adder-restart-smoke.mjs --first-binary OLD --binary NEW`, and `scripts/update-rehearsal/` with everything else the newer build stores. An older experimental replication receiver refuses such an item and stops there: update it first.)
+- **Going back from the audit branch when nobody added a picture to an album since:** the live `f66c6aa` starts, after an ordinary stop and after a crash, and shows everything it knows. Rehearsed on 23 December 2026 with every new setting changed and every other new kind of data stored: nothing was lost, and after going forward again the new settings, members' own AIs, hidden chats and closed files were as before, also after people had used the older build in between. What the older build does meanwhile is told in the sections above: every file opens from its plain address, a DM somebody deleted is back in their list, the Reference Desk can be read without signing in, and every rule the older build does not know has no effect.
 - **Going back after somebody put an album in order by hand:** nothing has to be changed. An older build, the live `f66c6aa` included, shows the same order, also after a crash. An item added there may land further up instead of at the end; going forward again keeps everything. (Same rehearsal script.)
 - **Directories written before Task 3.5.3 (channel members in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 2, generation 2) is replaced and rebuilt from the log with the memberships, and the `channel_members` and `channel_membership_versions` indexes in its `snapshot.json` are ignored. The legacy repair for snapshots saved before `channel_member_removed` was handled is gone, because memberships no longer come from a snapshot. Not run against a long-lived real data directory; no upgrade path or check is offered.
 - **Directories written before Task 3.5.2 (channels in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 1, generation 1) is replaced and rebuilt from the log with the channels. But its `snapshot.json` still holds the old `channels` index, which nothing reads any more and every later snapshot carries along, so offline inspection and checkpoint verification of that directory are expected to refuse ("replay differs from persisted projection"; read from the code, not tested). No upgrade path or check is offered for it.

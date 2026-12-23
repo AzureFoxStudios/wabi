@@ -93,7 +93,7 @@ try {
     report.unexpectedRequests.push(request.url()); return json({ error: 'Unconfigured fixture API' }, 501);
   });
   await page.goto(`${origin}/__gallery-fixture`);
-  await page.waitForFunction(() => window.fixtureReady === true, { timeout: 60000 });
+  await page.waitForFunction(() => window.fixtureReady === true, null, { timeout: 60000 });
   const center = page.locator('#center'), panel = page.locator('#panel');
   // The main grid holds every matching work, by uploader; "Recently Uploaded" above repeats the newest six.
   // The viewer fills the window from <body>, whichever surface opened it; only one is open at a time.

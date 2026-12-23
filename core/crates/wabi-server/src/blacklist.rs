@@ -87,10 +87,12 @@ pub struct BlacklistManager {
     /// Who the owner is, as the server knows it now. Unset only in unit tests.
     owner: std::sync::OnceLock<Arc<RwLock<Option<i64>>>>,
     unknown: AtomicBool,
+    /// Another file that closes something is missing (`seen_files`).
+    held: AtomicBool,
 }
 
 /// Shown to somebody who is refused meanwhile.
-const LIST_UNKNOWN: &str = "The server cannot read who is banned. Until its owner repairs that, only the owner can come in.";
+const LIST_UNKNOWN: &str = "The server misses a file that says who may go where. Until its owner has seen to that, only the owner can come in.";
 
 #[allow(dead_code)]
 impl BlacklistManager {
@@ -100,6 +102,7 @@ impl BlacklistManager {
             file_path,
             owner: std::sync::OnceLock::new(),
             unknown: AtomicBool::new(false),
+            held: AtomicBool::new(false),
         }
     }
 
@@ -131,8 +134,8 @@ impl BlacklistManager {
         if entries.is_none() {
             error!(
                 "[blacklist] {} is empty. Wabi never writes such a file, so who is banned is not known, and only the owner is let in. \
-                 Put a backup back and restart the server. Or, if nobody is banned, say so: the owner in Admin › Rules overview, \
-                 or whoever runs the server by writing one line that begins with # into the file (for example: # nobody is banned) and restarting",
+                 Put a backup back and restart the server. Or, if nobody is banned, write one line that begins with # into the file \
+                 (for example: # nobody is banned) and restart; on a server that has an owner, the owner can also say so in Admin › Rules overview",
                 self.file_path
             );
         }
@@ -154,7 +157,7 @@ impl BlacklistManager {
     /// even a comment.
     fn parse(path: &Path) -> anyhow::Result<Option<HashMap<String, BlacklistEntry>>> {
         // Every save ends with a line break. A hand edit may not; but then a last
-        // line that has run out already was more likely cut off in its end time.
+        // line whose end time is too short for one was cut off in it.
         let mut end = [b'\n'];
         let mut file = File::open(path)?;
         if file.metadata()?.len() > 0 {
@@ -162,7 +165,7 @@ impl BlacklistManager {
             file.read_exact(&mut end)?;
             file.rewind()?;
         }
-        let mut last_line_has_run_out = false;
+        let mut last_end_is_cut = false;
         let reader = BufReader::new(file);
         let mut entries = HashMap::new();
         let mut nothing = true;
@@ -218,7 +221,7 @@ impl BlacklistManager {
                 None => None,
             };
 
-            last_line_has_run_out = expires_at.is_some_and(|ends| ends <= chrono::Utc::now().timestamp() as u64);
+            last_end_is_cut = expires_at.is_some_and(|ends| ends < 1_000_000_000);
 
             let key = format!(
                 "{}:{}",
@@ -241,8 +244,8 @@ impl BlacklistManager {
                 },
             );
         }
-        if end != [b'\n'] && last_line_has_run_out {
-            anyhow::bail!("the last line of the blacklist seems to be cut off: it has no line break and its end time is over");
+        if end != [b'\n'] && last_end_is_cut {
+            anyhow::bail!("the last line of the blacklist seems to be cut off: it has no line break and its end time is too short");
         }
         Ok((!nothing).then_some(entries))
     }
@@ -256,6 +259,21 @@ impl BlacklistManager {
     /// The file was empty at the start, so nobody knows who is banned.
     pub fn is_unknown(&self) -> bool {
         self.unknown.load(Ordering::Acquire)
+    }
+
+    /// On a server without accounts an empty file means nothing. When it cannot be
+    /// replaced (it may be mounted by itself) that holds in memory all the same.
+    pub async fn nobody_was_banned_yet(&self) {
+        if let Err(error) = self.nobody_is_banned().await {
+            tracing::warn!(%error, file = %self.file_path, "the empty list of banned people could not be replaced; write one line that begins with # into it, or no change to it can be saved");
+            self.unknown.store(false, Ordering::Release);
+        }
+    }
+
+    /// Let in only the owner, or everybody again whom the list lets in.
+    pub fn hold(&self, on: bool) {
+        self.held.store(on, Ordering::Release);
+        crate::room_news::changed();
     }
 
     /// The owner's word that nobody is banned, for a file that was empty (there is
@@ -306,7 +324,7 @@ impl BlacklistManager {
     pub(crate) async fn user_ban_line(&self, user_id: i64) -> Option<BlacklistEntry> {
         let key = format!("user:{}", user_id);
         let guard = self.entries.read().await;
-        if self.is_unknown() {
+        if self.is_unknown() || self.held.load(Ordering::Acquire) {
             return Some(BlacklistEntry {
                 entry_type: BlacklistType::User,
                 value: user_id.to_string(),

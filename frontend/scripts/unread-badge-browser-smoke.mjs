@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-unread-ui-');
@@ -115,7 +116,7 @@ try {
 	// Open the room: both messages are there, with the divider above the first of them.
 	await page.locator(`[data-drop-anchor="channel"][data-channel-id="${there}"]`).click();
 	await page.getByText('second while away').first().waitFor();
-	await page.waitForFunction(async (id) => {
+	await waitForState(page, async (id) => {
 		const { channelUnreadCounts } = await import('/src/lib/messageStore.ts');
 		let value = 1;
 		channelUnreadCounts.subscribe(counts => { value = counts[id] || 0; })();

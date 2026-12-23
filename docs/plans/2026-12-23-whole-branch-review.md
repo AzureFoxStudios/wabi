@@ -242,7 +242,7 @@ Server, on the code merged with the audit branch at `bcd2dec`: 2299 passed, 13 f
 With the Lore add-on: 920 passed, 5 failed, all five among the 13.
 Frontend: 4338 passed; the one failure is the file that needs the package `xlsx`, which cannot be downloaded here. The other packages of the workspace, the browser checks and the terminal client were not run.
 
-## 6. The review of the repairs in "Rooms and handovers"
+## The review of the repairs in "Rooms and handovers"
 
 An independent AI agent attacked those repairs (hidden rooms, handovers, waiting, address blocks). It found no way to keep power after
 a handover and no way to lock the owner out. It proved five smaller things, all repaired with a test:

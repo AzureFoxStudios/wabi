@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openWorkspace, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-notebook-ui-');
@@ -57,7 +58,7 @@ try {
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	await page.evaluate(async () => {
 		const { layoutStore } = await import('/src/lib/layoutStore.ts');
 		layoutStore.closeRightPanel();
