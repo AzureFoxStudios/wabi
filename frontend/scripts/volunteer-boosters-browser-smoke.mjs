@@ -10,6 +10,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import { resizeWindow } from './smoke-shell.mjs';
 const binary=resolve(process.argv[2] || process.env.WABI_SMOKE_SERVER_BINARY || '../target/debug/wabi-server');
 const root=resolve('.'); const scratch=await mkdtemp(join(tmpdir(),'wabi-boost-browser-'));
 const report={assertions:[],screenshots:[],pageErrors:[],measurements:{}};
@@ -121,7 +122,7 @@ try{
     await check('Admin health and private-access port controls render without horizontal overflow',async()=>{
         await admin.getByRole('heading',{name:'Network health',exact:true}).waitFor();assert.notEqual(await admin.locator('h2').evaluate(e=>getComputedStyle(e).color),'rgb(0, 0, 0)','theme must be initialized');await admin.getByRole('heading',{name:'Volunteer boosters',exact:true}).waitFor();await ports.getByLabel('Private-access port',{exact:true}).waitFor();
         for(const [name,p] of [['admin',admin],['ports',ports],['volunteer',source]]){const path=join(scratch,`${name}.png`);await p.screenshot({path,fullPage:true});report.screenshots.push(path);}
-        await source.setViewportSize({width:390,height:850});assert.equal(await source.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);const path=join(scratch,'volunteer-mobile.png');await source.screenshot({path,fullPage:true});report.screenshots.push(path);
+        await resizeWindow(source, {width:390,height:850});assert.equal(await source.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);const path=join(scratch,'volunteer-mobile.png');await source.screenshot({path,fullPage:true});report.screenshots.push(path);
     });
     assert.deepEqual(report.pageErrors,[]);console.log('Evidence: '+scratch);
 }catch(e){report.failure=e.stack;console.error(e);process.exitCode=1;}

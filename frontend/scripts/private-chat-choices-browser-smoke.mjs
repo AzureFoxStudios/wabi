@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { io } from 'socket.io-client';
 import { chromium } from 'playwright';
 import { emptyServer } from './disposable-server.mjs';
-import { openDmConversation, openDmHub, waitForAppShell } from './smoke-shell.mjs';
+import { openDmConversation, openDmHub, resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 const server = await emptyServer();
 const base = server.origin;
@@ -223,7 +223,7 @@ try {
 		await fits(page, choice, 'the file offer choice');
 		await page.screenshot({ path: `${shots}/6-file-offers-${language}.png` });
 		if (phone) {
-			await page.setViewportSize({ width: 320, height: 700 });
+			await resizeWindow(page, { width: 320, height: 700 });
 			await choice.scrollIntoViewIfNeeded();
 			await fits(page, choice, 'the file offer choice');
 			await page.screenshot({ path: `${shots}/6-file-offers-${language}-320.png` });

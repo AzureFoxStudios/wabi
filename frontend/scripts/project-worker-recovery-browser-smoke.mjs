@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import { createServer } from './browser-check-setup.mjs';
 import {svelte} from '@sveltejs/vite-plugin-svelte';
 import {chromium} from 'playwright';
+import { resizeWindow } from './smoke-shell.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 // Screenshots go to a temporary directory so a normal run leaves the tree clean. Set
 // WABI_UPDATE_SCREENSHOT_EVIDENCE=1 to overwrite the tracked evidence under docs/testing/screenshots.
@@ -49,7 +50,7 @@ try{
  await page.goto(base);await page.getByRole('heading',{name:'Laptop',exact:true}).waitFor();
  assert.equal(await page.getByText('Contact lost',{exact:true}).count(),1);assert.equal(await page.getByText('example.invalid / chosen-model',{exact:true}).count(),3);
  await page.screenshot({path:out+'connections-desktop.png',fullPage:true});
- await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:out+'connections-mobile.png',fullPage:true});
+ await resizeWindow(page,{width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:out+'connections-mobile.png',fullPage:true});
  await page.setViewportSize({width:1100,height:960});await page.goto(base+'?view=assistant');
  await page.getByRole('button',{name:'Resume saved work',exact:true}).waitFor();
  await page.getByLabel('Resume computer for Continue the saved task').selectOption(ids[1]);await page.getByRole('button',{name:'Resume saved work',exact:true}).click();
@@ -60,7 +61,7 @@ try{
  await page.getByRole('checkbox',{name:/Send this request/}).check();await page.getByRole('button',{name:'Send request',exact:true}).click();
  const sent=requests.find(r=>r.path.endsWith('/runs')&&r.method==='POST');assert.equal(sent.body.workerId,ids[1]);assert.deepEqual(sent.body.recoveryPolicy,{automatic:true,backupWorkerIds:[ids[2]],maxRecoveries:1});
  await page.screenshot({path:out+'assistant-recovery-desktop.png',fullPage:true});
- await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:out+'assistant-recovery-mobile.png',fullPage:true});
+ await resizeWindow(page,{width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:out+'assistant-recovery-mobile.png',fullPage:true});
  await page.goto(base);await page.getByRole('heading',{name:'Laptop',exact:true}).waitFor();await page.evaluate(()=>window.__clearAuth());assert.equal(await page.getByRole('heading',{name:'Laptop',exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  const report={passed:true,checks:['Project-scoped worker roster','contact loss distinct from online claim','reported harness and model','explicit resume target','automatic recovery off by default','chosen backup and one-recovery policy','account-change clears roster','desktop/mobile no horizontal overflow'],limits:['fixture HTTP/account boundaries','not deployed','not a native Codex worker']};await writeFile(out+'browser-report.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));

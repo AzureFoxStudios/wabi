@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openAdmin, waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin, resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const server = await emptyServer();
@@ -100,7 +100,7 @@ try {
 	for (const code of ['en', 'es', 'th']) {
 		await speak(admin, code);
 		if (code !== 'en') assert.equal(await admin.locator('.admins-mode [role=status]').filter({ hasText: 'Saved.' }).count(), 0, `${code}: "Saved." stays English`);
-		await admin.setViewportSize({ width: 390, height: 844 });
+		await resizeWindow(admin, { width: 390, height: 844 });
 		const wide = await admin.locator('.safety-center').evaluate((node) => node.scrollWidth - node.clientWidth);
 		assert.ok(wide <= 1, `${code}: the safety page is ${wide}px too wide`);
 		await admin.locator('.admins-mode').scrollIntoViewIfNeeded();

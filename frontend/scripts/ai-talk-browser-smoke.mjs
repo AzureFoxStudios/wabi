@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { AiAppClient } from './ai-app-client.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-ai-talk-shots-`);
 const server = await emptyServer();
@@ -169,7 +169,7 @@ try {
 	await row.screenshot({ path: `${shots}/3-off.png` });
 	ok('the switch stops it at the next call');
 
-	await page.setViewportSize({ width: 390, height: 844 });
+	await resizeWindow(page, { width: 390, height: 844 });
 	await row.scrollIntoViewIfNeeded();
 	assert.equal(await fits(page), true);
 	await page.setViewportSize({ width: 390, height: 1500 });

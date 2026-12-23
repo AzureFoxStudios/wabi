@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { assertAdminTextContrast } from './admin-polish-checks.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 // Called only by the headful workspace harness, with its throwaway local server.
 // No live account, provider payment, host restart, or production data is involved.
@@ -450,7 +450,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       await payment.getByRole('button', { name: 'Remove saved role name OWNER', exact: true }).click();
       assert.ok(await save.isEnabled());
       await payment.locator('.payment-access-retained-role').filter({ hasText: 'custom_role' }).waitFor();
-      await page.setViewportSize({ width: 390, height: 844 });
+      await resizeWindow(page, { width: 390, height: 844 });
       assert.ok(await payment.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
       await payment.locator('.payment-access-retained-role').scrollIntoViewIfNeeded();
       await page.screenshot({ path: scratch + '/admin-payments-legacy-name-review-390.png' });
