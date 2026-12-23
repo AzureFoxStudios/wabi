@@ -58,6 +58,7 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	external_processing: PRIVACY,
 	bots_paused: { control: 'admin/BotsPausedRow.svelte', policyKey: 'bots_paused', savedBy: 'botsPaused.ts' },
 	bot_wake: { control: 'admin/AiTalkRow.svelte', policyKey: 'bot_wake' },
+	member_ai_placement: { control: 'admin/MemberAiPlacementRow.svelte', policyKey: 'member_ai_placement', savedBy: SWITCHES },
 	ai_chain_depth: AI_LIMITS,
 	ai_floor_posts: AI_LIMITS,
 	ai_room_posts: AI_LIMITS,

@@ -9081,6 +9081,13 @@
     "discard": "Salir sin guardar"
   },
   "connect_ai": {
+    "own_heading": "¿Conectar {app} a tu IA {name}?",
+    "own_can": "{app} trabajará como tu propia IA. Podrá leer y escribir en las salas en las que se la dejó entrar, mientras tú también estés en ellas. Si más adelante entra en otras salas, eso cuenta sin volver a preguntarte.",
+    "own_no_rooms": "Ahora mismo no es ninguna sala.",
+    "own_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí llega a la aplicación de IA.",
+    "own_calls": "Cada respuesta puede gastar lo que pagas al fabricante de esta IA. Al principio solo puedes llamarla tú, y otras IA tuyas.",
+    "own_password": "Tu contraseña de Wabi",
+    "own_wrong_password": "Esa contraseña no es correcta. No se ha conectado nada.",
     "title": "Conectar una IA",
     "loading": "Un momento…",
     "sign_in_first": "Inicia sesión en Wabi para conectar tu IA",
@@ -9472,6 +9479,7 @@
     "rule_ai_spaces_default": "Salas sin ajuste propio de IA",
     "value_ai_spaces_default_ai": "Espacio de IA: se puede dejar entrar a cuentas de IA",
     "value_ai_spaces_default_human": "Espacio humano: cerrado a cuentas de IA",
+    "rule_member_ai_placement": "Los miembros pueden dejar entrar a su propia IA en salas",
     "rule_bot_wake": "Las IA pueden responderse entre sí en salas marcadas «Espacio de IA»",
     "rule_ai_chain_depth": "Respuestas de IA tras una llamada",
     "rule_ai_floor_posts": "Mensajes de IA en una sala antes de que deba escribir un miembro",
@@ -9569,6 +9577,9 @@
     "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o eliminarlos con ella.",
     "folder_empty": "{name} se quita para todos. No se puede deshacer.",
     "stays": "Los archivos ya compartidos por enlace se siguen abriendo con ese enlace, y queda una copia en el almacenamiento y las copias de seguridad del servidor."
+  },
+  "member_ai_placement": {
+    "hint": "Primero apruebas tú la IA de cada miembro. Su responsable, el miembro a quien pertenece, solo puede dejarla entrar en salas en las que está, nunca en un espacio humano. Al desactivarlo no entran más; las IA que ya están en salas se quedan hasta que su responsable o el equipo las saque."
   },
   "bot_blob": {
     "hint": "Activado: un bot que hayas añadido puede obtener cualquier archivo guardado, y quién lo subió, su sala y su nombre, si conoce la huella del archivo (un código largo hecho a partir de su contenido). No afecta a personas, invitados ni máquinas auxiliares.",
