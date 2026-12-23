@@ -86,8 +86,8 @@ saved and the owner sees the new value first.
 
 `server_rules_owner_strict.json` holds what the server does for each rule when its file cannot be read. It is
 taken from the real route. A default that differs gets the sentence "This default is not the strictest
-choice", with the stricter one named. Today: who may add call helper machines, who handles reports, word
-filters on what admins write, and bot downloads.
+choice", with the stricter one named. Today there are five: who may add call helper machines, who handles
+reports, word filters on what admins write, guests' own pictures, and bot downloads.
 
 For word filters the server falls back to "a match is refused". The third choice, "the same as for members",
 is not simply stricter: it can time out an admin but lets a filter that only marks a message do just that.
@@ -101,3 +101,24 @@ room and any room is inside it. The older refusal for breakout rooms keeps its o
 
 Both questions before a delete count the rooms at every depth and say that files already shared by link still
 open and that a copy stays in the server's storage and backups.
+
+## Choices made without asking
+
+1. The set-up takes the place of the Admin pages instead of standing beside their menu: one thing on the
+   screen, and no click in that menu can lose what was typed.
+2. The parts are a list on the left (above, on a phone), not a row: the words beside each part need the room.
+3. A short sentence explains each rule; the rule page's own long explanation is one press away. A warning
+   that matters for a choice is shown in full as soon as that choice is picked.
+4. Two things were built already and are used as they are: the switch rows of the Rules overview work
+   (`policySwitch.ts`) carry the guest switch, and the channel-deletion switch was in one place only.
+5. The words before a room is deleted were English only in the sidebar. They are in all three languages now.
+6. The "restore from an older backup" case is not handled in any special way: the owner may be offered the
+   set-up once more, and one press ends it.
+
+## Found on the way
+
+- **The desktop app could not save anything that asks for the password again.** Its page is another origin
+  and the server did not allow the header with the password proof there. Any switch with a password was
+  concerned, not only the ones here. One line in the server, with a test.
+- The set-up first stayed open when another saved server was chosen: it was drawn anew for that server. A
+  browser check found it. The Admin area now closes it.

@@ -99,6 +99,57 @@ are named there with that reason. A new setting has to get a row or a reason: a 
 the setting names out of the code and fails otherwise. How to add one:
 [the design](../plans/2026-12-22-rules-overview.md#adding-a-rule).
 
+Every rule has one control in the app. `frontend/src/lib/serverRulesControls.ts` names it, and
+its test checks the source: one reachable place for each control, none on this page, and no
+other file that saves the same setting. The exceptions are listed there with a reason: the first
+sign-in screen (who can join) and the set-up walkthrough, which also shows two editors a second
+time (the rules for members, and the role list without the switch between admins).
+
+### Set-up walkthrough
+
+On the audit branch only (23 December 2026), not in `main` yet. The owner of a new server is taken
+to it after the first sign-in: numbered parts with a count, in place of the Admin pages.
+
+| Part | What it offers |
+|---|---|
+| Admins | act on other admins; who may delete channels; word filters on what admins write; who may add call helper machines |
+| Moderators | who handles reports |
+| Guests and names | who may turn guest access on; look-alike names; guests' own picture and banner |
+| Bots | whether bots download a file by its fingerprint |
+| Rules for members | the editor of Admin › Moderation |
+| Roles | the community roles of Admin › Roles |
+
+- The count is the number of parts this server offers. The word beside a part (saved, kept, not
+  saved yet) is only for this opening and is stored nowhere.
+- Every rule is saved through its own owner-only route, one request each. A password is asked once
+  for a part and names the rules it is for; it is checked before anything is sent. When something
+  fails, the screen says what was saved and what was not.
+- The two editors save through the routes they always used. Every admin can use those elsewhere, so
+  the walkthrough adds no power. Everyone who signs in can read the rules for members, and so can
+  whoever runs the server machine. In the app only the owner makes an admin; the server's settings
+  file can name admins too.
+- `ownerSetupPending` in `server_center.json` says that it is still to be offered; missing reads as
+  no. Only the owner is told, and only the owner clears it, with
+  `POST /api/server-center/owner-setup/done`. It opens until Finish or Skip, and after that only
+  from "Review set-up choices" on the Rules overview.
+- It does not cover every rule. `owner_setup_recipes.json` in the server's test fixtures says for each
+  rule how it is saved, or why it has no step.
+
+**Defaults that are not the strictest choice.** The screen says so and names the stricter one, which
+is what the server does when that rule's file cannot be read (`server_rules_owner_strict.json`):
+
+| Rule | Default | Stricter |
+|---|---|---|
+| Call helper machines | the owner and admins | the owner alone |
+| Reports | moderators, admins and the owner | admins and the owner |
+| Word filters on what admins write | not checked | a match is refused |
+| Guests' own picture and banner | on | off |
+| Bot downloads by fingerprint | on | off |
+
+**A new rule** that only the owner sets gets an entry in `owner_setup_recipes.json` and a place in
+`frontend/src/lib/ownerSetupWalkthrough.ts`, or a written reason in `noStep`. Tests on both sides fail
+until then.
+
 ## Human spaces and AI spaces
 
 Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s`: not in `main` yet. Not tried with a real AI connection.

@@ -67,9 +67,22 @@ On the branch `claude/bold-pasteur-gfch5s` only (owner's answer 47).
 - The owner always can.
 - An admin can only while the owner's switch "Admins may delete channels" is on (Admin, Channels). It is off until the owner turns it on, and no password is asked. A moderator or a member never can.
 - A setting that is missing, unreadable or damaged means only the owner.
-- Folders, voice rooms with breakout rooms and "keep the channels inside" follow the same rule.
+- Folders, voice rooms with rooms inside and "keep the channels inside" follow the same rule.
+- A voice room takes every room inside it along; keeping them is refused, whatever kind they are (owner's answer G3, 23 December 2026). A folder can still keep its channels.
 - When the owner is told it is off, no delete by an admin is still under way.
 - Closing breakout rooms is a different action. It is refused while another channel sits inside one of them, because that channel would then be closed to everyone.
+
+## Who lets guests in
+
+On the audit branch only (23 December 2026; owner's answer G1).
+
+| | Guest access on | Guests off, Invite only, Closed, raid mode |
+|---|---|---|
+| Owner | always | always |
+| Admin | only while the owner's switch "Admins can turn guest access on" is on (Settings › Admin); it is off by default and asks for no password | always |
+| Moderator, member | never | never |
+
+A switch that is missing or cannot be read means the owner alone. An admin can end raid mode early; when guest access was on before it, guests can join again. An admin who closes guest access with a notice cannot take the notice back by opening it again.
 
 ## Who handles reports
 

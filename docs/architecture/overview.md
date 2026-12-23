@@ -135,6 +135,17 @@ Three storage classes, resolved in the send path BEFORE any durable write:
 Sentinel labels (`"live"`/`"forever"`) live in the in-memory `channel_auto_delete_label` map (`Arc<RwLock<HashMap<String,String>>>`), NOT as a `Channel` record field (postcard schema safety — see golden rule 5). Both send paths must carry the gate: `socketio/messages.rs::on_message` AND REST `api/messages.rs::send_message` — fixing only one leaves an HTTP persistence hole. Contract tests prove "never written" by scanning the data dir for a canary body, not by restart-and-list.
 The bot send endpoint rejects Live rooms because it only supports durable delivery. Lore promotion also rejects a Live room before performing its external write; if a room switches to Live during an ongoing promotion, its optional durable chat announcement is skipped and the promotion result reports that fact.
 
+### Deleting a room
+
+What stays when a community room is deleted (`delete_channel` in `api/channels.rs`):
+
+- One durable `channel_deleted` event for each room takes the room off the list. After it the room access check answers "not found" for everybody, staff included. Whether search, export, the connector for AI apps and every Lore read path use that check was not looked at here.
+- The room's messages, its members and its earlier events stay in the server's storage, and in the backups that hold them. The room's own retention setting goes with it, so messages that would have expired later are no longer swept.
+- Files that were shared open by their `/uploads` link for anyone who has it, until they are revoked in Admin › Storage. Files in the blob store stay readable by their fingerprint (`/api/blobs`) for every signed-in account, and for bots while the owner allows that.
+- A voice room takes every room inside it along, at any depth; they cannot be kept (`preserve_children` is refused with 400, audit branch only since 23 December 2026). A folder can keep its channels.
+
+The question before a delete says this in short, with the number of rooms.
+
 ## 7. Frontend architecture (`frontend/`)
 
 - SvelteKit, **adapter-static only** (`STATIC_BUILD=1`), Svelte 5 runes. Vite config uses esbuild minification (terser breaks the store runtime).
