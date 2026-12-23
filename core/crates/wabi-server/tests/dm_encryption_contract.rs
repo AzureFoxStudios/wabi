@@ -2630,6 +2630,15 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let first = body["item"]["id"].as_str().unwrap().to_owned();
+    let second = state.wdb.add_item(&album_id, "/uploads/x.png", "two", None, None, None, a).await.unwrap();
+    let arrange = |uid: u64, order: [&String; 2]| {
+        let (app, auth, path) = (app.clone(), bearer(&state, uid), format!("/albums/{album_id}/items/reorder"));
+        let ids = json!({"itemIds": order});
+        async move { request(&app, Method::PUT, &path, &auth, ids).await.0 }
+    };
+    assert_eq!(arrange(b, [&second, &first]).await, StatusCode::OK, "the album is b's");
+    assert_eq!(arrange(a, [&first, &second]).await, StatusCode::FORBIDDEN);
     let (_, a_status) = room_status(&app, &state, a, &ch).await;
     assert_eq!(a_status["enabled"], true);
     assert_eq!(a_status["albumsAgreed"], true);
@@ -2681,6 +2690,7 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["albumsAgreed"], false);
     assert_eq!(create(b, "after-withdrawal").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(arrange(b, [&first, &second]).await, StatusCode::FORBIDDEN, "arranging stores names and captions again");
     // The picture that was under way can no longer be published, and no new one starts.
     let (status, body) = request(
         &app,

@@ -94,7 +94,8 @@ async fn require_placeable(state: &AppState, keeper: i64, bot: u64, room: &str) 
     let Some(channel) = state.wdb.get_channel(room).await? else {
         return Err(AppError::NotFound("Channel not found".into()));
     };
-    if let Some((_, why)) = room_refusal(state, keeper, bot, room).await? {
+    let rules = channel_access::require_community_rules(state, keeper).await;
+    if let Some((_, why)) = room_refusal(state, keeper, bot, room, &rules).await? {
         return Err(why);
     }
     // The list does not offer these: a folder holds nothing, and the Welcome room is a board.
@@ -106,8 +107,9 @@ async fn require_placeable(state: &AppState, keeper: i64, bot: u64, room: &str) 
 
 /// Why this AI may not be let into this community room, as a word for the page and
 /// as the refusal. What concerns the keeper is asked first, so that the rest says
-/// nothing about a room closed to them.
-async fn room_refusal(state: &AppState, keeper: i64, bot: u64, room: &str) -> Result<Option<(&'static str, AppError)>> {
+/// nothing about a room closed to them. `rules`: whether the keeper has accepted the rules,
+/// the same for every community room and asked once, because it reads a file.
+async fn room_refusal(state: &AppState, keeper: i64, bot: u64, room: &str, rules: &Result<()>) -> Result<Option<(&'static str, AppError)>> {
     let no = |code, why: &str| Ok(Some((code, AppError::Forbidden(why.into()))));
     // `None`: it has passed. A failure of the server is no reason to show.
     let told = |code, checked: Result<()>| match checked {
@@ -116,7 +118,15 @@ async fn room_refusal(state: &AppState, keeper: i64, bot: u64, room: &str) -> Re
         Err(error) => Err(error),
     };
     let is_in = channel_access::is_member(state, keeper, room).await?;
-    let channel: Channel = match channel_access::require_participation(state, keeper, room).await {
+    let participation = async {
+        let channel = channel_access::require_participation_but_rules(state, keeper, room).await?;
+        match rules {
+            Ok(()) => Ok(channel),
+            Err(AppError::Forbidden(why)) => Err(AppError::Forbidden(why.clone())),
+            Err(error) => Err(AppError::Internal(error.to_string())),
+        }
+    };
+    let channel: Channel = match participation.await {
         Ok(channel) => channel,
         Err(why) => return told(if is_in { "no_writing" } else { "not_joined" }, Err(why)),
     };
@@ -149,6 +159,7 @@ pub(super) async fn rooms(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
     let _credential = auth.admit_current(&state).await?;
     let (keeper, bot) = (auth.user_id, which.bot_user_id);
     state.member_ais.of(bot).map_err(|_| unreadable())?.filter(|ai| ai.keeper as i64 == keeper && !ai.retired).ok_or_else(not_yours)?;
+    let rules = channel_access::require_community_rules(&state, keeper).await;
     let mut rooms = Vec::new();
     // Their own room list: a room they may not know of is not named.
     for channel in channel_access::discoverable_channels(&state, keeper).await? {
@@ -167,7 +178,7 @@ pub(super) async fn rooms(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
             "name": channel.name,
             "kind": super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage),
             "here": here,
-            "why": room_refusal(&state, keeper, bot, id).await?.map(|(code, _)| code),
+            "why": room_refusal(&state, keeper, bot, id, &rules).await?.map(|(code, _)| code),
         }));
     }
     Ok(Json(json!({ "botUserId": bot, "membersMayPlace": state.member_ai_placement_allowed().await, "rooms": rooms })))

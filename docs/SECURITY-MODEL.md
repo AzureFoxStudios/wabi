@@ -203,7 +203,7 @@ tabs need a reload; bundled native clients need a matching client build, which
 is not supplied by a server swap. Persisted call
 participants remain account-level; same-membership explicit leave/rejoin races,
 general multi-device P2P and direct-call reconnect are not claimed solved.
-Album reorder/featured endpoints and group avatar upload still return
+The album featured endpoint and group avatar upload still return
 501/NOT_IMPLEMENTED, not fake success. Low-level out-of-band WabiDB membership
 writes are not a live group lifecycle API: use the admitted group command path
 for room/consent eviction. Already delivered content cannot be recalled.
@@ -366,7 +366,12 @@ A guest's message never counts as a call, nor does one whose author's account is
 gone, and each bot answers a message once (both on the branch
 `claude/bold-pasteur-gfch5s` only). Bots the owner allowed to post without a call are
 not limited by this rule, and could still answer a guest by posting without
-`replyTo`. Which messages a bot answered is kept in memory: after a restart it can
+`replyTo`. A message stops being a call at once when whoever wrote it, person or AI, can no longer
+write in the room: banned there or from the server, timed out, muted, taken out of it, or
+switched off (on the audit branch only). When an AI answers an AI, the same is asked about the person whose message began
+that conversation. A ban, a timeout or a mute of the member a bot is marked for stops its answers too; that member need not be in the room.
+Contract: `tests/call_ends_with_ban_contract.rs`.
+ Which messages a bot answered is kept in memory: after a restart it can
 answer one that is still under 15 minutes old once more.
 So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
@@ -403,12 +408,12 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
   An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
   ones. It can still remove them, and sort other people's posts by tag or category if its role allows; both count as a write.
-- *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums
-  and gallery works with their comments, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
+- *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums,
+  gallery works with their comments, incident reports and uploaded files, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
 - An unreadable or malformed setting means 1 and 1.
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
-- Incidents, and files an AI uploads without putting them on a board, have no such limit.
+- A file counts once, when its upload begins. Files uploaded without a room, such as a profile picture, have a minute of their own with the same number.
 
 An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
 still vote on one post more than once. It can raise a decision on a card but not change or clear one,
@@ -440,6 +445,7 @@ only the member who asked, or staff who strictly outrank them, may do it ("Admin
 Guests and bots do not see it, and the server refuses them. It keeps nothing in the browser, and the address it shows for an AI app holds no secret.
 A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
 bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
+The member can take the request back while it is open (`/withdraw`), and reads the reason if the owner wrote one with a no (`/deny`).
 The member is then the AI's keeper. Nobody is given its key, the keeper included, and the owner's "new key" route refuses it.
 
 - **Only its keeper signs it in.** `POST /api/bot/member-ai/connect` gives them an address for their AI app, and Allow needs their password from the
@@ -1222,6 +1228,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |
 | GET/POST | `/api/admin/policies/bot_surface_limits` | admin read; owner write | how much AIs write outside chat; no step-up; unreadable means 1 and 1 |
 | POST | `/api/bot/member-ai/connect`, `/disconnect`; GET `/connections` | the AI's keeper; 404 for everybody else | an address for an AI app; no password, because Allow asks for it (`/api/ai-connections/{id}/allow` with **step-up** minted within 120 s, for a member's own AI only) |
+| POST | `/api/bot/member-ai/withdraw` | the member who asked; 404 for everybody else | only while the request is open |
 | POST | `/api/bot/member-ai/wake` | the keeper; the owner only to turn off | who may call the AI in chat |
 | POST | `/api/bot/member-ai/channel-access` | the keeper | letting it into a room needs the owner's switch `member_ai_placement`; no step-up |
 | GET | `/api/bot/member-ai/rooms` | the keeper | rooms in the keeper's own room list, and why the AI cannot be let in |
@@ -1377,7 +1384,8 @@ repairs it by saving the settings there again.
 **A deleted message closes its files.** When its author deletes a message, or
 staff who may delete it do, each file answers 410 from then on, for everybody
 and with any link, if its author uploaded it to that very room and nothing else
-uses it. "Something else" is any other message, a forward, an album, a profile,
+uses it. (A bot's post carries no files. There it is each file whose address stands in the text and
+that the bot uploaded itself, to that room or without one; on the audit branch only.) "Something else" is any other message, a forward, an album, a profile,
 an emoji, a wiki page, branding, or any other stored row or settings file that
 names the file. An error while looking counts as "in use". This holds whether
 plain links are on or off.

@@ -408,6 +408,7 @@ async fn list(
                 }
                 let mut row = json!(run);
                 row["viewerMayMove"] = json!(may_move[&creator]);
+                row["aiPaused"] = json!(crate::member_ai::is_paused(&state, run.bot_user_id));
                 runs.push(row);
             }
             if auth.is_bot {
@@ -438,6 +439,18 @@ struct Create {
     worker_id: Option<String>,
     #[serde(default)]
     recovery_policy: Option<RecoveryPolicy>,
+}
+/// What a request says that nothing begins for now. It is taken all the same.
+const AI_PAUSED: &str = "This AI is paused, so the request waits. It can start once the AI is working again; you can cancel it at any time";
+
+/// The answer to a new request: the run, and whether it has to wait for its AI.
+fn created(state: &AppState, run: &ProjectRun) -> Json<Value> {
+    let mut answer = json!(run);
+    if run.status == "queued" && crate::member_ai::is_paused(state, run.bot_user_id) {
+        answer["aiPaused"] = json!(true);
+        answer["note"] = json!(AI_PAUSED);
+    }
+    Json(answer)
 }
 async fn create(
     State(state): State<Arc<AppState>>,
@@ -528,7 +541,7 @@ async fn create(
                 && run.target_worker_id == p.worker_id
                 && run.recovery_policy == p.recovery_policy
             {
-                return Ok(Json(json!(run)));
+                return Ok(created(&state, &run));
             }
             return Err(conflict());
         }
@@ -558,7 +571,7 @@ async fn create(
             recovery_count: 0,
         };
         save(&state, &mut run, auth.user_id as u64).await?;
-        Ok(Json(json!(run)))
+        Ok(created(&state, &run))
         })
         .await
 }

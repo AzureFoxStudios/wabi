@@ -5,7 +5,9 @@
 //! - GET  /api/bot/member-ai/mine                        their own requests
 //! - GET  /api/bot/member-ai/requests                    the owner: every request
 //! - POST /api/bot/member-ai/approve {requestId}         the owner, with step-up
-//! - POST /api/bot/member-ai/deny {requestId}            the owner
+//! - POST /api/bot/member-ai/withdraw {requestId}        the member takes it back
+//! - POST /api/bot/member-ai/deny {requestId, reason?}   the owner; the member reads
+//!   the reason
 //! - POST /api/bot/member-ai/pause {botUserId, paused}   its keeper or the owner;
 //!   to resume needs step-up
 //! - POST /api/bot/member-ai/retire {botUserId}          the owner, for good
@@ -53,6 +55,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/requests", get(requests))
         .route("/approve", post(approve))
         .route("/deny", post(deny))
+        .route("/withdraw", post(withdraw))
         .route("/pause", post(pause))
         .route("/retire", post(retire))
         .route("/connect", post(super::member_ai_connect::connect))
@@ -141,6 +144,7 @@ fn view(request: &Request) -> Value {
         "requestId": request.request_id,
         "username": request.username,
         "note": request.note,
+        "reason": request.answer,
         "status": request.status,
         "createdAt": request.created_at,
         "decidedAt": request.decided_at,
@@ -211,7 +215,7 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
         state.member_ais.forget_reused(bot);
         // The key is dropped here, unseen.
         state.bot_registry.create(bot).await?;
-        match state.member_ais.decide(&request.request_id, Some(bot), actor) {
+        match state.member_ais.decide(&request.request_id, Some(bot), None, actor) {
             Ok(Ok(())) => Ok((request.request_id, bot, name)),
             failed => {
                 // Nobody has its key. Off as well, so that it is plain what it is.
@@ -231,12 +235,34 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
     Ok(Json(json!({ "requestId": request_id, "botUserId": bot, "username": name })))
 }
 
-async fn deny(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Which>) -> Result<Json<Value>> {
+/// Only while it is open. Somebody else's gets the answer of one that does not exist.
+async fn withdraw(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Which>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    let member = auth.user_id as u64;
+    state.keeper_bot_operation(auth, None, move |state| async move {
+        // An approval that is under way finishes first, and then this comes too late.
+        let _deciding = state.member_ais.deciding.lock().await;
+        state.member_ais.withdraw(member, &which.request_id).map_err(not_changed)?.map_err(not_open)?;
+        Ok(Json(json!({ "requestId": which.request_id, "withdrawn": true })))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Deny {
+    request_id: String,
+    #[serde(default)]
+    reason: String,
+}
+
+async fn deny(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Deny>) -> Result<Json<Value>> {
     require_owner(&state, &auth).await?;
+    let reason = super::user::profile_text(&json!(which.reason), "Reason", MAX_NOTE, true).map_err(AppError::BadRequest)?;
+    let reason = Some(reason).filter(|reason| !reason.trim().is_empty());
     let actor = auth.user_id;
     state.owner_bot_operation(auth, move |state| async move {
         let _deciding = state.member_ais.deciding.lock().await;
-        state.member_ais.decide(&which.request_id, None, actor).map_err(not_changed)?.map_err(not_open)?;
+        state.member_ais.decide(&which.request_id, None, reason, actor).map_err(not_changed)?.map_err(not_open)?;
         Ok(Json(json!({ "requestId": which.request_id, "status": Status::Denied })))
     }).await
 }

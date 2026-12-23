@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+use crate::adapter::album_order::{Arranged, MAX_ARRANGED_ITEMS};
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -389,18 +390,43 @@ async fn delete_item(
         .await
 }
 
+/// Everybody sees the new order, so it is asked for like an addition; and it is
+/// the album owner's to choose, or staff's who outrank them.
 async fn reorder_items(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Path(album_id): Path<String>,
-    Json(_payload): Json<ReorderItemsPayload>,
-) -> Result<(StatusCode, Json<Value>)> {
-    // When this is built it is a write: ask `conversation_bots::require_write`.
-    authorized_album(&state, &auth, &album_id).await?;
-    // v1: reorder_items is not yet implemented through WabiDB.
-    // The projection handles sort_order; a future card can add a
-    // dedicated reorder event type.
-    Ok((StatusCode::NOT_IMPLEMENTED, Json(json!({ "error": "Album reordering is not yet supported" }))))
+    Json(payload): Json<ReorderItemsPayload>,
+) -> Result<Json<Value>> {
+    let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            let album = authorized_album(&state, &auth, &album_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_reorder").await?;
+            crate::api::gallery::require_author_or_moderator(&state, &auth, &album.scope_id, album.owner_user_id, None).await?;
+            let _encryption_policy =
+                crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
+            if payload.item_ids.len() > MAX_ARRANGED_ITEMS {
+                return Err(AppError::BadRequest(format!("Only an album of up to {MAX_ARRANGED_ITEMS} items can be put in order")));
+            }
+            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
+            match state.wdb.arrange_album(&album_id, &payload.item_ids, auth.user_id as u64).await? {
+                Arranged::Saved => {}
+                Arranged::NotTheAlbum => return Err(AppError::Conflict(
+                    "The order was not saved: it has to name every item of the album once, and somebody may have added or removed one meanwhile".into(),
+                )),
+                Arranged::TooMuchText => return Err(AppError::BadRequest(
+                    "The order was not saved: the names and captions in this album are too long to put it in order".into(),
+                )),
+            }
+            let mut items = Vec::new();
+            for item in &state.wdb.list_items(&album_id).await? {
+                items.push(item_json_with_people(&state, item).await);
+            }
+            Ok(Json(json!({ "items": items })))
+        })
+        .await
 }
 
 async fn set_featured(

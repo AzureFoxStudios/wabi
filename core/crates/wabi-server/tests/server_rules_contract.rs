@@ -818,3 +818,30 @@ async fn the_file_link_rows_say_what_the_server_does() {
         assert_eq!(list["unreadableFiles"], if plain.0 == "unreadable" { json!(["upload_links.json"]) } else { json!([]) });
     }
 }
+
+/// What an admin can save although nothing obeys it: the server says so when it is read and
+/// when it is saved, and the page lists the same settings. When one of them is built, this
+/// fails, and `ELSEWHERE` and the texts of its screen have to change with it.
+#[tokio::test]
+async fn a_setting_without_an_effect_says_so() {
+    let s = Server::start().await;
+    let smallest = json!({"perRoleBytes": {"new": 1, "trusted": 1, "moderator": 1, "admin": 1, "owner": 1}, "globalUploadCapBytes": 1, "globalDownloadCapBytes": 1});
+    for (key, value) in [
+        ("upload_limits", smallest.clone()),
+        ("download_limits", smallest),
+        ("community_node_access", json!({"mode": "whitelist_only", "allowedUsers": []})),
+        ("community_node_announcements", json!({"enabled": true, "channelId": "1", "onlineTemplate": "on", "offlineTemplate": "off"})),
+        ("runtime_tuning", json!({"threadPoolSize": 1, "heavyProfilingEnabled": true, "heavyProfilingSampleRate": 1.0})),
+    ] {
+        let path = format!("/admin/policies/{key}");
+        let (status, saved) = s.call("POST", &path, Some(&s.admin), value.clone()).await;
+        assert_eq!((status, &saved["takesEffect"], &saved["config"]), (StatusCode::OK, &json!(false), &value), "{key} {saved}");
+        let (_, read) = s.call("GET", &path, Some(&s.admin), json!(null)).await;
+        assert_eq!((&read["takesEffect"], &read["config"]), (&json!(false), &value), "{key} {read}");
+    }
+    let (_, other) = s.call("GET", "/admin/policies/auth_policy", Some(&s.admin), json!(null)).await;
+    assert!(other.get("takesEffect").is_none(), "{other}");
+    // Limits of one byte for everybody, and a larger file is taken.
+    let file = json!({"fileName": "a.txt", "fileSize": 1000, "mimeType": "text/plain", "channelId": ""});
+    assert_eq!(s.call("POST", "/upload/resumable/init", Some(&s.admin), file).await.0, StatusCode::OK);
+}

@@ -453,3 +453,37 @@ async fn a_close_that_was_cut_short_is_finished_at_the_next_start() {
     let left: Value = serde_json::from_slice(&std::fs::read(again.file("upload_closings.json")).unwrap()).unwrap();
     assert_eq!(left, json!({"closings": []}));
 }
+
+/// A bot's post carries no files, it can only write an address. Removing the post
+/// closes what the bot uploaded for it, with a room or without.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_bot_post_closes_the_bots_own_files_it_names() {
+    let server = Server::start().await;
+    let (room, other) = (community_room(&server, "bots").await, community_room(&server, "elsewhere").await);
+    for id in [&room, &other] {
+        server.state.wdb.add_channel_member(id, server.bot, wabidb::domain::MemberRole::Member).await.unwrap();
+    }
+    let (here, nowhere, there) = (server.upload(&room, server.bot, BYTES).await, server.upload("", server.bot, BYTES).await, server.upload(&other, server.bot, BYTES).await);
+    let (still_used, annas) = (server.upload("", server.bot, BYTES).await, server.upload(&room, server.anna, BYTES).await);
+    let text = format!("See /uploads/{here}, (https://chat.example/uploads/{nowhere}?v=1) /uploads/{there} /uploads/{annas} and /uploads/{still_used}.");
+    let post = server.say(&room, server.bot, &text).await;
+    server.say(&other, server.ben, &format!("I kept /uploads/{still_used}")).await;
+    deleted(&server, server.admin, &room, &post).await;
+    assert_eq!(opens(&server, &here).await, StatusCode::GONE);
+    assert_eq!(opens(&server, &nowhere).await, StatusCode::GONE);
+    for name in [&there, &annas, &still_used] {
+        assert_eq!(opens(&server, name).await, StatusCode::OK, "of another room, of a person, or still used");
+    }
+    // As Markdown and sentences write it.
+    for (before, after) in [("_", "_"), ("**", "**"), ("", "-"), ("", "..."), ("[pic](", ")")] {
+        let name = server.upload(&room, server.bot, BYTES).await;
+        let post = server.say(&room, server.bot, &format!("See {before}/uploads/{name}{after}")).await;
+        deleted(&server, server.admin, &room, &post).await;
+        assert_eq!(opens(&server, &name).await, StatusCode::GONE, "{before}…{after}");
+    }
+    // For a person an address in a text is only an address, as before.
+    let hers = server.upload(&room, server.anna, BYTES).await;
+    let message = server.say(&room, server.anna, &format!("/uploads/{hers}")).await;
+    deleted(&server, server.anna, &room, &message).await;
+    assert_eq!(opens(&server, &hers).await, StatusCode::OK);
+}

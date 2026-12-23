@@ -236,26 +236,9 @@ export async function addMediaAlbumItem(
 	return normalizeAlbumItem(data.item);
 }
 
-export async function setMediaAlbumFeatured(token: string, albumId: number, featured: boolean): Promise<MediaAlbum> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/featured`, {
-		method: 'PATCH',
-		headers: {
-			Authorization: `Bearer ${token}`,
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify({ featured })
-	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to update featured album state');
-	}
-	const data = await res.json();
-	return data.album as MediaAlbum;
-}
-
 export async function reorderMediaAlbumItems(token: string, albumId: number, itemIds: number[]): Promise<MediaAlbumItem[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/reorder`, {
-		method: 'PATCH',
+		method: 'PUT',
 		headers: {
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json'
@@ -267,7 +250,7 @@ export async function reorderMediaAlbumItems(token: string, albumId: number, ite
 		throw new Error(error.error || 'Failed to reorder media album items');
 	}
 	const data = await res.json();
-	return Array.isArray(data.items) ? (data.items as MediaAlbumItem[]) : [];
+	return Array.isArray(data.items) ? data.items.map(normalizeAlbumItem) : [];
 }
 
 export async function deleteMediaAlbum(token: string, albumId: number): Promise<void> {

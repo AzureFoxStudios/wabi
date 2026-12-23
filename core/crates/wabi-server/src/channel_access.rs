@@ -625,12 +625,7 @@ pub async fn require_participation_of_other(state: &AppState, user_id: i64, chan
 /// Content-bearing mutations use this as well as the ordinary access check.
 /// Returns the channel it checked, so callers can use its persisted kind.
 pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
-    let channel = require_access(state, user_id, channel_id).await?;
-    // Timeouts and mutes stop every write path, not only chat messages: a timeout
-    // in all community channels, a mute in its own. require_access leaves both
-    // alone so these members can still read. Every caller of this gate is a
-    // write path. The order is fixed: timeout, mute, rules.
-    require_unrestricted(state, user_id, channel_id).await?;
+    let channel = require_participation_but_rules(state, user_id, channel_id).await?;
     require_rules_for_mutation(state, user_id, channel.channel_kind).await?;
     // Nor does a member's AI write before its keeper has accepted the rules.
     if let Some(keeper) = keeper_of(state, user_id).await? {
@@ -640,6 +635,24 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
         })?;
     }
     Ok(channel)
+}
+
+/// `require_participation` without whether the rules are accepted, which reads a file.
+/// For a list that asks about many community rooms, where that answer is the same in each:
+/// it asks `require_community_rules` once.
+pub(crate) async fn require_participation_but_rules(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    let channel = require_access(state, user_id, channel_id).await?;
+    // Timeouts and mutes stop every write path, not only chat messages: a timeout
+    // in all community channels, a mute in its own. require_access leaves both
+    // alone so these members can still read. Every caller of this gate is a
+    // write path. The order is fixed: timeout, mute, rules.
+    require_unrestricted(state, user_id, channel_id).await?;
+    Ok(channel)
+}
+
+/// Whether a person has accepted the rules, as every community room asks it.
+pub(crate) async fn require_community_rules(state: &AppState, user_id: i64) -> Result<()> {
+    require_rules_for_mutation(state, user_id, ChannelKind::Text).await
 }
 
 /// Chat-like writes (forum threads and posts): `require_participation`, and

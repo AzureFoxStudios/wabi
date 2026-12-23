@@ -216,6 +216,12 @@ impl BotConversations {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The person's message that began the conversation this bot post belongs to. `None` when
+    /// an AI began it without a call, or when that is not known.
+    pub fn began_with(&self, message: &str) -> Option<String> {
+        self.data().talk_of.get(message).filter(|talk| !talk.contains(' ')).cloned()
+    }
+
     /// Bot posts stored in this room. Ask it before reading the messages for a `Floor`.
     pub fn posts_so_far(&self, room: &str) -> u64 {
         self.data().rooms.get(room).map_or(0, |room| room.stored)

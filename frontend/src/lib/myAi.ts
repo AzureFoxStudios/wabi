@@ -60,6 +60,8 @@ export type MyAi = {
 	requestId: string;
 	username: string;
 	note: string;
+	/** What the owner wrote when they said no, or empty. */
+	reason: string;
 	status: 'open' | 'approved' | 'denied' | 'retired';
 	/** Microseconds, as everywhere on this server. */
 	createdAt: number;
@@ -95,6 +97,7 @@ export function readMyAis(data: Record<string, unknown>): MyAis | null {
 			requestId: row.requestId as string,
 			username: row.username as string,
 			note: typeof row.note === 'string' ? row.note : '',
+			reason: typeof row.reason === 'string' ? row.reason : '',
 			status: row.status as MyAi['status'],
 			createdAt: typeof row.createdAt === 'number' ? row.createdAt : 0,
 			botUserId: typeof row.botUserId === 'number' ? row.botUserId : null,
