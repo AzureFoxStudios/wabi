@@ -23,12 +23,28 @@ Neither is merged or deployed. Both of those need the owner's explicit go-ahead.
 - Board settings, the canvas colour and formulas are saved; pasted and dropped pictures reach the board.
 - All servers and the desktop menus answer a real click.
 - The recorder and the camera let go of the microphone and camera.
+- An open menu closes on the first Escape.
 - Desktop questions wait for an answer. Before, a ban or a delete could go ahead without one.
 - The note, document and code editors keep their layout in the desktop app.
 
 ## Browser checks
 
-RESULTS
+Run in a windowless browser against a server built from each branch. Three fail on both branches for
+reasons that are not these changes:
+
+- `dm-friends-end-to-end`: that browser has no service worker. Fails on the old code too.
+- `pointer-effects`: nothing is drawn in that browser. Fails the same way on the old code.
+- `build-identity`: needs a server with a version stamp, which a plain build does not have.
+
+Design branch: the other 48 pass. Three needed a second run, alone, after a fix or a cold start:
+`ai-guardrails` (did not skip the new first-time set-up), `workspace` (see below),
+`private-access-and-call-helpers` (the page reloaded while packages were still being prepared).
+
+Urgent fixes: the other 45 pass except `ai-guardrails`, for the same missing step. Its repair is on the
+design branch only, because the rest of that edit fits the new menus.
+
+`workspace` found a real fault that was there before: the tooltip of a tab behind an open menu took the
+Escape key, so the menu needed a second press. Fixed on both branches, with a test.
 
 ## Needs a second AI's review
 
