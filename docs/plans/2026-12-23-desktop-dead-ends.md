@@ -174,3 +174,18 @@ of these four worked. It did find, and this branch repairs:
 - two tests looked at less than they said.
 
 It read the web version's code but did not click through it; the browser checks did.
+
+## 8. What was run
+
+On Linux, with a virtual screen, made-up accounts and a server of its own on this computer:
+
+- the dead ends check on the app as it was (it failed at every point above) and on the repaired
+  app, as a debug and as a release build: all passed. No installer was made;
+- the older checks of the desktop app (own pages, shell): passed;
+- desktop app 93 Rust tests, web app 4,270 tests, 709 document and script tests (160 skipped
+  themselves): none failed;
+- eleven browser checks of the web version, signed file links, gallery, forum, private chats and
+  the kept content of encrypted rooms among them: passed.
+
+Not tried: Windows, macOS, the phone app, a real mail or phone program (a stand-in wrote down what
+it was given), a real YouTube, Spotify or Sketchfab address, a DWG drawing.
