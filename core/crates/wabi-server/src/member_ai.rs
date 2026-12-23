@@ -36,7 +36,7 @@ use crate::{
     error::{AppError, Result},
     member_ai_wake::Wake,
     sidecar_store::{SidecarError, SidecarStore},
-    state::AppState,
+    state::{AppState, PeerAction},
 };
 
 pub const FILE: &str = "bot_requests.json";
@@ -570,6 +570,19 @@ pub async fn staff_refusal(state: &AppState, actor: i64, account: i64) -> Option
         Ok(Some(ai)) if ai.keeper as i64 == actor => Some(StaffRefusal::Own),
         Ok(Some(_)) => (!state.outranks(actor, account).await).then_some(StaffRefusal::Rank),
     }
+}
+
+/// `staff_refusal` for the actions the owner's "Admins can act on other admins"
+/// switch covers: with it on, an admin also reaches the AI of another admin. Never
+/// one of the owner's: those rank 0, so the rank rule alone would let staff through.
+pub async fn staff_refusal_or_peer(state: &AppState, actor: i64, account: i64, peer: Option<PeerAction>) -> Option<StaffRefusal> {
+    let refusal = staff_refusal(state, actor, account).await?;
+    if let (StaffRefusal::Rank, Some(action)) = (refusal, peer) {
+        if !is_the_owners(state, actor, account).await && state.outranks_or_peer(action, actor, account).await {
+            return None;
+        }
+    }
+    Some(refusal)
 }
 
 #[cfg(test)]

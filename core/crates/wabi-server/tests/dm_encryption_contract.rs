@@ -317,6 +317,21 @@ async fn set_room(
     recipients: &[(u64, String)],
     rekey: bool,
 ) -> (StatusCode, Value) {
+    set_room_without(app, state, actor, ch, epoch, recipients, rekey, &[]).await
+}
+
+/// `set_room` by somebody who was told that these AI accounts get no key.
+#[allow(clippy::too_many_arguments)]
+async fn set_room_without(
+    app: &Router,
+    state: &AppState,
+    actor: (u64, &str),
+    ch: &str,
+    epoch: u64,
+    recipients: &[(u64, String)],
+    rekey: bool,
+    ai_accounts: &[u64],
+) -> (StatusCode, Value) {
     let (_, status) = room_status(app, state, actor.0, ch).await;
     let revision = status["currentMembershipRevision"].as_str().unwrap_or("0").to_string();
     let envelopes: Vec<Value> =
@@ -326,7 +341,7 @@ async fn set_room(
         Method::POST,
         &format!("/e2ee/channels/{ch}/{}", if rekey { "rekey" } else { "enable" }),
         &bearer(state, actor.0),
-        json!({"senderDeviceId":actor.1,"epoch":epoch,"membershipRevision":revision,"envelopes":envelopes}),
+        json!({"senderDeviceId":actor.1,"epoch":epoch,"membershipRevision":revision,"envelopes":envelopes,"withoutAiAccountUserIds":ai_accounts}),
     )
     .await
 }
@@ -2741,4 +2756,152 @@ async fn bot_key_cannot_register_an_encryption_device() {
     // The people's chat is as it was, and a person can still add a device.
     assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await, before);
     register_device(&app, &state, room.users[1], &device_id(room.users[1], 2)).await;
+}
+
+/// A person's account that became an AI account, with a device from before that.
+/// Returns its bot credential.
+async fn becomes_ai(state: &AppState, uid: u64) -> String {
+    format!("Bot {}", state.bot_registry.create(uid).await.unwrap().0)
+}
+
+/// The device an AI account registered before that was refused is still stored. It
+/// is not listed, no key is taken for it, and none it was given is handed out.
+#[tokio::test]
+async fn a_stored_device_of_an_ai_account_gets_no_room_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    // Encrypted while all three were people.
+    let room = encrypted_group(&app, &state, "old-ai-device", &["one", "two", "helper"]).await;
+    let ai = room.users[2];
+    let key = becomes_ai(&state, ai).await;
+
+    let (_, seen) = room_status(&app, &state, room.users[0], &room.ch).await;
+    assert!(seen["devices"].as_array().unwrap().iter().all(|device| device["userId"] != ai), "{seen}");
+    assert_eq!((&seen["aiAccountUserIds"], &seen["missingUserIds"], &seen["needsRekey"]), (&json!([ai]), &json!([]), &json!(true)), "{seen}");
+
+    // The key it holds is good for nothing new: no send before a new one.
+    let send = async |sender: usize, epoch: u64| {
+        let content = room.envelope(&app, &state, sender, epoch).await;
+        request(&app, Method::POST, "/messages", &bearer(&state, room.users[sender]), json!({"channel_id":room.ch,"content":content})).await
+    };
+    let (status, body) = send(0, 1).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains("device set changed"), "{body}");
+
+    // A client that still wraps for it is refused, and nothing changes.
+    let everyone = room.recipients(&[0, 1, 2]);
+    assert_eq!(set_room(&app, &state, room.device(0), &room.ch, 2, &everyone, true).await.0, StatusCode::BAD_REQUEST);
+    let swapped = room.recipients(&[0, 2]);
+    assert_eq!(set_room(&app, &state, room.device(0), &room.ch, 2, &swapped, true).await.0, StatusCode::CONFLICT);
+    assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await.1["epoch"], 1);
+
+    // The AI itself: not handed the key of before, and it changes no key.
+    let path = format!("/e2ee/channels/{}", room.ch);
+    let (status, own) = request(&app, Method::GET, &path, &key, Value::Null).await;
+    assert_eq!((status, &own["keyEnvelopes"]), (StatusCode::OK, &json!([])), "{own}");
+    let revision = seen["currentMembershipRevision"].clone();
+    let wraps: Vec<Value> = room.recipients(&[0, 1]).iter().map(|(uid, device)| wrapped(*uid, device, &room.devices[2])).collect();
+    let (status, body) = request(&app, Method::POST, &format!("{path}/rekey"), &key,
+        json!({"senderDeviceId":room.devices[2],"epoch":2,"membershipRevision":revision,"envelopes":wraps})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // The people go on without it.
+    let (status, body) = set_room(&app, &state, room.device(0), &room.ch, 2, &room.recipients(&[0, 1]), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for sender in [0, 1] {
+        let (status, body) = send(sender, 2).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+/// A group with an AI account in it can be encrypted. The AI stays a member and is
+/// named, gets no key, and cannot post, add files or open albums there.
+#[tokio::test]
+async fn a_group_with_an_ai_account_is_encrypted_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let (one, two, ai) = (user(&state, "enc-one").await, user(&state, "enc-two").await, user(&state, "enc-helper").await);
+    let key = becomes_ai(&state, ai).await;
+    let ch = "group-enc-ai";
+    state.wdb.create_group(ch, "enc-ai", one, &[one, two, ai]).await.unwrap();
+    let recipients = [(one, device_id(one, 1)), (two, device_id(two, 1))];
+    register_device(&app, &state, one, &recipients[0].1).await;
+
+    // A person without a device is waited for in any case.
+    let enable = async |to: &[(u64, String)], without: &[u64]| set_room_without(&app, &state, (one, &recipients[0].1), ch, 1, to, false, without).await;
+    let (_, seen) = room_status(&app, &state, one, ch).await;
+    assert_eq!((&seen["missingUserIds"], &seen["aiAccountUserIds"]), (&json!([two, ai]), &json!([ai])), "{seen}");
+    assert_eq!(enable(&recipients[..1], &[ai]).await.0, StatusCode::CONFLICT);
+    register_device(&app, &state, two, &recipients[1].1).await;
+    // An app that does not know about this goes on waiting, and does not shut the AI
+    // out behind everybody's back. Nor does one that was told of another AI.
+    assert_eq!(room_status(&app, &state, one, ch).await.1["missingUserIds"], json!([ai]));
+    for told in [&[][..], &[two], &[ai, 999]] {
+        let (status, body) = enable(&recipients, told).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{told:?} {body}");
+    }
+    assert_eq!(room_status(&app, &state, one, ch).await.1["enabled"], false);
+    let (status, body) = enable(&recipients, &[ai]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, seen) = room_status(&app, &state, two, ch).await;
+    assert_eq!((&seen["enabled"], &seen["needsRekey"], &seen["aiAccountUserIds"]), (&json!(true), &json!(false), &json!([ai])), "{seen}");
+    assert!(seen["memberUserIds"].as_array().unwrap().contains(&json!(ai)), "it stays a member: {seen}");
+    let content = envelope(ch, 1, seen["currentMembershipRevision"].as_str().unwrap(), &recipients[1].1);
+    let (status, body) = request(&app, Method::POST, "/messages", &bearer(&state, two), json!({"channel_id":ch,"content":content})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let before = stored(&state, ch).await;
+    let (status, body) = request(&app, Method::POST, "/bot/send-message", &key, json!({"channel_id":ch,"content":"hello"})).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let opaque = json!({"fileName":format!("e2ee-{}.wabi", uuid::Uuid::new_v4()),"fileSize":4,"mimeType":"application/octet-stream","channelId":ch});
+    let (status, body) = request(&app, Method::POST, "/upload/resumable/init", &key, opaque.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(request(&app, Method::POST, "/upload/resumable/init", &bearer(&state, one), opaque).await.0, StatusCode::OK);
+    assert_eq!(stored(&state, ch).await, before);
+
+    // Albums are readable for every member, so they stay closed while the AI is here,
+    // whoever agrees. The AI does not agree to anything.
+    let agree = async |who: &str| request(&app, Method::POST, &format!("/e2ee/channels/{ch}/albums-agreement"), who, json!({"agree":true})).await;
+    assert_eq!(agree(&key).await.0, StatusCode::FORBIDDEN);
+    for person in [one, two] {
+        let (status, body) = agree(&bearer(&state, person)).await;
+        assert_eq!((status, &body["albumsAgreed"]), (StatusCode::OK, &json!(false)), "{body}");
+    }
+    let album = async || request(&app, Method::POST, "/albums", &bearer(&state, one), json!({"scopeType":"dm","scopeId":ch,"name":"trip"})).await;
+    let (status, body) = album().await;
+    assert!(status == StatusCode::FORBIDDEN && body.to_string().contains("AI account"), "{body}");
+    assert_eq!(room_status(&app, &state, one, ch).await.1["albumsAgreed"], false);
+    state.wdb.remove_channel_member(ch, ai).await.unwrap();
+    assert_eq!(album().await.0, StatusCode::OK);
+}
+
+/// One person and an AI: encryption would leave them alone, so the chat waits for the
+/// person's own choice, as before. If the others left later, that person can go on.
+#[tokio::test]
+async fn one_person_with_an_ai_account_is_not_encrypted_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let (one, ai) = (user(&state, "alone-one").await, user(&state, "alone-helper").await);
+    becomes_ai(&state, ai).await;
+    let device = device_id(one, 1);
+    register_device(&app, &state, one, &device).await;
+    let ch = "group-alone-ai";
+    state.wdb.create_group(ch, "alone-ai", one, &[one, ai]).await.unwrap();
+    let mine = [(one, device.clone())];
+    assert_eq!(room_status(&app, &state, one, ch).await.1["missingUserIds"], json!([ai]));
+    let (status, body) = set_room_without(&app, &state, (one, &device), ch, 1, &mine, false, &[ai]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let two = user(&state, "alone-two").await;
+    let others = device_id(two, 1);
+    register_device(&app, &state, two, &others).await;
+    state.wdb.add_channel_member(ch, two, MemberRole::Member).await.unwrap();
+    assert_eq!(set_room_without(&app, &state, (one, &device), ch, 1, &[mine[0].clone(), (two, others)], false, &[ai]).await.0, StatusCode::OK);
+    state.wdb.remove_channel_member(ch, two).await.unwrap();
+    assert_eq!(room_status(&app, &state, one, ch).await.1["missingUserIds"], json!([]));
+    let (status, body) = set_room(&app, &state, (one, &device), ch, 2, &mine, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

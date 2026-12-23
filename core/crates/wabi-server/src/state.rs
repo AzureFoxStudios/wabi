@@ -510,6 +510,8 @@ pub enum PeerAction {
     /// report, or end either. Not what the owner placed, nor what has no
     /// record of who placed it.
     ChannelRestriction,
+    /// Take another admin's own AI out of a community room both can open.
+    RemoveAiFromRoom,
 }
 
 /// How word filters (safety rules) treat an admin's own message: the owner's
@@ -1254,6 +1256,8 @@ impl AppState {
     /// refuses, it allows `actor` on `target` only if both rank exactly admin
     /// (2), they are different accounts, neither is the owner, and the owner's
     /// `staff_peer_actions` switch reads on (`admin_peer_actions_granted`).
+    /// A member's AI counts as its keeper here too, so the switch reaches the AI
+    /// of another admin, never the actor's own and never one of the owner's.
     ///
     /// It reads `owner_user_id`, so it must never be called from a fn that
     /// runs the payments admission (`PaymentAdmission` / `may_act_on` /
@@ -1265,6 +1269,10 @@ impl AppState {
         if self.outranks_with_owner(owner, actor, target).await {
             return true;
         }
+        let target = match crate::member_ai::behind(self, target).await {
+            Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+            Err(crate::member_ai::Unknown) => return false,
+        };
         if actor == target || owner == Some(target) || owner == Some(actor) {
             return false;
         }

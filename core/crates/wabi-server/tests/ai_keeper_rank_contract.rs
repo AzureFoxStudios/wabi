@@ -76,7 +76,7 @@ async fn report_actions_follow_the_keepers_rank() {
     let r = ranked().await;
     let w = &r.w;
     let refused = [
-        (w.moderator, &r.admins), (r.mod2, &r.mods), (r.mod2, &r.admins), (r.admin2, &r.admins),
+        (w.moderator, &r.admins), (r.mod2, &r.mods), (r.mod2, &r.admins),
         (w.moderator, &r.plain), (w.admin, &r.plain), (w.moderator, &r.mods), (w.admin, &r.admins),
     ];
     for peers in [false, true] {
@@ -84,8 +84,14 @@ async fn report_actions_follow_the_keepers_rank() {
             let on = json!({"adminsOnAdmins": true});
             assert_eq!(w.proven(Method::POST, "/admin/policies/staff_peer_actions", on).await.0, 200);
         }
-        for (who, bot) in refused {
-            for kind in ["channel_timeout", "channel_ban", "server_ban", "lift_channel_timeout"] {
+        // Another admin's AI: only with the owner's switch, and even then not from the server.
+        for kind in ["channel_timeout", "lift_channel_timeout", "channel_ban", "lift_channel_ban"] {
+            let (status, why) = r.act(r.admin2, r.admins.id, kind).await;
+            assert_eq!(status, if peers { 200 } else { 403 }, "{kind}: {why}");
+        }
+        for (who, bot) in refused.into_iter().chain([(r.admin2, &r.admins)]) {
+            let only = if who == r.admin2 { &["server_ban", "lift_server_ban"][..] } else { &["channel_timeout", "channel_ban", "server_ban", "lift_channel_timeout"] };
+            for kind in only.iter().copied() {
                 let (status, why) = r.act(who, bot.id, kind).await;
                 assert_eq!(status, 403, "{who} {kind} on {}: {why}", bot.id);
             }
@@ -104,7 +110,7 @@ async fn report_actions_follow_the_keepers_rank() {
     // The same for its timeouts from the profile.
     let timeouts = |who: u64, bot: u64| w.call(Method::GET, Box::leak(format!("/server-center/members/{bot}/timeouts").into_boxed_str()), Box::leak(w.person(who).into_boxed_str()), Value::Null);
     let lift = |who: u64, bot: u64| w.call(Method::POST, Box::leak(format!("/server-center/members/{bot}/timeouts/lift").into_boxed_str()), Box::leak(w.person(who).into_boxed_str()), json!({}));
-    for (who, bot, may) in [(r.admin2, &r.admins, 403), (w.moderator, &r.mods, 403), (w.moderator, &r.members, 200), (w.owner, &r.plain, 200)] {
+    for (who, bot, may) in [(r.mod2, &r.admins, 403), (w.moderator, &r.mods, 403), (w.moderator, &r.members, 200), (w.owner, &r.plain, 200)] {
         assert_eq!((timeouts(who, bot.id).await.0, lift(who, bot.id).await.0), (may, may));
     }
     // Staff see that an AI of the owner is timed out, and end only what a word filter did.
@@ -186,6 +192,8 @@ async fn socket_ban_follows_keeper_rank() {
     let r = ranked().await;
     let w = &r.w;
     let app = with_sockets(w);
+    // Server bans stay the owner's with the switch on, as for an admin.
+    admins_on_admins(w, true).await;
     let (mut admin, mut admin2, mut owner) = (socket(w, &app, w.admin).await, socket(w, &app, r.admin2).await, socket(w, &app, w.owner).await);
     let banned = |bot: u64| async move { w.state.get_blacklist().await.unwrap().is_user_banned(bot as i64).await.is_some() };
     macro_rules! ban {
@@ -243,4 +251,66 @@ async fn staff_remove_ai_from_room() {
     assert_eq!(lines.len(), 1);
     assert_eq!((lines[0]["actorUserId"].as_u64(), lines[0]["reason"].as_str()), (Some(w.moderator), Some("too loud")));
     assert_eq!(r.take_out(w.owner, r.plain.id, &r.room).await, (200, json!({"removed": true})));
+}
+
+async fn admins_on_admins(w: &World, on: bool) {
+    assert_eq!(w.proven(Method::POST, "/admin/policies/staff_peer_actions", json!({"adminsOnAdmins": on})).await.0, 200);
+}
+
+/// While the owner's "Admins can act on other admins" is on, an admin also acts on
+/// another admin's AI, as far as on that admin: not on what the owner placed, not on
+/// the case, not on their own AI, and moderators gain nothing.
+#[tokio::test]
+async fn admins_act_on_each_others_ais_only_while_the_owner_lets_them() {
+    let r = &ranked().await;
+    let w = &r.w;
+    let timeouts = |who: u64| async move { w.call(Method::GET, &format!("/server-center/members/{}/timeouts", r.admins.id), &w.person(who), Value::Null).await };
+    let lift = |who: u64| async move { w.call(Method::POST, &format!("/server-center/members/{}/timeouts/lift", r.admins.id), &w.person(who), json!({})).await };
+    let offered = |who: u64| async move {
+        let (status, list) = w.call(Method::GET, &format!("/channels/{}/ai-accounts", r.room), &w.person(who), Value::Null).await;
+        assert_eq!(status, 200, "{list}");
+        list["accounts"].as_array().unwrap().iter().filter(|row| row["canRemove"] == true).filter_map(|row| row["id"].as_u64()).collect::<Vec<_>>()
+    };
+    let rank = |action: wabi_server::state::PeerAction, who: u64, bot: u64| w.state.outranks_or_peer(action, who as i64, bot as i64);
+    use wabi_server::state::PeerAction::*;
+
+    assert_eq!((timeouts(r.admin2).await.0, lift(r.admin2).await.0, r.take_out(r.admin2, r.admins.id, &r.room).await.0), (403, 403, 403));
+    assert!(!offered(r.admin2).await.contains(&r.admins.id));
+
+    admins_on_admins(w, true).await;
+    let all = offered(r.admin2).await;
+    assert!([r.admins.id, r.mods.id, r.members.id].iter().all(|bot| all.contains(bot)) && !all.contains(&r.plain.id), "{all:?}");
+    assert!(!offered(w.admin).await.contains(&r.admins.id), "their own");
+    assert!(!offered(r.mod2).await.contains(&r.mods.id), "a moderator");
+
+    // What the owner placed stays the owner's to lift or replace.
+    assert_eq!(r.act(w.owner, r.admins.id, "channel_timeout").await.0, 200);
+    let (status, seen) = timeouts(r.admin2).await;
+    assert_eq!((status, seen["canLift"].as_bool()), (200, Some(false)), "{seen}");
+    assert_eq!((lift(r.admin2).await.0, r.act(r.admin2, r.admins.id, "channel_timeout").await.0), (403, 403));
+    assert_eq!(lift(w.owner).await.0, 200);
+    assert_eq!(r.act(r.admin2, r.admins.id, "channel_timeout").await.0, 200);
+    assert_eq!(lift(w.admin).await.0, 403, "its keeper");
+    assert_eq!(lift(r.admin2).await.0, 200);
+
+    // The case itself stays with a higher rank, as for a report about that admin.
+    assert_eq!(r.resolve(r.admin2, r.admins.id).await.0, 403);
+
+    for (action, who, bot, may) in [
+        (CommunityContent, r.admin2, &r.admins, true), (VoiceModeration, r.admin2, &r.admins, true),
+        (CommunityContent, w.admin, &r.admins, false), (RemoveAiFromRoom, w.admin, &r.admins, false),
+        (RemoveAiFromRoom, r.mod2, &r.mods, false), (ChannelRestriction, w.moderator, &r.admins, false),
+    ] {
+        assert_eq!(rank(action, who, bot.id).await, may, "{action:?} {who} {}", bot.id);
+    }
+    assert_eq!(r.take_out(w.admin, r.admins.id, &r.room).await.0, 403);
+    assert_eq!(r.take_out(r.admin2, r.plain.id, &r.room).await.0, 403);
+    assert_eq!(r.take_out(r.admin2, r.admins.id, &r.room).await, (200, json!({"removed": true})));
+
+    // Unreadable, or its keeper became the owner: the switch reaches nobody.
+    *w.state.owner_user_id.write().await = Some(w.admin as i64);
+    assert_eq!(r.act(r.admin2, r.admins.id, "channel_timeout").await.0, 403);
+    *w.state.owner_user_id.write().await = Some(w.owner as i64);
+    std::fs::write(w.file(FILE), "not json").unwrap();
+    assert_eq!(r.act(r.admin2, r.admins.id, "channel_timeout").await.0, 503);
 }
