@@ -97,8 +97,8 @@ Refusing a bot key by its shape is sound: only the server's own secret makes a t
 passes. HTTP and the socket for the state of calls refused all of these already. No normal
 way was found to get a signed token for a bot that was made as a bot.
 
-Two test files about room news (`room_news_contract`, `room_news_attacks_contract`) and one
-about Lore role news had connected bot accounts with such signed tokens. They now say that
+Two test files about room news (`room_news_contract`, `room_news_attacks_contract`), one
+about Lore role news and one test in `channel_access_contract` had connected bot accounts with such signed tokens. They now say that
 the bot and the AI account are turned away, which is more than what they checked before
 (that these hear less than people).
 
@@ -218,3 +218,14 @@ It found no way for a guest around the Lore switch, none for a bot to a live con
 damaged registry taken for an empty one, and no reversed order of locks. The repairs were
 checked by tests, not by a second review. It did not run a browser, a real Caddy or the port
 measurements.
+
+## The last full run
+
+All Rust tests of the workspace, after the repairs and with the newest
+`claude/bold-pasteur-gfch5s` merged in: 3656 passed, 15 failed. 13 are the known failures of
+this sandbox (no IPv6, root user, no embedded app). One was the test about bots in the list of
+members, which connected a bot; it was corrected afterwards and passes. One,
+`connect_handler_rechecks_a_socket_revoked_between_authorisation_and_insertion`, failed once in
+the busy run and then passed 222 runs in a row, 192 of them eight at a time. From reading,
+it is a race in the test between two steps this work did not touch; the older code was not
+run as often to compare. The Lore tests with their feature: only the 5 known library failures.
