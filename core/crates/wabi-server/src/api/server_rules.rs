@@ -258,6 +258,10 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
 
     // ── Joining ─────────────────────────────────────────────────────────────
     rows.extend(joining(state, &policies));
+    rows.push(Rule::new("joining", "guest_access_opening", "admin_policies.json#guest_access_opening", "settings:admin")
+        .admins_too(false, state.admins_may_open_guest_access().await)
+        .read_as(policies.switch("guest_access_opening", "adminsMayOpen"))
+        .owner_only());
     rows.push(raid_mode(data_dir, center.as_ref().ok()));
     let center_reading = if center.is_ok() { Reading::Ok } else { Reading::Unreadable };
     rows.push(Rule::new("joining", "rules_acknowledgement", "server_center.json#communityRules.requireAckBeforePosting", "admin:moderation")
@@ -383,8 +387,7 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         rows.push(Rule::new("ai", id, "admin_policies.json#ai_conversation_limits", "admin:ai")
             .number(default, now, most).read_as(limits_reading).owner_only());
     }
-    // The app has no switch for this one yet.
-    rows.push(Rule::new("ai", "bot_blob_downloads", "admin_policies.json#bot_blob_downloads", "none")
+    rows.push(Rule::new("ai", "bot_blob_downloads", "admin_policies.json#bot_blob_downloads", "admin:storage")
         .on_off(true, state.bot_blob_downloads_allowed().await)
         .read_as(policies.switch("bot_blob_downloads", "botsMayDownload"))
         .owner_only());
@@ -577,6 +580,9 @@ mod tests {
         "server_center.json#reports", "server_center.json#rulesAcknowledged", "server_center.json#communityRolesRevision",
         "server_center.json#memberActions",
         "server_center.json#memberCommunityRoles", "server_center.json#welcomePending",
+        // Whether the owner went through the first-time set-up. Not named under
+        // "Also set elsewhere", which admins read too.
+        "server_center.json#ownerSetupPending",
         // The word filters themselves: the page shows how many are on.
         "server_center.json#safety.rules",
         // The rules text: the page shows whether there is one.

@@ -420,6 +420,7 @@ fn policy_rules() -> Vec<(&'static str, &'static str, Value, Value, Value)> {
     vec![
         ("staff_peer_actions", "staff_peer_actions", json!({"adminsOnAdmins": true}), json!("on"), json!("off")),
         ("report_handling", "report_handling", json!({"moderatorsHandle": false}), json!("admins_only"), json!("admins_only")),
+        ("guest_access_opening", "guest_access_opening", json!({"adminsMayOpen": true}), json!("owner_admins"), json!("owner_only")),
         ("channel_deletion", "channel_deletion", json!({"adminsMayDelete": true}), json!("owner_admins"), json!("owner_only")),
         ("call_helper_machines", "call_helper_machines", json!({"adminsMayAdd": false}), json!("owner_only"), json!("owner_only")),
         ("look_alike_names", "account_names", json!({"refuseLookAlikes": false}), json!("off"), json!("on")),

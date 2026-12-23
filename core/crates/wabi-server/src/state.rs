@@ -1325,6 +1325,14 @@ impl AppState {
         self.owner_relaxed_to("channel_deletion", "adminsMayDelete", true).await
     }
 
+    /// The owner's `guest_access_opening` setting ("Admins can turn guest
+    /// access on"). Never ask it about the owner: they always may. The save of
+    /// the join setting reads the same field itself, under the settings lock
+    /// (`api::admin`).
+    pub async fn admins_may_open_guest_access(&self) -> bool {
+        self.owner_relaxed_to("guest_access_opening", "adminsMayOpen", true).await
+    }
+
     /// The owner's `account_names` setting ("Refuse names that look like
     /// another account's name"), only read: `sync_name_rule` applies it.
     pub async fn look_alike_names_refused(&self) -> bool {
