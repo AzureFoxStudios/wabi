@@ -6,6 +6,7 @@
 	import PolicySwitchRow from './PolicySwitchRow.svelte';
 </script>
 
+<div class="row">
 <PolicySwitchRow
 	id="bot-blob-downloads"
 	store={botBlobDownloads}
@@ -15,3 +16,8 @@
 	askPassword
 	canChange={$currentUser?.highestRole?.toLowerCase() === 'owner'}
 />
+</div>
+
+<style>
+	.row { margin: 14px 0; }
+</style>

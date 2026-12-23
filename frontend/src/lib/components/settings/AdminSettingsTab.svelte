@@ -206,7 +206,6 @@
 				</div>
 				{#if pendingClose}
 					<div class="admin-join__departure">
-						{#if guestSwitch.hintKeys.includes('ast.guest_off_owner_reopens')}<p class="admin-join__note">{$t('ast.guest_off_owner_reopens')}</p>{/if}
 						<GuestDepartureChoice id="admin-join-departure" bind:value={departure} disabled={policySaving} />
 						<div class="admin-join__buttons">
 							<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={policySaving} onclick={() => pendingClose && void savePolicy(pendingClose, departure)}>{$t('ast.departure_confirm')}</button>

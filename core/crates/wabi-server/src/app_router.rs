@@ -364,6 +364,8 @@ fn build_cors_layer() -> CorsLayer {
             // uploads send each chunk with x-upload-token; Lore saves send If-Match.
             axum::http::header::HeaderName::from_static(UPLOAD_TOKEN_HEADER),
             axum::http::header::HeaderName::from_static(crate::device_proof::DEVICE_PROOF_HEADER),
+            // Without it no change that asks for the password again can be sent.
+            axum::http::header::HeaderName::from_static(crate::auth_extractor::STEPUP_HEADER),
             axum::http::header::IF_MATCH,
             axum::http::header::IF_NONE_MATCH,
         ])
@@ -435,12 +437,12 @@ mod cors_tests {
             .uri("/api/upload/resumable/chunk?uploadId=x&offset=0")
             .header("origin", "tauri://localhost")
             .header("access-control-request-method", "PUT")
-            .header("access-control-request-headers", "authorization,x-upload-token,if-match")
+            .header("access-control-request-headers", "authorization,x-upload-token,if-match,x-stepup-token")
             .body(axum::body::Body::empty())
             .unwrap();
         let response = service.ready().await.unwrap().call(request).await.unwrap();
         let allowed = response.headers().get("access-control-allow-headers").unwrap().to_str().unwrap().to_ascii_lowercase();
-        for header in ["authorization", "x-upload-token", "if-match", "if-none-match", "range"] {
+        for header in ["authorization", "x-upload-token", "if-match", "if-none-match", "range", "x-stepup-token"] {
             assert!(allowed.split(',').any(|h| h.trim() == header), "{header} missing from {allowed}");
         }
         assert_eq!(response.headers().get("access-control-allow-origin").unwrap(), "tauri://localhost");

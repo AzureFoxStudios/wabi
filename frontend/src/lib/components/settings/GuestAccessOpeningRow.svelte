@@ -7,6 +7,7 @@
 	let { owner }: { owner: boolean } = $props();
 </script>
 
+<div class="row">
 <PolicySwitchRow
 	id="guest-access-opening"
 	store={guestAccessOpening}
@@ -14,3 +15,8 @@
 	hint={$_('ast.guest_opening_hint')}
 	canChange={owner}
 />
+</div>
+
+<style>
+	.row { margin: 14px 0; }
+</style>
