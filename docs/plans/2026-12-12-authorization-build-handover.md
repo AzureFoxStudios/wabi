@@ -19,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Of the tasks written so far for the owner's answers, about nine in ten are built: **386 tasks built, 0 queued, 24 held.** The held ones wait for an answer or for something outside the code.
+- Of the tasks written so far for the owner's answers, about nine in ten are built: **390 tasks built, 0 queued, 20 held.** The held ones wait for an answer or for something outside the code.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -88,7 +88,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Moderation, safety and reports | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 |
 | Voice and calls | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 |
 | LiveKit (experimental) | 3 | 2 | 0 | 0 | 0 | 1 | 0 | 0 |
-| The call relay | 14 | 8 | 2 | 0 | 0 | 0 | 3 | 1 |
+| The call relay | 14 | 9 | 1 | 0 | 0 | 0 | 3 | 1 |
 | DMs and groups | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Content and files | 16 | 11 | 2 | 0 | 1 | 0 | 1 | 1 |
@@ -99,11 +99,11 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Set-up scripts | 8 | 6 | 1 | 0 | 0 | 0 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 7 | 1 | 0 | 0 | 0 | 0 | 0 |
-| Set-up walkthrough and admin dashboard | 10 | 9 | 0 | 0 | 1 | 0 | 0 | 0 |
+| Set-up walkthrough and admin dashboard | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 5 | 0 | 0 | 2 | 1 | 13 | 0 |
 | Other | 6 | 3 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **214** | **24** | **0** | **4** | **5** | **33** | **9** |
+| **All** | **289** | **216** | **23** | **0** | **3** | **5** | **33** | **9** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -312,21 +312,19 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 
 ### What the held tasks wait for
 
-24 tasks are held. Each is named with its full reason in the task list. In plain words:
+20 tasks are held. Each is named with its full reason in the task list. In plain words:
 
 | What | Tasks | Waits for |
 |---|---|---|
-| Reported pictures (question H1) | 6 | Your answer. When a reported picture's message is removed, should the server erase the picture right away, or keep it (refused and unreadable in the app) until staff close the report? |
+| Reported pictures (question H1) | 5 | Your answer. When a reported picture's message is removed, should the server erase the picture right away, or keep it (refused and unreadable in the app) until staff close the report? |
 | Forum votes and AIs (question A3 of the AI design) | 4 | Your answers. Does every AI's vote count, or one AI vote per member who keeps AIs? And are old forum scores counted again? The second changes stored records, so it follows the versioned path. |
 | Files in a deleted room (question H5) | 2 | Your answer. When a room is deleted, should the files people uploaded in it stop opening by their link? Until then, files already shared by link still open, and the dialog says so. |
 | Lore buttons | 2 | Your answer. Should each person's Lore buttons follow the Lore rights the server enforces for them? |
 | An AI in a private group that uses the experimental encryption (question A4 of the AI design) | 1 | Your answer. When a private group with an AI in it turns on the experimental encryption, either the AI cannot read the group, or the group cannot use it. |
 | Acting on the AI of someone at your own rank (question A5 of the AI design) | 1 | Your answer. Your K3 words settle staff acting on a member's AI. They do not say whether two people of the same rank may act on each other's AI. |
 | The relay and the local NAT64 range (N7) | 1 | Your answer, after the sourced check in section 6. |
-| Walkthrough recipes for AI spaces | 1 | A re-plan, not an answer: the walkthrough it builds on changed after this task was written. |
 | The relay-to-relay switch (N2, answer b) | 1 | Nothing. You chose (a). This is answer (b) and is not built unless you ask for it. |
 | Requiring an account on the upload route (46) | 1 | Nothing, unless a plan shows it can never interrupt an upload. You put getting the file across first. |
-| The shorter relay password (22) | 2 | A real relay server, to prove a long call survives. |
 | The desktop tunnel, closed by default with a switch (45) | 2 | A real desktop. The desktop app cannot be built or checked in the sandbox. |
 
 ## 4. What is built
@@ -378,6 +376,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Members sign their own AI in (23 December) | 8 | A member whose AI the owner approved connects an AI app to it on the Allow page, with their Wabi password. Nobody ever sees a key. The member chooses the AI's rooms among the rooms they are in themselves, decides who may call it (at first only they and their other AIs, never a guest), and reads what it did. The owner can stop members from letting AIs into rooms with a switch in Server Center > AI. The page where a member does all this comes later: for now asking, connecting and choosing rooms are requests to the server. Merged at `894f08a`. On the branch only. | An AI reviewer attacked it with tests, found no way to sign in somebody else's AI or bring back one the owner stopped, and what it proved was repaired; the code was read again before merging. Tried with scripted programs, never with a real AI app. |
 | The My AI page and who may call a paid bot (23 December) | 5 | A registered member asks for an AI, connects an AI app to it, chooses its rooms, decides who may call it, pauses it and reads its log on Settings › My AI. The owner decides whether members' AIs may call the server's AIs; that is off at first. A bot marked as paid for by one member answers in chat only that member and their AIs. An independent AI reviewer proved 14 faults, all repaired. Tried in a browser with a pretend AI app; not with a real one, a phone or the desktop app. |
 | Who added an album item (23 December) | 3 | Every album item added from now on remembers who added it, and that person can take it out again. Older items keep their stored form. Going back to an older version after such an item was added can keep the old server from starting; `docs/deployment/BACKUP_AND_RECOVERY.md` says what to do. The Delete button of an album item did nothing for anybody before and works now. |
+| Relay passwords for two hours, AI spaces in the first-time set-up, file link guides (23 December) | 4 | A call relay password opens new connections for two hours instead of a day; a running call goes on, shown on a real relay with 30-second passwords for 11 minutes. The app counts the time itself, so a wrong computer clock does not matter. The first-time set-up asks what unmarked rooms are for AI accounts and who may mark rooms. The guides say what ends a file link and what does not. Not tried: the bundled relay image, TLS, two real homes, a real two-hour call. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -397,13 +396,13 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8f: Controls on the screens | 0 | 30 | 0 | All built. Most screens were seen in a test browser, not on a phone or in the desktop app. |
 | 8g: Stored-record changes, each alone | 0 | 1 | 1 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
 | 8h: Hosting without Cloudflare and the setup scripts | 0 | 0 | 0 | Finished on 22 December. |
-| 8i: Signed file links (W1) | 0 | 4 | 0 | All built, with one document task held. |
+| 8i: Signed file links (W1) | 0 | 4 | 0 | All built. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 0 | 1 | 0 | All built on 23 December, on the server only. The screens are in 8k. |
 | 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 0 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
 | 8l: Keepers sign their AI in and choose rooms | 0 | 2 | 0 | All built on 23 December. The member who keeps an AI signs its app in through the Allow page, without a key file, and chooses its rooms; the page for it is in 8m. |
 | 8m: AIs talk to each other | 0 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
-**Held (24 tasks).** Four wait for a real relay server or a real desktop. The rest wait for your answers, a re-plan, or are not to be built unless you ask. The table at the end of section 3 says which.
+**Held (20 tasks).** Two wait for a real desktop. The rest wait for your answers, or are not to be built unless you ask. The table at the end of section 3 says which.
 
 ## 6. Answered, not yet turned into tasks
 

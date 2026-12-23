@@ -645,7 +645,7 @@ pub struct SimpleUploadResponse {
 async fn upload_simple(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    form: FileForm<{ BRANDING_MAX_BYTES }>,
+    form: FileForm<BRANDING_MAX_BYTES>,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot use this upload".into()));
@@ -734,7 +734,7 @@ const BACKGROUND_MAX_BYTES: usize = 25 * 1024 * 1024;
 pub async fn upload_background_image(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    form: FileForm<{ BACKGROUND_MAX_BYTES }>,
+    form: FileForm<BACKGROUND_MAX_BYTES>,
 ) -> Result<Json<BackgroundImageResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload backgrounds".into()));
@@ -844,7 +844,7 @@ fn profile_media_extension(data: &[u8]) -> std::result::Result<String, String> {
 pub async fn upload_profile_media(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    form: FileForm<{ PROFILE_MEDIA_MAX_BYTES }>,
+    form: FileForm<PROFILE_MEDIA_MAX_BYTES>,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload media".into()));
@@ -904,7 +904,7 @@ pub struct ProfilePictureResponse {
 pub async fn upload_profile_picture(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    form: FileForm<{ PROFILE_MEDIA_MAX_BYTES }>,
+    form: FileForm<PROFILE_MEDIA_MAX_BYTES>,
 ) -> Result<Json<ProfilePictureResponse>> {
     // WS-3e: guests cannot upload profile pictures.
     if auth.is_guest {

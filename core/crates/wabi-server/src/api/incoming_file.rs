@@ -17,6 +17,9 @@ const REST_OF_THE_FORM: usize = 64 * 1024;
 /// A form with one file of at most `LIMIT` bytes. The limit is on the request:
 /// the form reader reads ahead as fast as the sender sends, so to stop asking
 /// it for more would not stop it.
+///
+/// Give `LIMIT` as a plain name. scripts/security/generate_authz_matrix.py takes
+/// the first `{` after a handler's name for the start of its body.
 pub struct FileForm<const LIMIT: usize>(Multipart);
 
 pub struct FormFile {

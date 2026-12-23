@@ -283,7 +283,7 @@ async fn upload_whiteboard_image(
     State(state): State<Arc<AppState>>,
     Path(board_id): Path<String>,
     auth: AuthUser,
-    form: FileForm<{ MAX_IMAGE_UPLOAD_BYTES }>,
+    form: FileForm<MAX_IMAGE_UPLOAD_BYTES>,
 ) -> Result<impl IntoResponse> {
     // Auth check
     let user_id = auth.user_id;
@@ -408,7 +408,7 @@ async fn upload_whiteboard_font(
     State(state): State<Arc<AppState>>,
     Path(board_id): Path<String>,
     auth: AuthUser,
-    form: FileForm<{ MAX_FONT_UPLOAD_BYTES }>,
+    form: FileForm<MAX_FONT_UPLOAD_BYTES>,
 ) -> Result<impl IntoResponse> {
     let user_id = auth.user_id;
     if auth.is_guest {
