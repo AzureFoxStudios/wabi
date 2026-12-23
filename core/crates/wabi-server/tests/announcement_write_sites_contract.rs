@@ -86,6 +86,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/lore.rs", "snapshot", Contribution, "adds or changes something others in the room see"),
     ("api/lore.rs", "unlock_file", Removal, "lets go of a lock; nothing in the repository changes"),
     ("api/lore.rs", "update_repo", Contribution, "adds or changes something others in the room see"),
+    ("api/member_ai_rooms.rs", "require_placeable", CheckedAfter, "puts an AI in the member list and publishes nothing; what the AI writes then meets require_contribution or require_announcement_poster"),
     ("api/project_runs.rs", "admission", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "create", KindNeverAnnouncement, "require_project comes first"),
     ("bot_sponsor.rs", "requester_is_out", KindNeverAnnouncement, "asked for a run of a Project, whose handler has checked that it is one"),

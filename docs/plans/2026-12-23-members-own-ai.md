@@ -251,3 +251,9 @@ one back that the owner stopped, or to get one into a room its keeper cannot ope
 
 Kept, and written down: a keeper can let the AI in again after staff took it out (a room ban holds), and can open again what the owner closed (the owner's pause holds).
 Both follow the records. An AI that is open to people can be used to call the same keeper's other AI while `myOtherAis` is on.
+
+## Tests of part two
+
+Full server run on 23 December, after the repairs: 2257 passed, 4 failed. Three of those fail in this kind of sandbox without IPv6 and as the root user. The fourth was a list of
+reviewed write places that lacked the new route for rooms; it was added with its reason, and that test then passed alone. Not tried: a real AI app or model, a server behind a real proxy, an older server program with
+these files, a real phone.
