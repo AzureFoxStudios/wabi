@@ -123,6 +123,12 @@ server held it. Another program and four kinds of web page were tried against bo
 Not tried: Windows, macOS, a call with sound over the tunnel, a video file, a drawing on the
 whiteboard, an AI answer, a custom emoji. They use the same ways out of the page.
 
+Last run, after the review: 108 tests of the desktop app and 717 document and 181 script tests, none
+failed; 4,350 tests of the web app, where only the spreadsheet file fails, because its package cannot
+be downloaded in this sandbox; 2,285 tests of the server, 3 failed (no file of the server is changed
+here, and the three are known from the audit's earlier runs). The checks of the desktop app's own
+pages, dead ends and shell passed. Tailcat was built from the source of the pinned version.
+
 ## Review
 
 Another AI agent tried to get in from another program and from a web page, to find the key, and to
