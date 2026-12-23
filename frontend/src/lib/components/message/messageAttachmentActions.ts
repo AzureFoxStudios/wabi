@@ -1,3 +1,6 @@
+import { get } from 'svelte/store';
+import { askChoice } from '$lib/ask';
+import { _ } from '$lib/i18n';
 import type { FileAttachment, Message } from '$lib/socket';
 
 export type MessageAttachmentActionItem = Pick<
@@ -34,25 +37,19 @@ export function countMessageAttachments(message: Message | null): number {
 	return message.fileUrl ? 1 : 0;
 }
 
-export function selectAttachmentActionItems(items: MessageAttachmentActionItem[]): MessageAttachmentActionItem[] | null {
+/** Which of a message's files to act on: the only one, one that was picked, or all. */
+export async function selectAttachmentActionItems(items: MessageAttachmentActionItem[]): Promise<MessageAttachmentActionItem[] | null> {
 	if (items.length <= 1) return items;
-	const choices = items
-		.map((item, index) => `${index + 1}. ${item.fileName}`)
-		.slice(0, 20)
-		.join('\n');
-	const raw = prompt(
-		`Select file to use:\n${choices}${items.length > 20 ? '\n...more files not listed' : ''}\n\nEnter a number (1-${items.length}) or "all".`,
-		'all'
-	);
-	if (raw === null) return null;
-	const value = raw.trim().toLowerCase();
-	if (!value || value === 'all' || value === '*') return items;
-	const index = Number.parseInt(value, 10);
-	if (!Number.isInteger(index) || index < 1 || index > items.length) {
-		alert(`Invalid selection. Enter a number between 1 and ${items.length}, or "all".`);
-		return null;
-	}
-	return [items[index - 1]];
+	const t = get(_);
+	const picked = await askChoice({
+		title: t('ask.which_file'), cancel: t('common.cancel'),
+		choices: [
+			{ value: 'all', label: t('ask.all_files', { values: { count: items.length } }) },
+			...items.map((item, index) => ({ value: String(index), label: item.fileName }))
+		]
+	});
+	if (picked === null) return null;
+	return picked === 'all' ? items : [items[Number(picked)]];
 }
 
 export type AlbumAddOutcome =

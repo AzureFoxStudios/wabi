@@ -1,53 +1,189 @@
-/* Desktop chrome stays outside the workspace and follows the active palette. */
+/* The desktop app's window chrome (DesktopTitlebar.svelte). It sits outside the workspace, on the
+   page's own plane: --w-bg with one hairline, no fill, light or lettering of its own. The Wabi menu
+   is the kit's .w-menu; only its place, its zoom row and its notes are set here. */
 .desktop-titlebar {
- position: fixed; inset: 0 0 auto; height: 44px; z-index: 2147483646;
- display: flex; align-items: center; gap: 12px; padding: 2px 6px 2px 12px; box-sizing: border-box;
- color: var(--text-secondary); background: linear-gradient(105deg, color-mix(in srgb, var(--accent-primary) 9%, var(--surface-app)), var(--surface-app) 55%);
- border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 16%, transparent); user-select: none;
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 2147483646;
+	display: flex;
+	align-items: stretch;
+	box-sizing: border-box;
+	height: var(--desktop-titlebar-height);
+	border-bottom: var(--w-bw) solid var(--w-line);
+	background: var(--w-bg);
+	color: var(--w-mute);
+	user-select: none;
 }
-.desktop-titlebar::before { content: ''; position: absolute; top: 0; left: 16px; width: 72px; height: 1px; background: linear-gradient(90deg, transparent, var(--accent-primary), transparent); opacity: .75; pointer-events: none; }
-.desktop-titlebar button { appearance: none; border: 0; color: inherit; cursor: pointer; font: inherit; }
-.desktop-brand { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 8px; background: transparent; }
-.desktop-mark { width: 23px; height: 23px; color: var(--accent-primary); }
-.desktop-wordmark { color: var(--text-heading); font-size: 15px; font-weight: 650; letter-spacing: -.6px; }
-.desktop-chevron { width: 12px; height: 12px; margin-left: 3px; opacity: .55; transition: transform 120ms ease; }
-.desktop-chevron.open { transform: rotate(180deg); }
-.desktop-drag { flex: 1; height: 40px; min-width: 20px; display: flex; align-items: center; gap: 14px; }
-.desktop-drag span { font-size: 9px; font-weight: 600; letter-spacing: .18em; opacity: .45; pointer-events: none; }
-.desktop-drag i { width: 32px; height: 1px; background: currentColor; opacity: .15; pointer-events: none; }
-.desktop-window-controls { display: flex; flex: 0 0 auto; gap: 2px; }
-.desktop-window-controls button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px; background: transparent; transition: background-color 120ms ease, color 120ms ease; }
-.desktop-window-controls svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 120ms ease; }
-.desktop-brand:hover, .desktop-brand[aria-expanded='true'], .desktop-window-controls button:hover { color: var(--text-heading); background: color-mix(in srgb, var(--text-muted) 12%, transparent); }
-.desktop-window-controls .desktop-close:hover { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 16%, transparent); }
-.desktop-window-controls button:active svg, .desktop-brand:active .desktop-mark { transform: scale(.96); }
-.desktop-titlebar.unfocused .desktop-brand, .desktop-titlebar.unfocused .desktop-window-controls { opacity: .6; }
-.desktop-titlebar button:focus-visible, .desktop-app-menu button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -3px; }
-.desktop-app-menu { position: fixed; top: 50px; left: 12px; width: min(292px, calc(100vw - 24px)); max-height: calc(100dvh - 62px); overflow-y: auto; box-sizing: border-box; z-index: 2147483647; padding: 8px; border: 1px solid color-mix(in srgb, var(--text-muted) 20%, transparent); border-radius: 14px; background: var(--surface-raised); color: var(--text-heading); box-shadow: 0 16px 40px color-mix(in srgb, var(--surface-app) 55%, transparent), 0 2px 8px color-mix(in srgb, var(--surface-app) 30%, transparent); }
-.desktop-menu-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 10px 14px; color: var(--text-muted); font-size: 11px; }
-.desktop-version { font-variant-numeric: tabular-nums; opacity: .7; }
-.desktop-menu-section-title { padding: 4px 10px 3px; color: var(--text-muted); font-size: 10px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
-.desktop-menu-server-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desktop-menu-server[aria-current='true'] { color: var(--text-heading); background: color-mix(in srgb, var(--accent-primary) 16%, transparent); }
-.desktop-menu-current { flex: none; color: var(--text-muted); font-size: 10px; }
-.desktop-app-menu button { font: inherit; cursor: pointer; border: 0; background: transparent; color: inherit; border-radius: 6px; min-height: 40px; }
-.desktop-menu-item { width: 100%; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px !important; text-align: left; }
-.desktop-app-menu button:hover { background: color-mix(in srgb, var(--accent-primary) 12%, transparent); }
-.desktop-app-menu kbd { color: var(--text-muted); font: inherit; font-size: 10px; }
-.desktop-zoom-row { display: flex; justify-content: space-between; align-items: center; padding-left: 10px; font-size: 13px; gap: 8px; }
-.desktop-zoom-row > div { display: flex; }
-.desktop-zoom-row button { min-width: 40px; font-size: 17px; }
-.desktop-zoom-row .desktop-zoom-value { min-width: 54px; font-size: 11px; font-variant-numeric: tabular-nums; }
-.desktop-app-menu button:disabled { opacity: .35; cursor: default; }
-.desktop-menu-divider { height: 1px; background: color-mix(in srgb, var(--text-muted) 16%, transparent); margin: 6px 10px; }
-.desktop-quit:hover { color: var(--color-danger); }
-.desktop-menu-note { margin: 8px 10px 5px; color: var(--text-muted); font-size: 10px; line-height: 1.6; }
-.desktop-shell-error { position: fixed; top: 50px; right: 12px; max-width: min(400px, calc(100vw - 24px)); padding: 12px; z-index: 2147483647; border-radius: 8px; background: var(--surface-raised); color: var(--color-danger); font-size: 12px; overflow-wrap: anywhere; }
-.desktop-shell-error button { color: inherit; background: transparent; border: 0; width: 40px; height: 40px; cursor: pointer; }
-@media (max-width: 600px) { .desktop-drag span, .desktop-drag i { display: none; } }
-@media (max-width: 260px) { .desktop-titlebar { padding: 2px 0; gap: 0; } .desktop-wordmark, .desktop-chevron, .desktop-drag { display: none; } .desktop-brand { width: 40px; padding: 0; justify-content: center; } .desktop-window-controls { gap: 0; } .desktop-window-controls button { border-radius: 0; } }
-@media (prefers-reduced-motion: reduce) { .desktop-titlebar *, .desktop-app-menu * { transition: none !important; } }
+.desktop-titlebar button {
+	appearance: none;
+	margin: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+	transition:
+		background-color var(--w-dur-1) var(--w-ease),
+		color var(--w-dur-1) var(--w-ease);
+}
+.desktop-brand {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 12px 0 16px;
+}
+/* The shipped ensō as a mask in --w-sig, the same mark as the sidebar masthead. */
+.desktop-mark,
+.desktop-menu-mark {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	background: var(--w-sig);
+	-webkit-mask: url('/wabi-logo-small.webp') center / contain no-repeat;
+	mask: url('/wabi-logo-small.webp') center / contain no-repeat;
+}
+.desktop-wordmark {
+	color: var(--w-text);
+	font: var(--w-t-subhead);
+}
+.desktop-drag {
+	flex: 1;
+	min-width: 20px;
+}
+.desktop-window-controls {
+	display: flex;
+	flex: none;
+}
+.desktop-window-controls button {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	padding: 0;
+}
+.desktop-titlebar button:hover,
+.desktop-brand[aria-expanded='true'] {
+	background: var(--w-raise);
+	color: var(--w-text);
+}
+.desktop-titlebar .desktop-close:hover {
+	background: color-mix(in srgb, var(--w-danger) 16%, var(--w-bg));
+	color: var(--w-danger);
+}
+.desktop-titlebar button:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+/* The window is not in front: the chrome steps back, still readable. */
+.desktop-titlebar.unfocused {
+	color: var(--w-faint);
+}
+.desktop-titlebar.unfocused .desktop-wordmark {
+	color: var(--w-mute);
+}
+.desktop-titlebar.unfocused .desktop-mark {
+	background: var(--w-mute);
+}
 
+/* ---------- the Wabi menu ---------- */
+.desktop-app-menu {
+	position: fixed;
+	top: calc(var(--desktop-titlebar-height) + 4px);
+	left: 8px;
+	z-index: 2147483647;
+	width: min(296px, calc(100vw - 16px));
+	max-width: none;
+	max-height: calc(var(--desktop-content-height) - 16px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.desktop-app-menu:focus-visible {
+	outline: none;
+}
+.desktop-menu-mark {
+	width: 16px;
+	height: 16px;
+	background: var(--w-faint);
+}
+.desktop-menu-mark.is-current {
+	background: var(--w-sig);
+}
+.desktop-zoom-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 32px;
+	padding: 0 4px 0 10px;
+}
+.desktop-zoom-row > svg {
+	flex: none;
+	color: var(--w-mute);
+}
+.desktop-zoom-row > button {
+	margin-left: -8px;
+}
+.desktop-zoom-value {
+	min-width: 48px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-inner);
+	background: transparent;
+	color: var(--w-mute);
+	font: var(--w-t-mono);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	cursor: pointer;
+}
+.desktop-zoom-value:hover {
+	background: var(--w-raise);
+	color: var(--w-text);
+}
+.desktop-zoom-value:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+.desktop-menu-note {
+	margin: 2px 10px 8px 36px;
+	color: var(--w-faint);
+	font: var(--w-t-caption);
+	overflow-wrap: anywhere;
+	text-wrap: pretty;
+}
+
+/* ---------- the saved-server list where no community shell is there to show it ---------- */
+.desktop-server-scrim {
+	position: fixed;
+	inset: var(--desktop-titlebar-height) 0 0;
+	z-index: calc(var(--z-settings-nested) + 1);
+	background: var(--w-scrim);
+	animation: w-fade var(--w-dur-3) var(--w-ease);
+}
+.server-switcher-overlay.desktop-server-list {
+	position: fixed;
+	top: var(--desktop-titlebar-height);
+	z-index: calc(var(--z-settings-nested) + 2);
+}
+
+.desktop-shell-error {
+	position: fixed;
+	top: calc(var(--desktop-titlebar-height) + 8px);
+	right: 8px;
+	z-index: 2147483647;
+	max-width: min(400px, calc(100vw - 16px));
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 260px) {
+	.desktop-wordmark,
+	.desktop-brand > svg,
+	.desktop-drag {
+		display: none;
+	}
+	.desktop-brand {
+		padding: 0 12px;
+	}
+}
+
+/* ---------- window edges: the frameless window is resized from these ---------- */
 .desktop-resize-edge { position: fixed; z-index: 2147483647; }
 .desktop-resize-edge[data-direction='North'] { top: 0; left: 8px; right: 8px; height: 3px; cursor: n-resize; }
 .desktop-resize-edge[data-direction='South'] { bottom: 0; left: 8px; right: 8px; height: 4px; cursor: s-resize; }

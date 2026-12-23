@@ -100,7 +100,7 @@
 		switchKey += 1;
 	}
 
-	function confirm(event: SubmitEvent): void {
+	function applyPending(event: SubmitEvent): void {
 		event.preventDefault();
 		if (!pending) return;
 		// The password is spent on this one check and never kept.
@@ -206,7 +206,7 @@
 			<p id="link-hours-hint">{$_('upload_links.hours_hint', { values: { min: rules.bounds.min, max: rules.bounds.max, default: rules.bounds.default } })}</p>
 		</form>
 		{#if pending}
-			<form class="confirm" onsubmit={confirm}>
+			<form class="confirm" onsubmit={applyPending}>
 				<p class="now">{$_(pending.plainLinksWork === false ? 'upload_links.confirm_off' : pending.plainLinksWork ? 'upload_links.confirm_on' : 'upload_links.confirm_longer')}</p>
 				{#if asksPassword}
 					<label>{$_('upload_links.password')}<input bind:this={passwordInput} type="password" name="upload-links-password" autocomplete="current-password" bind:value={password} disabled={saving} required /></label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onDestroy, onMount } from 'svelte';
 	import { getSocket } from '$lib/socket';
@@ -86,7 +87,7 @@
 	function queuePlayNext(queueId: string): void { emitWatch('watch:queue:play-next', { queueId }); }
 	function queueMove(queueId: string, direction: 'up' | 'down'): void { emitWatch('watch:queue:move', { queueId, direction }); }
 	function queueRemove(queueId: string): void { emitWatch('watch:queue:remove', { queueId }); }
-	function queueClear(): void { if (!room?.queue?.length) return; if (!window.confirm($_('yt.clear_queue_confirm'))) return; emitWatch('watch:queue:clear'); }
+	async function queueClear(): Promise<void> { if (!room?.queue?.length || !(await confirmAction({ ...splitQuestion($_('yt.clear_queue_confirm')), confirm: $_('ask.clear'), cancel: $_('common.cancel'), danger: true }))) return; emitWatch('watch:queue:clear'); }
 	function setQueueModeration(enabled: boolean): void { emitWatch('watch:queue:moderation:set', { enabled }); }
 	function queueApprove(queueId: string): void { emitWatch('watch:queue:approve', { queueId }); }
 	function queueReject(queueId: string): void { emitWatch('watch:queue:reject', { queueId }); }

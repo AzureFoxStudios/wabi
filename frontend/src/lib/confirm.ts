@@ -33,6 +33,16 @@ export interface ConfirmOptions {
 	danger?: boolean;
 }
 
+/**
+ * A question kept as one string ("Delete Kiln? This removes the place."): the question becomes
+ * the title and the rest the sentence of consequence.
+ */
+export function splitQuestion(text: string): Pick<ConfirmOptions, 'title' | 'body'> {
+	const end = text.indexOf('? ');
+	if (end < 0) return { title: text };
+	return { title: text.slice(0, end + 1), body: text.slice(end + 2).trim() };
+}
+
 /** Props handed to the dialog component (ConfirmDialog.svelte's own prop names). */
 export interface ConfirmDialogProps {
 	isOpen: boolean;

@@ -1,4 +1,5 @@
 ﻿<script lang="ts">
+  import { askText } from '$lib/ask';
 	import { _ } from '$lib/i18n';
   import { onMount } from 'svelte';
   import { getSocket } from '$lib/socket';
@@ -150,11 +151,11 @@
     window.removeEventListener('pointerup', endDrag);
   }
 
-  function addImageAsset(): void {
+  async function addImageAsset(): Promise<void> {
     if (!canEdit) return;
-    const source = window.prompt($_('aao.asset_url'));
+    const source = await askText({ title: $_('aao.asset_url'), placeholder: 'https://', confirm: $_('ask.add'), cancel: $_('common.cancel') });
     if (!source) return;
-    const name = window.prompt($_('aao.asset_name'), $_('aao.overlay_asset')) || $_('aao.overlay_asset');
+    const name = (await askText({ title: $_('aao.asset_name'), value: $_('aao.overlay_asset'), confirm: $_('ask.add'), cancel: $_('common.cancel') })) || $_('aao.overlay_asset');
 
     emitAsset('asset:add', {
       kind: 'image',
@@ -170,9 +171,9 @@
     });
   }
 
-  function saveScene(): void {
+  async function saveScene(): Promise<void> {
     if (!canEdit) return;
-    const name = window.prompt($_('aao.scene_name'), $_('chat_bg.scene'));
+    const name = await askText({ title: $_('aao.scene_name'), value: $_('chat_bg.scene'), confirm: $_('common.save'), cancel: $_('common.cancel') });
     if (!name) return;
     emitAsset('asset:scene:save', { name });
   }

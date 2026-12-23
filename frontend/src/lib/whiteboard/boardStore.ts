@@ -129,9 +129,6 @@ export function setPatchListener(fn: PatchListener | null): void {
 }
 
 function notifyPatch(type: PatchType, payload: unknown): void {
-	if (type === 'replace' || type.startsWith('layer:')) {
-		bumpVersion();
-	}
 	const listener = _patchListeners.get(_activeBoardId);
 	if (listener) listener(type, payload);
 }
@@ -210,12 +207,10 @@ function setStyle(partial: Partial<BoardStyle>): void {
 
 function setCanvasBgColor(color: string | undefined): void {
 	activeStore().update((s) => ({ ...s, canvasBgColor: color, isDirty: true }));
-	bumpVersion();
 }
 
 function setWhiteboardPolicy(policy: WhiteboardPolicy): void {
 	activeStore().update((s) => ({ ...s, policy: { ...policy }, isDirty: true }));
-	bumpVersion();
 }
 
 function pushHistoryCheckpoint(): void {
@@ -224,33 +219,32 @@ function pushHistoryCheckpoint(): void {
 
 function addElement(el: BoardElement): void {
 	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch)));
-	bumpVersion();
+}
+
+/** Put a pasted or dropped element on the layer made for it. Those layers are locked from the start. */
+function placeImport(el: BoardElement): void {
+	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch, true)));
 }
 
 function updateElement(id: string, partial: Partial<BoardElement>, options: elemOps.UpdateElementOptions = {}): void {
 	activeStore().update((s) => fromState(s, elemOps.updateElement(toState(s), id, partial, options, notifyPatch)));
-	bumpVersion();
 }
 
 function updateElementsBatch(entries: Array<{ id: string; partial: Partial<BoardElement> }>, options: elemOps.UpdateElementOptions = {}): void {
 	if (entries.length === 0) return;
 	activeStore().update((s) => fromState(s, elemOps.updateElementsBatch(toState(s), entries, options, notifyPatch)));
-	bumpVersion();
 }
 
 function deleteElements(ids: string[]): void {
 	activeStore().update((s) => fromState(s, elemOps.deleteElements(toState(s), ids, notifyPatch)));
-	bumpVersion();
 }
 
 function reorderElement(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
 	activeStore().update((s) => fromState(s, elemOps.reorderElement(toState(s), id, dir, notifyPatch)));
-	bumpVersion();
 }
 
 function duplicateElements(ids: string[]): void {
 	activeStore().update((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
-	bumpVersion();
 }
 
 function addElementSilent(el: BoardElement): void {
@@ -453,10 +447,15 @@ function markClean(): void {
 	activeStore().update((s) => ({ ...s, isDirty: false }));
 }
 
-function bumpVersion(): void {
-	activeStore().update((s) => ({ ...s, version: s.version + 1 }));
+/** Draw the board again when a picture it was waiting for has loaded. Nothing in it changed. */
+function repaint(): void {
+	activeStore().update((s) => ({ ...s }));
 }
 
+/**
+ * The version is the server's. A save repeats the number it last gave and is refused with any
+ * other, so nothing here may count it up.
+ */
 function setVersion(version: number): void {
 	activeStore().update((s) => ({ ...s, version }));
 }
@@ -487,6 +486,7 @@ export const boardStore = {
 	setWhiteboardPolicy,
 	pushHistoryCheckpoint,
 	addElement,
+	placeImport,
 	updateElement,
 	updateElementsBatch,
 	deleteElements,
@@ -525,6 +525,6 @@ export const boardStore = {
 	getDocument,
 	getSnapshotDocument,
 	markClean,
-	bumpVersion,
+	repaint,
 	setVersion
 };

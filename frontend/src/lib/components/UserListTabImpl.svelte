@@ -5,6 +5,8 @@
 </script>
 
 <script lang="ts">
+	import { askText } from '$lib/ask';
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './UserListTabImpl.css';
 	import { get, type Readable } from 'svelte/store';
@@ -209,13 +211,16 @@
 		return first ? first.toLocaleUpperCase() : '?';
 	}
 
-	function promptSetContextLocalNickname(): void {
-		if (!contextMenuUser) return;
-		const currentNickname = getLocalNicknameForUser(contextMenuUser);
-		const draft = window.prompt($_('ulist.prompt_nickname', { values: { max: MAX_LOCAL_NICKNAME_LENGTH } }), currentNickname || contextMenuUser.username);
-		if (draft === null) return;
-		setLocalNicknameForUser(contextMenuUser, draft);
+	async function promptSetContextLocalNickname(): Promise<void> {
+		const target = contextMenuUser;
+		if (!target) return;
 		closeContextMenu();
+		const draft = await askText({
+			title: $_('ulist.prompt_nickname'), label: $_('ask.name'),
+			value: getLocalNicknameForUser(target) || target.username, maxLength: MAX_LOCAL_NICKNAME_LENGTH, allowEmpty: true,
+			confirm: $_('common.save'), cancel: $_('common.cancel')
+		});
+		if (draft !== null) setLocalNicknameForUser(target, draft);
 	}
 
 	function clearContextLocalNickname(): void {
@@ -430,7 +435,7 @@
 		friendActionBusy = true;
 		try {
 			if (relation.kind === 'friend') {
-				if (!window.confirm($_('ulist.confirm_remove_friend', { values: { name: target.username } }))) return;
+				if (!(await confirmAction({ ...splitQuestion($_('ulist.confirm_remove_friend', { values: { name: target.username } })), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
 				await removeFriendship(target.dbUserId!);
 				showToast($_('ulist.toast_removed', { values: { name: target.username } }), 'info');
 			} else if (relation.kind === 'incoming') {
@@ -533,8 +538,8 @@
 	async function handleBanContextUser() {
 		const target = contextMenuUser;
 		if (!target?.dbUserId) return;
-		if (!window.confirm($_('ulist.confirm_ban', { values: { name: target.username } }))) return;
 		closeContextMenu();
+		if (!(await confirmAction({ ...splitQuestion($_('ulist.confirm_ban', { values: { name: target.username } })), confirm: $_('ask.ban'), cancel: $_('common.cancel'), danger: true }))) return;
 		try {
 			const { banUser } = await import('$lib/presenceStore');
 			await banUser(target.dbUserId);

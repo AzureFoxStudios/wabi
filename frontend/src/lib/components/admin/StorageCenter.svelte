@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import UploadLinksRow from './UploadLinksRow.svelte';
 	import { onMount } from 'svelte';
@@ -33,10 +34,10 @@
 	function failure(answer:{status:number; body:unknown}){ const message=(answer.body as {error?:unknown}|null)?.error; return new Error(typeof message==='string'&&message?message:$_('storage_center.request_failed', { values: { status: answer.status } })); }
 	async function api(path:string, init:RequestInit={}){ const answer=await call(path,init); if(answer.status<200||answer.status>=300) throw failure(answer); return answer.body as any; }
 	// A file in a private chat the owner is not in is removed only after a confirm naming that chat.
-	const askPrivateChat = (name:string) => confirm($_('storage_center.confirm_private_chat', { values: { name } }));
+	const askPrivateChat = (name:string) => confirmAction({ title: $_('storage_center.private_chat_title'), body: $_('storage_center.confirm_private_chat', { values: { name } }), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true });
 	async function refresh(){ loading=true; error=''; try{const data=await api('/api/server-center/storage');files=data.files??[];summary=data.summary??[];totalBytes=data.totalBytes??0;fileCount=data.fileCount??0;hiddenPrivateFiles=data.hiddenPrivateFiles;}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_read');}finally{loading=false;} }
 	async function revoke(file:StorageFile){ busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call('/api/admin/uploads/revoke',{method:'POST',body:JSON.stringify(confirmId?{filename:file.filename,confirmConversationId:confirmId}:{filename:file.filename})}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,revoked:true}:item);}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_revoke');}finally{busy=null;} }
-	async function deleteBytes(file:StorageFile){ if(!isOwner) return; if(!confirm($_('storage_center.confirm_delete', { values: { name: file.originalName } }))) return; busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call(`/api/server-center/storage/${encodeURIComponent(file.filename)}${confirmId?`?confirmConversationId=${encodeURIComponent(confirmId)}`:''}`,{method:'DELETE'}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,onDisk:false,revoked:true}:item);await refresh();}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_delete');}finally{busy=null;} }
+	async function deleteBytes(file:StorageFile){ if(!isOwner) return; if(!(await confirmAction({ ...splitQuestion($_('storage_center.confirm_delete', { values: { name: file.originalName } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true }))) return; busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call(`/api/server-center/storage/${encodeURIComponent(file.filename)}${confirmId?`?confirmConversationId=${encodeURIComponent(confirmId)}`:''}`,{method:'DELETE'}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,onDisk:false,revoked:true}:item);await refresh();}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_delete');}finally{busy=null;} }
 	onMount(()=>{void refresh();});
 </script>
 

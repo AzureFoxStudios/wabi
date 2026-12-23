@@ -422,7 +422,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			const state = get(boardStore);
 			const targetLayer = resolveImportLayer(nextImport);
 			const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
-			boardStore.addElement(imageEl);
+			boardStore.placeImport(imageEl);
 			preloadImage(uploaded.fileUrl);
 		} catch (error) { const message = error instanceof Error ? error.message : 'Failed to import image'; setImportError(`Failed to import ${nextImport.file.name}: ${message}`); }
 		finally { dequeueWhiteboardImport(channelId, nextImport.id); importBusy = false; void maybeProcessPendingImports(); }
@@ -614,7 +614,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			});
 			el.x = centerX - el.width / 2;
 			el.y = centerY - el.height / 2;
-			boardStore.addElement(el);
+			boardStore.placeImport(el);
 		} else {
 			const style = state.style;
 			const el = buildTextElement({
@@ -625,7 +625,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			});
 			el.x = centerX - el.width / 2;
 			el.y = centerY - el.height / 2;
-			boardStore.addElement(el);
+			boardStore.placeImport(el);
 		}
 	}
 

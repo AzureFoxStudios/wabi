@@ -116,7 +116,7 @@ try {
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell")'), 'workspace boot completes');
   await waitFor(async () => !(await invoke('plugin:window|is_decorated', { label: 'main' })), 'workspace custom chrome ready');
   await sleep(300);
-  assert.equal(await execute('return document.querySelector(".app-container").getBoundingClientRect().top >= 44'), true, 'workspace clears titlebar');
+  assert.equal(await execute('return document.querySelector(".app-container").getBoundingClientRect().top >= document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom'), true, 'workspace clears titlebar');
   assert.equal(await execute('return document.querySelector(".channel-sidebar").getBoundingClientRect().bottom <= innerHeight + 1'), true, 'sidebar footer fits below titlebar');
   await execute('document.querySelector(".server-identity").click()');
   await waitFor(() => execute('return Boolean(document.querySelector(".server-hub h1"))'), 'current-server hub opens from server name');
@@ -139,7 +139,7 @@ try {
   assert.equal(await execute('return localStorage.getItem("wabi.desktop.serverRailPinned")'), 'true', 'server rail preference persists');
   await execute('Array.from(document.querySelectorAll(".desktop-menu-item")).find(button => button.textContent.includes("Settings"))?.click()');
   await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal"))'), 'menu opens real Settings');
-  assert.equal(await execute('return document.querySelector(".wabi-settings-overlay").getBoundingClientRect().top >= 44'), true, 'settings clears titlebar');
+  assert.equal(await execute('return document.querySelector(".wabi-settings-overlay").getBoundingClientRect().top >= document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom'), true, 'settings clears titlebar');
   await screenshot('settings-with-titlebar');
   await execute('document.querySelector(".wabi-settings-modal .close-btn").click()');
   await waitFor(() => execute('return !document.querySelector(".wabi-settings-modal")'), 'close Settings');
