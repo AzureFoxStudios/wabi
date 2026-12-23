@@ -124,7 +124,7 @@
 {/snippet}
 
 {#if panel.component === 'users'}
-	<UserListTab on:openSettings={() => dispatch('openSettings', undefined)} />
+	<UserListTab />
 {:else if panel.component === 'profile'}
 	<ProfilePanel />
 {:else if panel.component === 'calls'}
