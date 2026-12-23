@@ -17,9 +17,15 @@ pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// another generation may therefore disagree with the log.
 ///
 /// **Bump this number in the same change** whenever
-/// - a record type gets a new version in `format::versioned`, or
+/// - a record type whose rows are stored in the read model (`PROJECTIONS`:
+///   messages, channels, channel members) gets a new version in
+///   `format::versioned`, or
 /// - a projection handler whose rows live in the read model changes what it
 ///   stores for an event (keys, values, which events it applies).
+///
+/// A record that is only in `snapshot.json`, such as an album item, needs no
+/// bump: a rebuild does not touch its rows, and would refuse a directory whose
+/// log is incomplete for nothing (`docs/architecture/STORAGE_FORMAT.md` §4.1).
 pub const READ_MODEL_GENERATION: i64 = 5;
 
 /// The largest commit number any file may name. Anything above is damage or

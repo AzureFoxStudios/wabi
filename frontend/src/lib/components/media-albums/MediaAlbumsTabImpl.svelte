@@ -3,6 +3,7 @@
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
 	import SurfaceHeader from '../SurfaceHeader.svelte';
+	import { mayOfferItemRemoval } from './albumItemRemoval';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { channels, currentChannel, currentUser, sendMessage } from '$lib/socket';
 
@@ -248,10 +249,7 @@
 	}
 
 	function canDeleteItem(item: MediaAlbumItem, album: MediaAlbum | null): boolean {
-		const dbUserId = currentUserDbId();
-		if (dbUserId !== null && item.uploadedBy === dbUserId) return true;
-		if (dbUserId !== null && album && album.createdBy === dbUserId) return true;
-		return canModerateAlbums();
+		return mayOfferItemRemoval(item, album?.createdBy ?? null, currentUserDbId(), canModerateAlbums());
 	}
 
 	$: selectedAlbumValue = albums.find((album) => album.id === selectedAlbumId) || null;
@@ -1067,11 +1065,11 @@
 									canDrag={canDragReorderItems}
 									{deletingItemId}
 									canDeleteItem={canDeleteItem}
-									on:open={() => void openSelectedAlbumViewerAtItem(item)}
-									on:delete={() => void removeItem(item.id)}
-									on:dragstart={() => (draggingItemId = item.id)}
-									on:dragend={() => (draggingItemId = null)}
-									on:drop={() => void handleItemDrop(item.id)}
+									onOpen={() => void openSelectedAlbumViewerAtItem(item)}
+									onDelete={() => void removeItem(item.id)}
+									onDragStart={() => (draggingItemId = item.id)}
+									onDragEnd={() => (draggingItemId = null)}
+									onDrop={() => void handleItemDrop(item.id)}
 								/>
 							{/each}
 					{/if}

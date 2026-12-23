@@ -28,6 +28,8 @@ export interface MediaAlbumItem {
 	caption: string | null;
 	sortOrder: number;
 	uploadedBy: number;
+	/** Who put it in the album; null for an item from before that was recorded. */
+	addedBy: number | null;
 	uploadedAt: number;
 }
 
@@ -77,7 +79,7 @@ function normalizeAlbum(raw: any): MediaAlbum {
 	};
 }
 
-function normalizeAlbumItem(raw: any): MediaAlbumItem {
+export function normalizeAlbumItem(raw: any): MediaAlbumItem {
 	return {
 		id: raw?.id,
 		albumId: raw?.albumId ?? raw?.album_id,
@@ -89,6 +91,7 @@ function normalizeAlbumItem(raw: any): MediaAlbumItem {
 		caption: raw?.caption ?? null,
 		sortOrder: Number(raw?.sortOrder ?? raw?.sort_order ?? 0),
 		uploadedBy: raw?.uploadedBy ?? raw?.uploaded_by ?? 0,
+		addedBy: raw?.addedBy ?? raw?.added_by ?? null,
 		uploadedAt: microsToMillis(raw?.uploadedAt ?? raw?.createdAt ?? raw?.created_at)
 	};
 }

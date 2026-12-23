@@ -98,6 +98,7 @@ try {
 
 	const page = await open({ width: 1200, height: 950 });
 	const row = page.locator('.ai-talk'), admin = page.locator('.admin-center-stage');
+	const talkSwitch = row.getByRole('switch', { name: 'AIs may answer each other', exact: true });
 	const signIn = async (who) => {
 		await who.goto(base);
 		await who.locator('input[autocomplete="username"]').first().fill('gardener');
@@ -135,7 +136,8 @@ try {
 		await openAi();
 		await row.scrollIntoViewIfNeeded();
 		for (const [label, value] of [['AI answers after one call', '10'], ['AI posts without a person', '10'], ['Posts a minute in one room', '6'], ['Posts a minute on the whole server', '30']]) assert.equal(await row.getByLabel(label, { exact: true }).inputValue(), value, label);
-		assert.equal(await row.getByRole('switch').getAttribute('aria-checked'), 'true');
+		assert.equal(await talkSwitch.getAttribute('aria-checked'), 'true');
+		assert.equal(await row.getByRole('switch', { name: 'Members’ AIs may call the server’s AIs', exact: true }).getAttribute('aria-checked'), 'false', 'nobody switched this one on');
 		assert.equal(await row.getByRole('button', { name: 'Save numbers' }).isDisabled(), true);
 		await row.screenshot({ path: `${shots}/1-owner.png` });
 		await row.getByLabel('AI posts without a person').fill('0');
@@ -162,9 +164,9 @@ try {
 	assert.equal((await waiting.tool('may_i_answer', { roomId: room, messageId: last })).allowed, true);
 	ok('with the new number they stop after three, and a member who writes lets them go on');
 
-	await row.getByRole('switch').click();
+	await talkSwitch.click();
 	await row.getByText('Saved.').waitFor();
-	assert.equal(await row.getByRole('switch').getAttribute('aria-checked'), 'false');
+	assert.equal(await talkSwitch.getAttribute('aria-checked'), 'false');
 	assert.match((await waiting.tool('reply_in_chat', { roomId: room, messageId: last, text: 'Hi' })).refused, /turned off/);
 	await row.screenshot({ path: `${shots}/3-off.png` });
 	ok('the switch stops it at the next call');

@@ -2233,7 +2233,7 @@ async fn album_item_with_unknown_adder_is_left_to_the_album_or_server_owner() {
     let [owner, admin_a, _, mod_m, _, member] = ids;
     let ch = channel(&state, &ids, ChannelKind::Gallery).await;
     let album = state.wdb.create_album("channel", &ch, "member album", member).await.unwrap();
-    // Neither an /uploads path nor a registered file, so nothing says who added these items.
+    // Neither an /uploads path nor a registered file, so nothing says whose files these are.
     let mut items = Vec::new();
     for url in ["https://cdn.example/x.png", "/uploads/unregistered.png", "https://cdn.example/y.png"] {
         items.push(
@@ -2260,7 +2260,7 @@ async fn album_item_with_unknown_adder_is_left_to_the_album_or_server_owner() {
             assert_eq!(
                 status,
                 StatusCode::FORBIDDEN,
-                "user {staff} removed an item whose adder is unknown: {body}"
+                "user {staff} removed an item whose uploader is unknown: {body}"
             );
         }
     }

@@ -17,6 +17,60 @@ pub struct AlbumItemRecord {
     pub sort_order: i64,
     pub created_at_micros: i64,
     pub is_deleted: bool,
+    /// The account that added the item. `None` for an item stored before this
+    /// was recorded (record version 1).
+    pub added_by_user_id: Option<u64>,
+}
+
+/// Version 1 of the record: every field but who added the item. Items stored
+/// before version 2 have this layout, so it never changes.
+#[derive(Serialize, Deserialize)]
+struct AlbumItemRecordV1 {
+    item_id: String,
+    album_id: String,
+    url: String,
+    name: String,
+    size: Option<i64>,
+    mime: Option<String>,
+    caption: Option<String>,
+    sort_order: i64,
+    created_at_micros: i64,
+    is_deleted: bool,
+}
+
+impl From<AlbumItemRecordV1> for AlbumItemRecord {
+    fn from(v1: AlbumItemRecordV1) -> Self {
+        Self {
+            item_id: v1.item_id,
+            album_id: v1.album_id,
+            url: v1.url,
+            name: v1.name,
+            size: v1.size,
+            mime: v1.mime,
+            caption: v1.caption,
+            sort_order: v1.sort_order,
+            created_at_micros: v1.created_at_micros,
+            is_deleted: v1.is_deleted,
+            added_by_user_id: None,
+        }
+    }
+}
+
+impl From<&AlbumItemRecord> for AlbumItemRecordV1 {
+    fn from(r: &AlbumItemRecord) -> Self {
+        Self {
+            item_id: r.item_id.clone(),
+            album_id: r.album_id.clone(),
+            url: r.url.clone(),
+            name: r.name.clone(),
+            size: r.size,
+            mime: r.mime.clone(),
+            caption: r.caption.clone(),
+            sort_order: r.sort_order,
+            created_at_micros: r.created_at_micros,
+            is_deleted: r.is_deleted,
+        }
+    }
 }
 
 impl RecordCodec for AlbumItemRecord {
@@ -36,12 +90,28 @@ impl RecordCodec for AlbumItemRecord {
 /// Versioned durable layout of [`AlbumItemRecord`]; see `format::versioned`.
 const FORMAT: RecordFormat = RecordFormat::new(*b"ALIT", "album_item projection");
 
+/// Version 2 when the item says who added it, else version 1: an item stored
+/// before version 2 keeps its bytes when a replay writes its row again, or when
+/// it is removed.
 pub fn encode_record(r: &AlbumItemRecord) -> Vec<u8> {
-    versioned::encode_v1(&FORMAT, r)
+    if r.added_by_user_id.is_some() {
+        versioned::encode(&FORMAT, 2, r)
+    } else {
+        versioned::encode(&FORMAT, 1, &AlbumItemRecordV1::from(r))
+    }
 }
 
 pub fn decode_record(buf: &[u8]) -> Result<AlbumItemRecord> {
-    versioned::decode_v1(&FORMAT, buf)
+    versioned::decode(
+        &FORMAT,
+        buf,
+        |version, body| match version {
+            1 => Some(versioned::payload::<AlbumItemRecordV1>(&FORMAT, body).map(Into::into)),
+            2 => Some(versioned::payload(&FORMAT, body)),
+            _ => None,
+        },
+        |raw| versioned::legacy_postcard::<AlbumItemRecordV1>(&FORMAT, raw).map(Into::into),
+    )
 }
 
 pub fn encode_key(album_id: &str, item_id: &str) -> Vec<u8> {
@@ -157,6 +227,7 @@ mod tests {
             sort_order: 0,
             created_at_micros: 1_000_000,
             is_deleted: false,
+            added_by_user_id: None,
         }
     }
 
@@ -287,6 +358,7 @@ mod tests {
                 sort_order: seq as i64,
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
+                added_by_user_id: None,
             };
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
@@ -310,6 +382,7 @@ mod tests {
                 sort_order: seq as i64,
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
+                added_by_user_id: None,
             };
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
@@ -344,6 +417,7 @@ mod tests {
                 sort_order: seq as i64,
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
+                added_by_user_id: None,
             };
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
@@ -375,6 +449,7 @@ mod tests {
                 sort_order: seq as i64,
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
+                added_by_user_id: None,
             };
             proj.apply(&make_event(seq, "album_item_added", &r), &state).unwrap();
         }
@@ -395,5 +470,45 @@ mod tests {
         };
         let result = AlbumItemsProjection.apply(&event, &state);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn an_added_event_keeps_its_adder_and_an_old_one_has_none() {
+        let state = ProjectionState::new();
+        let old = sample_item();
+        let new = AlbumItemRecord { added_by_user_id: Some(7), ..sample_item() };
+        let events = [
+            // What a build from before the header wrote, then version 1, then 2.
+            DurableEvent {
+                payload: postcard::to_allocvec(&AlbumItemRecordV1::from(&old)).unwrap(),
+                ..make_event(1, "album_item_added", &old)
+            },
+            make_event(2, "album_item_added", &old),
+            make_event(3, "album_item_added", &new),
+        ];
+        for event in &events {
+            AlbumItemsProjection.apply(event, &state).unwrap();
+        }
+        let adder = |id: &str| AlbumItemsProjection::get_item(&state, "alb_01", id).unwrap().unwrap().added_by_user_id;
+        assert_eq!([adder("item_1"), adder("item_2"), adder("item_3")], [None, None, Some(7)]);
+    }
+
+    /// A record this build cannot read is an error, never an item with a
+    /// guessed adder.
+    #[test]
+    fn a_damaged_or_newer_record_is_refused() {
+        let v2 = encode_record(&AlbumItemRecord { added_by_user_id: Some(300), ..sample_item() });
+        for cut in 0..v2.len() {
+            assert!(decode_record(&v2[..cut]).is_err(), "cut at {cut}");
+        }
+        assert!(decode_record(&[v2.clone(), vec![0]].concat()).is_err());
+        let version_at = |version: u8| {
+            let mut bytes = v2.clone();
+            bytes[versioned::HEADER_LEN - 1] = version;
+            bytes
+        };
+        for version in [0, 1, 3, 255] {
+            assert!(decode_record(&version_at(version)).is_err(), "version {version}");
+        }
     }
 }
