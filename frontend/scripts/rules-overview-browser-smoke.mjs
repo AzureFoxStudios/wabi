@@ -3,7 +3,7 @@
 // phone width, in every language Wabi ships. It starts an empty server of its own with made-up
 // accounts. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -296,6 +296,27 @@ try {
 		await refresh(page);
 		await says(page, 'join_mode', 'Anybody can make one');
 		assert.equal(await page.locator('.rules [role=alert]').count(), 0);
+
+		// ── A settings file that was there and is gone ───────────────────────
+		const saved = await api('/server-center/rules', { token: owner.token, method: 'PUT', body: { text: 'Be kind', requireAckBeforePosting: false, materialChange: false } });
+		assert.equal(saved.status, 200);
+		await server.restart();
+		await server.restart((data) => rm(join(data, 'server_center.json')));
+		assert.equal((await api('/channels', { token: owner.token })).status, 200, 'the owner is let in');
+		assert.notEqual((await api('/channels', { token: admin.token })).status, 200, 'nobody else is');
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		await adminPage(page, 'rules');
+		const gone = page.locator('.rules [role=alert]').filter({ hasText: 'server_center.json' });
+		await gone.getByText('Only the owner can come in now').waitFor();
+		await picture(gone, 'rules-file-gone');
+		await gone.getByRole('button', { name: 'Go on without it' }).click();
+		const question = page.getByRole('alertdialog', { name: 'Go on without this file?' });
+		await question.getByText('older than 24 hours').waitFor();
+		await question.locator('input[type=password]').fill(PASSWORD);
+		await picture(question, 'rules-go-on-without');
+		await question.getByRole('button', { name: 'Go on without it', exact: true }).click();
+		await gone.waitFor({ state: 'detached' });
+		assert.equal((await api('/channels', { token: admin.token })).status, 200, 'everybody comes in again');
 	}
 
 	// The server stops answering: the last rows stay and are said to be old.

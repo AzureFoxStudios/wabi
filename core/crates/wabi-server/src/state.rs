@@ -150,7 +150,7 @@ pub struct AppState {
     pub job_queue: JobQueue,
     /// Content-addressed blob registry
     /// Which files that close something were there, and which are missed.
-    pub seen_files: crate::seen_files::SeenFiles,
+    pub seen_files: Arc<crate::seen_files::SeenFiles>,
     pub blob_registry: BlobRegistry,
     /// Bot account registry (opaque-token lifecycle: create/rotate/disable)
     pub bot_registry: BotRegistry,
@@ -658,7 +658,7 @@ impl AppState {
         let ai_connections = crate::ai_connections::AiConnections::load(
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
         ).map_err(cannot_read("ai_connections.json"))?;
-        let upload_links = crate::upload_links::UploadLinkSettings::open(&config.data_dir);
+        let upload_links = crate::upload_links::UploadLinkSettings::open(&config.data_dir, Some(seen_files.clone()));
         let pending_closings = Arc::new(crate::upload_uses::PendingClosings::open(&config.data_dir));
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),

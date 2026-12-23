@@ -76,6 +76,7 @@ fn read_unlocked(data_dir: &str) -> anyhow::Result<RetentionOverrides> {
 fn write_unlocked(data_dir: &str, data: &RetentionOverrides) -> anyhow::Result<()> {
     use std::io::Write;
     let path = path(data_dir);
+    crate::seen_files::before_a_save(&path)?;
     let parent = path.parent().ok_or_else(|| anyhow::anyhow!("retention path has no parent"))?;
     std::fs::create_dir_all(parent)?;
     let bytes = serde_json::to_vec_pretty(data)?;
@@ -234,6 +235,8 @@ pub async fn sweep_expired_channel(
     batch_limit: usize,
 ) -> anyhow::Result<usize> {
     use wabidb::engine::wabi_store::WabiStore;
+    // Without the list a room that keeps everything looks like one that keeps a day.
+    anyhow::ensure!(!state.seen_files.waits_for("channel_retention.json"), "how long rooms keep their messages is not known: channel_retention.json is missing");
     sweep_expired_channel_with(state, channel_id, now_micros, batch_limit, |message_id: String| async move {
         state.wdb.delete_message(&message_id, 0).await.map_err(anyhow::Error::from)
     }).await

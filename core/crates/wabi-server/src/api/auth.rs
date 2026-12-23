@@ -296,6 +296,9 @@ async fn handle_register(
         Some(guard)
     } else {
         let rule = sign_up_rule(&state)?;
+        if state.seen_files.is_waiting() {
+            return Err(AppError::Forbidden(crate::seen_files::NOBODY_JOINS.into()));
+        }
         if crate::api::server_center::raid_mode_active(&state.config.data_dir)? && req.invite_token.is_none() {
             return Err(AppError::Forbidden("New registrations temporarily require an invitation while raid mode is active".into()));
         }
@@ -1052,6 +1055,9 @@ pub(crate) fn guest_admission_refusal(state: &AppState) -> Result<Option<&'stati
         return Ok(Some(
             "Guest access is disabled; use an invitation to create an account",
         ));
+    }
+    if state.seen_files.is_waiting() {
+        return Ok(Some(crate::seen_files::NOBODY_JOINS));
     }
     if crate::api::server_center::raid_mode_active(&state.config.data_dir)? {
         return Ok(Some(

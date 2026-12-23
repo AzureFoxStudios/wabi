@@ -880,18 +880,12 @@ fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
         .collect()
 }
 
-const CAN_START_AGAIN: [&str; 4] = ["admin_policies.json", "blacklist.txt", "server_center.json", "channel_retention.json"];
-
 /// Of the files that cannot be read, those `start_file_again` can replace.
 pub(super) fn can_start_again(state: &AppState, unreadable: &[&'static str]) -> Vec<&'static str> {
     unreadable
         .iter()
         .copied()
-        .filter(|name| match *name {
-            "admin_policies.json" => true,
-            "blacklist.txt" => bans_unknown(state),
-            other => state.seen_files.waits_for(other),
-        })
+        .filter(|name| state.seen_files.waits_for(name) || *name == "admin_policies.json" || (*name == "blacklist.txt" && bans_unknown(state)))
         .collect()
 }
 
@@ -930,32 +924,46 @@ async fn start_file_again(
     if !state.is_owner(actor).await {
         return json_error(StatusCode::FORBIDDEN, "Only the server owner can start a settings file again");
     }
-    if !CAN_START_AGAIN.contains(&input.file.as_str()) {
+    let own_way = ["admin_policies.json", "blacklist.txt"].contains(&input.file.as_str());
+    if !own_way && !crate::seen_files::can_be_missed(&input.file) {
         return json_error(StatusCode::NOT_FOUND, "This file cannot be started again from here");
     }
     if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
         return refusal;
     }
     let nothing_to_do = || json_error(StatusCode::CONFLICT, "This file can be read; there is nothing to start again");
-    if crate::seen_files::WAITED_FOR.contains(&input.file.as_str()) {
-        if !state.seen_files.waits_for(&input.file) {
-            return nothing_to_do();
+    let waits = state.seen_files.waits_for(&input.file);
+    if !own_way && !waits {
+        return nothing_to_do();
+    }
+    // The last step for each of them: the server waits no longer.
+    let go_on = async || -> std::result::Result<(), Response> {
+        if !waits {
+            return Ok(());
         }
-        if !state.seen_files.go_on_without(&input.file) {
-            return policy_unavailable(&anyhow::anyhow!("seen_files.json could not be saved"));
-        }
+        state.seen_files.go_on_without(&input.file).map_err(|error| policy_unavailable(&error))?;
         if let Some(bans) = state.get_blacklist().await {
             bans.hold(state.seen_files.is_waiting());
         }
         tracing::warn!(actor, file = %input.file, "the owner said that the server goes on without this missing file");
+        Ok(())
+    };
+    if !own_way {
+        if let Err(refusal) = go_on().await {
+            return refusal;
+        }
         return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
     }
     if input.file == "blacklist.txt" {
         let Some(bans) = state.get_blacklist().await else { return nothing_to_do() };
         match bans.nobody_is_banned().await {
             Ok(true) => {}
-            Ok(false) => return nothing_to_do(),
+            Ok(false) if !waits => return nothing_to_do(),
+            Ok(false) => {}
             Err(error) => return policy_unavailable(&error),
+        }
+        if let Err(refusal) = go_on().await {
+            return refusal;
         }
         tracing::warn!(actor, "the owner said that nobody is banned; the empty blacklist.txt was replaced");
         return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
@@ -963,7 +971,8 @@ async fn start_file_again(
     {
         let guard = store.write().await;
         let reason = match crate::sidecar_store::read::<serde_json::Map<String, Value>>(&guard.path) {
-            Ok(_) => return nothing_to_do(),
+            Ok(_) if !waits => return nothing_to_do(),
+            Ok(_) => "it was missing when the server started".into(),
             Err(reason) => reason,
         };
         let fresh = strict_policies(actor, &chrono::Utc::now().to_rfc3339());
@@ -971,11 +980,18 @@ async fn start_file_again(
             Ok(bytes) => bytes,
             Err(error) => return policy_unavailable(&error.into()),
         };
-        if let Err(error) = crate::sidecar_store::replacing_damaged(
-            &guard.path, &reason, || crate::sidecar_store::write_whole(&guard.path, &bytes), |error| error,
-        ) {
+        let write = || crate::sidecar_store::write_whole(&guard.path, &bytes);
+        let written = if guard.path.exists() {
+            crate::sidecar_store::replacing_damaged(&guard.path, &reason, write, |error| error)
+        } else {
+            write()
+        };
+        if let Err(error) = written {
             return policy_unavailable(&error.into());
         }
+    }
+    if let Err(refusal) = go_on().await {
+        return refusal;
     }
     state.sync_name_rule().await;
     tracing::warn!(actor, "the owner started admin_policies.json again: joining is closed and bots are paused until they are opened again");

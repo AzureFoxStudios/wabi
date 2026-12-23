@@ -120,6 +120,8 @@ struct Saved(Map<String, Value>);
 
 pub struct UploadLinkSettings {
     store: SidecarStore<Saved>,
+    /// A file that is waited for counts as one that cannot be read.
+    seen: Option<std::sync::Arc<crate::seen_files::SeenFiles>>,
     /// One save at a time, from judging what it changes to the disk.
     pub(crate) saving: tokio::sync::Mutex<()>,
     said: AtomicU8,
@@ -129,9 +131,10 @@ pub struct UploadLinkSettings {
 }
 
 impl UploadLinkSettings {
-    pub fn open(data_dir: &str) -> Self {
+    pub fn open(data_dir: &str, seen: Option<std::sync::Arc<crate::seen_files::SeenFiles>>) -> Self {
         let settings = Self {
             store: SidecarStore::open(data_dir, FILE),
+            seen,
             saving: Default::default(),
             said: AtomicU8::new(0),
             plain_requests: AtomicU64::new(0),
@@ -147,11 +150,11 @@ impl UploadLinkSettings {
         self.store.is_damaged()
     }
 
-    /// What holds now. Reads memory only and waits for nothing.
+    /// What holds now. Reads memory only.
     pub fn policy(&self) -> UploadLinkPolicy {
         let policy = match self.store.get() {
-            Ok(saved) => UploadLinkPolicy::of(&saved.0),
-            Err(_) => UploadLinkPolicy::unreadable(),
+            Ok(saved) if !self.seen.as_ref().is_some_and(|seen| seen.waits_for(FILE)) => UploadLinkPolicy::of(&saved.0),
+            _ => UploadLinkPolicy::unreadable(),
         };
         if let Some(problem) = self.changed(policy) {
             if problem {
@@ -490,7 +493,7 @@ mod tests {
     #[test]
     fn damage_is_said_once_for_each_change() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = UploadLinkSettings::open(dir.path().to_str().unwrap());
+        let settings = UploadLinkSettings::open(dir.path().to_str().unwrap(), None);
         let ok = settings.policy();
         assert_eq!(settings.changed(ok), None);
         assert_eq!(settings.changed(UploadLinkPolicy::unreadable()), Some(true));
