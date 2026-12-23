@@ -13,8 +13,13 @@ export const WINDOW_ROWS = 300;
 /** New messages may take the window this far past WINDOW_ROWS before it is cut again. */
 export const WINDOW_SLACK = 100;
 
-/** Rows only this device has, being sent or refused: they stay whatever part of the history is shown. */
-export const isLocalRow = (message: Message): boolean => Boolean(message.deliveryState) && String(message.id).startsWith('optimistic:');
+/** Rows kept while the reader follows the latest message: each new one redraws them all, so few. */
+export const FOLLOWING_ROWS = 100;
+/** New messages may take those this far before they are cut again. */
+export const FOLLOWING_SLACK = 50;
+
+/** Rows only this device has, being sent or refused, or made here (directions): they stay whatever part of the history is shown. */
+export const isLocalRow = (message: Message): boolean => Boolean(message.localCard) || (Boolean(message.deliveryState) && String(message.id).startsWith('optimistic:'));
 
 /** A message the server holds, so that a page can be read on from it. */
 export function isStoredRow(message: Message): boolean {

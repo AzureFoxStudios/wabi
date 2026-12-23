@@ -65,6 +65,8 @@ Each account's device keys can be listed, named and removed in the same place.
 
 The renderer never shows a message whose text is still an envelope: it shows skeleton lines until the message opens.
 
+Older pages and the list of pinned messages (2026-12-23, on the audit branch only) are opened the same way, on the device. A page is drawn once its messages are open, or after 1.5 seconds with those still closed as skeleton lines. What was opened is held in memory, never written on the device (`frontend/scripts/private-history-browser-smoke.mjs` reads the browser's storage to see that).
+
 Proof:
 - `frontend/src/lib/e2eeHydration.test.ts` counts the requests. No requests when the keys are local; one per conversation otherwise; one more for a burst from a new device. A changed key still fails locally.
 - `frontend/scripts/e2ee-dm-open-speed-smoke.mjs`: 40 messages, 300 ms simulated latency. Before: raw envelopes on screen, 43 status requests, 2.9 s. After: no envelope ever in the page, 3 requests, about 1.2 s.

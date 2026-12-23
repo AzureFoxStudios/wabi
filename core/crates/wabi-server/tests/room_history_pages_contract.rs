@@ -243,3 +243,103 @@ async fn what_was_in_a_dm_before_it_was_deleted_stays_away_on_every_page() {
     let mut ben = s.socket(s.ben).await;
     assert_eq!(ids(&page(&mut ben, &dm, json!({"beforeMessageId": before[5]})).await.1), before[..5].to_vec());
 }
+
+/// Everything a person can ask of a room's history, as one text.
+async fn everything(who: &mut Socket, room: &str, cursors: Vec<Value>) -> Vec<(String, Value)> {
+    let mut answers = Vec::new();
+    for ask in cursors {
+        answers.push(page(who, room, ask).await);
+    }
+    answers.push(who.ask("load-pins", json!({"channelId": room}), &["pins-loaded", "pins-error"]).await);
+    who.emit("join-channel", json!(room)).await;
+    answers.push(who.first(&["channel-messages", "join-error"]).await);
+    answers
+}
+
+#[tokio::test]
+async fn nothing_from_before_a_dm_was_deleted_comes_back_by_any_cursor_pin_or_quote() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    let before = say_many(&s, &dm, 45).await;
+    s.state.wdb.toggle_message_pin(&before[7], s.anna).await.unwrap();
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    // Anna has read it all before; that gives her no way back either.
+    assert!(everything(&mut anna, &dm, every_cursor(&before)).await.iter().all(|(event, _)| !event.ends_with("error")));
+    anna.ask("delete-dm", json!({"channelId": dm}), &["dm-deleted", "dm-error"]).await;
+    // Closed while it is deleted, and holding only what came after once it is open again.
+    let open = json!({"targetUserId": format!("user-{}", s.ben)});
+    anna.ask("create-dm", open, &["dm-created", "dm-error"]).await;
+    let quote = s.say(&dm, s.ben, "fresh").await;
+    let answered = json!({"channelId": dm, "text": "about an old one", "type": "text", "clientMessageId": "q1", "replyTo": before[2]});
+    ben.emit("join-channel", json!(dm)).await;
+    ben.first(&["channel-messages"]).await;
+    s.call("POST", &format!("/e2ee/channels/{dm}/allow-server-readable"), s.ben, json!({})).await;
+    assert_eq!(ben.ask("message", answered, &["message-accepted", "message-error"]).await.0, "message-accepted");
+    let mut cursors = vec![json!({}), json!({"limit": 2}), json!({"beforeMessageId": quote}), json!({"aroundMessageId": quote})];
+    for hidden in [&before[0], &before[7], &before[44]] {
+        for key in ["beforeMessageId", "afterMessageId", "aroundMessageId"] {
+            cursors.push(json!({ key: hidden }));
+        }
+    }
+    for (event, answer) in everything(&mut anna, &dm, cursors.clone()).await {
+        let text = answer.to_string();
+        assert!(!text.contains("line "), "{event}: {text}");
+        assert!(before.iter().all(|id| !text.contains(id.as_str())), "{event} names a hidden message: {text}");
+        // Not even that there was something, when what is left fills the page exactly.
+        assert_ne!(answer["hasMore"], true, "{event} says there is more: {text}");
+    }
+    // The other person keeps all of it.
+    let kept = everything(&mut ben, &dm, vec![json!({"beforeMessageId": quote, "limit": 100})]).await;
+    assert_eq!(ids(&kept[0].1), before);
+    assert_eq!(ids(&kept[1].1), [before[7].clone()]);
+}
+
+#[tokio::test]
+async fn who_left_or_was_taken_out_of_a_group_reads_no_page_no_jump_and_no_pin() {
+    let s = Server::start().await;
+    let group = "group-pages";
+    s.state.wdb.create_group(group, "a group", s.anna, &[s.anna, s.ben, s.outsider]).await.unwrap();
+    let said = say_many(&s, group, 70).await;
+    s.state.wdb.toggle_message_pin(&said[3], s.anna).await.unwrap();
+    let mut anna = s.socket(s.anna).await;
+    let mut admin = s.socket(s.admin).await;
+    for (who, by) in [(s.ben, s.ben), (s.outsider, s.anna)] {
+        let mut gone = s.socket(who).await;
+        let first = everything(&mut gone, group, every_cursor(&said)).await;
+        assert!(first.iter().all(|(event, _)| !event.ends_with("error")), "a member reads all of it");
+        // Page by page to the first message.
+        let mut read = ids(&page(&mut gone, group, json!({})).await.1);
+        while let (_, answer) = page(&mut gone, group, json!({"beforeMessageId": read[0]})).await {
+            let mut older = ids(&answer);
+            older.extend(read);
+            read = older;
+            if answer["hasMore"] != true { break; }
+        }
+        assert_eq!(read, said);
+        // The person leaves, or somebody takes them out; the connection stays open.
+        s.state.wdb.change_group_membership(by, group, None, Some(who), s.anna).await.unwrap();
+        for (event, answer) in everything(&mut gone, group, every_cursor(&said)).await {
+            assert!(event.ends_with("error"), "{event}: {answer}");
+            let text = answer.to_string();
+            assert!(!text.contains("line ") && said.iter().all(|id| !text.contains(id.as_str())), "{text}");
+        }
+    }
+    // Rank on the server opens no group.
+    for (event, answer) in everything(&mut admin, group, every_cursor(&said)).await {
+        assert!(event.ends_with("error"), "{event}: {answer}");
+    }
+    let (_, pins) = anna.ask("load-pins", json!({"channelId": group}), &["pins-loaded", "pins-error"]).await;
+    assert_eq!(ids(&pins), [said[3].clone()]);
+}
+
+#[tokio::test]
+async fn an_ai_account_pages_no_private_chat_it_is_not_in() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    let said = say_many(&s, &dm, 5).await;
+    let bot = s.call("GET", &format!("/messages/{dm}?before={}", said[4]), s.bot, Value::Null).await;
+    assert!(!bot.0.is_success() && !bot.1.to_string().contains("line "), "{bot:?}");
+    let member = s.call("GET", &format!("/messages/{dm}"), s.anna, Value::Null).await;
+    assert!(member.0.is_success() && member.1.to_string().contains("line "), "{member:?}");
+}

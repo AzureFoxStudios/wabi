@@ -8304,8 +8304,6 @@
     "every_participant": "todos los participantes",
     "verb_have": "tengan",
     "verb_has": "tenga",
-    "load_loading": "Cargando mensajes anteriores…",
-    "load_earlier": "Cargar mensajes anteriores",
     "group_empty": "Una conversación con {names} empieza aquí.",
     "messaging": "Estás escribiendo a {name}.",
     "send_message": "Enviar un mensaje",

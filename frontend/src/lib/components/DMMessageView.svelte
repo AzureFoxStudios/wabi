@@ -20,10 +20,10 @@
 	import { getLineDmResolvedProfile, lineDmAddonStore } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
-	import { channelMessagesStore, channelHasMoreHistory, channelHistoryLoading, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadOlderHistory, markChannelAsRead, sendMessage, syncNewerMessages, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
+	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
 	import { missingDeviceParticipantLabel } from '$lib/dmPresentation';
 	import { showToast } from '$lib/toast';
-	import { normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
+	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
 	import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -34,7 +34,12 @@
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
 	import { fileDropZone } from './chat/fileDropZone';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
+	import { _ } from '$lib/i18n';
 	import { filterMessages } from './chat/search';
+	import { createHistoryReader } from '$lib/historyView';
+	import { isNearMessageBottom } from '$lib/messageViewport';
+	import { channelPins, pinnedIn } from '$lib/channelPins';
+	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import { formatTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
 	import SharedConversationNotes from './SharedConversationNotes.svelte';
@@ -71,17 +76,31 @@
 	let e2eeError: DmActionError | null = null;
 	let mounted = true;
 	let followLatest = true;
-	let showJumpToLatest = false;
+	$: showJumpToLatest = (!followLatest || Boolean($channelHasNewerHistory[historyKey])) && messages.length > 0;
+	$: missedMessages = $channelMissedMessages[historyKey] || 0;
 	let lastMessageKey = '';
-	let olderAnchor: { channelId: string; firstId: string; height: number; top: number } | null = null;
+	let lastMessages: Message[] | null = null;
+	let showPins = false;
 
 	$: activeChannel = $channels.find((entry) => entry.id === channelId) || channel;
 	$: isGroup = activeChannel?.type === 'group';
 	$: displayName = isGroup ? activeChannel?.name || 'Group message' : otherUser?.username || 'Direct message';
-	$: messagesForChannel = channelMessagesStore(channelId);
+	// Reading back, as in a community room: this view has rows of its own (historyView.ts). A live
+	// conversation keeps nothing to page through.
+	const historyReader = createHistoryReader({
+		container: () => messagesContainer,
+		following: () => followLatest,
+		follow: (latest) => { followLatest = latest; },
+		reveal: () => { showNotes = false; }
+	});
+	$: historyPages = Boolean(channelId) && !isLiveRetention(activeChannel?.autoDeleteAfter);
+	let historyKey = '';
+	$: historyKey = historyReader.read(historyPages && channelId ? channelId : '') || channelId || '';
+	onDestroy(() => historyReader.stop());
+	$: messagesForChannel = channelMessagesStore(historyKey);
 	$: messages = $messagesForChannel || [];
 	$: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
-	$: pinnedMessages = messages.filter((message: Message) => message.isPinned);
+	$: pinnedMessages = pinnedIn(messages, $channelPins[channelId]);
 	$: selectedRetention = dmRetentionChoice(activeChannel);
 	// The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
 	let retentionValue = '';
@@ -121,6 +140,7 @@
 	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0);
 	let toolItems: MenuEntry[] = [];
 	$: toolItems = [
+		...(pinnedMessages.length ? [{ id: 'pins', label: $_('pinned.summary.title'), icon: 'pin', hint: String(pinnedMessages.length), onSelect: () => { showPins = true; } } as MenuEntry] : []),
 		{ id: 'map', label: 'Open map', icon: 'map', onSelect: () => void openPreferredMapSurface() },
 		{ id: 'pay', label: 'Request a payment', icon: 'send', disabled: !paymentButtonEnabled, hint: paymentButtonEnabled ? undefined : 'Registered accounts only', onSelect: () => openPaymentSheet() },
 		...(canEncrypt
@@ -144,16 +164,14 @@
 	$: lineDmProfile = getLineDmResolvedProfile(channelId, $lineDmAddonStore);
 	$: missingDeviceLabel = missingDeviceParticipantLabel(e2eeStatus?.missingUserIds || [], [...$serverMembers, ...$users]);
 	$: wallpaperUrl = $lineDmAddonStore.enabled && lineDmProfile.wallpaperUrl ? `url("${lineDmProfile.wallpaperUrl}")` : 'none';
-	$: if (channelId && channelId !== joinedChannelId) {
+	$: if (channelId && historyKey && channelId !== joinedChannelId) {
 		joinedChannelId = channelId;
 		showNotes = false;
 		notesMounted = false;
-		olderAnchor = null;
+		showPins = false;
 		joinChannel(channelId);
-		loadHistory(channelId, { limit: 50 });
-		void syncNewerMessages(channelId);
+		loadHistory(historyKey, { limit: 50 });
 		followLatest = true;
-		showJumpToLatest = false;
 	}
 	$: if (channelId && channelId !== statusChannelId) {
 		const requestedChannelId = channelId;
@@ -280,52 +298,34 @@
 		if (showNotes) notesMounted = true;
 	}
 
-	function handleScroll(): void {
-		if (!messagesContainer) return;
-		followLatest = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 80;
-		showJumpToLatest = !followLatest && messages.length > 0;
-		if (messagesContainer.scrollTop < 72) loadEarlier();
-	}
-
-	function loadEarlier(): void {
-		if (!channelId || !messagesContainer || olderAnchor || !$channelHasMoreHistory[channelId] || $channelHistoryLoading[channelId]) return;
-		const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-		if (!firstId) return;
-		olderAnchor = { channelId, firstId, height: messagesContainer.scrollHeight, top: messagesContainer.scrollTop };
-		followLatest = false;
-		loadOlderHistory(channelId);
-	}
-
 	function markVisibleMessagesRead(): void {
 		if (channelId && document.visibilityState === 'visible' && messagesContainer?.getClientRects().length) {
 			markChannelAsRead(channelId);
 		}
 	}
 
+	function handleScroll(): void {
+		if (!messagesContainer) return;
+		followLatest = isNearMessageBottom(messagesContainer, 80) && !$channelHasNewerHistory[historyKey];
+		historyReader.scrolled(messagesContainer);
+	}
+
 	async function scrollToLatest(): Promise<void> {
+		if ($channelHasNewerHistory[historyKey]) { loadLatestHistory(historyKey); return; }
 		followLatest = true;
-		showJumpToLatest = false;
 		await tick();
 		messagesContainer?.scrollTo({ top: messagesContainer.scrollHeight, behavior: 'smooth' });
 		markVisibleMessagesRead();
 	}
 
 	afterUpdate(() => {
-		if (olderAnchor && olderAnchor.channelId !== channelId) olderAnchor = null;
-		if (olderAnchor && messagesContainer) {
-			const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-			if (firstId && firstId !== olderAnchor.firstId) {
-				messagesContainer.scrollTop = olderAnchor.top + messagesContainer.scrollHeight - olderAnchor.height;
-				olderAnchor = null;
-			} else if (!$channelHistoryLoading[channelId]) {
-				olderAnchor = null;
-			}
-		}
 		const newest = messages.at(-1);
 		const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
+		// Also when nothing was added: an encrypted message gets its height when it is opened.
+		if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight; });
+		lastMessages = messages;
 		if (nextKey !== lastMessageKey) {
 			lastMessageKey = nextKey;
-			if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight;
 			markVisibleMessagesRead();
 		}
 	});
@@ -399,14 +399,10 @@
 		<div class="dm-conversation-main" use:fileDropZone={fileDrop}>
 			{#if isDraggingFiles}<FileDropOverlay />{/if}
 			<div class="dm-conversation-messages" bind:this={messagesContainer} on:scroll={handleScroll}>
-				{#if $channelHasMoreHistory[channelId]}
-					<button type="button" class="w-btn w-btn--quiet w-btn--sm dm-load-earlier" aria-busy={$channelHistoryLoading[channelId]} disabled={$channelHistoryLoading[channelId]} on:click={loadEarlier}>
-						{$channelHistoryLoading[channelId] ? 'Loading earlier messages…' : 'Load earlier messages'}
-					</button>
-				{/if}
 				<ChatMessagesPane
 					currentChannel={channelId}
 					messageDomScope="dm-right"
+					historyKey={historyPages ? historyKey : ''}
 					searchInput=""
 					channelDisplayName={displayName}
 					{filteredMessages}
@@ -434,8 +430,8 @@
 				/>
 			</div>
 			{#if showJumpToLatest}
-				<button type="button" class="dm-jump-latest" aria-label="Jump to the latest messages" on:click={() => void scrollToLatest()}>
-					Latest<Icon name="chevDown" size={16} />
+				<button type="button" class="dm-jump-latest" aria-label={missedMessages ? $_('messages.jump_latest_label', { values: { count: missedMessages } }) : $_('dmconv.jump_latest')} on:click={() => void scrollToLatest()}>
+					{missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
 				</button>
 			{/if}
 			<div class="dm-conversation-composer" class:gated={Boolean(sendGate)}>
@@ -495,6 +491,8 @@
 		{/if}
 	</div>
 </div>
+
+{#if showPins}<PinnedMessagesModal bind:isOpen={showPins} {channelId} {historyKey} name={displayName} />{/if}
 
 <PaymentSheet
 	isOpen={paymentSheetOpen}
@@ -604,10 +602,6 @@
 		min-height: 0;
 		overflow-x: hidden;
 		overflow-y: auto;
-	}
-	.dm-load-earlier {
-		display: flex;
-		margin: 8px auto 12px;
 	}
 	.dm-conversation-composer {
 		flex-shrink: 0;

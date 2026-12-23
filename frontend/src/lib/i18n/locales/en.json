@@ -8304,8 +8304,6 @@
     "every_participant": "every participant",
     "verb_have": "have",
     "verb_has": "has",
-    "load_loading": "Loading earlier messages…",
-    "load_earlier": "Load earlier messages",
     "group_empty": "A conversation with {names} starts here.",
     "messaging": "You’re messaging {name}.",
     "send_message": "Send a message",

@@ -546,6 +546,14 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         if typed_msgs.len() < found {
             // The page reached what this person deleted: for them it ends here.
             has_more = false;
+        } else if has_more && cutoff.is_some() && after.is_none() {
+            // Or just before it: then there is nothing older for them either.
+            if let Some(first) = typed_msgs.first() {
+                match state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(&first.message_id), 1).await {
+                    Ok((older, _)) => has_more = older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)),
+                    Err(error) => { unreadable(&error); return; }
+                }
+            }
         }
         let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
         if let Err(error) = crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await {
