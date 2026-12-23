@@ -17,7 +17,7 @@ mock.module('$lib/tauri-platform', () => ({ isTauriRuntime: () => false }));
 mock.module('$lib/api/channelAccess', () => ({ channelJoinSettled: async () => {} }));
 const { emitUpdatePatch, applyRemotePatch } = await import('./boardSync');
 const { saveWhiteboardSnapshot } = await import('./boardSocket');
-const { boardStore } = await import('./boardStore');
+const { boardStore, setPatchListener } = await import('./boardStore');
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const patches = () => sent.filter(([event]) => event === 'whiteboard:patch').map(([, payload]) => payload.patch);
 const saves = () => sent.filter(([event]) => event === 'whiteboard:snapshot').map(([, payload]) => payload.document);
@@ -57,4 +57,27 @@ describe('boards under load', () => {
 		await wait(3100);
 		expect(saves()).toHaveLength(2);
 	}, 10_000);
+
+	test('stepping back takes only what this person drew, and others see it at once', async () => {
+		const rect = (id: string, x = 0) => ({ id, type: 'rect', x, y: 0, width: 1, height: 1 }) as never;
+		const ids = () => boardStore.getSnapshotDocument().elements.map((one) => one.id).sort();
+		boardStore.setBoardId('channel:b');
+		boardStore.setDocument({ boardId: 'channel:b', version: 1, layers: [], elements: [] } as never);
+		boardStore.addElement(rect('mine-1'));
+		boardStore.addElement(rect('mine-2'));
+		applyRemotePatch({ patch: { op: 'create', element: rect('hers') } });
+		// Her save arrives as a whole board.
+		boardStore.setDocument({ ...boardStore.getSnapshotDocument(), version: 2 });
+		const heardHere: string[] = [];
+		setPatchListener((type, payload) => heardHere.push(`${type}:${JSON.stringify((payload as { ids?: string[] }).ids ?? (payload as { id?: string }).id ?? null)}`));
+		boardStore.undo();
+		expect(ids()).toEqual(['hers', 'mine-1']);
+		expect(heardHere[0]).toBe('delete:["mine-2"]');
+		applyRemotePatch({ patch: { op: 'delete', ids: ['mine-1'] } });
+		boardStore.redo();
+		expect(ids()).toEqual(['hers', 'mine-2']);
+		boardStore.undo(); boardStore.undo();
+		expect(ids()).toEqual(['hers']);
+		setPatchListener(null);
+	});
 });
