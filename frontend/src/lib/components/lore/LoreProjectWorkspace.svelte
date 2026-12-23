@@ -5,14 +5,15 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { currentUser, getSocket } from '$lib/socket';
 	import { isGuestAccount } from '$lib/guestAccount';
-	import { guestMayChangeLoreFiles, loreOffers } from '$lib/lore/guestLoreAccess';
+	import { loreControls } from '$lib/lore/loreAccess';
+	import { myLoreAccess } from '$lib/lore/myLoreAccess';
 	import { getApiBase } from '$lib/api/utils';
 	import { getAuthToken, getStoredDbUserId, authSessionGeneration } from '$lib/authSession';
 	import {
 		getLoreRepo, listLoreFiles, getLoreRepoHistory, getLoreBranches, checkLoreHealth,
 		getSignedLoreUrl, downloadLoreFileText, downloadLoreProject, uploadLoreFile,
 		createLoreRepo, createLoreBranch, deleteLoreRepo, deleteLoreFile, lockLoreFile, unlockLoreFile,
-		fetchLoreGuestAccess, reviewLoreBranch, updateLoreRepoSettings, parseLoreChannelId,
+		reviewLoreBranch, updateLoreRepoSettings, parseLoreChannelId,
 		type LoreRepo, type LoreFileInfo, type LoreRevision, type LoreBranch
 	} from '$lib/api/lore';
 	import { findReadmePath } from '$lib/lore/readmeDefault';
@@ -40,8 +41,8 @@
 	import LoreActivityFeed from './LoreActivityFeed.svelte';
 	import './loreWorkspace.css';
 
-	let { channelKey, projectName, serverUrl, accountId, roleName, projects = [], onSelectProject, compactHeader = false, preview = false, initialFilePath }: {
-		channelKey: string; projectName: string; serverUrl: string; accountId: string; roleName: string;
+	let { channelKey, projectName, serverUrl, accountId, projects = [], onSelectProject, compactHeader = false, preview = false, initialFilePath }: {
+		channelKey: string; projectName: string; serverUrl: string; accountId: string;
 		preview?: boolean; initialFilePath?: string; compactHeader?: boolean; projects?: { id: string; name: string }[]; onSelectProject?: (id: string) => void;
 	} = $props();
 	const session = authSessionGeneration(serverUrl);
@@ -132,21 +133,11 @@
 	let contextTarget = $state<{ path: string; folder: boolean; x: number; y: number } | null>(null);
 	let initialReadmeOpened = false;
 	let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-	/** Asked for guests only: null until the server answered. A guest with a role is refused all the same. */
-	let guestFiles = $state<boolean | null>(null);
-	$effect(() => {
-		if (preview || !isGuestAccount($currentUser)) return;
-		const auth = getAuthToken(serverUrl);
-		if (auth) void fetchLoreGuestAccess(auth).then((allowed) => { if (active()) guestFiles = allowed; });
-	});
-	let mayChange = $derived(guestMayChangeLoreFiles($currentUser, guestFiles));
 	let readOnly = $derived(isMirror(repo));
-	let offers = $derived(loreOffers(roleName, { preview, mirror: readOnly, mayChange }));
-	let canManage = $derived(offers.canManage);
-	// Review policy, detach and delete need lore.admin on the server, which the
-	// seeded developer role does not have: those controls use canManage.
-	let canEdit = $derived(offers.canEdit);
-	let canWrite = $derived(offers.canWrite);
+	/** One answer per button, from this person's own rights on the server. */
+	let may = $derived(loreControls($myLoreAccess, $currentUser, { preview, mirror: readOnly }));
+	// Whoever loses the roles pane while it is open is back on the general page.
+	$effect(() => { if (!may.canManageRoles && settingsSection === 'permissions') { settingsSection = 'general'; permissionDirty = false; } });
 	$effect(() => { if (!preview && !loading && repo && $pendingNav?.kind === 'lore_file' && $pendingNav.channelId === channelKey) { const ref = takePendingNav('lore_file', channelKey); if (ref?.kind === 'lore_file') { if (files.some(file => file.path === ref.filePath)) void openFile(ref.filePath, ref.lines ?? null); else error = $_('lore_project.linked_missing'); } } });
 	let selectedFile = $derived(files.find(file => file.path === selectedPath) ?? null);
 	let reviewQueue = $derived(branches.filter(branch => branch.name.startsWith('uploads/')));
@@ -202,7 +193,7 @@
 		if (busy) return;
 		busy = label; error = ''; notice = '';
 		try { await action(token()); if (active()) await reload(); }
-		catch (e) { if (active()) error = e instanceof Error ? e.message : $_('lore_project.action_failed', { values: { label } }); }
+		catch (e) { if (active()) error = e instanceof Error ? e.message : $_('lore_project.action_failed', { values: { label } }); myLoreAccess.refresh(); }
 		finally { if (alive) busy = ''; }
 	}
 	function starterLabel(name: string) { return ({ 'Document': $_('lore_project.starter_document'), 'Rust module': $_('lore_project.starter_rust'), 'TypeScript module': $_('lore_project.starter_typescript'), 'Python script': $_('lore_project.starter_python'), 'Cargo manifest': $_('lore_project.starter_cargo'), 'Package manifest': $_('lore_project.starter_package') } as Record<string, string>)[name] ?? name; }
@@ -256,7 +247,7 @@
 	}
 	function plannedPath(file: File) { return uploadPath(file.name, queueFolder ? file.webkitRelativePath : '', destination); }
 	async function uploadSelection() {
-		if (!queue.length || !uploadSummary.trim() || !canWrite) return;
+		if (!queue.length || !uploadSummary.trim() || !may.canStage) return;
 		const selected = [...queue], summary = uploadSummary.trim(); cancelUpload = false;
 		await run($_('lore_project.busy_uploading_files'), async auth => {
 			// Validate every destination before starting, and use preconditions for overwrites.
@@ -328,15 +319,17 @@
 	function fileItems(path: string, folder = false): MenuEntry[] {
 		const upload: MenuEntry = { id: 'upload', label: $_('lore_project.upload_here'), icon: 'upload', onSelect: () => { destination = path; uploadInput.click(); } };
 		const copyPath: MenuEntry = { id: 'path', label: $_('lore_project.copy_path'), icon: 'copy', onSelect: () => void navigator.clipboard.writeText(path).catch(() => { error = $_('lore_project.copy_path_failed'); }) };
-		if (folder) return canWrite ? [upload, copyPath] : [copyPath];
+		if (folder) return may.canStage ? [upload, copyPath] : [copyPath];
 		const locked = !!files.find(file => file.path === path)?.lockedBy;
 		return [
 			{ id: 'history', label: $_('lore_project.history_compare'), icon: 'history', onSelect: () => comparePath(path) },
 			{ id: 'download', label: $_('lore_project.download_file'), icon: 'download', onSelect: () => void download(path) },
 			{ id: 'link', label: $_('lore_project.copy_file_link'), icon: 'link', onSelect: () => void copyToClipboard(`${serverUrl.replace(/\/$/, '')}/?${new URLSearchParams({ wabiNav: 'lore_file', channelId: channelKey, path })}`).catch(() => { error = $_('lore_project.copy_file_link_failed'); }) },
 			copyPath,
-			...(canWrite ? [
-				{ id: 'lock', label: locked ? $_('lore_project.unlock_file') : $_('lore_project.lock_file'), icon: locked ? 'lockOpen' as const : 'lock' as const, disabled: !!busy, onSelect: () => void run($_('lore_project.busy_updating_lock'), auth => locked ? unlockLoreFile(auth, channelId, path) : lockLoreFile(auth, channelId, path)) },
+			...(may.canLock ? [
+				{ id: 'lock', label: locked ? $_('lore_project.unlock_file') : $_('lore_project.lock_file'), icon: locked ? 'lockOpen' as const : 'lock' as const, disabled: !!busy, onSelect: () => void run($_('lore_project.busy_updating_lock'), auth => locked ? unlockLoreFile(auth, channelId, path) : lockLoreFile(auth, channelId, path)) }
+			] : []),
+			...(may.canStage ? [
 				{ id: 'sep', type: 'separator' as const, label: '' },
 				{ id: 'delete', label: $_('lore_project.delete_file_action'), icon: 'trash' as const, danger: true, onSelect: () => askToRemove('file', path) }
 			] : [])
@@ -356,8 +349,8 @@
 		{#if repo}
 			<div class="lw-tools">
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_get')} onclick={() => { navigate('changes'); pullRequest++; }}><Icon name="download" size={16} /><span>{$_('lore_project.tool_get')}</span>{#if counts.incoming}<b class="w-count">{counts.incoming}</b>{/if}</button>
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_publish')} disabled={readOnly || !mayChange} onclick={() => navigate('changes')}><Icon name="upload" size={16} /><span>{$_('lore_project.tool_publish')}</span>{#if counts.outgoing}<b class="w-count">{counts.outgoing}</b>{/if}</button>
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_branch')} disabled={readOnly || !canEdit} onclick={openBranchForm}><Icon name="branch" size={16} /><span>{$_('lore_project.tool_branch')}</span></button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_publish')} disabled={!may.canStage} onclick={() => navigate('changes')}><Icon name="upload" size={16} /><span>{$_('lore_project.tool_publish')}</span>{#if counts.outgoing}<b class="w-count">{counts.outgoing}</b>{/if}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_branch')} disabled={!may.canBranch} onclick={openBranchForm}><Icon name="branch" size={16} /><span>{$_('lore_project.tool_branch')}</span></button>
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_zip')} disabled={!!busy} onclick={() => void run($_('lore_project.busy_prepare_download'), auth => downloadLoreProject(auth, channelId))}><Icon name="folder" size={16} /><span>{$_('lore_project.tool_zip')}</span></button>
 			</div>
 		{/if}
@@ -366,7 +359,7 @@
 			<span class="lw-service" title={$_('lore_project.service_title')}><span class="w-dot {health === 'ok' ? 'w-dot--ok' : health === 'checking' ? 'w-dot--off' : 'w-dot--danger'}"></span><span>{health === 'ok' ? $_('lore_project.service_online') : health === 'checking' ? $_('lore_project.service_checking') : $_('lore_project.service_unavailable')}</span></span>
 			{#if repo && tab === 'files'}<button type="button" class="w-ibtn w-ibtn--sm" aria-pressed={fileTreeVisible} aria-label={$_('lore_project.file_browser_aria')} title={$_('lore_project.file_browser_aria')} onclick={() => fileTreeVisible = !fileTreeVisible}><Icon name="sidebarLeft" size={16} /></button>{/if}
 			<button type="button" class="w-ibtn w-ibtn--sm" disabled={loading} onclick={() => { void reload(); void refreshHealth(); }} aria-label={$_('lore_project.tool_refresh')} title={$_('lore_project.tool_refresh')}><Icon name="refresh" size={16} /></button>
-			{#if canWrite && tab === 'files'}<Menu class="w-btn w-btn--primary w-btn--sm" label={$_('lore_project.add_files')} align="end" items={addItems}><Icon name="plus" size={16} />{$_('lore_project.add_files')}</Menu>{/if}
+			{#if may.canStage && tab === 'files'}<Menu class="w-btn w-btn--primary w-btn--sm" label={$_('lore_project.add_files')} align="end" items={addItems}><Icon name="plus" size={16} />{$_('lore_project.add_files')}</Menu>{/if}
 		</div>
 	</header>
 	{/if}
@@ -375,7 +368,7 @@
 			{#if error}<Notice title={error} onretry={() => { void reload(); void refreshHealth(); }} retryLabel={$_('common.retry')} />{/if}
 			{#if !loading && !loadFailed}
 				<EmptyState icon="box" title={$_('lore_project.connect_project')} text={$_('lore_project.connect_body')}>
-					{#snippet actions()}{#if canEdit}
+					{#snippet actions()}{#if may.canCommit}
 						<button type="button" class="w-btn w-btn--primary" disabled={!!busy} onclick={() => void run($_('lore_project.busy_creating_repo'), async auth => { await createLoreRepo(auth, channelId, projectName); })}>{$_('lore_project.create_repository')}</button>
 						<button type="button" class="w-btn" onclick={() => showConnect = true}>{$_('lore_project.link_import')}</button>
 					{/if}{/snippet}
@@ -414,12 +407,12 @@
 						{#if fileError}<Notice class="lw-bar" title={fileError} onretry={() => void openFile(selectedPath!)} retryLabel={$_('lore_project.retry_preview')} />{/if}
 						{#if selectedMedia && ['audio', 'video'].includes(previewKind(selectedPath))}
 							<div class="lw-media"><header><h2>{selectedPath.split('/').pop()}</h2><button type="button" class="w-btn w-btn--sm" onclick={() => void download(selectedPath!)}>{$_('lore_project.download_file')}</button>{@render fileActions()}</header>{#if previewKind(selectedPath) === 'audio'}<audio controls src={selectedMedia}></audio>{:else}<video controls src={selectedMedia}><track kind="captions" /></video>{/if}</div>
-						{:else}{#key previewKey}<LoreFileViewer highlightLines={linkedLines} onLinkLines={copyLineLink} filePath={selectedPath} fileContent={selectedContent} fileInfo={selectedFile} loading={fileLoading} mediaUrl={selectedMedia} canEdit={canWrite} token={getAuthToken(serverUrl) ?? undefined} {channelId} onClose={closeFile} onSaved={() => void reload()} onDirtyChange={(value) => fileDirty = value} actions={fileActions} />{/key}{/if}
+						{:else}{#key previewKey}<LoreFileViewer highlightLines={linkedLines} onLinkLines={copyLineLink} filePath={selectedPath} fileContent={selectedContent} fileInfo={selectedFile} loading={fileLoading} mediaUrl={selectedMedia} canEdit={may.canStage} token={getAuthToken(serverUrl) ?? undefined} {channelId} onClose={closeFile} onSaved={() => void reload()} onDirtyChange={(value) => fileDirty = value} actions={fileActions} />{/key}{/if}
 					{:else}<EmptyState icon="file" title={$_('lore_project.choose_file')} text={$_('lore_project.choose_file_body')} />{/if}
 				</div>
 			</div>
 		</section>
-		{#if localOpened}<section class="lw-panel lw-scroll" hidden={tab !== 'changes'} aria-label={$_('lore_project.local_changes')}>{#if accountId}<LoreLocalChanges channelId={channelKey} {projectName} {serverUrl} {accountId} onCounts={(value) => counts = value} {pullRequest} onView={(path) => void openFile(path)} canCommit={canEdit} mayPublish={mayChange} />{:else}<p class="lw-note">{$_('lore_project.sign_in_local')}</p>{/if}</section>{/if}
+		{#if localOpened}<section class="lw-panel lw-scroll" hidden={tab !== 'changes'} aria-label={$_('lore_project.local_changes')}>{#if accountId}<LoreLocalChanges channelId={channelKey} {projectName} {serverUrl} {accountId} onCounts={(value) => counts = value} {pullRequest} onView={(path) => void openFile(path)} canCommit={may.canCommit} mayPublish={may.canStage} />{:else}<p class="lw-note">{$_('lore_project.sign_in_local')}</p>{/if}</section>{/if}
 		{#if historyOpened}<section class="lw-panel" hidden={tab !== 'history'} aria-label={$_('lore_project.repository_history')}>{#if historyPath}<LoreHistoryBrowser {revisions} {files} {channelId} getToken={token} isActive={active} initialPath={historyPath} onBack={() => historyPath = ''} />{:else}<LoreCommitLog {revisions} branch={currentBranch} {channelId} getToken={token} isActive={active} onOpenFile={(path) => void openFile(path)} onFileHistory={comparePath} />{/if}</section>{/if}
 
 		<section class="lw-panel lw-scroll" hidden={tab !== 'review'} aria-label={$_('lore_project.review_queue')}><div class="lw-page">
@@ -429,7 +422,7 @@
 				<ul class="lw-queue">
 					{#each reviewQueue as branch (branch.name)}
 						<li><div><strong>{branch.name.replace(/^uploads\//, '')}</strong><span class="lw-fact">{branch.name}</span></div>
-							{#if canEdit}<div class="lw-acts"><button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!!busy} onclick={() => void decide(branch.name, 'reject')}>{$_('lore_project.reject')}</button><button type="button" class="w-btn w-btn--sm" disabled={!!busy} onclick={() => void decide(branch.name, 'approve')}>{$_('lore_project.approve')}</button></div>{:else}<span class="lw-fact">{$_('lore_project.awaiting_review')}</span>{/if}
+							{#if may.canApprove}<div class="lw-acts"><button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!!busy} onclick={() => void decide(branch.name, 'reject')}>{$_('lore_project.reject')}</button><button type="button" class="w-btn w-btn--sm" disabled={!!busy} onclick={() => void decide(branch.name, 'approve')}>{$_('lore_project.approve')}</button></div>{:else}<span class="lw-fact">{$_('lore_project.awaiting_review')}</span>{/if}
 						</li>
 					{/each}
 				</ul>
@@ -437,18 +430,18 @@
 		</div></section>
 
 		<section class="lw-panel lw-scroll" hidden={tab !== 'settings'} aria-label={$_('lore_project.project_settings')}><div class="lw-page">
-			<header class="lw-page-head"><h2>{$_('lore_project.project_settings')}</h2>{#if canManage}<Segmented mode="pressed" label={$_('lore_project.settings_sections')} options={[{ value: 'general', label: $_('lore_project.general_workflow') }, { value: 'permissions', label: $_('lore_project.permissions') }]} value={settingsSection} controlled onchange={(next) => void settingsPane(next as 'general' | 'permissions')} />{/if}</header>
+			<header class="lw-page-head"><h2>{$_('lore_project.project_settings')}</h2>{#if may.canManageRoles}<Segmented mode="pressed" label={$_('lore_project.settings_sections')} options={[{ value: 'general', label: $_('lore_project.general_workflow') }, { value: 'permissions', label: $_('lore_project.permissions') }]} value={settingsSection} controlled onchange={(next) => void settingsPane(next as 'general' | 'permissions')} />{/if}</header>
 			{#if settingsSection === 'permissions'}<LoreRolesAdmin onDirtyChange={(value) => permissionDirty = value} />{:else}
 				<section class="lw-set"><h3>{$_('lore_project.repository_heading')}</h3><div>
 					<dl><dt>{$_('messages.viewer.details_name')}</dt><dd>{repo.repoName}</dd><dt>{$_('lore_project.channel_label')}</dt><dd>{projectName}</dd><dt>{$_('settings.tabs.storage')}</dt><dd>{readOnly ? $_('lore_project.read_only_external') : $_('lore_project.versioned_repo')}</dd>{#if repo.imported_from}<dt>{$_('lore_project.imported_from')}</dt><dd>{repo.imported_from}</dd>{/if}</dl>
 				</div></section>
 				<section class="lw-set"><h3>{$_('lore_project.review_policy')}</h3><div>
-					<label class="w-choice"><input class="w-check" type="checkbox" checked={reviewDraft ?? !!repo.auto_branch_on_upload} disabled={!canManage || readOnly || !!busy} onchange={(event) => reviewDraft = event.currentTarget.checked} /><span>{$_('lore_project.require_review')}</span></label>
+					<label class="w-choice"><input class="w-check" type="checkbox" checked={reviewDraft ?? !!repo.auto_branch_on_upload} disabled={!may.canManage || readOnly || !!busy} onchange={(event) => reviewDraft = event.currentTarget.checked} /><span>{$_('lore_project.require_review')}</span></label>
 					<p>{$_('lore_project.review_policy_help')}</p>
-					{#if reviewDirty}<div class="lw-acts"><button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={!canManage || !!busy} onclick={() => void run($_('lore_project.busy_saving_policy'), async auth => { await updateLoreRepoSettings(auth, channelId, { auto_branch_on_upload: !!reviewDraft }); if (active()) reviewDraft = null; })}>{$_('lore_project.save_policy')}</button><button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!!busy} onclick={() => reviewDraft = null}>{$_('common.cancel')}</button></div>{/if}
+					{#if reviewDirty}<div class="lw-acts"><button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={!may.canManage || !!busy} onclick={() => void run($_('lore_project.busy_saving_policy'), async auth => { await updateLoreRepoSettings(auth, channelId, { auto_branch_on_upload: !!reviewDraft }); if (active()) reviewDraft = null; })}>{$_('lore_project.save_policy')}</button><button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!!busy} onclick={() => reviewDraft = null}>{$_('common.cancel')}</button></div>{/if}
 				</div></section>
 				<section class="lw-set"><h3>{$_('lore_project.on_this_computer')}</h3><div><p>{$_('lore_project.on_computer_body')}</p><div class="lw-acts"><button type="button" class="w-btn w-btn--sm" onclick={() => navigate('changes')}>{$_('lore_project.manage_local_folder')}</button></div></div></section>
-				{#if canManage}<section class="lw-set"><h3>{$_('lore_project.danger_zone')}</h3><div><p>{$_('lore_project.danger_body')}</p><div class="lw-acts"><button type="button" class="w-btn w-btn--sm" disabled={!!busy} onclick={() => askToRemove('detach', repo!.repoName)}>{$_('lore_project.detach_repo')}</button><button type="button" class="w-btn w-btn--sm w-btn--danger" disabled={!!busy} onclick={() => askToRemove('delete', repo!.repoName)}>{$_('lore_project.delete_repo')}</button></div></div></section>{/if}
+				{#if may.canManage}<section class="lw-set"><h3>{$_('lore_project.danger_zone')}</h3><div><p>{$_('lore_project.danger_body')}</p><div class="lw-acts"><button type="button" class="w-btn w-btn--sm" disabled={!!busy} onclick={() => askToRemove('detach', repo!.repoName)}>{$_('lore_project.detach_repo')}</button><button type="button" class="w-btn w-btn--sm w-btn--danger" disabled={!!busy} onclick={() => askToRemove('delete', repo!.repoName)}>{$_('lore_project.delete_repo')}</button></div></div></section>{/if}
 			{/if}
 		</div></section>
 		{#if tab === 'timeline'}<section class="lw-panel lw-scroll"><div class="lw-page"><h2>{$_('lore_project.activity_timeline')}</h2><LorePushCalendar {revisions} /><LoreActivityFeed {revisions} /></div></section>{/if}
@@ -501,5 +494,5 @@
 	{/if}
 	<ContextMenu open={!!contextTarget} anchor={contextTarget ? { left: contextTarget.x, top: contextTarget.y, right: contextTarget.x, bottom: contextTarget.y } : null} items={contextTarget ? fileItems(contextTarget.path, contextTarget.folder) : []} ariaLabel={$_('lore_project.file_actions')} headerLabel={contextTarget?.path ?? null} onClose={() => contextTarget = null} />
 	{#if showConnect}<LoreConnectModal channelId={channelKey} onConnected={() => { showConnect = false; void reload(); void refreshHealth(); }} onClose={() => showConnect = false} />{/if}
-	{#if showTokens}<LoreConnectPanel {channelKey} repoId={channelId} repoName={repo?.repoName ?? null} onclose={() => showTokens = false} />{/if}
+	{#if showTokens}<LoreConnectPanel {channelKey} repoId={channelId} repoName={repo?.repoName ?? null} mayMakeKey={may.canMakeKey} onclose={() => showTokens = false} />{/if}
 </section>

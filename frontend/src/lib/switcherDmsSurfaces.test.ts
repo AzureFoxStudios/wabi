@@ -224,7 +224,7 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 			expect(template).not.toContain('dm-tool-encryption-status');
 			expect(template).not.toContain('Encrypted · experimental');
 			expect(template).not.toContain('New messages encrypted');
-			expect(source).toContain('dmSendGate(e2eeStatus, missingDeviceLabel)');
+			expect(source).toContain('dmSendGate(e2eeStatus, missingDeviceLabel, aiWords)');
 			expect(template).toContain('sendGate.title');
 		});
 

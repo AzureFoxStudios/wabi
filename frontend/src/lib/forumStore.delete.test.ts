@@ -57,3 +57,20 @@ test('a refused new thread, reply or vote without a JSON reason keeps the fallba
  expect(await w.votePost('forum','thread','starter','up')).toBeNull();expect(get(w.forumErrorStore)).toBe('Failed to vote: Forbidden');
  expect(get(w.forumThreadsStore)).toHaveLength(1);w.dispose();
 });
+test('an answer that was asked for before a vote does not take the vote away',async()=>{
+ const w=createForumWorkspace();const at=(votes_up:number,my_vote:string|null)=>({...post,votes_up,my_vote});
+ respond=()=>json({threads:[at(0,null)]});await w.loadThreads('forum');
+ let late!:(value:Response)=>void;respond=()=>new Promise(done=>late=done);const pending=w.loadPosts('forum','thread');
+ respond=()=>json(at(1,'up'));await w.votePost('forum','thread','starter','up');
+ late(new Response(JSON.stringify({posts:[at(0,null)]})));await pending;
+ const seen=()=>{const [p]=get(w.forumPostsByThreadStore).get('thread')!;return [p.votes_up,p.my_vote];};
+ expect(seen()).toEqual([1,'up']);
+ // What is asked for afterwards is newer: it counts as it is, also when it was switched elsewhere.
+ respond=()=>json({posts:[at(3,'down')]});await w.loadPosts('forum','thread');expect(seen()).toEqual([3,'down']);w.dispose();
+});
+test('on an older server the vote given here stays known, and is marked as final',async()=>{
+ const w=createForumWorkspace();respond=()=>json({posts:[post],threads:[post]});await w.loadThreads('forum');
+ respond=()=>json({...post,votes_up:1});await w.votePost('forum','thread','starter','up');
+ respond=()=>json({posts:[{...post,votes_up:1}]});await w.loadPosts('forum','thread');
+ const [p]=get(w.forumPostsByThreadStore).get('thread')!;expect([p.votes_up,p.my_vote,p.vote_final]).toEqual([1,'up',true]);w.dispose();
+});

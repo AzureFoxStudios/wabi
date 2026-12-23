@@ -11,6 +11,7 @@ import {
 	forumScore,
 	forumVersionNote,
 	forumVoteLabel,
+	forumVoteSourceNote,
 	forumVoteState,
 	sortForumThreads,
 	type ForumAction
@@ -34,6 +35,9 @@ function post(overrides: Partial<ForumPost>): ForumPost {
 		is_solution: false,
 		votes_up: 0,
 		votes_down: 0,
+		ai_votes: 0,
+		ai_votes_left_out: false,
+		unattributed_votes: 0,
 		created_at_micros: 0,
 		edited_at_micros: null,
 		...overrides
@@ -127,7 +131,7 @@ describe('failures are said in plain words, per action (§7.16)', () => {
 		}
 	});
 
-	test('a vote is not retried blindly: the server adds every vote it receives', () => {
+	test('a vote is not retried blindly: an older server adds every vote it receives', () => {
 		const { title, text } = forumActionCopy('vote');
 		expect(title).toBe('Your vote was not confirmed');
 		expect(text).toContain('Reload the thread before you vote again');
@@ -156,7 +160,7 @@ describe('who may mark a solution', () => {
 	});
 });
 
-describe('a vote cannot be switched or taken back', () => {
+describe('a vote can be switched and not taken back', () => {
 	test('before voting both keys are free and unpressed', () => {
 		expect(forumVoteState('up', undefined, false)).toEqual({ pressed: false, locked: false });
 	});
@@ -164,9 +168,30 @@ describe('a vote cannot be switched or taken back', () => {
 		expect(forumVoteState('up', undefined, true)).toEqual({ pressed: false, locked: true });
 		expect(forumVoteState('down', undefined, true)).toEqual({ pressed: false, locked: true });
 	});
-	test('after a vote the cast key stays pressed and both are locked', () => {
+	test('after a vote its key stays pressed and locked, and the other one switches it', () => {
 		expect(forumVoteState('up', 'up', false)).toEqual({ pressed: true, locked: true });
-		expect(forumVoteState('down', 'up', false)).toEqual({ pressed: false, locked: true });
+		expect(forumVoteState('down', 'up', false)).toEqual({ pressed: false, locked: false });
+		expect(forumVoteState('down', 'up', true)).toEqual({ pressed: false, locked: true });
+	});
+	test('an older server cannot switch a vote, so one vote locks both keys', () => {
+		expect(forumVoteState('down', 'up', false, true)).toEqual({ pressed: false, locked: true });
+		expect(forumVoteState('down', undefined, false, true)).toEqual({ pressed: false, locked: false });
+	});
+});
+
+describe('where a score comes from', () => {
+	const t = (key: string, options?: { values: { count: number } }) => `${key}${options ? ` ${options.values.count}` : ''}`;
+	const note = (part: Partial<ForumPost>) => forumVoteSourceNote(post(part), t);
+	test('nothing to say about people\'s votes', () => {
+		expect(note({ votes_up: 4 })).toBe('');
+	});
+	test('AI votes are counted out loud, or said to be left out', () => {
+		expect(note({ votes_up: 4, ai_votes: 2 })).toBe('forum.ai_votes 2');
+		expect(note({ votes_up: 4, ai_votes_left_out: true })).toBe('forum.ai_votes_left_out');
+	});
+	test('older votes without a voter are named as well', () => {
+		expect(note({ unattributed_votes: 3 })).toBe('forum.votes_unattributed 3');
+		expect(note({ ai_votes: 1, unattributed_votes: 3 })).toBe('forum.ai_votes 1 forum.votes_unattributed 3');
 	});
 });
 

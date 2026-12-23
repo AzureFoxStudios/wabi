@@ -51,7 +51,7 @@
      if (active) { Component = module.default; props = {channelId: id, previewWorkId: ref.kind === 'gallery_work' ? ref.workId : undefined, preview: true}; }
     } else if (kind === 'lore') {
      const module = await import('./lore/LoreProjectWorkspace.svelte');
-     if (active) { Component = module.default; props = {channelKey: id, projectName: channel?.name || 'Lore', serverUrl: getServerUrl(), accountId: String($currentUser?.dbUserId ?? ''), roleName: $currentUser?.highestRole || '', compactHeader: true, preview: true, initialFilePath: ref.kind === 'lore_file' ? ref.filePath : undefined}; }
+     if (active) { Component = module.default; props = {channelKey: id, projectName: channel?.name || 'Lore', serverUrl: getServerUrl(), accountId: String($currentUser?.dbUserId ?? ''), compactHeader: true, preview: true, initialFilePath: ref.kind === 'lore_file' ? ref.filePath : undefined}; }
     } else if (kind === 'text') {
      joinChannel(id);
      const module = await import('./MessageList.svelte');

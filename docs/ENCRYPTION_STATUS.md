@@ -43,7 +43,8 @@ The server refuses; it does not trust the client to behave. Each row names where
 | A new conversation accepts nothing readable until encryption is on, or until each sender has chosen the server-readable fallback for themselves. One exception: a member's private chat with their own AI starts server-readable, because they agreed to that on the Allow page (`docs/features/AI_CONNECTIONS.md`) | `pending_room_refuses_plaintext_until_each_sender_consents_or_encryption_is_enabled`, `bots_post_in_a_new_room_only_after_every_human_member_chose_server_readable` |
 | An encrypted conversation cannot be turned back to readable by an API call, a role, a membership change or a restart | `encrypted_room_cannot_be_downgraded_by_api_role_membership_or_restart` |
 | The server holds only public device keys, and room keys wrapped for registered devices | `server_stores_only_public_device_keys_and_keys_wrapped_to_registered_devices` |
-| A bot key cannot register an encryption device, so clients never wrap room keys for one it made (on the audit branch only). A device a bot registered before this rule is not left out yet, and whoever runs the server can still add a device (reason 2 above) | `bot_key_cannot_register_an_encryption_device` |
+| A bot key cannot register an encryption device, so clients never wrap room keys for one it made (on the audit branch only). Whoever runs the server can still add a device (reason 2 above) | `bot_key_cannot_register_an_encryption_device` |
+| An AI account gets no room key (on the audit branch only). A device it registered earlier stays stored but is not listed, not accepted as a recipient or a sender, and a key it was given before is not handed out again; the people's next message needs a new key. An AI account cannot turn encryption on, change its keys, add files or agree to albums | `a_stored_device_of_an_ai_account_gets_no_room_key`, `a_group_with_an_ai_account_is_encrypted_without_it` |
 | Refused readable text leaves no trace in server data or logs | `refused_plaintext_and_client_plaintext_leave_no_trace_in_server_data_or_logs` |
 | Removing or deleting a member forces a new room key they do not get | `removed_or_deleted_members_force_rekey_and_lose_access_to_new_wrapped_keys`, `room_key_changes_require_current_revision_registered_sender_next_epoch_and_every_member_device` |
 | A device's identity cannot be silently replaced | `device_identities_cannot_be_silently_replaced_or_restored`, `revision_device_set_and_sender_checks_each_refuse_on_their_own` |
@@ -65,9 +66,23 @@ Each account's device keys can be listed, named and removed in the same place.
 
 The renderer never shows a message whose text is still an envelope: it shows skeleton lines until the message opens.
 
+Older pages and the list of pinned messages (2026-12-23, on the audit branch only) are opened the same way, on the device. A page is drawn once its messages are open, or after 1.5 seconds with those still closed as skeleton lines. What was opened is held in memory, never written on the device (`frontend/scripts/private-history-browser-smoke.mjs` reads the browser's storage to see that).
+
 Proof:
 - `frontend/src/lib/e2eeHydration.test.ts` counts the requests. No requests when the keys are local; one per conversation otherwise; one more for a burst from a new device. A changed key still fails locally.
 - `frontend/scripts/e2ee-dm-open-speed-smoke.mjs`: 40 messages, 300 ms simulated latency. Before: raw envelopes on screen, 43 status requests, 2.9 s. After: no envelope ever in the page, 3 requests, about 1.2 s.
+
+## A group with an AI account in it
+
+On the audit branch only. That such a group can be encrypted at all was chosen by the agent, the owner can change it.
+
+- The AI stays in the member list, gets no key, and can neither read encrypted messages nor post. It still sees what any member's app gets from the server: who wrote when, and the envelopes.
+- The app never turns encryption on by itself there. It says what happens to the AI, and a person presses the button. The server turns it on only when the request names exactly the AI accounts that are there; an older app keeps waiting and shuts nobody out unasked. This is about turning it on: an AI that is added to a conversation that is encrypted already gets no key either, and nobody is asked again; the line that says so is there afterwards (older apps do not have it).
+- What was server-readable before stays readable to the AI. If the account had a key from a time when it was a person's, it keeps what it had for that key period, until the next key.
+- Albums stay closed in an encrypted or pending conversation while an AI account is in it, because albums are server-readable; the server also refuses the AI the albums that were there before it came. A link to a picture that the AI already has is a file link like any other.
+- One person alone with an AI: nothing is encrypted. That chat waits for the person's own server-readable choice, as before.
+
+Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No outside review.
 
 ## Known gaps, with their state
 

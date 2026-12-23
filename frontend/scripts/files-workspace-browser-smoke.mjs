@@ -28,6 +28,9 @@ const boundaries = `
 import { writable } from 'svelte/store';
 export const currentChannel=writable('ch_65');
 export const channels=writable([{id:'ch_65',name:'Alpha synthetic',type:'lore'},{id:'ch_66',name:'Beta synthetic',type:'lore'}]);
+// Signed in, with the Lore rights that /my-access below names.
+export const currentUser=writable({id:'user-1',dbUserId:1,highestRole:'member',isRegistered:true});
+export const activeServerUrl=writable(location.origin+'/A');
 let generation=0, scope='A'; const listeners=new Set();
 export const getServerUrl=()=>location.origin+'/'+scope;
 export const normalizeServerUrl=x=>x;
@@ -42,12 +45,12 @@ export const captureGroupAccess=()=>{const old=generation;return ()=>old===gener
 export const groupMembership={onContextChanged:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},onRevoked:()=>()=>{}};
 export const showToast=(message,kind)=>{window.__toasts.push({message,kind})};
 window.__toasts=[];
-window.__scopeChange=()=>{scope='B';generation++;for(const fn of listeners)fn([])};
+window.__scopeChange=()=>{scope='B';generation++;activeServerUrl.set(location.origin+'/B');currentUser.set({id:'user-2',dbUserId:2,highestRole:'member',isRegistered:true});for(const fn of listeners)fn([])};
 `;
 const entry = `import '${appPage}'; import { mount } from 'svelte'; import { stageHeader } from '/src/lib/stageHeader.ts'; import { selectWorkspaceView } from '/src/lib/workspaceNavigationState.ts'; import Files from '/src/lib/components/FilesWorkspace.svelte'; mount(Files,{target:document.querySelector('#fixture')}); selectWorkspaceView('files'); stageHeader.subscribe(value=>{window.__stageHeader=value;}); window.__mounted=true;`;
 // What each module takes from the fixture above; its other exports stay the real ones.
 const boundaryNames = {
-  socket: 'currentChannel, channels', socketConnection: 'getSocket', serverUrl: 'getServerUrl, normalizeServerUrl',
+  socket: 'currentChannel, channels, currentUser', socketConnection: 'getSocket', serverUrl: 'getServerUrl, normalizeServerUrl, activeServerUrl',
   authSession: 'getAuthToken, getStoredDbUserId, authSessionGeneration, onAuthSessionCleared',
   groupAccess: 'captureGroupAccess, groupMembership', toast: 'showToast', 'api/authRefresh': 'tryRefresh, ensureFreshAccessToken'
 };
@@ -121,6 +124,7 @@ try {
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.origin!==origin) throw new Error('Unexpected nonfixture network: '+url.href);
+    if(/\/api\/addons\/lore\/my-access$/.test(url.pathname)) return route.fulfill({json:{capabilities:['lore.stage']}});
     const match=url.pathname.match(/^\/(A|B)\/api\/addons\/lore\/repos\/(\d+)(?:\/files(?:\/(.+))?)?$/);
     if(!match) return route.continue();
     const [,scope,idText,encoded]=match,id=Number(idText),isList=url.pathname.endsWith('/files');

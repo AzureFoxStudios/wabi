@@ -472,7 +472,7 @@ impl NodeRegistry {
             .node_secrets
             .get(node_id)
             .ok_or(NodeRegistryError::InvalidNodeSecret)?;
-        if expected_secret != node_secret {
+        if !crate::secret_compare::same_secret(expected_secret, node_secret) {
             return Err(NodeRegistryError::InvalidNodeSecret);
         }
 
@@ -520,7 +520,7 @@ impl NodeRegistry {
             .node_secrets
             .get(node_id)
             .ok_or(NodeRegistryError::InvalidNodeSecret)?;
-        if expected_secret != node_secret {
+        if !crate::secret_compare::same_secret(expected_secret, node_secret) {
             return Err(NodeRegistryError::InvalidNodeSecret);
         }
         let node = data

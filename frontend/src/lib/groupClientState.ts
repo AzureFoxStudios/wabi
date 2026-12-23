@@ -2,14 +2,15 @@ import { get, type Writable } from 'svelte/store';
 import { groupMembership } from './groupAccess';
 import { channels, currentChannel, channelLoadedArchives, channelAvailableArchives, channelLoadingOlder,
   _updatePinnedChannels, persistLastChannel } from './channelStore';
-import { channelMessages, channelUnreadCounts, unreadCount } from './messageStore';
+import { channelUnreadCounts, unreadCount } from './messageStore';
 import { voiceChannelMembers } from './presenceStore';
 import { _clearTypingUsers } from './typingStore';
 import { incomingCall } from './callingStateStores';
 import { selectedDmChannelId, dmOtherUser, selectedGroupChannel,
   centerDmChannelId, centerDmOtherUser, centerGroupChannel } from './layoutStoreStates';
 import type { Channel } from './socket-types';
-import { channelHistoryLoading, channelHasMoreHistory, channelOldestMessageId, _deletePendingHistoryRequest } from './messagePagination';
+import { _forgetHistory } from './messagePagination';
+import { _forgetPins } from './channelPins';
 
 function omitChannel<T>(store: Writable<Record<string, T>>, id: string): void {
   store.update(value => { const { [id]: _removed, ...rest } = value; return rest; });
@@ -20,17 +21,14 @@ function omitChannel<T>(store: Writable<Record<string, T>>, id: string): void {
  * close a different DM in center stage, or erase an unrelated voice roster. */
 export function removeConversationView(id: string): void {
   channels.update(list => list.filter(channel => channel.id !== id));
-  omitChannel(channelMessages, id);
+  _forgetHistory(id);
+  _forgetPins(id);
   const unread = get(channelUnreadCounts)[id] || 0;
   omitChannel(channelUnreadCounts, id);
   unreadCount.update(count => Math.max(0, count - unread));
   omitChannel(channelLoadedArchives, id);
   omitChannel(channelAvailableArchives, id);
   omitChannel(channelLoadingOlder, id);
-  omitChannel(channelHistoryLoading, id);
-  omitChannel(channelHasMoreHistory, id);
-  omitChannel(channelOldestMessageId, id);
-  _deletePendingHistoryRequest(id);
   omitChannel(voiceChannelMembers, id);
   _clearTypingUsers(id);
   if (get(incomingCall)?.channelId === id) incomingCall.set(null);

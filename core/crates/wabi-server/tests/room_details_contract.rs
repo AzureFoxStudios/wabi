@@ -59,6 +59,30 @@ async fn a_hidden_parent_is_not_named_and_sorting_does_not_move_its_rooms() {
     assert_eq!(stands_in().await, None);
 }
 
+/// The rules of a voice room are refused until it is joined. Both room lists say which
+/// ones are, so that no app has to ask in vain.
+#[tokio::test]
+async fn the_room_lists_say_which_voice_rooms_are_joined() {
+    let s = Server::start().await;
+    let voice = s.state.wdb.create_channel("talk", ChannelKind::Voice, s.owner, false).await.unwrap();
+    let text = s.room("words", ChannelKind::Text).await;
+    let joined = |room: String| {
+        let s = &s;
+        async move {
+            let list = s.ok(s.member, "GET", "/channels", json!(null)).await;
+            let init = s.connect_with_init(s.member).await.1;
+            [list, init].map(|rooms| rooms["channels"].as_array().unwrap().iter().find(|row| row["id"] == json!(room)).unwrap().get("joined").cloned())
+        }
+    };
+    let rules = format!("/voice-policy/{voice}");
+    assert_eq!(joined(voice.clone()).await, [Some(json!(false)), Some(json!(false))]);
+    assert_eq!(s.call(s.member, "GET", &rules, json!(null)).await.0, StatusCode::FORBIDDEN);
+    s.ok(s.member, "POST", &format!("/channels/{voice}/join"), json!(null)).await;
+    assert_eq!(joined(voice.clone()).await, [Some(json!(true)), Some(json!(true))]);
+    s.ok(s.member, "GET", &rules, json!(null)).await;
+    assert_eq!(joined(text).await, [None, None], "said of voice rooms only");
+}
+
 /// Before the join a board is refused; right after it, it opens and takes a drawing.
 #[tokio::test]
 async fn a_board_opens_as_soon_as_the_join_was_answered() {

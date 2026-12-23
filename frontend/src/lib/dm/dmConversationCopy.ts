@@ -21,14 +21,22 @@ import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_LABELS, MESSAGE_RETENTION_PRESE
 
 // ---------------------------------------------------------------------------- sending paused
 
-export type DmSendGateKind = 'rekey' | 'pending' | 'confirm-readable' | 'checking';
-export type DmSendGateActionId = 'rekey' | 'check' | 'server-readable';
+export type DmSendGateKind = 'rekey' | 'pending' | 'without-ai' | 'confirm-readable' | 'checking';
+export type DmSendGateActionId = 'rekey' | 'check' | 'server-readable' | 'enable';
 
 export interface DmSendGateAction {
 	id: DmSendGateActionId;
 	label: string;
 	/** The verb in progress while the request runs ("Checking…"). */
 	busyLabel: string;
+}
+
+/** What a person reads before they turn encryption on in a conversation with an AI account. */
+export interface DmAiChoiceWords {
+	before: string;
+	choose: string;
+	turnOn: string;
+	turningOn: string;
 }
 
 export interface DmSendGate {
@@ -54,8 +62,11 @@ const REKEY: DmSendGateAction = { id: 'rekey', label: 'Trust devices and update 
  * The branch order is the send path's own: an encrypted room that needs new keys, then a new room
  * waiting for devices, then another member's server-readable choice this member has not
  * confirmed, then anything not yet known.
+ *
+ * `ai` is there when only AI accounts are without a device (`aiAccountsNotice`): then nothing
+ * starts by itself, and the row says what encryption does to them before anybody presses it.
  */
-export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = ''): DmSendGate | null {
+export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = '', ai: DmAiChoiceWords | null = null): DmSendGate | null {
 	if (status && !status.pendingDefault && !status.needsRekey && (!status.serverReadableSelected || status.serverReadableAllowedByMe)) {
 		return null;
 	}
@@ -71,6 +82,16 @@ export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = 
 	}
 	if (status?.pendingDefault) {
 		const words = privacyWords('encryption-pending', { conversation: true });
+		if (ai) {
+			return {
+				kind: 'without-ai',
+				glyph: 'hourglass',
+				title: words.word,
+				text: ai.before,
+				detail: ai.choose,
+				actions: [{ id: 'enable', label: ai.turnOn, busyLabel: ai.turningOn }, SEND_READABLE]
+			};
+		}
 		const waiting = status.missingUserIds?.length ?? 0;
 		return {
 			kind: 'pending',

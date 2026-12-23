@@ -8,6 +8,7 @@
 
 pub mod locks;
 pub mod checkpoint;
+pub mod core_projections;
 pub(crate) mod incomplete_log;
 pub mod key_check;
 pub mod node_identity;
@@ -16,6 +17,8 @@ pub(crate) mod quarantine;
 pub mod replay;
 pub mod wabi_store;
 
+#[cfg(test)]
+mod core_projections_tests;
 #[cfg(test)]
 mod process_lock_tests;
 
@@ -527,10 +530,13 @@ impl WabiDbEngine {
             );
             std::time::Instant::now()
         });
-        let state = match saved {
-            Some(loaded) => loaded.state,
-            None => ProjectionState::new(),
+        let (state, saved_marks) = match saved {
+            Some(loaded) => (loaded.state, loaded.core_marks),
+            None => (ProjectionState::new(), Default::default()),
         };
+        // Core projections an older build counted another way: decided on the
+        // saved rows, recounted after replay (below).
+        let core_upgrade = core_projections::begin(&state, saved_marks, saved_watermark);
         if let Some(below) = incomplete_below {
             state.set_incomplete_log_below(below);
         }
@@ -607,6 +613,7 @@ impl WabiDbEngine {
                 started.elapsed().as_secs_f64()
             );
         }
+        core_upgrade.finish(&projection_state, data_dir, &bootstrap_key, incomplete_below).await;
         // Every registered module's indexes now match the log. Save a
         // rebuild at once, so that it is not repeated at every start until
         // the next checkpoint.
@@ -1896,6 +1903,9 @@ fn build_type_registry(
                 "forum_post_created",
                 "forum_post_edited",
                 "forum_post_deleted",
+                "forum_post_voted",
+                "forum_post_solution_set",
+                "forum_thread_meta_updated",
             ],
             handler: Arc::new(ForumProjection),
             index_name: "forum_posts",

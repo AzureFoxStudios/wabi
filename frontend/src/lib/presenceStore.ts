@@ -235,17 +235,24 @@ export function attachUserBanListeners(sock: BanCommandSocket | Socket): () => v
 	};
 	socket.on('user-banned', onBanned);
 	socket.on('user-unbanned', onUnbanned);
-	const token = getAuthToken(server);
-	if (token) void fetch(`${server}/api/server-center/bans`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
-		.then(async (response) => {
-			if (!response.ok || !banListenerSockets.has(sock)) return;
-			const data = await response.json();
-			const snapshot = new Set<number>((Array.isArray(data.userIds) ? data.userIds : []).filter((id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0));
-			for (const event of eventsSinceFetch) event.banned ? snapshot.add(event.id) : snapshot.delete(event.id);
-			banIdsByServer.set(server, snapshot);
-			if (server === banMirrorServer) bannedUserIds.set(new Set(snapshot));
-		}).catch(() => {});
+	// The server gives the list to staff only. Whose app this is, or a new role, may be known later.
+	let asked = false;
+	const stopWaiting = currentUser.subscribe((user) => {
+		if (asked || server !== banMirrorServer || !['mod', 'admin', 'owner'].includes(user?.highestRole ?? '')) return;
+		asked = true;
+		const token = getAuthToken(server);
+		if (token) void fetch(`${server}/api/server-center/bans`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
+			.then(async (response) => {
+				if (!response.ok || !banListenerSockets.has(sock)) return;
+				const data = await response.json();
+				const snapshot = new Set<number>((Array.isArray(data.userIds) ? data.userIds : []).filter((id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0));
+				for (const event of eventsSinceFetch) event.banned ? snapshot.add(event.id) : snapshot.delete(event.id);
+				banIdsByServer.set(server, snapshot);
+				if (server === banMirrorServer) bannedUserIds.set(new Set(snapshot));
+			}).catch(() => {});
+	});
 	return () => {
+		stopWaiting();
 		socket.off('user-banned', onBanned);
 		socket.off('user-unbanned', onUnbanned);
 		banListenerSockets.delete(sock);

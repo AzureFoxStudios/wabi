@@ -81,7 +81,7 @@ take away. An owner's AI still has rank 0.
   before. Deleting its messages, posts and pages stays open to moderators as today: that is about
   what stands in a room, and an unsupervised flood should be removable.
 - Nobody handles a report about their own AI, except the owner.
-- "Admins can act on other admins" does not reach AIs until the owner answers A5.
+- "Admins can act on other admins" reaches another admin's AI too, as far as it reaches that admin (A5, the recommended side; chosen by the agent, the owner can change it).
 - The owner is never asked for the keeper and never refused.
 - `POST /api/server-center/ai-accounts/{id}/remove-from-room`: staff above the keeper take a member's AI out of a
   community room they can open themselves.
@@ -140,7 +140,7 @@ Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays i
   screen reads it: the member's page needed the reasons too, see part three).
 - **`canRemove` comes from the server** and not from ranks worked out in the app, as the record had it: one rule, asked twice.
 - **The request list is under AI, not under Users**, so that everything about AIs is in one place.
-- **The record wanted "one more forum vote" said at approval.** AI accounts are refused a vote now, so it would be untrue. It is not said.
+- **The record wanted "one more forum vote" said at approval.** AI accounts were refused a vote then, so it would have been untrue. Since the forum votes were built the same day it is true: all AIs of a member together have one vote next to the member's own. The approval page still does not say it.
 - A name's hidden characters are written out, and letters of a second alphabet are pointed out.
 - After an AI left the room or was retired, its old messages say only "Bot". Saying more would need the server to tell whose an account is that shares no
   room with the reader.

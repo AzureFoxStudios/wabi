@@ -192,6 +192,13 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
+- **A person's own Lore rights** (on the audit branch only): `GET /api/addons/lore/my-access`
+  answers any signed-in caller with their own rights and nothing else: no role, room,
+  repository or default. It asks the same function as the routes
+  (`my_access_says_exactly_what_the_routes_enforce_for_the_caller`). The app shows its Lore
+  buttons by it and asks again after news about roles, a new connection or a failed action; a
+  guest, who gets no such news, when they come back to the window. The buttons protect
+  nothing: every route checks as before. That the buttons follow the rights was chosen by the agent, the owner can change it.
 - **A closed parent is not named.** A visible room inside a closed one looks as if
   it stood by itself, in the room list, on its own route and in the first live
   state. A moderator who sorts such a room does not take it out of there
@@ -345,7 +352,8 @@ whether each service is set up (and whether the relay uses TLS). This does not
 make the relay address secret: every signed-in member and guest gets it, app
 files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
 the machine has it in the server's configuration. Guests are
-refused the two `/api/lan` routes too. `/api/lan/route` for a media room
+refused the two `/api/lan` routes too. On the audit branch the helper list
+holds paired helpers only, and a pass works only at the helper it names. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. Who may add such a machine is the owner's choice (setting
 `call_helper_machines`; on the audit branch only): the
@@ -489,8 +497,10 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
 - A file counts once, when its upload begins. Files uploaded without a room, such as a profile picture, have a minute of their own with the same number.
 
-An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
-still vote on one post more than once. It can raise a decision on a card but not change or clear one,
+An account has one vote on a forum post and can switch it, not take it back; guests have none. AI accounts
+vote too, within the limit above, and all AI accounts of one member together count as one vote next to the
+member's own: the one that was given or switched last (pressing the same way again changes nothing, here too). The owner keeps the AI accounts no member keeps. A score says how many of its votes are from
+AI accounts, and in a human space they are left out. Contract: `tests/forum_one_vote_per_account_contract.rs`. An AI account can raise a decision on a card but not change or clear one,
 and cannot take or hand on a card that somebody else holds; it can still edit such a card, but not finish, scrap or archive it, or one that waits for a decision. It deletes a wiki page only while nobody else wrote on it, because a deleted page cannot be brought back. Contracts: `tests/bot_surface_limits_contract.rs`, `tests/project_card_bot_guard_contract.rs`;
 `tests/wiki_restore_contract.rs` holds that a person brings an earlier wiki text back in one step after an AI wrote over it, and that the AI's text stays as a version.
 
@@ -733,7 +743,7 @@ write of an AI to a forum, wiki or card, with its own key, through an AI invite 
 `wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`.
 Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an Assistant request. No text is stored, and no title.
 `write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
-most five lines an hour for each bot, then a count. Refused votes and refusals for other reasons are not in it. A line
+most five lines an hour for each bot, then a count. A forum vote is in it (`forum_post_voted`), without its direction. Refused votes and refusals for other reasons are not in it. A line
 that cannot be written never makes the write fail. Notes, whiteboards, albums and gallery works have no such line.
 A member's own AI adds: approved, paused, resumed, retired (`member_ai_*`), an address made, an app signed in or out (`ai_connected`, `ai_allowed`, `ai_disconnected`),
 and `wake_settings_changed` for who may call it. A room that is marked adds `ai_space_closed` or `ai_space_opened` for each bot in it.
@@ -784,6 +794,12 @@ gives no power inside a DM or group. On the branch `claude/bold-pasteur-gfch5s` 
 also reaches channel timeouts and channel bans from a report, and ending timeouts
 from the profile (`PeerAction::ChannelRestriction`), except where the owner placed
 the restriction or no record says who did.
+At all these sites except demotion the switch also reaches the AI that another admin
+keeps, because a member's AI counts as its keeper, and that AI can be taken out of a
+community room (`PeerAction::RemoveAiFromRoom`, `member_ai::staff_refusal_or_peer`).
+It never reaches the owner's AIs or the admin's own, and server bans, sign-outs and
+the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
+Contract: `tests/ai_keeper_rank_contract.rs`.
 
 **Mutes and timeouts** (on the branch `claude/bold-pasteur-gfch5s` only, not live). One function
 answers "is this person timed out here", `channel_access::active_timeout`, and every

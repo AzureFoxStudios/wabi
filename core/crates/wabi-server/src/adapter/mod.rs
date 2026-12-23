@@ -3416,7 +3416,7 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
-    async fn delete_payment_user_block(&self, workspace_id: &str, user_id: i64) -> Result<()> {
+    async fn delete_payment_user_block(&self, workspace_id: &str, user_id: i64, actor_user_id: i64) -> Result<()> {
         use wabidb::projections::payments::{encode_record, PaymentDeleteKey};
         let key = PaymentDeleteKey {
             user_id,
@@ -3425,7 +3425,7 @@ impl WabiStore for WdbAdapter {
         };
         let payload = encode_record(&key);
         self.run(
-            user_id as u64,
+            actor_user_id as u64,
             "delete_payment_user_block",
             "payments".to_string(),
             "payment_user_block_deleted",

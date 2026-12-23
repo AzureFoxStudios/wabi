@@ -41,9 +41,9 @@ export function apiOf(origin) {
 	});
 }
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. */
-export async function startApp(chromium) {
-	const server = await emptyServer();
+/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `env`: for the server. */
+export async function startApp(chromium, env = {}) {
+	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';

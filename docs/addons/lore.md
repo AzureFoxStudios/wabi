@@ -502,6 +502,7 @@ for contract tests and verification limits. (The legacy membership snapshot repa
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/addons/lore/guest-access` | Returns `{ "guestFileChanges": true\|false }`: whether guests may change files here. Any signed-in caller. |
+| `GET` | `/api/addons/lore/my-access` | Returns `{ "capabilities": [...] }`: the caller's own Lore rights, exactly as the routes enforce them (for a guest none while guests may not change files). It names no role, room, repository or default. The app shows its Lore buttons by it. On the audit branch only. |
 | `GET` | `/api/addons/lore/health` | Returns `{ "status": "ok" }` when the Lore CLI is reachable. **The frontend calls this to decide whether Lore features should light up.** A 404 here means "Lore not built into this server." Needs a credential this server issued: an account sign-in (a guest login counts), a bot key, or a connect token. A caller with none, or with a made-up or expired one, gets 401 and no status. |
 
 A connect token has no repository in this path, so it is checked as a read of

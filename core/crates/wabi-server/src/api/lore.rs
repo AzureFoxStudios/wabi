@@ -349,6 +349,22 @@ async fn guest_access(_auth: AuthUser, State(state): State<Arc<AppState>>) -> Js
     Json(serde_json::json!({ "guestFileChanges": state.lore_roles.guest_file_changes_allowed() }))
 }
 
+/// What the caller may do in Lore on this server, asked exactly as the routes ask
+/// it, so the app offers what will not be refused for lack of a right. It speaks of
+/// the caller alone: no role, no room, no repository and no default is named. A
+/// right is not a room: a file, a mute or a room's own rule can still say no.
+async fn my_access(auth: AuthUser, State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let mut capabilities = Vec::new();
+    if refuse_guest_lore_file_change(&state, &auth).is_ok() {
+        for capability in crate::lore_roles::ALL_CAPABILITIES {
+            if can_lore(&state, auth.user_id, capability).await {
+                capabilities.push(capability);
+            }
+        }
+    }
+    Json(serde_json::json!({ "capabilities": capabilities }))
+}
+
 async fn can_asset_write_lore(state: &AppState, user_id: i64) -> bool {
     can_lore(state, user_id, "lore.stage").await
 }
@@ -523,6 +539,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         // Health
         .route("/guest-access", axum::routing::get(guest_access))
+        .route("/my-access", axum::routing::get(my_access))
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
         .route("/recordings", axum::routing::post(upload_recording))

@@ -8,6 +8,10 @@ description: Use when running or interpreting Wabi's Rust or frontend tests, esp
 What CI runs, how to run the same locally without filling the disk, and which
 failures come from the environment rather than the code.
 
+`node scripts/check.mjs` runs the quick checks and `node scripts/check.mjs all`
+every one that needs no container or device (`docs/testing/RUN_THE_CHECKS.md`).
+The rest of this page is for a single test, a small disk and reading a failure.
+
 ## What CI runs
 
 `.github/workflows/ci.yml` (on push to `main` and every PR):

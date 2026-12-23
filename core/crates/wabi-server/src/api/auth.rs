@@ -394,6 +394,16 @@ async fn handle_register(
     // between and burn the invitation. Renames of existing accounts do not
     // take GRANTS.
     let _grants_guard = super::invites::GRANTS.lock().await;
+    // Asked before the names: where an invitation is needed, somebody without a
+    // good one must not learn which names are taken.
+    if let Some(token) = req.invite_token.as_deref() {
+        // Only the owner makes invitations, and one of a former owner is worth
+        // nothing. A handover ends them; this holds also when it could not.
+        match super::invites::maker(&state.config.data_dir, token)? {
+            Some(maker) if state.is_owner(maker).await => {}
+            _ => return Err(super::invites::not_usable()),
+        }
+    }
     let existing = state.wdb.get_user_by_username(&username).await?;
     if existing.is_some() {
         return Err(AppError::BadRequest("Username already taken".into()));
@@ -406,13 +416,6 @@ async fn handle_register(
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.
     if let Some(token) = req.invite_token.as_deref() {
-        // Only the owner makes invitations, and one of a former owner is worth
-        // nothing. A handover ends them; this holds also when it could not.
-        if let Some(maker) = super::invites::maker(&state.config.data_dir, token)? {
-            if !state.is_owner(maker).await {
-                return Err(super::invites::not_usable());
-            }
-        }
         super::invites::consume(&state.config.data_dir, token)?;
     }
 

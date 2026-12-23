@@ -295,6 +295,26 @@ impl MediaRoomRegistry {
         Ok(cloned)
     }
 
+    /// A revoked node hosts nothing any more: its open rooms wait for another.
+    pub async fn release_node(&self, node_id: &str) -> usize {
+        let mut guard = self.inner.write().await;
+        let mut released = 0;
+        for room in guard.rooms.values_mut() {
+            if room.assigned_node_id.as_deref() != Some(node_id) || matches!(room.status, MediaRoomStatus::Closed) {
+                continue;
+            }
+            room.status = MediaRoomStatus::Pending;
+            room.assigned_node_id = None;
+            room.assigned_at = None;
+            room.sfu_endpoint = None;
+            released += 1;
+        }
+        if released > 0 {
+            self.persist_locked(&guard).await;
+        }
+        released
+    }
+
     pub async fn mark_active(
         &self,
         room_id: &str,

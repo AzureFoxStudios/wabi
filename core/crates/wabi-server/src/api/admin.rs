@@ -2682,7 +2682,7 @@ async fn clear_payment_block(
         }
         if let Err(e) = state
             .wdb
-            .delete_payment_user_block("default-workspace", blocked_user_id)
+            .delete_payment_user_block("default-workspace", blocked_user_id, actor)
             .await
         {
             return json_error(

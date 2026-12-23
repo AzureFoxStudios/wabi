@@ -32,6 +32,12 @@ export async function useNewVersion(world, server, { albumItems = true } = {}) {
 	await owner.put(`/api/albums/${I.albums[0]}/items/reorder`, { itemIds: [...listed].reverse() });
 	fresh.order = [...listed].reverse();
 
+	// A forum vote, pressed twice: one row for the voter, one point.
+	const votePath = `/api/forum/${R.forum}/threads/${I.thread}/posts/${I.thread}/vote`;
+	const { votes_up: once } = await member_02.post(votePath, { direction: 'up' });
+	const again = await member_02.post(votePath, { direction: 'up' });
+	assert.deepEqual([again.votes_up, again.my_vote], [once, 'up'], 'a repeated vote counts once');
+
 	// Files: a new one behind a signed link, one closed with its message.
 	const upload = async (who, name, number) => (await resumable(who, R.lobby, name, 'image/png', picture(number))).fileUrl.replace(/^https?:\/\/[^/]+/, '');
 	fresh.file = await upload(member_01, 'since.png', 200);
