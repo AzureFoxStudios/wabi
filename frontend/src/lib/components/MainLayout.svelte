@@ -29,6 +29,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
+	import { accountTokenSubject } from '$lib/apiRequest';
 	import FollowingFeed from '$lib/components/FollowingFeed.svelte';
 	import NotificationsCenter from '$lib/components/NotificationsCenter.svelte';
 	import { friendships, startFriendshipSync } from '$lib/friendships';
@@ -630,8 +631,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
-	// Floating panels come back where they were left, each server with its own.
-	onMount(() => restoreFloatingPanels(getServerUrl()));
+	// Floating panels come back where they were left, each account with its own.
+	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
 	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
 	onMount(() => {
 		const target = sessionStorage.getItem('wabi.pendingActivityServer');

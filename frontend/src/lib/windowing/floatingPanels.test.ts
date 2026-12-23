@@ -12,6 +12,7 @@ const floats = await import('./floatingPanelStore');
 const dock = await import('$lib/layoutStoreRightPanel');
 const state = await import('$lib/layoutStoreStates');
 const { fitRect, resizeRect, MIN_PANEL_WIDTH } = await import('./snapMath');
+const { holdPanel, leavePanel } = await import('./panelLeave');
 
 const KEY = 'wabi.floatingPanels.v1';
 const ids = () => get(floats.floatingPanels).map((panel) => panel.id);
@@ -104,8 +105,59 @@ describe('stacking', () => {
 	});
 });
 
+describe('unsaved words in a panel', () => {
+	const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+	const holding = (id: string) => {
+		const work = { asked: 0, dirty: true, answer: false };
+		return { work, stop: holdPanel(id, { dirty: () => work.dirty, ask: async () => { work.asked += 1; return work.answer; } }) };
+	};
+
+	test('floating and docking ask once, stay on no, and go on yes', async () => {
+		dock.pinPanel('code');
+		const { work, stop } = holding('code');
+		// A drag asks for the window on every move of the pointer.
+		expect([dock.floatPanel('code', rect), dock.floatPanel('code', rect)]).toEqual([false, false]);
+		await settled();
+		expect(work.asked).toBe(1);
+		expect(ids()).toEqual([]);
+		expect(dock.pinnedIds()).toEqual(['code']);
+		work.answer = true;
+		dock.floatPanel('code', rect);
+		await settled();
+		expect(floats.floatingPanel('code')?.rect).toEqual(rect);
+		stop();
+
+		const floating = holding('code');
+		dock.dockPanel('code');
+		await settled();
+		expect(floating.work.asked).toBe(1);
+		expect(ids()).toEqual(['code']);
+		floating.work.dirty = false;
+		dock.dockPanel('code');
+		expect(ids()).toEqual([]);
+		expect(floating.work.asked).toBe(1);
+		floating.stop();
+	});
+
+	test('closing asks too; other panels, and one whose editor is gone, never do', async () => {
+		let closed = 0;
+		const { work, stop } = holding('code');
+		expect(leavePanel('notes', () => { closed += 1; })).toBe(true);
+		expect(leavePanel('code', () => { closed += 1; })).toBe(false);
+		await settled();
+		expect([closed, work.asked]).toEqual([1, 1]);
+		const next = holding('code');
+		stop();
+		expect(leavePanel('code', () => { closed += 1; })).toBe(false);
+		await settled();
+		expect(next.work.asked).toBe(1);
+		next.stop();
+		expect(leavePanel('code', () => { closed += 1; })).toBe(true);
+	});
+});
+
 describe('kept between visits', () => {
-	const open = (server: string) => dock.restoreFloatingPanels(server);
+	const open = (server: string, account: string | null = '7') => dock.restoreFloatingPanels(server, account);
 
 	test('each server gets its own windows back, in the same place and order', () => {
 		let stop = open('https://a.example');
@@ -122,6 +174,32 @@ describe('kept between visits', () => {
 		stop();
 	});
 
+	// Ids name channels: the next person at this computer must not get them, nor learn them.
+	test('each account has its own set, and somebody without one leaves nothing behind', () => {
+		let stop = open('https://a.example', '7');
+		floats.openFloating('channel:private-room', rect);
+		stop();
+		for (const other of ['8', null]) {
+			stop = open('https://a.example', other);
+			expect(ids()).toEqual([]);
+			floats.openFloating('users', rect);
+			stop();
+		}
+		expect(Object.keys(JSON.parse(storage.get(KEY)!)).sort()).toEqual(['https://a.example#7', 'https://a.example#8']);
+		stop = open('https://a.example', '7');
+		expect(ids()).toEqual(['channel:private-room']);
+		stop();
+	});
+
+	test('a set from before accounts were told apart belongs to nobody and is removed', () => {
+		storage.set(KEY, JSON.stringify({ 'https://a.example': [{ id: 'channel:private-room', rect }] }));
+		const stop = open('https://a.example');
+		expect(ids()).toEqual([]);
+		floats.openFloating('users', rect);
+		stop();
+		expect(storage.get(KEY)).not.toContain('private-room');
+	});
+
 	test('a snapped panel comes back snapped and still remembers its own size', () => {
 		let stop = open('https://a.example');
 		floats.openFloating('users', rect);
@@ -135,7 +213,7 @@ describe('kept between visits', () => {
 	});
 
 	test('a panel the layout already pins is not restored as a second copy', () => {
-		storage.set(KEY, JSON.stringify({ 'https://a.example': [{ id: 'users', rect }, { id: 'notes', rect }] }));
+		storage.set(KEY, JSON.stringify({ 'https://a.example#7': [{ id: 'users', rect }, { id: 'notes', rect }] }));
 		dock.pinPanel('users');
 		const stop = open('https://a.example');
 		expect(ids()).toEqual(['notes']);
@@ -143,7 +221,7 @@ describe('kept between visits', () => {
 	});
 
 	test('damaged or hostile saved data opens nothing and breaks nothing', () => {
-		for (const saved of ['not json', '[]', '{"https://a.example":{"id":"users"}}', JSON.stringify({ 'https://a.example': [{ id: 'users', rect: { x: 'left', y: 0, width: 1, height: 1 } }, { id: 4, rect }, null, { id: 'notes', rect }, { id: 'notes', rect }] })]) {
+		for (const saved of ['not json', '[]', '{"https://a.example#7":{"id":"users"}}', JSON.stringify({ 'https://a.example#7': [{ id: 'users', rect: { x: 'left', y: 0, width: 1, height: 1 } }, { id: 4, rect }, null, { id: 'notes', rect }, { id: 'notes', rect }] })]) {
 			storage.set(KEY, saved);
 			const stop = open('https://a.example');
 			expect(ids().filter((id) => id !== 'notes')).toEqual([]);

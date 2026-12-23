@@ -144,22 +144,30 @@ function parseSaved(value: unknown): FloatingPanel[] {
 		}));
 }
 
+/** Every set by "server#account". What was saved before accounts were told apart is nobody's. */
+function savedSets(): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(readSaved()).filter(([scope]) => scope.includes('#')));
+}
+
 /**
- * Bring back this server's floating panels and keep them saved. Panel ids can name channels, so each
- * server keeps its own set. Saving waits for a pause: a drag changes the position every frame.
+ * Bring back this account's floating panels and keep them saved. Panel ids can name channels, so
+ * each account on each server has its own set, and without an account none is kept. Saving waits
+ * for a pause: a drag changes the position every frame.
  */
-export function startFloatingPanels(server: string): () => void {
+export function startFloatingPanels(server: string, account: string | null): () => void {
 	if (!browser) return () => {};
-	panels.set(parseSaved(readSaved()[server]));
+	const scope = account ? `${server}#${account}` : null;
+	panels.set(scope ? parseSaved(readSaved()[scope]) : []);
 	refitFloating();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const save = () => {
 		clearTimeout(timer);
 		timer = undefined;
-		const all = readSaved();
+		if (!scope) return;
+		const all = savedSets();
 		const list = [...get(panels)].sort((a, b) => a.z - b.z).map(({ id, rect, snapped, restore }) => ({ id, rect, snapped, restore }));
-		if (list.length) all[server] = list;
-		else delete all[server];
+		if (list.length) all[scope] = list;
+		else delete all[scope];
 		try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* the windows still work for this session */ }
 	};
 	let first = true;

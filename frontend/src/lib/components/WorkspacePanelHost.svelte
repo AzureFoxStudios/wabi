@@ -8,6 +8,7 @@
 	import Icon from './ui/Icon.svelte';
 	import LoadLine from './ui/LoadLine.svelte';
 	import Notice from './ui/Notice.svelte';
+	import { hostPanel } from '$lib/windowing/panelLeave';
 	import { arrivedPanel, loadPanel, panelLoaders, panelProps } from '$lib/panelLoaders';
 	import { channels, currentChannel } from '$lib/socket';
 	import { channelIdOfPanel } from '$lib/channelDockPanels';
@@ -20,6 +21,7 @@
 	} from '$lib/workspacePanels';
 
 	export let panel: WorkspacePanelManifest;
+	hostPanel(() => panel.id);
 
 	// The panel's own code arrives when it is first shown (see panelLoaders). `view` is always the
 	// component of `viewKind`, so a slow download never lands in a panel that has moved on.

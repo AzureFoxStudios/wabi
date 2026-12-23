@@ -8,6 +8,7 @@ import { type WorkspacePanelId } from '$lib/docking/layoutSchema';
 import { rightPanelMode, pinnedPanelId, activeRightTab, stubStrip, stubSide, dockStack, dockStackLimit, clampDockStackLimit, DEFAULT_STUB_STRIP, isMobile } from './layoutStoreStates';
 import { normalizePanelIdForRuntime } from './layoutStoreUtils';
 import { closeFloating, focusFloating, isFloating, openFloating, startFloatingPanels } from './windowing/floatingPanelStore';
+import { leavePanel } from './windowing/panelLeave';
 import { closePanelWindow, focusPanelWindow, isWindowed } from './windowing/panelWindows';
 import type { Rect } from './windowing/types';
 
@@ -76,27 +77,40 @@ export function liftPanel(panelId: WorkspacePanelId): void {
 	addStub(id);
 }
 
-/** Lift a panel out of the dock (or straight from the rail) into a floating window over the page. */
+/**
+ * Lift a panel out of the dock (or straight from the rail) into a floating window over the page.
+ * False when it stays, or is waiting for an answer about unsaved words in it.
+ */
 export function floatPanel(panelId: WorkspacePanelId, rect?: Rect): boolean {
 	if (get(isMobile)) return false;
 	const id = normalizePanelIdForRuntime(panelId);
-	if (!isFloating(id)) liftPanel(id);
-	closePanelWindow(id);
-	openFloating(id, rect);
-	return true;
+	const open = () => {
+		closePanelWindow(id);
+		openFloating(id, rect);
+	};
+	if (isFloating(id)) {
+		open();
+		return true;
+	}
+	return leavePanel(id, () => {
+		liftPanel(id);
+		open();
+	});
 }
 
 /** Put a floating panel back beside the page (a held peek when the stage has no room for a pin). */
 export function dockPanel(panelId: WorkspacePanelId): void {
 	const id = normalizePanelIdForRuntime(panelId);
-	closeFloating(id);
-	closePanelWindow(id);
-	openRightPanel(id);
+	leavePanel(id, () => {
+		closeFloating(id);
+		closePanelWindow(id);
+		openRightPanel(id);
+	});
 }
 
-/** Bring back this server's floating panels, except any the layout already has pinned. */
-export function restoreFloatingPanels(server: string): () => void {
-	const stop = startFloatingPanels(server);
+/** Bring back this account's floating panels, except any the layout already has pinned. */
+export function restoreFloatingPanels(server: string, account: string | null): () => void {
+	const stop = startFloatingPanels(server, account);
 	pinnedIds().forEach(closeFloating);
 	return stop;
 }

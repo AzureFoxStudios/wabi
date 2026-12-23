@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { leavePanel } from '$lib/windowing/panelLeave';
 	import { createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
@@ -87,8 +88,10 @@
 
 	// Unpin is explicit and takes only this panel; a peek's × only puts the peek away (§8.4).
 	function closePanel(panel: WorkspacePanelManifest): void {
-		if (shownAsPeek(panel)) endPeek();
-		else layoutStore.unpinOne(panel.id);
+		leavePanel(panel.id, () => {
+			if (shownAsPeek(panel)) endPeek();
+			else layoutStore.unpinOne(panel.id);
+		});
 	}
 
 	function pinFromPeek(panel: WorkspacePanelManifest): void {

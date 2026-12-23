@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { leavePanel } from '$lib/windowing/panelLeave';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { layoutStore } from '$lib/layoutStore';
@@ -210,7 +211,7 @@
 	// The menu's first item (§7.22): Unpin a pinned panel, in flow or stowed (the only way to drop a
 	// pin you cannot see), or Pin one beside the stage when the stage keeps 600px.
 	function togglePinFromMenu(panelId: string): void {
-		if (inPinnedSet(panelId)) layoutStore.unpinOne(panelId);
+		if (inPinnedSet(panelId)) leavePanel(panelId, () => layoutStore.unpinOne(panelId));
 		else if ($dockCanPin) layoutStore.pinPanel(panelId);
 	}
 

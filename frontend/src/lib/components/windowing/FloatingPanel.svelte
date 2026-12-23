@@ -4,6 +4,7 @@
 	on the panel rail docks it again. It is a region of the page, not a dialog: the page stays usable.
 -->
 <script lang="ts">
+	import { leavePanel } from '$lib/windowing/panelLeave';
 	import { untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { canOpenInWindow, openPanelWindow } from '$lib/detachedPanels';
@@ -88,7 +89,7 @@
 			{#if $canOpenInStage(manifest)}{@render action($_('panels.open_in_stage'), 'expand', toStage)}{/if}
 			{#if canOpenInWindow(manifest)}{@render action($_('panels.window'), 'externalLink', () => void openPanelWindow(panel.id))}{/if}
 			{@render action($_('panels.dock'), 'sidebarRight', () => dockPanel(panel.id))}
-			{@render action($_('panels.close_named', { values: { label: manifest.label } }), 'x', () => closeFloating(panel.id))}
+			{@render action($_('panels.close_named', { values: { label: manifest.label } }), 'x', () => leavePanel(panel.id, () => closeFloating(panel.id)))}
 		</div>
 	</header>
 	<div class="right-panel float__body">
