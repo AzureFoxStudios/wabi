@@ -39,6 +39,8 @@
 	import { isDesktopTauri } from '$lib/tauri-platform';
 	import AudioSettingsTab from './settings/AudioSettingsTab.svelte';
 	import EmojiSettingsTab from './settings/EmojiSettingsTab.svelte';
+	import MyAiSettingsTab from './settings/MyAiSettingsTab.svelte';
+	import { canKeepAi as mayKeepAi } from '$lib/myAi';
 	import NotificationsSettingsTab from './settings/NotificationsSettingsTab.svelte';
 	import ProfileSettingsTab from './settings/ProfileSettingsTab.svelte';
 	import ServerSettingsTab from './settings/ServerSettingsTab.svelte';
@@ -54,6 +56,7 @@
 		settingsNavGroups,
 		settingsScopeNote,
 		settingsTabOrder,
+		type ExtraPages,
 		type SettingsNavGroup,
 		type SettingsPage,
 		type SettingsRequest,
@@ -120,14 +123,16 @@
 
 	$: canManageAdmin = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: communityName = $currentSavedServer?.effectiveName || serverHostLabel();
-	$: navSections = navSectionsFor(communityName, canManageAdmin);
 	const desktopApp = isDesktopTauri();
-	$: tabOrder = settingsTabOrder(canManageAdmin, desktopApp);
+	$: canKeepAi = mayKeepAi($currentUser);
+	$: extra = { desktopApp, canKeepAi };
+	$: navSections = navSectionsFor(communityName, canManageAdmin, extra);
+	$: tabOrder = settingsTabOrder(canManageAdmin, extra);
 	$: activePage = SETTINGS_PAGES[activeSettingsTab];
 	// Signed in, the theme and an uploaded background image are saved to the account.
 	$: signedIn = Boolean($currentUser) && Boolean(getAuthToken());
 	$: scopeNote = settingsScopeNote(activeSettingsTab, communityName, signedIn);
-	$: if (!canManageAdmin && activeSettingsTab === 'admin') {
+	$: if ((!canManageAdmin && activeSettingsTab === 'admin') || (!canKeepAi && activeSettingsTab === 'my_ai')) {
 		activeSettingsTab = 'profile';
 	}
 	$: if (!isOpen) {
@@ -157,8 +162,8 @@
 		phonePageOpen = true;
 	}
 
-	function navSectionsFor(name: string, admin: boolean): NavSection[] {
-		return [...settingsNavGroups(name, admin, desktopApp), { id: 'foot', label: '', pages: [FOOT_PAGE] }];
+	function navSectionsFor(name: string, admin: boolean, extra: ExtraPages): NavSection[] {
+		return [...settingsNavGroups(name, admin, extra), { id: 'foot', label: '', pages: [FOOT_PAGE] }];
 	}
 
 	function serverHostLabel(): string {
@@ -415,7 +420,7 @@
 				{/if}
 			</div>
 			{#if $isMobile}
-				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} {desktopApp} onpick={openSearchResult} />
+				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} {extra} onpick={openSearchResult} />
 			{/if}
 			<div class="settings-nav__list" role="tablist" aria-orientation="vertical" aria-labelledby="settings-nav-title">
 				{#each navSections as section (section.id)}
@@ -468,7 +473,7 @@
 					{#if scopeNote}<p class="settings-head__note" id="settings-scope-note">{scopeNote}</p>{/if}
 				</div>
 				{#if !$isMobile}
-					<SettingsSearch bind:this={search} {canManageAdmin} {desktopApp} onpick={openSearchResult} />
+					<SettingsSearch bind:this={search} {canManageAdmin} {extra} onpick={openSearchResult} />
 				{/if}
 				<button type="button" class="w-ibtn settings-close" on:click={closeModal} aria-label={translatedOr($t, 'common.close', 'Close')}>
 					<Icon name="x" size={18} />
@@ -583,6 +588,8 @@
 					<EmojiSettingsTab />
 				{:else if activeSettingsTab === 'storage'}
 					<StorageSettings />
+				{:else if activeSettingsTab === 'my_ai'}
+					<MyAiSettingsTab />
 				{:else if activeSettingsTab === 'admin'}
 					<AdminSettingsTab on:openServerDonation={openServerDonation} on:openDashboard={openAdminDashboard} />
 				{:else if activeSettingsTab === 'about'}

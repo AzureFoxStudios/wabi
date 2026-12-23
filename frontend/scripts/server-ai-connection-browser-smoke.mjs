@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { AiAppClient as Client } from './ai-app-client.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 import { openDmConversation } from './smoke-shell.mjs';
 
 const server = await emptyServer();
@@ -240,7 +240,7 @@ try {
 	assert((await client.tool('list_rooms')).items.some((item) => item.roomId === greenhouse.id));
 	ok('the owner lets AI into a new channel with one tick while making it');
 
-	await page.setViewportSize({ width: 390, height: 844 });
+	await resizeWindow(page, { width: 390, height: 844 });
 	await panel.scrollIntoViewIfNeeded();
 	assert.equal(await fits(page), true);
 	await panel.screenshot({ path: `${shots}/7-phone.png` });

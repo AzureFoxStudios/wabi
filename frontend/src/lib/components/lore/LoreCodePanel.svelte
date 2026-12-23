@@ -4,9 +4,12 @@
 	import { currentChannel } from '$lib/channelStore';
 	import { getAuthToken } from '$lib/authSession';
 	import { loreRepo, loreFiles, loadLoreRepo } from '$lib/loreStore';
+	import { currentUser } from '$lib/socket';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import { guestMayChangeLoreFiles } from '$lib/lore/guestLoreAccess';
 	import { confirmAction } from '$lib/confirm';
 	import { askBeforeLeaving } from '$lib/windowing/panelLeave';
-	import { getSignedLoreUrl, parseLoreChannelId, type LoreFileInfo } from '$lib/api/lore';
+	import { fetchLoreGuestAccess, getSignedLoreUrl, parseLoreChannelId, type LoreFileInfo } from '$lib/api/lore';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
@@ -25,6 +28,12 @@
 	askBeforeLeaving({ dirty: () => dirty, ask: mayDiscard });
 
 	let channelId = $derived(parseLoreChannelId($currentChannel));
+	/** Asked for guests only: null until the server answered. */
+	let guestFiles = $state<boolean | null>(null);
+	$effect(() => {
+		const auth = isGuestAccount($currentUser) ? getAuthToken() : null;
+		if (auth) void fetchLoreGuestAccess(auth).then((allowed) => { guestFiles = allowed; });
+	});
 
 	async function refresh() {
 		if (!channelId) return;
@@ -86,7 +95,7 @@
 			<div class="panel-tree"><LoreFileTree files={$loreFiles} {selectedPath} {loading} onSelect={handleSelect} onOpen={handleOpen} onContextMenu={handleContextMenu} /></div>
 			{#if selectedPath}
 				<div class="panel-viewer">
-					{#key selectedPath}<LoreFileViewer filePath={selectedPath} fileContent={loadingFile ? null : fileContent} {fileInfo} loading={loadingFile} onClose={() => { selectedPath = null; fileContent = null; }} canEdit={true} onDirtyChange={(value) => { dirty = value; }} token={getAuthToken() ?? undefined} channelId={fileChannel} onSaved={() => { void refresh(); }} />{/key}
+					{#key selectedPath}<LoreFileViewer filePath={selectedPath} fileContent={loadingFile ? null : fileContent} {fileInfo} loading={loadingFile} onClose={() => { selectedPath = null; fileContent = null; }} canEdit={guestMayChangeLoreFiles($currentUser, guestFiles)} onDirtyChange={(value) => { dirty = value; }} token={getAuthToken() ?? undefined} channelId={fileChannel} onSaved={() => { void refresh(); }} />{/key}
 				</div>
 			{/if}
 		{:else if !loading}<div class="none"><EmptyState icon="box" as="h3" title={$_('lcode.empty')} /></div>{/if}

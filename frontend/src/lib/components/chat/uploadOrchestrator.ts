@@ -148,7 +148,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					attachmentSize: f.fileSize,
 					attachmentMime: f.mimeType,
 					caption: messageInput || null
-				});
+				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
 		} else {
 			const finalAlbumName = albumName.trim() || 'Upload';
@@ -165,7 +165,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					attachmentSize: f.fileSize,
 					attachmentMime: f.mimeType,
 					caption: messageInput || null
-				});
+				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
 			createdAlbumName = album.name;
 		}

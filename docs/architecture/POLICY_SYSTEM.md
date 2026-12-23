@@ -146,6 +146,7 @@ in `blockedByCodes`:
 | `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |
 | `ai_spaces_default` | `ai` | `ai_spaces.json#default` | `load` | the owner | `admin:ai` |
 | `bot_wake` | `on` | `admin_policies.json#bot_wake` | `ai_talk_policy` | the owner | `admin:ai` |
+| `member_ais_call_server_ais` | `off` | `admin_policies.json#bot_wake` | `ai_talk_policy` | the owner | `admin:ai` |
 | `member_ai_placement` | `on` | `admin_policies.json#member_ai_placement` | `member_ai_placement_allowed` | the owner | `admin:ai` |
 | `ai_chain_depth` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_floor_posts` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
@@ -181,7 +182,8 @@ Not a rule, so without a row. The page names these under "Also set elsewhere":
 
 **What the page cannot show:** the add-on rows and the two Lore rows say what the server
 does now, with state `ok`, also when `addons.json` or `lore_roles.json` was damaged when the
-server started. Only the server's log says so.
+server started. A damaged `addons.json` is named at the top of the page; of `lore_roles.json`
+only the server's log says so.
 
 **For builders:** a new server-wide setting adds a row whose value comes from the function
 that enforces it, or a line with a reason. `every_setting_has_a_row_or_a_reason` reads the
@@ -306,9 +308,10 @@ Server Center › AI. Admins read them.
 
 | Key | Fields | Nothing saved | Unreadable or malformed |
 |---|---|---|---|
-| `bot_wake` | `ownerBotsWakeEachOther` | on | off |
+| `bot_wake` | `ownerBotsWakeEachOther` (AIs may answer each other) | on | off |
+| `bot_wake` | `memberAisWakeOwnerBots` (members' AIs may call the owner's; only while the first is on) | off | off |
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
-| `bot_surface_limits` (forums, wikis and cards) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
+| `bot_surface_limits` (forums, wikis, cards, notes, whiteboards, albums, galleries) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 
 - `member_ai_placement` (`membersMayPlace`: on when nothing is saved, off when unreadable or malformed; on the audit branch only) says whether
   members may let their own AI into rooms. Turning it on needs the owner's password. It takes no AI out. Who may *call* a member's AI is no server-wide rule:

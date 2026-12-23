@@ -13,16 +13,26 @@ describe('the setting reads as the server reads it', () => {
 	const on = { ownerBotsWakeEachOther: true };
 
 	test('what is saved is shown, whoever saved it', () => {
-		expect(readAiTalk({ ...on, changedBy: 1 }, { ...USUAL_LIMITS, floorPosts: 4, changedBy: 1 })).toEqual({ on: true, limits: { ...USUAL_LIMITS, floorPosts: 4 }, damaged: false });
-		expect(readAiTalk({ ownerBotsWakeEachOther: false }, USUAL_LIMITS)).toEqual({ on: false, limits: USUAL_LIMITS, damaged: false });
+		expect(readAiTalk({ ...on, changedBy: 1 }, { ...USUAL_LIMITS, floorPosts: 4, changedBy: 1 })).toEqual({ on: true, membersCall: null, limits: { ...USUAL_LIMITS, floorPosts: 4 }, damaged: false });
+		expect(readAiTalk({ ownerBotsWakeEachOther: false }, USUAL_LIMITS)).toEqual({ on: false, membersCall: null, limits: USUAL_LIMITS, damaged: false });
 	});
 
 	test('what makes no sense shows the strict side', () => {
 		for (const odd of [null, {}, [10, 10, 6, 30], { ...USUAL_LIMITS, chainDepth: 0 }, { ...USUAL_LIMITS, floorPosts: 101 }, { ...USUAL_LIMITS, serverPostsPerMinute: '30' }]) {
-			expect(readAiTalk(on, odd)).toEqual({ on: true, limits: STRICT.limits, damaged: true });
+			expect(readAiTalk(on, odd)).toEqual({ on: true, membersCall: null, limits: STRICT.limits, damaged: true });
 		}
-		for (const odd of [null, {}, { ownerBotsWakeEachOther: 'yes' }]) expect(readAiTalk(odd, USUAL_LIMITS)).toEqual({ on: false, limits: USUAL_LIMITS, damaged: true });
+		for (const odd of [null, {}, { ownerBotsWakeEachOther: 'yes' }]) expect(readAiTalk(odd, USUAL_LIMITS)).toEqual({ on: false, membersCall: null, limits: USUAL_LIMITS, damaged: true });
 		expect(Object.values(STRICT.limits)).toEqual([1, 1, 1, 1]);
+	});
+
+	test('whether members\' AIs may call the server\'s is off unless it clearly says on', () => {
+		const members = (value: object) => { const { membersCall, damaged } = readAiTalk(value, USUAL_LIMITS); return [membersCall, damaged]; };
+		expect(members({ ...on, memberAisWakeOwnerBots: true })).toEqual([true, false]);
+		expect(members({ ...on, memberAisWakeOwnerBots: false })).toEqual([false, false]);
+		expect(members(on)).toEqual([null, false]);
+		for (const odd of ['true', 1, {}]) expect(members({ ...on, memberAisWakeOwnerBots: odd })).toEqual([false, true]);
+		expect(members({ memberAisWakeOwnerBots: true })).toEqual([false, true]);
+		expect(STRICT.membersCall).toBe(false);
 	});
 
 	test('the usual numbers and the ranges are those of the server', () => {
@@ -55,6 +65,14 @@ describe('the row', () => {
 		for (const file of readdirSync(join(import.meta.dir, 'components/admin')).filter((name) => name.endsWith('.svelte') && name !== 'AiTalkRow.svelte')) {
 			expect([file, /'(bot_wake|ai_conversation_limits)'/.test(read(`components/admin/${file}`))]).toEqual([file, false]);
 		}
+	});
+
+	test('has a switch of its own for members\' AIs, and each switch saves only itself', () => {
+		const row = read('components/admin/AiTalkRow.svelte');
+		expect(row).toContain("save('bot_wake', { ownerBotsWakeEachOther: on }, true)");
+		expect(row).toContain("save('bot_wake', { memberAisWakeOwnerBots: on }, true)");
+		expect(en.ai_talk.members_hint).toContain('AI account you pay for');
+		expect(en.ai_talk.paid).toContain('only that member and their own AIs');
 	});
 
 	test('its words say where, what it costs and that people are not limited, in three languages', () => {

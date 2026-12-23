@@ -636,6 +636,30 @@ async fn one_member_cannot_block_everybody_elses_sign_ins() {
     assert_eq!(w.allow(&id, w.owner, w.ask(&id, &client)).await.0, StatusCode::OK);
 }
 
+/// What an app sends is read only after its sign-in, only up to a size, and only as plain data.
+#[tokio::test]
+async fn an_oversized_a_nested_or_a_broken_message_is_refused_and_the_next_one_works() {
+    let w = world().await;
+    let id = w.connection().await;
+    let (_, tokens) = w.sign_in(&id).await;
+    let bearer = format!("Bearer {}", tokens["access_token"].as_str().unwrap());
+    let path = format!("/mcp/{id}");
+    let raw = async |bearer: &str, body: String| {
+        let (status, _, answer) = w.send(Method::POST, &path, &[("authorization", bearer)], "application/json", body).await;
+        (status, answer["error"].clone())
+    };
+    let hello = |filling: usize| json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","filling":"x".repeat(filling)}}).to_string();
+    let nested = "[".repeat(100_000);
+
+    assert_eq!(raw("Bearer nobody", nested.clone()).await, (StatusCode::UNAUTHORIZED, json!("invalid_token")), "who asks comes before what is asked");
+    for broken in [nested, format!("{}{}", "[".repeat(1000), "]".repeat(1000)), "{".into(), String::new()] {
+        assert_eq!(raw(&bearer, broken).await, (StatusCode::BAD_REQUEST, json!("invalid_request")));
+    }
+    assert_eq!(raw(&bearer, hello(300 * 1024)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(raw("Bearer nobody", hello(300 * 1024)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(raw(&bearer, hello(200 * 1024)).await.0, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn no_other_site_can_frame_the_allow_page() {
     let w = world().await;

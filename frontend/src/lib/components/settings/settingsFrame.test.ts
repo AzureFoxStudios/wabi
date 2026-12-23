@@ -47,11 +47,22 @@ describe('settings nav', () => {
 
 	test('Desktop app is only listed, and only found, in the desktop app', () => {
 		expect(settingsTabOrder(true)).not.toContain('desktop');
-		expect(settingsNavGroups('Common Ground', false, true)[1].pages.map((page) => page.id)).toEqual([
+		expect(settingsNavGroups('Common Ground', false, { desktopApp: true })[1].pages.map((page) => page.id)).toEqual([
 			'appearance', 'chat', 'layout', 'accessibility', 'keyboard', 'audio', 'desktop', 'addons', 'games', 'storage'
 		]);
 		expect(searchSettings('update', true).map((result) => result.tab)).not.toContain('desktop');
-		expect(searchSettings('update', false, 8, true)[0]).toMatchObject({ tab: 'desktop', label: 'Check for updates' });
+		expect(searchSettings('update', false, 8, { desktopApp: true })[0]).toMatchObject({ tab: 'desktop', label: 'Check for updates' });
+	});
+
+	test('My AI is only listed for people who can have one, whoever manages the community', () => {
+		const keeper = { canKeepAi: true };
+		expect(settingsNavGroups('Common Ground', false, keeper)[2].pages.map((page) => page.id)).toEqual(['emojis', 'my_ai']);
+		expect(settingsNavGroups('Common Ground', true, keeper)[2].pages.map((page) => page.id)).toEqual(['emojis', 'my_ai', 'admin']);
+		for (const admin of [false, true]) expect(settingsTabOrder(admin, { desktopApp: true })).not.toContain('my_ai');
+		expect(settingsTabOrder(false, keeper)).not.toContain('admin');
+		expect(settingsTabOrder(true, keeper)).not.toContain('desktop');
+		expect(searchSettings('my ai', true, 8, { desktopApp: true })).toEqual([]);
+		expect(searchSettings('my ai', false, 8, keeper)[0].tab).toBe('my_ai');
 	});
 
 	test('an unnamed community still gets a kicker', () => {

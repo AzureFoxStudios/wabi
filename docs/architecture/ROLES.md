@@ -100,7 +100,6 @@ The owner chooses in Admin › Moderation. The rank rules stay as they were: nob
 
 On the audit branch only (23 December 2026): not in `main`, not live. The owner approves, pauses and retires in
 Server Center › AI. Staff take an AI out of a room from the menu of one of its messages; the server says for whom that row is shown.
-The page where a member runs their own AI is not built yet.
 
 Every AI is somebody's. A member can have an AI of their own once the owner approved it; that member is its
 **keeper**. Every other AI is the owner's.

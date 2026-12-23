@@ -131,6 +131,8 @@ describe('Search settings', () => {
 		addons: ['./AddonSettingsTab.svelte'],
 		emojis: ['./EmojiSettingsTab.svelte'],
 		storage: ['../StorageSettings.svelte'],
+		// Its words come from the English catalog (my_ai.*).
+		my_ai: ['./MyAiSettingsTab.svelte', '../../i18n/locales/en.json'],
 		admin: ['./AdminSettingsTab.svelte'],
 		about: ['./AboutSettingsTab.svelte']
 	};

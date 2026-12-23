@@ -1,6 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import { getSocket, socket as socketStore, connected } from '$lib/socket-manager';
 import { isTauriRuntime } from '$lib/tauri-platform';
+import { channelJoinSettled } from '$lib/api/channelAccess';
 import {
 	getChannelBoardId,
 	type WhiteboardCursorPayload,
@@ -69,7 +70,10 @@ export function joinWhiteboardChannel(channelId: string): void {
 	// through rejoinWhiteboardBoard().
 	if (activeBoards.has(boardId)) return;
 	activeBoards.add(boardId);
-	emitWhiteboardJoin(boardId);
+	// Opening a room for the first time also joins it. The server refuses the board until that is done.
+	void channelJoinSettled(channelId.trim()).then(() => {
+		if (activeBoards.has(boardId)) emitWhiteboardJoin(boardId);
+	});
 }
 
 /**

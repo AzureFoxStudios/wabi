@@ -235,6 +235,15 @@ async fn retention_and_the_orphan_purge_close_nothing() {
         server.state.wdb.delete_message(&message, actor).await.unwrap();
         assert_eq!(opens(&server, &name).await, StatusCode::OK, "actor {actor}");
     }
+    // The real clean-up two hours later, in a room that keeps messages for one hour.
+    let path = format!("/channels/{room}/retention");
+    assert_eq!(server.call("PUT", &path, server.owner, json!({"retention": "1h"})).await.0, StatusCode::OK);
+    let name = server.upload(&room, server.anna, BYTES).await;
+    let message = send_files(&server, server.anna, &room, &[&name]).await;
+    let later = chrono::Utc::now().timestamp_micros() + 2 * 3_600_000_000;
+    wabi_server::api::retention_policy::sweep_expired_channel(&server.state, &room, later, 100).await.unwrap();
+    assert!(server.state.wdb.get_message_typed(&message).await.unwrap().unwrap().is_deleted);
+    assert_eq!(opens(&server, &name).await, StatusCode::OK, "whether this should close is the owner's choice");
 }
 
 #[tokio::test(flavor = "multi_thread")]

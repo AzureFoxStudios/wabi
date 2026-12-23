@@ -19,6 +19,7 @@ export type SettingsTab =
 	| 'addons'
 	| 'emojis'
 	| 'storage'
+	| 'my_ai'
 	| 'admin'
 	| 'about';
 
@@ -42,6 +43,7 @@ export type SettingsIcon =
 	| 'smile'
 	| 'database'
 	| 'key'
+	| 'bot'
 	| 'info';
 
 export interface SettingsPage {
@@ -54,6 +56,14 @@ export interface SettingsPage {
 	adminOnly?: boolean;
 	/** Only the installed desktop app has these choices. */
 	desktopOnly?: boolean;
+	/** Only for a registered member, who can have an AI of their own. */
+	keeperOnly?: boolean;
+}
+
+/** What this app and this person have besides the pages everybody has. */
+export interface ExtraPages {
+	desktopApp?: boolean;
+	canKeepAi?: boolean;
 }
 
 export interface SettingsNavGroup {
@@ -78,6 +88,7 @@ const PAGES: Record<SettingsTab, SettingsPage> = {
 	addons: { id: 'addons', labelKey: 'settings.tabs.addons', label: 'Add-ons', icon: 'puzzle' },
 	emojis: { id: 'emojis', labelKey: 'settings.tabs.emojis', label: 'Emojis', icon: 'smile' },
 	storage: { id: 'storage', labelKey: 'settings.tabs.storage', label: 'Storage', icon: 'database' },
+	my_ai: { id: 'my_ai', labelKey: 'settings.tabs.my_ai', label: 'My AI', icon: 'bot', keeperOnly: true },
 	admin: { id: 'admin', labelKey: 'settings.tabs.admin', label: 'Admin', icon: 'key', adminOnly: true },
 	about: { id: 'about', labelKey: 'settings.tabs.about', label: 'About', icon: 'info' }
 };
@@ -92,22 +103,22 @@ export const FOOT_PAGE = PAGES.about;
  * and hear it), then the app itself and what is added to it. What this device keeps of the chat
  * history is this device's, not the community's.
  */
-export function settingsNavGroups(communityName: string, canManageAdmin: boolean, desktopApp = false): SettingsNavGroup[] {
-	const allowed = (page: SettingsPage) => (!page.adminOnly || canManageAdmin) && (!page.desktopOnly || desktopApp);
+export function settingsNavGroups(communityName: string, canManageAdmin: boolean, extra: ExtraPages = {}): SettingsNavGroup[] {
+	const allowed = (page: SettingsPage) => (!page.adminOnly || canManageAdmin) && (!page.desktopOnly || extra.desktopApp) && (!page.keeperOnly || extra.canKeepAi);
 	return [
 		{ id: 'account', label: 'Account', pages: [PAGES.profile, PAGES.privacy, PAGES.notifications] },
 		{ id: 'device', label: 'This device', pages: [PAGES.appearance, PAGES.chat, PAGES.layout, PAGES.accessibility, PAGES.keyboard, PAGES.audio, PAGES.desktop, PAGES.addons, PAGES.games, PAGES.storage].filter(allowed) },
 		{
 			id: 'community',
 			label: communityName.trim() || 'This community',
-			pages: [PAGES.emojis, PAGES.admin].filter(allowed)
+			pages: [PAGES.emojis, PAGES.my_ai, PAGES.admin].filter(allowed)
 		}
 	];
 }
 
 /** Every page a person can open, in nav order (foot last). */
-export function settingsTabOrder(canManageAdmin: boolean, desktopApp = false): SettingsTab[] {
-	return [...settingsNavGroups('', canManageAdmin, desktopApp).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
+export function settingsTabOrder(canManageAdmin: boolean, extra: ExtraPages = {}): SettingsTab[] {
+	return [...settingsNavGroups('', canManageAdmin, extra).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
 }
 
 /**
@@ -301,6 +312,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'storage', label: 'Chat history', keywords: ['storage', 'offline', 'archive', 'export'] },
 	// Community
 	{ tab: 'emojis', label: 'Custom emojis', keywords: ['emoji', 'stickers', 'upload emoji'] },
+	{ tab: 'my_ai', label: 'My AI', keywords: ['bot', 'assistant', 'artificial intelligence', 'connect', 'claude', 'codex', 'chatgpt', 'mcp'] },
 	{ tab: 'admin', label: 'Admin', keywords: ['administration', 'dashboard', 'roles', 'moderation', 'branding'] },
 	{ tab: 'about', label: 'About', keywords: ['version', 'build', 'licence', 'license'] }
 ];
@@ -316,12 +328,12 @@ function normalize(text: string): string {
 
 /**
  * Results for a query, best first: a label that starts with it, then a label word that starts
- * with it, then a keyword or page name that contains it. Admin-only pages are left out for others.
+ * with it, then a keyword or page name that contains it. Pages that are not for this person are left out.
  */
-export function searchSettings(query: string, canManageAdmin: boolean, limit = 8, desktopApp = false): SettingsSearchResult[] {
+export function searchSettings(query: string, canManageAdmin: boolean, limit = 8, extra: ExtraPages = {}): SettingsSearchResult[] {
 	const needle = normalize(query);
 	if (!needle) return [];
-	const allowed = new Set(settingsTabOrder(canManageAdmin, desktopApp));
+	const allowed = new Set(settingsTabOrder(canManageAdmin, extra));
 	const scored: Array<{ result: SettingsSearchResult; score: number; order: number }> = [];
 	SETTINGS_SEARCH_INDEX.forEach((entry, order) => {
 		if (!allowed.has(entry.tab)) return;

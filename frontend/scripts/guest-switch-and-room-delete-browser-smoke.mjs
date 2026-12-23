@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openSettings, waitForAppShell } from './smoke-shell.mjs';
+import { openSettings, resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
@@ -94,7 +94,7 @@ try {
 	await second.locator('.admin-join__buttons .w-btn--primary').click();
 	await second.getByText('Only the server owner can turn guest access on.', { exact: false }).waitFor();
 	assert.ok(await guests(second).isDisabled());
-	await second.setViewportSize({ width: 320, height: 640 });
+	await resizeWindow(second, { width: 320, height: 640 });
 	const wide = await second.locator('.admin-join').evaluate((section) => section.scrollWidth > section.clientWidth + 1);
 	assert.equal(wide, false, 'the rows fit a narrow phone');
 	await mayOpen(second).scrollIntoViewIfNeeded();

@@ -9,7 +9,7 @@
 	import { type Change, type Stage } from '$lib/loreLocalChanges';
 	import { LocalDetection, type DetectionStatus } from '$lib/loreLocalDetection';
 
-	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false }: { channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
+	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false, mayPublish = true }: { mayPublish?: boolean; channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
 	let workspace = $state<LocalWorkspace | null>(null);
 	let snapshot = $state<LocalSnapshot | null>(null);
 	let staged = $state<Record<string, Stage>>({});
@@ -51,8 +51,8 @@
 	let chosen = $derived((snapshot?.changes ?? []).filter((c) => ['added', 'modified', 'deleted'].includes(c.kind) && !held[c.path]));
 	let stagedCount = $derived(chosen.length);
 	$effect(() => { onCounts?.({ outgoing: outgoing.length, incoming: incoming.length, conflicts: conflicts.length }); });
-	let canPublish = $derived(!!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
-	let canStage = $derived(!busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
+	let canPublish = $derived(mayPublish && !!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
+	let canStage = $derived(mayPublish && !busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
 	// A folder that has never matched the server and only has files to receive: the first download.
 	let firstDownload = $derived(!!workspace && incoming.length > 0 && outgoing.length === 0 && conflicts.length === 0
 		&& Object.keys(workspace.state.baselines).length === 0);
@@ -389,7 +389,7 @@
 						<div class="ll-section-head"><h3 id="ll-conflicts">{$_('lore_local.conflicts_title')}<span class="w-count">{conflicts.length}</span></h3>
 							{#if conflicts.length > 1}
 								<div class="ll-actions">
-									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
+									<button class="w-btn w-btn--sm" disabled={busy || !mayPublish || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
 									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(useAllServer)}>{$_('lore_local.use_all_server')}</button>
 								</div>
 							{/if}
@@ -401,7 +401,7 @@
 									<span class="ll-kind" data-kind="conflict">{$_('lore_local.kind_conflict')}</span>
 									<span class="ll-path">{change.path}</span>
 									<span class="ll-actions">
-										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
+										<button class="w-btn w-btn--sm" disabled={busy || !mayPublish || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
 										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(() => useServer(change))}>{$_('lore_local.use_server')}</button>
 										{@render fileMenu(change)}
 									</span>
@@ -442,7 +442,7 @@
 								<p class="ll-meta">{$_('lore_local.publishing', { values: { done: progress.done, total: progress.total } })}</p>
 							{/if}
 							<label class="ll-label" for="ll-summary">{$_('lore_local.summary_label')}</label>
-							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
+							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || !mayPublish || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
 							<div class="ll-publish-row">
 								<p class="ll-meta">{!stagedCount ? $_('lore_local.hint_select') : !summary.trim() ? $_('lore_local.hint_summary') : $_('lore_local.publish_note')}</p>
 								<button class="w-btn" class:w-btn--primary={primary === 'publish'} disabled={busy || !canPublish} onclick={() => perform(publish)}>{busy && progress?.verb === 'publishing' ? $_('lore_local.working') : stagedCount ? plural('publish_action', stagedCount) : $_('lore_local.publish')}</button>

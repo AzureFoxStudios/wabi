@@ -771,7 +771,7 @@ fn policy_default(key: &str) -> Value {
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
-        "bot_wake" => json!({ "ownerBotsWakeEachOther": true }),
+        "bot_wake" => json!({ "ownerBotsWakeEachOther": true, "memberAisWakeOwnerBots": false }),
         "member_ai_placement" => json!({ "membersMayPlace": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
         "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
@@ -924,11 +924,17 @@ struct BotActivityLogInput {
     keep_private_chat_ids: bool,
 }
 
-/// The only body the owner may send for `bot_wake`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct BotWakeInput {
-    owner_bots_wake_each_other: bool,
+/// The two switches of `bot_wake`, by the names they are saved under.
+const BOT_WAKE_SWITCHES: [&str; 2] = ["ownerBotsWakeEachOther", "memberAisWakeOwnerBots"];
+
+/// What is stored for `bot_wake`, with a switch that an older server did not know at
+/// its usual value.
+fn whole_bot_wake(stored: Option<Value>) -> Value {
+    let mut whole = stored.unwrap_or_else(|| policy_default("bot_wake"));
+    if let Some(fields) = whole.as_object_mut() {
+        fields.entry(BOT_WAKE_SWITCHES[1]).or_insert(json!(false));
+    }
+    whole
 }
 
 /// The only body the owner may send for `member_ai_placement`.
@@ -1458,6 +1464,7 @@ async fn get_policy(
     let config: Value = {
         let guard: tokio::sync::RwLockReadGuard<'_, PolicyStore> = store.read().await;
         match guard.get(&key) {
+            Ok(config) if key == "bot_wake" => whole_bot_wake(config),
             Ok(config) => config.unwrap_or_else(|| defaults.clone()),
             Err(error) => return policy_unavailable(&error),
         }
@@ -1746,20 +1753,41 @@ async fn save_policy(
         tracing::info!(actor, keep_private_chat_ids = requested, "bot_activity_log setting saved");
         return Json(json!({ "key": key, "config": value })).into_response();
     }
-    if key == "bot_wake" || key == "ai_conversation_limits" {
-        let mut value = if key == "bot_wake" {
-            match serde_json::from_value::<BotWakeInput>(input.config.clone()) {
-                Ok(input) => json!({ "ownerBotsWakeEachOther": input.owner_bots_wake_each_other }),
-                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"ownerBotsWakeEachOther": true|false}"#),
-            }
-        } else {
-            // Four fields and no other: all four are needed, so a fifth is not one of them.
-            let exact = input.config.as_object().is_some_and(|fields| fields.len() == 4);
-            match crate::bot_conversation::Limits::read(&input.config).filter(|_| exact) {
-                Some(limits) => json!(limits),
-                None => return json_error(StatusCode::BAD_REQUEST, "Send chainDepth and floorPosts from 1 to 100, roomPostsPerMinute and serverPostsPerMinute from 1 to 600"),
-            }
+    if key == "bot_wake" {
+        // One of the two switches, or both. One that is not sent stays as it is.
+        let sent = input.config.as_object().filter(|fields| {
+            !fields.is_empty() && fields.iter().all(|(name, value)| BOT_WAKE_SWITCHES.contains(&name.as_str()) && value.is_boolean())
+        });
+        let Some(sent) = sent else {
+            return json_error(StatusCode::BAD_REQUEST, r#"Send {"ownerBotsWakeEachOther": true|false}, {"memberAisWakeOwnerBots": true|false} or both"#);
         };
+        // Read and saved under one lock, so that two saves do not undo each other.
+        let mut store = store.write().await;
+        let saved = match store.get(&key) {
+            Ok(saved) => whole_bot_wake(saved),
+            Err(error) => return policy_unavailable(&error),
+        };
+        // Without a readable first switch both are off now (`ai_talk_policy`).
+        let whole = saved[BOT_WAKE_SWITCHES[0]].is_boolean();
+        let mut value = json!({ "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        for name in BOT_WAKE_SWITCHES {
+            // A damaged value is off, and stays off.
+            let kept = saved[name].as_bool().unwrap_or(false) && whole;
+            value[name] = json!(sent.get(name).and_then(Value::as_bool).unwrap_or(kept));
+        }
+        if let Err(error) = store.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, %value, "setting for AIs that answer each other saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "ai_conversation_limits" {
+        // Four fields and no other: all four are needed, so a fifth is not one of them.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 4);
+        let Some(limits) = crate::bot_conversation::Limits::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send chainDepth and floorPosts from 1 to 100, roomPostsPerMinute and serverPostsPerMinute from 1 to 600");
+        };
+        let mut value = json!(limits);
         value["changedBy"] = json!(actor);
         value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
         if let Err(error) = store.write().await.set(key.clone(), value.clone()) {

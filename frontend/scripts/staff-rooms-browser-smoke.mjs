@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openAdmin as openAdminPages, openSettings, waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin as openAdminPages, openSettings, resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const password = 'Local-fixture-only-3200!';
@@ -222,7 +222,7 @@ try {
 		await memberPage.locator('.w-profile__savebar').getByRole('button', { name: 'Save', exact: true }).click();
 		await memberPage.getByText("That name is taken or looks too much like another account's name.", { exact: false }).waitFor();
 	}
-	await memberPage.setViewportSize(phone);
+	await resizeWindow(memberPage, phone);
 	await noSideways(memberPage, 'the profile form');
 	await shot(memberPage, 'rename-refused-phone');
 	// ---- Welcome says which rooms a role opens --------------------------------------------

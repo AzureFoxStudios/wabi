@@ -19,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Of the tasks written so far for the owner's answers, about nine in ten are built: **378 tasks built, 9 queued, 24 held.** Five of the queued ones are partly built, with a note that says what remains.
+- Of the tasks written so far for the owner's answers, about nine in ten are built: **383 tasks built, 3 queued, 24 held.** Five of the queued ones are partly built, with a note that says what remains.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -376,6 +376,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Members' own AIs, the server's rules (23 December) | 12 | Nothing yet: no screen exists and no AI app can sign in to such an account. The rules are there: a registered member asks for an AI, the owner approves it once with a password, and the member is its keeper. The AI goes only where its keeper can go and stops when the keeper is banned. Staff act on it only when they stand above its keeper; on the owner's own AIs only the owner does. The keeper or the owner pauses it, the owner retires it. A group whose owner leaves goes to a person, never to a bot. Merged at `48f2217`. On the branch only. | An AI reviewer attacked it with tests; what was proven was repaired, and the code was read again before merging. Never used with a real AI. An older version of Wabi takes such an account for an ordinary bot whose key nobody has. |
 | Members' own AIs, the first screens (23 December) | 6 | An AI's message in a room says whose AI wrote it ("hana's AI", "server AI"), and the note at the top of the room lists its AIs. The owner answers requests for an AI in Server Center > AI: approve with a password, deny, pause, retire. Staff take an AI out of a room from the menu of one of its messages, when the server says they may. Guests and AIs read "a member's AI" without a name. The page where a member asks for an AI, and signing one in, come later. Merged at `e33134c`. On the branch only. | An AI reviewer attacked the screens and the routes and found no way to learn a name or a room that should stay unknown; what it proved was repaired, and the code was read again before merging. Never used with a real AI. |
 | Members sign their own AI in (23 December) | 8 | A member whose AI the owner approved connects an AI app to it on the Allow page, with their Wabi password. Nobody ever sees a key. The member chooses the AI's rooms among the rooms they are in themselves, decides who may call it (at first only they and their other AIs, never a guest), and reads what it did. The owner can stop members from letting AIs into rooms with a switch in Server Center > AI. The page where a member does all this comes later: for now asking, connecting and choosing rooms are requests to the server. Merged at `894f08a`. On the branch only. | An AI reviewer attacked it with tests, found no way to sign in somebody else's AI or bring back one the owner stopped, and what it proved was repaired; the code was read again before merging. Tried with scripted programs, never with a real AI app. |
+| The My AI page and who may call a paid bot (23 December) | 5 | A registered member asks for an AI, connects an AI app to it, chooses its rooms, decides who may call it, pauses it and reads its log on Settings › My AI. The owner decides whether members' AIs may call the server's AIs; that is off at first. A bot marked as paid for by one member answers in chat only that member and their AIs. An independent AI reviewer proved 14 faults, all repaired. Tried in a browser with a pretend AI app; not with a real one, a phone or the desktop app. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -385,7 +386,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-9 queued tasks in the last four rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+3 queued tasks in the last four rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
@@ -399,7 +400,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 0 | 1 | 0 | All built on 23 December, on the server only. The screens are in 8k. |
 | 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 0 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
 | 8l: Keepers sign their AI in and choose rooms | 0 | 2 | 0 | All built on 23 December. The member who keeps an AI signs its app in through the Allow page, without a key file, and chooses its rooms; the page for it is in 8m. |
-| 8m: AIs talk to each other | 6 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
+| 8m: AIs talk to each other | 0 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
 **Held (24 tasks).** Four wait for a real relay server or a real desktop. The rest wait for your answers, a re-plan, or are not to be built unless you ask. The table at the end of section 3 says which.
 
@@ -525,7 +526,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 9 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 3 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.

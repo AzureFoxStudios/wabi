@@ -526,6 +526,20 @@
       "youMayChange": true
     },
     {
+      "default": "off",
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "member_ais_call_server_ais",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
       "default": "on",
       "group": "ai",
       "home": "admin:ai",

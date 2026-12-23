@@ -1,0 +1,113 @@
+//! Small things about rooms: a parent that is hidden is not named, a room that was
+//! just joined takes a drawing at once, and a Live room keeps what its setting says.
+#[path = "fixtures/room_news_server.rs"]
+mod room_news_server;
+
+use axum::http::StatusCode;
+use room_news_server::Server;
+use serde_json::{json, Value};
+use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
+
+/// What an account is told about where a room stands: the list, the room itself and
+/// the first live state.
+async fn told(s: &Server, user: u64, room: &str) -> [Value; 3] {
+    let list = s.ok(user, "GET", "/channels", json!(null)).await;
+    let here = |rooms: &Value| rooms["channels"].as_array().unwrap().iter().find(|row| row["id"] == json!(room)).unwrap().clone();
+    let alone = s.ok(user, "GET", &format!("/channels/{room}"), json!(null)).await;
+    let init = s.connect_with_init(user).await.1;
+    [here(&list)["parent_id"].clone(), alone["parent_id"].clone(), here(&init)["parentId"].clone()]
+}
+
+#[tokio::test]
+async fn a_hidden_parent_is_not_named_and_sorting_does_not_move_its_rooms() {
+    let s = Server::start().await;
+    let folder = s.state.wdb.create_channel("secret", ChannelKind::Voice, s.owner, false).await.unwrap();
+    let open = s.state.wdb.create_channel("open", ChannelKind::Category, s.owner, false).await.unwrap();
+    let inside = s.room("inside", ChannelKind::Text).await;
+    let loose = s.room("loose", ChannelKind::Text).await;
+    s.put_in(&inside, &folder).await;
+    for user in [s.member, s.moderator, s.owner] {
+        assert_eq!(told(&s, user, &inside).await, [json!(folder), json!(folder), json!(folder)], "an open parent is named");
+    }
+    s.gate(&folder, json!("admin")).await;
+    for user in [s.member, s.guest, s.moderator] {
+        assert_eq!(told(&s, user, &inside).await, [json!(null), json!(null), json!(null)], "a hidden parent is named to {user}");
+    }
+    for user in [s.owner, s.admin] {
+        assert_eq!(told(&s, user, &inside).await, [json!(folder), json!(folder), json!(folder)]);
+    }
+
+    // A moderator sorts the rooms as its app shows them. The hidden folder keeps its room, and is not named in the answer.
+    let mut moderator = s.connect(s.moderator).await;
+    let mut owner = s.connect(s.owner).await;
+    let sorted = |parent: Value| json!({"channels": [{"id": loose, "position": 0, "parentId": null}, {"id": inside, "position": 1, "parentId": parent}]});
+    let stands_in = || async { s.state.wdb.get_channel(&inside).await.unwrap().unwrap().parent_id };
+    moderator.emit("reorder-channels", sorted(json!(null))).await;
+    let answer = moderator.event("channels-reordered").await;
+    assert!(!answer.to_string().contains(&folder), "{answer}");
+    assert_eq!(stands_in().await, Some(folder.clone()));
+    assert_eq!(owner.event("channels-reordered").await["channels"][1]["parentId"], json!(folder));
+    // Left out is the same as null; into a folder it sees is a real move, and out again too.
+    moderator.emit("reorder-channels", json!({"channels": [{"id": inside, "position": 3}]})).await;
+    moderator.event("channels-reordered").await;
+    assert_eq!(stands_in().await, Some(folder));
+    moderator.emit("reorder-channels", sorted(json!(open))).await;
+    moderator.event("channels-reordered").await;
+    assert_eq!(stands_in().await, Some(open));
+    moderator.emit("reorder-channels", sorted(json!(null))).await;
+    moderator.event("channels-reordered").await;
+    assert_eq!(stands_in().await, None);
+}
+
+/// Before the join a board is refused; right after it, it opens and takes a drawing.
+#[tokio::test]
+async fn a_board_opens_as_soon_as_the_join_was_answered() {
+    let s = Server::start().await;
+    let room = s.state.wdb.create_channel("board", ChannelKind::Whiteboard, s.owner, false).await.unwrap();
+    let board = format!("channel:{room}");
+    let mut client = s.connect(s.member).await;
+    client.emit("whiteboard:join", json!({"boardId": board})).await;
+    let refused = client.event("whiteboard:error").await;
+    assert_eq!(refused["message"], "No channel membership");
+    for _ in 0..20 {
+        assert_eq!(s.call(s.member, "POST", &format!("/channels/{room}/join"), json!(null)).await.0, StatusCode::OK);
+        client.emit("whiteboard:join", json!({"boardId": board})).await;
+        let (name, answer) = client.one_of(&["whiteboard:joined", "whiteboard:error"]).await;
+        assert_eq!(name, "whiteboard:joined", "{answer}");
+        client.emit("whiteboard:snapshot", json!({"boardId": board, "document": answer["document"]})).await;
+        let (name, answer) = client.one_of(&["whiteboard:ack", "whiteboard:snapshot", "whiteboard:error"]).await;
+        assert_ne!(name, "whiteboard:error", "{answer}");
+        s.state.wdb.remove_channel_member(&room, s.member).await.unwrap();
+        client.settle().await;
+        client.events.clear();
+    }
+}
+
+/// "Messages kept live: 1" keeps the newest one, whichever way it was sent, and
+/// also after the clean-up that runs every few seconds.
+#[tokio::test]
+async fn a_live_room_that_keeps_one_message_keeps_the_newest() {
+    let s = Server::start().await;
+    let room = s.room("live", ChannelKind::Text).await;
+    let mut owner = s.connect(s.owner).await;
+    owner.emit("update-channel-settings", json!({"channelId": room, "settings": {"autoDeleteAfter": "live", "liveCap": 1}})).await;
+    owner.event("channel-settings-updated").await;
+    let mut member = s.connect(s.member).await;
+    for n in 0..5 {
+        let text = format!("message {n}");
+        if n % 2 == 0 {
+            member.emit("message", json!({"channelId": room, "text": text, "clientMessageId": text})).await;
+            member.event("message-accepted").await;
+        } else {
+            s.ok(s.member, "POST", "/messages", json!({"channel_id": room, "content": text})).await;
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let gone = wabi_server::state::reap_live_channel_buffer(s.state.session_messages.write().await.get_mut(&room).unwrap(), 600_000, 1, now);
+        assert!(gone.is_empty(), "{gone:?}");
+        let mut newcomer = s.connect(s.holder).await;
+        newcomer.emit("join-channel", json!(room)).await;
+        let kept = newcomer.event("live-buffer-snapshot").await;
+        let texts: Vec<_> = kept["messages"].as_array().unwrap().iter().map(|message| message["text"].clone()).collect();
+        assert_eq!(texts, [json!(text)]);
+    }
+}

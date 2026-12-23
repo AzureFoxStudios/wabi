@@ -3,14 +3,16 @@
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { onMount, onDestroy } from 'svelte';
-	import { getSocket } from '$lib/socket';
+	import { currentUser, getSocket } from '$lib/socket';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import { guestMayChangeLoreFiles, loreOffers } from '$lib/lore/guestLoreAccess';
 	import { getApiBase } from '$lib/api/utils';
 	import { getAuthToken, getStoredDbUserId, authSessionGeneration } from '$lib/authSession';
 	import {
 		getLoreRepo, listLoreFiles, getLoreRepoHistory, getLoreBranches, checkLoreHealth,
 		getSignedLoreUrl, downloadLoreFileText, downloadLoreProject, uploadLoreFile,
 		createLoreRepo, createLoreBranch, deleteLoreRepo, deleteLoreFile, lockLoreFile, unlockLoreFile,
-		reviewLoreBranch, updateLoreRepoSettings, parseLoreChannelId,
+		fetchLoreGuestAccess, reviewLoreBranch, updateLoreRepoSettings, parseLoreChannelId,
 		type LoreRepo, type LoreFileInfo, type LoreRevision, type LoreBranch
 	} from '$lib/api/lore';
 	import { findReadmePath } from '$lib/lore/readmeDefault';
@@ -130,12 +132,21 @@
 	let contextTarget = $state<{ path: string; folder: boolean; x: number; y: number } | null>(null);
 	let initialReadmeOpened = false;
 	let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-	let canManage = $derived(!preview && ['owner', 'admin'].includes(roleName.toLowerCase()));
+	/** Asked for guests only: null until the server answered. A guest with a role is refused all the same. */
+	let guestFiles = $state<boolean | null>(null);
+	$effect(() => {
+		if (preview || !isGuestAccount($currentUser)) return;
+		const auth = getAuthToken(serverUrl);
+		if (auth) void fetchLoreGuestAccess(auth).then((allowed) => { if (active()) guestFiles = allowed; });
+	});
+	let mayChange = $derived(guestMayChangeLoreFiles($currentUser, guestFiles));
+	let readOnly = $derived(isMirror(repo));
+	let offers = $derived(loreOffers(roleName, { preview, mirror: readOnly, mayChange }));
+	let canManage = $derived(offers.canManage);
 	// Review policy, detach and delete need lore.admin on the server, which the
 	// seeded developer role does not have: those controls use canManage.
-	let canEdit = $derived(!preview && (canManage || roleName.toLowerCase() === 'developer'));
-	let readOnly = $derived(isMirror(repo));
-	let canWrite = $derived(!preview && !readOnly && (canEdit || roleName.toLowerCase() === 'artist'));
+	let canEdit = $derived(offers.canEdit);
+	let canWrite = $derived(offers.canWrite);
 	$effect(() => { if (!preview && !loading && repo && $pendingNav?.kind === 'lore_file' && $pendingNav.channelId === channelKey) { const ref = takePendingNav('lore_file', channelKey); if (ref?.kind === 'lore_file') { if (files.some(file => file.path === ref.filePath)) void openFile(ref.filePath, ref.lines ?? null); else error = $_('lore_project.linked_missing'); } } });
 	let selectedFile = $derived(files.find(file => file.path === selectedPath) ?? null);
 	let reviewQueue = $derived(branches.filter(branch => branch.name.startsWith('uploads/')));
@@ -345,7 +356,7 @@
 		{#if repo}
 			<div class="lw-tools">
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_get')} onclick={() => { navigate('changes'); pullRequest++; }}><Icon name="download" size={16} /><span>{$_('lore_project.tool_get')}</span>{#if counts.incoming}<b class="w-count">{counts.incoming}</b>{/if}</button>
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_publish')} disabled={readOnly} onclick={() => navigate('changes')}><Icon name="upload" size={16} /><span>{$_('lore_project.tool_publish')}</span>{#if counts.outgoing}<b class="w-count">{counts.outgoing}</b>{/if}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_publish')} disabled={readOnly || !mayChange} onclick={() => navigate('changes')}><Icon name="upload" size={16} /><span>{$_('lore_project.tool_publish')}</span>{#if counts.outgoing}<b class="w-count">{counts.outgoing}</b>{/if}</button>
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_branch')} disabled={readOnly || !canEdit} onclick={openBranchForm}><Icon name="branch" size={16} /><span>{$_('lore_project.tool_branch')}</span></button>
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm" title={$_('lore_project.tool_zip')} disabled={!!busy} onclick={() => void run($_('lore_project.busy_prepare_download'), auth => downloadLoreProject(auth, channelId))}><Icon name="folder" size={16} /><span>{$_('lore_project.tool_zip')}</span></button>
 			</div>
@@ -377,7 +388,7 @@
 		{#each SECTIONS as section (section.id)}
 			<button type="button" class="lw-side-item" class:lw-side-item--gap={section.id === 'review'} aria-current={tab === section.id ? 'page' : undefined} onclick={() => { if (section.id === 'history') historyPath = ''; navigate(section.id); }}><Icon name={section.icon} size={16} /><span>{section.label}</span>{#if section.count}<b class="w-count">{section.count}</b>{/if}</button>
 		{/each}
-		<button type="button" class="lw-side-item" onclick={() => showTokens = true}><Icon name="key" size={16} /><span>{$_('lore_project.side_command_line')}</span></button>
+		{#if !isGuestAccount($currentUser)}<button type="button" class="lw-side-item" onclick={() => showTokens = true}><Icon name="key" size={16} /><span>{$_('lore_project.side_command_line')}</span></button>{/if}
 		<div class="lw-branches">
 			<h2 class="w-kicker">{$_('lore_project.side_branches')}</h2>
 			<ul>{#each workBranches.length ? workBranches : [{ name: currentBranch }] as item (item.name)}<li class:is-current={item.name === currentBranch} aria-current={item.name === currentBranch ? 'true' : undefined}><Icon name={item.name === currentBranch ? 'check' : 'branch'} size={14} /><span title={item.name}>{item.name}</span></li>{/each}</ul>
@@ -408,7 +419,7 @@
 				</div>
 			</div>
 		</section>
-		{#if localOpened}<section class="lw-panel lw-scroll" hidden={tab !== 'changes'} aria-label={$_('lore_project.local_changes')}>{#if accountId}<LoreLocalChanges channelId={channelKey} {projectName} {serverUrl} {accountId} onCounts={(value) => counts = value} {pullRequest} onView={(path) => void openFile(path)} canCommit={canEdit} />{:else}<p class="lw-note">{$_('lore_project.sign_in_local')}</p>{/if}</section>{/if}
+		{#if localOpened}<section class="lw-panel lw-scroll" hidden={tab !== 'changes'} aria-label={$_('lore_project.local_changes')}>{#if accountId}<LoreLocalChanges channelId={channelKey} {projectName} {serverUrl} {accountId} onCounts={(value) => counts = value} {pullRequest} onView={(path) => void openFile(path)} canCommit={canEdit} mayPublish={mayChange} />{:else}<p class="lw-note">{$_('lore_project.sign_in_local')}</p>{/if}</section>{/if}
 		{#if historyOpened}<section class="lw-panel" hidden={tab !== 'history'} aria-label={$_('lore_project.repository_history')}>{#if historyPath}<LoreHistoryBrowser {revisions} {files} {channelId} getToken={token} isActive={active} initialPath={historyPath} onBack={() => historyPath = ''} />{:else}<LoreCommitLog {revisions} branch={currentBranch} {channelId} getToken={token} isActive={active} onOpenFile={(path) => void openFile(path)} onFileHistory={comparePath} />{/if}</section>{/if}
 
 		<section class="lw-panel lw-scroll" hidden={tab !== 'review'} aria-label={$_('lore_project.review_queue')}><div class="lw-page">

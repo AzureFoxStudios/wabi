@@ -46,8 +46,8 @@ computer, resume, claim, recovery. Differences from the record:
   with nobody. So a member's AI opens to nobody but the owner until it is marked again; the owner sets the marks again. Taking the file away by hand is
   different: then no bot is marked.
 
-The mark covers Assistant requests only. A marked bot in a chat room still answers an @-mention there, and
-an AI invite works for the member who pressed Allow. The screen says so.
+When this was built the mark covered Assistant requests only. Since 23 December a marked bot also answers in chat only its member
+and their AIs ([how](2026-12-23-members-own-ai.md#the-owners-second-switch)). An AI invite works for the member who pressed Allow, whatever the mark says.
 
 ## 3. How much an AI writes outside chat
 
@@ -89,7 +89,7 @@ question about the bot list under a held bot key.
 
 ## Not in this work
 
-Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents.
+Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents. (All but incidents came later: [small gaps, second round](2026-12-23-small-gaps-2.md).)
 
 ## Checks
 
@@ -114,4 +114,4 @@ One reviewer tried to break it on 23 December and proved these with tests; all a
 - The marked member could fill the bot log with made-up rooms. In a DM or group the log called a refused write a write.
 - A worker that ran out of time at the write limit reported the run as failed.
 
-Kept, and written down: an AI that waits for a person can still edit its earlier posts, inside the write limit.
+Kept, and written down: an AI that waits for a person can still edit its earlier posts, inside the write limit. (Closed later: [small gaps, second round](2026-12-23-small-gaps-2.md).)

@@ -1,6 +1,4 @@
 //! The media room of a DM or group closes by itself after five empty minutes.
-//! Everything comes from `wabi_server::socketio`; `socketio_impl` is a second
-//! build of the same source with its own lists.
 #[path = "fixtures/room_news_server.rs"]
 mod room_news_server;
 

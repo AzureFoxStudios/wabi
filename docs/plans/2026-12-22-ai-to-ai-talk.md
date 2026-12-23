@@ -140,8 +140,8 @@ and keeps asking still makes the server read the room.
 - **A bot that the owner allowed to post without a call keeps that,** also when it names an AI's
   message. Its posts count for the others. A conversation therefore stops as soon as one of the AIs in it
   is under the limits; two bots that both have that permission in one room are as unlimited as today.
-- **The switch has one half.** The other half of the plan is about members' own AIs, which do not
-  exist yet. A body with that field is refused.
+- **The switch had one half.** The other half is about members' own AIs. It came on 23 December, see
+  [members' own AIs](2026-12-23-members-own-ai.md#the-owners-second-switch).
 - **No row in a "Rules overview".** That page is not built.
 - **ai-3 (word filters for bots) is not built here.** The invite already stops an AI's answer with the
   member's filters. A test shows that this also holds when it answers an AI. A bot that posts with its

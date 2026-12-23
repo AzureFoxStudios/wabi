@@ -256,6 +256,14 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     if policies.0.is_none() { unreadable.push(POLICIES); }
     if center.is_err() { unreadable.push(CENTER); }
     if ai_spaces.is_err() { unreadable.push(AI_SPACES); }
+    for (damaged, file) in [
+        (state.addon_switches.read().await.is_damaged(), "addons.json"),
+        (state.media_registry.is_damaged(), "media_rooms.json"),
+        (state.media_nodes.is_damaged(), "media_nodes.json"),
+        (state.blob_registry.is_damaged(), "blob_registry.json"),
+    ] {
+        if damaged { unreadable.push(file); }
+    }
     let mut rows = Vec::new();
 
     // ── Joining ─────────────────────────────────────────────────────────────
@@ -390,10 +398,15 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         .words(&["ai", "human"], "ai", ai_spaces.as_ref().map_or("human", |spaces| spaces.default.as_str()))
         .read_as(if ai_spaces.is_ok() { Reading::Ok } else { Reading::Unreadable })
         .owner_only());
-    let (may_talk, limits) = state.ai_talk_policy().await;
+    let crate::state::AiTalkPolicy { on: may_talk, members_call_owners, limits } = state.ai_talk_policy().await;
     rows.push(Rule::new("ai", "bot_wake", "admin_policies.json#bot_wake", "admin:ai")
         .on_off(true, may_talk)
         .read_as(policies.switch("bot_wake", "ownerBotsWakeEachOther"))
+        .owner_only());
+    rows.push(Rule::new("ai", "member_ais_call_server_ais", "admin_policies.json#bot_wake", "admin:ai")
+        .on_off(false, members_call_owners)
+        // Left out in what an older server saved.
+        .read_as(policies.reading("bot_wake", |saved| saved.get("ownerBotsWakeEachOther").is_some_and(Value::is_boolean) && saved.get("memberAisWakeOwnerBots").is_none_or(Value::is_boolean)))
         .owner_only());
     rows.push(Rule::new("ai", "member_ai_placement", "admin_policies.json#member_ai_placement", "admin:ai")
         .on_off(true, state.member_ai_placement_allowed().await)
@@ -444,9 +457,9 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     });
     rows.push(Rule::new("features", "volunteer_boosting", "volunteer_boosters.json", "admin:infrastructure")
         .on_off(false, boosters::is_on(state).await));
-    // What the server is doing now. A damaged addons.json counts as "nothing
-    // saved" and a damaged lore_roles.json as the strict side, from the start
-    // of the server on; only the server's log says so.
+    // What the server is doing now. A damaged addons.json counts as "all off";
+    // it is named above. A damaged lore_roles.json counts as the strict side,
+    // from the start of the server on; only the server's log says so.
     let running = addons::runtime_flags(state).await;
     let lore_built = cfg!(feature = "wabi-lore");
     let lore_saved = state.addon_enabled("lore", Some("WABI_LORE_ENABLED"), false).await;

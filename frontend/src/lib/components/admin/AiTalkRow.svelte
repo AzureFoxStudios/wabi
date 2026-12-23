@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: whether AIs may answer each other, and the four limits that end such a
-	 * conversation. The owner changes them, each part with its own save; admins read them.
+	 * Server Center › AI: whether AIs may answer each other, whether members' AIs may call the
+	 * server's, and the four limits that end such a conversation. The owner changes them, each part with its own save; admins read them.
 	 */
 	import { onMount, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
@@ -102,6 +102,19 @@
 		{:else if view === 'error'}<p class="is-error" role="alert">{$_('ai_talk.load_failed')} <button type="button" class="w-btn w-btn--quiet" onclick={() => void load()}>{$_('ai_talk.retry')}</button></p>
 		{:else if view === 'unreadable'}<p class="is-error" role="alert">{$_('ai_talk.unreadable')} <button type="button" class="w-btn w-btn--quiet" onclick={() => void load()}>{$_('ai_talk.retry')}</button></p>
 		{:else}
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<h4 class="w-srow__label" id="{uid}-members">{$_('ai_talk.members_label')}</h4>
+					<p class="w-srow__hint" id="{uid}-members-hint">{$_(saved.membersCall === null ? 'ai_talk.members_old' : 'ai_talk.members_hint')}{#if saved.membersCall && !saved.on}{' '}{$_('ai_talk.members_waits')}{/if}</p>
+				</div>
+				{#if saved.membersCall !== null}
+					<div class="w-srow__control">
+						{#if isOwner}{#key switchKey}<Switch labelledby="{uid}-members" describedby="{uid}-members-hint" checked={saved.membersCall} disabled={saving} onchange={(on) => void save('bot_wake', { memberAisWakeOwnerBots: on }, true)} />{/key}
+						{:else}<span class="fact">{$_(saved.membersCall ? 'ai_talk.on' : 'ai_talk.off')}</span>{/if}
+					</div>
+				{/if}
+			</div>
+			<p>{$_('ai_talk.paid')}</p>
 			{#if saved.damaged}<p class="is-error" role="alert">{$_('ai_talk.damaged')}</p>{/if}
 			<form onsubmit={saveLimits} novalidate>
 				<fieldset disabled={saving}>
@@ -137,7 +150,8 @@
 
 <style>
 	.ai-talk > .w-srow { min-height: 0; padding: 0; border: 0; }
-	p { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
+	h4, p { margin: 0; }
+	p { color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
 	form { display: grid; gap: 16px; }
 	fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 	legend { margin-bottom: 8px; padding: 0; color: var(--w-text); font: var(--w-t-label); }

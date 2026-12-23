@@ -18,6 +18,7 @@ use wabidb::engine::wabi_store::WabiStore;
 use super::member_ai::{not_yours, require_member, unreadable};
 use crate::{
     auth_extractor::AuthUser,
+    bot_policy::AUDIT_READ_MAX,
     channel_access,
     error::{AppError, Result},
     state::AppState,
@@ -40,8 +41,12 @@ pub(super) async fn audit(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
     if ai.is_none_or(|ai| ai.keeper as i64 != auth.user_id) {
         return Err(not_yours());
     }
-    let entries = state.bot_policy.read_audit(which.bot_user_id, which.limit.unwrap_or(100)).await
+    let mut entries = state.bot_policy.read_audit(which.bot_user_id, AUDIT_READ_MAX).await
         .map_err(|error| AppError::Internal(format!("bot audit: {error}")))?;
+    // Only the keeper and the owner change who may call it, and the owner only closes.
+    let wake_set_by_owner = entries.iter().rev().find(|entry| entry["event"] == "wake_settings_changed")
+        .is_some_and(|entry| entry["actorUserId"].as_i64() != Some(auth.user_id));
+    let entries = entries.split_off(entries.len().saturating_sub(which.limit.unwrap_or(100).max(1)));
     let mut closed = Closed::default();
     for entry in &entries {
         for key in ["replyTo", "messageId"] {
@@ -61,7 +66,7 @@ pub(super) async fn audit(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
             closed.look(&state, auth.user_id, room).await?;
         }
     }
-    Ok(Json(json!({ "botUserId": which.bot_user_id, "entries": mask(entries, &closed) })))
+    Ok(Json(json!({ "botUserId": which.bot_user_id, "wakeSetByOwner": wake_set_by_owner, "entries": mask(entries, &closed) })))
 }
 
 /// What the entries name that their reader may not know.

@@ -121,7 +121,7 @@ Pause and retire take the writer of the membership gate: what was let in before 
 
 ## Not in this work
 
-The screens are below (8k). Signing in, choosing rooms and who may call it are in part two below. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
+The screens are in [round 8k](#the-screens-round-8k). Signing in, choosing rooms and who may call it are in part two below. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
 gets who knows them, its keeper included.
 
 ## The screens (round 8k)
@@ -136,8 +136,8 @@ Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays i
 | Under the message field, on a phone | The words "AI space" or "Human space", because the top bar has no room for them | The same |
 | The menu of an AI's message | "Remove this AI from the room…", with a reason | Staff for whom the server says `canRemove` |
 
-- `GET /api/channels/{id}/ai-accounts` (list, kinds, keepers, `canRemove`) and `GET /api/channels/ai-states` (what each room I can open is; for the
-  page of round 8l, no screen reads it yet).
+- `GET /api/channels/{id}/ai-accounts` (list, kinds, keepers, `canRemove`) and `GET /api/channels/ai-states` (what each room I can open is; no
+  screen reads it: the member's page needed the reasons too, see part three).
 - **`canRemove` comes from the server** and not from ranks worked out in the app, as the record had it: one rule, asked twice.
 - **The request list is under AI, not under Users**, so that everything about AIs is in one place.
 - **The record wanted "one more forum vote" said at approval.** AI accounts are refused a vote now, so it would be untrue. It is not said.
@@ -145,7 +145,7 @@ Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays i
 - After an AI left the room or was retired, its old messages say only "Bot". Saying more would need the server to tell whose an account is that shares no
   room with the reader.
 - The owner's list does not refresh by itself: it reads when the page opens, after each answer and with "Check again".
-- When the page where a member asks is built, the text `member_ai.not_yet` has to go. (Signing in is built; the text no longer says it is missing.)
+- The text `member_ai.not_yet` is gone since the member's page is there (part three).
 - The setting for rooms without their own mark (`ai-23-ui-owner-ai-space-server-row`) was there already; `aiSpaceChoiceSource.test.ts` holds it.
 
 **Independent review (23 December).** One reviewer attacked the screens and the routes. No way was found to learn a keeper, a payer or a room that should stay
@@ -243,14 +243,14 @@ The private chat with its keeper works as it does for an invited AI. Its keeper 
 ## Who may call it
 
 `wake` in the entry of `bot_requests.json`: `{myOtherAis, people, otherMembersAis}`. With nothing saved: yes, no, no.
-`POST /api/bot/member-ai/wake {botUserId, myOtherAis, people, otherMembersAis}`: the keeper sets all three, the owner only from yes to no.
+`POST /api/bot/member-ai/wake {botUserId, myOtherAis, people, otherMembersAis}`: one or more of the three, the others stay as they are. The keeper sets them, the owner only from yes to no.
 
 - Asked in `require_trigger`, under the locks, from memory; so `may_i_answer` gives the same answer as posting.
 - The keeper always. A guest never, whatever is set. Other people only with `people`.
 - An AI of the same keeper with `myOtherAis`; any other AI, the owner's included, with `otherMembersAis`. AIs answer each other only in a room marked as an AI
   space, only while the owner allows it and within the four limits. That is what ends two AIs that call each other: ten answers after one person's call, with the usual numbers.
 - The owner's permission to post without a call does not open the AI to others: a post that names a message is refused when its author may not call the AI.
-- **A member's AI cannot call the owner's bots.** The switch for that (`ai-11-owner-bot-wake-switches`) is not built and its usual value is no, so it is no.
+- A member's AI calls the owner's bots only while the owner's switch for it is on. It came later, see part three.
 - This is about chat. Work through the Project Assistant has its own rule (`bot_sponsor`). In a forum, a wiki or on a card nobody "calls" an AI: its program decides what it does there.
 - **An older server** cannot read a file with `wake` in it: it starts and refuses every bot with 503 until the field is taken out or the newer server is back. The field is left
   out as long as it has the usual values, so this needs a keeper or the owner to have changed something.
@@ -296,3 +296,63 @@ Both follow the records. An AI that is open to people can be used to call the sa
 Full server run on 23 December, after the repairs: 2257 passed, 4 failed. Three of those fail in this kind of sandbox without IPv6 and as the root user. The fourth was a list of
 reviewed write places that lacked the new route for rooms; it was added with its reason, and that test then passed alone. Not tried: a real AI app or model, a server behind a real proxy, an older server program with
 these files, a real phone.
+
+# Part three: the member's page, and the owner's second switch
+
+Built on 23 December 2026 on `claude/my-ai-page`. On the audit branch only once it is merged there; not in `main`, not live.
+
+## Settings › My AI
+
+For a registered member; Settings does not list it for a guest or a bot, and every route refuses them. Files: `MyAiSettingsTab.svelte` (asking, the list), `MyAiCard.svelte`
+(one AI), `MyAiLog.svelte`, and `myAi.ts`, which reads the server's answers. What it did not clearly say is shown as a problem, never as "no AI" or "allowed".
+
+- **New: `GET /api/bot/member-ai/rooms?botUserId=`**, for the keeper alone. The community rooms of their own room list, whether the AI is there (`here`) and why it cannot be let in
+  (`why`: `human_space`, `not_joined`, `no_writing`, `ai_barred`, `marks_unreadable`). It asks the function that letting it in asks (`room_refusal`), so the two agree. Folders and the Welcome room are not offered and refused, but one where the owner put the AI is listed. The owner's switch is said once (`membersMayPlace`).
+- `/mine` also says `allAisPaused`, `aisMayTalk` and, for each AI, `switchedOff`. `/audit` says `wakeSetByOwner`: whether the owner was the last to change who may call it. That comes from the log, so nothing new is stored; when the log was cut, it says no.
+- Signing an app out is the route `disconnect` that was there. It removes the address too.
+- The page shows an address, never a key. Nothing of it is kept in the browser.
+
+What the page does not offer, because the server has no way for it: taking an open request back, and a reason for a denial. The page says so.
+
+## The owner's second switch
+
+`bot_wake` has a second field, `memberAisWakeOwnerBots`: members' AIs may call the owner's. Off while nothing is saved, or when it cannot be read. It is in the same row as "AIs may answer each other"
+and works only while that is on. Saving one leaves the other as it is, so an app from before it changes nothing by accident.
+
+**A bot marked as paid for by one member** answers in chat only that member, the AIs they keep and other bots marked for them. Before, it answered everybody. Through an AI invite the app of the person who pressed Allow does the work, so there it answers that person whatever the mark says. That is the owner's rule for paid bots, but people who called such a bot will notice.
+
+## Chosen without asking
+
+- "AIs may answer each other" stays the master switch for all AIs. It was not split into one for the owner's own.
+- A bot marked for a member still needs `otherMembersAis` to call that member's own AI. The owner holds its key and sets the mark, and would otherwise open the member's AI to it.
+- A marked bot may still call the owner's other bots, as before.
+- The second switch asks for no password, like the first one in the same setting.
+- An unreadable `bot_ai_sponsors.json` at the start stops chat answers of the owner's bots, because any of them may be paid for by somebody.
+
+## The screen for the limits (`ai-15-ui-ai-talk-limits-row`)
+
+Not built again. `AiTalkRow.svelte` has the chain, the wait for a person and the two chat budgets; `BotSurfaceLimitsRow.svelte` has the wait in forums and the writes a minute.
+Those are all six numbers the task names, each with its usual value and its range. Two things differ from it: only the owner changes them (a later decision), and while the file cannot be read
+the rows say that no AI answers another and that every bot is paused, not that each number is 1.
+
+## What the independent review of part three found (23 December)
+
+One reviewer attacked it (`tests/my_ai_attacks_contract.rs`, `frontend/scripts/my-ai-attacks-browser-smoke.mjs`). No way was found to a room the member may not know of, to somebody else's AI, or around
+the owner's pause. Proved and repaired:
+
+- A marked bot no longer answered the member who had signed their own app in to it through an invite.
+- The page sent all three choices of "who may call it", and so opened again what the owner had closed since it was loaded.
+- Repairing a damaged first switch of `bot_wake` turned the second one on.
+- A refused room was hidden by the next one that worked; an older list of rooms replaced a newer one; while the AI was paused the choice of apps could vanish.
+- Signing out of another saved server ended this page. Two texts about pauses promised too much. An AI in the Welcome room was not listed.
+
+Kept, and written down: what a member wrote just before they were banned can still be answered by a bot marked for them, for 15 minutes at most. The page reads each room one after the other; with hundreds of rooms that was not measured.
+
+Found afterwards, when this check ran on a busy machine: a room list that arrived between two quick clicks turned the next click around. Repaired, with a check that holds the list back on purpose.
+
+## Tests of part three
+
+`tests/member_ai_page_contract.rs`, `tests/bot_wake_rules_contract.rs`, `frontend/src/lib/myAi.test.ts`, and `node frontend/scripts/my-ai-browser-smoke.mjs`: the whole way in a browser with a pretend AI app, at 1440 and 360
+pixels, light and dark, in three languages. Not tried: a real AI app or model, a real phone, a screen reader, the desktop app.
+
+Full server run on the code merged with the audit branch: 2234 passed, 13 failed, 15 ignored. The 13 are the ones that always fail in this kind of sandbox (no IPv6, root user, no built app in the server), compared by name.

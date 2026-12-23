@@ -68,6 +68,16 @@ const BOTS_RUNNING: u8 = 1;
 const BOTS_PAUSED_BY_OWNER: u8 = 2;
 const BOTS_PAUSED_UNREADABLE: u8 = 3;
 
+/// What the owner lets AIs do with each other; see `AppState::ai_talk_policy`.
+#[derive(Clone, Copy, Debug)]
+pub struct AiTalkPolicy {
+    /// AIs may answer each other at all.
+    pub on: bool,
+    /// AIs of members may call those of the owner, while `on`.
+    pub members_call_owners: bool,
+    pub limits: crate::bot_conversation::Limits,
+}
+
 /// Shared application state
 pub struct AppState {
     /// Domain modules this server was started with (`crate::domain_modules`);
@@ -171,8 +181,7 @@ pub struct AppState {
     /// The Socket.IO layer's live group-call sessions, installed with the
     /// layer. A channel ban runs from HTTP and automatic paths that hold only
     /// AppState, and must still take the banned account out of a call in
-    /// progress. Type-erased because the socket module is compiled twice
-    /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
+    /// progress. Type-erased: the socket module's own types stay inside it.
     pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// The Socket.IO layer's live voice rosters, installed with the layer the
     /// same way: a channel ban or a raised role gate must take the account's
@@ -946,7 +955,7 @@ impl AppState {
         guard.clone()
     }
 
-    /// Effective runtime state of a compiled-in add-on: env → persisted → default.
+    /// Effective runtime state of a compiled-in add-on: see `AddonSwitches::resolve`.
     pub async fn addon_enabled(&self, id: &str, env_var: Option<&str>, default: bool) -> bool {
         self.addon_switches
             .read()
@@ -957,8 +966,7 @@ impl AppState {
     /// Persist an in-app add-on switch change (owner action).
     pub async fn set_addon_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
         let mut guard = self.addon_switches.write().await;
-        guard.set(id, enabled);
-        guard.save(&self.config.data_dir)
+        guard.switch(&self.config.data_dir, id, enabled)
     }
 
     /// Set the Lore service (called during startup)
@@ -1343,31 +1351,38 @@ impl AppState {
         }
     }
 
-    /// The owner's switch "AIs may answer each other" (`bot_wake`) and the four
-    /// limits for it (`ai_conversation_limits`), read from
+    /// The owner's two switches of `bot_wake` ("AIs may answer each other", and
+    /// "members' AIs may call the server's AIs") and the four limits (`ai_conversation_limits`), read from
     /// `admin_policies.json` on every call. On, with the default limits, when
     /// nothing was saved. What cannot be read is off, and 1 for each limit.
-    pub async fn ai_talk_policy(&self) -> (bool, crate::bot_conversation::Limits) {
+    pub async fn ai_talk_policy(&self) -> AiTalkPolicy {
         use crate::bot_conversation::Limits;
         let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
         let policies = match tokio::fs::read(&path).await {
             Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).map_err(|error| error.to_string()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (true, Limits::DEFAULT),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return AiTalkPolicy { on: true, members_call_owners: false, limits: Limits::DEFAULT },
             Err(error) => Err(error.to_string()),
         };
         let policies = match policies {
             Ok(policies) => policies,
             Err(error) => {
                 tracing::warn!(%error, "AIs may not answer each other: admin_policies.json cannot be read");
-                return (false, Limits::STRICT);
+                return AiTalkPolicy { on: false, members_call_owners: false, limits: Limits::STRICT };
             }
         };
-        let on = policies.get("bot_wake").map_or(Some(true), |stored| stored.get("ownerBotsWakeEachOther")?.as_bool());
+        let wake = policies.get("bot_wake");
+        let on = wake.map_or(Some(true), |stored| stored.get("ownerBotsWakeEachOther")?.as_bool());
+        // A server before this switch saved the first one alone. Without that one the
+        // whole setting is damaged.
+        let members = on.and_then(|_| match wake.and_then(|stored| stored.get("memberAisWakeOwnerBots")) {
+            None => Some(false),
+            Some(saved) => saved.as_bool(),
+        });
         let limits = policies.get("ai_conversation_limits").map_or(Some(Limits::DEFAULT), Limits::read);
-        if on.is_none() || limits.is_none() {
+        if on.is_none() || members.is_none() || limits.is_none() {
             tracing::warn!("bot_wake or ai_conversation_limits is malformed; the strict side holds");
         }
-        (on.unwrap_or(false), limits.unwrap_or(Limits::STRICT))
+        AiTalkPolicy { on: on.unwrap_or(false), members_call_owners: members.unwrap_or(false), limits: limits.unwrap_or(Limits::STRICT) }
     }
 
     /// The owner's `channel_deletion` setting ("Admins may delete channels").

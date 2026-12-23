@@ -188,3 +188,13 @@ export async function withTouchPointer(page, check) {
 	await touch(true);
 	try { return await check(); } finally { await touch(false); await session.detach(); }
 }
+
+/**
+ * Resize the window and wait until the page has drawn itself at the new size. Right after
+ * `setViewportSize` the window is narrow and the page has not heard of it yet: for a moment that
+ * nobody sees, the wide layout is squeezed into it, and what is measured then is too wide.
+ */
+export async function resizeWindow(page, size) {
+	await page.setViewportSize(size);
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}

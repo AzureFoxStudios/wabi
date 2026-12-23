@@ -504,7 +504,7 @@ async fn only_the_owner_sets_the_limits_and_what_cannot_be_read_is_strict() {
         async move { w.send(Method::GET, &format!("/admin/policies/{key}"), &admin, Value::Null).await.1["config"].clone() }
     };
     let default = json!({"chainDepth": 10, "floorPosts": 10, "roomPostsPerMinute": 6, "serverPostsPerMinute": 30});
-    assert_eq!((read("ai_conversation_limits").await, read("bot_wake").await), (default, json!({"ownerBotsWakeEachOther": true})));
+    assert_eq!((read("ai_conversation_limits").await, read("bot_wake").await), (default, json!({"ownerBotsWakeEachOther": true, "memberAisWakeOwnerBots": false})));
     for (field, value) in [("chainDepth", json!(0)), ("chainDepth", json!(101)), ("floorPosts", json!(101)), ("roomPostsPerMinute", json!(601)), ("serverPostsPerMinute", json!(-1)), ("floorPosts", json!(1.5)), ("floorPosts", json!("4")), ("more", json!(1))] {
         let mut bad = good.clone();
         bad[field] = value;
@@ -513,7 +513,7 @@ async fn only_the_owner_sets_the_limits_and_what_cannot_be_read_is_strict() {
     for bad in [json!({}), json!({"chainDepth": 5})] {
         assert_eq!(w.save("ai_conversation_limits", bad).await.0, StatusCode::BAD_REQUEST);
     }
-    for bad in [json!({}), json!({"ownerBotsWakeEachOther": "yes"}), json!({"ownerBotsWakeEachOther": true, "memberAisWakeOwnerBots": true})] {
+    for bad in [json!({}), json!({"ownerBotsWakeEachOther": "yes"}), json!({"ownerBotsWakeEachOther": true, "guestsWakeBots": true})] {
         assert_eq!(w.save("bot_wake", bad).await.0, StatusCode::BAD_REQUEST);
     }
     assert_eq!(w.save("ai_conversation_limits", good.clone()).await.0, StatusCode::OK);

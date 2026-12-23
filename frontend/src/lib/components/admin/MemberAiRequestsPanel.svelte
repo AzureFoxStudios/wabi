@@ -144,7 +144,7 @@
 {#if isOwner}
 	<section class="member-ais" aria-labelledby="{uid}-title" aria-busy={reading || saving}>
 		<h3 id="{uid}-title">{$_('member_ai.title')}</h3>
-		<p>{$_('member_ai.hint')} {$_('member_ai.not_yet')}</p>
+		<p>{$_('member_ai.hint')}</p>
 
 		<div class="news" tabindex="-1" bind:this={news}>
 			{#if saving}<p role="status">{$_('member_ai.working')}</p>

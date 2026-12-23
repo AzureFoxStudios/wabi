@@ -25,8 +25,8 @@ class MemberAiDocs(unittest.TestCase):
         for words in ("on the audit branch only", "Nobody is given its key, the keeper included", "password from the last two minutes",
                       "the owner and admins included", "at every renewal and at every call", "missing or cannot be read",
                       "Allow never switches an AI on", "can turn that off and not on", "A guest never calls it",
-                      "cannot call the owner's bots", "There is no un-retire", "whoever runs the server", "503",
-                      "there is no screen yet", "/uploads", "Behind a proxy that hides the name"):
+                      "calls the owner's bots only after the owner switched that on", "There is no un-retire", "whoever runs the server", "503",
+                      "Settings › My AI", "decides nothing", "/uploads", "Behind a proxy that hides the name"):
             self.assertIn(words, text)
         self.assertNotRegex(text, r"(?i)\bno AI\b")
 
@@ -39,10 +39,10 @@ class MemberAiDocs(unittest.TestCase):
 
     def test_the_user_page_and_the_status(self):
         text = between("docs/features/AI_CONNECTIONS.md", "## A member's own AI account", "## Limits")
-        for words in ("**no screen yet**", "only its keeper, with their password", "at first only the keeper", "the same on every Wabi server"):
+        for words in ("Settings › My AI", "An open request cannot be taken back", "only its keeper, with their password", "at first only the keeper", "the same on every Wabi server"):
             self.assertIn(words, text)
         status = between("docs/PROJECT_STATUS.md", "**Members' own AIs:", "**AIs that answer each other")
-        for words in ("on the audit branch only", "not live", "never used with a real AI", "Not built: the page where a member asks for and runs their own AI"):
+        for words in ("on the audit branch only", "not live", "never used with a real AI", "Settings › My AI", "not on a real phone"):
             self.assertIn(words, status)
 
     def test_every_event_of_the_log_is_listed(self):

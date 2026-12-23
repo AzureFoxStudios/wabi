@@ -41,8 +41,8 @@ class AiSurfaceGuardsDocs(unittest.TestCase):
 
     def test_who_pays(self):
         text = between(SECURITY, "**Whose paid AI a bot is**", "Moving a request to another bot")
-        for words in ("audit branch only", "Only the marked member shares it", "Assistant requests and nothing else",
-                      "chat room", "Wabi sees no key and no bill", "cannot be called back", "503"):
+        for words in ("audit branch only", "Only the marked member shares it", "answers only that member, the AIs they keep",
+                      "answer nobody in chat", "Wabi sees no key and no bill", "cannot be called back", "503"):
             self.assertIn(words, text)
 
     def test_settings_table(self):
@@ -61,7 +61,7 @@ class AiSurfaceGuardsDocs(unittest.TestCase):
     def test_votes_assistant_and_status(self):
         self.assertIn("AI accounts cannot vote on forum posts", words_of("docs/architecture/ROLES.md"))
         text = between("docs/features/PROJECT_ASSISTANT.md", "## Whose AI pays", "## Human spaces")
-        for words in ("write limit", "429", "stays exactly as it was", "called with @ in a chat room", "**paused**"):
+        for words in ("write limit", "429", "stays exactly as it was", "In chat rooms a marked bot answers only that member and their own AIs", "**paused**"):
             self.assertIn(words, text)
         self.assertIn("**Guardrails for AI use", words_of("docs/PROJECT_STATUS.md"))
 

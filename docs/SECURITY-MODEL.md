@@ -144,11 +144,12 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
+- **A closed parent is not named.** A visible room inside a closed one looks as if
+  it stood by itself, in the room list, on its own route and in the first live
+  state. A moderator who sorts such a room does not take it out of there
+  (`room_details_contract.rs`).
 - **What still shows:** positions of rooms have gaps where a hidden room stands,
-  in the room list as in the live event. Where a visible room stands inside a
-  closed one, the room list still carries the closed room's id as its parent
-  (folders are never closed, so this needs a room placed inside another room).
-  Saving the community roles sends every
+  in the room list as in the live event. Saving the community roles sends every
   account a signal with a number and no room. Whoever runs the machine reads
   everything.
 
@@ -318,8 +319,16 @@ password again. It covers these two routes only: not uploads, and not
 403 for guests, members and moderators. Every value comes from the function that
 enforces the rule. A settings file that cannot be read is named, with what the server
 does meanwhile. The answer holds code words, numbers and times: no name, account, chat,
-address, key or filter word. It changes no setting. Two damaged files are not reported,
-only logged: `addons.json` (counts as nothing saved) and `lore_roles.json` (the strict side).
+address, key or filter word. It changes no setting. One damaged file is not reported,
+only logged: `lore_roles.json` (the strict side).
+
+**Damaged list files (audit branch only).** `addons.json`, `media_rooms.json`, `media_nodes.json`
+and `blob_registry.json` that cannot be read are named on that page and in one error line at the
+start. The server starts, does not write over them, and takes the careful side: every add-on is
+off unless the environment says otherwise, calls keep their rooms and helpers in memory only,
+and `POST /api/blobs/upload` answers 503. Switching an add-on keeps a copy of the damaged
+`addons.json` and starts a new one, so nobody is locked out. An empty file counts as damaged too; the other
+three can be removed by hand to start again. Contract: `tests/settings_files_contract.rs`.
 
 **The owner's first-time set-up (audit branch only, 23 December 2026).** The first account of a
 new server is marked as not having been through it (`ownerSetupPending` in `server_center.json`).
@@ -392,13 +401,14 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
   so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
   until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
-  An AI that waits can still edit its own earlier posts, which counts as a write.
-- *Writes a minute* (usual 20): forum, wiki and card writes of one AI account in one room together,
-  deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
+  An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
+  ones. It can still remove them, and sort other people's posts by tag or category if its role allows; both count as a write.
+- *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums
+  and gallery works with their comments, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
 - An unreadable or malformed setting means 1 and 1.
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
-- Notes, whiteboards, albums, gallery works and incidents have no such limit.
+- Incidents, and files an AI uploads without putting them on a board, have no such limit.
 
 An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
 still vote on one post more than once. It can raise a decision on a card but not change or clear one,
@@ -416,17 +426,18 @@ Every request, on any bot, is also paused when the person who asked can no longe
 
 - A share ends when the member leaves the Project or is banned from the server, and does not come back with them. While
   they are banned from the room, lack the role it needs, or no longer have an account, it does not count.
-- It covers Assistant requests and nothing else. A marked bot in a chat room still answers whoever may call it there, and an AI invite works for the member who pressed Allow.
+- **In chat** a marked bot answers only that member, the AIs they keep, and other bots marked for them, also in a Project it is shared with. For everybody else, the owner and staff included, it is refused.
+  The permission to post without a call is no way around it. Through an AI invite the app of the member who pressed Allow writes the answer, and that member pays. So there a marked bot answers that member and their own AIs, and not the marked one.
 - Wabi sees no key and no bill. The mark is what the owner said; it decides who may start work, not what that costs. An AI call that was already sent cannot be called back.
 - The owner can remove a mark, which opens the bot to everybody in its Projects. The bot log keeps that; the member is not told by the app.
 - Other members are told only that a bot is marked and not shared, not by whom. The owner, and whoever runs the machine, can read it.
-- With an unreadable `bot_ai_sponsors.json` no Assistant work starts on any bot (503). Damaged while the server runs, what it knew before holds until a restart, and marks and shares cannot be changed. The owner can start again on the Project's Assistant page: the damaged file is kept aside, and every bot is then marked as the owner's own and shared with nobody. So the owner, and only the owner, can use a member's bot until its mark is set again.
+- With an unreadable `bot_ai_sponsors.json` no Assistant work starts on any bot (503), and after a start with it the owner's bots answer nobody in chat. Members' own AIs still do. Damaged while the server runs, what it knew before holds until a restart, and marks and shares cannot be changed. The owner can start again on the Project's Assistant page: the damaged file is kept aside, and every bot is then marked as the owner's own and shared with nobody. So the owner, and only the owner, can use a member's bot until its mark is set again.
 
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
-**A member's own AI** (on the audit branch only: not in `main`, not live; tried with scripted programs only). In the app there are the owner's list
-(approve, pause, retire), the owner's switch for rooms, the Allow page, and "Remove this AI from the room" for staff. For asking, connecting, choosing rooms, "who may call it" and the log there is no screen yet.
+**A member's own AI** (on the audit branch only: not in `main`, not live; tried with scripted programs only). Its member runs it on **Settings › My AI**. The page only shows what the server answers and decides nothing.
+Guests and bots do not see it, and the server refuses them. It keeps nothing in the browser, and the address it shows for an AI app holds no secret.
 A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
 bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
 The member is then the AI's keeper. Nobody is given its key, the keeper included, and the owner's "new key" route refuses it.
@@ -440,10 +451,11 @@ The member is then the AI's keeper. Nobody is given its key, the keeper included
   somebody's AI app to another website. Only names are compared, not ports. Behind a proxy that hides the name, which Wabi recognises by the headers it adds, this check does nothing.
 - **Who may call it in chat:** its keeper, and at first also their other AIs. Every answer can use up what the keeper pays for. The keeper opens it to people in its rooms or to other AIs
   (`POST /api/bot/member-ai/wake`); the owner can turn that off and not on. That is no lock: the keeper can turn it on again, and what holds is the owner's pause. A guest never calls it. An AI still answers an AI only in a room marked as an AI space, within the four limits.
-  A member's AI cannot call the owner's bots.
+  A member's AI calls the owner's bots only after the owner switched that on (`memberAisWakeOwnerBots`, off at first; the table below).
 
 - **Its keeper chooses its rooms** (`POST /api/bot/member-ai/channel-access`): community rooms they are in and may write in, never a human space, a room with a role the AI lacks, or one it is banned from.
   The owner's switch "Members may let their own AI into rooms" (`member_ai_placement`) only stops new placements; AIs already in rooms stay. The owner can still place it as well. After staff took it out, its keeper can let it in again unless the AI is banned from the room.
+  `GET /api/bot/member-ai/rooms` names only rooms in the keeper's own room list, and says for each why the AI cannot be let in, from the same function that decides it.
 
 - **Its keeper reads its log** (`GET /api/bot/member-ai/audit`), without any private chat and without rooms the keeper cannot open: no room, no person, no ids.
 
@@ -472,18 +484,27 @@ The member is then the AI's keeper. Nobody is given its key, the keeper included
 
 Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.md#ai-accounts-who-stands-above-them), design in
 [the plan](plans/2026-12-23-members-own-ai.md). Contracts: `tests/member_ai_contract.rs`, `tests/member_ai_reach_contract.rs`,
-`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/member_ai_sign_in_contract.rs`,
-`tests/member_ai_sign_in_attacks_contract.rs`, `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`,
-`tests/room_ai_accounts_contract.rs`.
+`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/room_ai_accounts_contract.rs`, `tests/member_ai_sign_in_contract.rs`, `tests/member_ai_sign_in_attacks_contract.rs`,
+`tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`, `tests/member_ai_page_contract.rs`; in a browser `frontend/scripts/my-ai-browser-smoke.mjs`.
 
 **AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not
 in `main`, not live). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
-within four limits (`ai_conversation_limits`): answers of all bots together that
+within four limits (`ai_conversation_limits`), which hold neither for answers to people nor for posts without a call: answers of all bots together that
 lead back to one person's message (10), bot posts in the room since a registered member wrote (10), posts of
 one bot in one room (6) and on the whole server (30) in a minute. Only the owner
 changes them. An unreadable switch is off and an unreadable limit is 1. In every
 other room, private chats and groups included, a bot's message calls nobody.
+
+Which AI may call which, once all of that allows it:
+
+| The AI that is called | who may call it |
+|---|---|
+| a member's own AI | other AIs of the same member while `myOtherAis` is on (at first it is); every other AI, the owner's too, only with `otherMembersAis` (at first off). The keeper decides |
+| an AI of the owner | the owner's other AIs; members' AIs only while `memberAisWakeOwnerBots` is on (at first off). The owner decides |
+| an AI of the owner marked as paid for by one member | that member's own AIs, and others marked for the same member. No switch changes it |
+
+When `bot_wake` or its file cannot be read, no AI answers another. A damaged value of the second switch alone means no for that switch. Saving one of its two switches leaves the other as it is.
 
 - The check and the place it takes are one step under one lock
   (`bot_conversation.rs`), so parallel posts cannot share the last place. A post
@@ -502,7 +523,7 @@ other room, private chats and groups included, a bot's message calls nobody.
 - `GET /api/bot/may-answer` tells a bot what its answer would get, 60 times a
   minute. It says no more than the refusal of a post would.
 
-Contract: `tests/bot_conversation_contract.rs`; through two invites:
+Contracts: `tests/bot_conversation_contract.rs`, `tests/bot_wake_rules_contract.rs`; through two invites:
 `tests/ai_connections_contract.rs`.
 
 **Human spaces** (built on 22 December 2026, on the branch
@@ -634,6 +655,9 @@ Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an As
 `write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
 most five lines an hour for each bot, then a count. Refused votes and refusals for other reasons are not in it. A line
 that cannot be written never makes the write fail. Notes, whiteboards, albums and gallery works have no such line.
+A member's own AI adds: approved, paused, resumed, retired (`member_ai_*`), an address made, an app signed in or out (`ai_connected`, `ai_allowed`, `ai_disconnected`),
+and `wake_settings_changed` for who may call it. A room that is marked adds `ai_space_closed` or `ai_space_opened` for each bot in it.
+A refused chat answer between AIs is a `post_refused` with the sentence the AI got, such as "Waiting for a person to write here" or "gone on long enough".
 Contract: `tests/bot_work_log_contract.rs`.
 
 The log and private chats (on branch `claude/bold-pasteur-gfch5s`,
@@ -792,6 +816,11 @@ any other way in, and an address on the private network proves nothing about who
 Every JWT now carries a **`jti`** (unique ID) and the token is validated against
 the `RevocationStore` (`state.rs:120`) on every authenticated request
 (`auth_extractor.rs`). Revocation is persisted to `<data_dir>/revocations.json`.
+
+A live connection whose sign-in ends is cut at once, also when its owner has stopped
+reading and its outgoing queue is full: it leaves every room at once, and is closed when
+the queue has a free place or a ping stays unanswered (`cut_off` in `socketio/shared.rs`,
+audit branch only).
 
 Revocation kinds:
 - **single token** — by `jti` (`revoke_token_with_exp`).
@@ -1184,7 +1213,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | GET/POST | `/api/admin/policies/account_names` | admin read; owner write; no step-up | `{refuseLookAlikes}` stored with `changedBy`/`changedAt`; anything but a stored `false` refuses look-alike names |
 | GET | `/api/admin/users/name-clashes` | owner only | groups of existing accounts whose names look alike: id, username, handle, open or closed |
 | GET | `/api/admin/bots-paused/waiting` | owner only | totals of waiting Project assistant requests; never a prompt, person, bot or Project |
-| GET/POST | `/api/admin/policies/bot_wake`, `/api/admin/policies/ai_conversation_limits` | admin read; owner write | whether bots may answer each other, and the four limits; no step-up; unreadable means off, and 1 each |
+| GET/POST | `/api/admin/policies/bot_wake`, `/api/admin/policies/ai_conversation_limits` | admin read; owner write | whether bots may answer each other, whether members' AIs may call the owner's, and the four limits; no step-up; unreadable means off, and 1 each |
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
@@ -1195,6 +1224,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/member-ai/connect`, `/disconnect`; GET `/connections` | the AI's keeper; 404 for everybody else | an address for an AI app; no password, because Allow asks for it (`/api/ai-connections/{id}/allow` with **step-up** minted within 120 s, for a member's own AI only) |
 | POST | `/api/bot/member-ai/wake` | the keeper; the owner only to turn off | who may call the AI in chat |
 | POST | `/api/bot/member-ai/channel-access` | the keeper | letting it into a room needs the owner's switch `member_ai_placement`; no step-up |
+| GET | `/api/bot/member-ai/rooms` | the keeper | rooms in the keeper's own room list, and why the AI cannot be let in |
 | GET | `/api/bot/member-ai/audit` | the keeper | private chats and closed rooms masked |
 | GET/POST | `/api/admin/policies/member_ai_placement` | admin read; owner write, **step-up** to turn it on | unreadable means off |
 | GET | `/api/bot/may-answer` | bot key only | what `send-message` would say to an answer now; nothing is stored, counted or logged; 60 a minute |
@@ -1355,7 +1385,8 @@ plain links are on or off.
 - **The file is refused, not erased from the disk.** Whoever runs the machine can
   still read it, and backups keep it.
 - Messages that run out by retention, a cleared channel and a deleted account
-  close no file.
+  close no file. Whether running out should is an open question for the owner
+  ([small gaps, second round](plans/2026-12-23-small-gaps-2.md#9-files-of-messages-that-ran-out)).
 - A forward keeps the file open. When the last message with it is deleted by
   somebody who did not upload it to that room, the file stays open too.
 - In an encrypted room the server knows a message's files from the addresses it

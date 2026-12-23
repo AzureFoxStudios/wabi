@@ -90,6 +90,8 @@ struct CatalogData {
 #[derive(Clone, Debug)]
 pub struct MediaNodeCatalog {
     path: PathBuf,
+    /// The file could not be read at the start: it is never written then.
+    damaged: bool,
     inner: Arc<RwLock<CatalogData>>,
 }
 
@@ -101,14 +103,17 @@ impl MediaNodeCatalog {
 
     fn new_persistent(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let data = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<CatalogData>(&raw).ok())
-            .unwrap_or_default();
+        let (data, damaged): (CatalogData, _) = crate::sidecar_store::read_list(
+            &path, "What helper machines for calls say about themselves is kept in memory only.");
         Self {
             path,
+            damaged: damaged.is_some(),
             inner: Arc::new(RwLock::new(data)),
         }
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        self.damaged
     }
 
     pub async fn upsert(
@@ -225,6 +230,9 @@ impl MediaNodeCatalog {
     }
 
     async fn persist_locked(&self, data: &CatalogData) -> Result<(), String> {
+        if self.damaged {
+            return Ok(());
+        }
         if let Some(parent) = self.path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -373,6 +381,19 @@ mod tests {
         let reopened = MediaNodeCatalog::new_persistent(&path);
         assert!(reopened.get("node-a").await.is_some());
         let _ = tokio::fs::remove_file(path).await;
+    }
+
+    #[tokio::test]
+    async fn a_damaged_list_is_not_written_over_and_helpers_still_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("media_nodes.json");
+        std::fs::write(&path, "half a fi").unwrap();
+        let catalog = MediaNodeCatalog::open(dir.path().to_str().unwrap());
+        catalog.upsert("sf", ad("us-west", "wss://sf.example.test")).await.unwrap();
+        let nodes = [node("sf", NodeReachability::PublicReachable, 5.0)];
+        assert_eq!(catalog.select(&nodes, 2, None).await.unwrap().node_id, "sf");
+        assert!(catalog.remove("sf").await.unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"half a fi");
     }
 
     #[tokio::test]

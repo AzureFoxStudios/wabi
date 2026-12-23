@@ -15,7 +15,7 @@ import { chromium } from 'playwright';
 import { createConnector } from '../../scripts/wabi-project-mcp.mjs';
 import { runWorker } from '../../scripts/wabi-project-worker.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openAdmin, waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin, resizeWindow, waitForAppShell } from './smoke-shell.mjs';
 
 const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-ai-guardrails-shots-`);
 const passed = [], errors = [];
@@ -107,7 +107,7 @@ const choices = async (page, control, look) => {
 /** The part on a phone. Takes the picture with the page tall enough to show all of it. */
 async function onPhone(page, part, name) {
 	const before = page.viewportSize();
-	await page.setViewportSize({ width: 390, height: 844 });
+	await resizeWindow(page, { width: 390, height: 844 });
 	await part.scrollIntoViewIfNeeded();
 	assert.equal(await fits(page), true, `${name} is wider than a phone`);
 	const box = await part.boundingBox();
