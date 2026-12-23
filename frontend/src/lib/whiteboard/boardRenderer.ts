@@ -1,3 +1,4 @@
+import { replacementUrl, shownUrl } from '../uploads/uploadLinkStore';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
 import type { BBox, Handle } from './coords';
@@ -71,8 +72,13 @@ export function preloadImage(src: string): HTMLImageElement {
 	if (!img) {
 		img = new Image();
 		if (!isProtectedWhiteboardImage(src)) {
-			img.crossOrigin = 'anonymous';
-			img.src = src;
+			const picture = img;
+			picture.crossOrigin = 'anonymous';
+			// Not in the page, so nothing else gives it a new link when one is needed.
+			picture.addEventListener('error', () => {
+				void replacementUrl(picture.src).then((next) => { if (next) picture.src = next; });
+			}, { once: true });
+			picture.src = shownUrl(src);
 		}
 		imageCache.set(src, img);
 	}

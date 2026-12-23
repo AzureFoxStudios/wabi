@@ -42,14 +42,16 @@ pub use wabidb::projections::upload_uses::upload_name;
 const LINK_PARTS: &[&str] = &["lk", "le", "lu", "ls", "lsi", "li"];
 
 /// An upload address without its signed part: `/uploads/<name>` when the query
-/// holds only link parameters (the app's `lk=0` marker included). Every other
-/// address comes back as it was. A signed part is a key that runs out, so it is
+/// holds only link parameters (the app's `lk=0` marker included), and the same
+/// for a whole address with a host in front. Every other address comes back as
+/// it was. A signed part is a key that runs out, so it is
 /// never stored or sent on to other people.
 pub fn plain_upload_path(address: &str) -> String {
     match address.split_once('?') {
         Some((path, query))
             if !query.is_empty()
-                && upload_name(path).is_some()
+                && upload_name(&path[path.find("/uploads/").unwrap_or(0)..]).is_some()
+                && (path.starts_with("/uploads/") || path.starts_with("https://") || path.starts_with("http://"))
                 && query.split('#').next().unwrap_or("").split('&').all(|part| {
                     LINK_PARTS.contains(&part.split('=').next().unwrap_or(part))
                 }) =>
@@ -418,7 +420,10 @@ mod tests {
             ("/uploads/a.png?lk=1&v=2", "/uploads/a.png?lk=1&v=2"),
             ("/uploads/a.png?", "/uploads/a.png?"),
             ("/uploads/a.png", "/uploads/a.png"),
-            ("https://elsewhere.example/uploads/a.png?lk=1", "https://elsewhere.example/uploads/a.png?lk=1"),
+            // The app names custom emoji by their whole address.
+            ("https://chat.example/uploads/a.png?lk=1&ls=ab", "https://chat.example/uploads/a.png"),
+            ("https://chat.example/uploads/a.png?size=2", "https://chat.example/uploads/a.png?size=2"),
+            ("javascript:/uploads/a.png?lk=1", "javascript:/uploads/a.png?lk=1"),
             ("", ""),
         ] {
             assert_eq!(plain_upload_path(address), plain, "{address}");

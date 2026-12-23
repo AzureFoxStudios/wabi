@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { signedUploadUrl } from '$lib/uploads/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
 	import ModelViewer3D from './ModelViewer3D.svelte';
@@ -59,7 +60,7 @@
 			if (requestGeneration !== generation) return;
 
 			const loader = new ThreeMFLoader();
-			root = await loader.loadAsync(source);
+			root = await loader.loadAsync(await signedUploadUrl(source));
 			if (requestGeneration !== generation) return;
 			root.name ||= sourceName;
 			root.updateMatrixWorld?.(true);

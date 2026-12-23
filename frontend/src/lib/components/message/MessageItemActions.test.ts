@@ -20,7 +20,7 @@ function serverModule(source: string, filename: string): string {
 /** Point the remaining `$lib/name` imports at the real modules, which a temp folder cannot resolve. */
 function withLibModules(compiled: string): string {
 	return compiled.replace(
-		/from ['"]\$lib\/([a-zA-Z]+)['"]/g,
+		/from ['"]\$lib\/([a-zA-Z/]+)['"]/g,
 		(_match, name) => `from ${JSON.stringify(new URL(`../../${name}.ts`, import.meta.url).href)}`
 	);
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
 	import VoiceStaffMenu from './VoiceStaffMenu.svelte';
 	import VoiceRestrictionLine from '$lib/components/VoiceRestrictionLine.svelte';
@@ -409,7 +410,7 @@
 				out:fly={memberOut}
 			>
 				{#if person.picture}
-					<img class="voice-member-avatar" src={person.picture} alt="" />
+					<img class="voice-member-avatar" src={shownUrl(person.picture)} alt="" />
 				{:else}
 					<span class="voice-member-avatar voice-avatar-fallback" style={person.inkStyle} aria-hidden="true">{person.initial}</span>
 				{/if}

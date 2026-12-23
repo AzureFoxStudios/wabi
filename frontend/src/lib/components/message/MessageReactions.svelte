@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import type { Message, Emoji, User } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { reactionPresentation } from './reactionPresentation';
@@ -75,7 +76,7 @@
 			>
 				{#if reaction.emoji?.url && !broken[reaction.emojiId]}
 					<img
-						src={reaction.emoji.url}
+						src={shownUrl(reaction.emoji.url)}
 						alt={reaction.emoji.displayName || reaction.emoji.name}
 						class="reaction-emoji"
 						loading="lazy"

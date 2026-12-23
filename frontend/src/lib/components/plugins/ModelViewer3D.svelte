@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { signedUploadUrl } from '$lib/uploads/uploadLinkStore';
   import { onMount } from 'svelte';
   import ModelViewerShell from './ModelViewerShell.svelte';
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
@@ -782,7 +783,7 @@
           const { GLTFLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/GLTFLoader`);
           if (disposed) return;
           const loader = new GLTFLoader();
-          const gltf = await loader.loadAsync(src);
+          const gltf = await loader.loadAsync(await signedUploadUrl(src));
           if (disposed) { releaseLateObject(gltf.scene); return; }
           addLoadedObject(gltf.scene);
           animationClips = Array.isArray(gltf.animations) ? gltf.animations : [];
@@ -804,13 +805,15 @@
           const { OBJLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/OBJLoader`);
           if (disposed) return;
           const loader = new OBJLoader();
-          const obj = await loader.loadAsync(src);
+          const obj = await loader.loadAsync(await signedUploadUrl(src));
           if (disposed) { releaseLateObject(obj); return; }
           addLoadedObject(obj);
         } else if (ext === 'stl') {
           const useWorker = await shouldUseWorker(ext);
           if (disposed) return;
           if (useWorker) {
+            const workerSrc = await signedUploadUrl(src);
+            if (disposed) return;
             worker = new Worker(new URL('./model-loader.worker.ts', import.meta.url), { type: 'module' });
             const workerResult = await new Promise<any>((resolve, reject) => {
               const timer = window.setTimeout(() => finish(new Error('STL parsing timed out. Try a smaller model.')), 60_000);
@@ -822,7 +825,7 @@
               rejectWorker = (error) => finish(error);
               worker?.addEventListener('message', (ev: MessageEvent<any>) => finish(null, ev.data), { once: true });
               worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message)), { once: true });
-              worker?.postMessage({ type: 'parse-stl', src });
+              worker?.postMessage({ type: 'parse-stl', src: workerSrc });
             });
 
             if (disposed) return;
@@ -851,7 +854,7 @@
             const { STLLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/STLLoader`);
             if (disposed) return;
             const loader = new STLLoader();
-            const geometry = await loader.loadAsync(src);
+            const geometry = await loader.loadAsync(await signedUploadUrl(src));
             if (disposed) { geometry.dispose(); return; }
             const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
             mesh.name = fileName;

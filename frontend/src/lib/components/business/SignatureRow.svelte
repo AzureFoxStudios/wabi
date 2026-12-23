@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import type { ItemSignature } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -81,7 +82,7 @@
 				<PlannerAvatar
 					name={sig.name}
 					color={sigColor(sig.name, sig.by)}
-					src={sigAvatarUrl(sig.name, sig.by)}
+					src={shownUrl(sigAvatarUrl(sig.name, sig.by))}
 					size="xs"
 				/>
 				<span class="sig-name">{sig.name}</span>

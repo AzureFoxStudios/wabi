@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 
 	export let videoUrl: string | null = null;
@@ -33,11 +34,11 @@
 			class="enlarged-video"
 			on:click|stopPropagation
 		>
-			<source src={videoUrl} />
+			<source src={shownUrl(videoUrl)} />
 			{$_('messages.viewer.video_not_supported')}
 		</video>
 		<button class="close-modal" on:click={closeEnlargedVideo}>X</button>
-		<a href={videoUrl} target="_blank" rel="noopener noreferrer" class="open-new-tab">
+		<a href={shownUrl(videoUrl)} target="_blank" rel="noopener noreferrer" class="open-new-tab">
 			{$_('messages.viewer.open_new_tab')}
 		</a>
 	</div>

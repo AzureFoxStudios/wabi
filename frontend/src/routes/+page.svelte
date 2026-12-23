@@ -7,11 +7,13 @@
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
-	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel } from '$lib/socket';
+	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { showToast } from '$lib/toast';
+	import { signOutSequence } from '$lib/endServerSignIn';
+	import { followFileRules } from '$lib/uploads/uploadKeeper';
 	import { layoutStore } from '$lib/layoutStore';
 		import {
 		clearAuthSession,
@@ -149,6 +151,8 @@
 	}
 
 	// --- Lifecycle ---
+	// The owner changed how files open: links in this page are asked for again.
+	onMount(() => followFileRules(socket));
 	onMount(() => {
 		let disposed = false;
 		startupMark('page:onMount:start');
@@ -525,9 +529,16 @@
 		// signed-out browser keeps receiving this account's notifications.
 		// (The next login re-creates the browser subscription.)
 		const pushBearer = getAuthToken();
-		void import('$lib/pwa/pushClient')
-			.then((m) => m.unsubscribeWebPush(pushBearer))
-			.catch(() => undefined);
+		// Then the server ends the sign-in. Both are taken before the session is
+		// cleared below; the sign-out on this device does not wait for either.
+		const signOutServer = getApiBase();
+		void signOutSequence({
+			server: signOutServer,
+			token: pushBearer,
+			unsubscribe: () => import('$lib/pwa/pushClient').then((m) => m.unsubscribeWebPush(pushBearer))
+		}).then((result) => {
+			if (result === 'not-ended' || result === 'failed') showToast($_('app_page.signout_not_confirmed'), 'warning');
+		});
 		
 		loggedIn = false;
 		showTempPasswordPrompt = false;

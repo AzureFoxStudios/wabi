@@ -7958,6 +7958,7 @@
     "groups": "Folders and groups"
   },
   "app_page": {
+    "signout_not_confirmed": "Signed out on this device. The server did not confirm the sign-out, so other open tabs that share this sign-in stay signed in. Sign out in each of them, or change your password to sign out your other sessions.",
     "setting_up": "Setting up Wabi",
     "bundle_failed": "App bundle failed to load — see console for details.",
     "import_profile_1": "Import your display name and profile picture from {source}?",

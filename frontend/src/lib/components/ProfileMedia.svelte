@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { replacementUrl } from '$lib/uploads/uploadLinkStore';
 	import { profileMotionAllowed } from '$lib/profileAppearance';
 	let { src, alt = '', class: className = '', style = '', decorative = false }: {
 		src: string; alt?: string; class?: string; style?: string; decorative?: boolean;
@@ -23,7 +24,17 @@
 			context.drawImage(image, 0, 0, target.width, target.height);
 			stillReady = true;
 		};
-		image.onerror = () => { if (!cancelled) failed = true; };
+		let retried = false;
+		// Not in the page, so the keeper cannot help it: one new link, then give up.
+		image.onerror = () => {
+			if (cancelled) return;
+			if (retried) { failed = true; return; }
+			retried = true;
+			void replacementUrl(image.src).then((next) => {
+				if (cancelled) return;
+				if (next) image.src = next; else failed = true;
+			});
+		};
 		image.src = src;
 		return () => { cancelled = true; image.onload = null; image.onerror = null; image.src = ''; };
 	});

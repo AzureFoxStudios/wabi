@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { currentUser } from '$lib/socket';
 	import type { Channel, User } from '$lib/socket';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -27,7 +28,7 @@
 
 {#if channel.avatar}
 	<div class="group-avatar" style="width: {size}px; height: {size}px;">
-		<img src={channel.avatar} alt={channel.name} class="group-avatar-img" />
+		<img src={shownUrl(channel.avatar)} alt={channel.name} class="group-avatar-img" />
 	</div>
 {:else}
 	<div class="group-avatar composite" style="width: {size}px; height: {size}px;">

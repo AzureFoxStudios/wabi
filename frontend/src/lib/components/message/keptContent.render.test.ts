@@ -322,7 +322,7 @@ describe('BLOCKER 2: kept content never plays audio or video from a URL', () => 
 		for (const [fileUrl, fileName] of [['/uploads/0d1f.mp4', 'clip.mp4'], ['/uploads/0d1f.mp3', 'song.mp3'], ['/uploads/0d1f.glb', 'model.glb']]) {
 			const kept = renderMessage({ type: 'file', text: `Shared: ${fileName}`, fileUrl, fileName, fileSize: 5, ...encrypted }, DM);
 			expect([fileName, /<(video|audio|source|track)\b/.test(kept)]).toEqual([fileName, false]);
-			expect(kept).toContain(`href="${SERVER_ORIGIN}${fileUrl}"`);
+			expect(kept).toContain(`href="${SERVER_ORIGIN}${fileUrl}?lk=0"`);
 		}
 		const gallery = renderMessage({
 			type: 'file', text: 'Shared 2 files',
@@ -339,7 +339,7 @@ describe('BLOCKER 2: kept content never plays audio or video from a URL', () => 
 			...encrypted
 		}, DM);
 		expect(/<video\b/.test(html)).toBe(false);
-		expect(html).toContain(`src="${SERVER_ORIGIN}/uploads/a.png"`);
+		expect(html).toContain(`src="${SERVER_ORIGIN}/uploads/a.png?lk=0"`);
 	});
 
 	test('a shared channel still plays them', () => {

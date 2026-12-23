@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { _ } from '$lib/i18n';
   import { tick } from 'svelte';
   import { layoutStore } from '$lib/layoutStore';
@@ -75,7 +76,7 @@
     <div class="model-menu-file-actions">
       {#if onStopPreview}<button type="button" disabled={blocked} onclick={() => onStopPreview && void runFileAction(onStopPreview)}>{$_('model_menu.stop_preview')}</button>{/if}
       {#if onDownload}<button type="button" disabled={blocked} onclick={() => onDownload && void runFileAction(onDownload)}>{$_('model_menu.download_original')}</button>
-      {:else if showSourceLink && sourceUrl && !disabled}<a href={sourceUrl} target="_blank" rel="noopener noreferrer" onclick={() => dialog?.close()}>{$_('model_menu.view_source')} ↗</a>{/if}
+      {:else if showSourceLink && sourceUrl && !disabled}<a href={shownUrl(sourceUrl)} target="_blank" rel="noopener noreferrer" onclick={() => dialog?.close()}>{$_('model_menu.view_source')} ↗</a>{/if}
     </div>
   {/if}
   {#if mobile}<p class="model-menu-footnote">{$_('model_menu.side_hidden')}</p>{/if}

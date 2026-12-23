@@ -1,3 +1,4 @@
+import { fetchUpload } from '$lib/uploads/fetchSigned';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktopTauri } from './tauri-platform';
 
@@ -9,7 +10,7 @@ import { isDesktopTauri } from './tauri-platform';
 export async function openNativeModelViewer(src: string, fileName: string): Promise<boolean> {
 	if (!isDesktopTauri()) return false;
 	try {
-		const response = await fetch(src);
+		const response = await fetchUpload(src);
 		if (!response.ok) throw new Error(`model fetch failed: ${response.status}`);
 		const buffer = await response.arrayBuffer();
 		await invoke('open_model_viewer', { bytes: new Uint8Array(buffer) });

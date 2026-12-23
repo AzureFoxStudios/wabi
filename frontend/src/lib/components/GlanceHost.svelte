@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { _ } from '$lib/i18n';
  import { onMount } from 'svelte';
  import { glanceMediaKind } from '$lib/glanceTarget';
@@ -107,11 +108,11 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} />{:else}<Component {...props} />{/if}{/key}
     {:else if $glance && 'url' in $glance}
-     {#if mediaKind === 'image'}<div class="glance-media"><img src={$glance.url} alt={title} onerror={() => error = $_('glance.err_image')} /></div>
-     {:else if mediaKind === 'video'}<div class="glance-media"><video src={$glance.url} controls aria-label={title} onerror={() => error = $_('glance.err_video')}></video></div>
-     {:else if mediaKind === 'audio'}<div class="glance-media"><audio src={$glance.url} controls aria-label={title} onerror={() => error = $_('glance.err_audio')}></audio></div>
+     {#if mediaKind === 'image'}<div class="glance-media"><img src={shownUrl($glance.url)} alt={title} onerror={() => error = $_('glance.err_image')} /></div>
+     {:else if mediaKind === 'video'}<div class="glance-media"><video src={shownUrl($glance.url)} controls aria-label={title} onerror={() => error = $_('glance.err_video')}></video></div>
+     {:else if mediaKind === 'audio'}<div class="glance-media"><audio src={shownUrl($glance.url)} controls aria-label={title} onerror={() => error = $_('glance.err_audio')}></audio></div>
      {:else}<p class="website-note">{$_('glance.website_note')}</p>
-      <iframe title={$_('glance.iframe_title', { values: { title } })} src={$glance.url} sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+      <iframe title={$_('glance.iframe_title', { values: { title } })} src={shownUrl($glance.url)} sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
      {/if}
 
     {/if}

@@ -7958,6 +7958,7 @@
     "groups": "Carpetas y grupos"
   },
   "app_page": {
+    "signout_not_confirmed": "Has cerrado la sesión en este dispositivo. El servidor no confirmó el cierre, así que otras pestañas abiertas que comparten este inicio de sesión siguen conectadas. Cierra la sesión en cada una o cambia tu contraseña para cerrar tus otras sesiones.",
     "setting_up": "Configurando Wabi",
     "bundle_failed": "No se pudo cargar el paquete de la aplicación. Consulta la consola para ver los detalles.",
     "import_profile_1": "¿Importar tu nombre para mostrar y tu foto de perfil desde {source}?",

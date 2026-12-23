@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onMount, onDestroy } from 'svelte';
 	import { fade } from 'svelte/transition';
@@ -263,7 +264,7 @@
 					>
 						{#if currentItem.attachmentMime?.startsWith('video/')}
 							<video
-								src={currentItem.attachmentUrl}
+								src={shownUrl(currentItem.attachmentUrl)}
 								controls
 								autoplay
 								class="lightbox-video"
@@ -273,7 +274,7 @@
 							</video>
 						{:else}
 							<img
-								src={currentItem.attachmentUrl}
+								src={shownUrl(currentItem.attachmentUrl)}
 								alt={currentItem.attachmentName}
 								class="lightbox-image"
 							/>
@@ -387,7 +388,7 @@
 			>
 				{#if currentItem.attachmentMime?.startsWith('video/')}
 					<video
-						src={currentItem.attachmentUrl}
+						src={shownUrl(currentItem.attachmentUrl)}
 						controls
 						autoplay
 						class="lightbox-video"
@@ -397,7 +398,7 @@
 					</video>
 				{:else}
 					<img
-						src={currentItem.attachmentUrl}
+						src={shownUrl(currentItem.attachmentUrl)}
 						alt={currentItem.attachmentName}
 						class="lightbox-image"
 					/>

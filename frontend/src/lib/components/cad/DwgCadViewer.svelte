@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/uploads/fetchSigned';
 	import { _ } from '$lib/i18n';
 	import { onDestroy, untrack } from 'svelte';
 	import { getApiBase, fetchWithTimeout, parseApiJson } from '$lib/api/utils';
@@ -59,7 +60,7 @@
 	}
 
 	async function sourceBytes(source: string, signal: AbortSignal): Promise<ArrayBuffer> {
-		const response = await fetch(source, { signal });
+		const response = await fetchUpload(source, { signal });
 		if (!response.ok) throw new Error($_('cad.err_load', { values: { status: response.status } }));
 		const declared = Number(response.headers.get('content-length') || 0);
 		if (declared > MAX_SOURCE_BYTES) throw new Error($_('cad.err_src_limit'));

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { projects, sprints, todos } from '$lib/business/store';
 	import type { Project, Sprint, Todo } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -238,7 +239,7 @@
 										<PlannerAvatar
 											name={getPlannerUserName($plannerUserById, aid)}
 											color={getPlannerUserColor($plannerUserById, aid)}
-											src={getPlannerUserAvatarUrl($plannerUserById, aid)}
+											src={shownUrl(getPlannerUserAvatarUrl($plannerUserById, aid))}
 											size="xs"
 										/>
 									</div>

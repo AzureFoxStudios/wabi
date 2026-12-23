@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
+	import { fetchUpload } from '$lib/uploads/fetchSigned';
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { buildReverseImageSearchUrl, getReverseImageSearchProvider } from '$lib/imageUtilities';
 
@@ -53,7 +56,7 @@
 
 	async function resolveImageSize(url: string) {
 		try {
-			const response = await fetch(url);
+			const response = await fetchUpload(url);
 			if (!response.ok) return;
 			const blob = await response.blob();
 			imageMeta = { ...imageMeta, sizeBytes: blob.size };
@@ -94,7 +97,7 @@
 	async function copyCurrentImageLink() {
 		if (!currentImageUrl || !navigator.clipboard) return;
 		try {
-			await navigator.clipboard.writeText(currentImageUrl);
+			await navigator.clipboard.writeText(plainUploadUrl(currentImageUrl));
 		} catch (error) {
 			console.warn('Failed to copy image link:', error);
 		}
@@ -107,7 +110,7 @@
 			return;
 		}
 		try {
-			const response = await fetch(currentImageUrl);
+			const response = await fetchUpload(currentImageUrl);
 			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
 			const blob = await response.blob();
 			await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
@@ -121,7 +124,7 @@
 	function openReverseImageSearch(): void {
 		if (!currentImageUrl) return;
 		const provider = getReverseImageSearchProvider();
-		const searchUrl = buildReverseImageSearchUrl(currentImageUrl, provider);
+		const searchUrl = buildReverseImageSearchUrl(plainUploadUrl(currentImageUrl), provider);
 		window.open(searchUrl, '_blank', 'noopener,noreferrer');
 		imageMenuOpen = false;
 	}
@@ -131,7 +134,7 @@
 		const nav = navigator as Navigator & { share?: (data: ShareData) => Promise<void> };
 		if (nav.share) {
 			try {
-				await nav.share({ url: currentImageUrl, title: imageMeta.name });
+				await nav.share({ url: plainUploadUrl(currentImageUrl), title: imageMeta.name });
 				return;
 			} catch {
 				// Share dialog dismissed or unavailable for this payload.
@@ -203,7 +206,7 @@
 		<!-- svelte-ignore a11y-click-events-have-key-events -->
 		<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 		<img
-			src={imageUrl}
+			src={shownUrl(imageUrl)}
 			alt={$_('messages.viewer.enlarged_alt')}
 			class="enlarged-image"
 			on:click|stopPropagation
@@ -227,7 +230,7 @@
 		<div class="lightbox-toolbar-wrap" on:click|stopPropagation>
 			<div class="lightbox-toolbar">
 				<a
-					href={imageUrl}
+					href={shownUrl(imageUrl)}
 					target="_blank"
 					rel="noopener noreferrer"
 					class="toolbar-btn"

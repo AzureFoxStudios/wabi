@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/uploads/fetchSigned';
 	import { onDestroy, untrack } from 'svelte';
 	import ModelViewer3D from './ModelViewer3D.svelte';
 
@@ -85,7 +86,7 @@
 	}
 
 	async function fetchSource(source: string, signal: AbortSignal): Promise<ArrayBuffer> {
-		const response = await fetch(source, { signal });
+		const response = await fetchUpload(source, { signal });
 		if (!response.ok) throw new Error(`Could not load ${sourceLabel} (${response.status}).`);
 		const declared = Number(response.headers.get('content-length') || 0);
 		if (declared > MAX_SOURCE_BYTES) throw new Error(`${sourceLabel} is larger than Wabi's 60 MB browser import limit.`);

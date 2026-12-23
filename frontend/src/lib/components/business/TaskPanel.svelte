@@ -13,6 +13,7 @@
 	 *
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { onDestroy, onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { todos, projects, updateTodo, type Todo } from '$lib/business';
@@ -171,7 +172,7 @@
 						{#if person}
 							{@const name = $plannerUserById.get(person)?.username ?? ''}
 							<span class="tp-row__who" title={name ? $_('tasks_panel.assigned_to', { values: { name } }) : undefined}>
-								<PlannerAvatar {name} color={getPlannerUserColor($plannerUserById, person)} src={getPlannerUserAvatarUrl($plannerUserById, person)} size="sm" label={name ? $_('tasks_panel.assigned_to', { values: { name } }) : ''} />
+								<PlannerAvatar {name} color={getPlannerUserColor($plannerUserById, person)} src={shownUrl(getPlannerUserAvatarUrl($plannerUserById, person))} size="sm" label={name ? $_('tasks_panel.assigned_to', { values: { name } }) : ''} />
 							</span>
 						{/if}
 					</li>

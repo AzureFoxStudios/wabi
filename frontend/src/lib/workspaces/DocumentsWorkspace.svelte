@@ -14,6 +14,7 @@
 	  page (with Export recovery when a document is open), never text after the editor.
 -->
 <script lang="ts">
+	import { shownUrl } from '$lib/uploads/uploadLinkStore';
 	import { onMount, onDestroy, tick as settle } from 'svelte';
 	import DOMPurify from 'dompurify';
 	import { marked } from 'marked';
@@ -327,7 +328,7 @@
 							</h1>
 							{#if author || started}
 								<p class="document-meta">
-									{#if author}<PlannerAvatar name={author.name} color={author.color} src={author.src} size="sm" /><span class="document-meta__who">{author.name}</span>{/if}
+									{#if author}<PlannerAvatar name={author.name} color={author.color} src={shownUrl(author.src)} size="sm" /><span class="document-meta__who">{author.name}</span>{/if}
 									{#if author && started}<span class="document-meta__sep" aria-hidden="true">·</span>{/if}
 									{#if started}<span>{started}</span>{/if}
 								</p>

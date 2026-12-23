@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/uploads/fetchSigned';
 	import { _ } from '$lib/i18n';
   import { onDestroy } from 'svelte';
   import {
@@ -372,7 +373,7 @@
     void (async () => {
       try {
         if (!allowConvertedSource && !/\.dxf(?:$|[?#])/i.test(name) && !/\.dxf(?:$|[?#])/i.test(source)) throw new Error($_('cad2d.err_ascii_only'));
-        const response = await fetch(source, { signal: controller.signal });
+        const response = await fetchUpload(source, { signal: controller.signal });
         if (!response.ok) throw new Error($_('cad2d.err_load_status', { values: { status: response.status } }));
         const text = await readLimited(response, controller.signal);
         const parsed = parseAsciiDxf(text);

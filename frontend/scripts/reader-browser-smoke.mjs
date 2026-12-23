@@ -42,6 +42,7 @@ try {
 	} }));
 	await writeFile(path.join(fixture, 'environment.js'), 'export const browser = true; export const dev = true; export const building = false;');
 	await writeFile(path.join(fixture, 'serverUrl.js'), `import { writable } from 'svelte/store'; export const activeServerUrl = writable(''); export const getServerUrl = () => location.origin;`);
+	await writeFile(path.join(fixture, 'uploadLinkStore.js'), 'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
 	await writeFile(path.join(fixture, 'authSession.js'), 'export const getAuthToken = () => null; export const getGuestSessionId = () => null; export const getStoredDbUserId = () => null;');
 	await writeFile(path.join(fixture, 'tabQueue.js'), 'export const mobileTabQueue = { openAddonTab() {} };');
 	await writeFile(path.join(fixture, 'channelStore.js'), `import { writable } from 'svelte/store'; export const currentChannel = writable('general'); export const channels = writable([]);`);
@@ -75,6 +76,7 @@ try {
 		resolve: { dedupe: ['svelte'], alias: [
 			{ find: '$app/environment', replacement: path.join(fixture, 'environment.js') },
 			{ find: '$lib/serverUrl', replacement: path.join(fixture, 'serverUrl.js') },
+			{ find: '$lib/uploads/uploadLinkStore', replacement: path.join(fixture, 'uploadLinkStore.js') },
 			{ find: '$lib/authSession', replacement: path.join(fixture, 'authSession.js') },
 			{ find: '$lib/mobileTabQueue', replacement: path.join(fixture, 'tabQueue.js') },
 			{ find: '$lib/channelStore', replacement: path.join(fixture, 'channelStore.js') },

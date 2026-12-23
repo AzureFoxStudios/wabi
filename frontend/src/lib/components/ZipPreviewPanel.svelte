@@ -1,4 +1,5 @@
 <script context="module" lang="ts">
+	import { fetchUpload } from '$lib/uploads/fetchSigned';
 	import type { ZipPreviewMetadata as ZipPreviewCacheValue } from '$lib/zip/zipPreview';
 	const CACHE_TTL_MS = 10 * 60 * 1000;
 	const CACHE_MAX_ITEMS = 120;
@@ -88,7 +89,7 @@
 		stopActiveRequest();
 		const controller = new AbortController();
 		activeController = controller;
-		const opened = await openHttpZipSource(fileUrl, { knownSize: fileSize, maxWholeBytes: MAX_WHOLE_ARCHIVE_BYTES, timeoutMs: FETCH_TIMEOUT_MS, signal: controller.signal });
+		const opened = await openHttpZipSource(fileUrl, { fetchImpl: ((url: string, init?: RequestInit) => fetchUpload(url, init)) as typeof fetch, knownSize: fileSize, maxWholeBytes: MAX_WHOLE_ARCHIVE_BYTES, timeoutMs: FETCH_TIMEOUT_MS, signal: controller.signal });
 		if (activeController === controller) archive = opened;
 		return opened;
 	}

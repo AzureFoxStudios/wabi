@@ -1,3 +1,4 @@
+import { signUploadUrl } from './uploads/uploadLinkStore';
 import { get } from 'svelte/store';
 import { getAuthToken } from './authSession';
 import { getServerUrl } from './serverUrl';
@@ -15,7 +16,7 @@ export function resolvePlaceAssetUrl(value: string | null | undefined): string |
 		return normalized;
 	}
 	if (normalized.startsWith('/')) {
-		return `${getServerUrl()}${normalized}`;
+		return signUploadUrl(`${getServerUrl()}${normalized}`);
 	}
 	return normalized;
 }
