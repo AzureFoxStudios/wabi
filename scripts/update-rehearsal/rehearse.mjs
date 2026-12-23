@@ -11,13 +11,13 @@ import assert from 'node:assert/strict';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { announced, announcedRows } from './announced.mjs';
+import { announced, announcedFiles, announcedRows } from './announced.mjs';
 import { differences, grouped, named } from './compare.mjs';
 import { Person, pause } from './client.mjs';
 import { fill, moveTo } from './fill.mjs';
 import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
-import { filesDifferences, notStored, rowsWrittenBy, settle, storedDifferences, storedRows } from './stored.mjs';
+import { filesDifferences, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, storedRows } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { doorsNotTried, look, missingFromPicture } from './view.mjs';
 import { load, save } from './world.mjs';
@@ -28,7 +28,8 @@ const PARTS = ['update', 'killed', 'snapshot', 'back', 'restore', 'files', 'secr
 const wanted = (argument('--only') ?? PARTS.join()).split(',');
 for (const part of wanted) assert.ok(PARTS.includes(part), `--only knows ${PARTS.join(', ')}; not ${part}`);
 const messages = Number(argument('--messages') ?? 100_000);
-const spoiler = argument('--spoil');
+const spoiler = argument('--spoil'), backSpoiler = argument('--spoil-back');
+assert.ok(!backSpoiler || SPOILERS[backSpoiler], '--spoil-back takes the same names as --spoil');
 assert.ok(!spoiler || SPOILERS[spoiler], `--spoil knows ${Object.keys(SPOILERS).join(', ')}`);
 const root = await workFolder('wabi-update-rehearsal-');
 const kept = argument('--keep');
@@ -64,10 +65,27 @@ function compareRows(title, before, after, allowed) {
 	for (const [table, sorts] of Object.entries(tables)) for (const how of ['gone', 'changed', 'added']) if (sorts[how].length) {
 		const rule = allowed[`${table} ${how}`];
 		const line = `${sorts[how].length} rows of ${table} ${how}, such as ${sorts[how][0].slice(0, 120)}`;
-		if (rule) console.log(`    announced: ${line}: ${rule}`); else { bad.push(line); console.log(`    NOT ANNOUNCED: ${line}`); report.findings.push({ title: `${title}: stored rows`, line }); }
+		if (rule && sorts[how].length === rule.count) console.log(`    announced: ${line}: ${rule.text}`); else { bad.push(line); console.log(`    NOT ANNOUNCED: ${line}`); report.findings.push({ title: `${title}: stored rows`, line }); }
 	}
 	say(`${title}: ${before.size} stored rows compared one by one; ${bad.length ? `${bad.length} kinds of difference not announced` : 'nothing lost and nothing changed that is not announced'}`);
 }
+
+/** Every upload, key and side file of two stopped copies. */
+async function compareFiles(title, before, after, allowed = []) {
+	const lines = await filesDifferences(before, after), bad = lines.filter(line => !allowed.some(({ line: known }) => known.test(line)));
+	say(`${title}: uploads, keys and side files compared; ${bad.length ? `${bad.length} not announced` : lines.length ? `${lines.length} differences, all announced` : 'every byte and every value is the same'}`);
+	for (const line of bad) { console.log(`    NOT ANNOUNCED: ${line}`); report.findings.push({ title: `${title}: files`, line }); }
+}
+/** All that is stored: `before` is a stopped copy that `writer` left, `home` one that `program` left. */
+async function compareStored(title, writer, before, program, home, { rows = {}, files = [], log = true } = {}) {
+	const was = await rowsWrittenBy(writer, before), now = await rowsWrittenBy(program, home);
+	compareRows(title, was, now, rows);
+	await compareFiles(title, before, home, files);
+	// The log is what a later start may have to read everything from again.
+	if (log) compareRows(`${title}, built again from the log`, now, await rowsFromTheLog(program, home), {});
+}
+/** An outcome the page and the runbook tell the owner: another one is a finding. */
+function expect(title, ok, seen) { if (!ok) { console.log(`    NOT AS THE PAGE SAYS: ${title}: ${seen}`); report.findings.push({ title, seen: String(seen) }); } }
 
 // ---------------------------------------------------------------- filling
 async function filled(name, options) {
@@ -104,6 +122,9 @@ const pictures = {};
 const oldPicture = async name => pictures[name] ??= (await picture_(older, base(name), `old-${name}`, { full: world, plain, large }[name], { viewers: name === 'large' ? LARGE_VIEWERS : undefined })).seen;
 {
 	for (const [name, people] of [['full', world], ['plain', plain]]) assert.deepEqual(missingFromPicture(people, await oldPicture(name)), [], `the old version shows everything that was put in (${name})`);
+	const answered = new Set(Object.values(await oldPicture('full')).flatMap(mine => Object.entries(mine).filter(([, answer]) => answer.status < 300).map(([door]) => door.replace(/[?].*/, ''))));
+	const silent = grouped(named(Object.entries((await oldPicture('full')).owner).filter(([door]) => door.startsWith('/') && !answered.has(door.replace(/[?].*/, ''))).map(([door]) => ({ who: 'owner', door, path: [] })), world)).map(({ door }) => door);
+	say(`doors that refuse everybody in the old version, so that comparing them says little: ${silent.join(', ')}`);
 	say('the old version shows everything that was put in, so a loss can be noticed');
 }
 
@@ -120,11 +141,7 @@ if (wanted.includes('update')) {
 		const first = await look(moveTo(people, server), server, { viewers });
 		compare(`updated (${name})`, people, before, first, announced.update);
 		const stopped = await stop(server);
-		// Copied only for the comparison: the server goes on with its own.
-		compareRows(`updated (${name})`, await storedRows(base(name)), await rowsWrittenBy(newer, home), announcedRows.update);
-		const beside = await filesDifferences(base(name), home);
-		say(`updated (${name}): uploads, keys and side files compared; ${beside.length ? 'different:' : 'every byte and every value is still there'}`);
-		for (const line of beside) { console.log(`    NOT ANNOUNCED: ${line}`); report.findings.push({ title: `updated (${name}): files`, line }); }
+		await compareStored(`updated (${name})`, older, base(name), newer, home, { rows: announcedRows.update, files: announcedFiles.update });
 		const second = await start(newer, home);
 		const again_ = await look(moveTo(people, second), second, { viewers });
 		compare(`updated, second start (${name})`, people, first, again_, announced.bySelf);
@@ -143,7 +160,7 @@ async function stillWorks(title, people, server) {
 	const { rooms: R, ids: I } = people;
 	const checks = {
 		'everybody can type their password': async () => { for (const [name, person] of Object.entries(people.people)) if (!/^(guest|bot)/.test(name) && name !== 'member_08') await new Person(person.name, server).signIn(person.password); },
-		'a banned member stays out': async () => assert.notEqual((await new Person(people.people.member_08.name, server).call('/api/auth/login', { method: 'POST', body: { username: people.people.member_08.name, password: 'Made-Up-Password-2026!' } })).status, 200),
+		'a banned member stays out': async () => { const { status, body } = await new Person(people.people.member_08.name, server).call('/api/auth/login', { method: 'POST', body: { username: people.people.member_08.name, password: 'Made-Up-Password-2026!' } }); assert.ok(status === 401 || status === 403, `${status} ${JSON.stringify(body)}`); assert.match(JSON.stringify(body), /ban|disabled|not active|revoked|unavailable/i); },
 		'the sign-ins from before still work': async () => { for (const name of ['owner', 'admin_one', 'member_01', 'member_30', 'guest']) await people.people[name].ok('/api/user/me'); },
 		'they can be renewed': async () => { const one = people.people.member_29; await one.post('/api/auth/refresh', { refreshToken: one.refresh }); },
 		'a sign-in that was ended stays ended': async () => assert.equal((await Object.assign(new Person('made_up_signed_out', server), { token: I.signedOutToken }).lasting(people.secret).call('/api/user/me')).status, 401),
@@ -154,6 +171,13 @@ async function stillWorks(title, people, server) {
 		'an AI app that was signed in goes on': async () => { for (const key of ['server_ai', 'project_ai']) { const answer = await people.apps[key].on(server).rpc('tools/list'); assert.ok(answer.result?.tools?.length, `${key}: ${JSON.stringify(answer).slice(0, 200)}`); } },
 		'the invite works where people may register, and not where the owner closed that': async () => { const guest_ = new Person('made_up_invited', server); const answer = await guest_.call('/api/auth/register', { method: 'POST', body: { username: guest_.name, password: 'Made-Up-Password-2026!', inviteToken: I.inviteToken } }); assert.equal(answer.status, people.settings ? 403 : 200, JSON.stringify(answer.body)); },
 		'wiki, forum and cards take changes': async () => { await member_02.post(`/api/forum/${R.forum}/threads/${I.thread}/posts`, { body: 'after the change' }); await member_01.post(`/api/wiki/${R.wiki}/pages`, { title: 'After the change', body: 'x' }); await member_01.post(`/api/projects/${R.project}/tasks`, { operationId: crypto.randomUUID(), title: 'After', status: 'todo', priority: 'low' }); },
+		'a timed-out member cannot write': async () => { const { member_05 } = people.people; await member_05.connect(); await member_05.enter(R.lobby); await assert.rejects(member_05.say(R.lobby, 'should not pass'), /timed out/i); },
+		'a member with a room ban cannot enter': async () => { const { member_10 } = people.people; await member_10.connect(); await assert.rejects(member_10.enter(R.lobby), /access denied/); assert.equal((await member_10.call(`/api/messages/${R.lobby}`)).status, 403); },
+		'a member does not get into staff rooms': async () => { for (const room of [R.mods_only, R.admins_only]) { assert.equal((await people.people.member_25.call(`/api/channels/${room}/join`, { method: 'POST' })).status, 403); assert.equal((await people.people.member_25.call(`/api/messages/${room}`)).status, 403); } },
+		'a moderator does not get into the room of the admins': async () => assert.equal((await people.people.moderator.call(`/api/messages/${R.admins_only}`)).status, 403),
+		'a bot stays out of a human space': async () => { const { status } = await bot_helper.call(`/api/messages/${R.human}`); assert.ok(status === 403 || status === 404, String(status)); assert.ok((await owner.call('/api/bot/channel-access', { method: 'POST', headers: await owner.proven(), body: { botUserId: bot_helper.id, channelId: R.human, allow: true } })).status >= 400); },
+		'a bot that was switched off stays off': async () => assert.equal((await people.people.bot_off.call('/api/bot/rooms')).status, 401),
+		'only the two of them open a private chat': async () => { for (const name of ['owner', 'member_03']) assert.equal((await people.people[name].call(`/api/messages/${R.dm_secret}`)).status, 403, name); },
 		'a bot whose answers wait for a call has its rooms': async () => bot_helper.ok('/api/bot/rooms')
 	};
 	const failed = [];
@@ -198,13 +222,17 @@ if (wanted.includes('killed')) {
 	report.closed['full, killed hard: first start of the new version'] = Math.round(server.readyMs);
 	compare('updated after a crash', world, before.seen, await look(moveTo(world, server), server), announced.update);
 	await stop(server);
+	await compareStored('updated after a crash', older, crashed, newer, home, { rows: announcedRows.update, files: announcedFiles.update });
 	allThere('updated after a crash', home, accepted);
 }
 if (wanted.includes('snapshot')) {
-	const server = await start(newer, await copyHome(base('full'), join(root, 'no-snapshot')).then(async home => { await rm(`${home}/data/wabidb/projections/snapshot.json`); return home; }));
+	const bare = await copyHome(base('full'), join(root, 'no-snapshot'));
+	await rm(`${bare}/data/wabidb/projections/snapshot.json`);
+	const server = await start(newer, bare);
 	report.closed['full, without its snapshot: first start of the new version'] = Math.round(server.readyMs);
 	compare('updated without the snapshot', world, await oldPicture('full'), await look(moveTo(world, server), server), announced.update);
 	await stop(server);
+	await compareStored('updated without the snapshot', older, base('full'), newer, bare, { rows: announcedRows.update, files: announcedFiles.update });
 	if (large) {
 		// And everything read again from the log, the longest a start can take.
 		const home = await copyHome(base('large'), join(root, 'no-snapshot-large'));
@@ -237,14 +265,14 @@ if (wanted.includes('back')) {
 	server = await start(newer, used);
 	const full = await look(moveTo(people, server), server);
 	await stop(server);
-	await goBack('after using everything new, clean stop', await copyHome(used, join(root, 'back-clean')), people, full);
+	await goBack('after using everything new, clean stop', await copyHome(used, join(root, 'back-clean')), people, full, { starts: false });
 	// The same, but the last snapshot was written because nobody was connected at the stop.
 	const quiet = await copyHome(used, join(root, 'back-quiet'));
 	await settle(newer, quiet);
 	await goBack('after using everything new, stopped with nobody connected', quiet, people, full);
 	const crashed = await copyHome(used, join(root, 'back-crashed'));
 	const accepted = await killWhileWriting(newer, crashed, people);
-	await goBack('after using everything new, killed hard', crashed, people, undefined, accepted);
+	await goBack('after using everything new, killed hard', crashed, people, undefined, { accepted, starts: undefined });
 	// Without the one kind of record the old version cannot read (docs: album items).
 	server = await start(newer, withoutAlbums);
 	const others = await useNewVersion(moveTo(world, server), server, { albumItems: false });
@@ -255,12 +283,17 @@ if (wanted.includes('back')) {
 	await goBack('after using everything new except new pictures in albums', withoutAlbums, others, pictureOfOthers);
 	const chat = await copyHome(base('full'), join(root, 'only-chat'));
 	const since = await killWhileWriting(newer, chat, world);
-	await goBack('after nothing but chat, killed hard', chat, world, undefined, since);
+	await goBack('after nothing but chat, killed hard', chat, world, undefined, { accepted: since });
 
-	async function goBack(title, home, who, seen, accepted_) {
+	async function goBack(title, home, who, seen, { accepted: accepted_, ...how } = {}) {
+		// What the new version left, before the old one touches anything.
+		const left = await copyHome(home, `${home}-as-left`);
+		// After a crash it starts only when a later snapshot already holds the new kind of record: both are right then.
+		const starts = 'starts' in how ? how.starts : true;
 		seen ??= (await picture_(newer, home, 'before-going-back', who)).seen;
 		const files = await fingerprints(`${home}/data`);
 		const server = await open(older, home);
+		if (starts !== undefined) expect(`back ${title}: the old version ${starts ? 'starts' : 'does not start'}`, Boolean(server.origin) === starts, server.refusal ?? 'it starts');
 		if (server.refusal) {
 			say(`BACK ${title}: the old version does not start.\n    ${server.refusal.split('\n').join('\n    ').slice(0, 1200)}`);
 			report.back[title] = { starts: false, words: server.refusal };
@@ -274,6 +307,7 @@ if (wanted.includes('back')) {
 			compare(`back ${title}`, who, seen, now, seen === before ? announced.bySelf : announced.back);
 			await stop(server);
 			if (accepted_) allThere(`back ${title}`, home, accepted_);
+			if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
 		}
 		// Forward again, as it was left. (Reading changes nothing, so the pictures can be compared.)
 		const again = await copyHome(home, `${home}-forward`);
@@ -282,18 +316,17 @@ if (wanted.includes('back')) {
 		const now = await look(moveTo(who, forward), forward);
 		compare(`forward again ${title}`, who, seen, now, seen === before ? announced.update : announced.bySelf);
 		await stop(forward);
+		await compareStored(`forward again ${title}`, newer, left, newer, again);
 		if (accepted_) allThere(`forward again ${title}`, again, accepted_);
 		await throwAway(again);
 		if (!server.refusal) {
 			// And after people went on using the old version for a while.
-			const before_ = await rowsWrittenBy(older, home);
 			const busy = await start(older, home);
 			await stillWorks(`back ${title}`, moveTo(who, busy), busy);
 			await stop(busy);
-			const gone = Object.entries(storedDifferences(before_, await rowsWrittenBy(newer, home))).filter(([, sorts]) => sorts.gone.length).map(([table, sorts]) => `${sorts.gone.length} of ${table}, such as ${sorts.gone[0]}`);
-			say(`FORWARD again ${title}, after the old version was used: starts; rows gone: ${gone.join('; ') || 'none'}`);
-			for (const line of gone) report.findings.push({ title: `forward again ${title}: rows gone`, line });
+			await compareStored(`forward again ${title}, after the old version was used`, newer, left, newer, home, { rows: announcedRows.used, files: announcedFiles.used });
 		}
+		await throwAway(left);
 		await throwAway(home);
 	}
 }
@@ -301,11 +334,12 @@ if (wanted.includes('back')) {
 // ---------------------------------------------------------------- the documented way back: the backup
 if (wanted.includes('restore')) {
 	const { rehearseRestore } = await import('./restore.mjs');
-	await rehearseRestore({ root, base: base('full'), world, older, newer, say, report, look, compare, moveTo, announced, before: await oldPicture('full'), tool: argument('--old-tool') });
+	await rehearseRestore({ root, base: base('full'), world, older, newer, say, report, look, compare, compareRows, compareFiles, announcedFiles, moveTo, announced, before: await oldPicture('full'), tool: argument('--old-tool') });
 }
 
 // ---------------------------------------------------------------- the files beside the database
 if (wanted.includes('files')) {
+	const STOPS = ['upload_registry.json'];
 	const names = (await readdir(`${base('full')}/data`)).filter(name => /\.jsonl?$/.test(name)).sort();
 	say(`files beside the database: ${names.join(', ')}`);
 	const whole = (await picture_(newer, base('full'), 'new-reference', world)).seen;
@@ -313,6 +347,7 @@ if (wanted.includes('files')) {
 		const home = await copyHome(base('full'), join(root, `without-${name}`));
 		await rm(`${home}/data/${name}`);
 		const server = await open(newer, home);
+		expect(`without ${name} the new version ${STOPS.includes(name) ? 'does not start' : 'starts'}`, Boolean(server.refusal) === STOPS.includes(name), server.refusal ?? 'it starts');
 		if (server.refusal) { report.files[name] = { missing: 'does not start', words: server.refusal.slice(0, 400) }; console.log(`    without ${name}: does not start: ${server.refusal.split('\n').pop().slice(0, 300)}`); }
 		else {
 			const now = await look(moveTo(world, server), server, { viewers: ['owner', 'member_01', 'member_05', 'bot_helper', 'nobody'] });
@@ -338,6 +373,7 @@ if (wanted.includes('secrets')) {
 	for (const [title, env] of [['with both keys', keys], ['without the sign-in key', { WABIDB_ROOT_KEY: keys.WABIDB_ROOT_KEY }], ['without the root key', { WABI_JWT_KEY: keys.WABI_JWT_KEY }], ['with another root key', { ...keys, WABIDB_ROOT_KEY: newSecret() }]]) {
 		const copy = await copyHome(home, join(root, 'keys-try'));
 		const next = await open(newer, copy, { env });
+		expect(`${title} the new version ${title.startsWith('without') ? 'does not start' : 'starts'}`, Boolean(next.refusal) === title.startsWith('without'), next.refusal ?? 'it starts');
 		if (next.refusal) { console.log(`    ${title}: does not start: ${next.refusal.slice(-400)}`); report.files[title] = next.refusal.slice(-400); }
 		else {
 			const same = owner.on(next);
@@ -346,6 +382,7 @@ if (wanted.includes('secrets')) {
 			await same.connect();
 			const found = (await same.enter(room.id ?? room.channel.id)).some(message => message.id === id);
 			same.disconnect(); await stop(next);
+			expect(`${title}: signed in, and the message is there`, signedIn === 200 && found, `${signedIn}, ${found}`);
 			report.files[title] = `starts; sign-in from before: ${signedIn}; the message is there: ${found}`;
 			console.log(`    ${title}: ${report.files[title]}`);
 		}

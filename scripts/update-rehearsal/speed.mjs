@@ -3,7 +3,7 @@
 //
 //   node scripts/update-rehearsal/speed.mjs --old OLD_SERVER --new NEW_SERVER
 //
-// Optional: --rounds 5, --messages 100000, --members 500, --keep FOLDER,
+// Optional: --rounds 7, --messages 100000, --members 500, --keep FOLDER,
 // --only write20,write500,... , --long 600 (seconds of use before the memory
 // is read a second time; 0 leaves it out), --report FILE.json
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ import { judge, median, quantile } from './statistics.mjs';
 import { load, save } from './world.mjs';
 
 const [older, newer] = await twoPrograms('Usage: node scripts/update-rehearsal/speed.mjs --old OLD_SERVER --new NEW_SERVER');
-const rounds = Number(argument('--rounds') ?? 5), members = Number(argument('--members') ?? 500), messages = Number(argument('--messages') ?? 100_000);
+const rounds = Number(argument('--rounds') ?? 7), members = Number(argument('--members') ?? 500), messages = Number(argument('--messages') ?? 100_000);
 const long = Number(argument('--long') ?? 0);
 const root = await workFolder('wabi-update-speed-');
 const clock = performance.now();
@@ -242,11 +242,11 @@ const memories = [];
 if (long) for (const version of pair) { memories.push(await use(version, long)); say(`${long} s of use, ${version}: ${memories.at(-1).start.toFixed(0)} MB after the start, ${memories.at(-1).after.toFixed(0)} MB after ${memories.at(-1).written} more messages`); }
 
 const digits = value => value === undefined ? '' : value >= 100 ? value.toFixed(0) : value.toFixed(2);
-console.log('\n| What | old: middle (slow end) | new: middle (slow end) | spread of the rounds, old / new | verdict |\n|---|---|---|---|---|');
+console.log('\n| What | old: middle (slow end) | new: middle (slow end) | spread of the rounds, old / new | middle | slow end |\n|---|---|---|---|---|---|');
 for (const [name, entry] of Object.entries(results)) {
 	const side = version => entry[version].length ? `${digits(median(entry[version].map(one => one.middle)))} (${digits(median(entry[version].map(one => one.slow)))})` : 'does not exist';
 	const range = version => entry[version].length ? `${digits(Math.min(...entry[version].map(one => one.middle)))}–${digits(Math.max(...entry[version].map(one => one.middle)))}` : '—';
-	console.log(`| ${name} | ${side('old')} | ${side('new')} | ${range('old')} / ${range('new')} | ${judge(entry)} |`);
+	console.log(`| ${name} | ${side('old')} | ${side('new')} | ${range('old')} / ${range('new')} | ${judge(entry)} | ${judge(entry, 'slow')} |`);
 }
 if (argument('--report')) await writeFile(argument('--report'), JSON.stringify({ rounds, members, messages, results, memories }, null, '\t'));
 await throwAway(argument('--keep') ? root : join(root, 'base-speed'));

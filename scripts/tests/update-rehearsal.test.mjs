@@ -56,15 +56,25 @@ test('no rule for the update covers something that is gone from a room, a file o
 	for (const entry of named(lost, world)) for (const kind of ['bySelf', 'update']) assert.ok(!announced[kind].some(rule => rule.applies(entry, world)), `${kind} covers ${entry.door} ${entry.where}`);
 });
 
-test('slower is said only when it is larger than the spread of the rounds', () => {
-	const rounds = (...middles) => middles.map(middle => ({ middle }));
-	assert.equal(judge({ old: rounds(10, 11, 12), new: rounds(11, 12, 13) }), 'no difference beyond the spread');
+const rounds = (...middles) => middles.map(middle => ({ middle, slow: middle * 2 }));
+test('one odd round does not hide a slowdown, and noise is not called one', () => {
 	assert.equal(judge({ old: rounds(10, 11, 12), new: rounds(20, 21, 22) }), 'WORSE by 91 %');
 	assert.equal(judge({ old: rounds(20, 21, 22), new: rounds(10, 11, 12) }), 'better by 48 %');
 	assert.equal(judge({ old: rounds(10, 11, 12), new: rounds(20, 21, 22), higherIsBetter: true }), 'better by 91 %');
-	assert.equal(judge({ old: rounds(10, 11, 12), new: rounds(12.5, 13, 13.5) }), 'no difference beyond the spread', 'a step no larger than the spread');
+	for (const [old, next] of [[[10, 10, 10, 10, 10], [16, 16, 16, 16, 10]], [[10, 10, 10, 10, 17], [16, 16, 16, 16, 16]], [[10, 10, 10, 10, 10], [18, 18, 18, 18, 30]]]) assert.match(judge({ old: rounds(...old), new: rounds(...next) }), /WORSE/, `${old} ${next}`);
+	assert.equal(judge({ old: rounds(10, 10.2, 9.9, 10.1, 10), new: rounds(10.1, 9.9, 10.2, 10, 10.1) }), 'same');
+	assert.match(judge({ old: rounds(5, 24, 6, 23, 14), new: rounds(24, 5, 23, 6, 15) }), /cannot tell/);
 	assert.equal(judge({ old: rounds(1, 1), new: rounds(9, 9) }), 'too few rounds');
+	assert.equal(judge({ old: [], new: rounds(1, 1, 1) }), 'nothing to compare with');
 	assert.equal(median([3, 1, 2]), 2); assert.equal(quantile([1, 2, 3, 4], 0.95), 4);
+});
+
+test('a new door that opens to somebody it is not for is not covered', () => {
+	const [entry] = named([{ who: 'nobody', door: '/api/server-center/members/5/timeouts', path: ['status'], was: 404, now: 200 }], world);
+	assert.ok(!announced.update.some(rule => rule.applies(entry, world)));
+	assert.ok(announced.update.some(rule => rule.applies({ ...entry, who: 'moderator' }, world)));
+	assert.ok(announced.update.some(rule => rule.applies({ ...entry, now: 401 }, world)));
+	assert.ok(!announced.update.some(rule => rule.applies({ ...entry, now: 500 }, world)));
 });
 
 test('the runbook has the commands the rehearsal runs, and they bring the uploads back', () => {

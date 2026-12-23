@@ -16,25 +16,23 @@ the live server.
 
 ## What an owner notices on the day of the update
 
-| What changes by itself | Who notices |
-|---|---|
-| People stay signed in. The app reconnects by itself. | nobody, except a short break |
-| Guests who do not come back within a few minutes are removed, as after every restart | guests |
-| Admins can no longer delete channels, until you allow it (Admin › Channels) | admins |
-| Only you can switch guest access on, until you allow it. Admins can still switch it off | admins |
-| Somebody who is timed out in one room is timed out in every community room, until the time you set. This also counts for timeouts given before the update, and they cannot read a project's Assistant page meanwhile | members who are timed out |
-| A new name that looks like somebody else's is refused | new members |
-| Safety rules (word filters) leave admins alone until you choose otherwise | admins |
-| Direct file offers come only from accepted friends, until a person chooses otherwise | members |
-| Deleting a DM removes it only for the person who deletes it | members |
-| Bots may not change notes, boards, albums, posts or pages in a private chat until somebody in it allows it | people who use a bot there |
-| Settings that never did anything (upload and download limits, community nodes, runtime tuning) now say so | you |
-| New pages: Admin › Rules overview, Settings › My AI, Server Center › AI | you and members |
+People stay signed in and the app connects again by itself. Then some rules are
+stricter than before, without anybody touching a setting. The five to know:
 
-What does **not** change by itself: files still open from a plain address until
-you switch that off, moderators still handle reports, and the Reference Desk
-can still be read before signing in. Files of messages that were deleted
-**before** the update stay open; only messages deleted from now on close their files.
+| What changes | Where to change it back |
+|---|---|
+| **AIs in a room marked "AI space" answer each other, within limits. This can cost money.** | Server Center › AI |
+| Admins can no longer delete rooms or let guests in. Only you can | Admin › Channels, and Settings › Admin |
+| Somebody who is timed out in one room at that moment is timed out in every community room, and cannot open a project's Assistant page either | the person's profile |
+| Word filters skip what admins write | Admin › Safety |
+| Deleting a private chat removes it only for the person who deletes it | no setting |
+
+The whole list, with every row: [what changes by itself](../deployment/BACKUP_AND_RECOVERY.md#what-changes-by-itself-with-the-update-of-december-2026).
+
+Two things more that this rehearsal saw:
+
+- Guests who do not come back within about a minute are removed, as after every restart, also with the old version.
+- Files of messages that were deleted **before** the update stay open for anyone who has their address. Only messages deleted from now on close their files.
 
 After the update, look at Admin › Rules overview once. It lists every rule as it holds now.
 
@@ -83,12 +81,12 @@ The new version was started without each of them, one at a time.
 | an uploaded file | **Does not start**: "published upload bytes are missing". One changed byte is noticed too |
 | `jwt_secret` (with the key in `.env` gone as well) | **Does not start**: "Existing community is missing jwt_secret" |
 | `wabidb/root_key` (likewise) | **Does not start**: "Existing database is missing its root_key" |
-| `server_center.json` | Starts, without a word. **Rooms for staff are open to everybody**; rules, reports and community roles are gone |
-| `ai_spaces.json` | Starts, without a word. **Rooms marked "no AI" are open to AIs again** |
+| `server_center.json` | Starts, without a word. **Any member can enter and read a staff room**; rules, reports and community roles are gone |
+| `ai_spaces.json` | Starts, without a word. **A bot can be let into a human space again** |
 | `bots.json` | Starts. No bot key works |
 | `admin_policies.json` | Starts, with every rule as on a new server |
-| `channel_retention.json` | Starts. **Rooms keep their messages for another time than you chose** |
-| `e2ee_state.json` | Starts. Encrypted chats have lost their keys on the server; people need new ones |
+| `channel_retention.json` | Starts, without a word. **Every room falls back to 24 hours**, also one that you set to 7 days or "forever" |
+| `e2ee_state.json` | Starts, without a word. The server no longer knows that a chat was encrypted, and has no keys for it |
 | `ai_connections.json`, `blob_registry.json`, `bot_audit.jsonl`, `bot_post_policy.json`, `conversation_notes.json`, `field_sessions_v1.json`, `join-invites-v1.json`, `lore_roles.json`, `staff-password-resets-v1.json`, `web_push.json` | Starts. What the file holds is gone |
 | `voice_policies.json` | Starts. Nothing in the answers compared here shows it; the voice rooms are open to everybody again |
 
@@ -137,17 +135,17 @@ So nothing is lost at once, but the way to recover is gone, and nobody is told. 
 **Smaller things, in both versions, not repaired:**
 
 - In a community room people can see only the last 100 messages. Older ones are stored and safe, but no screen reaches them. In DMs and groups one can page back to the beginning.
-- Ten people an hour can sign up from one address. Behind a proxy or tunnel the server counts everybody as that one address, also when `WABI_TRUSTED_PROXIES` is set, so ten sign-ups an hour is the limit for the whole server there.
+- Ten people an hour can sign up from one address, and five guests an hour can come in. Behind a proxy or tunnel the server counts everybody as one address there, also when `WABI_TRUSTED_PROXIES` is set, so these are the limits for the whole community. (Seen for sign-ups; for guests read from the code.)
 - When somebody is connected at the stop, the server does not write its last snapshot. Nothing is lost (it reads its log again at the next start), but it is why the old version may refuse to start after an ordinary stop.
-- Small files can take about 40 ms longer than they need to, because the server does not switch off a waiting rule of the network (`TCP_NODELAY`). Seen on this machine as steps of 40 ms; the cause is read from the code, not proven.
-- With another version's `.env` line for the uploads folder missing, the server looks for the uploads in the data folder and does not start; its words name the missing files, not the setting.
+- A missing side file is not told (the table above), and three of them open something. A start that finds the database but not the file could say so in the log. Not built.
 
 **Repaired:**
 
+- The server held the second part of small answers back until the first was confirmed (`TCP_NODELAY` was off). Both versions did. Found by the speed check, proven by switching it off for the same program, repaired in one place with a test. @@NODELAY@@
 - The restore example in the runbook copied the data but not the uploads folder, although its own backup example had saved it. Followed word for word, the server did not start. It brings the uploads, `.env`, `wabi.config` and `plugins` back now.
 - The runbook had no steps for the usual case, taking an update back on the same machine. It has them now, and the rehearsal runs them.
 - The runbook said that the old version starts after a clean stop when an album has new pictures. It usually does not. Corrected.
-- Four places in the runbook that said "not rehearsed with an older binary" have been rehearsed; @@REHEARSED@@
+- Two places in the runbook that said "not rehearsed with an older binary" have been rehearsed now and say so.
 
 ## What was not tried
 

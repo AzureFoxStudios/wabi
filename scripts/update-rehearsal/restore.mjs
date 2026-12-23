@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { announcedRows } from './announced.mjs';
 import { fingerprints, start, stop } from './server.mjs';
+import { rowsWrittenBy } from './stored.mjs';
 
 const runbook = new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url);
 
@@ -19,7 +21,7 @@ export function block(text, after) {
 	return code;
 }
 
-export async function rehearseRestore({ root, base, world, older, newer, say, report, look, compare, moveTo, announced, before, tool }) {
+export async function rehearseRestore({ root, base, world, older, newer, say, report, look, compare, compareRows, compareFiles, announcedFiles, moveTo, announced, before, tool }) {
 	const text = await readFile(runbook, 'utf8');
 	const site = join(root, 'site', 'wabi');
 	const elsewhere = join(root, 'restored-site');
@@ -84,6 +86,13 @@ export async function rehearseRestore({ root, base, world, older, newer, say, re
 		here.people.owner.disconnect();
 		assert.ok(!there, 'what was written after the update is not in the backup');
 		await stop(server);
+		// Laid out as the backup's source is, for the comparison of everything stored.
+		const flat = `${home}-flat`;
+		await cp(`${home}/data/wabi-server`, `${flat}/data`, { recursive: true, preserveTimestamps: true });
+		await cp(`${home}/uploads`, `${flat}/uploads`, { recursive: true, preserveTimestamps: true });
+		await cp(`${base}/port`, `${flat}/port`);
+		compareRows(title, await rowsWrittenBy(older, base), await rowsWrittenBy(older, flat), announcedRows.restore);
+		await compareFiles(title, base, flat, announcedFiles.restore);
 		say(`${title}: what was written after the update is gone, as the runbook says`);
 	}
 }

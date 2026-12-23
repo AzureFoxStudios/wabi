@@ -2,7 +2,7 @@
 // most the last 100 messages of a community room, so a loss further back can
 // only be seen here.
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { copyHome, fingerprints, start, stop, throwAway } from './server.mjs';
 process.removeAllListeners('warning');
 const { DatabaseSync } = await import('node:sqlite');
@@ -14,7 +14,11 @@ export async function storedRows(home) {
 	const rows = new Map(), folder = `${home}/data/wabidb/projections`;
 	const database = new DatabaseSync(`${folder}/read-model.sqlite3`, { readOnly: true });
 	for (const { name } of database.prepare("select name from sqlite_master where type = 'table' and name not in ('read_model_meta', 'applied_commit_seq')").all()) {
-		for (const { key, record } of database.prepare(`select key, record from "${name}"`).iterate()) rows.set(`${name} ${Buffer.from(key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(record));
+		for (const row of database.prepare(`select * from "${name}"`).iterate()) {
+			// Every column: the server searches by some of them, so a wrong one is a loss too.
+			const all = Object.entries(row).map(([column, value]) => `${column}=${value instanceof Uint8Array ? print(value) : value}`).join('|');
+			rows.set(`${name} ${Buffer.from(row.key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(row.key)}`, print(all));
+		}
 	}
 	database.close();
 	const snapshot = JSON.parse(await readFile(`${folder}/snapshot.json`, 'utf8'));
@@ -50,6 +54,16 @@ export async function rowsWrittenBy(program, home) {
 	return rows;
 }
 
+/** Every row as NEW builds it again from the log alone: what a damaged log would no longer give back. */
+export async function rowsFromTheLog(program, home) {
+	const copy = await copyHome(home, `${home}-from-log`), folder = `${copy}/data/wabidb/projections`;
+	for (const name of await readdir(folder)) await rm(`${folder}/${name}`);
+	await settle(program, copy);
+	const rows = await storedRows(copy);
+	await throwAway(copy);
+	return rows;
+}
+
 /** Of these messages, those that a STOPPED copy does not hold with the text they were sent with. */
 export function notStored(home, messages) {
 	const database = new DatabaseSync(`${home}/data/wabidb/projections/read-model.sqlite3`, { readOnly: true });
@@ -68,25 +82,27 @@ export function storedDifferences(before, after) {
 	return tables;
 }
 
-/** Everything beside the database, from two stopped copies: uploads byte by byte, side files value by value. */
+/** Everything beside the database, from two stopped copies: uploads byte by byte, side files value by value, what is gone and what is new. */
 export async function filesDifferences(before, after) {
 	const found = [];
 	for (const folder of ['uploads', 'data/blobs']) {
 		const [was, now] = [await fingerprints(`${before}/${folder}`), await fingerprints(`${after}/${folder}`)];
-		for (const [name, print_] of Object.entries(was)) if (now[name] !== print_) found.push(`${folder}/${name} ${now[name] ? 'has other bytes' : 'is gone'}`);
+		for (const name of new Set([...Object.keys(was), ...Object.keys(now)])) if (now[name] !== was[name]) found.push(`${folder}/${name} ${!now[name] ? 'is gone' : was[name] ? 'has other bytes' : 'is new'}`);
 	}
-	const names = (await readdir(`${before}/data`)).filter(name => /\.(jsonl?|txt)$|^jwt_secret$/.test(name));
-	for (const name of names) {
-		const [was, now] = await Promise.all([before, after].map(home => readFile(`${home}/data/${name}`, 'utf8').catch(() => undefined)));
-		if (now === undefined) found.push(`${name} is gone`);
-		else if (!name.endsWith('.json')) { if (!now.startsWith(was)) found.push(`${name} lost or changed a line`); }
+	const sideFiles = async home => (await readdir(`${home}/data`)).filter(name => /\.(jsonl?|txt)$|^jwt_secret$/.test(name));
+	const read = (home, name) => readFile(`${home}/data/${name}`, 'utf8').catch(() => undefined);
+	for (const name of new Set([...await sideFiles(before), ...await sideFiles(after), 'wabidb/root_key'])) {
+		const [was, now] = [await read(before, name), await read(after, name)];
+		if (now === undefined || was === undefined) { if (now !== was) found.push(`${name} is ${now === undefined ? 'gone' : 'new'}`); }
+		else if (!name.endsWith('.json')) { if (now !== was) found.push(`${name} ${now.startsWith(was) ? 'has more lines' : 'lost or changed a line'}`); }
 		else walk(name, JSON.parse(was), JSON.parse(now), found);
+		const mode = home => stat(`${home}/data/${name}`).then(({ mode: bits }) => (bits & 0o777).toString(8), () => undefined);
+		const [mine, theirs] = [await mode(before), await mode(after)];
+		if (mine && theirs && mine !== theirs) found.push(`${name} may be read by others than before (${mine} -> ${theirs})`);
 	}
-	if (await readFile(`${before}/data/wabidb/root_key`, 'utf8').catch(() => '') !== await readFile(`${after}/data/wabidb/root_key`, 'utf8').catch(() => '')) found.push('the root key is another one');
 	return found;
 }
-/** What the older file said must still be said; more may be added. */
 function walk(path, was, now, found) {
-	if (was && now && typeof was === 'object' && typeof now === 'object') { for (const key of Object.keys(was)) walk(`${path} > ${key}`, was[key], now[key], found); return; }
-	if (was !== now) found.push(`${path}: ${JSON.stringify(was)?.slice(0, 80)} -> ${JSON.stringify(now)?.slice(0, 80) ?? 'gone'}`);
+	if (was && now && typeof was === 'object' && typeof now === 'object') { for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) walk(`${path} > ${key}`, was[key], now[key], found); return; }
+	if (was !== now) found.push(`${path}: ${JSON.stringify(was)?.slice(0, 80) ?? 'nothing'} -> ${JSON.stringify(now)?.slice(0, 80) ?? 'gone'}`);
 }

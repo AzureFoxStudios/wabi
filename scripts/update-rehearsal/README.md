@@ -22,7 +22,7 @@ the old checkout to the new one keeps parts of the old version.
 ## The two commands
 
 ```bash
-# The rehearsal: about 15 minutes with 100,000 messages, 5 with --messages 2000.
+# The rehearsal: about 25 minutes with 100,000 messages, 12 with --messages 2000.
 node scripts/update-rehearsal/rehearse.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --old-tool ../wabi-snapshot-OLD
 
 # The speed check. Let nothing else run beside it. --long 600 adds ten minutes of use for each version.
@@ -38,8 +38,13 @@ node scripts/update-rehearsal/first-visit.mjs --old ../wabi-server-OLD --new ../
 node scripts/update-rehearsal/spoil-all.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --keep FOLDER
 ```
 
+The speed check says `WORSE` when every round of NEW is behind every round of OLD
+by more than the spread, `probably WORSE` when chance would hardly do it, and
+`cannot tell` when the rounds differ too much. It never says "not slower" for sure.
+
 `--keep FOLDER` keeps the filled servers and uses them again. `--only update,back`
-runs parts, `--data full` one of the three servers. `--help` is this page.
+runs parts, `--data full` one of the three servers. `--spoil NAME` and
+`--spoil-back NAME` do damage before the update, or after the old version was used.
 
 ## What the rehearsal does
 
@@ -50,8 +55,12 @@ runs parts, `--data full` one of the three servers. `--help` is this page.
    file. First it checks that what was put in is really shown.
 3. **Updates** a copy and compares every answer, every row of the database,
    every upload byte for byte and every side file value by value. Then again
-   after a second start, after a hard kill, and without the snapshot file.
-4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again.
+   after a second start, after a hard kill, and without the snapshot file. Each
+   time the database is also built again from its log alone, which is what a
+   later start may have to do.
+4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again;
+   once as it was left, once after people used OLD for a while. Only what those
+   people wrote may be new.
 5. **Restores** the backup with the commands of the runbook, read out of the runbook.
 6. **Takes away** each side file and each key, one by one.
 

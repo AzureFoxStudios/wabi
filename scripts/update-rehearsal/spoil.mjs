@@ -1,7 +1,7 @@
 // Damage done on purpose to a stopped copy before the new version opens it, to
 // see whether the comparison says so. `rehearse.mjs --only update --data full
 // --spoil NAME` has to end with findings; `spoil-all.mjs` runs every one.
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 
 const json = async (home, name, change) => {
 	const path = `${home}/data/${name}`, value = JSON.parse(await readFile(path));
@@ -20,6 +20,7 @@ const database = async (home, statement, ...values) => {
 	open.close();
 	if (!changes) throw new Error('nothing was spoiled');
 };
+const segments = async (home, room) => (await readdir(`${home}/data/wabidb/streams/channel/${room}`, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith('.wseg')).map(entry => `${entry.parentPath}/${entry.name}`);
 const file = world => world.files.pdf.url.split('/').pop();
 
 export const SPOILERS = {
@@ -42,5 +43,12 @@ export const SPOILERS = {
 	'upload': async (home, world) => { await rm(`${home}/uploads/${file(world)}`); return 'one uploaded file'; },
 	'upload-byte': async (home, world) => { const path = `${home}/uploads/${file(world)}`; const bytes = await readFile(path); bytes[9] ^= 1; await writeFile(path, bytes); return 'one bit of an uploaded file'; },
 	'face': async (home, world) => { await rm(`${home}/uploads/${world.ids.face_member_03.split('/').pop()}`); return 'one profile picture'; },
-	'blob': async home => { for (const name of await readdir(`${home}/data/blobs`, { recursive: true, withFileTypes: true })) if (name.isFile()) await rm(`${name.parentPath}/${name.name}`); return 'the file kept by its fingerprint'; }
+	'blob': async home => { for (const name of await readdir(`${home}/data/blobs`, { recursive: true, withFileTypes: true })) if (name.isFile()) await rm(`${name.parentPath}/${name.name}`); return 'the file kept by its fingerprint'; },
+	'log-byte': async (home, world) => { const [path] = await segments(home, world.rooms.long); const bytes = await readFile(path); bytes[bytes.length >> 1] ^= 1; await writeFile(path, bytes); return 'one bit in the log of the long room, which no screen shows'; },
+	'author': async (home, world) => { await database(home, 'update messages set author_user_id = ? where message_id = ?', world.people.member_30.id, world.messages.question.id); return 'who wrote one message, in the column the server searches by'; },
+	'old-text': async (home, world) => { await database(home, "update messages set record = cast(replace(hex(record), hex('made-up'), hex('MADE-UP')) as blob) where key = (select key from messages where channel_id = ? order by key limit 1)", world.rooms.long); return 'the text of the oldest message'; },
+	'extra-bot-key': async home => { await json(home, 'bots.json', value => { value['made-up extra'] = { made: 'up' }; }); return 'something nobody put into the list of bots'; },
+	'timeout-end': async home => { const path = `${home}/data/blacklist.txt`; const text = await readFile(path, 'utf8'); await writeFile(path, text.replace(/\d(?=\D*$)/, digit => String((Number(digit) + 1) % 10))); return 'the end of a timeout'; },
+	'open-key-file': async home => { await chmod(`${home}/data/wabidb/root_key`, 0o644); return 'the root key, readable for everybody on the machine'; },
+	'voice-rule': async (home, world) => { await json(home, 'voice_policies.json', value => { value.channels[world.rooms.voice_muted].entryMode = 'open'; }); return 'a muted voice room, opened'; }
 };
