@@ -374,7 +374,7 @@ async fn list_blobs(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<BlobListResponse>, BlobApiError> {
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(BlobApiError::Unauthorized);
     }
     let is_owner = state.is_owner(auth.user_id).await;

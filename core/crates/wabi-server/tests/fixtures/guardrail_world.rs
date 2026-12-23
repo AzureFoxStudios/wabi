@@ -43,7 +43,7 @@ pub struct World {
     pub other: String,
 }
 
-fn config(path: &Path) -> ServerConfig {
+pub fn config(path: &Path) -> ServerConfig {
     ServerConfig {
         host: "127.0.0.1".into(),
         port: 0,

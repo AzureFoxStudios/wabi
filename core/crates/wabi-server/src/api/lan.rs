@@ -163,7 +163,7 @@ async fn get_lan_discover(
     let now = chrono::Utc::now();
 
     // 1. Registry view: known Online nodes with lan_reachable_at.
-    let mut helpers: Vec<LanHelperInfo> = nodes
+    let helpers: Vec<LanHelperInfo> = nodes
         .iter()
         .filter(|n| n.status == crate::nodes::NodeStatus::Online && n.lan_reachable_at.is_some())
         .map(|n| {
@@ -179,30 +179,8 @@ async fn get_lan_discover(
         })
         .collect();
 
-    // 2. mDNS overlay: helpers on the same LAN that might not have heartbeated yet.
-    // Phase 5C mDNS augmentation: short sweep so the endpoint remains responsive.
-    let registry_node_ids: std::collections::HashSet<&str> =
-        nodes.iter().map(|n| n.node_id.as_str()).collect();
-    match crate::mdns::browse_wabi_helpers(500).await {
-        Ok(overlays) => {
-            for (node_id, addr) in overlays {
-                if registry_node_ids.contains(node_id.as_str()) {
-                    continue; // Registry already knows about this one.
-                }
-                helpers.push(LanHelperInfo {
-                    node_id: node_id.clone(),
-                    display_name: "mDNS-discovered".to_string(),
-                    endpoint: addr.to_string(),
-                    capabilities: vec!["media_relay".to_string()], // broad assumption
-                    last_seen_secs_ago: 0,
-                });
-            }
-        }
-        Err(e) => {
-            tracing::warn!("[lan/discover] mDNS browse failed: {}", e);
-        }
-    }
-
+    // What merely answers on the local network is not listed: anything there can
+    // call itself a helper. A paired one is in the list as soon as it reports.
     let count = helpers.len();
     Ok(Json(DiscoverResponse { count, helpers }))
 }

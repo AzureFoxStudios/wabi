@@ -149,16 +149,7 @@ fn operator_secret_ok(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    // Compare fixed-length digests so neither the content nor the length of
-    // the secret shows in the timing.
-    use sha2::{Digest, Sha256};
-    let expected = Sha256::digest(expected.as_bytes());
-    let provided = Sha256::digest(provided.as_bytes());
-    let mut diff = 0u8;
-    for (a, b) in expected.iter().zip(provided.iter()) {
-        diff |= a ^ b;
-    }
-    diff == 0
+    crate::secret_compare::same_secret(&expected, provided)
 }
 
 /// Headers a reverse proxy, tunnel, Anchor or the in-process Tailcat pipe

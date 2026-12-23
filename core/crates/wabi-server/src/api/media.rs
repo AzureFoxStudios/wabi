@@ -38,6 +38,9 @@ pub struct CreateRoomRequest {
     pub max_participants: u32,
 }
 
+/// As for a stored call (`api/calls.rs`).
+const MAX_ROOM_PARTICIPANTS: u32 = 1000;
+
 fn default_max_participants() -> u32 {
     50
 }
@@ -156,10 +159,18 @@ async fn create_room(
         .run(&operation_state, async move {
             // Media room creation is not a discovery endpoint. Prove current channel
             // access before allocating shared-node resources.
-            crate::channel_access::require_access(&state, auth.user_id, &req.channel_id)
+            let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id)
                 .await
                 .map_err(|_| MediaApiError::Forbidden)?;
-            let room = ensure_media_room(&state, req.channel_id, req.max_participants).await?;
+            // Only rooms where people call each other, and nobody in a timeout.
+            if channel.channel_kind != ChannelKind::Voice
+                && !crate::channel_access::is_conversation(channel.channel_kind)
+            {
+                return Err(MediaApiError::Forbidden);
+            }
+            refuse_timed_out(&state, &req.channel_id, auth.user_id).await?;
+            let limit = req.max_participants.min(MAX_ROOM_PARTICIPANTS);
+            let room = ensure_media_room(&state, req.channel_id, limit).await?;
             Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
@@ -175,6 +186,15 @@ async fn ensure_media_room(
         .create_room(channel_id, max_participants.max(1))
         .await
         .map_err(MediaApiError::from)?;
+    // A helper revoked while a room was being given to it, or before rooms were
+    // given back at all.
+    if let Some(node_id) = room.assigned_node_id.clone() {
+        let nodes = state.node_registry.list_nodes().await;
+        if nodes.iter().any(|node| node.node_id == node_id && node.status == NodeStatus::Revoked) {
+            state.media_registry.release_node(&node_id).await;
+            room = state.media_registry.get_room(&room.room_id).await.ok_or(MediaApiError::NotFound)?;
+        }
+    }
 
     let mut assigned_now = false;
     if room.status == MediaRoomStatus::Pending {

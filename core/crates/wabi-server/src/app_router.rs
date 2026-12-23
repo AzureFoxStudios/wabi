@@ -649,6 +649,7 @@ impl MetricsAccess {
                  Unset it, or use WABI_METRICS_TOKEN, if this server is reachable from the internet."
             );
         }
+        crate::secret_compare::warn_if_short("WABI_METRICS_TOKEN", scrape_token.as_deref().unwrap_or(""));
         Self { public, scrape_token }
     }
 
@@ -661,15 +662,7 @@ impl MetricsAccess {
         else {
             return false;
         };
-        // Constant-time compare (same pattern as the sync token guard).
-        if expected.len() != provided.len() {
-            return false;
-        }
-        expected
-            .bytes()
-            .zip(provided.bytes())
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            == 0
+        crate::secret_compare::same_secret(expected, provided)
     }
 }
 

@@ -69,6 +69,7 @@ pub mod push_store;
 pub mod rate_limit;
 pub(crate) mod room_news;
 pub mod replication_transport;
+pub mod secret_compare;
 pub mod secrets;
 pub mod seen_files;
 pub mod sidecar_store;

@@ -899,8 +899,8 @@ pub trait WabiStore: Send + Sync {
         Ok(())
     }
 
-    /// Remove an admin-issued payment block.
-    async fn delete_payment_user_block(&self, _workspace_id: &str, _user_id: i64) -> Result<()> {
+    /// Remove an admin-issued payment block. `_actor_user_id` lifted it.
+    async fn delete_payment_user_block(&self, _workspace_id: &str, _user_id: i64, _actor_user_id: i64) -> Result<()> {
         Ok(())
     }
 

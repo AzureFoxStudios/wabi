@@ -535,6 +535,7 @@ async fn allow_server_readable(
                 ));
             }
             private_room_members(&state, auth.user_id, &channel_id).await?;
+            crate::channel_access::require_unrestricted(&state, auth.user_id, &channel_id).await?;
             // Serialize the explicit choice with messages and room enable/rekey. Once
             // encryption is enabled, this endpoint can never downgrade it.
             let _policy_guard = state.retention_policy_lock.lock().await;
@@ -596,6 +597,10 @@ async fn set_albums_agreement(
                 ));
             }
             let (members, _) = private_room_members(&state, auth.user_id, &channel_id).await?;
+            // Taking one's own agreement back stays open.
+            if input.agree {
+                crate::channel_access::require_unrestricted(&state, auth.user_id, &channel_id).await?;
+            }
             // Serialized with album writes, which read the agreement under the same lock.
             let _policy_guard = state.retention_policy_lock.lock().await;
             let agreed = mutate_data(&state.config.data_dir, |data| {
@@ -648,6 +653,7 @@ async fn set_room(
     admission.run(&operation_state, async move {
     let _policy_guard = state.retention_policy_lock.lock().await;
     let (members, current_revision) = private_room_members(&state, auth.user_id, &channel_id).await?;
+    crate::channel_access::require_unrestricted(&state, auth.user_id, &channel_id).await?;
     let requested_revision = input.membership_revision.parse::<u64>()
         .map_err(|_| AppError::BadRequest("Invalid E2EE membership revision".into()))?;
     if requested_revision != current_revision {

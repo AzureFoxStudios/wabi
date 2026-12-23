@@ -21,6 +21,7 @@ from contextlib import suppress
 import hashlib
 import hmac
 from http.client import HTTPException
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -138,6 +139,23 @@ def normalize_base_url(value: str) -> str:
     if not (value.startswith("https://") or value.startswith("http://")):
         raise ControllerError("Authority URL must use http:// or https://")
     return value
+
+
+def sent_in_the_clear(url: str) -> bool:
+    """Plain http to a public address or name, as `helper_client.rs` decides it."""
+    parts = urlsplit(url)
+    if parts.scheme != "http":
+        return False
+    host = (parts.hostname or "").rstrip(".").lower()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        local = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost", ".localdomain", ".ts.net")
+        return "." in host and not host.endswith(local)
+    address = getattr(address, "ipv4_mapped", None) or address
+    home = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+            "::1/128", "fc00::/7", "fe80::/10"]
+    return not any(address in ipaddress.ip_network(net) for net in home)
 
 
 def require_string(obj: dict[str, Any], key: str) -> str:
@@ -1864,6 +1882,11 @@ def pair_authority(
         "reachability": "public_reachable",
         "endpoint": profile.sfu_endpoint,
     }
+    allowed = os.environ.get("WABI_HELPER_ALLOW_PUBLIC_HTTP", "").strip().lower() in ("1", "true", "yes")
+    if sent_in_the_clear(url) and not allowed:
+        raise ControllerError(
+            f"{url}: not joining, the pairing code and this node's secret would cross the internet unencrypted. "
+            "Use https://, or set WABI_HELPER_ALLOW_PUBLIC_HTTP=true.")
     response = http_json("POST", f"{url}/api/nodes/join", body)
     if not response:
         raise ControllerError(f"{url}: empty join response")

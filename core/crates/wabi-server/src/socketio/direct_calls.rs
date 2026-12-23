@@ -596,6 +596,7 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         let rang = dm_ring_forget(&caller_id, &my_stable_id);
         if !rang && !dm_link_exists(&my_stable_id, &caller_id) { return; }
         dm_link_forget(&my_stable_id, &caller_id);
+        empty_dm_media_room(&io, &my_stable_id, &caller_id);
         if rang { stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await; }
         let _ = io
             .to(caller_id)
@@ -666,6 +667,7 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
         let rang = dm_ring_forget(&my_stable_id, &target_id);
         if !rang && !dm_link_exists(&my_stable_id, &target_id) { return; }
         dm_link_forget(&my_stable_id, &target_id);
+        empty_dm_media_room(&io, &my_stable_id, &target_id);
         let _ = io
             .to(target_id)
             .emit(
@@ -675,6 +677,17 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
                 }),
             )
             .await;
+    }
+}
+
+/// The call of these two is over: every device leaves its media room, not only
+/// the one that ended it. The other side's would go on receiving from whoever
+/// joins the room again without a call.
+fn empty_dm_media_room(io: &SocketIo, one: &str, other: &str) {
+    let room = format!("wabidb-call-{}", dm_media_room_key(one, other));
+    for device in io.within(room.clone()).sockets() {
+        device.leave(room.clone());
+        info!("[sio] Socket {} left wabiDB media room {} (call over)", device.id, room);
     }
 }
 
@@ -711,12 +724,7 @@ async fn on_call_end(socket: SocketRef, data: Value, state: SioState, io: Socket
         // so a lingering room means a still-emitting client keeps streaming
         // its mic to the "ended" call.
         for participant_id in &authorized_peers {
-            let room = format!("wabidb-call-{}", dm_media_room_key(&my_stable_id, participant_id));
-            let _ = socket.leave(room.clone());
-            info!(
-                "[sio] Socket {} left wabiDB media room {} (call ended)",
-                socket.id, room
-            );
+            empty_dm_media_room(&io, &my_stable_id, participant_id);
         }
         for participant_id in authorized_peers {
             let _ = io

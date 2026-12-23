@@ -267,7 +267,7 @@ async fn disable_worker(
                     "Cannot remove another bot's worker".into(),
                 ));
             }
-            if !auth.is_bot && !state.is_owner(auth.user_id).await {
+            if !auth.is_bot && (auth.is_guest || !state.is_owner(auth.user_id).await) {
                 return Err(AppError::Forbidden(
                     "Only the server owner can remove a computer registration".into(),
                 ));
