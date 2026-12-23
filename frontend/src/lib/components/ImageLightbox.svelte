@@ -132,11 +132,10 @@
 	function reverseSearch(): void {
 		if (shown && !local) window.open(buildReverseImageSearchUrl(shown, getReverseImageSearchProvider()), '_blank', 'noopener,noreferrer');
 	}
-	const shareSheet = hasShareSheet();
 	/** The picture itself, never its address: that is a file link of this server. */
 	async function share(): Promise<void> {
-		if (!shown) return;
-		if (!shareSheet) return copyLink();
+		if (!shown || local) return;
+		if (!hasShareSheet()) return copyLink();
 		try {
 			const response = await fetchUpload(shown);
 			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
@@ -162,7 +161,7 @@
 			<button type="button" class="w-btn w-btn--quiet zoom" aria-label={$_('messages.viewer.reset_zoom')} title={$_('messages.viewer.reset_zoom')} onclick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
 			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
 			<span class="part" aria-hidden="true"></span>
-			{#if !local || shareSheet}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
+			{#if !local}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
 			<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
 			<Menu
 				label={$_('messages.viewer.more_actions')}

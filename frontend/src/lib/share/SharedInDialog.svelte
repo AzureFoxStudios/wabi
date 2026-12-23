@@ -23,12 +23,12 @@
 
 	let text = $state(asFile ? '' : given.text);
 	let rows = $state.raw((asFile ? [new File([given.text], 'shared-text.txt', { type: 'text/plain' }), ...given.files] : given.files)
-		.map((file) => ({ file, picture: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })));
+		.map((file) => ({ file, thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })));
 	let failed = $state.raw(new Set<File>());
-	onDestroy(() => { for (const { picture } of rows) if (picture) URL.revokeObjectURL(picture); });
+	onDestroy(() => { for (const { thumb } of rows) if (thumb) URL.revokeObjectURL(thumb); });
 
 	function remove(row: (typeof rows)[number]): void {
-		if (row.picture) URL.revokeObjectURL(row.picture);
+		if (row.thumb) URL.revokeObjectURL(row.thumb);
 		rows = rows.filter((other) => other !== row);
 	}
 	function nameOf(channel: Channel): string {
@@ -57,8 +57,8 @@
 					{#each rows as row (row.file)}
 						<li class="staged-file">
 							<span class="staged-file__thumb">
-								{#if stagedFileKind(row.file, Boolean(row.picture), failed.has(row.file)) === 'image'}
-									<img src={row.picture} alt="" draggable="false" onerror={() => { failed = new Set(failed).add(row.file); }} />
+								{#if stagedFileKind(row.file, Boolean(row.thumb), failed.has(row.file)) === 'image'}
+									<img src={row.thumb} alt="" draggable="false" onerror={() => { failed = new Set(failed).add(row.file); }} />
 								{:else}
 									<span class="file-glyph" aria-hidden="true"><Icon name="file" size={30} stroke={1.5} /><span class="file-glyph__ext">{fileExtLabel(row.file.name)}</span></span>
 								{/if}

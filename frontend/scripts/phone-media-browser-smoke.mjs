@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
+import { io } from 'socket.io-client';
 import { emptyServer } from './disposable-server.mjs';
 import { apiOf } from './signed-in-page.mjs';
 import { waitForState } from './office-state-wait.mjs';
@@ -69,6 +70,7 @@ async function openRoom(page) {
 
 try {
 	const keeper = await api.register('phone_keeper'); // the first account owns the server and meets its set-up
+	assert.equal((await api('/admin/policies/auth_policy', { token: keeper.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } })).status, 200);
 	const room = (await api('/channels', { token: keeper.token, body: { name: 'holiday-pictures', channel_type: 'text' } })).body;
 	assert.ok(room?.id, 'a text room to share into');
 	room.name = 'holiday-pictures';
@@ -93,7 +95,7 @@ try {
 	});
 	const page = await context.newPage();
 	page.setDefaultTimeout(20_000);
-	const signIn = (person) => page.evaluate(({ person, origin }) => {
+	const signIn = (person, where = page) => where.evaluate(({ person, origin }) => {
 		const scope = encodeURIComponent(origin);
 		for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) if (/auth_token|refresh_token/.test(key)) store.removeItem(key);
 		if (!person) return;
@@ -239,6 +241,60 @@ try {
 	for (let turn = 0; turn < 40 && await kept(page); turn++) await page.waitForTimeout(50);
 	assert.equal(await kept(page), 0, 'a sign-out throws it away');
 	step('a sign-out throws away what was not sent');
+
+	// An encrypted private chat: the shared words arrive at the server as ciphertext only.
+	const friend = await api.register('phone_friend');
+	const friendContext = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+	const friendPage = await friendContext.newPage();
+	await friendPage.goto(origin, { waitUntil: 'load' });
+	await signIn(friend, friendPage);
+	await friendPage.reload({ waitUntil: 'load' });
+	const devices = async (person) => (await api('/e2ee/devices', { token: person.token, method: 'GET' })).body?.devices?.length ?? 0;
+	for (let turn = 0; turn < 150 && !await devices(friend); turn++) await page.waitForTimeout(100);
+	assert.ok(await devices(friend), 'the friend has an encryption key');
+	const again = await api.signIn('phone_member');
+	const socket = io(server.origin, { reconnection: false, transports: ['websocket'], auth: { token: again.token } });
+	const dm = await new Promise((resolve, reject) => {
+		setTimeout(() => reject(new Error('no private chat was made')), 15_000).unref();
+		socket.on('connect', () => socket.emit('join', again.name));
+		socket.once('init', () => socket.emit('create-dm', { targetUserId: `user-${friend.id}` }));
+		socket.on('dm-created', resolve);
+	});
+	socket.close();
+	await signIn(again);
+	await shareInto(page, { text: 'only for my friend' }, [{ name: 'private.png', type: 'image/png', bytes: [...PNG] }]);
+	await dialog.waitFor();
+	await dialog.getByText('phone_friend', { exact: true }).click();
+	await picture(page, 'private-chat');
+	await go.click();
+	const privateBox = page.locator('.composer:visible').first();
+	await privateBox.locator('.privacy-badge[data-state="experimental-encryption"]').waitFor({ timeout: 30_000 });
+	await privateBox.locator('.staged-file__name').getByText('private.png').waitFor();
+	assert.equal(await privateBox.locator('textarea').inputValue(), 'only for my friend');
+	await picture(page, 'private-message-box');
+	await privateBox.getByRole('button', { name: 'Upload 1 file' }).click();
+	let rows = [];
+	for (let turn = 0; turn < 150 && !rows.length; turn++) { rows = await messages(dm.channelId, again); if (!rows.length) await page.waitForTimeout(100); }
+	assert.equal(rows.length, 1);
+	assert.match(rows[0].content, /^wabi-e2ee-v1:/);
+	assert.doesNotMatch(JSON.stringify(rows), /only for my friend|private\.png/, 'neither the words nor the name in the clear');
+	await friendContext.close();
+	step('into a private chat it goes encrypted, like anything written there');
+
+	// A guest: opening the app anew ends the visit, so the share waits for the next one, and then
+	// only the rooms a guest may use are offered.
+	await signIn(null);
+	await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith('wabi')) localStorage.removeItem(key); sessionStorage.clear(); });
+	await shareInto(page, { text: 'a guest shares' });
+	await page.getByRole('button', { name: 'Continue as guest' }).click();
+	await page.locator('.login-container input:visible').last().fill('phone_guest');
+	await page.locator('.login-container input:visible').last().press('Enter');
+	await dialog.waitFor();
+	const offered = await dialog.getByRole('radio').count();
+	const seen = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] .row__name')].map((name) => name.textContent));
+	assert.ok(!seen.includes('phone_friend') && offered === seen.length, `a guest is offered ${seen}`);
+	await picture(page, 'guest');
+	step('a guest keeps the share through the sign-in and is offered only their own rooms');
 	console.log('PASS: phone pictures and sharing');
 } catch (error) {
 	if (pictures) for (const page of browser?.contexts().flatMap((context) => context.pages()) ?? []) await picture(page, 'failed').catch(() => undefined);
