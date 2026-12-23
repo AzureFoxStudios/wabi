@@ -79,6 +79,7 @@ await writeFile(openedFile, '');
 await mkdir(join(scratch, 'bin'));
 await writeFile(join(scratch, 'bin/xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${openedFile}'\n`, { mode: 0o755 });
 const opened = async () => (await readFile(openedFile, 'utf8')).split('\n').filter(Boolean);
+const openedSite = async (site) => (await opened()).some((address) => address.split('/')[2] === site);
 async function newlyOpened(action, wait = 3000) {
   const before = (await opened()).length;
   await action();
@@ -176,8 +177,8 @@ try {
   await execute('location.assign("/leaving")').catch(() => {});
   await waitFor(async () => (await here()) === 'tauri://localhost/privacy' && execute('return document.readyState === "complete"'), 'back on our page');
   await sleep(500);
-  check('nor while it is on its way to our page', !(await opened()).includes('https://leaving.invalid/'));
-  check('no address of the other site was opened', !(await opened()).includes('https://outside.invalid/'));
+  check('nor while it is on its way to our page', !(await openedSite('leaving.invalid')));
+  check('no address of the other site was opened', !(await openedSite('outside.invalid')));
   check('our page gets its commands again', (await invoke('get_platform')).value === 'linux');
 
   // A message in a real community on this computer.
