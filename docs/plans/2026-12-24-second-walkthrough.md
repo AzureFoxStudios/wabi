@@ -153,10 +153,10 @@ My advice comes with each. The first four are worth a decision before many peopl
 
 After joining the newest `claude/bold-pasteur-gfch5s`:
 
-- `bun run test`: 4658 passed, 0 failed. `bun run check`: 0 errors. The known failures about `xlsx` do not show here, because a copy of that library from npm stood in for the one that could not be fetched.
-- Browser checks: all 82 that the runner starts pass. In the first full run 7 did not. One needed a build with a version stamp. One had found a real miss of mine (a picture written as `<image>` was shown as text) and one a lost button name; both are repaired. The other four waited for the old words or did not answer a question that is new.
+- `bun run test`: 4660 passed, 0 failed. `bun run check`: 0 errors. The known failures about `xlsx` do not show here, because a copy of that library from npm stood in for the one that could not be fetched.
+- Browser checks: 82 of 82 pass on the joined code. An earlier full run found two real misses of mine (a picture written as `<image>` was shown as text, and a close button had lost its name); both are repaired. Six existing checks were adjusted, because they waited for old words or did not answer a question that is new.
 - Of the 18 checks that run elsewhere in CI, 16 pass, among them encryption by default, calls and the installable app. The two for Documents, Sheets and Present were not run; they need extra services.
-- Rust tests of the server: two failures, both on the known list for this kind of machine (no IPv6, running as root): `explicit_ipv6_loopback_is_preserved` and `failed_retention_write_preserves_policy_and_rolls_back_new_channel`.
+- All Rust tests of the server: three failures, all on the known list for this kind of machine (no IPv6, running as root): `explicit_ipv6_loopback_is_preserved`, `failed_retention_write_preserves_policy_and_rolls_back_new_channel` and `allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants`. The storage engine's own tests were not run; nothing in it was changed here.
 
 ## Pictures
 
