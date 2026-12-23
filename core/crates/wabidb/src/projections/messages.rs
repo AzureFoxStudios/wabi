@@ -314,10 +314,6 @@ fn is_uuid_generation_id(message_id: &str) -> bool {
     }
 }
 
-/// Memory set aside before the first row is read. A caller that asks for more
-/// rows still gets them; the list then grows with what is really there.
-const MAX_RESERVED_ROWS: usize = 256;
-
 pub struct MessagesProjection;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -554,7 +550,7 @@ impl MessagesProjection {
         let prefix = channel_prefix(channel_id);
         let upper = prefix_successor(&prefix);
 
-        let mut results_rev: Vec<MessageRecord> = Vec::with_capacity(limit.min(MAX_RESERVED_ROWS));
+        let mut results_rev: Vec<MessageRecord> = Vec::new();
         let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         state.read_model().read(|conn| {
             read_model::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
@@ -626,7 +622,7 @@ impl MessagesProjection {
             target: limit.saturating_add(1),
             timestamp: None,
             bucket: std::collections::BTreeMap::new(),
-            messages: Vec::with_capacity(limit.saturating_add(1).min(MAX_RESERVED_ROWS)),
+            messages: Vec::new(),
         };
         state.read_model().read(|conn| {
             read_model::scan(conn, Table::MessageVersions, &lower, Some(&upper), !after, |_key, value| {
@@ -1094,9 +1090,9 @@ mod tests {
         }
     }
 
-    // Before the cap, a number like this one ended in "capacity overflow".
+    // Memory set aside for the number asked for ended in "capacity overflow" here.
     #[test]
-    fn asking_for_far_more_rows_than_exist_sets_aside_little_memory() {
+    fn asking_for_far_more_rows_than_exist_sets_aside_no_memory() {
         let state = ProjectionState::new();
         for seq in 1..=3u64 {
             let record = base_record(&format!("msg_{seq:x}"), "ch_few", 1_000 + seq as i64);
