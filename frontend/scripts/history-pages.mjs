@@ -23,6 +23,17 @@ export function historyOf(page, box = '.messages') {
 			requestAnimationFrame(() => requestAnimationFrame(() => done()));
 		}), { box, by }),
 		scrollTo: (top) => page.evaluate(({ box, top }) => { const found = document.querySelector(box); found.scrollTop = top === 'end' ? found.scrollHeight : top; }, { box, top }),
+		/** Waits until no line has moved for half a second. */
+		standsStill: async () => {
+			let before = JSON.stringify(await rows());
+			for (let still = 0, tries = 0; still < 5; tries++) {
+				assert.ok(tries < 100, 'the lines do not stop moving');
+				await page.waitForTimeout(100);
+				const now = JSON.stringify(await rows());
+				still = now === before ? still + 1 : 0;
+				before = now;
+			}
+		},
 		/** Every message once, in the order they were said, none left out between two of them. */
 		everyRowOnce: async (said, what) => {
 			const drawn = (await rows()).map((row) => row.id);

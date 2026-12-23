@@ -221,6 +221,8 @@ try {
 			assert.equal(mine.length, 1);
 			lines.push(mine[0].id);
 			await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel());
+			// The lines move a little when the center has the whole width again, on a busy machine late.
+			await page.locator(BESIDE).waitFor({ state: 'detached' });
 		} else {
 			// A link leads to the message also while the shared notes lie over the chat.
 			await page.locator('.dm-header-more').click();
@@ -231,7 +233,7 @@ try {
 		}
 
 		// 8. The connection drops while somebody reads far back: they keep their place.
-		await page.waitForTimeout(300);
+		await view.standsStill();
 		const place = (await view.inView())[1];
 		await page.evaluate(async () => (await import('/src/lib/socketConnection.ts')).getSocket().io.engine.close());
 		await waitForState(page, async () => { let up; (await import('/src/lib/socketConnection.ts')).connected.subscribe((now) => { up = now; })(); return up; });
