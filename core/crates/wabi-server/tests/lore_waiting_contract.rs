@@ -183,6 +183,16 @@ async fn a_chat_does_not_name_the_hidden_lore_room_it_is_linked_to() {
     assert_eq!(w.call(Method::GET, &kept, &w.person(w.milo), Value::Null).await, (200, json!({"promotes": []})));
     let (status, theirs) = w.call(Method::GET, &path, &w.person(w.milo), Value::Null).await;
     assert_eq!((status, &theirs), (200, &json!({"binding": null})));
+    // Nor does an attempt to put a file there.
+    let file = wabidb::projections::messages::FileAttachmentRecord { file_url: "/uploads/a.png".into(), file_name: "a.png".into(), file_size: 5 };
+    let shared = w.state.wdb.send_message(&chat, w.owner, "a file", false, &[file]).await.unwrap();
+    let ask = json!({"message_id": shared, "file_url": "/uploads/a.png"});
+    let linked = w.call(Method::POST, "/addons/lore/promote/from-message", &w.person(w.milo), ask.clone()).await;
+    assert_eq!(linked.0, 400, "{linked:?}");
+    // The room is gone: it is still nobody's business that it was there.
+    w.state.wdb.delete_channel(&format!("ch_{hidden:x}"), w.owner).await.unwrap();
+    assert_eq!(w.call(Method::GET, &path, &w.person(w.milo), Value::Null).await, (200, json!({"binding": null})));
+    assert_eq!(w.call(Method::GET, &kept, &w.person(w.milo), Value::Null).await, (200, json!({"promotes": []})));
 }
 
 /// The link in an address opens the file without a sign-in, so it must end with the one it came from.

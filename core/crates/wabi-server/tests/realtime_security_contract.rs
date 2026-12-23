@@ -1089,6 +1089,25 @@ async fn moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_
             .is_err()
     );
 
+    // A room inside one they may not open is not shown to them, so it is not theirs to move.
+    moderator
+        .emit("reorder-channels", json!({"channels": [{"id": child, "position": 3, "parentId": parent}]}))
+        .await;
+    assert_eq!(reorder_outcome(&mut moderator).await, "reorder-channels-error");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/server-center/channel-gates/{parent}"))
+                .header("authorization", format!("Bearer {owner_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"minRole": null}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    state.wdb.add_channel_member(&parent, moderator_id, MemberRole::Member).await.unwrap();
+
     // Reordering that echoes the current parents, and moving ordinary channels
     // between categories, still works for moderators.
     moderator
