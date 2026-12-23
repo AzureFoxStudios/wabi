@@ -97,6 +97,7 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 - The first six are put back as a file that cannot be read (an empty one for `blacklist.txt`), and what is said about a damaged one holds: `upload_links.json`, for example, then opens no plain link. If even that cannot be written, on a full disk for example, only the owner is let in, as below.
 - Without `server_center.json` or `channel_retention.json` **only the owner is let in** and nobody can join. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
+- Meanwhile everybody else is told "come again later" (503), not that their sign-in is over. Members, their connected AI apps and guests go on with the same sign-in as soon as the wait ends. A sign-in whose own time runs out meanwhile, as a guest's does, is over all the same.
 - While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than 24 hours, and that cannot be undone. Set the rooms that keep their messages first.
 
 | What happened | What Wabi does |

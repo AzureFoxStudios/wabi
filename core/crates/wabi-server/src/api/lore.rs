@@ -291,6 +291,32 @@ async fn record_lore_commit_and_change(
     out
 }
 
+/// Before a change: what was cut off before it, by a kill or by a commit that failed, is
+/// brought to its end and written down under the name of the person who made it. Otherwise
+/// this change would take it along.
+async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64) {
+    let repo_name = lore.get_repo(channel_id).await.map(|repo| repo.repo_name).unwrap_or_default();
+    for (change, revision) in lore.finish_changes(channel_id).await {
+        let action = match change.kind { wabi_lore::ChangeKind::Upload => "upload", wabi_lore::ChangeKind::Delete => "delete" };
+        // It may have been written down too, and only not struck off.
+        let known = state.wdb.list_lore_file_changes(channel_id, 0).await.unwrap_or_default().iter().rev()
+            .find(|known| known.path == change.path)
+            .is_some_and(|known| known.action == action && known.etag == change.sha256 && (revision.is_empty() || known.revision == revision));
+        if known {
+            lore.end_change(channel_id, &change.id).await;
+            continue;
+        }
+        let outcome = record_lore_commit_and_change(
+            state, channel_id, &repo_name, &revision, &change.path, action, change.sha256.as_deref(), &change.message, change.author_id,
+        ).await;
+        if outcome.change_cursor == 0 { continue; }
+        lore.end_change(channel_id, &change.id).await;
+        emit_lore_file_changed(state, channel_id, serde_json::json!({
+            "action": action, "path": change.path, "revision": revision, "authorUserId": change.author_id, "cursor": outcome.change_cursor,
+        })).await;
+    }
+}
+
 /// Broadcast `lore:file-changed` to the channel's socket room (wire id).
 /// Follows the retention-reaper pattern (state.sio handle, fire-and-forget).
 async fn emit_lore_file_changed(state: &AppState, channel_id: i64, payload: serde_json::Value) {
@@ -589,6 +615,57 @@ async fn turn_to_change(user_id: i64) -> (Turn, Turn) {
         return std::future::pending().await;
     }
     (turn, own)
+}
+
+/// What one account may do at a time of a kind. Who has too much running waits here behind
+/// themselves and holds nothing that others need.
+type OfOne = std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, std::sync::Weak<tokio::sync::Semaphore>>>>;
+/// Whatever reads through the Lore service. It has room for one at a time, in the order they
+/// came, so everything one person asked for at once stood in front of the others' changes.
+static READS: OfOne = std::sync::LazyLock::new(Default::default);
+/// Downloads by a signed link, counted for who made the link: whoever has it uses up no place
+/// of theirs above.
+static LINKS: OfOne = std::sync::LazyLock::new(Default::default);
+/// Uploads, from before the file arrives until it is in the project: each lies in the folder
+/// for temporary files meanwhile. One can arrive while the other is stored.
+static UPLOADS: OfOne = std::sync::LazyLock::new(Default::default);
+const AT_A_TIME: usize = 2;
+
+/// Wait for one of the account's two places. Ask for the rights afterwards: they may have
+/// ended meanwhile.
+async fn place(state: &AppState, kind: &OfOne, user_id: i64, time: &Waiting) -> tokio::sync::OwnedSemaphorePermit {
+    let places = {
+        let mut accounts = kind.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        accounts.retain(|_, places| places.strong_count() > 0);
+        accounts.get(&user_id).and_then(std::sync::Weak::upgrade).unwrap_or_else(|| {
+            let places = Arc::new(tokio::sync::Semaphore::new(AT_A_TIME));
+            accounts.insert(user_id, Arc::downgrade(&places));
+            places
+        })
+    };
+    // Nothing was begun yet, so a live backup does not wait for this.
+    state.instance_operations.body_wait().until(turn(places, time), || {}).await
+}
+
+async fn turn(places: Arc<tokio::sync::Semaphore>, time: &Waiting) -> tokio::sync::OwnedSemaphorePermit {
+    let mut place = std::pin::pin!(places.acquire_owned());
+    loop {
+        match tokio::time::timeout((time.0.step / 4).max(std::time::Duration::from_millis(100)), &mut place).await {
+            Ok(place) => return place.expect("never closed"),
+            // It waits for its turn; that is no request that hangs.
+            Err(_) => time.0.give(time.0.step),
+        }
+    }
+}
+
+/// The time this request has, which does not run while it waits for a place.
+struct Waiting(crate::app_router::TimeLimit);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Waiting {
+    type Rejection = std::convert::Infallible;
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> std::result::Result<Self, Self::Rejection> {
+        Ok(Self(parts.extensions.get().cloned().unwrap_or_else(|| crate::app_router::TimeLimit::start(crate::app_router::api_time_limit()))))
+    }
 }
 
 /// The server stops: no other change begins.
@@ -1541,6 +1618,15 @@ async fn promote_from_message(
         )
     });
     rights.let_go();
+    finish_earlier_changes(&state, &lore, repo_channel_id).await;
+    let sha256 = {
+        let path = local_path.clone();
+        tokio::task::spawn_blocking(move || wabi_lore::sha256_of(std::fs::File::open(path)?)).await
+            .map_err(|_| AppError::Internal("Reading the attachment stopped".into()))??
+    };
+    let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, &target_path, &commit_message, auth.user_id, Some(&sha256));
+    let change = begun.id.clone();
+    lore.begin_change(repo_channel_id, begun, Some(review_name.as_deref().unwrap_or(&branch))).await?;
     let result = lore
         .promote_file(
             repo_channel_id,
@@ -1552,6 +1638,7 @@ async fn promote_from_message(
             review_name.as_deref(),
         )
         .await?;
+    lore.change_is_in(repo_channel_id, &change, &result.revision.hash).await;
     let pending_review = result.pending_review;
     let review_branch = result.review_branch.clone();
 
@@ -1571,6 +1658,8 @@ async fn promote_from_message(
         timestamp_micros: now_micros(),
     };
     state.wdb.lore_record_promote(&record).await?;
+
+    lore.end_change(repo_channel_id, &change).await;
 
     // Audit system message in the origin channel. `^c/` renders as a citation
     // chip with drift detection in the existing frontend.
@@ -1946,6 +2035,7 @@ async fn snapshot(
             }
             check_commit_message(&payload.message)?;
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             let revision = lore
                 .commit_staged(channel_id, &payload.message, auth.user_id)
                 .await?;
@@ -2002,9 +2092,11 @@ struct ListFilesQuery {
 async fn list_files(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Query(query): Query<ListFilesQuery>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let files = lore.list_files(channel_id, query.prefix.as_deref()).await?;
@@ -2080,8 +2172,10 @@ async fn build_repo_zip(
 async fn repo_archive(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<axum::response::Response> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let repo = lore
@@ -2140,8 +2234,10 @@ async fn repo_archive(
 async fn repo_manifest(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let files = lore.list_files(channel_id, None).await?;
@@ -2456,6 +2552,7 @@ async fn admit_file_upload(
 async fn upload_file(
     State(state): State<Arc<AppState>>,
     LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     Query(query): Query<UploadQuery>,
     headers: axum::http::HeaderMap,
@@ -2466,6 +2563,7 @@ async fn upload_file(
     let repo_path = query.repo_path.unwrap_or_else(|| path.clone());
     let operation_state = state.clone();
 
+    let place = place(&state, &UPLOADS, auth.user_id, &time).await;
     // Authorize and look up the blob cap before reading any of the body. The
     // admission guards hold server-wide membership and credential gates, so
     // they are released while the body streams and taken again for the write.
@@ -2494,12 +2592,14 @@ async fn upload_file(
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
+            let _place = place;
             let Some(lore) = admit_file_upload(&state, &auth, channel_id, &repo_path).await?
             else {
                 return Ok(mirror_read_only_response());
             };
 
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             // Optimistic concurrency: only when the client sent an If-Match. Without
             // a precondition the head-etag fetch is skipped entirely — it syncs the
             // repo (a per-file round-trip in sidecar mode) and could fail requests
@@ -2555,6 +2655,9 @@ async fn upload_file(
                 .into_response());
             }
 
+            let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, &repo_path, &message, auth.user_id, Some(&etag));
+            let change = begun.id.clone();
+            lore.begin_change(channel_id, begun, None).await?;
             let result = lore
                 .upload_file(
                     channel_id,
@@ -2565,6 +2668,7 @@ async fn upload_file(
                 )
                 .await?;
 
+            lore.change_is_in(channel_id, &change, &result.revision.hash).await;
             let mut wdb_recorded = false;
             let mut cursor = 0u64;
             if let Some(repo) = lore.get_repo(channel_id).await {
@@ -2584,6 +2688,8 @@ async fn upload_file(
                 cursor = outcome.change_cursor;
             }
 
+            // Not written down: the next change tries that again.
+            if cursor != 0 { lore.end_change(channel_id, &change).await; }
             emit_lore_file_changed(
                 &state,
                 channel_id,
@@ -2707,6 +2813,7 @@ async fn admit_recording_upload(
 async fn upload_recording(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Query(query): Query<UploadRecordingQuery>,
     body: axum::body::Body,
 ) -> Result<axum::response::Response> {
@@ -2716,6 +2823,7 @@ async fn upload_recording(
         .clone()
         .unwrap_or_else(|| format!("recording-{}.webm", uuid::Uuid::new_v4()));
 
+    let place = place(&state, &UPLOADS, auth.user_id, &time).await;
     // Authorize and look up the blob cap before reading any of the body; the
     // admission guards are released while the body streams (see upload_file).
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
@@ -2739,6 +2847,7 @@ async fn upload_recording(
     let admission = admit_change(&state, &auth).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
+            let _place = place;
             let Some((lore, lore_channel_id)) =
                 admit_recording_upload(&state, &auth, &filename).await?
             else {
@@ -2752,8 +2861,12 @@ async fn upload_recording(
             check_commit_message(&message)?;
 
             rights.let_go();
+            finish_earlier_changes(&state, &lore, lore_channel_id).await;
             let tmp_path = temporary.path();
 
+            let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, &repo_path, &message, auth.user_id, Some(&etag));
+            let change = begun.id.clone();
+            lore.begin_change(lore_channel_id, begun, None).await?;
             let result = lore
                 .upload_file(
                     lore_channel_id,
@@ -2765,7 +2878,9 @@ async fn upload_recording(
                 .await?;
             let (revision, file_info) = (result.revision, result.file_info);
 
+            lore.change_is_in(lore_channel_id, &change, &revision.hash).await;
             let mut wdb_recorded = false;
+            let mut cursor = 0;
             if let Some(repo) = lore.get_repo(lore_channel_id).await {
                 let outcome = record_lore_commit_and_change(
                     &state,
@@ -2780,8 +2895,10 @@ async fn upload_recording(
                 )
                 .await;
                 wdb_recorded = outcome.commit_recorded;
+                cursor = outcome.change_cursor;
             }
 
+            if cursor != 0 { lore.end_change(lore_channel_id, &change).await; }
             emit_lore_file_changed(
                 &state,
                 lore_channel_id,
@@ -2946,10 +3063,19 @@ async fn may_download(state: &AppState, auth: Option<&AuthUser>, channel_id: i64
 async fn download_file(
     State(state): State<Arc<AppState>>,
     auth: OptionalLoreReadUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     Query(query): Query<DownloadQuery>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response> {
+    may_download(&state, auth.0.as_ref(), channel_id, &path, &query).await?;
+    // Whose link it is counts, and it is known to be theirs now.
+    let by_link = query.uid.filter(|_| query.expires.is_some() && query.sig.is_some());
+    let _place = match (by_link, &auth.0) {
+        (Some(user_id), _) => Some(place(&state, &LINKS, user_id, &time).await),
+        (None, Some(auth)) => Some(place(&state, &READS, auth.user_id, &time).await),
+        (None, None) => None,
+    };
     may_download(&state, auth.0.as_ref(), channel_id, &path, &query).await?;
     wabi_lore::validate_repo_path(&path)
         .map_err(|_| AppError::BadRequest("Invalid repository file path".into()))?;
@@ -3117,6 +3243,7 @@ async fn delete_file(
             }
 
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             // Optimistic concurrency on deletes too — only when If-Match was sent.
             let if_match = headers
                 .get(axum::http::header::IF_MATCH)
@@ -3129,8 +3256,12 @@ async fn delete_file(
                 }
             }
 
+            let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Delete, &path, &message, auth.user_id, None);
+            let change = begun.id.clone();
+            lore.begin_change(channel_id, begun, None).await?;
             lore.delete_file(channel_id, &path, &message).await?;
 
+            lore.change_is_in(channel_id, &change, "").await;
             let mut cursor = 0u64;
             if let Some(repo) = lore.get_repo(channel_id).await {
                 let outcome = record_lore_commit_and_change(
@@ -3148,6 +3279,8 @@ async fn delete_file(
                 cursor = outcome.change_cursor;
             }
 
+            // Not written down: the next change tries that again.
+            if cursor != 0 { lore.end_change(channel_id, &change).await; }
             emit_lore_file_changed(
                 &state,
                 channel_id,
@@ -3234,8 +3367,10 @@ async fn unlock_file(
 async fn repo_history(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
 
@@ -3276,8 +3411,10 @@ async fn repo_history(
 async fn file_level_history(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
 
@@ -3320,9 +3457,11 @@ struct DiffQuery {
 async fn file_diff(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     Query(query): Query<DiffQuery>,
 ) -> Result<axum::response::Response> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let diff = lore
@@ -3338,8 +3477,10 @@ async fn file_diff(
 async fn list_branches(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&state, &READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let branches = lore.list_branches(channel_id).await?;
@@ -3374,6 +3515,7 @@ async fn create_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.create_branch(channel_id, branch_name, base_revision)
                 .await?;
 
@@ -3415,6 +3557,7 @@ async fn merge_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.merge_branch(channel_id, &branch_name).await?;
 
             info!(channel_id, branch_name, "Branch merged via API");
@@ -3450,6 +3593,7 @@ async fn approve_review_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.approve_review_branch(channel_id, &branch_name).await?;
             info!(channel_id, branch_name, "Review branch approved via API");
             Ok(Json(
@@ -3484,6 +3628,7 @@ async fn reject_review_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.reject_review_branch(channel_id, &branch_name).await?;
             info!(channel_id, branch_name, "Review branch rejected via API");
             Ok(Json(

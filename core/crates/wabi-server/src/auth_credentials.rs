@@ -234,6 +234,10 @@ impl AppState {
         let secret = self.config.jwt_secret.clone();
         self.instance_operations
             .spawn(async move {
+                // What the owner is saving is saved first, or not at all.
+                let _saves = state.owner_handover.no_rule_is_saved(crate::owner_handover::SAVES_AT_MOST).await.ok_or_else(|| {
+                    AppError::Conflict("A setting is still being saved. Try the handover again in a moment".into())
+                })?;
                 // Names and invitations come first in the lock order.
                 let grants = crate::api::invites::GRANTS.lock().await;
                 let _membership = state.membership_gate.read().await;

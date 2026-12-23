@@ -105,6 +105,24 @@ struct RequestSlot {
     refused: Arc<std::sync::Mutex<Option<AppError>>>,
     /// The request brings a file (`FILE_SIGN_IN_SECS`).
     file: bool,
+    /// Held from when the handler begins until it has answered, while the request changes
+    /// the server's rules (`changes_the_rules`): no change of owner comes in between.
+    rule: Arc<std::sync::Mutex<Option<tokio::sync::OwnedRwLockReadGuard<()>>>>,
+}
+
+/// Whether a request goes to one of the doors for the server's own settings. Who owns the
+/// server is asked there once, at the beginning; a save that then had to wait would land
+/// under the next owner. Not the handover itself, which waits for all of these, and not what
+/// the owner does to bots: that holds the owner itself (`owner_bot_operation`).
+fn changes_the_rules(method: &axum::http::Method, path: &str) -> bool {
+    const DOORS: &[&str] = &["/admin/", "/server-center/", "/invites", "/nodes", "/boosters", "/ai-connections", "/voice-policy", "/payments", "/addons", "/media", "/lan", "/channels"];
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    !method.is_safe() && path != "/admin/transfer-ownership" && !path.starts_with("/addons/lore/") && path != "/media/livekit/token" && DOORS.iter().any(|door| path.starts_with(door))
+}
+
+async fn hold_the_owner(state: &AppState, slot: &RequestSlot) {
+    let held = state.owner_handover.rule_saves.clone().read_owned().await;
+    *slot.rule.lock().unwrap_or_else(|e| e.into_inner()) = Some(held);
 }
 
 /// Every request with a body passes here. A sign-in is checked before the body
@@ -136,14 +154,19 @@ pub(crate) async fn signed_in_body_middleware(
         .unwrap_or_else(|| TimeLimit::start(crate::app_router::api_time_limit()));
     let (mut parts, body) = request.into_parts();
     parts.extensions.insert(slot.clone());
+    let rule = changes_the_rules(&parts.method, parts.uri.path());
     if axum::body::HttpBody::is_end_stream(&body) {
-        return next.run(axum::extract::Request::from_parts(parts, body)).await;
+        if rule { hold_the_owner(&state, &slot).await; }
+        let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
+        drop(slot.rule.lock().unwrap_or_else(|e| e.into_inner()).take());
+        return response;
     }
-    let arriving = Arriving { body: body.into_data_stream(), limit, file, wait: state.instance_operations.body_wait(), since_the_step: 0, asked: tokio::time::Instant::now(), state, slot: slot.clone() };
+    let arriving = Arriving { rule, body: body.into_data_stream(), limit, file, wait: state.instance_operations.body_wait(), since_the_step: 0, asked: tokio::time::Instant::now(), state, slot: slot.clone() };
     let body = axum::body::Body::from_stream(futures::stream::unfold(Some(arriving), |arriving| async move { arriving?.next().await }));
     // That wrapped an error twice, and "too large" would not be known by it any more.
     let body = axum::body::Body::new(http_body_util::BodyExt::map_err(body, bare_error));
     let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
+    drop(slot.rule.lock().unwrap_or_else(|e| e.into_inner()).take());
     let refused = slot.refused.lock().unwrap_or_else(|e| e.into_inner()).take();
     refused.map_or(response, IntoResponse::into_response)
 }
@@ -157,6 +180,8 @@ const FILE_SIGN_IN_SECS: i64 = 24 * 60 * 60;
 
 /// A request body on its way in, for `signed_in_body_middleware`.
 struct Arriving {
+    /// `changes_the_rules`. Asked for when the body is there: a slow one holds up no handover.
+    rule: bool,
     body: axum::body::BodyDataStream,
     limit: TimeLimit,
     file: bool,
@@ -182,6 +207,7 @@ impl Arriving {
                 // To store a large file takes its time too, and "failed" for one that
                 // arrived would be wrong.
                 if self.file { self.limit.give(self.limit.step * 10); }
+                if self.rule { hold_the_owner(&self.state, &self.slot).await; }
                 return no_longer(&self.state, &self.slot).await.map(|refused| (Err(refused), None));
             }
         };
@@ -458,7 +484,7 @@ impl AuthUser {
             .await
             .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
         if blacklist.is_user_banned(self.user_id).await.is_some() {
-            return Err(AppError::Unauthorized("Credential is no longer valid".into()));
+            return Err(blacklist.refusal("Credential is no longer valid"));
         }
         Ok(CurrentAuthorizationGuard {
             _credential: credential,
@@ -505,9 +531,7 @@ pub async fn authenticate_access_token(
         .await
         .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     if blacklist.is_user_banned(uid).await.is_some() {
-        return Err(AppError::Unauthorized(
-            "Account banned from this server".into(),
-        ));
+        return Err(blacklist.refusal("Account banned from this server"));
     }
     // The name in the token is the one at sign-in. After a rename somebody else
     // may carry it, so what is published goes under the name of today.
@@ -569,6 +593,8 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
         .await
         .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     if blacklist.is_user_banned(bot_user_id as i64).await.is_some() {
+        // A bot that hears "wrong key" may stop for good.
+        if blacklist.only_the_owner_gets_in() { return Err(blacklist.refusal("")); }
         return Ok(None);
     }
     let username = match app_state.wdb.get_user(bot_user_id).await {

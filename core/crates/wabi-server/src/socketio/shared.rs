@@ -642,8 +642,10 @@ async fn authorize_socket_connect(
     Data(auth): Data<Value>,
     State(state): State<SioState>,
 ) -> Result<(), String> {
+    // "auth-failed" ends the sign-in in the app, and a guest's visit with it. While the
+    // server misses a file nobody's is over: without that word the app comes again.
     authorize_socket_identity(&socket, &auth, &state).await
-        .map_err(|reason| format!("auth-failed: {reason}"))
+        .map_err(|reason| if reason == crate::blacklist::LIST_UNKNOWN { reason.to_owned() } else { format!("auth-failed: {reason}") })
 }
 
 async fn authorize_socket_identity(
@@ -663,7 +665,7 @@ async fn authorize_socket_identity(
         .await.map_err(|_| "account access unavailable; please sign in again")?;
     let blacklist = state.app.get_blacklist().await.ok_or("ban enforcement unavailable")?;
     if blacklist.is_user_banned(identity.user_id).await.is_some() {
-        return Err("account banned from this server");
+        return Err(if blacklist.only_the_owner_gets_in() { crate::blacklist::LIST_UNKNOWN } else { "account banned from this server" });
     }
     // An account that cannot be read right now is asked to try again: taking a
     // member for a guest would cut the member's lists for this whole visit.
@@ -1032,6 +1034,7 @@ pub async fn reap_disconnected_guests(state: &SioState) -> usize {
 #[doc(hidden)]
 pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> usize {
     if crate::guest_departure::keeps_absent_guests(&state.app, now_micros).await { return 0; }
+    if state.app.get_blacklist().await.is_some_and(|list| list.excuses_absence(now_micros, GUEST_REAP_GRACE_MICROS)) { return 0; }
     let Ok(users) = state.app.wdb.list_users().await else {
         tracing::warn!("[guest-reap] list_users failed; skipping pass");
         return 0;

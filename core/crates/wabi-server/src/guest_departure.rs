@@ -306,6 +306,9 @@ pub(crate) fn is_guest_row(user: &wabidb::domain::User) -> bool {
 /// touched.
 #[doc(hidden)]
 pub async fn enforce_guest_admission_at(app: &Arc<AppState>, now_micros: i64) -> usize {
+    // Nobody joins while the server misses a file, which is no choice against guests: those
+    // who have a sign-in go on afterwards. Until then none of them gets in.
+    if app.get_blacklist().await.is_some_and(|list| list.only_the_owner_gets_in()) { return 0; }
     match evaluate_at(app, now_micros).await {
         GuestStanding::Open => return 0,
         GuestStanding::Notice { deadline_micros } => {

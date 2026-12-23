@@ -157,6 +157,41 @@ pub fn plain_message_addresses(message: &mut Value) {
     }
 }
 
+/// The short address of an upload that was written with the whole address of this server.
+/// `host` is the address the sender's app reaches the server by, as in its `Host` header.
+/// Nobody else's address passes: scheme, host and port have to fit, and nothing stands
+/// before or between them.
+fn short_address<'a>(address: &'a str, host: &str) -> Option<&'a str> {
+    let (scheme, rest) = address.split_once("://")?;
+    let port = match scheme.to_ascii_lowercase().as_str() { "https" => ":443", "http" => ":80", _ => return None };
+    let at = rest.find('/')?;
+    let bare = |host: &str| host.to_ascii_lowercase().strip_suffix(port).map_or_else(|| host.to_ascii_lowercase(), str::to_owned);
+    (!host.is_empty() && bare(&rest[..at]) == bare(host)).then_some(&rest[at..])
+}
+
+/// Attachments of a message a client sends, in place: a file of this server under the whole
+/// address of this server gets its short address. Under the whole one it would not be closed
+/// when the message is deleted, because that names a file of any server. Every other address
+/// and all other words stay as they are.
+pub(crate) async fn shorten_own_attachments(state: &AppState, host: &str, message: &mut Value) {
+    let mut short = Vec::new();
+    let files = message.get("files").and_then(Value::as_array).map_or(0, |files| files.len().min(crate::message_content::MAX_FILES));
+    for place in std::iter::once(String::new()).chain((0..files).map(|at| format!("/files/{at}"))) {
+        for key in ["fileUrl", "file_url"] {
+            let field = format!("{place}/{key}");
+            let Some(address) = message.pointer(&field).and_then(Value::as_str).and_then(|address| short_address(address, host)) else { continue };
+            // What is no file of this server may be one of another at the same address.
+            let Some(name) = upload_name(address) else { continue };
+            if state.upload_registry.get(name).await.is_some() {
+                short.push((field, address.to_owned()));
+            }
+        }
+    }
+    for (field, address) in short {
+        if let Some(value) = message.pointer_mut(&field) { *value = Value::String(address); }
+    }
+}
+
 /// Writes that name an upload, seen by a close that is looking for uses.
 ///
 /// A write holds `gate` for reading from before it is noted until it is saved.

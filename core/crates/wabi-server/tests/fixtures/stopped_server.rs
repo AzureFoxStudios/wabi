@@ -51,6 +51,12 @@ impl Running {
             .send().await.unwrap().json().await.unwrap()
     }
 
+    /// End it as a power cut does.
+    pub fn kill(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+
     /// Stop it as a service manager does. How long it took.
     pub async fn stop(&mut self) -> Duration {
         let _ = std::fs::remove_file(self.snapshot());

@@ -14,7 +14,7 @@ const MAX_NAME: usize = 512;
 /// A file system allows 255 characters, which can take three bytes each.
 const MAX_FILE_NAME: usize = 1024;
 /// Far above a hand-picked selection; the app itself sets no limit.
-const MAX_FILES: usize = 500;
+pub(crate) const MAX_FILES: usize = 500;
 const MAX_ENTITIES: usize = 200;
 const MAX_ENTITIES_JSON: usize = 64 * 1024;
 
