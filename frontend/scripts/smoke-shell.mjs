@@ -17,7 +17,32 @@
  * the server Welcome hub, which has its own header and no StageBar.
  */
 export async function waitForAppShell(page, { timeout = 60000 } = {}) {
+	await page.locator('.main-content .chat-surface, .owner-setup').first().waitFor({ state: 'visible', timeout });
+	await skipOwnerSetup(page);
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
+}
+
+/**
+ * The owner of a new server is taken to the first-time set-up. A check that is about something else
+ * skips it with its button, as a person would. For everybody else this does nothing. A person who
+ * already did something is not taken there, so waiting for it ends after a while.
+ */
+export async function skipOwnerSetup(page) {
+	const pending = await page.evaluate(async () => {
+		for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) {
+			if (!key.startsWith('wabi_auth_token:')) continue;
+			const server = decodeURIComponent(key.slice('wabi_auth_token:'.length));
+			const answer = await fetch(`${server}/api/server-center/reception`, { headers: { Authorization: `Bearer ${store.getItem(key)}` } }).then((response) => response.json(), () => null).catch(() => null);
+			if (answer?.ownerSetupPending === true) return true;
+		}
+		return false;
+	}).catch(() => false);
+	const setup = page.locator('.owner-setup');
+	if (!pending || !(await setup.waitFor({ timeout: 6000 }).then(() => true, () => false))) return;
+	const noted = page.waitForResponse((response) => response.url().endsWith('/owner-setup/done'), { timeout: 10000 });
+	await setup.locator('.leave button').last().click();
+	await noted;
+	await setup.waitFor({ state: 'detached' });
 }
 
 /**

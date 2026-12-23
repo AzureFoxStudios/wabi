@@ -9,12 +9,13 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { tryRefresh } from '$lib/api/authRefresh';
 	import { adminSectionsFor, canManageServer, resolveAdminSection, type AdminSection } from '$lib/adminNavigation';
-	import { adminSection } from '$lib/adminNavigationState';
+	import { adminSection, openOwnerSetup, ownerSetup } from '$lib/adminNavigationState';
 	import { createAdminDashboardResource, emptyAdminSnapshot, AdminDashboardAccessError } from '$lib/adminDashboardResource';
 	import type { WorkspacePanelIcon as IconName } from '$lib/workspacePanels';
 	import WorkspacePanelIcon from './WorkspacePanelIcon.svelte';
 	import OverviewSection from './admin/OverviewSection.svelte';
 	import ServerRulesOverview from './admin/ServerRulesOverview.svelte';
+	import OwnerSetupWalkthrough from './admin/OwnerSetupWalkthrough.svelte';
 	import ReportHandlingRow from './admin/ReportHandlingRow.svelte';
 	import ServerHealthSection from './admin/ServerHealthSection.svelte';
 	import ModerationCenter from './admin/ModerationCenter.svelte';
@@ -24,9 +25,13 @@
 	import SafetyRulesPanel from './admin/SafetyRulesPanel.svelte';
 	import PrivacyCenter from './admin/PrivacyCenter.svelte';
 	import BotActivityLogRow from './admin/BotActivityLogRow.svelte';
+	import BotBlobDownloadsRow from './admin/BotBlobDownloadsRow.svelte';
 	import StorageCenter from './admin/StorageCenter.svelte';
 	import InfrastructureCenter from './admin/InfrastructureCenter.svelte';
 	import AdminWorkspace from './AdminWorkspace.svelte';
+
+	/** `onFirstSetupClosed`: the owner of a new server finished or skipped the set-up that opened by itself. */
+	let { onFirstSetupClosed }: { onFirstSetupClosed?: () => void } = $props();
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
 		overview: 'activity', rules: 'admin', moderation: 'admin', safety: 'admin', privacy: 'settings', runtime: 'activity', users: 'users', roles: 'admin',
@@ -95,6 +100,22 @@
 		adminSection.set(destination);
 	}
 
+	/** The server and account the set-up was opened for. For any other it closes and sends nothing. */
+	let setupFor: string | null = null;
+	const setupRealm = $derived(JSON.stringify([$activeServerUrl, $currentUser?.dbUserId ?? null]));
+	const setupShown = $derived($ownerSetup !== 'closed' && role === 'owner');
+	$effect.pre(() => {
+		if (!setupShown) { if ($ownerSetup === 'closed') setupFor = null; }
+		else if (setupFor === null) setupFor = setupRealm;
+		if (setupFor !== null && setupFor !== setupRealm) { setupFor = null; closeSetup(true); }
+	});
+	function closeSetup(moved = false): void {
+		const first = $ownerSetup === 'first';
+		ownerSetup.set('closed');
+		if (moved) layoutStore.setCenterPanelView('chat');
+		else if (first) onFirstSetupClosed?.();
+	}
+
 	async function back(): Promise<void> {
 		layoutStore.setCenterPanelView('chat');
 		await tick();
@@ -102,9 +123,18 @@
 		document.querySelector<HTMLButtonElement>('.stage-bar .w-folio [role="tab"][tabindex="0"], .stage-bar .w-folio-trigger')?.focus();
 	}
 
-	onMount(() => { document.querySelector<HTMLButtonElement>('.admin-back-btn')?.focus(); });
+	onMount(() => {
+		document.querySelector<HTMLButtonElement>('.admin-back-btn')?.focus();
+		// Leaving Admin any other way ends it here; on a new server it is offered again next time.
+		return () => ownerSetup.set('closed');
+	});
 </script>
 
+{#if setupShown}
+<div class="admin-center-stage">
+	<OwnerSetupWalkthrough {role} first={$ownerSetup === 'first'} onClose={() => closeSetup()} />
+</div>
+{:else}
 <div class="admin-center-stage admin-workbench">
 	<aside class="admin-sidebar" aria-label={$_('admin_stage.title')}>
 		<div class="admin-sidebar-header">
@@ -141,7 +171,7 @@
 				{#if section === 'overview'}
 					<OverviewSection stats={snapshot.stats} loading={snapshot.loading} {stale} onNavigate={navigate} />
 				{:else if section === 'rules'}
-					{#key JSON.stringify([$activeServerUrl, accountId, role])}<ServerRulesOverview {role} onNavigate={navigate} />{/key}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<ServerRulesOverview {role} onNavigate={navigate} onReviewSetup={() => openOwnerSetup('again')} />{/key}
 				{:else if section === 'moderation'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}
 						{#if canManageServer(role)}<CommunityRulesPanel />{/if}
@@ -155,6 +185,7 @@
 				{:else if section === 'privacy'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}<PrivacyCenter /><BotActivityLogRow />{/key}
 				{:else if section === 'storage'}
+					<BotBlobDownloadsRow />
 					<StorageCenter />
 					{:else if section === 'infrastructure'}
 						{#key JSON.stringify([$activeServerUrl, accountId, role])}<InfrastructureCenter owner={role === 'owner'} />{/key}
@@ -169,3 +200,4 @@
 		</main>
 	</div>
 </div>
+{/if}

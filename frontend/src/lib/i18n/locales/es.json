@@ -9522,7 +9522,7 @@
     "summary_title": "Resumen",
     "summary_not_strictest": "Siguen con una opción predeterminada que no es la más estricta",
     "summary_line": "{rule}: {now}. Más estricta: {choice}.",
-    "unsaved_title": "Sin guardar todavía: {parts}",
+    "unsaved_title": "Sin guardar todavía: {parts}.",
     "unsaved_text": "Si cierras ahora, se pierde lo que cambiaste ahí.",
     "go_back": "Volver",
     "close_without": "Cerrar sin guardar esto",

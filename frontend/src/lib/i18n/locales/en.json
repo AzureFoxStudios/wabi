@@ -9522,7 +9522,7 @@
     "summary_title": "Summary",
     "summary_not_strictest": "Still on a default that is not the strictest choice",
     "summary_line": "{rule}: {now}. Stricter: {choice}.",
-    "unsaved_title": "Not saved yet: {parts}",
+    "unsaved_title": "Not saved yet: {parts}.",
     "unsaved_text": "If you close now, what you changed there is lost.",
     "go_back": "Go back",
     "close_without": "Close without saving these",

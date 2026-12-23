@@ -127,8 +127,8 @@
     }
   ],
   "noStep": {
-    "join_mode": "The first sign-in screen asks this a moment earlier. It is in Settings › Admin.",
-    "guest_access": "The first sign-in screen asks this a moment earlier. It is in Settings › Admin.",
+    "join_mode": "The first sign-in screen asks this a moment earlier; a server hosted by the desktop app takes people by invitation only. It is in Settings › Admin.",
+    "guest_access": "The first sign-in screen asks this a moment earlier; a server hosted by the desktop app takes people by invitation only. It is in Settings › Admin.",
     "raid_mode": "An emergency switch with an end time, not a set-up choice.",
     "rules_acknowledgement": "Part of the rules editor, which the Rules part shows as it is.",
     "desk_before_sign_in": "The desk is empty on day one. The Rules part says where the desk is; the switch is beside it.",
