@@ -11,6 +11,9 @@
 //!
 //! `<data_dir>/ai_connections.json` holds SHA-256 hashes of session tokens, never
 //! a token. With no connection in it, every `/mcp` address answers 404.
+//!
+//! A refresh token works once. Whoever sends a used one shows that two parties
+//! hold the tokens of that sign-in, so the sign-in ends (`refuse_used`).
 
 use anyhow::{bail, Context, Result};
 use rand::RngCore;
@@ -30,6 +33,9 @@ use tokio::sync::RwLock;
 pub const FILE: &str = "ai_connections.json";
 pub const ACCESS_SECONDS: i64 = 60 * 60;
 pub const REFRESH_SECONDS: i64 = 60 * 24 * 60 * 60;
+/// So long after it was used, the latest used refresh token is only refused: an
+/// app whose answer got lost asks again. Later than that the sign-in ends.
+pub const REPEAT_SECONDS: i64 = 60;
 /// An approval is redeemed by the waiting app at once, or never.
 pub const CODE_SECONDS: i64 = 60;
 const MAX_CONNECTIONS: usize = 512;
@@ -125,18 +131,112 @@ pub struct Session {
     pub refresh_expires: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What is known of the used refresh tokens of one sign-in. Every token after
+/// the first is `<the first>.<something new>`, so the hash of the first is
+/// enough to know them all, however often an app renews.
+#[derive(Debug, Clone)]
+struct Used {
+    connection_id: String,
+    user_id: i64,
+    /// Hash of the first refresh token of the sign-in.
+    first_hash: String,
+    /// Hash of the latest used one, and when it was used.
+    last_hash: String,
+    last_at: i64,
+    /// The sign-in: the hash of its refresh token that is good now.
+    refresh_hash: String,
+    refresh_expires: i64,
+}
+
+/// In the file a `Used` is a session of a connection that cannot exist: a server
+/// from before it starts with the file, never finds that session and drops it
+/// when it expires. A new field would keep that server from starting at all.
+const USED: &str = "used:";
+
+impl From<Used> for Session {
+    fn from(used: Used) -> Self {
+        Self {
+            connection_id: format!("{USED}{}", used.connection_id),
+            user_id: used.user_id,
+            client: used.last_hash,
+            approved_at: used.last_at,
+            access_hash: used.first_hash,
+            access_expires: 0,
+            refresh_hash: used.refresh_hash,
+            refresh_expires: used.refresh_expires,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Data {
+struct Stored {
     version: u32,
     connections: Vec<Connection>,
     sessions: Vec<Session>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "Stored", into = "Stored")]
+struct Data {
+    version: u32,
+    connections: Vec<Connection>,
+    sessions: Vec<Session>,
+    used: Vec<Used>,
+}
+
 impl Default for Data {
     fn default() -> Self {
-        Self { version: 1, connections: vec![], sessions: vec![] }
+        Self { version: 1, connections: vec![], sessions: vec![], used: vec![] }
     }
+}
+
+impl From<Stored> for Data {
+    fn from(stored: Stored) -> Self {
+        let (mut sessions, mut used) = (vec![], vec![]);
+        for session in stored.sessions {
+            match session.connection_id.strip_prefix(USED) {
+                Some(connection) => used.push(Used {
+                    connection_id: connection.to_owned(),
+                    user_id: session.user_id,
+                    first_hash: session.access_hash,
+                    last_hash: session.client,
+                    last_at: session.approved_at,
+                    refresh_hash: session.refresh_hash,
+                    refresh_expires: session.refresh_expires,
+                }),
+                None => sessions.push(session),
+            }
+        }
+        Self { version: stored.version, connections: stored.connections, sessions, used }
+    }
+}
+
+impl From<Data> for Stored {
+    fn from(data: Data) -> Self {
+        let mut sessions = data.sessions;
+        sessions.extend(data.used.into_iter().map(Session::from));
+        Self { version: data.version, connections: data.connections, sessions }
+    }
+}
+
+impl Data {
+    /// What was used of the sign-in that this token once belonged to, when the
+    /// token is not the one that is good now.
+    fn used_of(&self, connection_id: &str, token: &str) -> Option<&Used> {
+        let (first, whole) = (hash(first_of(token)), hash(token));
+        self.used.iter().find(|used| used.connection_id == connection_id && used.first_hash == first && used.refresh_hash != whole)
+    }
+}
+
+/// The first refresh token of the sign-in that `token` belongs to.
+fn first_of(token: &str) -> &str {
+    token.split_once('.').map_or(token, |(first, _)| first)
+}
+
+/// A repeat that a lost answer explains. A clock that was put back counts too.
+fn is_lost_answer(used: &Used, token: &str, now: i64) -> bool {
+    used.last_hash == hash(token) && now.abs_diff(used.last_at) <= REPEAT_SECONDS as u64
 }
 
 /// One Allow, waiting for the app that asked. Memory only.
@@ -352,18 +452,50 @@ impl AiConnections {
     /// Exchange a refresh token for a new pair. The old pair ends at once.
     pub async fn renew(&self, connection_id: &str, token: &str) -> Result<Option<Tokens>> {
         let (id, wanted) = (connection_id.to_owned(), hash(token));
+        let first = first_of(token).to_owned();
         self.change(move |data| {
             let Some(session) = data.sessions.iter_mut()
                 .find(|s| s.connection_id == id && s.refresh_hash == wanted && s.refresh_expires > now())
             else {
                 return Ok(None);
             };
-            let tokens = Tokens { access: secret(), refresh: secret() };
+            let tokens = Tokens { access: secret(), refresh: format!("{first}.{}", secret()) };
             session.access_hash = hash(&tokens.access);
             session.access_expires = now() + ACCESS_SECONDS;
             session.refresh_hash = hash(&tokens.refresh);
             session.refresh_expires = now() + REFRESH_SECONDS;
+            let used = Used {
+                connection_id: id,
+                user_id: session.user_id,
+                first_hash: hash(&first),
+                last_hash: wanted.clone(),
+                last_at: now(),
+                refresh_hash: session.refresh_hash.clone(),
+                refresh_expires: session.refresh_expires,
+            };
+            data.used.retain(|u| u.refresh_hash != wanted);
+            data.used.push(used);
             Ok(Some(tokens))
+        })
+        .await
+    }
+
+    /// A refresh token that is not good now was sent. If it is a used one of a
+    /// sign-in that still goes on, the app or somebody who took its tokens sent
+    /// it, and nobody can tell which: the sign-in ends for both (RFC 6819
+    /// 5.2.2.3). A lost answer is no reason (`REPEAT_SECONDS`). The member whose
+    /// sign-in ended, if one did.
+    pub async fn refuse_used(&self, connection_id: &str, token: &str) -> Result<Option<i64>> {
+        // Looked at first, so that a made-up token never writes the file.
+        let ends = |data: &Data, token: &str, id: &str| data.used_of(id, token).filter(|used| !is_lost_answer(used, token, now())).cloned();
+        if ends(&*self.data.read().await, token, connection_id).is_none() {
+            return Ok(None);
+        }
+        let (id, token) = (connection_id.to_owned(), token.to_owned());
+        self.change(move |data| {
+            let Some(used) = ends(data, &token, &id) else { return Ok(None) };
+            data.sessions.retain(|s| s.connection_id != id || s.refresh_hash != used.refresh_hash);
+            Ok(Some(used.user_id))
         })
         .await
     }
@@ -401,6 +533,9 @@ impl AiConnections {
                 let now = now();
                 candidate.sessions.retain(|s| s.refresh_expires > now);
                 let result = edit(&mut candidate)?;
+                // What was used goes with its sign-in.
+                let Data { sessions, used, .. } = &mut candidate;
+                used.retain(|u| sessions.iter().any(|s| s.connection_id == u.connection_id && s.refresh_hash == u.refresh_hash));
                 persist(&path, &candidate, &healthy)?;
                 *guard = candidate;
                 Ok(result)
@@ -475,6 +610,103 @@ mod tests {
         assert_eq!(connection.reach, Reach::WholeServer);
         assert_eq!(serde_json::to_value(&connection).unwrap(), entry("a", "*"));
         assert_eq!(serde_json::to_value(Data::default()).unwrap()["version"], 1);
+    }
+
+    fn approval() -> Approval {
+        Approval {
+            connection_id: "a".into(), user_id: 5, client: "app".into(), redirect_uri: String::new(),
+            challenge: String::new(), approved_at: now(),
+        }
+    }
+
+    /// The same file in a new process, with the last use so many seconds longer ago.
+    fn restarted(old: &AiConnections, seconds: i64) -> AiConnections {
+        let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&old.path).unwrap()).unwrap();
+        for session in file["sessions"].as_array_mut().unwrap() {
+            if session["connectionId"].as_str().unwrap().starts_with(USED) {
+                session["approvedAt"] = (session["approvedAt"].as_i64().unwrap() - seconds).into();
+            }
+        }
+        std::fs::write(&old.path, file.to_string()).unwrap();
+        AiConnections::load(old.path.parent().unwrap(), Default::default()).unwrap()
+    }
+
+    fn kept() -> (tempfile::TempDir, AiConnections) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = serde_json::json!({"version": 1, "connections": [entry("a", "ch_1")], "sessions": []});
+        std::fs::write(dir.path().join(FILE), file.to_string()).unwrap();
+        let store = AiConnections::load(dir.path(), Default::default()).unwrap();
+        (dir, store)
+    }
+
+    #[tokio::test]
+    async fn the_latest_used_token_ends_the_sign_in_only_after_a_minute() {
+        let (_dir, store) = kept();
+        let first = store.open(approval()).await.unwrap();
+        let second = store.renew("a", &first.refresh).await.unwrap().unwrap();
+        // Asked again within the minute, any number of times, also after a restart.
+        for store in [&store, &restarted(&store, 0), &restarted(&store, REPEAT_SECONDS - 5)] {
+            for _ in 0..3 {
+                assert_eq!(store.refuse_used("a", &first.refresh).await.unwrap(), None);
+            }
+            assert!(store.by_access("a", &second.access).await.is_some());
+        }
+        // A repeat does not make the minute longer.
+        let later = restarted(&store, 10);
+        assert_eq!(later.refuse_used("a", &first.refresh).await.unwrap(), Some(5));
+        assert!(later.by_access("a", &second.access).await.is_none());
+        assert!(later.by_refresh("a", &second.refresh).await.is_none());
+        let after = restarted(&later, 0);
+        assert!(after.data.read().await.sessions.is_empty() && after.data.read().await.used.is_empty());
+    }
+
+    #[tokio::test]
+    async fn every_used_token_is_known_without_keeping_them_all() {
+        let (_dir, store) = kept();
+        let mut tokens = vec![store.open(approval()).await.unwrap().refresh];
+        for _ in 0..40 {
+            tokens.push(store.renew("a", tokens.last().unwrap()).await.unwrap().unwrap().refresh);
+        }
+        let file = std::fs::read_to_string(&store.path).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&file).unwrap()["sessions"].as_array().unwrap().len(), 2);
+        for part in tokens.iter().flat_map(|token| token.split('.')) {
+            assert!(!file.contains(part), "a token is in the file");
+        }
+        for made_up in ["", ".", "x", &format!("{}.x", hash("x"))] {
+            assert_eq!(store.refuse_used("a", made_up).await.unwrap(), None);
+        }
+        assert_eq!(store.refuse_used("b", &tokens[0]).await.unwrap(), None, "another connection");
+        assert_eq!(store.refuse_used("a", &tokens[40]).await.unwrap(), None, "the one that is good now");
+        assert_eq!(store.refuse_used("a", &tokens[7]).await.unwrap(), Some(5));
+        assert!(store.renew("a", &tokens[40]).await.unwrap().is_none());
+    }
+
+    /// `Session` as the version before knew it: these fields and no others.
+    #[tokio::test]
+    async fn files_go_both_ways_between_this_version_and_the_one_before() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Before {
+            connection_id: String, user_id: i64, client: String, approved_at: i64,
+            access_hash: String, access_expires: i64, refresh_hash: String, refresh_expires: i64,
+        }
+        let (dir, _) = kept();
+        let old = "ab".repeat(32);
+        let file = serde_json::json!({"version": 1, "connections": [entry("a", "ch_1")], "sessions": [{
+            "connectionId": "a", "userId": 5, "client": "app", "approvedAt": 1, "accessHash": hash("x"), "accessExpires": now() + 60,
+            "refreshHash": hash(&old), "refreshExpires": now() + 60,
+        }]});
+        std::fs::write(dir.path().join(FILE), file.to_string()).unwrap();
+        let store = AiConnections::load(dir.path(), Default::default()).unwrap();
+        let next = store.renew("a", &old).await.unwrap().expect("a sign-in from before goes on");
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&store.path).unwrap()).unwrap();
+        let sessions: Vec<Before> = serde_json::from_value(file["sessions"].clone()).unwrap();
+        assert_eq!(file.as_object().unwrap().len(), 3);
+        // It finds the sign-in by the whole token, as ever, and nothing else.
+        let found: Vec<_> = sessions.iter().filter(|s| s.connection_id == "a").collect();
+        assert!(found.len() == 1 && found[0].refresh_hash == hash(&next.refresh));
+        assert_eq!(restarted(&store, 120).refuse_used("a", &old).await.unwrap(), Some(5));
     }
 
     #[test]
