@@ -1936,7 +1936,8 @@
     "cause_bio": "El servidor no aceptó ese «Sobre mí».",
     "cause_other": "El servidor no lo guardó. Inténtalo de nuevo en un momento.",
     "not_confirmed": "Sin confirmar.",
-    "not_saved": "No se guardó."
+    "not_saved": "No se guardó.",
+    "no_email_recovery_owner": "No hay recuperación por correo electrónico y nadie más puede restablecer la contraseña del propietario. Guarda códigos de recuperación: se crean en Administración › Personas."
   },
   "jump_palette": {
     "ph_channels": "Buscar canales",
@@ -4326,7 +4327,8 @@
     "reload": "Recargar",
     "staff_rank_note": "Rango del equipo. Se asigna en Personas; nunca se elige por cuenta propia.",
     "self_pick": "Los miembros pueden elegir este rol por sí mismos en Bienvenida",
-    "rooms_note": "Solo quienes tienen el rol pueden ver y usar la sala. Los moderadores, los administradores y el propietario siempre pueden abrirla. Para una sala que los moderadores no deban ver, pon su rango mínimo en Administrador en Canales."
+    "rooms_note": "Solo quienes tienen el rol pueden ver y usar la sala. Los moderadores, los administradores y el propietario siempre pueden abrirla. Para una sala que los moderadores no deban ver, pon su rango mínimo en Administrador en Canales.",
+    "voice_room": "Sala de voz"
   },
   "compression": {
     "na": "n/d",
@@ -9914,7 +9916,7 @@
     "intro_admins": "Los administradores te ayudan a llevar el servidor. Solo tú nombras a un administrador, así que también puedes decidir esto más tarde.",
     "intro_moderators": "Los moderadores cuidan las salas en el día a día y están por debajo de los administradores.",
     "intro_guests": "Los invitados son visitantes sin cuenta. Si pueden entrar o no se decide en {place}.",
-    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo no tiene ninguno; los añades tú.",
+    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo tiene uno, hermes-bot, que no hace nada hasta que le conectes un programa.",
     "about_staff_peer_actions": "Desactivado: un administrador no puede silenciar ni suspender a otro administrador ni quitarle el rol; solo tú puedes. Activado: pueden hacérselo entre ellos, nunca a ti.",
     "about_channel_deletion": "Eliminar un canal lo quita, con sus mensajes, para todos, y la aplicación no puede recuperarlo.",
     "about_word_filters_for_admins": "Los filtros de palabras actúan sobre mensajes con palabras que apuntas en {place}. Un servidor nuevo no tiene ninguno, así que esto importa cuando añadas alguno.",

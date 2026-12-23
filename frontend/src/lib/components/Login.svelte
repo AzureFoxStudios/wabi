@@ -348,7 +348,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				{:else}
 					<div class="login-introduction">
 						<p class="login-kicker">{$_('login.kicker')}</p>
-						<h1>{$_('login.intro_title_1')}<br class="login-heading-break" />{$_('login.intro_title_2')}</h1>
+						<h1>{$_('login.intro_title_1')}{' '}<br class="login-heading-break" />{$_('login.intro_title_2')}</h1>
 						<p class="login-description">{$_('login.description')}</p>
 						<ul class="login-capabilities" aria-label={$_('login.capabilities_label')}>
 							<li><span aria-hidden="true">01</span> {$_('login.cap_1')}</li>

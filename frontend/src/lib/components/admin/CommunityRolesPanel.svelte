@@ -22,6 +22,8 @@
 	let loading = $state(true);
 	let saving = $state(false);
 	let error = $state('');
+	/** The error came from Save, so it belongs beside that button. */
+	let saveFailed = $state(false);
 	let saved = $state('');
 	/** Unsaved edits on this screen: a change made elsewhere must not replace them. */
 	let dirty = $state(false);
@@ -41,7 +43,7 @@
 	}
 
 	async function refresh(server = $activeServerUrl) {
-		loading = true; error = '';
+		loading = true; error = ''; saveFailed = false;
 		try {
 			const data = await request('/community-roles', {}, server);
 			if (server !== $activeServerUrl) return;
@@ -75,7 +77,7 @@
 	}
 	async function save() {
 		const server = $activeServerUrl;
-		saving = true; error = ''; saved = '';
+		saving = true; error = ''; saveFailed = false; saved = '';
 		try {
 			const currentRoomIds = new Set(rooms.map(room => room.id));
 			const data = await request('/community-roles', { method: 'PUT', body: JSON.stringify({
@@ -90,7 +92,9 @@
 			onsaved?.();
 			void refreshRoleHolders();
 		} catch (cause) {
-			if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('community_roles.save_failed');
+			if (server !== $activeServerUrl) return;
+			saveFailed = true;
+			error = cause instanceof Error ? cause.message : $_('community_roles.save_failed');
 		} finally { if (server === $activeServerUrl) saving = false; }
 	}
 
@@ -110,8 +114,7 @@
 <details class="community-roles" open>
 	<summary><strong>{$_('community_roles.summary_title')}</strong><span>{$_('community_roles.summary_hint')}</span></summary>
 	<p>{$_('community_roles.description')}</p>
-	{#if error}<p class="error" role="alert">{error}</p>{/if}
-	{#if saved}<p role="status">{saved}</p>{/if}
+	{#if error && !saveFailed}<p class="error" role="alert">{error}</p>{/if}
 	{#if loading}<p>{$_('community_roles.loading')}</p>{:else}
 		<div class="role-list">
 			{#each staffRanks as rank (rank)}
@@ -133,7 +136,7 @@
 			<p class="mods-note">{$_('community_roles.rooms_note')}</p>
 			<div class="room-list">
 				{#each rooms as room (room.id)}
-					<label><span>#{room.name}{#if room.description}<small>{room.description}</small>{/if}</span>
+					<label><span>{room.type === 'voice' ? '' : '#'}{room.name}{#if room.type === 'voice'}<small>{$_('community_roles.voice_room')}</small>{/if}{#if room.description}<small>{room.description}</small>{/if}</span>
 						<select class="w-field" aria-label={$_('community_roles.room_role_label', { values: { name: room.name } })} value={channelRoles[room.id] ?? ''} onchange={event => { channelRoles = { ...channelRoles, [room.id]: event.currentTarget.value }; saved = ''; dirty = true; }}>
 							<option value="">{$_('community_roles.no_role_required')}</option>
 							{#each roles as role (role.id)}<option value={role.id}>{role.name || $_('community_roles.unnamed')}</option>{/each}
@@ -142,7 +145,9 @@
 				{/each}
 			</div>
 		{/if}
-		<div class="actions"><button class="w-btn w-btn--primary save" type="button" onclick={save} disabled={saving || roles.some(role => !role.name.trim())}>{saving ? $_('community_roles.saving') : $_('community_roles.save_roles')}</button><button type="button" class="w-btn" onclick={() => refresh()} disabled={saving}>{$_('community_roles.reload')}</button></div>
+		<!-- Beside the button: the list above it can be longer than the screen. -->
+		{#if error && saveFailed}<p class="error" role="alert">{error}</p>{/if}
+		<div class="actions"><button class="w-btn w-btn--primary save" type="button" onclick={save} disabled={saving || roles.some(role => !role.name.trim())}>{saving ? $_('community_roles.saving') : $_('community_roles.save_roles')}</button><button type="button" class="w-btn" onclick={() => refresh()} disabled={saving}>{$_('community_roles.reload')}</button>{#if saved}<span class="saved" role="status">{saved}</span>{/if}</div>
 	{/if}
 </details>
 
@@ -159,7 +164,8 @@
 	.room-list label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-text); font: var(--w-t-label); }
 	.room-list small { display: block; margin-top: 2px; }
 	.room-list select { flex: none; width: 200px; }
-	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+	.saved { color: var(--w-text); font: var(--w-t-small); }
+	.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 	.error { color: var(--w-danger); }
 	.role-row--fixed { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
 	.role-row--fixed strong { color: var(--w-text); font: var(--w-t-label); }

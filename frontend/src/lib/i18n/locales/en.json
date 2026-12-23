@@ -1936,7 +1936,8 @@
     "cause_bio": "The server did not accept that About me.",
     "cause_other": "The server did not save it. Try again in a moment.",
     "not_confirmed": "Not confirmed.",
-    "not_saved": "Not saved."
+    "not_saved": "Not saved.",
+    "no_email_recovery_owner": "There is no email recovery, and nobody else can reset the owner's password. Keep recovery codes: you make them in Admin › People."
   },
   "jump_palette": {
     "ph_channels": "Search channels",
@@ -4326,7 +4327,8 @@
     "reload": "Reload",
     "staff_rank_note": "Staff rank. Given in People, never self-picked.",
     "self_pick": "Members can pick this role themselves in Welcome",
-    "rooms_note": "Only people holding the role can see and use the room. Moderators, admins and the owner can always open it. For a room moderators must not see, set its minimum rank to Admin in Channels instead."
+    "rooms_note": "Only people holding the role can see and use the room. Moderators, admins and the owner can always open it. For a room moderators must not see, set its minimum rank to Admin in Channels instead.",
+    "voice_room": "Voice room"
   },
   "compression": {
     "na": "n/a",
@@ -9914,7 +9916,7 @@
     "intro_admins": "Admins help you run the server. Only you make somebody an admin, so you can also decide this later.",
     "intro_moderators": "Moderators look after the rooms day to day and rank below admins.",
     "intro_guests": "Guests are visitors without an account. Whether they may come in at all is under {place}.",
-    "intro_bots": "Bots are accounts for programs. A new server has none; you add them yourself.",
+    "intro_bots": "Bots are accounts for programs. A new server has one, hermes-bot, which does nothing until you connect a program to it.",
     "about_staff_peer_actions": "Off: an admin cannot mute another admin, time them out or take their role away; only you can. On: they can do it to each other, never to you.",
     "about_channel_deletion": "Deleting a channel takes it and its messages away for everyone, and the app cannot bring it back.",
     "about_word_filters_for_admins": "Word filters act on messages with words you list under {place}. A new server has none, so this matters once you add some.",
