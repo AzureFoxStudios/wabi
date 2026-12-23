@@ -61,10 +61,12 @@ YOUR_DOMAIN {
         # img-src uses broad https: for media previews (e.g. Giphy) because
         # preview URLs come from multiple hosts; script/frame are pinned to
         # the specific vendors used by the shipped integrations.
-        # WARNING: a deploy note says the app stays on "Starting Wabi" when
-        # script-src has no 'unsafe-eval', and this line has none. If that
-        # happens, take the line from Caddyfile.proxy, which has it.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com https://www.youtube-nocookie.com https://esm.sh; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: stun: turn: https: blob:; media-src 'self' blob: data: mediastream:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://www.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
+        # 'wasm-unsafe-eval' lets the browser run WebAssembly: without it, calls
+        # that go through this server have no sound. Two kinds of drawing, STEP
+        # and IGES, need more: their viewer turns text into code. To open them,
+        # write 'unsafe-eval' in its place. That allows any text to become code,
+        # so leave it out if nobody here opens such files. Caddyfile.proxy has it.
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.youtube.com https://www.youtube-nocookie.com https://esm.sh; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: stun: turn: https: blob:; media-src 'self' blob: data: mediastream:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://www.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
         # Feature permissions — allow self for calling (camera/mic) and maps (geolocation)
         Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
     }
