@@ -444,6 +444,13 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/admin/recovery-codes",
+   "handler": "unused_recovery_codes",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/admin/recovery-codes",
    "handler": "recovery_codes",
@@ -895,6 +902,13 @@
    "method": "POST",
    "path": "/bot/keys-after-handover/known",
    "handler": "handle_keys_known",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/list",
+   "handler": "handle_list_bots",
    "source": "core/crates/wabi-server/src/api/bots.rs",
    "gate": null
   },

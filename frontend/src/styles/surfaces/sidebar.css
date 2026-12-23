@@ -950,6 +950,11 @@
 	white-space: nowrap;
 	text-overflow: ellipsis;
 }
+@media (max-width: 480px) {
+	:root .create-channel-dialog .create-kind-hint {
+		white-space: normal;
+	}
+}
 :root .create-channel-dialog .create-nested {
 	margin-top: 8px;
 }
