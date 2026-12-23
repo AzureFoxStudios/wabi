@@ -310,7 +310,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 17.** Who sees reports, and who handles them?
   - Decided (your decision): Moderators keep seeing every report, as today. A setting chooses who handles reports: moderators and admins (the default) or admins only.
   - Then (the agent's choice, open to your correction): Moderators and admins handle reports until someone saves a different choice.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). A default the build uses. No commit named in these lines.
+  - Stands: Built: 2 tasks (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). Moderators and admins handle reports until the owner says admins only, in Admin, Moderation. Whether "admins only" should also stop moderators ending a timeout from a profile is open; until it is answered they still can.
 - **Question 18.** Can a staff member handle a report about their own message?
   - Decided (the agent's choice, open to your correction): Agent's reading: a staff member cannot open a report about their own message; they do not see who reported them and cannot close it. As built, such a report or safety flag is left out of that staff member's report list altogether. Changing its status or commenting on it is refused. The owner is exempt. Other staff still see every report in full.
   - Then (the agent's choice, open to your correction): A fixed rule, not a setting. A staff member sees nothing of a report about their own message. The case is left out of their list.
@@ -454,7 +454,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. The relay stays off at a private address.
   - Then (the agent's choice, open to your correction): Only what the script itself switched on. As built, launch.sh has two exceptions: after it has paused its own switch it cannot tell an operator's "false" from its own; and --reconfigure, or a missing or empty .env or frontend/.env, writes .env again from scratch and keeps no copy.
   - Then (the agent's choice, open to your correction): No. Nothing is tested from outside, so the start message names the ports.
-  - Stands: Partly built: 33 tasks; 24 built (8c4, 8c6, 8c7, 8c8), 6 queued (8c, 8h), 2 held. Round 8c4 (c117b1e, f37fcd7, b5edc54, docs 75bd0f3), repaired in 8c4 and 8c6. Closes hole execution-proxy#5. A wrong TURN_ALLOWED_PEER_IPS value stops the relay and keeps the last good file. The first four Windows script repairs are built (8c7); the rest follow in round 8c. AI reviewers read 8c7 and 8c8 afterwards; what they found was repaired on 22 December (merged at `e49173e`), not in `main` yet. Not tried with a real relay, Docker or Windows.
+  - Stands: Partly built: 33 tasks; 29 built (8c4, 8c6, 8c7, 8c8, and 22 December), 1 queued (8h), 2 held. Round 8c4 (c117b1e, f37fcd7, b5edc54, docs 75bd0f3), repaired in 8c4 and 8c6. Closes hole execution-proxy#5. A wrong TURN_ALLOWED_PEER_IPS value stops the relay and keeps the last good file. The first four Windows script repairs are built (8c7); the other five were built on 22 December (`368ac20`, 22 December; on the audit branch, not in `main`, not live). AI reviewers read 8c7 and 8c8 afterwards; what they found was repaired on 22 December (merged at `e49173e`), not in `main` yet. Not tried with a real relay, Docker or Windows.
 - **Sixth reply, question 14.** Should people who are not signed in keep seeing the call relay server's host and port?
   - You said: "14a"
   - Decided (your decision): No. The host and port are hidden until sign-in (14a in the sixth reply).
@@ -755,7 +755,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Pausing needs one confirm. Resuming needs the owner's password. Nothing is deleted. A settings file that cannot be read means bots are paused.
   - Then (the agent's choice, open to your correction): A Project run that was in progress needs a member to press resume afterwards. The switch does not stop a bot's own program from running or spending elsewhere. Messages already posted stay.
   - Then (the agent's choice, open to your correction): Taken as recommended, open to correction: only the owner presses "Pause all bots". The owner's "a bit nuclear?" is read as a worry about destroying things, so it is one switch that deletes nothing.
-  - Stands: Partly built: the switch, the refusals and the owner's screen are built (22 December, merged at `3021627`; the switch is in Admin, Channels, not in Admin, Users). Queued: the row in the planned rules list (`p4-dash-bots-paused-row`). Live since 22 December, not in `main` yet. Not tried with a real AI app.
+  - Stands: Built: the switch, the refusals and the owner's screen (22 December, merged at `3021627`; the switch is in Admin, Channels, not in Admin, Users), live since 22 December, not in `main` yet; the row in the Rules overview at `44aa1b8`, 22 December; on the audit branch, not in `main`, not live. Not tried with a real AI app.
 - **AI direction: design before building.** When may building start on the AI direction?
   - Decided (the agent's choice, open to your correction): Nothing is built for the AI direction until the owner has seen a design and said yes. A read-only round designs it against the code: three independent designs, attacked and judged.
   - Stands: Planned, not queued. Design round described; no design or build is reported in these lines.
@@ -893,7 +893,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): The owner's answer: a setting, to show the Reference Desk before sign-in or only after. The default is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading of the default: shown before sign-in, labelled 'visible to anyone'.
   - Then (the agent's choice, open to your correction): Yes. It is shown before sign-in, with a label that says it is visible to anyone.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). A default the build uses. No commit named in these lines.
+  - Stands: Built: 2 tasks (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). The switch is in Admin, Branding; the owner and admins change it. Pictures uploaded for the desk can still be opened by anyone with their link, and the screen says so.
 - **F-08.** The add-on list is public. Change it?
   - Decided (the agent's choice, open to your correction): Not asked on 8 December. Left unchanged and reported then.
     - This replaces an earlier reading: Left unchanged on 8 December; the add-on list was later closed to callers with no credential under question 39. That link is this reader's, not the file's.
@@ -907,7 +907,7 @@ Six readers drew these out of the working record. A second reader corrected the 
     - This replaces an earlier reading: The file calls it the amended choice for 42; L201 says the choice was amended in `3b91362`.
   - Then (the agent's choice, open to your correction): A restored live checkpoint stays inactive and locked against writing, and keeps the checkpoint's sign-in key, because the restore checks that key against the checkpoint. The sign-out applies when a live checkpoint is first activated or promoted into a serving server. No such path exists yet. Any future one must write a new key before the server starts.
     - This replaces an earlier reading: The agent's first choice said restoring a live checkpoint also signs everyone out. Build round 8c3 amended it (3b91362). The change was not put to the owner first; it is now question R6.
-  - Stands: Partly built: 13 tasks; 4 built (8c3, 8c5), 9 queued (8d). Round 8c3: e9c6e71 (partly fixed: live checkpoint restores left as they are), 45a96cd, 9a5e52f, repair 4922d76. Round 8c5 repaired the restore guide (b868f94).
+  - Stands: Partly built: 13 tasks; 10 built (8c3, 8c5, and 22 December), 3 queued (8d). Round 8c3: e9c6e71 (partly fixed: live checkpoint restores left as they are), 45a96cd, 9a5e52f, repair 4922d76. Round 8c5 repaired the restore guide (b868f94). The sign-out after a restore no longer trusts one clock: `368ac20`, 22 December; on the audit branch, not in `main`, not live.
 - **Question 43.** Does the experimental copy server receive the login key?
   - Decided (you left it to the agent): Left to the agent's judgement: the experimental copy server does not receive the login key; the operator sets it by hand on a switch-over. As built, the Authority never sends the key, the receiver refuses it and never lists it, and a passive restore keeps no key.
   - Stands: Built: 1 task; 1 built (8c3). Round 8c3 (2caa109). Two docs that said untrue things about the lane were corrected (8c12489). Not merged, not deployed.
@@ -920,16 +920,16 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Queued: 1 task; 1 queued (8d). Round 8d. English, Spanish and Thai restore texts and the guides. The Spanish and Thai were written by the agent, not a native speaker.
 - **Restore sign-out: sign-out time ahead of the clock.** How is nobody locked out when the sign-out time after a restore is ahead of the machine's clock?
   - Decided (the agent's choice, open to your correction): Two tasks come first. A wabi-sync login made after the restore works at once. The "password confirmed in the last two minutes" check keeps counting real time. That check is never looser than today.
-  - Stands: Queued: 2 tasks; 2 queued (8d). First of six r1- tasks queued at the front of round 8d. Not built.
+  - Stands: Built: 2 tasks (`368ac20`, 22 December; on the audit branch, not in `main`, not live).
 - **Restore sign-out: which sign-ins it covers.** Which sign-ins does the sign-out at the first start after a restore cover, when the clock may be behind?
   - Decided (the agent's choice, open to your correction): Every sign-in up to the latest of three times: the server's clock, the restore time written in the marker, and the newest of the last 1000 changes in the restored data. The server always starts. If its clock is more than five minutes earlier than those times it logs one error; a smaller difference logs a warning. No stored record changes.
-  - Stands: Queued: 1 task; 1 queued (8d). Queued at the front of round 8d. Not built. Today the sign-out trusts the machine's clock at that start (found by the review, 4922d76).
+  - Stands: Built: 1 task (`368ac20`, 22 December; on the audit branch, not in `main`, not live). It also goes past the newest Lore connect token and past an earlier sign-out that lies ahead of the clock. When both clocks are behind, some old sign-ins can stay; then a new key in `.env` is the way out. Not tried on a machine whose clock is really wrong.
 - **Restore tools: marker carries the restore time.** What do the two restore tools write, and what do they tell the operator about the clock?
   - Decided (the agent's choice, open to your correction): Both restore tools write the restore time into a readable marker that holds no secret, and replace an odd marker in their private staging copy instead of failing. The command-line tool warns when its own clock is earlier than the data's newest change. It always prints the remedy that needs no clock: set a new random key of at least 32 characters before the first start.
-  - Stands: Queued: 2 tasks; 2 queued (8d). Queued at the front of round 8d. Also: rotate-signing-key says a sign-out is already queued when it fails after writing the marker.
+  - Stands: Built: 2 tasks (`368ac20`, 22 December; on the audit branch, not in `main`, not live). The desktop half is tested without a real desktop restore.
 - **Restore sign-out: docs.** Do the guides explain the clock problem after a restore?
   - Decided (the agent's choice, open to your correction): The guides say all of this: what the sign-out covers, what the tools warn about, and the remedy of setting a new key.
-  - Stands: Queued: 1 task; 1 queued (8d). Queued at the front of round 8d. Not built.
+  - Stands: Built: 1 task (`368ac20`, 22 December; on the audit branch, not in `main`, not live).
 - **Restore: push cut-off test.** Is the claim that notifications stop after a command-line restore tested?
   - Decided (the agent's choice, open to your correction): A test is added for the claim, which so far comes from reading the code only. The desktop restore keeps the cause when it cannot write the key. The task also takes the review's smaller notes. Its record was replaced, and it is built after the r1- tasks.
   - Stands: Queued: 1 task; 1 queued (8d). Round 8d, after the r1- tasks. Not built.
@@ -975,7 +975,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (the agent's choice, open to your correction): The owner was unsure. Agent's choice, the cautious side and open to correction: the scripts (scripts/launch.sh, scripts/setup-forWindows.ps1) stop doing that, as a follow-up after checking how each install method builds the app. Until then the docs say plainly that those values are public.
   - Then (the agent's choice, open to your correction): No. The two setup scripts stop writing the call relay's address into the web app's settings file. launch.sh warns, without editing anything, when an old file still has it. The docs say every build-time value ends up in files anyone can download. Servers built with docker compose never carried the address.
   - Then (the agent's choice, open to your correction): Yes. Taken as recommended, open to correction: the app keeps accepting a relay address compiled in at build time, labelled public.
-  - Stands: Queued: 3 tasks; 3 queued (8h). Belongs to the P3 plan (three p3- tasks, round 8h). Not built.
+  - Stands: Built: 3 tasks (`368ac20`, 22 December; on the audit branch, not in `main`, not live). `launch.sh` only warns about old lines; the Windows script takes them out, keeps a dated copy and names them, unless somebody set up a relay in the app on purpose. Not run on Windows.
 
 ### The emergency commands
 
@@ -1086,22 +1086,22 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **The admin dashboard.** What should the admin dashboard the owner asked for be?
   - You said: "we need an admin dashboard"
   - Decided (the agent's choice, open to your correction): The owner asked for one. Agent's first reading: one place in the existing admin area where the owner sees every rule they can set, its current value, its default and who may change it, without a second copy of any control. A read-only planning round maps the admin area first. The owner later said (D1) that a set-up walkthrough was meant.
-  - Stands: Queued. The list page is planned as 'Rules overview' with tasks in the build order; not built. D1 keeps it as the place to look later.
+  - Stands: Built as Admin, Rules overview (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). The set-up walkthrough (D1) is still queued.
 - **The dashboard as planned.** What is the planned dashboard page?
   - Decided (the agent's choice, open to your correction): One read-only page, 'Rules overview', added as the second entry of the admin area that already exists. It lists every server-wide rule that the server enforces and someone can set: 29 planned rows, plus the bot-download setting. Each row shows the value in use now, the default, a mark when they differ, who may change it, and a link to the one page where its control lives.
-  - Stands: Queued. Planned (task ids starting dash-); not built. The page's name is the agent's choice.
+  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live), with a row for every server-wide rule there is now. The page's name is the agent's choice.
 - **The dashboard as planned: no second control.** Can the overview page change any rule?
   - Decided (the agent's choice, open to your correction): No. The page has no switch and saves nothing, so no rule gets a second control. A row says when its settings file could not be read and shows the strict value in use meanwhile.
-  - Stands: Queued. Planned; not built.
+  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). Still queued: a test that each rule has exactly one switch in the app (`dash-one-control-per-rule`).
 - **The dashboard as planned: who sees it.** Who may open the overview page?
   - Decided (the agent's choice, open to your correction): The owner and admins see the page. Moderators, members, guests and bots are refused.
-  - Stands: Queued. Planned; not built.
+  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live).
 - **The dashboard as planned: settings with no row.** Which saved settings get no row on the overview page?
   - Decided (the agent's choice, open to your correction): Settings that are saved but that nothing on the server enforces get no row, each with a written reason: upload and download limits, community node access, runtime tuning and the donations switch. A test fails if a server-wide setting has neither a row nor a reason.
-  - Stands: Queued. Planned; not built.
+  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). The test named seven things that work merged earlier the same day had added.
 - **Where two plans disagreed: the last two dashboard row tasks.** In what order are the last two dashboard row tasks built?
   - Decided (the agent's choice, open to your correction): Settled by the agent: they are built back to back, so the 'row or reason' test passes at each commit.
-  - Stands: Queued. Planned; not built.
+  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live).
 - **D1.** What did 'we need an admin dashboard' mean: the list page, screens to pair and remove helper machines, both, or the admin area that already exists?
   - You said: "D1 an onboarding "here's all the shit with admins what do you want user who's setting up this wabi?"
   - Decided (your decision): None of the four options. The owner meant a set-up step. Agent's reading: when the owner first sets up a server, a walkthrough shows the rules about staff in plain words, each with its default already picked, asks what the owner wants and saves it. Skipping it leaves every default. The 'Rules overview' list stays as the place to look later, and the walkthrough reads the same list.
@@ -1112,7 +1112,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. Four defaults, each set by an earlier owner answer, are not the most limited choice: admins can add call helper machines; moderators and admins handle reports; bots may download a file by fingerprint; a safety rule blocks an admin's message without timing the admin out. The walkthrough and the docs say so.
     - This replaces an earlier reading: Corrects the agent's own earlier wording that skipping leaves "the strict, minimal set-up".
   - Then (the agent's choice, open to your correction): No. The planner proposed it, but that row was already assigned to an existing task, so it is not added twice.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). No new task. The row stays with dash-server-rules-fourth-reply-rows; these lines do not say whether that task is built.
+  - Stands: The list it reads is built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live), the call helper row with it. The walkthrough itself is queued (the `ob-` tasks, 8e and 8f).
 - **W3.** Should the walkthrough cover every rule only the owner can set, or only the rules about admins?
   - You said: "W3 a(+ separate into different tabs so people know how many things there are for a first time setup and understand this is all a one time thing unless they go back, we should probably add rules and roles into this as well to help onboarding)"
   - Decided (your decision): (a): every rule only the owner can set. Two additions from the owner. The steps are shown as separate tabs with a count, so a first-time owner sees how much there is and that it is a one-time thing unless they come back. The walkthrough also helps with "rules and roles".

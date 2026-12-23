@@ -5,11 +5,6 @@
    "name": "8c",
    "title": "Accounts, guests and hosting behaviour",
    "ids": [
-    "f3c-windows-hand-relay-uri-checked-by-server-rule",
-    "f3c-windows-relay-switch-owner-by-exact-text",
-    "f3c-windows-relay-address-classification-fixes",
-    "f3c-windows-start-command-follows-usable-relay",
-    "f3c-windows-docs-rerun-and-relay-exceptions",
     "ai-4-bots-get-no-encryption-keys"
    ]
   },
@@ -17,12 +12,6 @@
    "name": "8d",
    "title": "Staff, voice and private-chat behaviour",
    "ids": [
-    "r1-lore-connect-token-made-after-a-cutoff-works",
-    "r1-step-up-freshness-counts-from-when-it-was-made",
-    "r1-restore-sign-out-floor-covers-restore-and-newest-change",
-    "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker",
-    "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker",
-    "r1-docs-restore-sign-out-clock",
     "q42-live-checkpoint-activation-writes-new-key",
     "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
     "r3-push-device-status-route",
@@ -55,13 +44,10 @@
     "ai-16-bot-cannot-clear-decision-or-take-claimed-card",
     "f9-lore-roles-full-settings-to-admins-only",
     "f9-role-catalog-hides-lore-settings-from-non-admins",
-    "q17-report-handling-setting-server",
     "u1-upload-in-use-check",
     "u1-message-delete-stops-its-files",
     "f6-staff-actions-on-named-members-skip-guests",
-    "q40-desk-visibility-setting-server",
     "g3-voice-room-delete-refuses-keeping-any-room",
-    "dash-server-rules-route",
     "ob-server-owner-setup-marker"
    ]
   },
@@ -70,8 +56,6 @@
    "title": "Controls on the screens",
    "ids": [
     "q18-ui-own-report-view",
-    "q17-report-handling-setting-ui",
-    "q40-desk-visibility-control-ui",
     "ai-17-wiki-revision-label-says-who-replaced-it",
     "g3-ui-delete-dialog-counts-rooms-and-says-what-stays",
     "g3-docs-room-delete-truth",
@@ -85,20 +69,11 @@
     "q32-g2-bot-sponsor-ui-settings",
     "q32-g2-bot-sponsor-ui-assistant",
     "p4-assistant-ui-waiting-says-bots-paused",
-    "dash-ui-rules-view-helper",
-    "dash-ui-rules-overview-section",
-    "dash-server-rules-privacy-safety-rows",
-    "dash-server-rules-feature-rows",
-    "dash-server-rules-addon-rows",
-    "dash-server-rules-round8-rows",
-    "dash-server-rules-fourth-reply-rows",
     "g1-server-guest-opening-switch",
     "g1-ui-guest-opening-switch",
     "g1-dash-guest-opening-row",
     "g1-docs-guest-opening",
     "dash-one-control-per-rule",
-    "p4-dash-bots-paused-row",
-    "dash-docs-rules-overview",
     "ob-server-walkthrough-recipes-contract",
     "ob-ui-walkthrough-helper",
     "g1-walkthrough-guest-opening-step",
@@ -127,11 +102,7 @@
   {
    "name": "8h",
    "title": "Hosting without Cloudflare and the setup scripts",
-   "ids": [
-    "p3-launch-sh-app-env-without-relay-address",
-    "p3-windows-setup-app-env-without-relay-address",
-    "p3-docs-build-time-values-are-public"
-   ]
+   "ids": []
   },
   {
    "name": "8i",
@@ -481,7 +452,35 @@
   "d3-ui-member-timeouts-helper": "built on 22 December (3e5bf21), reviewed by another AI agent the same day",
   "d3-ui-profile-timeout-card": "built on 22 December (3e5bf21), reviewed by another AI agent the same day",
   "f2-docs-timeout-everywhere": "built on 22 December (1622021), reviewed by another AI agent the same day",
-  "d3-docs-lift-without-report": "built on 22 December (1622021), reviewed by another AI agent the same day"
+  "d3-docs-lift-without-report": "built on 22 December (1622021), reviewed by another AI agent the same day",
+  "r1-lore-connect-token-made-after-a-cutoff-works": "built on 22 December (bf18997), reviewed by another AI agent the same day",
+  "r1-step-up-freshness-counts-from-when-it-was-made": "built on 22 December (bf18997), reviewed by another AI agent the same day",
+  "r1-restore-sign-out-floor-covers-restore-and-newest-change": "built on 22 December (c33592e, repaired in 402b9a1 and 38a86f4), reviewed by another AI agent the same day",
+  "r1-cli-marker-carries-restore-time-and-staging-replaces-odd-marker": "built on 22 December (c33592e, repaired in 402b9a1 and 38a86f4), reviewed by another AI agent the same day",
+  "r1-desktop-marker-carries-restore-time-and-replaces-odd-marker": "built on 22 December (2a5097b), reviewed by another AI agent the same day",
+  "f3c-windows-hand-relay-uri-checked-by-server-rule": "built on 22 December (0bd3829, repaired in 1529d96), reviewed by another AI agent the same day",
+  "f3c-windows-relay-switch-owner-by-exact-text": "built on 22 December (0bd3829, repaired in 1529d96), reviewed by another AI agent the same day",
+  "f3c-windows-relay-address-classification-fixes": "built on 22 December (0bd3829, repaired in 1529d96), reviewed by another AI agent the same day",
+  "f3c-windows-start-command-follows-usable-relay": "built on 22 December (0bd3829, repaired in 1529d96), reviewed by another AI agent the same day",
+  "p3-launch-sh-app-env-without-relay-address": "built on 22 December (23d8925), reviewed by another AI agent the same day",
+  "p3-windows-setup-app-env-without-relay-address": "built on 22 December (23d8925), reviewed by another AI agent the same day",
+  "r1-docs-restore-sign-out-clock": "built on 22 December (e38a171), reviewed by another AI agent the same day",
+  "f3c-windows-docs-rerun-and-relay-exceptions": "built on 22 December (e38a171), reviewed by another AI agent the same day",
+  "p3-docs-build-time-values-are-public": "built on 22 December (e38a171), reviewed by another AI agent the same day",
+  "dash-server-rules-route": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "dash-server-rules-privacy-safety-rows": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "dash-server-rules-feature-rows": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "dash-server-rules-addon-rows": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "dash-server-rules-fourth-reply-rows": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "p4-dash-bots-paused-row": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "q17-report-handling-setting-server": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "q40-desk-visibility-setting-server": "built on 22 December (2ccf710, repaired in 6ab927c), reviewed by another AI agent the same day",
+  "dash-ui-rules-view-helper": "built on 22 December (f5cce45, repaired in c24a9f1), reviewed by another AI agent the same day",
+  "dash-ui-rules-overview-section": "built on 22 December (f5cce45, repaired in c24a9f1), reviewed by another AI agent the same day",
+  "q17-report-handling-setting-ui": "built on 22 December (f5cce45, repaired in c24a9f1), reviewed by another AI agent the same day",
+  "q40-desk-visibility-control-ui": "built on 22 December (f5cce45, repaired in c24a9f1), reviewed by another AI agent the same day",
+  "dash-server-rules-round8-rows": "built on 22 December (44aa1b8), reviewed by another AI agent the same day",
+  "dash-docs-rules-overview": "built on 22 December (b40a4e6), reviewed by another AI agent the same day"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

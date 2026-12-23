@@ -693,6 +693,12 @@ pub(crate) async fn admit_mutation(
 }
 
 impl ChannelMutationGuard {
+    /// The account's sign-out cutoff, from the reader this admission already
+    /// holds. A second reader would wait for good behind a queued sign-out.
+    pub(crate) fn sign_out_cutoff(&self, user_id: i64) -> u64 {
+        self.credential.sign_out_cutoff(user_id)
+    }
+
     pub(crate) async fn run<T, Fut>(self, state: &AppState, operation: Fut) -> Result<T>
     where
         T: Send + 'static,

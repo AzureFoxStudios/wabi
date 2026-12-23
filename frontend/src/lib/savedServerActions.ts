@@ -15,14 +15,21 @@ import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersStat
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
 import { injectNeutralBranding } from './components/loginHelpers';
 
+/** The newest request per server. An older answer may come later and be one for somebody not signed
+ *  in, without the Reference Desk: it must not replace the newer one. */
+const newestMetadataRequest = new Map<string, number>();
+
 async function refreshSavedServerMetadata(url: string): Promise<void> {
 	const normalizedUrl = normalizeServerUrl(url);
 	if (!normalizedUrl) return;
+	const request = (newestMetadataRequest.get(normalizedUrl) ?? 0) + 1;
+	newestMetadataRequest.set(normalizedUrl, request);
 	try {
 		const [frontendMetadata, launchPageConfig] = await Promise.all([
 			getPublicFrontendAppMetadata(normalizedUrl),
 			getLaunchPageConfigFrom(normalizedUrl)
 		]);
+		if (newestMetadataRequest.get(normalizedUrl) !== request) return;
 		updateEntry(normalizedUrl, (entry, entries) => {
 			if (!entry) return null;
 			return {

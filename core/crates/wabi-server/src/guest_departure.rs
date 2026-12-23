@@ -205,14 +205,13 @@ pub(crate) async fn running_notice(app: &AppState) -> Option<Value> {
 /// Whether a guest who is told to leave can make an account instead, in the
 /// words of the "guest-access-closing" event.
 fn registration_now(app: &AppState) -> &'static str {
-    let Ok(policy) = crate::api::auth::load_auth_policy(app) else { return "closed" };
-    let mode = policy.get("mode").and_then(Value::as_str);
-    if mode == Some("closed") || policy.get("allowRegister").and_then(Value::as_bool) == Some(false) {
+    let Ok(rule) = crate::api::auth::sign_up_rule(app) else { return "closed" };
+    if rule.closed {
         return "closed";
     }
     match crate::api::server_center::raid_mode_active(&app.config.data_dir) {
         Err(_) => "closed",
-        Ok(raid) if raid || mode == Some("invite") || app.desktop_bootstrap_token.is_some() => "invite",
+        Ok(raid) if raid || rule.invite || rule.desktop => "invite",
         Ok(_) => "open",
     }
 }

@@ -354,6 +354,18 @@ impl RevocationStore {
             .is_some_and(|sign_in| self.jtis.contains_key(&Self::sign_in_revocation_key(sign_in)))
     }
 
+    /// Whether a token's sign-in time was raised to a sign-out this store does
+    /// not know. A token made while a sign-out time lies ahead of the clock
+    /// carries that time as its `iat`; its `exp` still tells when it was really
+    /// made. Such a sign-out is part of this store, unless an older backup took
+    /// the store's place since: then the token comes from before the restore,
+    /// however late its `iat` looks. No clock is asked. Cutoffs only go up, so a
+    /// token let in once never fails this later.
+    pub(crate) fn from_before_a_restore(&self, sub: i64, iat: i64, exp: i64, lifetime: i64) -> bool {
+        let (epoch, floor) = self.account_watermark(sub);
+        iat > exp.saturating_sub(lifetime) && u64::try_from(iat).is_ok_and(|iat| iat > epoch.max(floor))
+    }
+
     /// Pure revocation decision used by `AppState::is_token_revoked`.
     /// `sub` is the user id, `iat` the token's issued-at timestamp.
     pub fn is_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -606,6 +618,9 @@ impl AppState {
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
         std::fs::create_dir_all(&wdb_data_dir)?;
 
+        // Read before the engine opens and writes to this data itself.
+        let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
+
         // If a peer endpoint is configured, enable replication.
         let peer_endpoint = std::env::var("WABIDB_PEER_ENDPOINT")
             .ok()
@@ -699,7 +714,7 @@ impl AppState {
         let revocation_file = Self::revocation_file_path(&config.data_dir);
         let mut revocation_store = crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?;
         // Owner's answer 42: sign everyone out after a restore, before serving.
-        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store).await?;
+        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store, newest_change).await?;
         let revocations = Arc::new(RwLock::new(revocation_store));
 
         // Load persisted recovery codes.
@@ -1235,6 +1250,18 @@ impl AppState {
         self.owner_switch_on_when_unset("call_helper_machines", "adminsMayAdd").await
     }
 
+    /// The owner's `report_handling` setting ("Moderators can handle reports").
+    /// Never ask it about the owner or an admin: they always may.
+    pub async fn moderators_handle_reports(&self) -> bool {
+        self.owner_switch_on_when_unset("report_handling", "moderatorsHandle").await
+    }
+
+    /// `reference_desk_visibility`: may somebody who is not signed in read the
+    /// Reference Desk? Off when the setting or its file cannot be read.
+    pub async fn desk_shown_before_sign_in(&self) -> bool {
+        self.owner_switch_on_when_unset("reference_desk_visibility", "beforeSignIn").await
+    }
+
     /// The owner's `bot_blob_downloads` setting ("Bots can download files by
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
@@ -1297,6 +1324,12 @@ impl AppState {
         self.owner_relaxed_to("channel_deletion", "adminsMayDelete", true).await
     }
 
+    /// The owner's `account_names` setting ("Refuse names that look like
+    /// another account's name"), only read: `sync_name_rule` applies it.
+    pub async fn look_alike_names_refused(&self) -> bool {
+        !self.owner_relaxed_to("account_names", "refuseLookAlikes", false).await
+    }
+
     /// Read the owner's `account_names` setting and apply it to the names
     /// WabiDB admits. True when look-alike names are refused. Call before
     /// every write that gives an account a name; a hand edit or a restored
@@ -1305,7 +1338,7 @@ impl AppState {
         // Read and applied as one step, so an older answer never lands last.
         static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _order = ORDER.lock().await;
-        let refuse = !self.owner_relaxed_to("account_names", "refuseLookAlikes", false).await;
+        let refuse = self.look_alike_names_refused().await;
         self.wdb.set_lookalike_names_refused(refuse);
         refuse
     }
@@ -1584,6 +1617,14 @@ impl AppState {
 
     pub async fn revoke_all_tokens(&self) -> wabidb::error::Result<()> {
         self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
+    }
+
+    /// `is_token_revoked` for the whole of a session, refresh or step-up token,
+    /// asked where such a token is first accepted.
+    pub(crate) async fn is_session_token_refused(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
+        let revocations = self.revocations.read().await;
+        revocations.is_revoked(&claims.jti, sub, claims.iat)
+            || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime())
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
