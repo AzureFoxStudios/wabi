@@ -684,8 +684,16 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     let written = message_written(&state, &channel_id, &message_id).await;
     let files = crate::upload_uses::files_of_message(&state.app, &channel_id, &message_id).await;
     // Without a known author no file can be matched, and none is.
-    let closing = author.filter(|_| !files.is_empty()).map(|author| crate::upload_uses::Closing {
-        channel_id: channel_id.clone(), message_id: message_id.clone(), author, deleter: user_id, files,
+    let author = author.filter(|_| !files.is_empty());
+    // Erasing cannot be undone: a peer's delete only closes the files.
+    let erase = match author {
+        Some(author) => (author == user_id || state.app.outranks(user_id, author).await)
+            && state.app.deleted_message_files_are_erased().await == Some(true),
+        None => false,
+    };
+    let community = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some(kind) if kind != "dm" && kind != "group");
+    let closing = author.map(|author| crate::upload_uses::Closing {
+        channel_id: channel_id.clone(), message_id: message_id.clone(), author, deleter: user_id, files, erase, community,
     });
     if let Some(closing) = &closing { state.app.pending_closings.note(closing); }
     if !message_id.starts_with("live_") {

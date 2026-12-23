@@ -454,7 +454,7 @@
     "confirm": {
       "delete_title": "Delete this message?",
       "delete_message": "This can’t be undone.",
-      "delete_message_with_uploads": "This also deletes the files uploaded with it ({count}). This can’t be undone.",
+      "delete_message_with_uploads": "Its files ({count}) stop opening, except any that something else still uses or that came from another room. If the server’s owner turned that on, they are also erased from the server’s disk; a file in an open report only once the report is closed. Saved copies and backups stay. This can’t be undone.",
       "delete_confirm": "Delete message"
     },
     "role_gate": {
@@ -517,7 +517,7 @@
     "copy_text": "Copy text",
     "delete_message": "Delete message",
     "delete_message_uploads": "Delete message and uploads…",
-    "delete_message_uploads_hint": "Also deletes the attached files",
+    "delete_message_uploads_hint": "Its files stop opening too",
     "delete_message_unavailable_hint": "Only your own messages can be deleted",
     "add_to_gallery": "Add to gallery",
     "role_reactions": "Role reactions…"
@@ -2867,6 +2867,7 @@
     "no_channel": "No channel attached",
     "on_disk": "On disk",
     "bytes_missing": "Bytes missing",
+    "not_on_disk": "Not on disk",
     "revoked": "Revoked",
     "revoke": "Revoke",
     "delete_bytes": "Delete bytes",
@@ -9620,6 +9621,7 @@
     "rule_ai_forum_wait": "AI posts in a row in a forum before a member has to write",
     "rule_ai_room_writes": "Writes a minute in forums, wikis, cards, notes, whiteboards, albums and galleries, for each AI in one room",
     "rule_bot_blob_downloads": "Bots can download a file by its fingerprint",
+    "rule_erase_deleted_message_files": "Erase the files of deleted messages from the disk",
     "rule_bot_activity_log": "Private chats in the owner's bot log",
     "value_bot_activity_log_masked": "Shown only as “a private chat”",
     "value_bot_activity_log_shown": "Shown with their ids",
@@ -9859,10 +9861,17 @@
     "gone_with_rooms": "{name} and the {count, plural, one {# room} other {# rooms}} inside it are removed for everyone, with their messages. No one can open them in Wabi again. This can’t be undone.",
     "folder_holds": "{name} holds {count, plural, one {# channel or room} other {# channels and rooms}}. You can keep them, outside the folder, or delete them with it.",
     "folder_empty": "{name} is removed for everyone. This can’t be undone.",
-    "stays": "Files already shared by link still open by that link, and a copy stays in the server’s storage and backups."
+    "stays": "Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups."
   },
   "member_ai_placement": {
     "hint": "You approve each member's AI first. Its keeper, the member it belongs to, can let it only into rooms the keeper is in, never into a human space. Turning this off stops new placements; AIs already in rooms stay until their keeper or staff take them out."
+  },
+  "erase_files": {
+    "label": "When a message is deleted or removed, also erase its files from this server’s disk",
+    "hint": "This is for a message its author deletes, and for one that staff remove from a member below them. A file that something else still uses stays. A file in an open report stays on the disk, where nobody can open it in Wabi, until the report is closed or its evidence runs out.",
+    "warning": "An erased file cannot be brought back. Backups and copies people saved are not erased. Files that were closed before you turn this on stay on the disk. Every erase is noted on the server with who caused it.",
+    "on": "On: the files of deleted messages are erased from this server’s disk.",
+    "off": "Off: the files of deleted messages stop opening and stay on this server’s disk."
   },
   "bot_blob": {
     "hint": "On: a bot you added can fetch any stored file, and its uploader, room and name, if it knows the file's fingerprint (a long code made from what is in the file). People, guests and helper machines are not affected.",
@@ -9904,6 +9913,7 @@
     "more_ai_marking": "Rooms are marked one by one, in the settings of each room. An admin who may do that can open a room to AI accounts and close it to them.",
     "unreadable_ai": "The server cannot read its AI settings, so nothing can be saved here. They can be reset under {place}.",
     "about_bot_blob_downloads": "A fingerprint is a long code made from what is in a file. With it a bot can fetch that file, also from a room the bot is not in.",
+    "about_erase_deleted_message_files": "While it is off, the files of a deleted message stop opening and stay on the server’s disk. While it is on, they are erased from it as well. Files that something else still uses stay.",
     "default_mark": "Default",
     "now_mark": "Now",
     "not_strictest": "The default is not the strictest choice. Stricter: {choice}.",

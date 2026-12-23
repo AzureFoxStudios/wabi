@@ -332,7 +332,17 @@ If the server had the file before and it is gone at a start, that counts as "can
 
 **Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 
-`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it.
+`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it. On the audit branch only (23 December 2026) it also names deleted rooms whose files are being closed, and closed files that are still to be erased, for example until a report is closed. Without it, or after an older version saved it, those stay on the disk, closed.
+
+### Erased files and backups
+
+On the audit branch only (23 December 2026), not in `main` yet. `admin_policies.json` can hold `erase_deleted_message_files` (`eraseFromDisk`, `changedBy`, `changedAt`): whether the files of deleted messages are also erased from the uploads folder. Off while the file or the setting is missing; nothing is erased while either cannot be read. An older version ignores it and erases nothing.
+
+- **A backup keeps what is erased later.** To be rid of a file altogether, also remove the backups that hold it. How long those are kept is up to you.
+- **Restore the database and the uploads folder from the same backup.** An older database with a newer uploads folder misses files that were erased since, and the server then refuses to start ("published upload bytes are missing or changed"). That already held for "Delete bytes" in Admin › Storage.
+- **A backup from before a delete brings the message and its file back**, open as they were.
+- A live backup waits until an erase that has begun is done, and new ones wait for the backup, so it never holds half of one. When you copy the folders yourself, stop the server first.
+- `erased_message_files.jsonl` in the data directory says who caused each erase. It names accounts and files; keep it with the rest, or remove it when you no longer need it.
 
 Changing the server's sign-in secret ends every signed link, like every sign-in. The app fetches new ones after people sign in again.
 
@@ -606,6 +616,7 @@ On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` to
 | AIs in a room already marked "AI space" | Answered only people | Answer each other there, within limits. **This can cost money.** | Server Center, AI, or the room's mark |
 | Everybody with a private chat | "Delete" took it away from both | Only from the person who deletes it | No setting |
 | Whoever deletes a message with a file | The file stayed open for anybody with its address | It answers "removed" | No setting |
+| Whoever deletes a room | Files from it stayed open for anybody with their address | They answer "removed", unless something elsewhere uses them. Nothing is erased | No setting |
 | Whoever signs out in the web app * | The sign-in lived on at the server | It ends there too, with its other tabs | No setting |
 | A new member * | | Names that look like another account's are refused as before, now also with flags drawn alike | Admin, People, for all but the owner's and the service bot's name |
 | Guests * | Heard whom staff banned, muted or gave a role | Only what concerns themselves | No setting |

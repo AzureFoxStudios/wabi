@@ -1514,10 +1514,9 @@ an emoji, a wiki page, branding, or any other stored row or settings file that
 names the file. An error while looking counts as "in use". This holds whether
 plain links are on or off.
 
-- **The file is refused, not erased from the disk.** Whoever runs the machine can
-  still read it, and backups keep it. That holds for every stored file, whatever the
-  settings above say. In a room with the experimental encryption, which nobody
-  independent has checked, what lies on the disk is scrambled.
+- **The file is refused. It is erased from the disk only while the owner's rule says so**
+  (see below). Otherwise whoever runs the machine can still read it. Backups keep it in both cases. In a room with
+  the experimental encryption, which nobody independent has checked, what lies on the disk is scrambled.
 - Messages that run out by retention, a cleared channel and a deleted account
   close no file. Whether running out should is an open question for the owner
   ([small gaps, second round](plans/2026-12-23-small-gaps-2.md#9-files-of-messages-that-ran-out)).
@@ -1533,6 +1532,43 @@ plain links are on or off.
   with a letter encoded (`https://…/uploads/a%2epng`) in a text is not noticed.
 - A download that has begun runs to its end, and copies people have already saved
   are theirs.
+
+**A deleted room closes its files too** (on the audit branch only, 23 December 2026; chosen by
+the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
+something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
+Office documents count too: their owner still opens them. Nothing is erased by this. Private chats are not deleted this way.
+
+### Erasing the files of a deleted message
+
+On the audit branch only (23 December 2026). The owner's rule "When a message is deleted or removed, also erase its files
+from this server's disk" in Admin › Storage (`erase_deleted_message_files`) is **off** on every server until the owner
+turns it on with their password, also after an update. That it exists, that it starts off, and that a report holds a
+file were chosen by the agent; the owner can change them. While it is off everything is as described above.
+
+While it is on, a file that a deleted message closes is erased from the uploads folder right after it is closed:
+
+- **Only what was closed by that delete.** The rules above decide it, so a file that something still uses stays open and
+  on the disk. What those rules cannot see they cannot protect: a text inside an encrypted chat or note, a document
+  not saved yet, and an address with an encoded letter. Such a file is then gone, not only closed.
+- **Who can cause it:** the author, and staff for a member below them. When an admin removes the message of another admin
+  (the owner's switch for that), the file is closed and stays on the disk. In private chats only the author can.
+- **An open report keeps it.** While a member's report about the message, or about another message with the same file, is
+  open or being reviewed and its evidence was neither removed nor ran out, the file stays on the disk. Nobody can open it
+  in Wabi, staff included, and the report does not name it. It is erased when the last such report is closed, when
+  the owner removes the evidence, or within about a minute after the evidence ran out. A flag raised by a word filter
+  holds nothing. Reopening a report brings nothing back.
+- **Every erase is written down first** in `<data_dir>/erased_message_files.jsonl`: when, who deleted the message, who
+  wrote it, the message, the file, the room if it is a community room, and who closed the report if one was waited for.
+  For a private chat no room is written. Without that line nothing is erased. Whoever runs the machine can read
+  and change the file. A line says that the erase was begun; after a stop there can be a second line for one file.
+- **A stop at any moment** leaves a file that does not open. What was still to be erased is noted beforehand in
+  `upload_closings.json` and done at the next start. When the disk refuses, it is tried again every ten minutes.
+- **Switching the rule** either way ends the waiting: what waits for a report then stays on the disk for good.
+- **Not erased:** files closed before the rule was on, files of messages that ran out, of a cleared channel or a deleted
+  room, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
+  Lore, on helper machines and experimental standby servers, in backups, and what people saved. The disk itself may
+  keep the bytes until it writes over them. The server's own copy of the message text is another matter:
+  see [the privacy stance](PRIVACY_STANCE.md).
 
 ## 15. Recent security remediation (2026-08-18)
 

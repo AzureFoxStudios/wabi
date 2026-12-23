@@ -450,6 +450,20 @@
       "youMayChange": true
     },
     {
+      "default": "off",
+      "group": "safety",
+      "home": "admin:storage",
+      "id": "erase_deleted_message_files",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
       "blockedBy": [
         "statement_only"
       ],
