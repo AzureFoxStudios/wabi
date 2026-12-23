@@ -203,7 +203,7 @@ tabs need a reload; bundled native clients need a matching client build, which
 is not supplied by a server swap. Persisted call
 participants remain account-level; same-membership explicit leave/rejoin races,
 general multi-device P2P and direct-call reconnect are not claimed solved.
-Album reorder/featured endpoints and group avatar upload still return
+The album featured endpoint and group avatar upload still return
 501/NOT_IMPLEMENTED, not fake success. Low-level out-of-band WabiDB membership
 writes are not a live group lifecycle API: use the admitted group command path
 for room/consent eviction. Already delivered content cannot be recalled.
