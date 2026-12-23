@@ -58,8 +58,7 @@ export function getTurnConfig(): TurnServerConfig | null {
 export function getStunServers(): { urls: string }[] {
 	observeSelection();
 	const servers: { urls: string }[] = [];
-	const runtime = runtimeTurn.get();
-	const endpoint = runtime ?? staticEndpoint();
+	const endpoint = runtimeTurn.endpoint() ?? staticEndpoint();
 	const url = endpoint ? stunUrl(endpoint) : null;
 	if (url) servers.push({ urls: url });
 	// Third-party discovery is opt-in. Enabling runtime TURN never enables Google.

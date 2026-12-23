@@ -13,15 +13,15 @@ function files(dir: string): string[] {
 	});
 }
 
-/** One control changes a room and one row changes the server-wide choice; every other view only reads. */
+/** One control changes a room; one row, and the owner's first-time set-up, change the server-wide choice; every other view only reads. */
 describe('human space controls', () => {
 	const all = files('.');
 	const users = (name: string) => all.filter((path) => path !== 'aiSpaceChoice.ts' && read(path).includes(name)).sort();
 	test('a room is marked only in its own settings', () => {
 		expect(users('saveRoomAiSpace')).toEqual(['components/sidebar/ChannelSettingsModal.svelte']);
 	});
-	test('the server-wide choice and the reset live only in the owner row', () => {
-		expect(users('saveServerAiSpaceDefault')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
+	test('the server-wide choice lives in the owner row and the first-time set-up, the reset in the row alone', () => {
+		expect(users('saveServerAiSpaceDefault')).toEqual(['components/admin/AiSpacesServerRow.svelte', 'components/admin/OwnerSetupWalkthrough.svelte']);
 		expect(users('resetAiSpaces')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
 		expect(read('components/AdminWorkspace.svelte').match(/<AiSpacesServerRow/g)).toHaveLength(1);
 	});

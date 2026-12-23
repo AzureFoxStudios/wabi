@@ -214,12 +214,14 @@ to it after the first sign-in: numbered parts with a count, in place of the Admi
 | Admins | act on other admins; who may delete channels; word filters on what admins write; who may add call helper machines |
 | Moderators | who handles reports |
 | Guests and names | who may turn guest access on; look-alike names; guests' own picture and banner |
-| Bots | whether bots download a file by its fingerprint |
+| Bots and AI | what a room is for AI accounts until it is marked; who may mark rooms as human or AI spaces; whether bots download a file by its fingerprint |
 | Rules for members | the editor of Admin › Moderation |
 | Roles | the community roles of Admin › Roles |
 
 - The count is the number of parts this server offers. The word beside a part (saved, kept, not
   saved yet) is only for this opening and is stored nowhere.
+- What an unmarked room is lives in a file of its own, `ai_spaces.json`. When only that one cannot
+  be read, its choice is greyed out and points to Admin › AI, and the rest can be saved.
 - Every rule is saved through its own owner-only route, one request each. A password is asked once
   for a part and names the rules it is for; it is checked before anything is sent. When something
   fails, the screen says what was saved and what was not.
@@ -243,6 +245,8 @@ is what the server does when that rule's file cannot be read (`server_rules_owne
 | Reports | moderators, admins and the owner | admins and the owner |
 | Word filters on what admins write | not checked | a match is refused |
 | Guests' own picture and banner | on | off |
+| Rooms without their own AI setting | AI space | human space |
+| Who may mark rooms as human or AI spaces | the owner and admins | the owner alone |
 | Bot downloads by fingerprint | on | off |
 
 **A new rule** that only the owner sets gets an entry in `owner_setup_recipes.json` and a place in

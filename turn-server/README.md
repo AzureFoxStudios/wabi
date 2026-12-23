@@ -25,8 +25,9 @@ defaults to TURN disabled and rejects incomplete/invalid **enabled** startup
 configuration. The secret is never included in runtime responses.
 
 Authenticated registered and guest clients obtain expiring HMAC credentials
-from `/api/media/turn-credentials`. The existing 24-hour lifetime is preserved:
-established peer connections do not yet rotate their initial ICE credentials.
+from `/api/media/turn-credentials`. They open new relay connections for two hours;
+a connection that is open by then goes on
+([details](../docs/deployment/TURN_SETUP.md#how-long-a-relay-password-lasts)).
 `/api/media/runtime` reports configuration, not an external connectivity test.
 
 ## Network requirements
