@@ -25,8 +25,9 @@ use crate::{
 };
 
 /// What a room is for AI accounts, and what says so: its own mark, the voice room
-/// it sits in, or the server-wide choice.
-async fn space(state: &AppState, channel: &Channel) -> (&'static str, Option<&'static str>) {
+/// it sits in, or the server-wide choice. A voice room that the viewer is not shown is
+/// not given away: the room then looks as if it had the mark itself.
+async fn space(state: &AppState, viewer: i64, channel: &Channel) -> (&'static str, Option<&'static str>) {
     if is_conversation(channel.channel_kind) {
         return ("private_chat", None);
     }
@@ -35,11 +36,13 @@ async fn space(state: &AppState, channel: &Channel) -> (&'static str, Option<&'s
     }
     let Ok(spaces) = ai_spaces::load(&state.config.data_dir) else { return ("unreadable", None) };
     // A room whose voice rooms cannot be followed is closed to AI accounts.
-    let Ok(parents) = ai_spaces::voice_parents(state, channel).await else { return ("human_space", Some("voice_room")) };
+    let Ok(parents) = ai_spaces::voice_parents(state, channel).await else {
+        return ("human_space", Some(from_above(state, viewer, channel).await));
+    };
     let source = if spaces.own_mode(&channel.channel_id).is_some() {
         "room"
     } else if spaces.followed(&parents).1 {
-        "voice_room"
+        from_above(state, viewer, channel).await
     } else {
         "server"
     };
@@ -49,13 +52,17 @@ async fn space(state: &AppState, channel: &Channel) -> (&'static str, Option<&'s
     }, Some(source))
 }
 
+async fn from_above(state: &AppState, viewer: i64, channel: &Channel) -> &'static str {
+    if crate::channel_access::parent_is_hidden(state, viewer, channel).await { "room" } else { "voice_room" }
+}
+
 pub(super) async fn accounts(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>) -> Result<Json<Value>> {
     // Look at the file before any lock.
     state.member_ais.refresh();
     let _membership = state.membership_gate.read().await;
     let _credential = auth.admit_current(&state).await?;
     let channel = require_access(&state, auth.user_id, &id).await?;
-    let (space, source) = space(&state, &channel).await;
+    let (space, source) = space(&state, auth.user_id, &channel).await;
     let blocked = matches!(space, "human_space" | "unreadable");
     // A guest knows only the people it shares a room with, and the keeper may be
     // elsewhere. An AI repeats what it reads. Both learn "a member's AI", no more.
@@ -106,7 +113,7 @@ pub(super) async fn states(State(state): State<Arc<AppState>>, auth: AuthUser) -
             Err(AppError::Forbidden(_) | AppError::NotFound(_)) => continue,
             Err(error) => return Err(error),
         }
-        let (space, source) = space(&state, &channel).await;
+        let (space, source) = space(&state, auth.user_id, &channel).await;
         rooms.push(json!({ "channelId": channel.channel_id, "state": space, "source": source }));
     }
     Ok(Json(json!({ "rooms": rooms })))

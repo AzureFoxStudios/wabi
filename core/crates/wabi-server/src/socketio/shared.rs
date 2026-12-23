@@ -2378,11 +2378,15 @@ mod socket_event_admission_tests {
         assert!(chunks.len() - 1 >= 98, "expected every handler, found {}", chunks.len() - 1);
         for chunk in &chunks[1..] {
             assert!(
-                chunk.contains("scoped_socket_event(") || chunk.contains("connect_gate_open("),
+                chunk.contains("scoped_socket_event(") || chunk.contains("scoped_socket_event_then(") || chunk.contains("connect_gate_open("),
                 "handler body does not wait for the connect gate: {}",
                 chunk.lines().next().unwrap_or_default()
             );
         }
+        // The one with a second part runs its first part through the other.
+        let shared = include_str!("shared.rs");
+        let body = shared.split("async fn scoped_socket_event_then<").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("scoped_socket_event(operations.clone(), socket, async move {"), "{body}");
     }
 
     #[tokio::test]

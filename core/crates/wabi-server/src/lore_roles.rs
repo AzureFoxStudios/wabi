@@ -88,6 +88,8 @@ pub struct LoreRoleStore {
     roles: RwLock<HashMap<String, LoreRoleDef>>,
     default_policy: RwLock<String>,
     guest_file_changes: RwLock<bool>,
+    /// Why the file could not be read. It is copied aside before it is replaced.
+    damaged: std::sync::Mutex<Option<String>>,
 }
 
 impl LoreRoleStore {
@@ -114,6 +116,7 @@ impl LoreRoleStore {
                         roles: RwLock::new(roles),
                         default_policy: RwLock::new(normalize_policy(&file.default_policy)),
                         guest_file_changes: RwLock::new(file.guest_file_changes),
+                        damaged: Default::default(),
                     })
                 }
                 Err(e) => {
@@ -123,6 +126,7 @@ impl LoreRoleStore {
                         roles: RwLock::new(HashMap::new()),
                         default_policy: RwLock::new("view".to_string()),
                         guest_file_changes: RwLock::new(false),
+                        damaged: std::sync::Mutex::new(Some(e.to_string())),
                     })
                 }
             },
@@ -132,6 +136,7 @@ impl LoreRoleStore {
                     roles: RwLock::new(seed_roles()),
                     default_policy: RwLock::new("view".to_string()),
                     guest_file_changes: RwLock::new(false),
+                    damaged: Default::default(),
                 });
                 if let Err(e) = store.save() {
                     tracing::warn!(error = %e, "failed to persist seeded lore_roles.json");
@@ -145,6 +150,7 @@ impl LoreRoleStore {
                     roles: RwLock::new(HashMap::new()),
                     default_policy: RwLock::new("view".to_string()),
                     guest_file_changes: RwLock::new(false),
+                    damaged: std::sync::Mutex::new(Some(e.to_string())),
                 })
             }
         }
@@ -156,7 +162,6 @@ impl LoreRoleStore {
     }
 
     fn write_file(&self, guest_file_changes: bool) -> std::io::Result<()> {
-        use std::io::Write;
         let file = LoreRolesFile {
             roles: self.list_roles(),
             default_policy: self.default_policy(),
@@ -167,6 +172,18 @@ impl LoreRoleStore {
         let parent = self.path.parent().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "role path has no parent")
         })?;
+        let mut damaged = self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let write = || Self::write_bytes(&self.path, parent, &bytes);
+        match damaged.as_deref() {
+            Some(reason) => crate::sidecar_store::replacing_damaged(&self.path, reason, write, |error| error)?,
+            None => write()?,
+        }
+        *damaged = None;
+        Ok(())
+    }
+
+    fn write_bytes(path: &std::path::Path, parent: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
         let temporary = parent.join(format!(".lore-roles-{}.tmp", uuid::Uuid::new_v4()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -177,10 +194,10 @@ impl LoreRoleStore {
         }
         let mut f = options.open(&temporary)?;
         let outcome = (|| -> std::io::Result<()> {
-            f.write_all(&bytes)?;
+            f.write_all(bytes)?;
             f.sync_all()?;
             drop(f);
-            std::fs::rename(&temporary, &self.path)?;
+            std::fs::rename(&temporary, path)?;
             Ok(())
         })();
         if outcome.is_err() {
@@ -254,6 +271,23 @@ impl LoreRoleStore {
         })
     }
 
+    /// Save what is in memory. A change that cannot be saved does not hold until
+    /// the next restart: `undo` takes it back.
+    fn save_or(&self, undo: impl FnOnce()) -> Result<(), String> {
+        self.save().map_err(|e| {
+            undo();
+            format!("Failed to persist lore roles: {e}")
+        })
+    }
+
+    fn put_back(&self, id: &str, role: Option<LoreRoleDef>) {
+        let Ok(mut roles) = self.roles.write() else { return };
+        match role {
+            Some(role) => { roles.insert(id.to_owned(), role); }
+            None => { roles.remove(id); }
+        }
+    }
+
     /// Validate + insert/update a role, enforcing built-in protections:
     /// - `owner` is fully locked (cannot be edited at all).
     /// - `admin` cannot have its capability set reduced below ALL.
@@ -282,12 +316,12 @@ impl LoreRoleStore {
         {
             return Err("The admin role must keep all capabilities".to_string());
         }
+        let before;
         {
             let mut guard = self.roles.write().map_err(|_| "role store unavailable".to_string())?;
-            guard.insert(def.id.clone(), def.clone());
+            before = guard.insert(def.id.clone(), def.clone());
         }
-        self.save()
-            .map_err(|e| format!("Failed to persist lore roles: {e}"))?;
+        self.save_or(|| self.put_back(&def.id, before))?;
         Ok(def)
     }
 
@@ -301,13 +335,12 @@ impl LoreRoleStore {
         }
         let removed = {
             let mut guard = self.roles.write().map_err(|_| "role store unavailable".to_string())?;
-            guard.remove(id).is_some()
+            guard.remove(id)
         };
-        if !removed {
+        if removed.is_none() {
             return Err(format!("Unknown role '{id}'"));
         }
-        self.save()
-            .map_err(|e| format!("Failed to persist lore roles: {e}"))?;
+        self.save_or(|| self.put_back(id, removed))?;
         Ok(())
     }
 
@@ -318,15 +351,11 @@ impl LoreRoleStore {
         {
             return Err("policy must be \"view\" or \"open\"".to_string());
         }
-        {
-            let mut guard = self
-                .default_policy
-                .write()
-                .map_err(|_| "role store unavailable".to_string())?;
-            *guard = normalized.clone();
-        }
-        self.save()
-            .map_err(|e| format!("Failed to persist lore roles: {e}"))?;
+        let set = |policy: String| self.default_policy.write()
+            .map(|mut held| std::mem::replace(&mut *held, policy))
+            .map_err(|_| "role store unavailable".to_string());
+        let before = set(normalized.clone())?;
+        self.save_or(|| { let _ = set(before); })?;
         Ok(normalized)
     }
 }

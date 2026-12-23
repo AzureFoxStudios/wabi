@@ -509,7 +509,9 @@ async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pat
         client: checked.client,
         redirect_uri: request.redirect_uri.clone(),
         challenge: request.code_challenge.clone(),
-        approved_at: now(),
+        // Not before a sign-out whose time lies ahead of the clock, as after a restore:
+        // the approval would count as ended by it.
+        approved_at: now().max(i64::try_from(credential.sign_out_cutoff(auth.user_id)).unwrap_or(i64::MAX)),
     }).map_err(|_| AppError::TooManyRequests("Too many sign-ins are waiting. Try again in a minute".into()))?;
     // The log may be busy, and a sign-out waits for the credential.
     drop(credential);

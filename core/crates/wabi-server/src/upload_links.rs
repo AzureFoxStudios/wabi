@@ -308,15 +308,15 @@ pub fn life_seconds(policy: &UploadLinkPolicy, is_guest: bool) -> i64 {
 /// address and shows the picture it already has. A link has between half the
 /// lifetime and all of it left. `None` for a token from before sign-ins had an
 /// id: the app refreshes it.
-pub async fn link_for(state: &AppState, auth: &AuthUser, life_seconds: i64, now: i64) -> Option<Link> {
+/// `sign_out_cutoff` comes from the sign-in that was just checked and is still held.
+pub fn link_for(auth: &AuthUser, sign_out_cutoff: u64, life_seconds: i64, now: i64) -> Option<Link> {
     let sign_in = RevocationStore::sign_in_of(&auth.jti)?.to_owned();
     let window = life_seconds / 2;
     let start = now.div_euclid(window) * window;
-    let (epoch, floor) = state.revocations.read().await.account_watermark(auth.user_id);
     Some(Link {
         user_id: auth.user_id,
         sign_in,
-        issued_at: start.max(epoch as i64).max(floor as i64),
+        issued_at: start.max(sign_out_cutoff as i64),
         expires_at: start + 2 * window,
     })
 }

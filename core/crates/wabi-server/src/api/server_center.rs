@@ -775,6 +775,8 @@ async fn get_ai_space(
         (Ok(spaces), Ok(parents)) => spaces.followed(parents),
         _ => (crate::ai_spaces::SpaceMode::Human, true),
     };
+    // A voice room that this person is not shown is not named, and this would tell of it.
+    let follows = (follows.0, follows.1 && !crate::channel_access::parent_is_hidden(&state, auth.user_id, &channel).await);
     let effective = effective.ok().flatten().map_or(crate::ai_spaces::SpaceMode::Human, |effective| effective.mode);
     Ok(Json(match read {
         Ok(spaces) => json!({
@@ -1699,7 +1701,9 @@ async fn create_report(
     };
     // The answer quotes the message, so nobody can report one they may not
     // read. Same answer as for a message that is gone.
-    if crate::ai_spaces::is_hidden(cutoff, evidence.created_at_micros) {
+    // One that was deleted or ran out is gone: the database keeps its words, and
+    // nobody reads them back this way.
+    if evidence.deleted || crate::ai_spaces::is_hidden(cutoff, evidence.created_at_micros) {
         return json_error(StatusCode::NOT_FOUND, "Message is no longer available to report");
     }
     let reason: String = input.reason.trim().chars().take(80).collect();
@@ -2000,7 +2004,10 @@ async fn apply_report_action(
     if server_action && !state.is_admin(actor_user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Only administrators can ban an account from the server");
     }
-    if !server_action && matches!(state.wdb.get_channel_kind(&report.channel_id).await.as_deref(), Some("dm" | "group")) {
+    // Ending one there is allowed: a word filter can give it in a private chat, and
+    // without this nobody, the owner included, could take it back.
+    let lifts = matches!(input.kind, CaseActionKind::LiftChannelBan | CaseActionKind::LiftChannelTimeout);
+    if !server_action && !lifts && matches!(state.wdb.get_channel_kind(&report.channel_id).await.as_deref(), Some("dm" | "group")) {
         return json_error(StatusCode::BAD_REQUEST, "Channel restrictions are for community channels");
     }
     let minutes = input.minutes.unwrap_or(10);

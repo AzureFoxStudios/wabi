@@ -1016,7 +1016,8 @@ async fn media_create_and_assign_recheck_original_credential_after_body_wait() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        // Refused where the body ends, before the handler gets it.
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(media_snapshot(&state).await, before, "{path} side effects");
         assert_eq!(
             state.wdb.engine().projection_state().applied_commit_seq(),
