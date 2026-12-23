@@ -327,10 +327,12 @@ async fn change_group_admitted(
         members.retain(|m| m.user_id != target);
     }
     let next_owner = if remove == Some(owner) {
-        members
-            .iter()
-            .min_by_key(|m| (m.joined_at_micros, m.user_id))
-            .map_or(0, |m| m.user_id)
+        // A person if one is left: an AI that owned a group could let nobody in or out.
+        let mut order = Vec::with_capacity(members.len());
+        for m in &members {
+            order.push((state.app.is_bot_user(m.user_id).await, m.joined_at_micros, m.user_id));
+        }
+        order.into_iter().min().map_or(0, |(_, _, id)| id)
     } else {
         owner
     };

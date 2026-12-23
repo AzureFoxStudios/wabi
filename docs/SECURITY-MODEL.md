@@ -428,8 +428,8 @@ can sign their AI in with Allow (not built) no program can use it.
   everywhere. The AI is not told which of these it was.
 - **It obeys what every AI obeys**, asked about the AI account itself: human spaces, the pause of all bots, the limits,
   Announcement rooms, word filters, the bot log. The keeper's rank lifts none of it.
-- **Only its keeper** opens a DM with it or adds it to a group. When the keeper leaves a group, it stays in the list and
-  can read nothing there.
+- **Only its keeper** opens a DM with it or adds it to a group. (Only a group's owner adds people, so it is in groups its keeper owns.)
+  When the keeper leaves, it stays in the list and can read nothing there, and the group passes to a person, not to an AI.
 - **It is paid for by its keeper.** The owner cannot move that mark; the keeper alone shares it with a Project.
 - **Pause and retire.** The keeper and the owner each have a pause. To pause needs no password, to resume does. The owner retires it
   for good: its key is off, it leaves every community room, and what it wrote stays. A write that was waiting when it was

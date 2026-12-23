@@ -49,21 +49,43 @@ async fn only_the_keeper_adds_it_to_a_group_and_it_leaves_with_them() {
     let id = |who: u64| json!(format!("user-{who}"));
     let made = group(&mut milo, "create-group", json!({"groupName": "With it", "userIds": [id(w.hana), id(hers.id)]})).await;
     refused(&made);
-    let (_, made) = group(&mut milo, "create-group", json!({"groupName": "Us", "userIds": [id(w.hana), id(w.admin)]})).await;
-    let room = made["channelId"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
-    let revision = || {
+    // Only a group's owner adds people. Milo cannot add it to his, Hana can to hers.
+    let (_, his) = group(&mut milo, "create-group", json!({"groupName": "His", "userIds": [id(w.hana), id(w.admin)]})).await;
+    let (_, made) = group(&mut hana, "create-group", json!({"groupName": "Hers", "userIds": [id(w.milo), id(w.admin)]})).await;
+    let (his, room) = (his["channelId"].as_str().unwrap().to_owned(), made["channelId"].as_str().unwrap().to_owned());
+    let revision = |room: &str| {
         let state = w.state.wdb.engine().projection_state();
-        wabidb::projections::channel_members::ChannelMembersProjection::revision(&state, &room).unwrap()
+        wabidb::projections::channel_members::ChannelMembersProjection::revision(&state, room).unwrap().to_string()
     };
-    let add = |target: u64, revision: u64| json!({"channelId": room, "userId": id(target), "expectedRevision": revision.to_string()});
-    refused(&group(&mut milo, "add-group-member", add(hers.id, revision())).await);
-    assert!(!wabi_server::channel_access::is_member(&w.state, hers.id as i64, &room).await.unwrap());
-    let added = group(&mut hana, "add-group-member", add(hers.id, revision())).await;
-    assert!(wabi_server::channel_access::is_member(&w.state, hers.id as i64, &room).await.unwrap(), "{added:?}");
+    let add = |room: &str| json!({"channelId": room, "userId": id(hers.id), "expectedRevision": revision(room)});
+    let state = &w.state;
+    let inside = |who: u64, room: String| async move { wabi_server::channel_access::is_member(state, who as i64, &room).await.unwrap() };
+    refused(&group(&mut milo, "add-group-member", add(&his)).await);
+    assert!(!inside(hers.id, his.clone()).await);
+    let added = group(&mut hana, "add-group-member", add(&room)).await;
+    assert!(inside(hers.id, room.clone()).await, "{added:?}");
     assert_eq!(reads(&w, &hers.key, &room).await, 200);
 
     // Its keeper leaves: it stays in the list and opens nothing.
-    group(&mut hana, "leave-group", json!({"channelId": room, "expectedRevision": revision().to_string()})).await;
-    assert!(!wabi_server::channel_access::is_member(&w.state, w.hana as i64, &room).await.unwrap());
+    group(&mut hana, "leave-group", json!({"channelId": room, "expectedRevision": revision(&room)})).await;
+    assert!(!inside(w.hana, room.clone()).await);
     assert_eq!(reads(&w, &hers.key, &room).await, 403);
+}
+
+/// The AI came before the others, but a group is handed on to a person.
+#[tokio::test]
+async fn a_group_whose_keeper_leaves_is_not_handed_to_the_ai() {
+    let w = world().await;
+    let app = with_sockets(&w);
+    let hers = ai_of(&w, w.hana, "robin", &[]).await;
+    let late = w.state.wdb.create_user("zoe", None, "x").await.unwrap();
+    let mut hana = socket(&w, &app, w.hana).await;
+    let id = |who: u64| json!(format!("user-{who}"));
+    let (_, made) = group(&mut hana, "create-group", json!({"groupName": "Hers", "userIds": [id(hers.id)]})).await;
+    let room = made["channelId"].clone();
+    let (_, made) = group(&mut hana, "add-group-member", json!({"channelId": room, "userId": id(late), "expectedRevision": made["membershipRevision"]})).await;
+    assert_eq!(made["ok"], true, "{made}");
+    group(&mut hana, "leave-group", json!({"channelId": room, "expectedRevision": made["membershipRevision"]})).await;
+    let left = w.state.wdb.get_channel(room.as_str().unwrap()).await.unwrap().unwrap();
+    assert_eq!(left.owner_user_id, late);
 }
