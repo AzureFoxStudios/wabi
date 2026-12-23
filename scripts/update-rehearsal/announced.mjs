@@ -2,7 +2,7 @@
 // difference no rule here covers is a finding. Keep the rules narrow: name the
 // door, the place in the answer, and where it can be told the new value.
 // Before the next update, empty `update`, `back` and `restore`, run, and fill
-// them again from the documents: these are the differences of f66c6aa -> 2115491.
+// them again from the documents: these are the differences of f66c6aa -> d892d7b.
 
 /** A rule by door and place; `now`/`was` are what the values must look like. */
 const rule = (text, doc, door, where, { now, was, who, room, shows } = {}) => ({
@@ -29,13 +29,17 @@ const STAFF = /^(owner|admin_one|admin_two|moderator)$/, ADMINS = /^(owner|admin
 const NEW_DOORS = [
 	[/^\/api\/admin\/server-rules$/, ADMINS], [/^\/api\/admin\/users\/name-clashes$/, /^owner$/],
 	[/^\/api\/admin\/policies\/(channel_deletion|account_names|guest_access_opening|bot_wake|member_ai_placement|ai_conversation_limits|bot_surface_limits|safety_rules_for_admins|call_helper_machines|report_handling|reference_desk_visibility|upload_links)$/, ADMINS],
-	[/^\/api\/bot\/member-ai\/requests$/, /^owner$/], [/^\/api\/bot\/member-ai\/mine$/, MEMBERS], [/^\/api\/bot\/member-ai\/(audit|rooms|connections)(\?botUserId=<id>)?$/, /^member_01$/], [/^\/api\/bot\/may-answer$/, /^$/], [/^\/api\/bot\/sponsors$/, MEMBERS],
+	[/^\/api\/bot\/keys-after-handover$/, /^owner$/], [/^\/api\/bot\/member-ai\/requests$/, /^owner$/], [/^\/api\/bot\/member-ai\/mine$/, MEMBERS], [/^\/api\/bot\/member-ai\/(audit|rooms|connections)(\?botUserId=<id>)?$/, /^member_01$/], [/^\/api\/bot\/may-answer$/, /^$/], [/^\/api\/bot\/sponsors$/, MEMBERS],
 	[/^\/api\/channels\/(ai-states|<room>\/ai-accounts)$/, SIGNED_IN], [/^\/api\/conversation-bot-workspace\//, MEMBERS], [/^\/api\/file-offers\/me$/, MEMBERS],
 	[/^\/api\/server-center\/members\/<id>\/timeouts$/, STAFF], [/^\/api\/voice-policy\/<room>\/restrictions\/<id>$/, STAFF]
 ];
 const newDoor = entry => {
 	const [, may] = NEW_DOORS.find(([door]) => door.test(entry.door)) ?? [];
 	return Boolean(may) && (entry.where !== 'status' || (entry.now >= 400 && entry.now < 500) || (entry.now === 200 && may.test(entry.who)));
+};
+const LIKE_MISSING = {
+	was: value => value === 403 || value === 'Forbidden' || value === 'Channel requires a role you have not chosen or been assigned',
+	now: value => value === 404 || value === 'NotFound' || /^Channel( ch_\w+)? not found$/.test(value)
 };
 const update = [
 	...bySelf,
@@ -44,6 +48,8 @@ const update = [
 	rule('settings that nothing obeys say so', 'docs/PROJECT_STATUS.md, small gaps, third round', /^\/api\/admin\/policies\/(runtime_tuning|(up|down)load_limits|community_node_)/, /^body\.(note|takesEffect)$/, { was: nothing }),
 	rule('the Lore role settings go to the owner and admins only', 'docs/PROJECT_STATUS.md, who hears that a room or role changed', /^live$/, /^(init\.roleDefinitions\.#|role-definitions-updated\.(defaultPolicy|roles\.#))(\.capabilities)?$/, { now: nothing, who: /^(moderator|member|guest)/ }),
 	rule('a timeout counts in every community room, so also on the Assistant page of a project', 'docs/PROJECT_STATUS.md, mutes and timeouts', /^\/api\/projects\/<room>\/(runs|workers)$/, /./, { who: /^member_05$/, now: value => value === undefined || value === 403 || value === 'timed_out' || value === 'Forbidden' || /^You are timed out|^\d{4}-\d\d-\d\dT/.test(value) }),
+	rule('a room that somebody may not see because of its role answers like one that is not there', 'docs/SECURITY-MODEL.md, hidden rooms', /^\/api\/.*<room>/, /^(status|body\.(error|type))$/, { room: R => [R.members_only, R.mods_only, R.admins_only], ...LIKE_MISSING }),
+	rule('a room with a role people pick for themselves is known to members only', 'docs/SECURITY-MODEL.md, hidden rooms', /^\/api\/.*<room>/, /^(status|body\.(error|type))$/, { who: /^(guest|bot_)/, room: R => [R.role_room], ...LIKE_MISSING }),
 	{ text: 'a door that only the new version has', doc: 'docs/audits/authz-routes.json', applies: newDoor }
 ];
 
