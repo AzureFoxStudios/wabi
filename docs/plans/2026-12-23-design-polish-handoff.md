@@ -47,7 +47,7 @@ The app's code is final at `875788423`; later commits change checks and document
 
 | What | Result |
 |---|---|
-| Unit tests | 4,575 pass |
+| Unit tests | 4,575 pass (bun 1.4.4, as in CI) |
 | Type check | 0 errors, 65 warnings |
 | Python guards in `scripts/tests` | 715 run, none fail; 160 of them skipped, all because PowerShell is not installed here |
 | Browser checks, all 59 together | 56 pass |
@@ -58,9 +58,10 @@ The app's code is final at `875788423`; later commits change checks and document
 | Desktop app, `desktop-own-pages-smoke` | all but a mouse click in a second window (1 step) |
 | Desktop app, `desktop-shell-native-smoke` | menu, server list, rail and Settings pass; stops at "Maximize window" |
 
-The desktop checks ran on a debug build, on a screen that shows one window at a time and always full size. The
-failing steps of `desktop-dead-ends-smoke` and `desktop-own-pages-smoke` fail the same way there with `466b6a61f`
-itself; the last check needs a window manager. Please run these three once on a normal screen. The server's own tests were not run here: outside
+The desktop checks ran on a debug build, on a screen that shows one window at a time and always full size. The app
+of `466b6a61f` itself, built and run the same way, stops at the same steps of the last three. Please run these three once
+on a normal screen. The steps of `desktop-shell-native-smoke` behind "Maximize window" were only read: the window
+buttons are 44 by 35 pixels and named as it expects. The server's own tests were not run here: outside
 `core/crates/wabi-tui`, `core/` is the same as in the base.
 
 An earlier version of this page said that `dm-friends`, `pointer-effects` and `build-identity` cannot pass on the test
@@ -131,7 +132,7 @@ menus now, including the one that proves another person is not offered your bot.
 | 11 | Pictures in the journal | `0bad8b83d` |
 | 12 | Every label has words, in three languages | `ea96793c1`, `1922f8f01` |
 | 13, 15 | Controls after Cancel; desktop settings before they are known | `a5e9aa24b` |
-| 14 | Somebody without media in a call | `ea96793c1` |
+| 14 | Somebody without media in a call: nothing to see today, see below | `ea96793c1` |
 | 16 | The access code in the field trial's pictures | `989226cdd` |
 
 What these do not cover:
