@@ -3,6 +3,7 @@
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
 	import SurfaceHeader from '../SurfaceHeader.svelte';
+	import { mayOfferItemRemoval } from './albumItemRemoval';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { channels, currentChannel, currentUser, sendMessage } from '$lib/socket';
 
@@ -248,10 +249,7 @@
 	}
 
 	function canDeleteItem(item: MediaAlbumItem, album: MediaAlbum | null): boolean {
-		const dbUserId = currentUserDbId();
-		if (dbUserId !== null && item.uploadedBy === dbUserId) return true;
-		if (dbUserId !== null && album && album.createdBy === dbUserId) return true;
-		return canModerateAlbums();
+		return mayOfferItemRemoval(item, album?.createdBy ?? null, currentUserDbId(), canModerateAlbums());
 	}
 
 	$: selectedAlbumValue = albums.find((album) => album.id === selectedAlbumId) || null;
