@@ -17,7 +17,20 @@ const ROOTS = ['AdminCenterStage.svelte', 'Settings.svelte', 'lore/LoreProjectWo
 /** The Admin pages AdminCenterStage hands to AdminWorkspace. */
 const HANDED_ON = ['users', 'roles', 'channels', 'ai', 'branding', 'payments'];
 
-const withoutComments = (text: string) => text.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+/** The text without every stretch from `start` up to and with `end`; one that never ends (`image/*`) stays. */
+function without(text: string, start: string, end: string): string {
+	let kept = '';
+	let from = 0;
+	for (let at = text.indexOf(start); at >= 0; at = text.indexOf(start, from)) {
+		const stop = text.indexOf(end, at + start.length);
+		if (stop < 0) break;
+		kept += text.slice(from, at);
+		from = stop + end.length;
+	}
+	return kept + text.slice(from);
+}
+
+const withoutComments = (text: string) => without(without(text, '<!--', '-->'), '/*', '*/').replace(/^\s*\/\/.*$/gm, '');
 
 /** AdminWorkspace without the pages the Admin list never opens. */
 function reachableWorkspace(text: string): string {
@@ -31,7 +44,7 @@ function reachableWorkspace(text: string): string {
 }
 
 const markup = new Map(components.map((path) => {
-	const text = withoutComments(read(`components/${path}`)).replace(/<script[\s\S]*?<\/script>/g, '');
+	const text = without(withoutComments(read(`components/${path}`)), '<script', '</script>');
 	return [path, path === 'AdminWorkspace.svelte' ? reachableWorkspace(text) : text];
 }));
 
