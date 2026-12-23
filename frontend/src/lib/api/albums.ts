@@ -1,5 +1,6 @@
 import { getApiBase, fetchWithTimeout, safeJsonParse } from './utils';
 import { fetchChannel } from './channelAccess';
+import { whenServerHasTime } from './busyServer';
 
 export type MediaAlbumScopeType = 'channel' | 'dm';
 
@@ -186,14 +187,15 @@ export async function addMediaAlbumItem(
 		caption?: string | null;
 	}
 ): Promise<MediaAlbumItem> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items`, {
+	// Many pictures at once are added one after the other, fast enough to meet the server's limit.
+	const res = await whenServerHasTime(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items`, {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify(payload)
-	});
+	}));
 	if (!res.ok) {
 		const payload = await res.json().catch(() => ({} as Record<string, any>));
 		const code = typeof payload.code === 'string' ? payload.code : null;

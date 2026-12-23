@@ -2,6 +2,7 @@ import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { captureGroupAccess } from '$lib/groupAccess';
+import { whenServerHasTime } from '$lib/api/busyServer';
 
 export type UploadVideoCompressionMetadata = {
 	scheme: 'wabi-video-compression-v1';
@@ -87,12 +88,13 @@ export async function uploadFileResumable(
 		}
 	};
 	// Check both sides of every await, before another request can use credentials.
-	const scopedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+	// Many small files on a fast network meet the server's limit; the upload waits and goes on.
+	const scopedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => whenServerHasTime(async () => {
 		assertCurrent();
 		const response = await fetch(input, signal ? { ...init, signal } : init);
 		assertCurrent();
 		return response;
-	};
+	}, signal);
 	assertCurrent();
 	const resumeKey = getResumeStorageKey(realm, channelId, file);
 	const previousUploadId = allowPersistentResume ? localStorage.getItem(resumeKey) || undefined : undefined;
