@@ -329,6 +329,7 @@ impl AppState {
                 if let Some(io) = io {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
+                    crate::socketio::publish_new_owner(&state, &io, actor.user_id, target).await;
                 }
                 Ok(())
             })

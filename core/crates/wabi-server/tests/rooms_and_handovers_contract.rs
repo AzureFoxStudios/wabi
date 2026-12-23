@@ -127,6 +127,20 @@ async fn keys_to_renew(w: &World, who: &str) -> Vec<u64> {
 }
 
 #[tokio::test]
+async fn an_open_app_learns_at_once_who_the_owner_is() {
+    let w = world().await;
+    let app = with_sockets(&w);
+    let mut hana = socket(&w, &app, w.hana).await;
+    let mut milo = socket(&w, &app, w.milo).await;
+    hand_over(&w, w.owner, w.hana).await;
+    for client in [&mut hana, &mut milo] {
+        let told = [client.one_of(&["user-role-updated"]).await.1, client.one_of(&["user-role-updated"]).await.1];
+        assert_eq!(told.map(|event| (event["dbUserId"].as_u64().unwrap(), event["highestRole"].as_str().unwrap().to_owned())),
+            [(w.owner, "member".to_owned()), (w.hana, "owner".to_owned())]);
+    }
+}
+
+#[tokio::test]
 async fn the_new_owner_is_told_which_bot_keys_the_former_owner_may_still_have() {
     let w = world().await;
     let (first, second, off) = (w.bot("greeter", &[]).await, w.bot("weather", &[]).await, w.bot("sleeper", &[]).await);
