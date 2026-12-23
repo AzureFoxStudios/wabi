@@ -290,6 +290,20 @@ try {
 	await strict.getByText(`look: ${backend}${files.red.fileUrl}`).first().waitFor();
 	done('"copy link" and sent messages hold the plain address');
 
+	// A window of its own is a page of its own: it borrows the sign-in and asks for its own links.
+	const [popup] = await Promise.all([
+		strict.waitForEvent('popup'),
+		strict.evaluate(async (id) => (await import('/src/lib/detachedPanels.ts')).openChannelWindow({ id, name: 'files' }), room)
+	]);
+	popup.setDefaultTimeout(60_000);
+	for (const file of [files.red, files.blue, files.green]) await drawn(popup, file);
+	const inWindow = await popup.evaluate((name) => [...document.querySelectorAll('img')].find((img) => img.currentSrc.includes(name)).currentSrc, nameOf(files.red));
+	assert.match(inWindow, /[?&]ls=/, 'the window shows the picture through its link');
+	assert.equal((await fetch(`${backend}${files.red.fileUrl}`)).status, 401, 'fixture: plain links are off');
+	await shot(popup, 'files-window');
+	await popup.close();
+	done('a channel in a window of its own shows its pictures too');
+
 	const phone = await open({ width: 390, height: 800 });
 	await everything(phone, 'the same at phone width');
 	await shot(phone, 'files-phone');
