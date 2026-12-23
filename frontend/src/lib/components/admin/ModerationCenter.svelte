@@ -147,7 +147,7 @@
 <div class="mod-center">
 	<section class="sc-hero">
 		<div><h2>{$_('mod.heading')}</h2><p>{$_('mod.hero_desc')}</p></div>
-		<button type="button" class="w-btn w-btn--sm" onclick={refresh} disabled={loading}>{loading ? $_('mod.refreshing') : $_('yt.refresh')}</button>
+		<button type="button" class="refresh w-btn w-btn--sm" onclick={refresh} disabled={loading}>{loading ? $_('mod.refreshing') : $_('yt.refresh')}</button>
 	</section>
 
 	<div class="admin-summary-grid summary" aria-label={$_('mod.summary_label')}>

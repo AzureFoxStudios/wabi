@@ -1095,12 +1095,31 @@ details[open] > summary.w-disclosure > svg:first-child {
 	}
 }
 
+/* ---------- narrow: a long label wraps instead of running off the page (§10) ---------- */
+@media (max-width: 640px) {
+	.w-btn {
+		height: auto;
+		min-height: 32px;
+		max-width: 100%;
+		padding-block: 5px;
+		white-space: normal;
+		text-wrap: balance;
+	}
+	.w-btn--sm {
+		min-height: 28px;
+		padding-block: 3px;
+	}
+	.w-btn--lg {
+		min-height: 40px;
+	}
+}
+
 /* ---------- touch: every target reaches 44px (§10) ---------- */
 @media (pointer: coarse) {
 	.w-btn,
 	.w-btn--sm,
 	.w-btn--lg {
-		height: 44px;
+		min-height: 44px;
 	}
 	.w-split > .w-split__menu {
 		width: 44px;
