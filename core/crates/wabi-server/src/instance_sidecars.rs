@@ -2,7 +2,9 @@
 //! This is not a whole-instance checkpoint or a promotion certificate.
 //! `jwt_secret` (the key that signs every sign-in) is deliberately not a
 //! sidecar: the copy never receives it (owner answer 43); the operator sets it
-//! by hand on a switch-over.
+//! by hand on a switch-over. Of the private-access add-on only `keys.json` is
+//! carried: the public keys of the devices and which of them are blocked. Its
+//! other files, and the private keys of any other program, stay behind.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +15,7 @@ pub const NAMES: &[&str] = &[
     "admin_policies.json",
     "ai_connections.json",
     "ai_spaces.json",
+    "ai_spaces.json.damaged",
     "blacklist.txt",
     "blob_registry.json",
     "bot_ai_sponsors.json",
@@ -38,6 +41,8 @@ pub const NAMES: &[&str] = &[
     "server_center.json",
     "service_endpoints.json",
     "staff-password-resets-v1.json",
+    TAILCAT_KEYS,
+    "upload_closings.json",
     "upload_links.json",
     "upload_registry.json",
     "voice_listen_only_speakers.json",
@@ -60,6 +65,22 @@ pub struct SidecarInventory {
     pub files: Vec<SidecarDigest>,
 }
 
+/// The one name with a folder in it.
+const TAILCAT_KEYS: &str = "tailcat/keys.json";
+
+/// `name` as one part of an address.
+pub fn in_address(name: &str) -> String {
+    name.replace('/', "%2F")
+}
+
+/// The folder and the plain file name of an allowed name below `dir`.
+pub fn place(dir: &std::path::Path, name: &str) -> (std::path::PathBuf, String) {
+    match name.split_once('/') {
+        Some((folder, file)) => (dir.join(folder), file.to_owned()),
+        None => (dir.to_owned(), name.to_owned()),
+    }
+}
+
 pub fn allowed(name: &str) -> bool {
     NAMES.contains(&name)
 }
@@ -80,7 +101,8 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for name in NAMES {
             assert!(names.insert(name));
-            assert!(!name.contains('/') && !name.contains('\\') && !name.contains(".."));
+            assert!(!name.contains('/') || *name == TAILCAT_KEYS);
+            assert!(!name.contains('\\') && !name.contains("..") && !name.starts_with('/'));
         }
         assert!(!allowed("wabidb/root_key"));
         assert!(!allowed("../jwt_secret"));
@@ -89,6 +111,14 @@ mod tests {
     #[test]
     fn ai_space_marks_are_carried_and_the_list_stays_sorted() {
         assert!(allowed("ai_spaces.json"));
+        // Each holds a "no" that a copy must not forget: old chat of a human space
+        // stays hidden from AIs, a file of a deleted message closes, a device is blocked.
+        for name in ["ai_spaces.json.damaged", "upload_closings.json", TAILCAT_KEYS] {
+            assert!(allowed(name), "{name}");
+        }
+        for name in ["tailcat/settings.json", "tailcat/addr.txt", "tailcat/../jwt_secret", "keys.json"] {
+            assert!(!allowed(name), "{name}");
+        }
         assert!(NAMES.is_sorted());
     }
 

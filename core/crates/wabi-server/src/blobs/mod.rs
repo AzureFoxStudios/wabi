@@ -12,6 +12,7 @@
 //!
 //! Metadata is persisted as JSON alongside the blob (`.meta` suffix).
 
+use std::sync::atomic::Ordering;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -53,6 +54,7 @@ pub struct BlobRegistry {
     /// The file could not be read at the start: nothing is stored then, because
     /// who uploaded it, and for which room, would be forgotten at a restart.
     damaged: bool,
+    unsaved: std::sync::Arc<std::sync::atomic::AtomicBool>,
     inner: Arc<RwLock<BlobRegistryData>>,
 }
 
@@ -105,12 +107,27 @@ impl BlobRegistry {
             base_dir,
             data_path,
             damaged: damaged.is_some(),
+            unsaved: Default::default(),
             inner: Arc::new(RwLock::new(data)),
         }
     }
 
     pub fn is_damaged(&self) -> bool {
         self.damaged
+    }
+
+    /// Whether the newest changes are only in memory, because the disk refused
+    /// them. Whoever is told that something was done is told this too.
+    pub fn is_unsaved(&self) -> bool {
+        self.unsaved.load(Ordering::Acquire)
+    }
+
+    /// Try again to save what the disk refused before.
+    pub async fn save_again(&self) {
+        if self.is_unsaved() {
+            let guard = self.inner.write().await;
+            self.persist_locked(&guard).await;
+        }
     }
 
     /// Store bytes and return the computed SHA-256 hex hash.
@@ -317,11 +334,14 @@ impl BlobRegistry {
         if let Some(parent) = self.data_path.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
-        if let Ok(content) = serde_json::to_string_pretty(data) {
-            if let Err(error) = crate::sidecar_store::write_whole_async(&self.data_path, content.into_bytes()).await {
-                tracing::error!(%error, file = %self.data_path.display(), "a settings file could not be saved");
-            }
+        let saved = match serde_json::to_string_pretty(data) {
+            Ok(content) => crate::sidecar_store::write_whole_async(&self.data_path, content.into_bytes()).await,
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = &saved {
+            tracing::error!(%error, file = %self.data_path.display(), "a list could not be saved. It holds in memory and is saved again once a minute until that works; a restart before that loses the newest changes");
         }
+        self.unsaved.store(saved.is_err(), Ordering::Release);
     }
 }
 

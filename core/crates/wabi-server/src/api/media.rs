@@ -46,6 +46,11 @@ fn default_max_participants() -> u32 {
 #[serde(rename_all = "camelCase")]
 pub struct RoomResponse {
     pub room: MediaRoom,
+    /// True when this holds in memory only, because the list of rooms could not
+    /// be saved. A call goes on all the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "notSaved")]
+    not_saved: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -155,7 +160,7 @@ async fn create_room(
                 .await
                 .map_err(|_| MediaApiError::Forbidden)?;
             let room = ensure_media_room(&state, req.channel_id, req.max_participants).await?;
-            Ok(Json(RoomResponse { room }))
+            Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
 }
@@ -299,7 +304,7 @@ async fn get_room(
     crate::channel_access::require_access(&state, auth.user_id, &room.channel_id)
         .await
         .map_err(|_| MediaApiError::Forbidden)?;
-    Ok(Json(RoomResponse { room }))
+    Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
 }
 
 async fn find_by_channel(
@@ -316,7 +321,7 @@ async fn find_by_channel(
         .find_by_channel(&channel_id)
         .await
         .ok_or(MediaApiError::NotFound)?;
-    Ok(Json(RoomResponse { room }))
+    Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
 }
 
 async fn assign_room(
@@ -384,7 +389,7 @@ async fn assign_room(
                 .await
                 .map_err(MediaApiError::from)?;
             submit_media_operation(&state, &room, "activate_room", serde_json::json!({})).await?;
-            Ok(Json(RoomResponse { room }))
+            Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
 }
@@ -423,7 +428,7 @@ async fn mark_active(
         .mark_active(&room_id, &req.node_id, req.sfu_endpoint)
         .await
         .map_err(MediaApiError::from)?;
-    Ok(Json(RoomResponse { room }))
+    Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
 }
 
 async fn close_room(
@@ -493,7 +498,7 @@ async fn close_room(
                 .close_room(&room_id)
                 .await
                 .map_err(MediaApiError::from)?;
-            Ok(Json(RoomResponse { room }))
+            Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
 }

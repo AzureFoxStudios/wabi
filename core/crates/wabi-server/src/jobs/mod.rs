@@ -147,6 +147,14 @@ const REMOVAL_LOST_AFTER_MINUTES: i64 = 10;
 /// Finished removals are of no use to anybody, and every write saves the whole file.
 const FINISHED_REMOVALS_KEPT_MINUTES: i64 = 60;
 
+/// For Admin › Rules overview.
+pub(crate) fn file_is_damaged(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => crate::sidecar_store::from_object::<JobQueueData>(&bytes).is_err(),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 impl JobQueue {
     #[cfg(test)]
     pub fn new_in_memory() -> Self {
@@ -175,12 +183,11 @@ impl JobQueue {
                 }
             }
         }
-        let data = std::fs::read_to_string(&storage_path)
-            .ok()
-            .and_then(|content| serde_json::from_str::<JobQueueData>(&content).ok())
-            .unwrap_or_default();
+        let (data, unusable): (JobQueueData, _) = crate::sidecar_store::read_or_set_aside(
+            &storage_path, "Work that waited for a helper machine is forgotten.");
         Self {
-            storage_path: Some(storage_path),
+            // Without a path the queue lives in memory only.
+            storage_path: unusable.is_none().then_some(storage_path),
             inner: Arc::new(RwLock::new(data)),
         }
     }

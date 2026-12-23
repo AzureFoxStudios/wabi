@@ -121,12 +121,7 @@ async fn ensure_derived_key(
 ) -> Result<()> {
     let mut registry = key_registry.lock().await;
     if !registry.has_stream(stream_id) {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"wabi-stream-key-v1");
-        hasher.update(stream_id.as_bytes());
-        hasher.update(bootstrap_key);
-        let key_material = *hasher.finalize().as_bytes();
-        registry.create_stream(stream_id, key_material)?;
+        registry.create_stream(stream_id, super::key_check::derive_stream_key(bootstrap_key, stream_id))?;
     }
     Ok(())
 }
@@ -954,6 +949,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let engine = crate::engine::WabiDbEngine::open(config).await.unwrap();
 
@@ -1007,6 +1004,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         }
     }
 

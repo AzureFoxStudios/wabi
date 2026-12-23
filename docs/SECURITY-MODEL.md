@@ -118,7 +118,7 @@ in `private_chat_choices_contract.rs`.
 
 #### Hidden rooms and other people's private chats
 
-On the branch `claude/rooms-and-handovers`, not in `main`.
+On the audit branch, not in `main`.
 
 - **A room that somebody may not see because of its role answers like one that is not there** (404), on every
   route and live event, also for moderators and a room for admins. `channel_access::room_is_secret` decides it.
@@ -137,7 +137,7 @@ Contract: `tests/rooms_and_handovers_contract.rs`.
 
 #### Nobody waits for one slow person
 
-On the branch `claude/rooms-and-handovers`, not in `main`.
+On the audit branch, not in `main`.
 
 A ban, a role change and every action that needs a right share one gate. It is not held while the server sends to the
 network or while a program runs:
@@ -395,7 +395,7 @@ writing when the ban was saved is written. Contract: `tests/whole_branch_review_
 does not count. A banned account cannot be made the owner, and its old recovery codes do not
 work.
 
-**What a former owner keeps (branch `claude/rooms-and-handovers`).** With every change of owner (a
+**What a former owner keeps (on the audit branch, not in `main`).** With every change of owner (a
 handover, the operator's reset, a recovery code) the unused invitations of the former owner end, and so do
 their unused pairing codes for helper machines of every kind and those of which nobody wrote
 down who made them. A handover that cannot save this does not happen; a reset or a recovery goes on, writes it to the log, and an
@@ -1108,6 +1108,11 @@ belongs to whoever is guessing.
   `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
 - An IPv6 /64 is one address, here and in the general rate limiter. One IPv4 address
   holds at most 1,024 counts, an IPv6 block between 64 (/64) and 1,024 (/48).
+- Ten sign-ups and five new guests an hour are allowed from one address, counted by the
+  same rule since 23 December 2026 (audit branch only): the visitor's own address when the
+  proxy is named in `WABI_TRUSTED_PROXIES`, and one IPv6 /64 as one address. Before, everybody
+  behind a proxy or tunnel shared these ten and five, also when the variable was set. Without
+  the variable they still do.
 - Password checks take turns: two at a time for one address or account, all
   processors but one for strangers, and places of their own for signed-in and known
   devices. Who waits longer than 8 seconds gets 429 with `type: "PasswordChecksBusy"`.
@@ -1215,7 +1220,7 @@ is not safe for that reason alone. The door's commands (`status`,
 (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
 Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
-- `GET  /api/operator/status` — shows current owner + whether enabled.
+- `GET  /api/operator/status` — shows current owner + whether enabled, and (audit branch) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation.

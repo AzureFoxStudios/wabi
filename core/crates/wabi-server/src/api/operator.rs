@@ -52,6 +52,12 @@ struct OperatorStatus {
     /// T2, warn default). Never carries the secret itself.
     #[serde(rename = "secretWarning", skip_serializing_if = "Option::is_none")]
     secret_warning: Option<String>,
+    /// `stopped` while the database takes no writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<&'static str>,
+    /// Why, in the words of the database. It can name files; only here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database_problem: Option<String>,
 }
 
 /// Example values the docs show for `WABI_OPERATOR_SECRET`. Compared ignoring
@@ -212,6 +218,12 @@ async fn operator_status(
         owner_user_id: owner,
         loopback_only: true,
         secret_warning,
+        database: (!state.wdb.is_healthy()).then_some("stopped"),
+        database_problem: match state.wdb.engine().halt_reason() {
+            Some(reason) => Some(reason),
+            // What /readyz asks, whose answer to everybody leaves the reason out.
+            None => state.wdb.list_users().await.err().map(|error| error.to_string()),
+        },
     }))
     .into_response()
 }

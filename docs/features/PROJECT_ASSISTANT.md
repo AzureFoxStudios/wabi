@@ -94,7 +94,7 @@ A worker program uses the AI account of whoever runs it. The owner can mark its 
 
 A **member's own AI** (on the audit branch only; the member runs it on Settings › My AI) always counts as paid for by the member who keeps it: it works for its keeper, and for Projects the keeper shares it with. The owner cannot give it to somebody else. A retired one works for nobody.
 
-On the branch `claude/rooms-and-handovers`, a request for an AI that can never begin it is refused at once (409, with the reason) and nothing is saved. Work here needs a program that runs with the AI's own key. Nobody has ever seen the key of a member's own AI or of a connected AI app, and such an app has no tool for these requests; before, they waited until somebody cancelled them. A bot whose key was renewed, and so shown to the owner, is taken as before.
+On the audit branch (not in `main`), a request for an AI that can never begin it is refused at once (409, with the reason) and nothing is saved. Work here needs a program that runs with the AI's own key. Nobody has ever seen the key of a member's own AI or of a connected AI app, and such an app has no tool for these requests; before, they waited until somebody cancelled them. A bot whose key was renewed, and so shown to the owner, is taken as before.
 
 In chat rooms a marked bot answers only that member and their own AIs when it is called with @, also in a Project it is shared with. The mark does **not** cover an AI invite (that works for, and answers, the member who pressed Allow, because their app does the work), or webhooks. Wabi sees no bill: the mark decides who may start work, not what it costs.
 

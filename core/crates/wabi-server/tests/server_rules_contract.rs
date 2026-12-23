@@ -635,11 +635,11 @@ async fn a_broken_server_center_file_is_reported() {
         assert!(wabi_server::api::server_center::evaluate_safety_rules(data, "hello", true).is_err());
         assert!(wabi_server::api::server_center::rules_required_for_post(data, 1).is_err());
     }
-    // The server takes an empty list for "nothing saved", so the page does too.
+    // An empty list is damage too: read as "nothing saved" it would open closed rooms.
     s.write("server_center.json", "[]");
     let list = s.list(&s.owner).await;
-    assert_eq!((&list["unreadableFiles"], at(&by_id(&list), "raid_mode")), (&json!([]), ("ok", &json!("off"))));
-    assert!(blocked(&by_id(&list), "join_mode").is_empty() && s.can_register().await);
+    assert_eq!((&list["unreadableFiles"], at(&by_id(&list), "raid_mode")), (&json!(["server_center.json"]), ("unreadable", &json!("refusing"))));
+    assert!(!s.can_register().await);
     // A length only a hand edit can give works in the server, so the row says so.
     s.write("server_center.json", &json!({"privacy": privacy("48h", false, "off", "none", None)}).to_string());
     assert_eq!(at(&s.rules().await, "default_retention"), ("ok", &json!("other")));

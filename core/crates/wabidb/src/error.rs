@@ -88,8 +88,11 @@ pub enum WabiError {
         /// The commit_seq that was attempted.
         attempted_commit_seq: u64,
     },
-    /// The engine was opened with the wrong root key (passphrase prompt failed).
-    WrongRootKey,
+    /// The root key opens none of the stored records: it is not the key of this data.
+    WrongRootKey {
+        /// For the operator: what that means and what to do. Never the key.
+        explanation: String,
+    },
     /// OS keychain integration was requested but is not available.
     KeychainUnavailable,
 
@@ -267,7 +270,7 @@ impl fmt::Display for WabiError {
                     "key {key_id} used outside allowed range: min={min_commit_seq}, attempted={attempted_commit_seq}"
                 )
             }
-            Self::WrongRootKey => write!(f, "wrong root key (passphrase mismatch)"),
+            Self::WrongRootKey { explanation } => write!(f, "{explanation}"),
             Self::KeychainUnavailable => write!(f, "OS keychain integration unavailable"),
             Self::EngineBusy { retry_after_ms } => {
                 write!(f, "engine busy, retry after {retry_after_ms}ms")
@@ -393,7 +396,7 @@ impl WabiError {
             Self::UnknownStreamKey { .. }
             | Self::AuthTagMismatch { .. }
             | Self::KeyRangeViolation { .. }
-            | Self::WrongRootKey
+            | Self::WrongRootKey { .. }
             | Self::KeychainUnavailable
             | Self::PrekeyAlreadyConsumed
             | Self::DeviceRevoked

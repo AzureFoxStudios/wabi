@@ -712,6 +712,31 @@ async fn stopped_encrypted_baseline_then_verified_upload_catch_up() {
         std::fs::read(passive.join("data/conversation_notes.json")).unwrap(),
         b"later notes"
     );
+    // Each of these holds a "no". Of the private-access add-on only the list of
+    // devices is carried, not its address or a key another program keeps there.
+    let carried = [("upload_closings.json", "{}"), ("ai_spaces.json.damaged", ""), ("tailcat/keys.json", "[]")];
+    std::fs::create_dir_all(source_data.join("tailcat")).unwrap();
+    for name in ["tailcat/node.key", "tailcat/addr.txt"] {
+        std::fs::write(source_data.join(name), "stays here").unwrap();
+    }
+    for (name, text) in carried {
+        std::fs::write(source_data.join(name), text).unwrap();
+    }
+    let there = |name: &str| passive.join("data").join(name);
+    for _ in 0..150 {
+        if carried.iter().all(|(name, text)| std::fs::read_to_string(there(name)).is_ok_and(|found| found == *text)) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for (name, _) in carried {
+        assert!(there(name).is_file(), "{name}");
+        std::fs::remove_file(source_data.join(name)).unwrap();
+    }
+    assert_eq!(std::fs::read_dir(there("tailcat")).unwrap().count(), 1);
+    for _ in 0..150 {
+        if carried.iter().all(|(name, _)| !there(name).exists()) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(carried.iter().all(|(name, _)| !there(name).exists()));
     // The source holds a signing key; the sidecar lane never carried it.
     assert!(source_data.join("jwt_secret").exists());
     assert!(!passive.join("data/jwt_secret").exists());

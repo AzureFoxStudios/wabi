@@ -562,8 +562,15 @@ pub async fn run(
                     });
                 }
                 // Failure burns the seq and reports to the caller; the
-                // sequencer keeps running (unchanged behavior).
+                // sequencer keeps running. The log files it wrote to are let
+                // go: a full disk may have cut a record off half way, and
+                // readers stop there, so a later record behind it would be
+                // confirmed and yet lost to every rebuild. The next write
+                // begins a new segment, as after a restart.
                 Err(e) => {
+                    for event in &command.events {
+                        writers.remove(&event.stream_id);
+                    }
                     let _ = command.response_tx.send(Err(e));
                 }
             }

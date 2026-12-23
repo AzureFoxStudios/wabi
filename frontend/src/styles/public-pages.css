@@ -133,7 +133,9 @@
 	gap: 8px;
 	margin-top: 28px;
 }
-.public-actions > * {
+/* Named with the page: the kit's button sizes are as strong as one class, and in a narrow
+   window with a mouse they would win when they load later. */
+.public-page .public-actions > * {
 	min-height: 44px;
 }
 

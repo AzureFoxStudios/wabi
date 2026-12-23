@@ -68,6 +68,10 @@ fn default_mime() -> String {
 pub struct UploadBlobResponse {
     pub hash: String,
     pub meta: crate::blobs::BlobMeta,
+    /// The bytes are stored and the file can be fetched, but the list that names
+    /// it could not be saved yet: a restart before that forgets it.
+    #[serde(rename = "notSaved", skip_serializing_if = "std::ops::Not::not")]
+    not_saved: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -165,6 +169,7 @@ async fn upload_blob(
 
     Ok(Json(UploadBlobResponse {
         hash: meta.hash.clone(),
+        not_saved: state.blob_registry.is_unsaved(),
         meta,
     }))
 }

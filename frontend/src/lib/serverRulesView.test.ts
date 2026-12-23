@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createServerRulesLoader, homeKeys, parseServerRules, ruleLink, ruleWordKeys, serverRuleGroups, serverRuleRow, type ServerRulesPage } from './serverRulesView';
+import { createServerRulesLoader, fileFixKeys, homeKeys, parseServerRules, ruleLink, ruleWordKeys, serverRuleGroups, serverRuleRow, type ServerRulesPage } from './serverRulesView';
 
 /** The owner's answer on a fresh server, written by the server's own test. */
 const example = JSON.parse(readFileSync(join(import.meta.dir, '../../../core/crates/wabi-server/tests/fixtures/server_rules_fresh.json'), 'utf8'));
@@ -37,7 +37,16 @@ describe('reading the answer', () => {
 		}))!;
 		expect(parsed.rules[0]).toMatchObject({ values: ['on'], blockedBy: ['raid_mode'], home: 'none', until: null, count: null });
 		expect(parsed.unreadableFiles).toEqual(['admin_policies.json']);
+		expect(parsed.startAgainFiles).toEqual([]);
 		expect(parsed.blockedByCodes).toEqual(['raid_mode']);
+	});
+
+	test('only a file that cannot be read can be started again, and the one with a folder is named', () => {
+		const parsed = parseServerRules(answer([rule()], { unreadableFiles: ['blacklist.txt', 'tailcat/keys.json'], startAgainFiles: ['blacklist.txt', 'admin_policies.json', '../x.json'] }))!;
+		expect(parsed.unreadableFiles).toEqual(['blacklist.txt', 'tailcat/keys.json']);
+		expect(parsed.startAgainFiles).toEqual(['blacklist.txt']);
+		expect(fileFixKeys('bots.json')[1]).toBe('rules_overview.file_fix_other');
+		expect(fileFixKeys('server_center.json')[1]).toBe('rules_overview.file_fix');
 	});
 
 	test('something else than a list is not a list', () => {

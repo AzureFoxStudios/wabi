@@ -215,7 +215,7 @@ pub(crate) struct ServerCenterStore { path: PathBuf, data: ServerCenterData }
 impl ServerCenterStore {
     pub(crate) fn load(path: PathBuf) -> Self {
         let data = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<ServerCenterData>(&bytes)
+            Ok(bytes) => parse_data(&bytes)
                 .expect("Server Center data is damaged; preserve server_center.json and restore a matching backup"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => ServerCenterData::default(),
             Err(error) => panic!("Server Center data is unreadable; preserve server_center.json and restore a matching backup: {error}"),
@@ -268,12 +268,22 @@ impl ServerCenterStore {
 pub fn validate_sidecar(data_dir: &str) -> anyhow::Result<()> {
     let path = PathBuf::from(data_dir).join("server_center.json");
     match std::fs::read(path) {
-        Ok(bytes) => { let data = serde_json::from_slice::<ServerCenterData>(&bytes)
-            .map_err(|error| anyhow::anyhow!("Server Center data is damaged; preserve server_center.json and restore a matching backup: {error}"))?;
-            validate_server_center_data(&data)?; Ok(()) }
+        Ok(bytes) => validate_server_center_data(&parse_data(&bytes)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => anyhow::bail!("Server Center data is unreadable; preserve server_center.json and restore a matching backup: {error}"),
+        Err(error) => Err(error.into()),
     }
+}
+
+/// The parts this server always writes as an object. A list in their place reads
+/// as "nothing chosen", which would open closed rooms and switch word filters off.
+const OBJECTS: &[&str] = &["communityRules", "safety", "privacy", "raidMode", "channelMinRoles", "channelCommunityRoles"];
+
+fn parse_data(bytes: &[u8]) -> serde_json::Result<ServerCenterData> {
+    let value: Value = crate::sidecar_store::from_object(bytes)?;
+    if OBJECTS.iter().any(|part| value.get(part).is_some_and(|value| !value.is_object())) {
+        return Err(serde::de::Error::custom("a part of the file has the wrong shape"));
+    }
+    serde_json::from_value(value)
 }
 
 fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
@@ -2658,7 +2668,7 @@ fn read_server_center_data(data_dir: &str) -> anyhow::Result<ServerCenterData> {
     let path = PathBuf::from(data_dir).join("server_center.json");
     match std::fs::read(path) {
         Ok(bytes) => {
-            let data = serde_json::from_slice::<ServerCenterData>(&bytes)?;
+            let data = parse_data(&bytes)?;
             validate_server_center_data(&data)?;
             Ok(data)
         },
@@ -2669,7 +2679,7 @@ fn read_server_center_data(data_dir: &str) -> anyhow::Result<ServerCenterData> {
 
 pub fn privacy_default_retention(data_dir: &str) -> anyhow::Result<String> {
     let label = match std::fs::read(PathBuf::from(data_dir).join("server_center.json")) {
-        Ok(bytes) => serde_json::from_slice::<ServerCenterData>(&bytes)
+        Ok(bytes) => parse_data(&bytes)
             .map_err(|_| anyhow::anyhow!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"))?.privacy.default_retention,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => PrivacyPolicy::default().default_retention,
         Err(_) => anyhow::bail!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"),

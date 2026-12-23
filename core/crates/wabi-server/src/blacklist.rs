@@ -6,11 +6,16 @@
 //!
 //! Types: user, ip, channel_ban, channel_timeout
 //! expires_timestamp: Unix timestamp (0 = never expires)
+//!
+//! A line this server does not understand stops the start. A file with nothing
+//! at all in it, not even a comment, says nothing about who is banned: the
+//! server starts, and lets in only the owner until somebody says what holds.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{error, info};
@@ -81,7 +86,11 @@ pub struct BlacklistManager {
     file_path: String,
     /// Who the owner is, as the server knows it now. Unset only in unit tests.
     owner: std::sync::OnceLock<Arc<RwLock<Option<i64>>>>,
+    unknown: AtomicBool,
 }
+
+/// Shown to somebody who is refused meanwhile.
+const LIST_UNKNOWN: &str = "The server cannot read who is banned. Until its owner repairs that, only the owner can come in.";
 
 #[allow(dead_code)]
 impl BlacklistManager {
@@ -90,6 +99,7 @@ impl BlacklistManager {
             entries: RwLock::new(Entries::default()),
             file_path,
             owner: std::sync::OnceLock::new(),
+            unknown: AtomicBool::new(false),
         }
     }
 
@@ -116,14 +126,51 @@ impl BlacklistManager {
             return Ok(());
         }
 
-        let file = File::open(path)?;
+        let entries = Self::parse(path)?;
+        let count = entries.as_ref().map_or(0, HashMap::len);
+        if entries.is_none() {
+            error!(
+                "[blacklist] {} is empty. Wabi never writes such a file, so who is banned is not known, and only the owner is let in. \
+                 Put a backup back and restart the server. Or, if nobody is banned, say so: the owner in Admin › Rules overview, \
+                 or whoever runs the server by writing one line that begins with # into the file (for example: # nobody is banned) and restarting",
+                self.file_path
+            );
+        }
+
+        info!(
+            "[blacklist] Loaded {} entries from {}",
+            count, self.file_path
+        );
+
+        // Replace entries atomically
+        let mut guard = self.entries.write().await;
+        self.unknown.store(entries.is_none(), Ordering::Release);
+        *guard = entries.unwrap_or_default().into();
+
+        Ok(())
+    }
+
+    /// The entries in the file; None for a file with nothing at all in it, not
+    /// even a comment.
+    fn parse(path: &Path) -> anyhow::Result<Option<HashMap<String, BlacklistEntry>>> {
+        // Every save ends with a line break. A hand edit may not; but then a last
+        // line that has run out already was more likely cut off in its end time.
+        let mut end = [b'\n'];
+        let mut file = File::open(path)?;
+        if file.metadata()?.len() > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut end)?;
+            file.rewind()?;
+        }
+        let mut last_line_has_run_out = false;
         let reader = BufReader::new(file);
         let mut entries = HashMap::new();
-        let mut count = 0;
+        let mut nothing = true;
 
         for (line_num, line_result) in reader.lines().enumerate() {
             let line = line_result?;
             let line = line.trim();
+            nothing &= line.is_empty();
 
             // Skip empty lines and comments
             if line.is_empty() || line.starts_with('#') {
@@ -171,6 +218,8 @@ impl BlacklistManager {
                 None => None,
             };
 
+            last_line_has_run_out = expires_at.is_some_and(|ends| ends <= chrono::Utc::now().timestamp() as u64);
+
             let key = format!(
                 "{}:{}",
                 match entry_type {
@@ -191,19 +240,48 @@ impl BlacklistManager {
                     expires_at,
                 },
             );
-            count += 1;
         }
+        if end != [b'\n'] && last_line_has_run_out {
+            anyhow::bail!("the last line of the blacklist seems to be cut off: it has no line break and its end time is over");
+        }
+        Ok((!nothing).then_some(entries))
+    }
 
-        info!(
-            "[blacklist] Loaded {} entries from {}",
-            count, self.file_path
-        );
+    /// For Admin › Rules overview: not readable, or with nothing in it. A file
+    /// that is gone is not damaged; the next start makes a new one.
+    pub fn is_damaged_at(path: &str) -> bool {
+        Path::new(path).exists() && !matches!(Self::parse(Path::new(path)), Ok(Some(_)))
+    }
 
-        // Replace entries atomically
+    /// The file was empty at the start, so nobody knows who is banned.
+    pub fn is_unknown(&self) -> bool {
+        self.unknown.load(Ordering::Acquire)
+    }
+
+    /// The owner's word that nobody is banned, for a file that was empty (there is
+    /// nothing in it to keep a copy of). False when the list is known.
+    pub async fn nobody_is_banned(&self) -> anyhow::Result<bool> {
         let mut guard = self.entries.write().await;
-        *guard = entries.into();
-
-        Ok(())
+        if !self.is_unknown() {
+            return Ok(false);
+        }
+        let path = Path::new(&self.file_path);
+        // Somebody may have put the list back since the start. Then that holds.
+        if path.exists() {
+            if let Some(put_back) = Self::parse(path)? {
+                crate::room_news::changed();
+                self.unknown.store(false, Ordering::Release);
+                *guard = put_back.into();
+                return Ok(true);
+            }
+        }
+        self.unknown.store(false, Ordering::Release);
+        if let Err(error) = self.persist(&HashMap::new()) {
+            self.unknown.store(true, Ordering::Release);
+            return Err(error);
+        }
+        *guard = Entries::default();
+        Ok(true)
     }
 
     /// The owner is never kept out of their own server, also not by a ban from
@@ -216,7 +294,9 @@ impl BlacklistManager {
         matches!(tokio::time::timeout(std::time::Duration::from_secs(1), owner.read()).await, Ok(owner) if *owner == Some(user_id))
     }
 
-    /// Check if a user ID is banned
+    /// Check if a user ID is banned. While the list is not known, everybody but
+    /// the owner counts as banned: a banned person must not come in through a
+    /// damaged file. (A server without accounts settles this at its start.)
     pub async fn is_user_banned(&self, user_id: i64) -> Option<BlacklistEntry> {
         let ban = self.user_ban_line(user_id).await?;
         if self.is_owner(user_id).await { None } else { Some(ban) }
@@ -226,6 +306,14 @@ impl BlacklistManager {
     pub(crate) async fn user_ban_line(&self, user_id: i64) -> Option<BlacklistEntry> {
         let key = format!("user:{}", user_id);
         let guard = self.entries.read().await;
+        if self.is_unknown() {
+            return Some(BlacklistEntry {
+                entry_type: BlacklistType::User,
+                value: user_id.to_string(),
+                reason: LIST_UNKNOWN.into(),
+                expires_at: None,
+            });
+        }
 
         guard.get(&key).and_then(|entry| {
             if let Some(expires) = entry.expires_at {
@@ -363,6 +451,8 @@ impl BlacklistManager {
     }
 
     fn persist(&self, entries: &HashMap<String, BlacklistEntry>) -> anyhow::Result<()> {
+        // It would make a list that is not known look like a known one.
+        anyhow::ensure!(!self.is_unknown(), "blacklist.txt was empty when the server started, so who is banned is not known; put a backup back, or let the owner say in Admin › Rules overview that nobody is banned");
         // Readers wait for the list until the change is complete.
         crate::room_news::changed();
         let path = Path::new(&self.file_path);

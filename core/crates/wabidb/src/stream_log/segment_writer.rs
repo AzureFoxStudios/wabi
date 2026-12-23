@@ -96,6 +96,13 @@ impl SegmentWriter {
         let pad_len = padding_for(body_len);
 
         self.file.write_all(&header_bytes).await?;
+        #[cfg(test)]
+        if test_full_disk::takes_effect(&self.path) {
+            // The disk took the header and half of the record, then was full.
+            self.file.write_all(&payload[..payload.len() / 2]).await?;
+            self.file.flush().await?;
+            return Err(std::io::Error::from_raw_os_error(28).into());
+        }
         self.file.write_all(payload).await?;
         if pad_len > 0 {
             // Zero-pad to the next 16-byte boundary (required by STORAGE_FORMAT.md §2.3).
@@ -157,6 +164,26 @@ impl SegmentWriter {
     /// The current write cursor (number of bytes written so far).
     pub fn cursor(&self) -> u64 {
         self.cursor
+    }
+}
+
+/// Test hook: the next write to a log file of that kind (`wseg` or `widx`) below
+/// a directory finds the disk full half way.
+#[cfg(test)]
+pub(crate) mod test_full_disk {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static FULL: Mutex<Vec<(PathBuf, &'static str)>> = Mutex::new(Vec::new());
+
+    pub(crate) fn once_below(data_dir: &Path, kind: &'static str) {
+        FULL.lock().unwrap().push((data_dir.to_path_buf(), kind));
+    }
+
+    pub(crate) fn takes_effect(file: &Path) -> bool {
+        let mut full = FULL.lock().unwrap();
+        let found = full.iter().position(|(dir, kind)| file.starts_with(dir) && file.extension().is_some_and(|e| e == *kind));
+        found.map(|index| full.remove(index)).is_some()
     }
 }
 

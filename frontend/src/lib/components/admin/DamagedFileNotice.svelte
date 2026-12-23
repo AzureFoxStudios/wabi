@@ -1,0 +1,65 @@
+<script lang="ts">
+	/**
+	 * Admin › Rules overview: one settings file the server cannot read, and what to do. For two of them
+	 * the owner has a button here: a copy of the file is kept and a new one begins. It asks for the
+	 * password, and the server decides (`/api/admin/server-rules/start-again`).
+	 */
+	import { _ } from '$lib/i18n';
+	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+	import { startFileAgain } from '$lib/api/damagedFiles';
+	import { requestStepupToken } from '$lib/api/stepup';
+	import { getApiBaseFor } from '$lib/api/utils';
+	import { authSessionGeneration, getAuthToken } from '$lib/authSession';
+	import { promptPassword } from '$lib/confirm';
+	import { passwordWaitOf } from '$lib/passwordWait';
+	import Notice from '../ui/Notice.svelte';
+
+	let { file, advice, server, mayStartAgain, onDone }: {
+		file: string;
+		advice: string;
+		server: string;
+		mayStartAgain: boolean;
+		onDone: () => void;
+	} = $props();
+
+	const isBans = $derived(file === 'blacklist.txt');
+	let busy = $state(false);
+	let problem = $state('');
+
+	/** The password is spent at once and never kept. */
+	async function startAgain(): Promise<void> {
+		if (busy) return;
+		busy = true;
+		problem = '';
+		const generation = authSessionGeneration(server);
+		try {
+			const password = await promptPassword({
+				title: $_(isBans ? 'rules_overview.nobody_banned_title' : 'rules_overview.start_again_title'),
+				body: $_(isBans ? 'rules_overview.nobody_banned_body' : 'rules_overview.start_again_body'),
+				confirm: $_(isBans ? 'rules_overview.nobody_banned' : 'rules_overview.start_again'),
+				cancel: $_('common.cancel'),
+				label: $_('rules_overview.start_again_password'),
+				danger: true
+			});
+			if (!password || authSessionGeneration(server) !== generation) return;
+			await ensureFreshAccessToken(server);
+			const token = getAuthToken(server);
+			if (!token) throw new Error('signed out');
+			await startFileAgain(server, token, await requestStepupToken(getApiBaseFor(server), token, password), file);
+			onDone();
+		} catch (error) {
+			console.warn('[Admin] start again failed:', error);
+			const e = error as { status?: unknown; stage?: unknown } | null;
+			problem = passwordWaitOf(error) || $_(e?.stage === 'stepup' && e?.status === 401 ? 'rnp.peer_wrong_password' : 'rules_overview.start_again_failed');
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<Notice
+	title={$_('rules_overview.file_unreadable', { values: { file } })}
+	text={problem ? `${advice} ${problem}` : advice}
+	retryLabel={$_(isBans ? 'rules_overview.nobody_banned' : 'rules_overview.start_again')}
+	onretry={mayStartAgain ? () => void startAgain() : undefined}
+/>

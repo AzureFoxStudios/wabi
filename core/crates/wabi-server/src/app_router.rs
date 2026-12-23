@@ -605,11 +605,20 @@ async fn readiness_check(
             Json(serde_json::json!({ "status": "ok", "engine": "ready" })),
         )
             .into_response(),
-        Err(e) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({ "status": "degraded", "engine": "not_ready", "reason": format!("{e}") })),
-        )
-            .into_response(),
+        // Anybody may ask this: the text of the error names files and stays in
+        // the log and at the operator door (`/api/operator/status`).
+        Err(error) => {
+            static SAID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+            let now = chrono::Utc::now().timestamp();
+            if now - SAID.swap(now, std::sync::atomic::Ordering::Relaxed) >= 60 {
+                tracing::error!(%error, "the server is not ready: its database cannot be read");
+            }
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "status": "degraded", "engine": "not_ready" })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -1199,6 +1208,8 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        // A live-connection request whose bytes do not come holds up no backup.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::live_body_steps_aside))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
