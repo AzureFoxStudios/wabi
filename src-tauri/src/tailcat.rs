@@ -62,6 +62,9 @@ pub struct TailcatState {
     shutdown: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
     forwarder: Mutex<Option<tokio::task::JoinHandle<()>>>,
     key: Mutex<Option<String>>,
+    /// Held while the parts above change together: a question for the status
+    /// must not take a tunnel that is half there for a dead one and end it.
+    whole: Mutex<()>,
     /// The switch as the running forwarder sees it.
     open: tokio::sync::watch::Sender<bool>,
 }
@@ -75,6 +78,7 @@ impl Default for TailcatState {
             shutdown: Mutex::new(None),
             forwarder: Mutex::new(None),
             key: Mutex::new(None),
+            whole: Mutex::new(()),
             open: tokio::sync::watch::channel(false).0,
         }
     }
@@ -108,6 +112,25 @@ fn only_main(window: &tauri::WebviewWindow) -> Result<(), String> {
 fn settings_file(app: &tauri::AppHandle, name: &str) -> Option<std::path::PathBuf> {
     use tauri::Manager;
     app.path().app_config_dir().ok().map(|folder| folder.join(name))
+}
+
+/// The browser part keeps loaded pictures on disk under the address they came
+/// from, key included. On Linux it makes those folders readable for every
+/// account of the computer, so they are closed before there is a key.
+#[cfg(unix)]
+fn keep_folders_private(app: &tauri::AppHandle) -> std::io::Result<()> {
+    use tauri::Manager;
+    let folders = [app.path().app_data_dir(), app.path().app_local_data_dir(), app.path().app_cache_dir()];
+    folders.into_iter().flatten().filter(|folder| folder.is_dir()).try_for_each(|folder| private_folder(&folder))
+}
+#[cfg(unix)]
+fn private_folder(folder: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(folder)?.permissions().mode();
+    if mode & 0o077 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode & 0o700))
 }
 
 /// 256 random bits, written so that they can stand in an address.
@@ -213,6 +236,11 @@ pub async fn tailcat_connect(
     }
     // Before anything is stopped: without a key the present connection stays.
     let key = new_key()?;
+    #[cfg(unix)]
+    if let Err(error) = keep_folders_private(&app) {
+        // Not worth locking anybody out: the key is of use on this computer only, until the tunnel ends.
+        log::warn!("[tailcat] the app's data folder could not be made private: {error}");
+    }
     // Replace any existing tunnel: one connection profile at a time.
     let _ = stop(&state);
 
@@ -263,12 +291,14 @@ pub async fn tailcat_connect(
         }
     });
 
+    let whole = state.whole.lock().map_err(|e| e.to_string())?;
     *state.child.lock().map_err(|e| e.to_string())? = Some(child);
     *state.socks_port.lock().map_err(|e| e.to_string())? = Some(socks_port);
     *state.proxy_port.lock().map_err(|e| e.to_string())? = Some(proxy_port);
     *state.shutdown.lock().map_err(|e| e.to_string())? = Some(tx);
     *state.forwarder.lock().map_err(|e| e.to_string())? = Some(forwarder);
     *state.key.lock().map_err(|e| e.to_string())? = Some(key.clone());
+    drop(whole);
     if let Some(Err(error)) = ports.map(|file| keep_port(&file, &addr, proxy_port)) {
         // The next connection gets another address and asks for a new sign-in.
         log::warn!("[tailcat] could not remember the port of this server: {error}");
@@ -313,6 +343,7 @@ pub(crate) fn stop(state: &TailcatState) -> Result<(), String> {
 #[tauri::command]
 pub fn tailcat_status(window: tauri::WebviewWindow, state: tauri::State<TailcatState>) -> Result<TailcatTunnelStatus, String> {
     only_main(&window)?;
+    let _whole = state.whole.lock();
     let forwarder_alive = state.forwarder.lock().ok()
         .and_then(|task| task.as_ref().map(|task| !task.is_finished()))
         .unwrap_or(false);
@@ -411,6 +442,19 @@ mod tests {
         }
         stop(&state).unwrap();
         assert!(at("http://127.0.0.1:41000/").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_accounts_cannot_look_into_a_private_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("wabi-private-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_folder(&folder).unwrap();
+        assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(private_folder(&folder).is_err());
     }
 
     #[tokio::test]

@@ -3,8 +3,9 @@
 // computer (http://127.0.0.1:<port>) answers the Wabi app and nobody else until
 // the person's switch lets other programs in, and the app works through it.
 //
-// Build the app as desktop-own-pages-smoke.mjs says, but without the extra
-// configuration, and the server with `cargo build -p wabi-server`. Then:
+// Build the app as desktop-own-pages-smoke.mjs says (its extra configuration adds
+// the pop-out window that is tried here; without it that part is left out), and the
+// server with `cargo build -p wabi-server`. Then:
 //   WABI_TAILCAT_BINARY=/path/to/tailcat xvfb-run -a -s '-screen 0 1400x1000x24' \
 //     dbus-run-session -- node scripts/desktop-tunnel-door-smoke.mjs src-tauri/target/debug/wabi-desktop
 // Tailcat brings its own relay on this computer (TS_DEBUG_TAILCAT_LOCAL_DERP), so
@@ -107,9 +108,18 @@ async function say(text) {
 async function openRoom() { await roomOnce(); await sleep(400); await roomOnce(); }
 const roomOnce = () => waitFor(() => execute('const skip = [...document.querySelectorAll(".owner-setup button")].find((one) => one.textContent.trim() === "Skip set-up"); skip?.click(); const room = [...document.querySelectorAll("button")].find((one) => /general/.test(one.textContent) && one.offsetParent); if (!document.querySelector(".composer__input")?.getBoundingClientRect().height) room?.click(); return document.querySelector(".composer__input")?.getBoundingClientRect().height > 0 && !document.getElementById("wabi-boot-shell")'), 'the message box', 40_000);
 async function openCard() {
-  await execute('if (!window.__warned) { window.__warned = []; const before = console.warn; console.warn = (...all) => { __warned.push(all.map(String).join(" ")); before(...all); }; }');
-  await waitFor(() => execute('document.querySelector(\'[aria-label="Settings"]\')?.click(); return true'), 'Settings');
-  await waitFor(() => execute('document.getElementById("settings-tab-privacy")?.click(); return Boolean(document.querySelector("#tailcat-title"))'), 'the card');
+  await execute('if (!window.__warned) { window.__warned = []; addEventListener("error", (event) => __warned.push("ERROR " + event.message)); addEventListener("unhandledrejection", (event) => __warned.push("REJECTED " + (event.reason?.stack ?? event.reason))); const wasError = console.error; console.error = (...all) => { __warned.push(all.map((one) => one?.stack ?? String(one)).join(" ").slice(0, 600)); wasError(...all); }; const before = console.warn; console.warn = (...all) => { __warned.push(all.map(String).join(" ")); before(...all); }; }');
+  // Settings can go back to its first page once while it loads: the card has to stay.
+  await waitFor(async () => {
+    const there = () => execute('return Boolean(document.querySelector("#tailcat-title"))');
+    if (!(await execute('return Boolean(document.querySelector(".wabi-settings-modal"))'))) {
+      await execute('document.querySelector(\'[aria-label="Settings"]\').click()');
+      await sleep(700);
+    }
+    if (!(await there())) await execute('document.getElementById("settings-tab-privacy")?.click()');
+    await sleep(500);
+    return there();
+  }, 'the card', 30_000);
   await execute('document.querySelector("#tailcat-title").scrollIntoView({ block: "start" })');
 }
 const closeSettings = () => execute('document.querySelector(".wabi-settings-modal .settings-close")?.click()');
@@ -148,6 +158,9 @@ async function filesWith(text, folder) {
   }
   return found;
 }
+
+/** The folder is named after the app's identifier, which a test build changes. */
+const appFolder = async () => (await readdir(join(scratch, 'config'))).find((name) => name.startsWith('chat.wabi.'));
 
 async function start() {
   session = (await request('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary }, timeouts: { pageLoad: 60_000, script: 30_000 } } } })).sessionId;
@@ -202,6 +215,34 @@ try {
   await openRoom();
   check('signed in through the tunnel, and the room opens', true);
 
+  // The app's native part asks the server too: here with a Lore folder it remembers.
+  const project = join(scratch, 'home/project');
+  await mkdir(join(project, '.wabi-workspace'), { recursive: true });
+  const identity = JSON.stringify([`${door}/`, '1', 1]);
+  await writeFile(join(project, '.wabi-workspace/state.json'), JSON.stringify({ version: 1, identity }));
+  await writeFile(join(scratch, 'config', await appFolder(), 'local-folders.json'), JSON.stringify([{ identity, root: project }]));
+  const folder = await invoke('lore_local_restore', { serverUrl: door, channelId: 1, accountId: '1' });
+  assert.ok(folder?.handle, 'the Lore folder is there');
+  const directly = (await fetch(`${server.origin}/api/addons/lore/repos/1/snapshot`, { method: 'POST', headers: { authorization: 'Bearer x', 'content-type': 'application/json' }, body: '{"message":"m"}' })).status;
+  const natively = await invoke('lore_local_commit', { handle: folder.handle, token: 'x', message: 'm' }).then(() => 'done', (error) => error.message);
+  check('a native request reaches the server through the closed door', directly !== 403 && !/denied/.test(natively) && (directly === 401 ? /Session expired/.test(natively) : natively.includes(String(directly))), `${directly}: ${natively}`);
+
+  // A window the app opened itself: it works through the door, but may not ask the app for the key.
+  const main = await request('GET', `/session/${session}/window`);
+  for (const handle of (await request('GET', `/session/${session}/window/handles`)).filter((one) => one !== main)) {
+    await request('POST', `/session/${session}/window`, { handle });
+    if (!(await execute('return window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "detached-own"').catch(() => false))) continue;
+    await execute('location.reload()');
+    await sleep(1500);
+    const answer = await promised('return await fetch(args[0]).then(async (one) => [one.status, one.url], String)', `${door}/readyz`);
+    check('a pop-out gets through the door with the key the main window gave it', answer[0] === 200 && answer[1] === `${door}/readyz`, JSON.stringify(answer));
+    for (const [command, given] of [['tailcat_status', {}], ['tailcat_access_get', {}], ['tailcat_access_set', { open: true }], ['tailcat_disconnect', {}]]) {
+      const got = await invoke(command, given).then(() => 'answered', (error) => error.message);
+      check(`and the app does not answer it: ${command}`, /only to Wabi's own page/.test(got), got);
+    }
+  }
+  await request('POST', `/session/${session}/window`, { handle: main });
+
   // What another program and a web page get.
   const doors = async (open) => {
     const plain = await curl(`${door}/api/public/auth-policy`);
@@ -226,7 +267,7 @@ try {
   const at = (path) => new URL(path, door).href;
   const shows = (how) => promised(`const [address, how] = args; const [tag, name] = how.split(' ');
     const element = tag === 'style' ? null : document.createElement(tag);
-    if (tag === 'html') { const box = document.createElement('div'); box.innerHTML = '<p><img src="' + address + '"></p>'; document.body.append(box); const img = box.querySelector('img'); await img.decode(); return [img.naturalWidth, img.src, box.innerHTML]; }
+    if (tag === 'html') { const box = document.createElement('div'); box.dataset.smoke = ''; box.innerHTML = '<p><img src="' + address + '"></p>'; document.body.append(box); const img = box.querySelector('img'); await img.decode(); const seen = [img.naturalWidth, img.src, box.innerHTML]; box.remove(); return seen; }
     if (tag === 'img') { if (name === 'attribute') element.setAttribute('src', address); else element.src = address; await element.decode(); return [element.naturalWidth, element.src, element.outerHTML]; }
     element.src = address; await new Promise((done, failed) => { element.onloadedmetadata = done; element.onerror = () => failed(new Error('did not load')); }); return [element.duration, element.currentSrc, element.outerHTML];`, at(how.includes('audio') ? files.sound : files.picture), how);
   for (const how of ['img property', 'img attribute', 'html', 'audio property']) {
@@ -239,11 +280,13 @@ try {
   await picture('room');
 
   // An upload from the app itself.
-  const uploaded = await promised(`const input = [...document.querySelectorAll('input[type=file]')].find((one) => one.closest('.composer, form, .chat-surface')) ?? document.querySelector('input[type=file]');
+  const drawn = () => execute('return new Set([...document.querySelectorAll("img")].filter((one) => /\\/uploads\\//.test(one.src) && one.naturalWidth === 64).map((one) => one.src)).size');
+  const drawnBefore = await drawn();
+  const uploaded = await promised(`const input = [...document.querySelectorAll('input[type=file]')].find((one) => one.parentElement.querySelector('.composer__input'));
     const files = new DataTransfer(); files.items.add(new File([Uint8Array.from(atob(args[0]), (c) => c.charCodeAt(0))], 'blue.png', { type: 'image/png' })); input.files = files.files; input.dispatchEvent(new Event('change', { bubbles: true })); return input.className;`, png([30, 60, 200]).toString('base64')).catch((error) => error.message);
   await sleep(1500);
   await click('.composer__input'); await type('.composer__input', 'with a file\uE007');
-  check('an upload goes through and is drawn', await soon(async () => (await execute('return [...document.querySelectorAll("img")].filter((one) => /\\/uploads\\//.test(one.src) && one.naturalWidth === 64).length')) >= 2, 15_000), uploaded);
+  check('an upload goes through and is drawn', await soon(async () => (await drawn()) > drawnBefore, 15_000), uploaded);
   await keepRequests();
 
   // A file without a viewer: it went to the browser before, which the door now turns away.
@@ -252,7 +295,11 @@ try {
   await waitFor(() => execute('const link = [...document.querySelectorAll("a[href]")].findLast((one) => one.textContent.trim() === "paper"); link?.click(); return Boolean(link)'), 'the link');
   await sleep(2500);
   check('closed: a file is not handed to the browser, which would be refused', (await opened()).length === before, JSON.stringify(await opened()));
-  for (let index = 0; index < 3; index += 1) { await new Promise((done) => execFile('xdotool', ['search', '--name', 'Save a file from Wabi', 'windowfocus', 'key', 'Escape'], () => done())); await sleep(300); }
+  const saving = await soon(() => new Promise((done) => execFile('xdotool', ['search', '--name', 'Save a file from Wabi'], (_error, out) => done(out.trim().split('\n')[0]))));
+  check('closed: it is offered to be saved instead', Boolean(saving));
+  await new Promise((done) => execFile('xdotool', ['windowfocus', saving || '1', 'key', 'Escape'], () => done()));
+  // The window is gone before the key is up; held down, it would close every dialog from here on.
+  await new Promise((done) => execFile('xdotool', ['keyup', 'Escape'], () => done()));
 
   // The places of the app, opened one after another. What they ask for is looked at below.
   const places = await execute('return [...document.querySelectorAll(".w-folio [data-view]")].map((one) => one.dataset.view)');
@@ -266,7 +313,7 @@ try {
   await promised('await navigator.clipboard.writeText(args[0]).catch(() => {})', `${door}/_wabi-tunnel/${KEY}/uploads/a.png`);
   const copied = await execute(`const image = [...document.querySelectorAll('img')].find((one) => /\\/uploads\\//.test(one.src)); const range = document.createRange(); range.selectNode(image); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
     let seen = null; const data = new DataTransfer(); const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: data }); image.parentElement.dispatchEvent(event); seen = [event.defaultPrevented, data.getData('text/html')]; selection.removeAllRanges();
-    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); image.dispatchEvent(menu); return [...seen, menu.defaultPrevented, image.src];`);
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); const lone = new Image(); lone.src = image.src; document.body.append(lone); lone.dispatchEvent(menu); lone.remove(); return [...seen, menu.defaultPrevented, image.src];`);
   check('a selection with a picture is copied with its plain address', copied[0] === true && copied[1].includes('/uploads/') && !copied[1].includes(KEY), JSON.stringify(copied).slice(0, 300));
   check('the webview offers no menu that copies the loaded address', copied[2] === true && !copied[3].includes(KEY));
   const page = await execute('return JSON.stringify([document.title, document.documentElement.outerHTML, { ...localStorage }, { ...sessionStorage }, location.href])');
@@ -288,6 +335,7 @@ try {
   // Again: another key, the same address, and the sign-in is still there.
   await button('Disconnect', '.tailcat');
   await waitFor(() => execute('return !sessionStorage.getItem("wabi.serverUrlSession") && localStorage.getItem("wabi.serverUrl") === arguments[0]', server.origin), 'the usual address', 30_000);
+  await openRoom();
   check('disconnected: nobody answers at the door', (await curl(`${door}/readyz`)).endsWith('000'));
   outsider = createServer((request_, response) => { outsider.asked = (outsider.asked ?? []).concat(`${request_.url} ${request_.headers.authorization ?? ''}`); response.end('mine'); });
   await new Promise((done) => outsider.listen(status.proxyPort, '127.0.0.1', done));
@@ -295,17 +343,34 @@ try {
   check('a program that takes the port gets nothing from the app', /not connected/.test(refused) && !outsider.asked, refused);
   await new Promise((done) => { outsider.closeAllConnections(); outsider.close(done); });
   outsider = null;
-  await openRoom();
-  await openCard();
-  await button('Connect', '.tailcat');
-  const second = await waitFor(async () => { const now = await invoke('tailcat_status'); return now.connected && now.tunnelKey && now; }, 'the tunnel again', 30_000);
-  check('the same server has the same address and a new key', second.proxyPort === status.proxyPort && second.tunnelKey !== KEY);
-  await waitFor(() => execute('return sessionStorage.getItem("wabi.serverUrlSession") === arguments[0]', door), 'the app at the door again', 30_000);
-  check('and the sign-in is still there', (await signIn()) === false);
+  // Tailcat itself, without Wabi, now and then hangs when the same key comes back soon after it left.
+  let second, stayed;
+  for (let turn = 1; ; turn += 1) {
+    await openRoom();
+    await openCard();
+    await button('Connect', '.tailcat');
+    const there = await soon(() => execute('return sessionStorage.getItem("wabi.serverUrlSession") === arguments[0]', door), 12_000);
+    if (there) {
+      second = await invoke('tailcat_status');
+      stayed = !(await execute('return Boolean(document.querySelector("input[type=password]"))'));
+      if (await soon(roomOnce, 15_000)) break;
+      await openCard();
+      await button('Disconnect', '.tailcat');
+      await waitFor(() => execute('return !sessionStorage.getItem("wabi.serverUrlSession")'), 'the usual address again', 30_000);
+    }
+    console.log(`     connection ${turn} hung`);
+    assert.ok(turn < 4, 'the tunnel comes back');
+  }
+  check('the same server has the same address and a new key', second.proxyPort === status.proxyPort && second.tunnelKey.length === 64 && second.tunnelKey !== KEY);
+  check('and the sign-in is still there', stayed && !(await execute('return Boolean(document.querySelector("input[type=password]"))')));
   await openRoom();
   check('the old key opens nothing', (await ask(`${door}/_wabi-tunnel/${KEY}/readyz`)).status === 403);
+  await sleep(1500);
+  const polls = async () => (await requests()).filter((name) => name.includes('transport=polling')).length;
+  const polled = await polls();
   await say('hello again');
   check('messages go through the second time', await soon(() => execute('return document.body.innerText.includes("hello again")')));
+  check('they go over the WebSocket, not by asking again and again', polled > 0 && (await polls()) === polled, `${polled} then ${await polls()}`);
   await keepRequests();
 
   // What the page really asked for.
@@ -318,6 +383,8 @@ try {
     const kept = (await filesWith(key, scratch)).filter((name) => !/WebKitCache|CacheStorage/i.test(name));
     check('and no file of the app, but the browser part’s own cache', kept.length === 0, kept.join(' '));
   }
+  const kept = await stat(join(scratch, 'data', await appFolder()));
+  check('and that folder is closed to other accounts of the computer', (kept.mode & 0o077) === 0, (kept.mode & 0o777).toString(8));
   console.log(`     in the browser part's cache: ${(await filesWith(KEY, join(scratch, 'cache'))).length + (await filesWith(KEY, join(scratch, 'data'))).length} files`);
   check('the server never saw the key', (await filesWith(KEY, server.data)).length === 0);
 } catch (error) {
