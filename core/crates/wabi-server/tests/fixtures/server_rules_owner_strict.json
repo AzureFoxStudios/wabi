@@ -1,4 +1,6 @@
 {
+  "ai_space_marking": "owner_only",
+  "ai_spaces_default": "human",
   "bot_blob_downloads": "off",
   "call_helper_machines": "owner_only",
   "channel_deletion": "owner_only",

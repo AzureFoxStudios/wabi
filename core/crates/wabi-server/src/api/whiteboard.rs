@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs;
 
+use super::incoming_file::FileForm;
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::socketio::whiteboard_versions;
@@ -282,7 +283,7 @@ async fn upload_whiteboard_image(
     State(state): State<Arc<AppState>>,
     Path(board_id): Path<String>,
     auth: AuthUser,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<MAX_IMAGE_UPLOAD_BYTES>,
 ) -> Result<impl IntoResponse> {
     // Auth check
     let user_id = auth.user_id;
@@ -317,49 +318,15 @@ async fn upload_whiteboard_image(
     crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
 
     // Extract file from multipart
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut file_name = "whiteboard-image.bin".to_string();
-    let mut mime_type = "application/octet-stream".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        match name.as_str() {
-            "file" | "image" => {
-                file_name = field
-                    .file_name()
-                    .unwrap_or("whiteboard-image.bin")
-                    .to_string();
-                mime_type = field
-                    .content_type()
-                    .unwrap_or("application/octet-stream")
-                    .to_string();
-                file_data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?
-                    .to_vec();
-            }
-            _ => {}
-        }
-    }
-
-    if file_data.is_empty() {
+    let Some(file) = form.file(&["file", "image"]).await? else {
         return Ok(json_error_response(
             StatusCode::BAD_REQUEST,
             "Image file is required (multipart/form-data)",
         ));
-    }
-
-    if file_data.len() > MAX_IMAGE_UPLOAD_BYTES {
-        return Ok(json_error_response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Whiteboard image exceeds server request limit",
-        ));
-    }
+    };
+    let file_data = file.bytes;
+    let file_name = file.file_name.unwrap_or_else(|| "whiteboard-image.bin".to_string());
+    let mime_type = file.content_type.unwrap_or_else(|| "application/octet-stream".to_string());
 
     // Parsing is complete. Fence final admission through publication, without
     // letting an unfinished client body hold up membership revocation.
@@ -441,7 +408,7 @@ async fn upload_whiteboard_font(
     State(state): State<Arc<AppState>>,
     Path(board_id): Path<String>,
     auth: AuthUser,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<MAX_FONT_UPLOAD_BYTES>,
 ) -> Result<impl IntoResponse> {
     let user_id = auth.user_id;
     if auth.is_guest {
@@ -471,49 +438,14 @@ async fn upload_whiteboard_font(
     crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
     crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut file_name = "whiteboard-font.bin".to_string();
-    let mut _mime_type = "application/octet-stream".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        match name.as_str() {
-            "file" | "font" => {
-                file_name = field
-                    .file_name()
-                    .unwrap_or("whiteboard-font.bin")
-                    .to_string();
-                _mime_type = field
-                    .content_type()
-                    .unwrap_or("application/octet-stream")
-                    .to_string();
-                file_data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?
-                    .to_vec();
-            }
-            _ => {}
-        }
-    }
-
-    if file_data.is_empty() {
+    let Some(file) = form.file(&["file", "font"]).await? else {
         return Ok(json_error_response(
             StatusCode::BAD_REQUEST,
             "Font file is required (multipart/form-data)",
         ));
-    }
-
-    if file_data.len() > MAX_FONT_UPLOAD_BYTES {
-        return Ok(json_error_response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Font exceeds server request limit",
-        ));
-    }
+    };
+    let file_data = file.bytes;
+    let file_name = file.file_name.unwrap_or_else(|| "whiteboard-font.bin".to_string());
 
     let safe_file_name = sanitize_filename(&file_name);
     // Validate extension case-insensitive

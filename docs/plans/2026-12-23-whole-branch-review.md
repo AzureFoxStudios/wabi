@@ -36,23 +36,23 @@ The tests are in `whole_branch_review_contract.rs`, `events_meet_sign_outs_contr
 | 4 | Critical | Deleting a big private chat while a sign-in is renewed: the same | As 1 | no | `8847982` |
 | 5 | Critical | Opening a chat with one's own AI while a sign-in is renewed: the same | The event asks with the proof it holds | yes, by reading | `8847982` |
 | 6 | High, rare | The owner saves two settings at once while somebody signs out: the same | The password is checked before the settings are locked. Proved by script, no test | no | `8847982` |
-| 7 | High | A report about a deleted or run-out message answered with its full text, to members, guests and bots | "Message is no longer available to report" | **yes** | REPAIRS |
-| 8 | High | A server ban kept the owner out, and nobody in the app could lift it. Ownership could go to a banned account | No server ban counts for the owner. A banned account cannot be made the owner | **yes** | REPAIRS |
-| 9 | Medium | A former owner who was banned took the server back with an old recovery code after an operator reset | Refused like a wrong code while they are banned | **yes** | REPAIRS |
-| 10 | Medium | A request begun before a ban, a sign-out or a new bot key still wrote after it: shared notes, uploads, stored files, own settings, a room's name and keeping time | The sign-in is asked again when the body has arrived, for every route | **yes** | REPAIRS |
-| 11 | Medium | The same trick gave links that open files for hours after "sign out everywhere" | As 10, and the link is made while the sign-in is held | no | REPAIRS |
-| 12 | Medium | A banned person went on filling the disk with parts of an upload begun before | A ban ends it. A sign-in that merely ran out does not (answer 46) | **yes** | REPAIRS |
-| 13 | Medium | With "Admins can act on other admins" on, an admin undid the owner's ban of another admin: demote, then unban | A banned admin's role is the owner's to change | **yes** | REPAIRS |
-| 14 | Medium | A helper code of a banned or former admin still let a machine in, except for call relays | Every code is worth what its maker is worth now | **yes** | REPAIRS |
-| 15 | Medium | A former owner who was banned came in again with an invitation they had kept | An invitation of somebody banned lets nobody in | **yes** | REPAIRS |
-| 16 | Medium | A word filter with "ban", switched on for private chats, shut a member out of their own DM for good, and nobody could lift it | Staff above them lift it from a report about something they wrote there | **yes** | REPAIRS |
-| 17 | Medium | A shared AI invite that is marked for a member opened that member's other paid bot to everybody | The account of an invite does not count as the member it is marked for | no | REPAIRS |
-| 18 | Medium | An unfinished request, also of a stranger, stayed for ever. A live backup waits for every request | It ends with the time limit (30 seconds) | **yes** | REPAIRS |
-| 19 | Low | A moderator took a room they are not shown out of its folder, and could put a room into it | Only its place in the order can still be changed | **yes** | REPAIRS |
-| 20 | Low | A hidden voice room was given away by its AI mark | The room inside looks as if it stood alone | partly | REPAIRS |
-| 21 | Low | A member who became the owner could never resume their own AI that the former owner had paused | Resume ends both pauses | no | REPAIRS |
-| 22 | Low | No AI app could be connected while the last sign-out lies ahead of the clock, as after some restores | The approval gets that later time | **yes** | REPAIRS |
-| 23 | Low | A Lore role change that "could not be saved" held until the restart; a damaged file was replaced without a copy | It is taken back; a copy is kept | **yes** | REPAIRS |
+| 7 | High | A report about a deleted or run-out message answered with its full text, to members, guests and bots | "Message is no longer available to report" | **yes** | `408e7ee` |
+| 8 | High | A server ban kept the owner out, and nobody in the app could lift it. Ownership could go to a banned account | No server ban counts for the owner. A banned account cannot be made the owner | **yes** | `408e7ee` |
+| 9 | Medium | A former owner who was banned took the server back with an old recovery code after an operator reset | Refused like a wrong code while they are banned | **yes** | `408e7ee` |
+| 10 | Medium | A request begun before a ban, a sign-out or a new bot key still wrote after it: shared notes, uploads, stored files, own settings, a room's name and keeping time | The sign-in is asked again when the body has arrived, for every route | **yes** | `408e7ee` |
+| 11 | Medium | The same trick gave links that open files for hours after "sign out everywhere" | As 10, and the link is made while the sign-in is held | no | `408e7ee` |
+| 12 | Medium | A banned person went on filling the disk with parts of an upload begun before | A ban ends it. A sign-in that merely ran out does not (answer 46) | **yes** | `408e7ee` |
+| 13 | Medium | With "Admins can act on other admins" on, an admin undid the owner's ban of another admin: demote, then unban | A banned admin's role is the owner's to change | **yes** | `408e7ee` |
+| 14 | Medium | A helper code of a banned or former admin still let a machine in, except for call relays | Every code is worth what its maker is worth now | **yes** | `408e7ee` |
+| 15 | Medium | A former owner who was banned came in again with an invitation they had kept | An invitation of somebody banned lets nobody in | **yes** | `408e7ee` |
+| 16 | Medium | A word filter with "ban", switched on for private chats, shut a member out of their own DM for good, and nobody could lift it | Staff above them lift it from a report about something they wrote there | **yes** | `408e7ee` |
+| 17 | Medium | A shared AI invite that is marked for a member opened that member's other paid bot to everybody | The account of an invite does not count as the member it is marked for | no | `408e7ee` |
+| 18 | Medium | An unfinished request, also of a stranger, stayed for ever. A live backup waits for every request | It ends with the time limit (30 seconds) | **yes** | `408e7ee` |
+| 19 | Low | A moderator took a room they are not shown out of its folder, and could put a room into it | Only its place in the order can still be changed | **yes** | `408e7ee` |
+| 20 | Low | A hidden voice room was given away by its AI mark | The room inside looks as if it stood alone | partly | `408e7ee` |
+| 21 | Low | A member who became the owner could never resume their own AI that the former owner had paused | Resume ends both pauses | no | `408e7ee` |
+| 22 | Low | No AI app could be connected while the last sign-out lies ahead of the clock, as after some restores | The approval gets that later time | **yes** | `408e7ee` |
+| 23 | Low | A Lore role change that "could not be saved" held until the restart; a damaged file was replaced without a copy | It is taken back; a copy is kept | **yes** | `408e7ee` |
 
 The live version cannot be repaired piece by piece here: these repairs come with the update.
 

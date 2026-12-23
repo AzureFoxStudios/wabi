@@ -169,7 +169,6 @@ export {
 	createMediaAlbum,
 	listMediaAlbumItems,
 	addMediaAlbumItem,
-	setMediaAlbumFeatured,
 	reorderMediaAlbumItems,
 	deleteMediaAlbum,
 	deleteMediaAlbumItem,

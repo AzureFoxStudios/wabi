@@ -1357,6 +1357,13 @@ async fn handle_stepup(
     })))
 }
 
+/// How long a call relay (TURN) password opens new relay connections. It
+/// cannot be taken back, so it also bounds how long somebody who was banned
+/// keeps it. A connection that is open when it runs out goes on: coturn checks
+/// the time only when a connection is opened
+/// (scripts/turn-credential-lifetime-proof.mjs shows it on a real one).
+pub const TURN_CREDENTIAL_TTL_SECONDS: u64 = 2 * 60 * 60;
+
 /// TURN credentials — GET /api/media/turn-credentials
 /// Bearer token required. Optional `relayId` query param.
 #[derive(Debug, Deserialize)]
@@ -1378,7 +1385,12 @@ pub struct TurnCredentialsPayload {
     use_turns: bool,
     username: String,
     credential: String,
+    /// By this server's clock. Apps from before `expires_in_seconds` compare
+    /// it with their own.
     expires_at: u64,
+    /// The same as a number of seconds, so that an app on a computer with a
+    /// wrong clock keeps the password exactly as long as it is good.
+    expires_in_seconds: u64,
     relay_id: Option<i64>,
     source: String,
 }
@@ -1416,8 +1428,7 @@ pub async fn handle_turn_credentials(
         .as_ref()
         .ok_or_else(|| AppError::BadRequest("TURN secret not configured".into()))?;
 
-    let ttl: u64 = 86400;
-    let expiry = Utc::now().timestamp() as u64 + ttl;
+    let expiry = Utc::now().timestamp() as u64 + TURN_CREDENTIAL_TTL_SECONDS;
     let username = format!("{}:{}", expiry, user_id);
     let credential = generate_turn_password(&username, turn_secret, expiry);
 
@@ -1429,6 +1440,7 @@ pub async fn handle_turn_credentials(
             username,
             credential,
             expires_at: expiry,
+            expires_in_seconds: TURN_CREDENTIAL_TTL_SECONDS,
             relay_id: query.relay_id,
             source: "origin".to_string(),
         },

@@ -728,6 +728,8 @@ impl AppState {
             "Authority data directory became writer-fenced during startup"
         );
         ensure_authority_not_fenced(&config.data_dir)?;
+        // Not earlier: only now is this data directory certainly ours.
+        blob_registry.forget_unfinished().await;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())

@@ -25,6 +25,7 @@ pub mod forum;
 pub mod friends;
 pub mod gallery;
 pub mod incidents;
+mod incoming_file;
 pub mod jobs;
 pub mod lan;
 #[cfg(feature = "wabi-lore")]

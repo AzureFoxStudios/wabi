@@ -83,7 +83,7 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 /** The only other places that save one of these settings. */
 export const SECOND_WRITERS: Array<{ file: string; policyKeys: string[]; reason: string }> = [
 	{ file: 'Login.svelte', policyKeys: ['auth_policy'], reason: 'the first sign-in on a new server, once' },
-	{ file: 'admin/OwnerSetupWalkthrough.svelte', policyKeys: Object.values(STEPS).map((step) => step.policyKey), reason: 'the first-time set-up, for the owner only' }
+	{ file: 'admin/OwnerSetupWalkthrough.svelte', policyKeys: Object.values(STEPS).flatMap((step) => step.policyKey ?? []), reason: 'the first-time set-up, for the owner only' }
 ];
 
 /** The only controls shown in a second place, each with what must be in its tag there. */
