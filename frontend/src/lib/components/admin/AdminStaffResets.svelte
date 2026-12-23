@@ -65,7 +65,7 @@
 {/if}
 
 <style>
-	.resets { display: grid; gap: 8px; margin-bottom: 16px; }
+	.resets { display: grid; gap: 8px; margin: 24px 0 16px; }
 	.resets h3 { margin: 0; font: 600 calc(14px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
 	.resets p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); max-width: 72ch; }
 	.resets p.is-error { color: var(--w-danger); }
