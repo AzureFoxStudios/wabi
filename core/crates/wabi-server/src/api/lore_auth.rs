@@ -122,17 +122,12 @@ async fn authenticate(
         .get_user(record.user_id as u64)
         .await?
         .ok_or_else(invalid)?;
-    if !user.is_active
-        || user.password_hash.is_empty()
-        || app
-            .get_blacklist()
-            .await
-            .ok_or_else(invalid)?
-            .is_user_banned(record.user_id)
-            .await
-            .is_some()
-    {
+    if !user.is_active || user.password_hash.is_empty() {
         return Err(invalid());
+    }
+    let blacklist = app.get_blacklist().await.ok_or_else(invalid)?;
+    if blacklist.is_user_banned(record.user_id).await.is_some() {
+        return Err(if blacklist.only_the_owner_gets_in() { blacklist.refusal("") } else { invalid() });
     }
     if channel_id != record.channel_id {
         return Err(AppError::Forbidden(

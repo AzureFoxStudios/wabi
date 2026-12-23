@@ -72,12 +72,19 @@ const languageAliases: Record<string, string> = {
   'rs': 'rust',
 };
 
-/** Every element name of HTML. A person who writes <name> or List<String> means the words. */
+/** Every element name of HTML, and `image`, which browsers read as `img`. A person who writes <name> or List<String> means the words. */
 const HTML_ELEMENTS = new Set(('a abbr address area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code col colgroup '
 	+ 'data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure font footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html '
 	+ 'i iframe image img input ins kbd label legend li link main map mark math menu meta meter nav noscript object ol optgroup option output p param picture pre progress '
 	+ 'q rp rt ruby s samp script search section select slot small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead '
 	+ 'time title tr track tt u ul var video wbr').split(' '));
+
+/**
+ * What looks like a tag and is none stays readable. A name is taken whole, and a tag ends before the
+ * next one begins: otherwise a message of very many `<` stops the page of everybody who sees it.
+ */
+export const unknownTagsAsText = (html: string): string => html.replace(/<\/?(?=([a-z][\w-]*))\1[^<>]*>/gi,
+	(tag, name) => (HTML_ELEMENTS.has(name.toLowerCase()) ? tag : escapeHtml(tag)));
 
 /** Set for one parse: whether this surface draws tables, or shows them as they were written. */
 let drawsTables = false;
@@ -86,7 +93,7 @@ let drawsTables = false;
 const renderer = {
   /** The sanitizer drops a tag it does not know and says nothing: what is no HTML stays readable. */
   html(token: any) {
-    return String(token.text).replace(/<\/?([a-z][\w-]*)[^>]*>/gi, (tag, name) => (HTML_ELEMENTS.has(name.toLowerCase()) ? tag : escapeHtml(tag)));
+    return unknownTagsAsText(String(token.text));
   },
   /** A form field does not pass the sanitizer, and done and open tasks would look alike. */
   checkbox(token: any) {

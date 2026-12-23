@@ -320,6 +320,7 @@ pub(crate) async fn recover(
             if codes.read().await.get(&digest) != Some(&user_id) {
                 return Ok(false);
             }
+            let _saves = handover.no_rule_is_saved_or_go_on().await;
             // Fixed lock order: invitations -> codes -> revocations -> owner. No other code path
             // acquires this set in reverse. Auth cannot observe partial publication.
             let grants = crate::api::invites::GRANTS.lock().await;

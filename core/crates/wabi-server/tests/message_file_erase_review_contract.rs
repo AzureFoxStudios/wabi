@@ -274,3 +274,58 @@ async fn an_attachment_with_an_unusual_address_keeps_the_file_after_a_restart() 
         assert_eq!(opens(&server, &name).await, StatusCode::OK, "{before}");
     }
 }
+
+/// Another program than the app may store the whole address of a file. When it is the
+/// address of this very server the message holds the short one, so the file is closed with
+/// it. Every other address stays as it was written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_address_of_this_server_is_stored_short_and_closes_with_its_message() {
+    let server = Server::start().await;
+    let room = community_room(&server, "r").await;
+    let live = community_room(&server, "live").await;
+    assert_eq!(server.call("PUT", &format!("/channels/{live}/retention"), server.owner, json!({"retention": "live"})).await.0, StatusCode::OK);
+    let send = async |host: &str, room: &str, address: &str| {
+        let mut socket = server.socket_at(host, server.anna).await;
+        let file = json!({"fileUrl": address, "fileName": "a.txt", "fileSize": BYTES.len()});
+        let (event, answer) = socket.ask("message", json!({"type": "file", "text": format!("see {address}"), "files": [file], "channelId": room,
+            "clientMessageId": uuid::Uuid::new_v4().to_string()}), &["message-accepted", "message-error"]).await;
+        assert_eq!(event, "message-accepted", "{answer}");
+        answer["messageId"].as_str().unwrap().to_owned()
+    };
+    let stored = async |message: &str| server.state.wdb.get_message_typed(message).await.unwrap().unwrap();
+    for (host, before) in [
+        ("chat.example", "https://chat.example"), ("chat.example", "http://chat.example"), ("Chat.Example", "HTTPS://chat.EXAMPLE"),
+        ("chat.example", "https://chat.example:443"), ("chat.example:80", "http://chat.example"), ("chat.example:3001", "http://chat.example:3001"), ("[::1]:3001", "http://[::1]:3001"),
+    ] {
+        let name = server.upload(&room, server.anna, BYTES).await;
+        let message = send(host, &room, &format!("{before}/uploads/{name}")).await;
+        let saved = stored(&message).await;
+        assert_eq!(saved.files[0].file_url, format!("/uploads/{name}"), "{before}");
+        assert_eq!(saved.content, format!("see {before}/uploads/{name}"), "the words stay as they were written");
+        deleted(&server, server.anna, &room, &message).await;
+        for _ in 0..200 {
+            if opens(&server, &name).await == StatusCode::GONE { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(opens(&server, &name).await, StatusCode::GONE, "{before}: the file of a deleted message still opens");
+    }
+    // Kept in memory only: the same.
+    let name = server.upload(&live, server.anna, BYTES).await;
+    send("chat.example", &live, &format!("https://chat.example/uploads/{name}")).await;
+    let shown = server.state.session_messages.read().await[&live].last().unwrap().clone();
+    assert_eq!(shown["files"][0]["fileUrl"], json!(format!("/uploads/{name}")));
+
+    let name = server.upload(&room, server.anna, BYTES).await;
+    for (host, address) in [
+        ("chat.example", format!("https://other.example/uploads/{name}")), ("chat.example", format!("https://chat.example.evil.example/uploads/{name}")),
+        ("chat.example", format!("https://chat.example@other.example/uploads/{name}")), ("chat.example", format!("https://a@chat.example/uploads/{name}")),
+        ("chat.example", format!("https://chat.example:3001/uploads/{name}")), ("chat.example", format!("ftp://chat.example/uploads/{name}")),
+        ("chat.example", format!("https://chat.example/x/uploads/{name}")), ("chat.example", format!("https://chat.example/uploads/{name}/more")),
+        // On this server, but no file of it.
+        ("chat.example", "https://chat.example/uploads/nobody-has-this.txt".to_owned()),
+        ("other.example", "https://other.example/uploads/of-another-server.txt".to_owned()),
+    ] {
+        let message = send(host, &room, &address).await;
+        assert_eq!(stored(&message).await.files[0].file_url, address);
+    }
+}

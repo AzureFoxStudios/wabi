@@ -65,6 +65,8 @@ export class Person {
 		this.id = Number(JSON.parse(Buffer.from(this.token.split('.')[1], 'base64url')).sub);
 		return this;
 	}
+	/** Live connections come from this person's own address too: the server counts how many one address opens. */
+	get #home() { return new http.Agent({ localAddress: this.from }); }
 	/** This machine has millions of addresses that begin with 127. One each, because sign-ups are limited by address. */
 	get from() { let sum = 7; for (const letter of this.name) sum = (sum * 33 + letter.charCodeAt(0)) >>> 0; return `127.${1 + (sum % 250)}.${(sum >>> 8) & 255}.${1 + ((sum >>> 16) % 250)}`; }
 	call(path, options = {}) { return call(this.server, path, { token: this.token, scheme: this.bot ? 'Bot' : 'Bearer', ...options }); }
@@ -110,7 +112,7 @@ export class Person {
 
 	/** Opens the live connection and waits for the first full picture. */
 	async connect() {
-		const socket = io(this.server.origin, { auth: { token: this.token }, transports: ['websocket'], reconnection: false, forceNew: true });
+		const socket = io(this.server.origin, { auth: { token: this.token }, transports: ['websocket'], reconnection: false, forceNew: true, agent: this.#home });
 		this.socket = socket;
 		socket.on('connect', () => socket.emit('join', this.name));
 		const refused = new Promise((_, fail) => { for (const event of ['connect_error', 'disconnect', 'auth-required']) socket.on(event, why => fail(new Error(`no live connection: ${event} ${why?.message ?? why?.reason ?? why}`))); });

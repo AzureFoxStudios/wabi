@@ -362,6 +362,12 @@ if (wanted.includes('back')) {
 		await stop(forward);
 		await compareStored(`forward again ${title}`, newer, left, newer, again, { files: files_ });
 		if (accepted_) allThere(`forward again ${title}`, again, accepted_);
+		if (server.refusal) {
+			// The page's way out: the new version was started again and stops in the ordinary way, and then the old one starts.
+			const out = await open(older, again);
+			expect(`back ${title}, after the new version was started and stopped once more: the old version starts`, Boolean(out.origin), out.refusal);
+			if (out.origin) { asPutIn(`back ${title}, after the new version was started and stopped once more`, who, await look(moveTo(who, out), out), 'accounts'); await stop(out); }
+		}
 		await throwAway(again);
 		if (!server.refusal) {
 			// And after people went on using the old version for a while.

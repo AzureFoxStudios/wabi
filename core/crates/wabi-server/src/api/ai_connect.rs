@@ -612,6 +612,15 @@ async fn stopped_reply(state: &AppState, connection: &Connection, session: &Sess
     })
 }
 
+/// The answer to an app whose member is only kept out while the server misses a settings
+/// file. Its sign-in is not over: told so, the app would throw it away and the member would
+/// have to allow it again.
+async fn come_again(state: &AppState, session: &Session) -> Option<Response> {
+    let waits = state.get_blacklist().await.is_some_and(|list| list.only_the_owner_gets_in());
+    (waits && !state.is_token_revoked("ai-session", session.user_id, session.approved_at).await)
+        .then(|| oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", crate::blacklist::LIST_UNKNOWN))
+}
+
 fn oauth_error(status: StatusCode, error: &str, words: &str) -> Response {
     (status, Json(json!({ "error": error, "error_description": words }))).into_response()
 }
@@ -738,7 +747,7 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
             };
             let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return used().await };
             if !member_still_allowed(&state, &connection, &session).await {
-                return Ok(refused());
+                return Ok(come_again(&state, &session).await.unwrap_or_else(refused));
             }
             if let Some(reply) = stopped_reply(&state, &connection, &session).await? {
                 return Ok(reply);
@@ -772,6 +781,9 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
         _ => None,
     };
     let Some(member) = member else {
+        if let Some(session) = &session {
+            if let Some(reply) = come_again(&state, session).await { return Ok(reply); }
+        }
         let mut response = oauth_error(StatusCode::UNAUTHORIZED, "invalid_token", "Sign in to Wabi");
         let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp/{id}\", scope=\"{}\"", connection.origin, scope(&connection));
         response.headers_mut().insert(header::WWW_AUTHENTICATE, challenge.parse().map_err(|_| AppError::Internal("invalid connection address".into()))?);
