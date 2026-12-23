@@ -105,6 +105,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { pageTop } from '$lib/pageTop';
+	import { escapeIsForAnotherSurface } from './tooltipEscape';
 
 	interface Props {
 		/** The tooltip line; also its accessible description. */
@@ -236,6 +237,7 @@
 	/** Esc closes only the tooltip: the key is consumed so the dialog or menu around it stays. */
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key !== 'Escape' || !open) return;
+		if (escapeIsForAnotherSurface(document.activeElement, target)) return hide();
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		dismissed = true;
