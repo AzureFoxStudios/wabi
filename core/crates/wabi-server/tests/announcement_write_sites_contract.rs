@@ -119,6 +119,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/workspace_present.rs", "question", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
+    ("channel_access.rs", "require_participation", Helper, "it adds whether the rules are accepted; its callers are listed here"),
     ("channel_access.rs", "chat_participation", Helper, "adds the Announcement step itself"),
     ("channel_access.rs", "require_contribution", Helper, "adds the Announcement step itself"),
     ("channel_access.rs", "require_participation_of_other", Helper, "its callers are listed here"),
