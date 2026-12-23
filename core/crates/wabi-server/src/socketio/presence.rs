@@ -155,7 +155,14 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
             }
             // The list leaves out a parent this account may not know.
             if channel.parent_id.is_none() { row.remove("parent_id"); }
-            channels.push(row_to_channel_view(&row));
+            let mut view = row_to_channel_view(&row);
+            // As in the room list of the API: whether this account has joined the voice room.
+            if channel.channel_kind == wabidb::domain::ChannelKind::Voice {
+                if let Ok(joined) = crate::channel_access::is_member(&state.app, user_id_num, &channel.channel_id).await {
+                    view["joined"] = json!(joined);
+                }
+            }
+            channels.push(view);
         }
     }
     // Mark breakout rooms so clients can group them under their parent —
