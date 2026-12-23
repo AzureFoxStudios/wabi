@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { steamLaunchUrl } from '$lib/games/model';
+	import { canLaunchSteam } from '$lib/desktopEmbeds';
 	import { _ } from '$lib/i18n';
 
 	let { messageText = '' }: { messageText?: string } = $props();
@@ -12,7 +13,7 @@
 	}
 </script>
 
-{#if keys.length}
+{#if keys.length && canLaunchSteam()}
 	<div class="steam-join-row">
 		{#each keys as key (key)}<button type="button" class="w-btn w-btn--sm steam-join-button" onclick={() => void launch(key)} title={$_('ask.launch_note')}>{$_('ask.launch')}</button>{/each}
 	</div>

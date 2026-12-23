@@ -83,7 +83,7 @@ class AiSpaceDocs(unittest.TestCase):
         ]:
             self.assertIn(words, text)
         for path in ["docs/PROJECT_STATUS.md", "docs/features/AI_CONNECTIONS.md", "docs/features/PROJECT_ASSISTANT.md", "docs/SECURITY-MODEL.md"]:
-            self.assertNotRegex(read(path), r"no screen yet|page where a member asks for (one|and runs)[^.]*not built")
+            self.assertNotRegex(read(path), r"\*\*no screen yet\*\*|there is no screen yet|page where a member (asks for|runs)[^.]*not built")
 
     def test_the_usual_values_are_those_of_the_server(self):
         source = "core/crates/wabi-server/src/"

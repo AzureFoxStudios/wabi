@@ -34,6 +34,7 @@ tauri-plugin-dialog = "2"
 # person's own environment (%USERNAME%) into an address that asks for it.
 open = { version = "5", features = ["shellexecute-on-windows"] }
 url = "2"
+percent-encoding = "2"
 sha2 = "0.10"
 notify = "8.2"
 anyhow = "1"

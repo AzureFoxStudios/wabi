@@ -474,7 +474,7 @@ The member is then the AI's keeper. Nobody is given its key, the keeper included
 
 Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.md#ai-accounts-who-stands-above-them), design in
 [the plan](plans/2026-12-23-members-own-ai.md). Contracts: `tests/member_ai_contract.rs`, `tests/member_ai_reach_contract.rs`,
-`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/room_ai_accounts_contract.rs`, `tests/member_ai_sign_in_contract.rs`,
+`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/room_ai_accounts_contract.rs`, `tests/member_ai_sign_in_contract.rs`, `tests/member_ai_sign_in_attacks_contract.rs`,
 `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`, `tests/member_ai_page_contract.rs`; in a browser `frontend/scripts/my-ai-browser-smoke.mjs`.
 
 **AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not
@@ -1539,7 +1539,7 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 
 ### WS-7 — Tauri hardening
 - Replaced `csp: null` with pragmatic CSP.
-- `open_external_url` allowlists http/https schemes only.
+- `open_external_url` allowlists http, https, mailto and tel only; a mail link is rebuilt without fields that could attach a local file.
 
 ### New environment variables
 | Variable | Purpose |

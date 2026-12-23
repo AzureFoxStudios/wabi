@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { embedsBlocked } from '$lib/desktopEmbeds';
+	import EmbedNotice from './EmbedNotice.svelte';
 	import { _ } from '$lib/i18n';
 	import { sketchfabSource, modelLinkError } from '$lib/modelSource';
 	import { onMount } from 'svelte';
@@ -136,7 +138,7 @@
 
 	{#if $modelViewportSelection}
 		<div class="viewport-canvas-wrap">
-			{#if hostedModel}<div class="hosted-model"><p>{$_('model_tab.hosted')} · <a href={hostedModel.pageUrl} target="_blank" rel="noopener noreferrer">{$_('model_tab.open_original')}</a></p><iframe src={hostedModel.embedUrl} title={$_('model_tab.sketchfab_viewer')} allow="fullscreen; xr-spatial-tracking" allowfullscreen referrerpolicy="no-referrer"></iframe></div>{:else}<ModelViewerLauncher bind:hideUi={viewerUiHidden} src={$modelViewportSelection.src} fileName={$modelViewportSelection.fileName} height={viewerHeight} fullBleed={true} lazyLoad={false} />{/if}
+			{#if hostedModel}<div class="hosted-model"><p>{$_('model_tab.hosted')} · <a href={hostedModel.pageUrl} target="_blank" rel="noopener noreferrer">{$_('model_tab.open_original')}</a></p>{#if embedsBlocked()}<EmbedNotice name="Sketchfab" href={hostedModel.pageUrl} />{:else}<iframe src={hostedModel.embedUrl} title={$_('model_tab.sketchfab_viewer')} allow="fullscreen; xr-spatial-tracking" allowfullscreen referrerpolicy="no-referrer"></iframe>{/if}</div>{:else}<ModelViewerLauncher bind:hideUi={viewerUiHidden} src={$modelViewportSelection.src} fileName={$modelViewportSelection.fileName} height={viewerHeight} fullBleed={true} lazyLoad={false} />{/if}
 		</div>
 	{:else}
 		<div class="viewport-empty">

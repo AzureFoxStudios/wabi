@@ -41,8 +41,8 @@ class MemberAiDocs(unittest.TestCase):
         text = between("docs/features/AI_CONNECTIONS.md", "## A member's own AI account", "## Limits")
         for words in ("**no screen yet**", "only its keeper, with their password", "at first only the keeper", "the same on every Wabi server"):
             self.assertIn(words, text)
-        status = between("docs/PROJECT_STATUS.md", "**Members' own AIs, server side", "**AIs that answer each other")
-        for words in ("on the audit branch only", "not live", "never used with a real AI", "Not built: every other screen"):
+        status = between("docs/PROJECT_STATUS.md", "**Members' own AIs:", "**AIs that answer each other")
+        for words in ("on the audit branch only", "not live", "never used with a real AI", "Not built: the page where a member asks for and runs their own AI"):
             self.assertIn(words, status)
 
     def test_every_event_of_the_log_is_listed(self):

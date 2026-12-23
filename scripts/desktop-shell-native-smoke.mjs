@@ -100,8 +100,8 @@ try {
   await execute('document.querySelector(".desktop-app-menu").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
   assert.equal(await execute('return document.activeElement?.getAttribute("aria-label")'), 'Wabi menu');
   assert.equal(await invoke('plugin:notification|is_permission_granted'), true, 'native notification permission is accessible');
-  async function clickText(text) {
-    await waitFor(() => execute('return Array.from(document.querySelectorAll("button")).some(button => button.textContent.trim() === arguments[0] && !button.disabled)', [text]), `button ${text}`);
+  async function clickText(text, timeout) {
+    await waitFor(() => execute('return Array.from(document.querySelectorAll("button")).some(button => button.textContent.trim() === arguments[0] && !button.disabled)', [text]), `button ${text}`, timeout);
     await execute('Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === arguments[0] && !button.disabled).click()', [text]);
   }
   await clickText('Host a community');
@@ -112,6 +112,9 @@ try {
   await clickText('Host Server');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready');
   await clickText('Open community');
+  // The owner of a new community is taken to the first-time set-up. This check is
+  // about something else, so it skips it with the button, as a person would.
+  await clickText('Skip set-up', 30000);
   await waitFor(() => execute('return Boolean(document.querySelector(".app-container")) && Boolean(document.querySelector(".desktop-titlebar"))'), 'workspace and custom chrome');
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell")'), 'workspace boot completes');
   await waitFor(async () => !(await invoke('plugin:window|is_decorated', { label: 'main' })), 'workspace custom chrome ready');
@@ -123,25 +126,26 @@ try {
   assert.equal(await execute('return document.querySelector(".server-identity").getAttribute("aria-current")'), 'page', 'server identity marks the active hub');
   await screenshot('server-hub');
   await clickText('Server settings');
-  await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal .settings-tab.active"))'), 'server settings open');
-  assert.match(await execute('return document.querySelector(".wabi-settings-modal .settings-tab.active").textContent.trim()'), /Server/i, 'server settings tab is selected');
-  await execute('document.querySelector(".wabi-settings-modal .close-btn").click()');
-  await clickText('Browse channels');
+  await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]"))'), 'server settings open');
+  assert.match(await execute('return document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]").textContent.trim()'), /Privacy/i, 'server settings lead to the page that holds them');
+  await execute('document.querySelector(".wabi-settings-modal .settings-close").click()');
+  // A room in the list leads back from the server's page.
+  await execute('Array.from(document.querySelectorAll("button")).find(button => /general/.test(button.textContent) && button.offsetParent).click()');
   await waitFor(() => execute('return !document.querySelector(".server-hub")'), 'browse returns to channel stage');
   await clickControl('Wabi menu');
   await waitFor(() => execute('return Boolean(document.querySelector(".desktop-menu-item"))'), 'workspace menu opens');
   await execute('Array.from(document.querySelectorAll(".desktop-menu-item")).find(button => button.textContent.includes("All servers"))?.click()');
   await waitFor(() => execute('return Boolean(document.querySelector(".server-switcher-overlay .switcher-close"))'), 'menu opens full server list');
-  assert.equal(await execute('return document.activeElement?.getAttribute("aria-label")'), 'Close server switcher', 'server switcher receives focus');
-  await clickControl('Close server switcher');
+  assert.equal(await execute('return document.activeElement?.getAttribute("aria-label")'), 'Close saved servers', 'server switcher receives focus');
+  await clickControl('Close saved servers');
   await clickControl('Wabi menu');
   await execute('Array.from(document.querySelectorAll(".desktop-menu-item")).find(button => button.textContent.includes("Pin server rail"))?.click()');
   assert.equal(await execute('return localStorage.getItem("wabi.desktop.serverRailPinned")'), 'true', 'server rail preference persists');
   await execute('Array.from(document.querySelectorAll(".desktop-menu-item")).find(button => button.textContent.includes("Settings"))?.click()');
   await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal"))'), 'menu opens real Settings');
-  assert.equal(await execute('return document.querySelector(".wabi-settings-overlay").getBoundingClientRect().top >= document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom'), true, 'settings clears titlebar');
+  assert.equal(await execute('return document.querySelector(".wabi-settings-modal").getBoundingClientRect().top >= document.querySelector(".desktop-titlebar").getBoundingClientRect().bottom'), true, 'settings clears titlebar');
   await screenshot('settings-with-titlebar');
-  await execute('document.querySelector(".wabi-settings-modal .close-btn").click()');
+  await execute('document.querySelector(".wabi-settings-modal .settings-close").click()');
   await waitFor(() => execute('return !document.querySelector(".wabi-settings-modal")'), 'close Settings');
   assert.equal(await execute('return [...document.querySelectorAll(".desktop-titlebar button")].every(button => !button.closest("[data-tauri-drag-region]"))'), true, 'interactive controls are not draggable regions');
   const host = await invoke('host_start');
@@ -211,7 +215,8 @@ try {
   await invoke('desktop_action', { action: 'show' });
   wm('-e', '0,-1,-1,480,360');
   await waitFor(() => execute('return window.innerWidth <= 500'), 'small viewport');
-  assert.equal(await execute('return [...document.querySelectorAll(".desktop-window-controls button")].every(button => { const r=button.getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth && r.height>=40; })'), true, 'all controls remain usable');
+  // The title bar is 36 pixels high (styles/desktop-shell.css), its lower line one of them; the buttons fill the rest.
+  assert.equal(await execute('return [...document.querySelectorAll(".desktop-window-controls button")].every(button => { const r=button.getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth && r.width>=44 && r.height>=35; })'), true, 'all controls remain usable');
   await screenshot('small-native-window');
   wm('-e', '0,-1,-1,1200,800');
   // A real window-manager close request exercises the same path as native X.
