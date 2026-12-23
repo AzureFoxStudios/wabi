@@ -251,6 +251,12 @@ impl BotRegistry {
         self.inner.read().await.bots.values().filter(|bot| !bot.enabled).map(|bot| bot.bot_user_id).collect()
     }
 
+    /// Whether this bot has still the key it was made with. Waits for the registry, as
+    /// `switched_off`.
+    pub(crate) async fn first_key(&self, bot_user_id: u64) -> Option<String> {
+        self.inner.read().await.bots.get(&bot_user_id).filter(|bot| bot.rotated_at_micros.is_none()).map(|bot| bot.token_hash.clone())
+    }
+
     /// Every bot that is switched on with a key made before this time, and the
     /// fingerprint of that key. Waits for the registry, as `switched_off`.
     pub(crate) async fn keys_older_than(&self, micros: i64) -> Vec<(u64, String)> {

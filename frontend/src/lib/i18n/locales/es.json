@@ -9601,7 +9601,7 @@
   },
   "bot_workspace": {
     "label": "Permitir que los bots cambien cosas en este chat",
-    "hint": "Desactivado: los bots de aquí pueden leer y responder, pero no cambiar notas, pizarras, álbumes, publicaciones del foro ni páginas de la wiki, subir archivos ni participar en llamadas. Cada intento queda anotado en el registro de bots del propietario del servidor.",
+    "hint": "Desactivado: los bots de aquí pueden leer y responder, pero no cambiar notas, pizarras, álbumes, publicaciones del foro ni páginas de la wiki, subir archivos ni participar en llamadas. Cada intento queda anotado en el registro de bots del propietario del servidor. En los chats que empezaron con el cifrado experimental, como todos los nuevos, este interruptor no cambia nada aunque esté activado: esos cambios solo se aceptan de quien confirmó que el servidor puede leerlos, y un bot no puede confirmarlo.",
     "short": "Los bots pueden editar aquí",
     "short_on": "Los bots pueden editar",
     "short_off": "Los bots solo leen",

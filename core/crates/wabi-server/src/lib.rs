@@ -2,6 +2,7 @@
 //! The whole server lives here; `main.rs` only calls [`startup::run`].
 
 pub mod adapter;
+pub mod address_block;
 pub mod addon_switches;
 pub mod ai_spaces;
 pub mod anchor;

@@ -658,3 +658,160 @@ async fn the_time_of_an_answer_does_not_tell_who_has_a_private_chat() {
     println!("there {there_took} ns, not there {not_there_took} ns");
     assert!(there_took < not_there_took * 1.5 && not_there_took < there_took * 1.5, "there {there_took} ns, not there {not_there_took} ns");
 }
+
+// ── One person holding up everybody ─────────────────────────────────────────
+
+/// A presentation is converted by a program elsewhere, which may take half a minute. Bans and
+/// everything else about who is in a room go on meanwhile, and somebody who was banned while it
+/// ran gets nothing of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversion_holds_nobody_up_and_gives_a_banned_person_nothing() {
+    use base64::Engine;
+    use std::io::Write;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let w = std::sync::Arc::new(world().await);
+    let converter = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Only this test reads these.
+    std::env::set_var("WABI_OFFICE_CONVERTER_ENABLED", "1");
+    std::env::set_var("WABI_OFFICE_CONVERTER_URL", format!("http://{}", converter.local_addr().unwrap()));
+    assert_eq!(w.call(Method::PUT, "/workspace/capabilities", &w.person(w.owner), json!({"sheets": false, "present": true})).await.0, 200);
+    let mut file = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    for name in ["[Content_Types].xml", "ppt/presentation.xml"] {
+        file.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        file.write_all(b"slides").unwrap();
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(file.finish().unwrap().into_inner());
+    for banned in [false, true] {
+        let (asking, body) = (w.clone(), json!({"extension": "pptx", "data": data, "consent": true}));
+        let asked = tokio::spawn(async move { asking.call(Method::POST, "/workspace/conversion", &asking.person(asking.milo), body).await });
+        let (mut program, _) = tokio::time::timeout(std::time::Duration::from_secs(5), converter.accept()).await.expect("nobody asked the program").unwrap();
+        let mut read = vec![0; 65536];
+        let _ = program.read(&mut read).await.unwrap();
+        // The program works; meanwhile somebody is banned.
+        let started = std::time::Instant::now();
+        drop(tokio::time::timeout(std::time::Duration::from_secs(3), w.state.membership_gate.write()).await.expect("everybody waits for the program"));
+        tokio::time::timeout(std::time::Duration::from_secs(3), w.state.revoke_user(w.hana as i64)).await.expect("nobody can be signed out while the program works").unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+        if banned { ban(&w, w.milo).await; }
+        program.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\ncontent-length: 8\r\nconnection: close\r\n\r\n%PDF-1.7").await.unwrap();
+        let (status, answer) = tokio::time::timeout(std::time::Duration::from_secs(5), asked).await.unwrap().unwrap();
+        if banned {
+            assert_ne!(status, 200, "{answer}");
+            assert!(answer["pdf"].is_null());
+        } else {
+            assert_eq!(status, 200, "{answer}");
+            assert!(answer["pdf"].is_string());
+        }
+    }
+}
+
+/// Behind a proxy that the server was not told of, everybody has the proxy's address, and a line
+/// in the block list for one of them shuts everybody out. Not the owner: they get to the sign-in,
+/// their signed-in requests go through, and while they are there the address is plainly not one
+/// person's. What the proxy says about the visitor is not believed.
+#[tokio::test]
+async fn blocking_an_address_never_keeps_the_owner_out() {
+    let w = world().await;
+    std::fs::write(w.dir.path().join("blacklist"), "ip|127.0.0.1|a troublemaker|0\nip|203.0.113.9|another|0\n").unwrap();
+    w.state.get_blacklist().await.unwrap().load_from_file().await.unwrap();
+    let app = wabi_server::app_router::build_app_router(w.state.clone());
+    let ask = |method: &'static str, path: &'static str, who: Option<String>, from: [u8; 4], says: Option<&'static str>, body: &'static str| {
+        let app = app.clone();
+        async move {
+            let mut request = axum::http::Request::builder().method(method).uri(path).header("content-type", "application/json");
+            if let Some(who) = who { request = request.header("authorization", who); }
+            if let Some(says) = says { request = request.header("x-forwarded-for", says); }
+            let mut request = request.body(axum::body::Body::from(body)).unwrap();
+            request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((from, 40000))));
+            tower::ServiceExt::oneshot(app, request).await.unwrap().status().as_u16()
+        }
+    };
+    let (proxy, troublemaker, elsewhere) = ([127, 0, 0, 1], [203, 0, 113, 9], [198, 51, 100, 7]);
+    let sign_in = r#"{"username":"owner","password":"not the password"}"#;
+    for from in [proxy, troublemaker] {
+        for says in [None, Some("198.51.100.20")] {
+            assert_eq!(ask("GET", "/api/channels", Some(w.person(w.hana)), from, says, "").await, 403, "a member at a blocked address");
+            assert_eq!(ask("GET", "/api/channels", None, from, says, "").await, 403);
+            assert_eq!(ask("POST", "/api/auth/register", None, from, says, "{}").await, 403);
+            assert_eq!(ask("GET", "/uploads/a.png", None, from, says, "").await, 403);
+            assert_eq!(ask("GET", "/socket.io/?EIO=4&transport=polling", None, from, says, "").await, 403);
+            // The way to the sign-in is open.
+            assert_eq!(ask("POST", "/api/auth/login", None, from, says, sign_in).await, 401);
+            assert_eq!(ask("POST", "/api/auth/recover", None, from, says, r#"{"code":"x","userId":5}"#).await, 401);
+            assert_ne!(ask("GET", "/", None, from, says, "").await, 403);
+        }
+    }
+    let spent = w.person(w.owner);
+    w.state.revoke_user(w.owner as i64).await.unwrap();
+    assert_eq!(ask("GET", "/api/channels", Some(spent), proxy, None, "").await, 403, "a sign-in that ended opens nothing");
+    let owner = later(&w, w.owner).await;
+    assert_eq!(ask("GET", "/api/channels", Some(owner.clone()), proxy, None, "").await, 200, "the owner is shut out");
+    // The live connection shows no sign-in in its address, so it goes by the address now.
+    assert_eq!(ask("GET", "/socket.io/?EIO=4&transport=polling", None, proxy, None, "").await, 200);
+    assert_eq!(ask("GET", "/api/channels", Some(w.person(w.hana)), proxy, None, "").await, 200, "everybody has this address");
+    assert_eq!(ask("GET", "/api/channels", Some(w.person(w.hana)), troublemaker, None, "").await, 403, "the other block holds");
+    assert_eq!(ask("GET", "/api/channels", Some(w.person(w.hana)), elsewhere, None, "").await, 200);
+}
+
+// ── Assistant work and the bot switch ───────────────────────────────────────
+
+/// Assistant work is begun by a program that has the bot's key. Nobody is ever given the key of a
+/// member's own AI or of a connected AI app, so a request to one would wait for ever.
+#[tokio::test]
+async fn assistant_work_is_refused_for_an_ai_that_can_never_begin_it() {
+    let w = world().await;
+    let (_, request) = ask(&w, w.hana, "heron").await;
+    let (status, made) = approve(&w, &request).await;
+    assert_eq!(status, 200, "{made}");
+    let heron = Bot { id: made["botUserId"].as_u64().unwrap(), key: String::new() };
+    w.join(&w.project, heron.id).await;
+    let (status, answer) = w.ask(w.hana, &heron, &w.project, json!({})).await;
+    assert_eq!(status, 409, "{answer}");
+    let text = answer["error"].as_str().unwrap();
+    assert!(text.contains("program") && text.contains("Nothing was sent"), "{text}");
+    // To somebody it does not work for it says what it said before, and nothing about its keys.
+    let (status, answer) = w.ask(w.milo, &heron, &w.project, json!({})).await;
+    assert_eq!(status, 403, "{answer}");
+
+    // The app that the owner connected.
+    let (status, made) = w.proven(Method::POST, "/ai-connections/server", json!({"app": "codex", "origin": "https://chat.example"})).await;
+    assert_eq!(status, 200, "{made}");
+    let app = Bot { id: made["connection"]["botUserId"].as_u64().or(made["botUserId"].as_u64()).unwrap_or_else(|| panic!("{made}")), key: String::new() };
+    w.join(&w.project, app.id).await;
+    assert_eq!(w.ask(w.hana, &app, &w.project, json!({})).await.0, 409);
+
+    // A bot of the server, whose key the owner put into a program, goes on; also a connected one that got a new key.
+    let bot = w.bot("worker", &[&w.project]).await;
+    w.asked(w.hana, &bot, json!({})).await;
+    w.state.bot_registry.rotate(app.id).await.unwrap().unwrap();
+    w.asked(w.hana, &app, json!({"prompt": "another one"})).await;
+    let runs = w.state.wdb.project_runs(&w.project).unwrap();
+    assert_eq!(runs.len(), 2, "a refused request leaves nothing behind");
+}
+
+/// With the bot switch of a private chat off, a bot puts no file under the name of the chat either.
+#[tokio::test]
+async fn a_bot_labels_no_stored_file_with_a_private_chat_while_the_switch_is_off() {
+    let w = world().await;
+    let bot = w.bot("reader", &[]).await;
+    let dm = private_chat(&w, w.hana, bot.id).await;
+    let store = |who: String, room: String, words: &'static str| {
+        let app = w.app.clone();
+        async move {
+            let request = axum::http::Request::builder().method("POST").uri(format!("/blobs/upload?channelId={room}")).header("authorization", who)
+                .header("content-type", "application/octet-stream").body(axum::body::Body::from(words)).unwrap();
+            let answer = tower::ServiceExt::oneshot(app, request).await.unwrap();
+            let status = answer.status().as_u16();
+            (status, String::from_utf8_lossy(&axum::body::to_bytes(answer.into_body(), 65536).await.unwrap()).into_owned())
+        }
+    };
+    let (status, answer) = store(bot.key.clone(), dm.clone(), "from the bot").await;
+    assert_eq!(status, 403, "{answer}");
+    assert_eq!(store(w.person(w.hana), dm.clone(), "from a person").await.0, 200, "people are not asked");
+    // A file that is there already gets no label either.
+    assert_eq!(store(bot.key.clone(), dm.clone(), "from a person").await.0, 403);
+    let switch = |allowed: bool| { let (w, dm) = (&w, &dm); async move { w.call(Method::PUT, &format!("/conversation-bot-workspace/{dm}"), &w.person(w.hana), json!({"allowed": allowed})).await.0 } };
+    assert_eq!(switch(true).await, 200);
+    let (status, answer) = store(bot.key.clone(), dm.clone(), "from the bot, allowed").await;
+    assert_ne!((status, answer.contains("only when its members turn it on")), (403, true), "{answer}");
+}

@@ -9601,7 +9601,7 @@
   },
   "bot_workspace": {
     "label": "Let bots change things in this chat",
-    "hint": "Off: bots here can read and answer, but not change notes, whiteboards, albums, forum posts or wiki pages, upload files or take part in calls. Every try is noted in the server owner's bot log.",
+    "hint": "Off: bots here can read and answer, but not change notes, whiteboards, albums, forum posts or wiki pages, upload files or take part in calls. Every try is noted in the server owner's bot log. In chats that began with experimental encryption, as all new ones do, this switch changes nothing even when it is on: such changes are only taken from someone who confirmed that the server may read them, and a bot cannot confirm that.",
     "short": "Bots may edit here",
     "short_on": "Bots may edit",
     "short_off": "Bots only read",

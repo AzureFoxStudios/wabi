@@ -211,6 +211,8 @@ pub struct AppState {
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
     pub bot_sponsors: crate::bot_sponsor::BotSponsors,
+    /// Blocked addresses the owner uses (`crate::address_block`). Memory only.
+    pub owner_addresses: crate::address_block::OwnerAddresses,
     /// What ends and what is told when the server gets another owner.
     pub owner_handover: Arc<crate::owner_handover::OwnerHandover>,
     /// Whose AI each AI account is (`bot_requests.json`).
@@ -916,6 +918,7 @@ impl AppState {
             conversation_bots,
             bot_sponsors,
             owner_handover,
+            owner_addresses: Default::default(),
             member_ais,
             bot_write_budget: Default::default(),
             file_offers,

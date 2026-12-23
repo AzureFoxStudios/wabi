@@ -135,6 +135,28 @@ On the branch `claude/rooms-and-handovers`, not in `main`.
 
 Contract: `tests/rooms_and_handovers_contract.rs`.
 
+#### Nobody waits for one slow person
+
+On the branch `claude/rooms-and-handovers`, not in `main`.
+
+A ban, a role change and every action that needs a right share one gate. It is not held while the server sends to the
+network or while a program runs:
+
+- **Services passed on by Wabi** (`service_access.rs`): rights are checked, the gate is let go, and they are checked again every second
+  while the answer flows. Somebody who does not read for five seconds is disconnected.
+- **Conversion of office files**: rights are checked before and after. A person banned meanwhile gets nothing.
+- **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves. A
+  change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
+- **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
+
+#### Blocked addresses
+
+An `ip` line in `blacklist.txt` can only be written by somebody with the server's files. Behind a proxy that
+`WABI_TRUSTED_PROXIES` does not name, everybody has the proxy's address; such a line shuts out all members. The owner is not shut
+out (`address_block.rs`): from a blocked address the app and the ways to sign in still open, and a signed-in request of
+the owner is never refused. For 15 minutes after it the address is free for everybody, because the live connection cannot be told apart.
+What a forwarding header of an unknown proxy says is still not believed.
+
 #### Live news about rooms and roles
 
 On the audit branch only, not in `main` and not live. The design is
