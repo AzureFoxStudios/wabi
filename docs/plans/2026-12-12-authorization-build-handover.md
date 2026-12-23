@@ -127,6 +127,8 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 Nothing is built for an open question, except where its "Today" line says so. The cautious side is in place until you answer. The last seven were added on 22 December; "on the branch" there means not in `main` and not live. A reply like "N1 a, E2 b" is enough.
 
+The second walk through the app left 18 more choices, about how things look and behave and not about who may do what. They are numbered in [its own page](2026-12-24-second-walkthrough.md#what-needs-your-taste-or-decision), each with advice.
+
 - **N7.** Should the relay refuse the local NAT64 prefix, one translator address range on an IPv6-only network?
   - You said: "N7greek, isn't v6 great for CGNAT? shouldn't we support v6?"
   - Today: Not answered; the owner asked back. The agent answered in chat: IPv6 is supported and stays on whichever way N7 goes, and it is the usual way around carrier-grade NAT. N7 is only about one translator address range on an IPv6-only network. Nothing is built today.
