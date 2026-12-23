@@ -153,6 +153,8 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
                 let Ok(members) = state.app.wdb.list_channel_members(&channel.channel_id).await else { continue };
                 row.insert("members".into(), json!(members.iter().map(|m| format!("user-{}", m.user_id)).collect::<Vec<_>>()));
             }
+            // The list leaves out a parent this account may not know.
+            if channel.parent_id.is_none() { row.remove("parent_id"); }
             channels.push(row_to_channel_view(&row));
         }
     }

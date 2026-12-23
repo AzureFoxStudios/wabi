@@ -1427,6 +1427,30 @@ async fn repointing_a_placed_media_room_is_for_the_owner_only() {
     );
 }
 
+/// Everybody in the room is told the address, so it has to be one the helper machine
+/// itself reported, not whatever an admin types.
+#[tokio::test]
+async fn a_room_is_only_placed_at_an_address_of_that_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, channel) = owner_voice_channel(&state).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let node = advertised_livekit_node(&state, &app).await;
+    let owner_token = token(&state, owner, "access", false);
+    let room = state.media_registry.create_room(channel, 10).await.unwrap();
+    let path = format!("/media/rooms/{}/assign", room.room_id);
+    let before = media_snapshot(&state).await;
+    for wrong in ["wss://evil.example", "javascript:alert(1)", "", "wss://media.example.evil.example", "wss://user:word@media.example", "wss://media.example/other", "http://127.0.0.1:3001"] {
+        let (status, answer) = request(&app, "POST", &path, Some(&owner_token), json!({"nodeId": node, "sfuEndpoint": wrong})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong:?}: {answer}");
+    }
+    assert_eq!(media_snapshot(&state).await, before, "refused assign side effects");
+    for right in [json!("wss://media.example"), json!("wss://media.example/"), json!(null)] {
+        let (status, answer) = request(&app, "POST", &path, Some(&owner_token), json!({"nodeId": node, "sfuEndpoint": right})).await;
+        assert_eq!(status, StatusCode::OK, "{right}: {answer}");
+    }
+}
+
 /// media#2: an ordinary member of the call's channel cannot place, close or
 /// enumerate media rooms; those are admin hosting work.
 #[tokio::test]

@@ -413,7 +413,7 @@ impl IntoResponse for BlobApiError {
             BlobApiError::Unauthorized => {
                 return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
             }
-            BlobApiError::Unavailable => {
+            BlobApiError::Unavailable | BlobApiError::Registry(BlobRegistryError::ListDamaged) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "storage could not be checked")
             }
             BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),

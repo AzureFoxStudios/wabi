@@ -173,6 +173,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
     require_conversation_write(&state, auth.user_id, &channel_id, "note_create").await?;
     let _policy = state.retention_policy_lock.lock().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
     let now = state.wdb.now_in(&channel_id) / 1000;
     let note = ConversationNote {
         id: format!("note-{}", uuid::Uuid::new_v4()), channel_id: channel_id.clone(),
@@ -199,6 +200,7 @@ async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
     let expected_revision = input.revision.ok_or_else(|| AppError::BadRequest("A note revision is required".into()))?;
     let _policy = state.retention_policy_lock.lock().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
     let note = mutate_store(&state.config.data_dir, |data| {
         let note = data.notes.iter_mut().find(|item| item.channel_id == channel_id && item.id == note_id && item.created_at >= since)
             .ok_or_else(|| AppError::NotFound("Shared note not found".into()))?;
@@ -219,6 +221,7 @@ async fn delete_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
     let _membership = state.membership_gate.read().await;
     require_conversation_write(&state, auth.user_id, &channel_id, "note_delete").await?;
     let since = notes_since(&state, auth.user_id, &channel_id).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
     let created_at = mutate_store(&state.config.data_dir, |data| {
         let index = data.notes.iter().position(|item| item.channel_id == channel_id && item.id == note_id && item.created_at >= since)
             .ok_or_else(|| AppError::NotFound("Shared note not found".into()))?;

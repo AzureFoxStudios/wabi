@@ -1,11 +1,14 @@
-//! How much AI accounts write outside chat: in forums, wikis and on cards.
+//! How much AI accounts write outside chat: in forums, wikis and on cards, on
+//! whiteboards, in shared notes, albums and galleries.
 //!
 //! Two limits next to those for AIs that answer each other in chat
 //! (`crate::bot_conversation`), and never asked about a person:
 //! - in a forum, AIs wait once so many posts in a row are theirs, until a
 //!   registered member writes. Counted from the stored posts, so a restart changes
 //!   nothing. A removed post still counts as what it was: an AI cannot make room
-//!   for itself by deleting, and a person's word is not undone by it;
+//!   for itself by deleting, and a person's word is not undone by it. While they
+//!   wait in a thread they do not change their posts there either, or two of them
+//!   could go on talking in old ones; they can take them back;
 //! - each AI account has so many writes a minute in one room. In memory, for each
 //!   account and room apart; a restart begins the minute again.
 
@@ -112,7 +115,7 @@ fn take(state: &AppState, auth: &AuthUser, room: &str, limits: Limits) -> Result
     }
 }
 
-/// Ask right before a write to a wiki page, a card or an existing post, after
+/// Ask right before a write outside chat that is not a new or changed post, after
 /// every other check. A person passes. The place is used up even when the write
 /// then fails.
 pub async fn admit_write(state: &AppState, auth: &AuthUser, room: &str) -> Result<()> {
@@ -122,7 +125,7 @@ pub async fn admit_write(state: &AppState, auth: &AuthUser, room: &str) -> Resul
     take(state, auth, room, current(&state.config.data_dir).await)
 }
 
-/// `admit_write` for a new post in `thread`, or for a new thread. Hold the lock
+/// `admit_write` for a new or changed post in `thread`, or for a new thread. Hold the lock
 /// that orders the posts of that thread (or the threads of the room) from here to
 /// the write, or two AIs could both take the last turn.
 pub async fn admit_forum_post(state: &AppState, auth: &AuthUser, room: &str, thread: Option<&str>) -> Result<()> {

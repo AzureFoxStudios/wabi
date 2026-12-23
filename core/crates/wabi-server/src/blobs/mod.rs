@@ -49,6 +49,9 @@ struct BlobRegistryData {
 pub struct BlobRegistry {
     base_dir: PathBuf,
     data_path: PathBuf,
+    /// The file could not be read at the start: nothing is stored then, because
+    /// who uploaded it, and for which room, would be forgotten at a restart.
+    damaged: bool,
     inner: Arc<RwLock<BlobRegistryData>>,
 }
 
@@ -63,6 +66,8 @@ pub enum BlobRegistryError {
     HashMismatch,
     #[error("already exists")]
     AlreadyExists,
+    #[error("the list of stored files cannot be read")]
+    ListDamaged,
 }
 
 #[allow(dead_code)]
@@ -70,15 +75,18 @@ impl BlobRegistry {
     pub fn new_persistent(data_dir: impl Into<PathBuf>) -> Self {
         let base_dir: PathBuf = data_dir.into();
         let data_path = base_dir.join("blob_registry.json");
-        let data = std::fs::read_to_string(&data_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<BlobRegistryData>(&s).ok())
-            .unwrap_or_default();
+        let (data, damaged): (BlobRegistryData, _) = crate::sidecar_store::read_list(
+            &data_path, "The files listed in it are not found meanwhile, and no new one is taken by /api/blobs; files in chats are not affected.");
         Self {
             base_dir,
             data_path,
+            damaged: damaged.is_some(),
             inner: Arc::new(RwLock::new(data)),
         }
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        self.damaged
     }
 
     /// Store bytes and return the computed SHA-256 hex hash.
@@ -94,6 +102,9 @@ impl BlobRegistry {
         message_id: Option<String>,
         expected_hash: Option<&str>,
     ) -> Result<BlobMeta, BlobRegistryError> {
+        if self.damaged {
+            return Err(BlobRegistryError::ListDamaged);
+        }
         let computed_hash = hex::encode(Sha256::digest(data));
         if let Some(expected) = expected_hash {
             if expected != computed_hash {

@@ -72,10 +72,10 @@ line break cannot start a second mail header. A phone link may hold digits, the 
 spaces between them and an extension.
 
 Any other kind of link (`xmpp:`, `ftp:`, …) that a message can hold is stopped, with a note.
+Before, a click on one without a target **replaced all of Wabi with an error page**.
 Since the merge that also holds for a link that is a script or a page in itself (`javascript:`,
 `data:`): it was left to the window before. No screen of Wabi uses one. Saving a picture as
 `data:`, such as a payment code, still works.
-Before, a click on one without a target **replaced all of Wabi with an error page**.
 
 ## 4. What the content rules keep out
 

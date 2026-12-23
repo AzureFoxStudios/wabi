@@ -359,7 +359,7 @@ pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, st
         },
         Err(_) => for socket in io.sockets() {
             let _ = socket.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
-            let _ = socket.disconnect();
+            crate::socketio::cut_off(socket);
         },
     }
 }

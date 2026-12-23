@@ -4,7 +4,10 @@
 	import { currentChannel } from '$lib/channelStore';
 	import { getAuthToken } from '$lib/authSession';
 	import { loreRepo, loreFiles, loadLoreRepo } from '$lib/loreStore';
-	import { getSignedLoreUrl, parseLoreChannelId, type LoreFileInfo } from '$lib/api/lore';
+	import { currentUser } from '$lib/socket';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import { guestMayChangeLoreFiles } from '$lib/lore/guestLoreAccess';
+	import { fetchLoreGuestAccess, getSignedLoreUrl, parseLoreChannelId, type LoreFileInfo } from '$lib/api/lore';
 	import LoreFileTree from './LoreFileTree.svelte';
 	import LoreFileViewer from './LoreFileViewer.svelte';
 
@@ -15,6 +18,12 @@
 	let loadingFile = $state(false);
 
 	let channelId = $derived(parseLoreChannelId($currentChannel));
+	/** Asked for guests only: null until the server answered. */
+	let guestFiles = $state<boolean | null>(null);
+	$effect(() => {
+		const auth = isGuestAccount($currentUser) ? getAuthToken() : null;
+		if (auth) void fetchLoreGuestAccess(auth).then((allowed) => { guestFiles = allowed; });
+	});
 
 	async function refresh() {
 		if (!channelId) return;
@@ -95,7 +104,7 @@
 						fileInfo={fileInfo}
 						loading={loadingFile}
 						onClose={() => { selectedPath = null; fileContent = null; }}
-						canEdit={true}
+						canEdit={guestMayChangeLoreFiles($currentUser, guestFiles)}
 						token={getAuthToken() ?? undefined}
 						{channelId}
 						onSaved={() => { void refresh(); }}

@@ -196,6 +196,7 @@ async fn create_album(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &payload.scope_id, "album_create").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &payload.scope_id).await?;
             let album_id = state
                 .wdb
                 .create_album(
@@ -250,6 +251,7 @@ async fn delete_album(
                 Some(crate::state::PeerAction::CommunityContent),
             )
             .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
             state
                 .wdb
                 .delete_album(
@@ -302,6 +304,7 @@ async fn add_item(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_item_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
             let item_id = state
                 .wdb
                 .add_item(
@@ -368,6 +371,7 @@ async fn delete_item(
                     ));
                 }
             }
+            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
             state
                 .wdb
                 .delete_item(&album_id, &item_id, auth.user_id as u64)

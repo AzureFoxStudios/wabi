@@ -345,13 +345,33 @@ pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec
         .get_blacklist()
         .await
         .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
+    let all = state.wdb.list_channels(None).await?;
+    let known: HashSet<String> = all.iter().map(|channel| channel.channel_id.clone()).collect();
     let mut visible = Vec::new();
-    for channel in state.wdb.list_channels(None).await? {
+    for channel in all {
         if shown_in_room_list(state, &blacklist, user_id, &channel).await? {
             visible.push(channel);
         }
     }
+    // A room inside one that is not in the list looks as if it stood by itself: the
+    // number of the other would say that it exists. One that is gone is no secret.
+    let shown: HashSet<String> = visible.iter().map(|channel| channel.channel_id.clone()).collect();
+    for channel in &mut visible {
+        channel.parent_id = channel.parent_id.take().filter(|parent| shown.contains(parent) || !known.contains(parent));
+    }
     Ok(visible)
+}
+
+/// Whether the room this one stands in is there, but not in this account's list.
+/// It is then not named to them. Counts as hidden when it cannot be told.
+pub async fn parent_is_hidden(state: &AppState, user_id: i64, channel: &Channel) -> bool {
+    let Some(parent) = channel.parent_id.as_deref() else { return false };
+    let Some(blacklist) = state.get_blacklist().await else { return true };
+    match state.wdb.get_channel(parent).await {
+        Ok(Some(parent)) => !matches!(shown_in_room_list(state, &blacklist, user_id, &parent).await, Ok(true)),
+        Ok(None) => false,
+        Err(_) => true,
+    }
 }
 
 /// Whether one room is in this account's room list. The list asks it for every

@@ -75,6 +75,8 @@ struct MediaRoomRegistryData {
 #[derive(Clone, Debug)]
 pub struct MediaRoomRegistry {
     data_path: PathBuf,
+    /// The file could not be read at the start: it is never written then.
+    damaged: bool,
     inner: Arc<RwLock<MediaRoomRegistryData>>,
     /// Private chat id -> when its call was first seen empty. In memory only,
     /// and one clock for every copy of the registry. After a restart every
@@ -104,15 +106,18 @@ impl MediaRoomRegistry {
     pub fn new_persistent(data_dir: impl Into<PathBuf>) -> Self {
         let data_dir: PathBuf = data_dir.into();
         let data_path = data_dir.join("media_rooms.json");
-        let data = std::fs::read_to_string(&data_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<MediaRoomRegistryData>(&s).ok())
-            .unwrap_or_default();
+        let (data, damaged): (MediaRoomRegistryData, _) = crate::sidecar_store::read_list(
+            &data_path, "Calls work, but their rooms are kept in memory only.");
         Self {
             data_path,
+            damaged: damaged.is_some(),
             inner: Arc::new(RwLock::new(data)),
             empty_since: Default::default(),
         }
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        self.damaged
     }
 
     /// Never held across an await, and a poisoned lock is taken over: a call
@@ -357,6 +362,9 @@ impl MediaRoomRegistry {
     }
 
     async fn persist_locked(&self, data: &MediaRoomRegistryData) {
+        if self.damaged {
+            return;
+        }
         if let Some(parent) = self.data_path.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }

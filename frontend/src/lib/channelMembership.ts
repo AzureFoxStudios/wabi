@@ -48,6 +48,11 @@ export function createChannelMembership(deps: {
 		pending.set(key, work);
 		return work;
 	}
+	/** When the joins of this channel that are under way have been answered, well or not. Joins nothing itself. */
+	async function settled(channelId: string): Promise<void> {
+		const here = [...pending].filter(([key]) => JSON.parse(key)[2] === channelId).map(([, work]) => work);
+		await Promise.allSettled(here);
+	}
 	async function fetchChannel(channelId: string, url: string, options: RequestInit = {}): Promise<Response> {
 		const hasAccess = deps.access?.(channelId) ?? (() => true);
 		const session = await ensure(channelId);
@@ -60,5 +65,5 @@ export function createChannelMembership(deps: {
 		if (!hasAccess()) throw new Error('Group access changed during the request');
 		return response;
 	}
-	return { ensure, fetchChannel };
+	return { ensure, settled, fetchChannel };
 }
