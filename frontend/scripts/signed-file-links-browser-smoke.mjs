@@ -167,7 +167,7 @@ try {
 	// ── Many pictures, and an address of somebody else's site ──────────────────
 	const many = (await ok('/channels', { method: 'POST', token: owner.token, body: { name: 'many-pictures', channel_type: 'text' } })).id;
 	const gallery = [];
-	for (let at = 0; at < 32; at += 1) gallery.push(await upload(owner, many, `p${at}.png`, 'image/png', picture('teal')));
+	for (let at = 0; at < 60; at += 1) gallery.push(await upload(owner, many, `p${at}.png`, 'image/png', picture('teal')));
 	const sayIn = (page, room, type, text, fields) => page.evaluate(async ({ room, type, text, fields }) => (await import('/src/lib/messageStore.ts')).sendMessage(room, text, type, fields), { room, type, text, fields });
 	await goToRoom(page, 'many-pictures');
 	for (let at = 0; at < gallery.length; at += 4) await sayIn(page, many, 'file', 'Shared 4 files', { files: gallery.slice(at, at + 4) });
@@ -185,13 +185,22 @@ try {
 		const shown = (name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.complete && img.naturalWidth > 1);
 		window.__shown = names.filter(shown).length;
 		return names.every(shown);
-	}, gallery.map(nameOf), { timeout: 45_000, polling: 500 }).catch(async (error) => { throw new Error(`only ${await full.evaluate(() => window.__shown)} of ${gallery.length} pictures show: ${error.message}`); });
+	}, gallery.map(nameOf), { timeout: 60_000, polling: 500 }).catch(async (error) => { throw new Error(`only ${await full.evaluate(() => window.__shown)} of ${gallery.length} pictures show: ${error.message}`); });
 	assert.deepEqual(full.fileAnswers.slice(askedBefore).filter(([status]) => status === 401), [], 'no file is asked for before its link is there');
 	const written = await full.evaluate((start) => [...document.querySelectorAll('a[href]')].map((link) => link.getAttribute('href')).filter((href) => href.startsWith(start)), 'http://127.0.0.1:9/');
 	assert.ok(written.length > 0 && written.every((href) => !href.includes('ls=') && !href.includes('lk=')), `a link never goes into another site's address: ${written}`);
+	// A profile picture that tries to put its own rules, with a file of this server in them, into a style.
+	const overlay = await full.evaluate(async (path) => {
+		const { overlayStyle } = await import('/src/lib/overlayStyle.ts');
+		const box = document.body.appendChild(document.createElement('span'));
+		box.setAttribute('style', overlayStyle({ overlayUrl: `https://pics.example/a);--q:'http://127.0.0.1:9/pwn?url(${path})';background-image:image-set(var(--q) 1x);--z:(` }));
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		return [box.getAttribute('style'), box.style.getPropertyValue('--q')];
+	}, files.red.fileUrl);
+	assert.ok(!overlay[0].includes('ls=') && overlay[1] === '', `a profile picture adds no rules and gets no link: ${overlay}`);
 	await full.context().close();
 	await goToRoom(page);
-	done('32 pictures in one room all show, and no other site is given a link');
+	done('60 pictures in one room all show, and no other site is given a link');
 
 	const strict = await open();
 	const everything = async (page, label) => {

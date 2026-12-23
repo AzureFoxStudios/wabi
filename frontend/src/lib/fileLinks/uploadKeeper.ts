@@ -15,9 +15,9 @@ import { currentServer, replacementUrl, serverOf, signUploadUrl, uploadLinks } f
 const ATTRIBUTES = ['src', 'poster', 'href', 'xlink:href', 'srcset', 'style'];
 const SELECTOR = ATTRIBUTES.filter((name) => name !== 'xlink:href').map((name) => `[${name}*="/uploads/"]`).join(',') + ',image,use';
 const TICK_MS = 30_000;
-const SAME_ADDRESS_TRIES = 3;
-/** `url(…)` in a style, with or without quotes. */
-const STYLE_URL = /(url\(\s*)("[^"]*"|'[^']*'|[^\s"'()]+)(\s*\))/gi;
+const SAME_ADDRESS_TRIES = 8;
+/** `url(…)` in a style, with or without quotes. Notes and other quoted texts are stepped over: a `url(…)` in one is no address. */
+const STYLE_URL = /\/\*[^]*?(?:\*\/|$)|(url\(\s*)("[^"]*"|'[^']*'|[^\s"'()]+)(\s*\))|"[^"]*(?:"|$)|'[^']*(?:'|$)/gi;
 
 /**
  * Every address an attribute holds, each as a whole, through `change`. Never a
@@ -28,8 +28,8 @@ export function rewriteAddresses(attribute: string, value: string, change: (url:
 	if (attribute === 'style') {
 		// An escape can hide where an address ends. The app writes none.
 		if (value.includes('\\')) return value;
-		return value.replace(STYLE_URL, (all, open: string, address: string, close: string) => {
-			if (!address.includes('/uploads/')) return all;
+		return value.replace(STYLE_URL, (all, open?: string, address?: string, close?: string) => {
+			if (!address?.includes('/uploads/')) return all;
 			const quote = /^["']/.exec(address)?.[0] ?? '';
 			return `${open}${quote}${change(quote ? address.slice(1, -1) : address)}${quote}${close}`;
 		});

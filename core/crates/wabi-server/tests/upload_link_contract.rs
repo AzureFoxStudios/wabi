@@ -21,7 +21,7 @@ use wabi_server::{
 };
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
-const SIGNED: &str = "?lk=1&le=1&lu=2&lsi=x&li=3&ls=ab";
+const SIGNED: &str = "?lk=1&le=1&lu=2&lsi=x&li=3&ls=0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c";
 
 async fn room(server: &Server) -> String {
     let id = server.state.wdb.create_channel("room", ChannelKind::Text, server.owner, false).await.unwrap();
@@ -114,9 +114,15 @@ async fn a_signed_address_pasted_into_a_text_is_stored_without_its_key() {
     let id = server.say(&room, server.anna, &text).await;
     assert_eq!(server.state.wdb.get_message_typed(&id).await.unwrap().unwrap().content, plain);
 
+    let wdb = &server.state.wdb;
+    let album = wdb.create_album("channel", &room, &text, server.anna).await.unwrap();
+    wdb.add_item(&album, "/uploads/a.png", &text, Some(&text), None, None, server.anna).await.unwrap();
+    wdb.create_incident(&room, &text, &text, "low", server.anna).await.unwrap();
+    wdb.create_wiki_page(&room, &text, "body", server.anna, "", "other", 0).await.unwrap();
+    wdb.update_channel(&room, &json!({"description": text}), server.owner).await.unwrap();
     let page = server.state.wdb.create_wiki_page(&room, "page", &text, server.anna, "", "", 0).await.unwrap();
     server.state.wdb.update_wiki_page(&room, &page, "page", &format!("new {text}"), server.anna, "", "", 0).await.unwrap();
-    let thread = server.state.wdb.create_forum_thread(&room, &text, server.anna, Some("t"), None, None).await.unwrap();
+    let thread = server.state.wdb.create_forum_thread(&room, &text, server.anna, Some(&text), None, None).await.unwrap();
     server.state.wdb.create_forum_post(&room, &thread, &text, server.anna, None).await.unwrap();
     let dm = server.dm(server.anna, server.ben).await;
     let note = json!({"title": "note", "text": text}).to_string();

@@ -7,9 +7,6 @@
  * a key or copied is always the plain address (`plainUploadUrl`).
  */
 
-/** What makes up a signed address. Nothing else is taken off one. */
-const LINK_PARTS = new Set(['lk', 'le', 'lu', 'lsi', 'li', 'ls']);
-
 /**
  * What the browser is given while a link is on its way: an empty picture that
  * carries the real address behind the `#`. Without it every file would be asked
@@ -43,9 +40,10 @@ export function plainUploadUrl(address: string): string {
 	const at = url.indexOf('?');
 	if (at < 0 || !/(^|\/)uploads\/[^/?#]+$/.test(url.slice(0, at))) return url;
 	const query = url.slice(at + 1).split('#')[0];
-	const keys = query.split('&').map((part) => part.split('=')[0]);
-	// With something added to a link, the rest of it is still a key.
-	const link = (keys.includes('lk') && keys.includes('ls')) || (query !== '' && keys.every((key) => LINK_PARTS.has(key)));
+	const parts = query.split('&');
+	// With something added to a link, the rest of it is still a key. A query of
+	// another kind belongs to somebody else.
+	const link = query === 'lk=0' || (parts.includes('lk=1') && parts.some((part) => part.startsWith('ls=')));
 	return link ? url.slice(0, at) : url;
 }
 

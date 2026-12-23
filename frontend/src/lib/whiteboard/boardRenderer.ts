@@ -76,9 +76,11 @@ export function preloadImage(src: string): HTMLImageElement {
 			const picture = img;
 			picture.crossOrigin = 'anonymous';
 			// Not in the page, so nothing else gives it a new link when one is needed.
+			let tries = 0;
 			picture.addEventListener('error', () => {
+				if ((tries += 1) > 5) return;
 				void replacementUrl(picture.src).then((next) => { if (next) picture.src = next; });
-			}, { once: true });
+			});
 			const now = shownUrl(src);
 			if (isWaiting(now)) void signedUploadUrl(src).then((url) => { picture.src = url; });
 			else picture.src = now;

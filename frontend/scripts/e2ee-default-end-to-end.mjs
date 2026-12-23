@@ -197,26 +197,27 @@ try {
 		buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64')
 	});
 	await charliePage.locator('.dm-conversation .composer__send').click();
-	const shownPicture = (page) => page.waitForFunction(() => {
-		const picture = [...document.querySelectorAll('.dm-conversation img')].find((image) => /[?&]lk=1&/.test(image.src));
-		return picture?.complete && picture.naturalWidth === 10 ? picture.src : null;
-	}).then((handle) => handle.jsonValue());
+	// The app decrypts it in memory, so what is drawn is a blob: address.
+	const shownPicture = (page) => page.waitForFunction(() => [...document.querySelectorAll('.dm-conversation img')]
+		.some((image) => image.src.startsWith('blob:') && image.complete && image.naturalWidth === 10));
+	const asked = [];
+	alicePage.on('request', (request) => { if (request.url().startsWith(`${origin}/uploads/`)) asked.push(request.url()); });
 	for (const page of [charliePage, alicePage]) await shownPicture(page);
 	await alicePage.reload({ waitUntil: 'domcontentloaded' });
 	await waitForAppShell(alicePage);
 	await openDmConversation(alicePage, dm.channelId);
-	const pictureLink = await shownPicture(alicePage);
-	const plainPicture = pictureLink.split('?')[0];
-	assert.equal((await fetch(plainPicture)).status, 401, 'a stranger with the plain address is refused');
-	assert.equal((await fetch(pictureLink)).status, 200, 'the signed link opens it');
-	const pictureRow = (await api(`/api/messages/${dm.channelId}`, 'GET', null, charlie.accessToken)).messages.find((row) => JSON.stringify(row).includes(new URL(plainPicture).pathname));
-	assert.ok(pictureRow && !JSON.stringify(pictureRow).includes('ls='), 'the stored message holds the plain address only');
+	await shownPicture(alicePage);
+	const picturePath = new URL(asked.at(-1)).pathname;
+	const pictureRow = (await api(`/api/messages/${dm.channelId}`, 'GET', null, charlie.accessToken)).messages.at(-1);
+	assert.equal((await fetch(`${origin}${picturePath}`)).status, 401, 'a stranger with the plain address is refused');
+	const signed = await api('/api/upload/links', 'POST', { names: [picturePath.split('/').pop()] }, alice.accessToken);
+	const pictureLink = `${origin}${Object.values(signed.links)[0].url}`;
+	assert.equal((await fetch(pictureLink)).status, 200, 'a signed link opens it');
 	const charlieSocket = await connect(charlie);
 	const pictureDeleted = event(charlieSocket, 'message-deleted', (row) => row.messageId === pictureRow.id);
 	charlieSocket.emit('delete-message', { channelId: dm.channelId, messageId: pictureRow.id });
 	await pictureDeleted;
 	assert.equal((await fetch(pictureLink)).status, 410, 'its file is closed with the message');
-	await api('/api/auth/stepup', 'POST', { password: 'Disposable-e2ee-9825!' }, alice.accessToken);
 
 	// Simulate a DM that predates the new-room policy without changing any
 	// message record. The updated clients should encrypt future messages once

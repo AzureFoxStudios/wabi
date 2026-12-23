@@ -60,12 +60,15 @@ from the disk**.
 - **A file waits for its link.** Until the link is there the browser gets an empty
   picture instead of the plain address. Asking twice for each file reached the
   server's limit of 10 files a second (20 at once), and a room with 16 pictures
-  showed a third of them. A file refused because of that limit is tried again after
-  a pause, also while plain links are on.
+  showed a third of them. Files refused because of that limit are tried again one
+  after the other, below the limit, also while plain links are on. 60 pictures in one
+  room take some seconds longer, and all show.
 - **A link goes only on a whole address.** An address of another site that has
   `/uploads/…` somewhere inside is left alone; a link put into it would be sent there.
 - **All files of a message are looked for in one pass**, outside the lock a ban
   waits for. A message may carry 500 files.
+- **Which files are being closed is noted first** (`upload_closings.json`), so a stop
+  in the middle does not leave them open for good.
 - **A damaged settings file stays in place until the new one replaces it.** Moved
   away first, a repair cut short would have opened every file at the next start.
 - **"Copy link", share and reverse image search use the plain address.** A search

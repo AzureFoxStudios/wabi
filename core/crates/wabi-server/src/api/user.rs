@@ -211,7 +211,16 @@ pub(crate) fn profile_image_url(
             "{field} must use an uploaded image path or HTTPS URL"
         ));
     }
-    Ok(url.to_owned())
+    // The app puts it into a style. These could end the address there and add
+    // rules of somebody else's making; encoded they mean the same.
+    let mut safe = String::with_capacity(url.len());
+    for c in url.chars() {
+        match c {
+            '"' | '\'' | '(' | ')' | '\\' | ' ' => safe.push_str(&format!("%{:02X}", c as u32)),
+            c => safe.push(c),
+        }
+    }
+    Ok(safe)
 }
 
 pub(crate) fn profile_font(value: &serde_json::Value) -> std::result::Result<String, String> {

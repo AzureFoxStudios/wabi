@@ -207,6 +207,8 @@ On the branch `claude/signed-file-links` only (23 December 2026), not in `main` 
 
 **Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 
+`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it.
+
 Changing the server's sign-in secret ends every signed link, like every sign-in. The app fetches new ones after people sign in again.
 
 ## Community entry-point roster

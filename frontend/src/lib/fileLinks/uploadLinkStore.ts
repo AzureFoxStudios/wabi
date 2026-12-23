@@ -46,7 +46,9 @@ const RETRY_MS = 20_000;
 /** A server that says nothing for this long gets the plain address meanwhile. */
 const PATIENCE_MS = 3_000;
 /** How often a file is tried again when the server says "too many requests". */
-const BUSY_TRIES = 12;
+const BUSY_TRIES = 30;
+/** Two requests a file: at most eight a second. */
+const ROW_PAUSE_MS = 250;
 const REQUEST_TIMEOUT_MS = 20_000;
 
 type Pending = { promise: Promise<void>; names: Set<string>; done: () => void };
@@ -132,6 +134,25 @@ export function createUploadLinks(deps: LinkDeps) {
 		for (const [name, entry] of answer.links) at.links.set(name, entry);
 	}
 
+	/**
+	 * How the server answers for a file that did not load, one file at a time and
+	 * with a pause after each, so that asking and loading again together stay below
+	 * the server's limit of requests. "Too many" is waited out here, for everybody
+	 * in the row.
+	 */
+	const rows = new Map<string, Promise<unknown>>();
+	function inTurn(server: string, url: string): Promise<number> {
+		const answer = (rows.get(server) ?? Promise.resolve()).then(async () => {
+			for (let turn = 1; ; turn += 1) {
+				const status = await deps.probe(url);
+				if (status !== 429 || turn > BUSY_TRIES) return status;
+				await deps.sleep(1_000 + Math.random() * 1_000);
+			}
+		});
+		rows.set(server, answer.then(() => deps.sleep(ROW_PAUSE_MS)));
+		return answer;
+	}
+
 	/** Whether a link for this file, or the first answer of its server, is on its way. */
 	function waits(at: Account): boolean {
 		return deps.now() >= at.notBefore && (at.mode === 'signed' || (at.mode === 'unknown' && !at.impatient));
@@ -203,18 +224,10 @@ export function createUploadLinks(deps: LinkDeps) {
 		// server's limit of requests: then the address is good and only has to wait.
 		const entry = at.links.get(name);
 		if (at.mode === 'open' || (entry?.path === path && entry.expiresAt > deps.now())) {
-			for (let turn = 1; ; turn += 1) {
-				const status = await deps.probe(`${server}${path}`);
-				if (status === 429 && turn <= BUSY_TRIES) {
-					await deps.sleep(turn * 400 + Math.random() * 1600);
-					continue;
-				}
-				if (account(server) !== at) return null;
-				if (status === 404 || status === 410) return null;
-				// It opens now. Who asks counts how often: the bytes can be the problem.
-				if (status >= 200 && status < 300) return path;
-				break;
-			}
+			const status = await inTurn(server, `${server}${path}`);
+			if (account(server) !== at || status === 429 || status === 404 || status === 410) return null;
+			// It opens now. Who asks counts how often: the bytes can be the problem.
+			if (status >= 200 && status < 300) return path;
 		}
 		const key = `${name}|${linkEnd(path) ?? 'plain'}`;
 		const known = at.replaced.get(key);

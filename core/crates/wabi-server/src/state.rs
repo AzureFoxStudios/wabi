@@ -147,6 +147,7 @@ pub struct AppState {
     pub upload_registry: UploadRegistry,
     pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
     pub upload_links: crate::upload_links::UploadLinkSettings,
+    pub pending_closings: Arc<crate::upload_uses::PendingClosings>,
     /// Media room routing registry (voice/video assignment to helper nodes)
     pub media_registry: crate::media::MediaRoomRegistry,
     /// Current Socket.IO handle for HTTP handlers that need to broadcast.
@@ -610,6 +611,7 @@ impl AppState {
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
         )?;
         let upload_links = crate::upload_links::UploadLinkSettings::open(&config.data_dir);
+        let pending_closings = Arc::new(crate::upload_uses::PendingClosings::open(&config.data_dir));
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),
             PathBuf::from(&config.uploads_dir),
@@ -817,7 +819,7 @@ impl AppState {
         } else {
             None
         };
-        Ok(Self {
+        let state = Self {
             domain_modules,
             config,
             started_at,
@@ -860,6 +862,7 @@ impl AppState {
             upload_registry,
             live_encrypted_files: Default::default(),
             upload_links,
+            pending_closings,
             media_registry,
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),
@@ -897,7 +900,9 @@ impl AppState {
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
             operator_port: std::sync::OnceLock::new(),
-        })
+        };
+        crate::upload_uses::finish_closings(&state).await;
+        Ok(state)
     }
 
     /// Set the blacklist manager (called during startup). The private-access

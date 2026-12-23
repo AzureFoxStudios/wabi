@@ -633,8 +633,14 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     // or success event, even when an in-memory copy is also present.
     let written = message_written(&state, &channel_id, &message_id).await;
     let files = crate::upload_uses::files_of_message(&state.app, &channel_id, &message_id).await;
+    // Without a known author no file can be matched, and none is.
+    let closing = author.filter(|_| !files.is_empty()).map(|author| crate::upload_uses::Closing {
+        channel_id: channel_id.clone(), message_id: message_id.clone(), author, deleter: user_id, files,
+    });
+    if let Some(closing) = &closing { state.app.pending_closings.note(closing); }
     if !message_id.starts_with("live_") {
         if let Err(error) = state.app.wdb.delete_message(&message_id, user_id as u64).await {
+            // The note stays: whether it was deleted after all is known at the next start.
             warn!("Failed to confirm deletion of message {}: {}", message_id, error);
             let _ = socket.emit("delete-error", &json!({
                 "messageId": message_id,
@@ -650,9 +656,8 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             msgs.retain(|m| m.get("id").and_then(|v| v.as_str()) != Some(message_id.as_str()));
         }
     }
-    let deleted = DeletedMessage { channel_id, message_id, author, deleter: user_id, files, written, socket };
-    // Without a known author no file can be matched, and none is.
-    if deleted.author.is_none() || deleted.files.is_empty() {
+    let deleted = DeletedMessage { channel_id, message_id, closing, written, socket };
+    if deleted.closing.is_none() {
         deleted.tell(&state, &io).await;
         return None;
     }
@@ -663,9 +668,7 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
 struct DeletedMessage {
     channel_id: String,
     message_id: String,
-    author: Option<i64>,
-    deleter: i64,
-    files: Vec<String>,
+    closing: Option<crate::upload_uses::Closing>,
     written: i64,
     socket: SocketRef,
 }
@@ -673,12 +676,9 @@ struct DeletedMessage {
 impl DeletedMessage {
     /// Close its files before anybody is told, so a message that is seen to go
     /// has its files closed.
-    async fn finish(mut self, state: &SioState, io: &SocketIo) {
-        if let Some(author) = self.author {
-            let files = std::mem::take(&mut self.files);
-            crate::upload_uses::close_files_of_deleted_message(
-                &state.app, &self.channel_id, &self.message_id, author, self.deleter, files,
-            ).await;
+    async fn finish(self, state: &SioState, io: &SocketIo) {
+        if let Some(closing) = &self.closing {
+            crate::upload_uses::close_files_of_deleted_message(&state.app, closing).await;
         }
         let _membership = state.app.membership_gate.clone().read_owned().await;
         self.tell(state, io).await;

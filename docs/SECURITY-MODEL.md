@@ -1127,12 +1127,13 @@ exists, was closed, or never was. While plain links are on, the old order holds.
 **Where the secret part of a link stays out of.** The server's request log keeps
 only the path of an address. A signed address that arrives in a message, a
 profile, an album or another picture field is stored without its signed part, and
-so is one inside the text of a message, an edit, a wiki page, a forum post or a
-readable shared note. The app copies and shares the plain address, and puts a link
+so is one inside the text of a message, an edit, a wiki page, a forum post, a
+readable shared note, an incident, a channel description, or a title or caption in
+an album or the gallery. The app copies and shares the plain address, and puts a link
 only on an address that is as a whole one of its own server's files. Two places stay
 open. Other texts are not searched: "Copy image address" in a browser's own menu
-gives the signed address, and pasted into a card, an incident, a caption or an
-encrypted chat it stays a key until it runs out. And a reverse proxy in front of
+gives the signed address, and pasted into a card, a document or an encrypted chat
+it stays a key until it runs out. And a reverse proxy in front of
 Wabi writes its own log: if that holds whole addresses, it holds links that work
 until they run out.
 
@@ -1160,6 +1161,9 @@ plain links are on or off.
   encrypted text or note, so it can close a file that such a text still points to.
 - The files are looked for after the delete is saved and before anybody is told,
   one message at a time. For a moment the message is gone and its files still open.
+  A server that is stopped in that moment finishes at its next start.
+- A use is found by the file's name. Somebody who writes the address of this server
+  with a letter encoded (`https://…/uploads/a%2epng`) in a text is not noticed.
 - A download that has begun runs to its end, and copies people have already saved
   are theirs.
 

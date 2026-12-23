@@ -80,6 +80,8 @@ async fn the_authors_delete_closes_the_file_and_keeps_its_bytes() {
     deleted(&server, server.anna, &room, &message).await;
     assert_eq!(opens(&server, &name).await, StatusCode::GONE);
     assert_eq!(std::fs::read(server.file("uploads").join(&name)).unwrap(), BYTES, "closed, not erased");
+    let noted: Value = serde_json::from_slice(&std::fs::read(server.file("upload_closings.json")).unwrap()).unwrap();
+    assert_eq!(noted, json!({"closings": []}), "nothing is left to finish");
     // It stays closed after a restart.
     let again = server.after_a_crash().await;
     assert_eq!(opens(&again, &name).await, StatusCode::GONE);
@@ -415,4 +417,30 @@ async fn an_encoded_name_counts_as_a_use() {
         deleted(&server, server.anna, &room, &message).await;
         assert_eq!(opens(&server, &name).await, StatusCode::OK, "in words: {words}");
     }
+}
+
+/// Nobody can delete a message twice, so a close that a stop cut short is
+/// finished at the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_that_was_cut_short_is_finished_at_the_next_start() {
+    let server = Server::start().await;
+    let room = community_room(&server, "stopped").await;
+    let mut closings = Vec::new();
+    let mut names = Vec::new();
+    for gone in [true, false] {
+        let name = server.upload(&room, server.anna, BYTES).await;
+        let message = send_files(&server, server.anna, &room, &[&name]).await;
+        if gone {
+            server.state.wdb.delete_message(&message, server.anna).await.unwrap();
+        }
+        assert_eq!(opens(&server, &name).await, StatusCode::OK);
+        closings.push(json!({"channel_id": room, "message_id": message, "author": server.anna, "deleter": server.anna, "files": [name]}));
+        names.push(name);
+    }
+    std::fs::write(server.file("upload_closings.json"), json!({"closings": closings}).to_string()).unwrap();
+    let again = server.after_a_crash().await;
+    assert_eq!(opens(&again, &names[0]).await, StatusCode::GONE, "its message is gone");
+    assert_eq!(opens(&again, &names[1]).await, StatusCode::OK, "its message was never deleted");
+    let left: Value = serde_json::from_slice(&std::fs::read(again.file("upload_closings.json")).unwrap()).unwrap();
+    assert_eq!(left, json!({"closings": []}));
 }

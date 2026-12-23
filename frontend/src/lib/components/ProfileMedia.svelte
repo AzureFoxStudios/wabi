@@ -24,12 +24,11 @@
 			context.drawImage(image, 0, 0, target.width, target.height);
 			stillReady = true;
 		};
-		let retried = false;
-		// Not in the page, so the keeper cannot help it: one new link, then give up.
+		let tries = 0;
+		// Not in the page, so the keeper cannot help it.
 		image.onerror = () => {
 			if (cancelled) return;
-			if (retried) { failed = true; return; }
-			retried = true;
+			if ((tries += 1) > 5) { failed = true; return; }
 			void replacementUrl(image.src).then((next) => {
 				if (cancelled) return;
 				if (next) image.src = next; else failed = true;

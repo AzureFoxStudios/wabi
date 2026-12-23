@@ -28,29 +28,29 @@ use std::{
     sync::Mutex,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wabidb::{
     engine::wabi_store::WabiStore,
     projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, wiki},
 };
 
-use crate::{state::AppState, upload_registry::UploadKind};
+use crate::{sidecar_store::SidecarStore, state::AppState, upload_registry::UploadKind};
 
 pub use wabidb::projections::upload_uses::upload_name;
 use wabidb::projections::upload_uses::Names;
 
-/// The parts of a signed address. Nothing else is taken off an address.
-const LINK_PARTS: &[&str] = &["lk", "le", "lu", "ls", "lsi", "li"];
-
 /// Whether a query is a signed link, or the mark of an updated app. With
-/// anything added to a link the rest of it is still a key, so it goes too.
+/// anything added to a link the rest of it is still a key, so it goes too. A
+/// query of another kind belongs to somebody else and stays.
 fn is_link_query(query: &str) -> bool {
-    let keys: Vec<&str> = query.split('#').next().unwrap_or("").split('&')
+    let parts: Vec<&str> = query.split('#').next().unwrap_or("").split('&')
         // As it stands in a web page's source.
         .map(|part| part.trim_start_matches("amp;"))
-        .map(|part| part.split('=').next().unwrap_or(part))
         .collect();
-    (keys.contains(&"lk") && keys.contains(&"ls")) || (!query.is_empty() && keys.iter().all(|key| LINK_PARTS.contains(key)))
+    let signature = |part: &&str| part.strip_prefix("ls=")
+        .is_some_and(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    parts == ["lk=0"] || (parts.contains(&"lk=1") && parts.iter().any(signature))
 }
 
 /// `/uploads/<name>` with the name as the file is stored: `%2e` is a dot. An
@@ -87,18 +87,30 @@ pub fn plain_upload_path(address: &str) -> String {
     }
 }
 
-/// `plain_upload_path` for every file address inside a text.
+/// The signed part taken off every file address inside a text. Everything else
+/// in it stays as it is, except that an encoded name of this server is written
+/// out: `/uploads/a%2epng`.
 pub fn plain_upload_text(text: &str) -> String {
     const START: &str = "/uploads/";
+    let ends = |c: char| c.is_whitespace() || c.is_control() || "\"'`<>()[]{}|,*\\".contains(c);
     let mut plain = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(START) {
-        let end = rest[at..]
-            .find(|c: char| c.is_whitespace() || c.is_control() || "\"'`<>()[]{}|,\\".contains(c))
-            .map_or(rest.len(), |length| at + length);
+        // With something in front it is an address of a host, maybe another one.
+        let own = rest[..at].chars().next_back().map_or(plain.is_empty(), ends);
+        let after = &rest[at + START.len()..];
+        let name_end = after.find(|c| ends(c) || c == '?' || c == '#').unwrap_or(after.len());
         plain.push_str(&rest[..at]);
-        plain.push_str(&plain_upload_path(&rest[at..end]));
-        rest = &rest[end..];
+        let path = &rest[at..at + START.len() + name_end];
+        plain.push_str(&plain_name(path).filter(|_| own).unwrap_or_else(|| path.to_owned()));
+        rest = &after[name_end..];
+        if let Some(query) = rest.strip_prefix('?') {
+            // Only what a link is made of, so the full stop after it stays.
+            let end = query.find(|c: char| !(c.is_ascii_alphanumeric() || "=&;%_-".contains(c))).unwrap_or(query.len());
+            if is_link_query(&query[..end]) {
+                rest = &query[end..];
+            }
+        }
     }
     plain.push_str(rest);
     plain
@@ -388,7 +400,7 @@ fn settings_name(data_dir: &Path, names: &[String]) -> Found {
         let entry = entry.map_err(problem)?;
         let file = entry.file_name();
         let file = file.to_string_lossy();
-        if !file.ends_with(".json") || file == "upload_registry.json" || !entry.file_type().map_err(problem)?.is_file() {
+        if !file.ends_with(".json") || file == "upload_registry.json" || file == PENDING_FILE || !entry.file_type().map_err(problem)?.is_file() {
             continue;
         }
         let bytes = match std::fs::read(entry.path()) {
@@ -452,6 +464,67 @@ pub(crate) async fn files_of_message(state: &AppState, channel_id: &str, message
     names
 }
 
+const PENDING_FILE: &str = "upload_closings.json";
+
+/// A deleted message whose files are being closed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Closing {
+    pub channel_id: String,
+    pub message_id: String,
+    pub author: i64,
+    pub deleter: i64,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Pending {
+    #[serde(default)]
+    closings: Vec<Closing>,
+}
+
+/// Noted before the message is deleted and forgotten when its files are closed,
+/// so a server that is stopped in between finishes at its next start. Nobody
+/// can delete the message a second time.
+pub struct PendingClosings(SidecarStore<Pending>);
+
+impl PendingClosings {
+    pub fn open(data_dir: &str) -> Self {
+        Self(SidecarStore::open(data_dir, PENDING_FILE))
+    }
+
+    pub(crate) fn note(&self, closing: &Closing) {
+        self.change(|closings| closings.push(closing.clone()));
+    }
+
+    pub(crate) fn forget(&self, message_id: &str) {
+        self.change(|closings| closings.retain(|closing| closing.message_id != message_id));
+    }
+
+    /// Without this note a delete still works, so it is never refused for it.
+    fn change(&self, change: impl FnOnce(&mut Vec<Closing>)) {
+        if let Err(error) = self.0.update_or_replace(|pending| change(&mut pending.closings)) {
+            tracing::warn!(%error, "which files are being closed could not be noted");
+        }
+    }
+}
+
+/// Finish what a stop cut short. Before the server answers anybody.
+pub(crate) async fn finish_closings(state: &AppState) {
+    let Ok(pending) = state.pending_closings.0.get() else { return };
+    for closing in &pending.closings {
+        // Noted, but the delete was not saved: the message is still there.
+        let there = match state.wdb.get_message_typed(&closing.message_id).await {
+            Ok(message) => message.is_some_and(|message| !message.is_deleted),
+            Err(_) => continue,
+        };
+        if !there {
+            close_files_of_deleted_message(state, closing).await;
+        } else {
+            state.pending_closings.forget(&closing.message_id);
+        }
+    }
+}
+
 /// How many files are closed before other writes that name a file go on.
 const CLOSED_AT_ONCE: usize = 16;
 
@@ -462,28 +535,31 @@ const CLOSED_AT_ONCE: usize = 16;
 ///
 /// It reads everything stored once, however many files there are. Call it
 /// without the membership gate: a ban waits for that, and everybody behind it.
-pub(crate) async fn close_files_of_deleted_message(
-    state: &AppState,
-    channel_id: &str,
-    message_id: &str,
-    author: i64,
-    deleter: i64,
-    names: Vec<String>,
-) {
+pub(crate) async fn close_files_of_deleted_message(state: &AppState, closing: &Closing) {
+    if close_files(state, closing).await {
+        state.pending_closings.forget(&closing.message_id);
+    }
+}
+
+/// False when a closing could not be saved: it is tried again at the next start.
+async fn close_files(state: &AppState, closing: &Closing) -> bool {
+    let Closing { channel_id, message_id, author, deleter, files } = closing;
+    let (author, deleter) = (*author, *deleter);
     let mut open = Vec::new();
-    for name in names {
-        let Some(record) = state.upload_registry.get(&name).await else { continue };
+    for name in files {
+        let Some(record) = state.upload_registry.get(name).await else { continue };
         if record.kind == UploadKind::Attachment
-            && record.channel_id.as_deref() == Some(channel_id)
+            && record.channel_id.as_deref() == Some(channel_id.as_str())
             && record.uploader_id == Some(author)
-            && !state.upload_registry.is_revoked(&name).await
+            && !state.upload_registry.is_revoked(name).await
         {
-            open.push(name);
+            open.push(name.clone());
         }
     }
     if open.is_empty() {
-        return;
+        return true;
     }
+    let mut saved = true;
     let writes = &state.wdb.upload_writes;
     let _one_at_a_time = writes.closing.lock().await;
     let watch = writes.watch(&open).await;
@@ -500,11 +576,15 @@ pub(crate) async fn close_files_of_deleted_message(
             }
             match state.upload_registry.revoke_canonical(name, state.wdb.engine(), deleter.max(0) as u64).await {
                 Ok(_) => tracing::info!(message_id, file = %name, deleter, "a deleted message's file is closed"),
-                Err(error) => tracing::warn!(%error, message_id, file = %name, deleter,
-                    "a message was deleted, but closing its file could not be saved"),
+                Err(error) => {
+                    saved = false;
+                    tracing::warn!(%error, message_id, file = %name, deleter,
+                        "a message was deleted, but closing its file could not be saved");
+                }
             }
         }
     }
+    saved
 }
 
 #[cfg(test)]
@@ -512,52 +592,72 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn link() -> String {
+        format!("lk=1&le=5&lu=7&lsi=ab&li=1&ls={}", "0c".repeat(32))
+    }
+
     #[test]
     fn only_the_signed_part_is_taken_off_an_address() {
+        let link = link();
         for (address, plain) in [
-            ("/uploads/a.png?lk=1&le=1&lu=2&lsi=x&li=3&ls=ab", "/uploads/a.png"),
-            ("/uploads/a.png?lk=0", "/uploads/a.png"),
-            ("/uploads/a.png?lk=0#t=3", "/uploads/a.png"),
-            ("/uploads/a.png?v=2", "/uploads/a.png?v=2"),
-            ("/uploads/a.png?lk=1&v=2", "/uploads/a.png?lk=1&v=2"),
+            (format!("/uploads/a.png?{link}"), "/uploads/a.png"),
             // What is left of a link with something added is still a key.
-            ("/uploads/a.png?lk=1&ls=ab&v=2", "/uploads/a.png"),
-            ("HTTP://chat.example/uploads/a.png?lk=1&ls=ab", "HTTP://chat.example/uploads/a.png"),
-            ("/uploads/a%2epng", "/uploads/a.png"),
-            ("/uploads/a%2epng?v=2", "/uploads/a.png?v=2"),
-            ("/uploads/a%20b.png", "/uploads/a%20b.png"),
-            ("/uploads/%2e%2e", "/uploads/%2e%2e"),
-            ("/uploads/a.png?", "/uploads/a.png?"),
-            ("/uploads/a.png", "/uploads/a.png"),
+            (format!("/uploads/a.png?{link}&v=2"), "/uploads/a.png"),
+            (format!("/uploads/a.png?v=2&{link}"), "/uploads/a.png"),
             // The app names custom emoji by their whole address.
-            ("https://chat.example/uploads/a.png?lk=1&ls=ab", "https://chat.example/uploads/a.png"),
-            ("https://chat.example/uploads/a.png?size=2", "https://chat.example/uploads/a.png?size=2"),
-            ("javascript:/uploads/a.png?lk=1", "javascript:/uploads/a.png?lk=1"),
-            ("", ""),
+            (format!("https://chat.example/uploads/a.png?{link}"), "https://chat.example/uploads/a.png"),
+            (format!("HTTP://chat.example/uploads/a.png?{link}"), "HTTP://chat.example/uploads/a.png"),
+            ("/uploads/a.png?lk=0".into(), "/uploads/a.png"),
+            ("/uploads/a.png?lk=0#t=3".into(), "/uploads/a.png"),
+            ("/uploads/a%2epng".into(), "/uploads/a.png"),
+            ("/uploads/a%2epng?v=2".into(), "/uploads/a.png?v=2"),
         ] {
-            assert_eq!(plain_upload_path(address), plain, "{address}");
+            assert_eq!(plain_upload_path(&address), plain, "{address}");
+        }
+        for same in [
+            "/uploads/a.png?v=2", "/uploads/a.png?lk=1&v=2", "/uploads/a.png?", "/uploads/a.png", "/uploads/a%20b.png", "/uploads/%2e%2e",
+            "https://elsewhere.example/uploads/a.png?ls=1", "https://chat.example/uploads/a.png?size=2", "javascript:/uploads/a.png?lk=0", "",
+        ] {
+            assert_eq!(plain_upload_path(same), same);
+        }
+    }
+
+    #[test]
+    fn in_a_text_nothing_but_links_changes() {
+        let link = link();
+        for (text, plain) in [
+            (format!("look: https://chat.example/uploads/a.png?{link}, or (/uploads/b.png?{link})."), "look: https://chat.example/uploads/a.png, or (/uploads/b.png)."),
+            (format!("**/uploads/a.png?{link}** bold"), "**/uploads/a.png** bold"),
+            (format!("see /uploads/a.png?{link}. End"), "see /uploads/a.png. End"),
+            (format!("<img src=\"/uploads/a.png?{}\">", link.replace('&', "&amp;")), "<img src=\"/uploads/a.png\">"),
+            (format!("/uploads/a.png?{link}/uploads/b.png?{link}"), "/uploads/a.png/uploads/b.png"),
+            ("see /uploads/a%2epng".into(), "see /uploads/a.png"),
+        ] {
+            assert_eq!(plain_upload_text(&text), plain, "{text}");
+        }
+        for same in [
+            "https://elsewhere.example/uploads/a.png?ls=1", "https://elsewhere.example/uploads/my%2Dfile%2ejpg?w=2", "/uploads/", "nothing ก here",
+            "/uploads/a.png?v=2 and /uploads/c.png?lk=1", "wabi-e2ee-v1:abc/uploads/def+/=",
+        ] {
+            assert_eq!(plain_upload_text(same), same);
         }
     }
 
     #[test]
     fn a_message_keeps_everything_but_the_signed_parts() {
-        let link = "lk=1&le=5&lu=7&lsi=ab&li=1&ls=cd";
+        let link = link();
         let mut message = json!({
-            "text": format!("look: https://chat.example/uploads/a.png?{link}, or (/uploads/b.png?{link}) and /uploads/c.png?v=2"),
-            "clientMessageId": "c-1", "fileUrl": format!("/uploads/a.png?{link}"), "entities": [{"offset": 90}],
-            "files": [{"fileUrl": "/uploads/b.png?lk=0"}, {"file_url": format!("/uploads/c.png?{link}")}, 7],
+            "text": format!("look /uploads/a.png?{link}"), "clientMessageId": "c-1", "fileUrl": format!("/uploads/a.png?{link}"),
+            "entities": [{"offset": 90}], "files": [{"fileUrl": "/uploads/b.png?lk=0"}, {"file_url": format!("/uploads/c.png?{link}")}, 7],
         });
         plain_message_addresses(&mut message);
         assert_eq!(message, json!({
-            "text": "look: https://chat.example/uploads/a.png, or (/uploads/b.png) and /uploads/c.png?v=2",
-            "clientMessageId": "c-1", "fileUrl": "/uploads/a.png",
+            "text": "look /uploads/a.png", "clientMessageId": "c-1", "fileUrl": "/uploads/a.png",
             "files": [{"fileUrl": "/uploads/b.png"}, {"file_url": "/uploads/c.png"}, 7],
         }), "marked places are positions in the old text");
         let mut same = json!({"text": "see /uploads/a.png", "entities": [{"label": format!("/uploads/a.png?{link}")}]});
         plain_message_addresses(&mut same);
         assert_eq!(same, json!({"text": "see /uploads/a.png", "entities": [{"label": "/uploads/a.png"}]}));
-        assert_eq!(plain_upload_text(&format!("<img src=\"/uploads/a.png?{}\">", link.replace('&', "&amp;"))), "<img src=\"/uploads/a.png\">");
-        assert_eq!(plain_upload_text("nothing here ก"), "nothing here ก");
     }
 
     fn one(name: &str) -> Vec<String> {

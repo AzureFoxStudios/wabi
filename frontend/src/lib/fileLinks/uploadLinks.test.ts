@@ -92,6 +92,10 @@ test('a link is only ever put on a whole address, never into the middle of someb
 		expect(rewriteAddresses('style', `background: url("${url}")`, change)).toBe(`background: url("${url}")`);
 	}
 	expect(rewriteAddresses('style', 'background: url("https://elsewhere.example/\\22 url(/uploads/a.png)")', change)).not.toContain('KEY');
+	// A `url(…)` inside a text of a style is no address; a hostile profile picture tried this.
+	for (const style of ["--q:'https://elsewhere.example/?url(/uploads/a.png)'; background: image-set(var(--q) 1x)", 'x: "url(/uploads/a.png)"', '/* url(/uploads/a.png) */ color: red', "--q:'open url(/uploads/a.png)"]) {
+		expect(rewriteAddresses('style', style, change)).toBe(style);
+	}
 	expect(rewriteAddresses('style', "--a: url('/uploads/a.png'); --b: url( /uploads/b.png )", change)).toBe("--a: url('/uploads/a.png?KEY'); --b: url( /uploads/b.png?KEY )");
 	expect(rewriteAddresses('srcset', 'https://elsewhere.example/x,/uploads/a.png 1x, /uploads/b.png 2x', change)).toBe('https://elsewhere.example/x,/uploads/a.png 1x, /uploads/b.png?KEY 2x');
 });
@@ -216,7 +220,7 @@ describe('the links an app holds', () => {
 		state.answers = [429, 429, 200];
 		expect(await links.resignAfterError(A, link)).toBe(link);
 		expect(state.probed).toEqual([`${A}${link}`, `${A}${link}`, `${A}${link}`]);
-		expect(state.slept.filter((ms) => ms >= 400 && ms < 3000)).toHaveLength(2);
+		expect(state.slept.filter((ms) => ms >= 1000 && ms < 3000)).toHaveLength(2);
 		for (const gone of [404, 410]) {
 			state.answers = [gone];
 			expect(await links.resignAfterError(A, link)).toBeNull();
