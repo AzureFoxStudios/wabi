@@ -658,3 +658,29 @@ async fn many_files_open_at_once() {
     })).await;
     assert!(opened.iter().all(|status| *status == StatusCode::OK));
 }
+
+/// A file a bot uploaded without a room follows the rule of every other file: no room is
+/// asked, a stranger gets it only while plain links work, and a link of a person ends with a ban.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bots_file_without_a_room_is_no_exception() {
+    let server = Server::start().await;
+    let name = server.upload("", server.bot, BYTES).await;
+    let address = format!("/uploads/{name}");
+    assert_eq!(opens(&server, &address).await, StatusCode::OK, "as every file, while plain links work");
+    assert_eq!(save(&server, server.owner, None, json!({"plainLinksWork": false})).await.0, StatusCode::OK);
+    assert_eq!(opens(&server, &address).await, StatusCode::UNAUTHORIZED);
+    let with = async |credential: String| ask(&server, Method::GET, &address, &[("authorization", &credential)], Value::Null).await.0;
+    for who in [server.outsider, server.guest] {
+        assert_eq!(with(format!("Bearer {}", server.token(who))).await, StatusCode::OK);
+    }
+    assert_eq!(with(server.bot_key.clone()).await, StatusCode::OK);
+    // A bot gets no link to hand on. A person's ends with their ban.
+    assert_eq!(api(&server, "/api/upload/links", Some(&server.bot_key), json!({"names": [name]})).await.0, StatusCode::FORBIDDEN);
+    let id = member(&server, "carla").await;
+    let signed = sign_in(&server, "carla", id).await;
+    let (_, made) = api(&server, "/api/upload/links", Some(&signed.bearer), json!({"names": [name]})).await;
+    let link = made["links"][&name]["url"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    assert_eq!(opens(&server, &link).await, StatusCode::OK);
+    server.state.get_blacklist().await.unwrap().add_user(id, "test", None).await.unwrap();
+    assert_eq!(opens(&server, &link).await, StatusCode::UNAUTHORIZED);
+}
