@@ -1,0 +1,33 @@
+# Run the checks
+
+One command, from the top folder of the repository:
+
+```bash
+node scripts/check.mjs          # the quick ones, a few minutes
+node scripts/check.mjs all      # everything below, about an hour the first time
+node scripts/check.mjs unit     # only this one; several names are fine
+node scripts/check.mjs --list   # their names
+```
+
+It ends with "7 of 7 passed" or names what failed, shows the last lines and says where the whole output is. It installs nothing, deletes nothing and never touches `data/`.
+
+| Name | What it looks at | Needs |
+|---|---|---|
+| `records` | Documents, set-up scripts and records say what the code does | Python 3 |
+| `scripts` | The helper programs in `scripts/` | Node 22 |
+| `private` | No private addresses, no data of a running server, no unpinned programs | Python 3 |
+| `languages` | Every text is there in English, Spanish and Thai | Node |
+| `unit` | The web app, piece by piece | Bun 1.4.4, `npm ci` in `frontend/` |
+| `types` | The parts of the web app fit together | the same |
+| `server` | The server, the database, the terminal client | Rust (picked by `rust-toolchain.toml`), about 10 GB of free disk |
+| `lore` | The server with Lore | Rust |
+| `power-loss` | The database when the power goes | Rust |
+| `browser` | The real app in a real browser, against empty servers of its own | all of the above, Playwright's Chromium, on Linux `xvfb` |
+
+The first six are the quick ones.
+
+**What a failure means.** Something is wrong until you know otherwise. A few tests cannot pass on some machines (no IPv6, signed in as root); `.agents/skills/wabi-run-tests/SKILL.md` lists them with the reason. The command does not hide them, so that a new failure is never mistaken for an old one.
+
+**What it does not run.** The container install (`docker build`), the checks of the installed desktop app (`scripts/desktop-*-smoke.mjs`, see [Build the desktop client](../deployment/BUILD-NATIVE.md)), calls between real devices, and the Windows script tests where PowerShell 7 is missing. GitHub runs the first and the last on every pull request.
+
+GitHub does not use this command: its jobs name each step so that they can run side by side. `scripts/tests/test_check_command.py` fails when a step of `ci.yml` is missing here.
