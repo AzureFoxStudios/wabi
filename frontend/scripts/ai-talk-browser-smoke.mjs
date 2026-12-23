@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { AiAppClient } from './ai-app-client.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
 
 const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-ai-talk-shots-`);
 const server = await emptyServer();
@@ -102,6 +103,7 @@ try {
 		await who.locator('input[autocomplete="username"]').first().fill('gardener');
 		await who.locator('input[type="password"]').first().fill(password);
 		await who.keyboard.press('Enter');
+		await waitForAppShell(who);
 	};
 	const openAi = async () => {
 		await page.getByRole('button', { name: 'Settings', exact: true }).first().click();

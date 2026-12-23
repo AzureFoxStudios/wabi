@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { AiAppClient as Client } from './ai-app-client.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
 import { openDmConversation } from './smoke-shell.mjs';
 
 const server = await emptyServer();
@@ -73,6 +74,7 @@ try {
 		await page.locator('input[autocomplete="username"]').first().fill(ownerName);
 		await page.locator('input[type="password"]').first().fill(password);
 		await page.keyboard.press('Enter');
+		await waitForAppShell(page);
 		await openChannels();
 		await panel.getByText(/^All \d+ rooms/).waitFor();
 		await page.screenshot({ path: `${shots}/1-empty.png` });
