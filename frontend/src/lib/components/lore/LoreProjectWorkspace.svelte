@@ -339,7 +339,7 @@
 	<header class="lw-toolbar">
 		{#if !compactHeader}
 			<div class="lw-name">
-				{#if onSelectProject && projects.length > 1}<Select ariaLabel={$_('lore_project.switch_project')} value={channelKey} options={projects.map(project => ({ value: project.id, label: project.name }))} disabled={!!busy} onchange={(id) => void chooseProject(id)} />{:else}<h1 title={repo?.repoName}>{projectName}</h1>{/if}
+				{#if onSelectProject && projects.length > 1}<Select ariaLabel={$_('lore_project.switch_project')} value={channelKey} options={projects.map(project => ({ value: project.id, label: project.name }))} disabled={!!busy} controlled onchange={(id) => void chooseProject(id)} />{:else}<h1 title={repo?.repoName}>{projectName}</h1>{/if}
 			</div>
 		{/if}
 		{#if repo}
@@ -426,7 +426,7 @@
 		</div></section>
 
 		<section class="lw-panel lw-scroll" hidden={tab !== 'settings'} aria-label={$_('lore_project.project_settings')}><div class="lw-page">
-			<header class="lw-page-head"><h2>{$_('lore_project.project_settings')}</h2>{#if canManage}<Segmented mode="pressed" label={$_('lore_project.settings_sections')} options={[{ value: 'general', label: $_('lore_project.general_workflow') }, { value: 'permissions', label: $_('lore_project.permissions') }]} value={settingsSection} onchange={(next) => void settingsPane(next as 'general' | 'permissions')} />{/if}</header>
+			<header class="lw-page-head"><h2>{$_('lore_project.project_settings')}</h2>{#if canManage}<Segmented mode="pressed" label={$_('lore_project.settings_sections')} options={[{ value: 'general', label: $_('lore_project.general_workflow') }, { value: 'permissions', label: $_('lore_project.permissions') }]} value={settingsSection} controlled onchange={(next) => void settingsPane(next as 'general' | 'permissions')} />{/if}</header>
 			{#if settingsSection === 'permissions'}<LoreRolesAdmin onDirtyChange={(value) => permissionDirty = value} />{:else}
 				<section class="lw-set"><h3>{$_('lore_project.repository_heading')}</h3><div>
 					<dl><dt>{$_('messages.viewer.details_name')}</dt><dd>{repo.repoName}</dd><dt>{$_('lore_project.channel_label')}</dt><dd>{projectName}</dd><dt>{$_('settings.tabs.storage')}</dt><dd>{readOnly ? $_('lore_project.read_only_external') : $_('lore_project.versioned_repo')}</dd>{#if repo.imported_from}<dt>{$_('lore_project.imported_from')}</dt><dd>{repo.imported_from}</dd>{/if}</dl>

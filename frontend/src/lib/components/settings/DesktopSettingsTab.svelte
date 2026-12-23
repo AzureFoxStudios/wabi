@@ -8,6 +8,8 @@
 	import Switch from '../ui/Switch.svelte';
 
 	const shell = $derived($desktopShell);
+	/** Until the app has answered: that it is being asked, or nothing when it could not say (the notice does). */
+	const unknown = $derived(shell.error ? '' : $_('common.loading'));
 	const update = $derived(shell.update);
 	const updateLine = $derived(
 		update.kind === 'checking' ? $_('titlebar.checking')
@@ -36,10 +38,10 @@
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="desktop-quit">{$_('titlebar.quit_when_closed')}</p>
-				<p class="w-srow__hint" id="desktop-quit-hint">{shell.quitOnClose ? $_('settings.desktop.quit_hint') : $_('settings.desktop.keep_hint')}</p>
+				<p class="w-srow__hint" id="desktop-quit-hint">{!shell.ready ? unknown : shell.quitOnClose ? $_('settings.desktop.quit_hint') : $_('settings.desktop.keep_hint')}</p>
 			</div>
 			<div class="w-srow__control">
-				<Switch labelledby="desktop-quit" describedby="desktop-quit-hint" checked={shell.quitOnClose} disabled={!shell.ready} onchange={(on) => void setQuitOnClose(on)} />
+				{#if shell.ready}<Switch labelledby="desktop-quit" describedby="desktop-quit-hint" checked={shell.quitOnClose} controlled onchange={(on) => void setQuitOnClose(on)} />{/if}
 			</div>
 		</div>
 		<div class="w-srow">
@@ -58,7 +60,7 @@
 			</div>
 			<div class="w-srow__control desktop-zoom" role="group" aria-labelledby="desktop-zoom">
 				<button type="button" class="w-ibtn" aria-label={$_('settings.desktop.zoom_out')} disabled={!shell.ready || shell.zoom <= MIN_ZOOM} onclick={() => void desktopAction('zoom-out')}><Icon name="minus" /></button>
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm desktop-zoom__value" title={$_('settings.desktop.zoom_reset')} disabled={!shell.ready} onclick={() => void desktopAction('zoom-reset')}>{Math.round(shell.zoom * 100)}%</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm desktop-zoom__value" title={$_('settings.desktop.zoom_reset')} disabled={!shell.ready} onclick={() => void desktopAction('zoom-reset')}>{shell.ready ? `${Math.round(shell.zoom * 100)}%` : '–'}</button>
 				<button type="button" class="w-ibtn" aria-label={$_('settings.desktop.zoom_in')} disabled={!shell.ready || shell.zoom >= MAX_ZOOM} onclick={() => void desktopAction('zoom-in')}><Icon name="plus" /></button>
 			</div>
 		</div>
@@ -87,7 +89,7 @@
 				<p class="w-srow__hint" id="desktop-dev-hint">{$_('settings.desktop.dev_hint')}</p>
 			</div>
 			<div class="w-srow__control">
-				<Switch labelledby="desktop-dev" describedby="desktop-dev-hint" checked={shell.devBuilds} disabled={!shell.ready || updateBusy(update)} onchange={(on) => void setDevBuilds(on)} />
+				{#if shell.ready}<Switch labelledby="desktop-dev" describedby="desktop-dev-hint" checked={shell.devBuilds} controlled disabled={updateBusy(update)} onchange={(on) => void setDevBuilds(on)} />{/if}
 			</div>
 		</div>
 		<div class="w-srow">

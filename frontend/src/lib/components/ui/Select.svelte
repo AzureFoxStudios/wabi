@@ -49,6 +49,8 @@
 		/** The value narrows what is shown (an applied filter). */
 		applied?: boolean;
 		disabled?: boolean;
+		/** The answer to `onchange` decides (a question, a request that can fail): until `value` changes, it shows what is. */
+		controlled?: boolean;
 		align?: 'start' | 'end';
 		/** Title of the phone sheet (defaults to the label). */
 		heading?: string;
@@ -65,6 +67,7 @@
 		placeholder = 'Choose…',
 		applied = false,
 		disabled = false,
+		controlled = false,
 		align = 'start',
 		heading,
 		id,
@@ -106,7 +109,7 @@
 
 	function choose(next: string) {
 		if (next === value) return;
-		value = next;
+		if (!controlled) value = next;
 		onchange?.(next);
 	}
 
