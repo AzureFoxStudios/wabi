@@ -214,7 +214,7 @@ const sections = {
       await picture(`file-note-${how}`);
       await openRoom();
       await click(await link(`${how} model`, files.model));
-      check(`${how}: a model opens in the model workspace`, await soon(() => execute('return Boolean(document.querySelector(".viewport-canvas-wrap .model-native-card"))')));
+      check(`${how}: a model opens in the model workspace`, await soon(() => execute('return Boolean(document.querySelector(".models .model-card--native"))')));
       await picture(`file-model-${how}`);
       await openRoom();
       const count = (await saved()).length;
@@ -276,9 +276,9 @@ const sections = {
     const lines = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '100', '21', '80', '0', 'LINE', '8', '0', '10', '100', '20', '0', '11', '0', '21', '80', '0', 'ENDSEC', '0', 'EOF', ''];
     const from = await refusals();
     await say(await upload('plan.dxf', 'application/dxf', Buffer.from(lines.join('\n'))));
-    await waitFor(() => seen('.cad-preview-activation'), 'the plan');
-    await click('.cad-preview-activation');
-    const drawn = await soon(async () => /2 entities/.test(await textOf('.model-launcher:has(.cad-document-shell)')), 6000);
+    await waitFor(() => seen('.model-launcher .preview-state button'), 'the plan');
+    await click('.model-launcher .preview-state button');
+    const drawn = await soon(async () => /2 entities/.test(await textOf('.model-launcher:has(.cad-document)')), 6000);
     await sleep(500);
     await picture('plan');
     check('DXF: the plan is drawn', drawn && !(await refusedSince(from, /blob/)).length, (await refusedSince(from, /./)).join(' | '));
