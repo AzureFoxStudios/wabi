@@ -1570,6 +1570,7 @@ async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender(
     let sender = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
     let mut receiver = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
     receiver.emit("join-channel", json!(room)).await;
+    receiver.event("channel-messages").await;
     receiver.barrier().await;
     receiver.events.clear();
     for (event, payload) in [

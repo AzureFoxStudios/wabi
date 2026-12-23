@@ -135,6 +135,7 @@ pub struct AppState {
     pub node_registry: NodeRegistry,
     /// What the helper machines for calls said about themselves
     pub(crate) media_nodes: crate::api::media_node_catalog::MediaNodeCatalog,
+    pub(crate) game_rooms: crate::game_rooms::GameRooms,
     /// Job queue for helper-node worker offload
     pub job_queue: JobQueue,
     /// Content-addressed blob registry
@@ -153,6 +154,7 @@ pub struct AppState {
     pub bot_conversations: crate::bot_conversation::BotConversations,
     /// AI apps the owner connected to a Project, and who allowed them.
     pub ai_connections: crate::ai_connections::AiConnections,
+    pub member_ai_use: crate::member_ai_use::MemberAiUse,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
     pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
@@ -870,6 +872,7 @@ impl AppState {
             upload_state: UploadState::new(),
             node_registry,
             media_nodes,
+            game_rooms: Default::default(),
             job_queue,
             blob_registry,
             bot_registry,
@@ -878,6 +881,7 @@ impl AppState {
             bot_policy,
             bot_conversations: Default::default(),
             ai_connections,
+            member_ai_use: Default::default(),
             upload_registry,
             live_encrypted_files: Default::default(),
             upload_links,
@@ -1308,6 +1312,12 @@ impl AppState {
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
         self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
+    }
+
+    /// The owner's `member_ai_placement` setting ("Members may let their AI into
+    /// rooms"). It stops new placements only.
+    pub async fn member_ai_placement_allowed(&self) -> bool {
+        self.owner_switch_on_when_unset("member_ai_placement", "membersMayPlace").await
     }
 
     /// The owner's `bot_activity_log` setting: whether the bot log the owner

@@ -159,6 +159,7 @@ async fn socket_writes(w: &World, user: u64) -> Vec<(&'static str, Option<String
     let board = format!("channel:{}", w.chat);
     let mut c = w.client(user).await;
     c.emit("join-channel", json!(w.chat)).await;
+    c.one_of(&["channel-messages", "join-error"]).await;
     c.emit("whiteboard:join", json!({"boardId": board})).await;
     c.event("whiteboard:joined").await;
     c.emit("game:join", json!({"channelId": w.chat})).await;

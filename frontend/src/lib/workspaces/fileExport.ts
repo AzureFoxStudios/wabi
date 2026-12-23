@@ -1,10 +1,10 @@
 import { writable } from 'svelte/store';
 import { isDesktopTauri } from '$lib/tauri-platform';
-import { createFileExporter, type ExportState } from './fileExportCore';
+import { createFileExporter, MAX_NATIVE_EXPORT_BYTES, type ExportPorts, type ExportState } from './fileExportCore';
 
 // Status contains no path, title, document content, account ID or retained Blob.
 export const workspaceExportState=writable<ExportState>({phase:'idle',message:''});
-const exporter=createFileExporter({
+const ports:ExportPorts={
     desktop:isDesktopTauri,
     native:async input=>{
         const {invoke}=await import('@tauri-apps/api/core');
@@ -17,7 +17,16 @@ const exporter=createFileExporter({
     },
     digest:async buffer=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),byte=>byte.toString(16).padStart(2,'0')).join(''),
     state:state=>workspaceExportState.set(state)
-});
+};
+const exporter=createFileExporter(ports);
+
+/** Save a file of a community through the same save window. The workspace's own
+ * status line stays as it is; the caller tells the person. What is too big for
+ * the save window goes to the downloads folder. */
+export async function saveToComputer(name:string,blob:Blob):Promise<ExportState['phase']> {
+    const quiet={...ports,desktop:()=>ports.desktop()&&blob.size<=MAX_NATIVE_EXPORT_BYTES,state:()=>{}};
+    return (await createFileExporter(quiet).save(name,blob)).phase;
+}
 
 /** Compatible with existing workspace export actions; never leaves an unhandled
  * rejection. Native errors stay visible and do not trigger a second download. */

@@ -8159,6 +8159,7 @@ dependencies = [
  "ndk-context",
  "notify",
  "open",
+ "percent-encoding",
  "pollster",
  "reqwest 0.13.3",
  "serde",

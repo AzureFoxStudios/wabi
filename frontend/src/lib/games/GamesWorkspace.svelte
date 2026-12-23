@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { confirmAction, splitQuestion } from '$lib/confirm';
+	import { canLaunchSteam } from '$lib/desktopEmbeds';
+  import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
   import { onMount, untrack } from 'svelte';
   import { get } from 'svelte/store';
@@ -199,7 +200,7 @@
             {#if !own || open}
               <div class="acts">
                 {#if steamStoreUrl(game.key)}
-                  <button type="button" class="w-btn w-btn--sm" onclick={()=>launch(game.key)}><Icon name="play" />{$_('games_ws.launch_game')}</button>
+                  {#if canLaunchSteam()}<button type="button" class="w-btn w-btn--sm" onclick={()=>launch(game.key)}><Icon name="play" />{$_('games_ws.launch_game')}</button>{/if}
                   <a class="w-btn w-btn--sm w-btn--quiet" href={steamStoreUrl(game.key)!} target="_blank" rel="noopener noreferrer">{$_('games_ws.view_on_steam')}</a>
                 {/if}
                 <button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={()=>copy(game.key)}>{$_('games_ws.copy_game_code')}</button>

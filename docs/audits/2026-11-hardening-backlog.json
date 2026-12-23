@@ -35,7 +35,7 @@
       "rank": 4, "id": "B-03", "severity": "P1 / Critical (present, not reachable)",
       "title": "maplibre-gl 5.20.0 -> 6.16.0 critical XSS primitive",
       "owner": "Frontend lead", "ifs": "not-filed", "tracker": null,
-      "evidence": "Only remaining npm critical; no Popup.setHTML / DOM.sanitize / innerHTML sink in MapVectorStage.svelte; addon runtime-gated",
+      "evidence": "Reachable after all: the map's credit line puts text from the tile server through DOM.sanitize. Fixed on 2026-12-23 with 5.24.2; no major bump needed",
       "fix": "major bump with visual QA",
       "proof_gate": "bun test + map/office visual QA + vite build + desktop build",
       "target": "sprint +1"

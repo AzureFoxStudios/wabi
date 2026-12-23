@@ -145,6 +145,7 @@
     "bots_paused": "An emergency switch, not a set-up choice.",
     "ai_spaces_default": "AI spaces get their steps in a task of their own (ai-23), which is on hold.",
     "bot_wake": "Matters once there are two AIs in a room marked as an AI space; a new server has neither.",
+    "member_ai_placement": "Matters once a member has an AI of their own, and the owner approves each of those first.",
     "ai_chain_depth": "A number to tune once AIs answer each other.",
     "ai_floor_posts": "A number to tune once AIs answer each other.",
     "ai_room_posts": "A number to tune once AIs answer each other.",

@@ -197,6 +197,10 @@ async fn handle_rotate(
                 Ok(Some(_)) => return Err(AppError::Conflict("This AI belongs to a member: nobody gets a key for it. If it was retired or switched off, approve a new request instead".into())),
                 Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
             }
+            // The request file is lost, but somebody signed it in as their own.
+            if super::member_ai_connect::was_signed_in_by_a_keeper(&state, req.bot_user_id).await {
+                return Err(AppError::Conflict("A member signed this AI in as their own, but bot_requests.json does not name it: put back the right copy of that file. Nobody gets a key for it".into()));
+            }
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -1004,7 +1008,10 @@ async fn authorize_bot_post<'a>(
     let channel_id = answer.channel_id;
     let own_chat = in_own_chat(auth.user_id as u64, channel_id, member);
     let mut flag = None;
-    if let Some(member) = member {
+    // A member's own AI is asked about as a bot with its own key: its keeper is part
+    // of every check of it, and no rank of theirs lifts a word filter.
+    let person = member.filter(|member| member.keeps.is_none());
+    if let Some(member) = person {
         crate::channel_access::require_chat_participation(state, member.id, channel_id).await?;
         if let Some(text) = answer.text {
             flag = require_unfiltered(state, member.id, text, own_chat).await?;
@@ -1021,7 +1028,7 @@ async fn authorize_bot_post<'a>(
     // Answer 14: bots hold no staff rank, so they never post in an
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
-    if let (None, Some(text)) = (member, answer.text) {
+    if let (None, Some(text)) = (person, answer.text) {
         flag = apply_bot_word_filters(state, &channel, auth.user_id, text).await?;
     }
     // Read before the retention lock: these may read files and many messages.
@@ -1037,6 +1044,8 @@ async fn authorize_bot_post<'a>(
     // After the last long wait, and before the bot's credential is held.
     if let Some(member) = member {
         member.require_allowed(state).await?;
+    }
+    if let Some(member) = person {
         crate::channel_access::require_unrestricted(state, member.id, channel_id).await?;
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
@@ -1108,7 +1117,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
     if !crate::ai_spaces::is_marked_ai_space(state, channel) {
         return Ok(Err(NOT_MARKED));
     }
-    // The owner made every bot there is, so one switch covers them all.
+    // One switch for all AIs. Whose may call whose is asked in `require_trigger`.
     let (allowed, limits) = state.ai_talk_policy().await;
     if !allowed {
         return Ok(Err(SWITCHED_OFF));
@@ -1184,7 +1193,20 @@ async fn require_trigger<'a>(
         return refuse("The trigger message is not in this channel");
     };
     let by_bot = credential.is_bot_user(state, trigger.author_user_id).await;
+    // Also with the exception: it is for posts that nobody called for, not for
+    // answers that somebody else's AI would pay for.
+    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot);
     if unprompted {
+        if let Some(why) = not_theirs {
+            return refuse(why);
+        }
+        // Nor may a guest use up what a member pays for, or an author who is gone.
+        if !by_bot && !matches!(state.member_ais.of(bot_user_id), Ok(None)) {
+            let author = state.wdb.get_user(trigger.author_user_id).await?;
+            if author.is_none_or(|author| crate::guest_departure::is_guest_row(&author)) {
+                return refuse("A guest's message cannot call a bot");
+            }
+        }
         return Ok(if by_bot { Call::UnlimitedAnswerToAi(reply_to) } else { Call::None });
     }
     if trigger.author_user_id == bot_user_id {
@@ -1201,6 +1223,9 @@ async fn require_trigger<'a>(
             Some(author) if crate::guest_departure::is_guest_row(&author) => return refuse("A guest's message cannot call a bot"),
             Some(_) => {}
         }
+    }
+    if let Some(why) = not_theirs {
+        return refuse(why);
     }
     let at = trigger.created_at_micros;
     if crate::bot_policy::now_micros() - at > crate::bot_policy::TRIGGER_MAX_AGE_MICROS {

@@ -153,6 +153,7 @@ async fn an_admin_never_writes_a_filtered_word_into_somebody_elses_message() {
     let own = s.state.wdb.send_message(&room, s.admin, "mine", false, &[]).await.unwrap();
     let mut admin = Client::connect(&s.app, &s.bearer(s.admin)).await;
     admin.emit("join-channel", json!(room)).await;
+    admin.event("channel-messages").await;
     for name in ["skip", "block", "full"] {
         save(&s, &mode(name));
         assert_eq!(edit(&mut admin, &room, &theirs, "blockword").await.as_deref(), Some("safety_rule"), "{name}");

@@ -123,6 +123,7 @@ async fn a_former_admin_stops_receiving_a_breakout() {
     let mut owner = s.connect(s.owner).await;
     let mut admin = s.connect(s.admin).await;
     admin.emit("join-channel", json!(breakout)).await;
+    admin.event("channel-messages").await;
     admin.settle().await;
     let mut member = s.connect(s.member).await;
     say(&mut member, &breakout, "before").await;
@@ -173,6 +174,21 @@ async fn a_human_mark_leaves_the_peoples_game_alone() {
     assert_ne!(state["status"], json!("none"), "the game is gone: {state}");
 }
 
+/// Tests run several servers in one process, and their room ids are the same.
+#[tokio::test]
+async fn a_game_belongs_to_one_server() {
+    std::env::set_var("WABI_GAME_SYNC_ENABLED", "true");
+    let (one, other) = (Server::start().await, Server::start().await);
+    let room = one.room("room", ChannelKind::Text).await;
+    assert_eq!(room, other.room("room", ChannelKind::Text).await);
+    let mut player = one.connect(one.member).await;
+    player.emit("game:create", json!({"channelId": room, "size": 9})).await;
+    assert_eq!(player.event("game:state").await["status"], "waiting");
+    let mut stranger = other.connect(other.member).await;
+    stranger.emit("game:join", json!({"channelId": room})).await;
+    assert_eq!(stranger.one_of(&["game:state", "game:error"]).await.1["status"], "none");
+}
+
 /// Hidden rooms in every live event, whatever its name: nested voice, staff rooms, moves, bans, breakouts, votes.
 #[tokio::test]
 async fn no_event_of_any_name_mentions_a_hidden_room() {
@@ -204,6 +220,7 @@ async fn no_event_of_any_name_mentions_a_hidden_room() {
     quiet!("closed");
     let text = all.of("moderator");
     text.emit("join-channel", json!(staff)).await;
+    text.event("channel-messages").await;
     say(text, &staff, "hello").await;
     quiet!("message");
     all.of("owner").emit("update-channel-settings", json!({"channelId": staff, "settings": {"name": "renamed-zz", "autoDeleteAfter": "7d"}})).await;
@@ -445,6 +462,7 @@ async fn a_former_admin_stops_receiving_a_room_never_joined() {
     let mut owner = s.connect(s.owner).await;
     let mut admin = s.connect(s.admin).await;
     admin.emit("join-channel", json!(room)).await;
+    admin.event("channel-messages").await;
     owner.emit("remove-role", json!({"targetUserId": s.admin, "roleName": "admin"})).await;
     owner.event("remove-role-success").await;
     assert!(wabi_server::channel_access::require_access(&s.state, s.admin as i64, &room).await.is_err());

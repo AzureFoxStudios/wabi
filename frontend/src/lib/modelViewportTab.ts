@@ -1,3 +1,4 @@
+import { localFileUrl } from '$lib/fileLinks/localFiles';
 import { writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 
@@ -60,7 +61,7 @@ export function openModelViewportSurface(): void {
 }
 
 export function openTemporaryModelViewport(file: File, options: Pick<ModelViewportOpenOptions, 'activate'> = {}): void {
-	const objectUrl = URL.createObjectURL(file);
+	const objectUrl = localFileUrl(file);
 	openModelViewportWithSource(objectUrl, file.name || 'Local model', 'local-temp', options.activate !== false);
 }
 

@@ -245,6 +245,12 @@ impl BotRegistry {
         .await
     }
 
+    /// The bots whose key is switched off. Waits for the registry: hold no bot
+    /// credential.
+    pub async fn switched_off(&self) -> HashSet<u64> {
+        self.inner.read().await.bots.values().filter(|bot| !bot.enabled).map(|bot| bot.bot_user_id).collect()
+    }
+
     /// True if `bot_user_id` has a bot account (enabled or disabled). Never
     /// waits on the registry lock, so it is safe under a held
     /// `BotCredentialGuard`. A read that overlaps a create sees the list as it
@@ -266,6 +272,14 @@ impl BotRegistry {
     /// lock: never call it under a held `BotCredentialGuard`.
     pub(crate) async fn is_enabled(&self, bot_user_id: u64) -> bool {
         self.inner.read().await.bots.get(&bot_user_id).is_some_and(|record| record.enabled)
+    }
+
+    /// The fingerprint a new connection for this bot is tied to; `None` while the bot
+    /// is switched off. Waits on the registry lock, as `is_enabled`.
+    pub(crate) async fn fingerprint(&self, bot_user_id: u64) -> Option<String> {
+        let guard = self.inner.read().await;
+        let record = guard.bots.get(&bot_user_id).filter(|record| record.enabled && !record.token_hash.is_empty())?;
+        self.healthy.load(Ordering::Acquire).then(|| record.token_hash.clone())
     }
 
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.

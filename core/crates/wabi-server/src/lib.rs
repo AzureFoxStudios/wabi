@@ -38,6 +38,7 @@ pub mod instance_sidecars;
 pub mod instance_operations;
 pub mod instance_checkpoint;
 pub mod checkpoint_jobs;
+pub mod game_rooms;
 #[cfg(target_os = "linux")]
 pub mod recovery_peer_jobs;
 #[cfg(target_os = "linux")]
@@ -53,6 +54,8 @@ pub mod login_guard;
 pub mod mdns;
 pub mod media;
 pub mod member_ai;
+pub mod member_ai_use;
+pub mod member_ai_wake;
 pub(crate) mod message_content;
 pub mod metrics;
 pub mod nodes;

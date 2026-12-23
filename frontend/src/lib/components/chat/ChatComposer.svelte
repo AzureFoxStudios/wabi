@@ -53,12 +53,12 @@ import type { MediaAlbum } from '$lib/api';
 	import Tooltip from '../ui/Tooltip.svelte';
 	import PrivacyBadge from '../PrivacyBadge.svelte';
 	import type { MenuEntry } from '../context-menu/ContextMenu.svelte';
-	import { stagePrivacySummary } from './ChatHeader.svelte';
+	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { isPrivateConversationType, type PrivacyPolicy } from '$lib/privacy/privacyState';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
-	import { composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
+	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
 
@@ -273,6 +273,7 @@ import type { MediaAlbum } from '$lib/api';
 	// long it is kept (ChatHeader), so the colophon does not say it again.
 	const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);
 	const keptSource = $derived(composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention }));
+	const aiSpaceWords = $derived(composerAiSpaceWords($stageAiNotice, effectiveChannel));
 	// While this colophon is on screen it says the channel's retention, so the masthead does not.
 	$effect(() => {
 		const id = effectiveChannel;
@@ -911,6 +912,7 @@ import type { MediaAlbum } from '$lib/api';
 		{#if showColophon}
 			<div class="composer__colophon">
 				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />
+				{#if aiSpaceWords}<span class="composer__ai">{aiSpaceWords}</span>{/if}
 				<span class="composer__hint" class:composer__hint--shown={newlineHintShown} id={hintId}>{$_('chat.compose.newline_hint')}</span>
 			</div>
 		{/if}

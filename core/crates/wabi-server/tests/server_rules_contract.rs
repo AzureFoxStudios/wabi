@@ -437,6 +437,7 @@ fn policy_rules() -> Vec<(&'static str, &'static str, Value, Value, Value)> {
         ("bot_blob_downloads", "bot_blob_downloads", json!({"botsMayDownload": false}), json!("off"), json!("off")),
         ("bot_activity_log", "bot_activity_log", json!({"keepPrivateChatIds": true}), json!("shown"), json!("masked")),
         ("bot_wake", "bot_wake", json!({"ownerBotsWakeEachOther": false}), json!("off"), json!("off")),
+        ("member_ai_placement", "member_ai_placement", json!({"membersMayPlace": false}), json!("off"), json!("off")),
         ("ai_chain_depth", "ai_conversation_limits", limits.clone(), json!(3), json!(1)),
         ("ai_floor_posts", "ai_conversation_limits", limits.clone(), json!(4), json!(1)),
         ("ai_room_posts", "ai_conversation_limits", limits.clone(), json!(5), json!(1)),

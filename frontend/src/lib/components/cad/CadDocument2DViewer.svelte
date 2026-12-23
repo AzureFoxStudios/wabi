@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { _ } from '$lib/i18n';
 	import PreviewState from './PreviewState.svelte';
@@ -112,9 +113,9 @@
       previewSrc = '';
       return;
     }
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const url = localFileUrl(new Blob([text], { type: 'text/plain;charset=utf-8' }));
     previewSrc = url;
-    return () => URL.revokeObjectURL(url);
+    return () => revokeLocalFileUrl(url);
   });
 
   onDestroy(() => loadAbort?.abort());

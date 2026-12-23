@@ -33,6 +33,7 @@
 -->
 <script module lang="ts">
 	import { writable, type Readable } from 'svelte/store';
+	import type { StageAiNotice } from './composerPrivacy';
 
 	/** The masthead search; Chat.svelte filters the stream by `query`. */
 	export type ChatSearchState = { query: string; expanded: boolean };
@@ -76,6 +77,10 @@
 	/** `/api/privacy/channels/:id` for the room in the masthead (null while loading or on failure). */
 	export const stagePrivacySummary: Readable<ChannelPrivacySummary | null> = { subscribe: privacySummaryStore.subscribe };
 
+	const aiNoticeStore = writable<StageAiNotice>(null);
+	/** "Human space" / "AI space" for the room in the masthead; the composer says it where the chip has no room. */
+	export const stageAiNotice: Readable<StageAiNotice> = { subscribe: aiNoticeStore.subscribe };
+
 	const KIND_WORDS: Record<string, string> = {
 		text: 'Text channel',
 		public: 'Text channel',
@@ -104,6 +109,8 @@
 		retentionTitle
 	} from '$lib/privacy/privacyState';
 	import { composerColophons } from './composerPrivacy';
+	import { roomAiListOf, refreshRoomAis } from '$lib/roomAiPlace';
+	import RoomAiList from './RoomAiList.svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { getLoreBinding, parseLoreChannelId, type LoreChannelBinding } from '$lib/api/lore';
 	import { getAuthToken } from '$lib/authSession';
@@ -454,6 +461,11 @@
 	let roomAiRequest = 0;
 	const roomAiShown = $derived(Boolean(channel) && canCarryMark(kind));
 	const aiNotice = $derived(roomAi ? roomAiNotice($_, roomAi) : null);
+	$effect(() => {
+		const notice = aiNotice && channelId ? { channelId, words: aiNotice.short, onScreen: !phone } : null;
+		aiNoticeStore.set(notice);
+		return () => aiNoticeStore.update((shown) => (shown === notice ? null : shown));
+	});
 	const aiPopBody = $derived(roomAiFailed ? $_('ai_space.load_failed') : (aiNotice?.body ?? ''));
 
 	async function loadRoomAi(id: string, server: string): Promise<void> {
@@ -465,6 +477,8 @@
 			if (ticket !== roomAiRequest) return;
 			roomAi = answer;
 			roomAiFailed = false;
+			// Whose they are. A room without AI accounts needs no second question.
+			if ((answer.state === 'ready' || answer.state === 'unreadable') && (answer.bots.length || $roomAiListOf(id))) void refreshRoomAis(id);
 		} catch {
 			if (ticket !== roomAiRequest) return;
 			roomAi = null;
@@ -855,7 +869,7 @@
 			<p class="w-pop__title" id={`${popId}-title`}>{aiNotice?.short ?? $_('ai_space.col')}</p>
 			<p class="w-pop__body">{aiPopBody}</p>
 			{#if aiNotice?.bots.length}
-				<p class="w-pop__body">{$_(aiNotice.shutOut ? 'ai_space.bots_out' : 'ai_space.bots_in', { values: { names: aiNotice.bots.map((bot) => bot.username).join(', ') } })}</p>
+				<RoomAiList bots={aiNotice.bots} shutOut={aiNotice.shutOut} list={$roomAiListOf(channelId)} />
 			{/if}
 		{:else}
 			<p class="w-pop__title" id={`${popId}-title`}><Icon name="pin" size={16} />{pinnedLabel}{#if pinned.length}<span class="w-count">{pinned.length}</span>{/if}</p>

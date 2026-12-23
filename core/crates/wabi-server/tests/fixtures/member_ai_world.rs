@@ -79,6 +79,12 @@ pub async fn answers(w: &World, bot: &Bot, name: &str, caller: u64, room: &str) 
     w.call(Method::POST, "/bot/send-message", &bot.key, json!({"channel_id": room, "content": "Hello.", "replyTo": message})).await
 }
 
+/// The keeper lets everybody in its rooms call their AI. At first nobody else may.
+pub async fn open_to_people(w: &World, keeper: u64, bot: &Bot) {
+    let body = json!({"botUserId": bot.id, "myOtherAis": true, "people": true, "otherMembersAis": false});
+    assert_eq!(post(w, &w.person(keeper), "/bot/member-ai/wake", None, body).await.0, 200);
+}
+
 pub async fn chat_room(w: &World, name: &str, people: &[u64]) -> String {
     w.room(name, ChannelKind::Text, people).await
 }

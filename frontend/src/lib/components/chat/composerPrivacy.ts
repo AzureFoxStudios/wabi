@@ -119,6 +119,17 @@ export function composerRetention(
 	return typeof summary.retention === 'string' ? summary.retention : null;
 }
 
+/** What the masthead knows about AI accounts in its room, and whether it says so on screen. */
+export type StageAiNotice = { channelId: string; words: string; onScreen: boolean } | null;
+
+/**
+ * "Human space" or "AI space" under the field, only where the masthead has no room for it (the
+ * phone bar): once per screen. Null while it is not known, and for any other room.
+ */
+export function composerAiSpaceWords(notice: StageAiNotice, channelId: string | null | undefined): string | null {
+	return notice && !notice.onScreen && channelId && notice.channelId === channelId ? notice.words : null;
+}
+
 /** Placeholder and accessible name for the field: "Message #general", "Message Theo Park". */
 export function composerFieldLabel(
 	t: (key: string, options?: { values?: Record<string, string> }) => string,

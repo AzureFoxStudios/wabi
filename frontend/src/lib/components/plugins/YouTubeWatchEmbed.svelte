@@ -3,6 +3,8 @@
 	import { _ } from '$lib/i18n';
 	import { onDestroy, onMount } from 'svelte';
 	import { getSocket } from '$lib/socket';
+	import { embedsBlocked } from '$lib/desktopEmbeds';
+	import EmbedNotice from '../EmbedNotice.svelte';
 	import ArtAssetsOverlay from './ArtAssetsOverlay.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
@@ -127,7 +129,7 @@
 		});
 	}
 	async function mountPlayer(): Promise<void> {
-		if (!expanded || !playerHost || !activeVideoId) return;
+		if (embedsBlocked() || !expanded || !playerHost || !activeVideoId) return;
 		await ensureYouTubeAPI();
 		if (!expanded || !playerHost || !activeVideoId) return;
 		if (player) { try { const currentId = player.getVideoData?.()?.video_id; if (currentId !== activeVideoId) { applySuppressWindow(); player.loadVideoById?.(activeVideoId); } } catch {} return; }
@@ -172,7 +174,7 @@
 
 	{#if expanded}
 		<div class="watch-stage">
-			{#if activeVideoId}<div bind:this={playerHost} class="player-host" aria-label={$_('yt.player_aria')}></div>{:else}<div class="no-video">{$_('yt.invalid_link')}</div>{/if}
+			{#if activeVideoId && embedsBlocked()}<EmbedNotice name="YouTube" href={`https://www.youtube.com/watch?v=${activeVideoId}`} />{:else if activeVideoId}<div bind:this={playerHost} class="player-host" aria-label={$_('yt.player_aria')}></div>{:else}<div class="no-video">{$_('yt.invalid_link')}</div>{/if}
 			<ArtAssetsOverlay channelId={channelId} enabled={overlayEnabled} />
 		</div>
 

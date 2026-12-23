@@ -98,7 +98,9 @@ The owner chooses in Admin › Moderation. The rank rules stay as they were: nob
 
 ## AI accounts: who stands above them
 
-On the audit branch only (23 December 2026): not in `main`, not live. No app screen exists for it yet.
+On the audit branch only (23 December 2026): not in `main`, not live. The owner approves, pauses and retires in
+Server Center › AI. Staff take an AI out of a room from the menu of one of its messages; the server says for whom that row is shown.
+The page where a member runs their own AI is not built yet.
 
 Every AI is somebody's. A member can have an AI of their own once the owner approved it; that member is its
 **keeper**. Every other AI is the owner's.
@@ -117,6 +119,21 @@ Every AI is somebody's. A member can have an AI of their own once the owner appr
 - "Admins can act on other admins" does not cover AIs.
 - The keeper's rank gives the AI nothing. It has no staff role and obeys every rule for AIs, also when the owner keeps it.
 - While the server cannot read whose AI is whose, only the owner can act on AIs.
+- Word filters act on every AI's chat posts, whatever its keeper's rank. A filter with a timeout times out the AI, not its keeper.
+
+### What a keeper decides, and what not
+
+| | The keeper | The owner |
+|---|---|---|
+| Sign an AI app in to it | Yes, with their password | No. For the owner that address does not exist |
+| Which community rooms it is in | Rooms they are really in and may write in | Can place it too, and can stop members from placing theirs |
+| Who may call it in chat | Everything from "only me" to "people and other AIs" | Can only turn things off |
+| Private chats | Only the keeper opens one with it or adds it to a group | No |
+| Its log | Reads it, without rooms they cannot open | Reads it |
+
+- The AI is refused in any room its keeper is not in, is banned from or lacks the role for, and it cannot post while its keeper is timed out or muted there.
+- A breakout room takes no AI along from the room it was made in.
+- Files fetched by fingerprint or by an open link do not check the keeper's rooms.
 
 ## Voice rooms
 
