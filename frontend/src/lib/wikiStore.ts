@@ -3,7 +3,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
 import { getServerUrl } from '$lib/serverUrl';
 import { groupMembership } from './groupAccess';
-import { users, type User } from '$lib/socket';
+import { serverMembers, users, type User } from '$lib/socket';
 
 export interface WikiPage {
 	pageId: string;
@@ -251,7 +251,8 @@ export function createWikiWorkspace() {
 	}
 
 	function findWikiAuthor(userId: number): User | undefined {
-		return get(users).find((u) => u.dbUserId === userId);
+		// Those who are here now, then everybody: whoever wrote a page is often away, and a bot always is.
+		return [...get(users), ...get(serverMembers)].find((u) => u.dbUserId === userId);
 	}
 
 	function formatWikiTime(micros: number): string {
