@@ -63,8 +63,11 @@ test('and the names of rooms and of the people somebody has a private chat with'
 	// The live connection calls it for a sign-out of its own server only.
 	const core = readFileSync(new URL('./socketConnectionCore.ts', import.meta.url), 'utf8');
 	const signedOut = core.slice(core.indexOf('onAuthSessionCleared((server) => {'), core.indexOf('/** Another account or another server'));
-	expect(signedOut.indexOf('!== server) return;')).toBeGreaterThan(-1);
-	expect(signedOut.indexOf('forgetAccountPlaces();')).toBeGreaterThan(signedOut.indexOf('!== server) return;'));
+	const forgets = signedOut.indexOf('forgetAccountPlaces();');
+	expect(signedOut.indexOf('if (this.messagesOf?.startsWith(`${server}|`)) {')).toBeGreaterThan(-1);
+	expect(forgets).toBeGreaterThan(signedOut.indexOf('messagesOf?.startsWith'));
+	// Not behind the question for the connection: a sign-out can have ended that already.
+	expect(forgets).toBeLessThan(signedOut.indexOf('!== server) return;'));
 });
 
 test('a theme that was asked for before a sign-out does not dress the next person', async () => {
