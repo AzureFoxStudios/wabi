@@ -349,6 +349,8 @@ impl BlacklistManager {
     }
 
     fn persist(&self, entries: &HashMap<String, BlacklistEntry>) -> anyhow::Result<()> {
+        // Readers wait for the list until the change is complete.
+        crate::room_news::changed();
         let path = Path::new(&self.file_path);
         let parent = path.parent().ok_or_else(|| anyhow::anyhow!("blacklist path has no parent"))?;
         std::fs::create_dir_all(parent)?;

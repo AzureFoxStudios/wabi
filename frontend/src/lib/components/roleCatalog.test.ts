@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { selectAssignableRoles, selectLoreRoles } from './roleCatalog';
 
+// To the owner and admins only (everyone else gets no lists):
 // The server sends `capabilities` for every role in the Lore role store, even
 // when the list is empty, and never for the `mod` and `guest` shells.
 const catalog = [

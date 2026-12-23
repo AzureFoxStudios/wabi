@@ -32,6 +32,7 @@ import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMe
 import type { Channel, Message, User } from './socket-types';
 import { keepE2eeRead } from './e2eeEnvelope';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
@@ -882,13 +883,9 @@ export class SocketManager {
 				if (currentConnection()) refreshAccessibleChannels(false);
 			}, 200 + Math.random() * 1300);
 		});
-		on('channel-access-policy-updated', (payload?: { roleChangedUserId?: number; reactionRolesMessageId?: string }) => {
+		on('channel-access-policy-updated', (payload?: ChannelAccessPolicyUpdate) => {
 			void refreshRoleHolders();
-			// Someone else's roles, or a role-reaction link, change what the role lists show but not
-			// which rooms this person may open: no need to refetch rooms and reload the open one.
-			const self = get(currentUser)?.dbUserId;
-			const othersRoles = typeof payload?.roleChangedUserId === 'number' && self !== undefined && payload.roleChangedUserId !== self;
-			if (othersRoles || typeof payload?.reactionRolesMessageId === 'string') return;
+			if (!accessPolicyUpdateRefreshesRooms(payload, get(currentUser)?.dbUserId)) return;
 			channelAccessPolicyVersion.update(version => version + 1);
 			refreshAccessibleChannels();
 		});

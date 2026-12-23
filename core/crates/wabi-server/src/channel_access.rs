@@ -334,43 +334,72 @@ pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec
         .get_blacklist()
         .await
         .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    let member_ids: HashSet<_> = state
-        .wdb
-        .list_channels(Some(user_id as u64))
-        .await?
-        .into_iter()
-        .map(|c| c.channel_id)
-        .collect();
-    let candidates: Vec<_> = state
-        .wdb
-        .list_channels(None)
-        .await?
-        .into_iter()
-        .filter(|c| !is_conversation(c.channel_kind) || member_ids.contains(&c.channel_id))
-        // Marks that cannot be read leave out every DM, and the other rooms stay.
-        .filter(|c| !dm_deleted_by(state, user_id, c).unwrap_or(true))
-        .collect();
-    let mut visible = Vec::with_capacity(candidates.len());
-    for channel in candidates {
-        if blacklist
-            .is_channel_banned(&channel.channel_id, user_id)
-            .await
-            .is_none()
-            && (is_conversation(channel.channel_kind)
-                || match voice_tree_allows(state, user_id, &channel.channel_id).await {
-                    // Deleted while the list was made.
-                    Err(AppError::NotFound(_)) => false,
-                    // Closed, but the owner sees that it is there, to move or
-                    // delete it.
-                    Ok(None) => state.is_owner(user_id).await,
-                    allowed => allowed? == Some(true),
-                })
-            && !closed_to_ai_account(state, user_id, &channel).await
-        {
+    let mut visible = Vec::new();
+    for channel in state.wdb.list_channels(None).await? {
+        if shown_in_room_list(state, &blacklist, user_id, &channel).await? {
             visible.push(channel);
         }
     }
     Ok(visible)
+}
+
+/// Whether one room is in this account's room list. The list asks it for every
+/// room, and every live message about a room asks it too: who may not see a
+/// room is not told that it changed.
+pub async fn shown_in_room_list(
+    state: &AppState,
+    blacklist: &crate::blacklist::BlacklistManager,
+    user_id: i64,
+    channel: &Channel,
+) -> Result<bool> {
+    let conversation = is_conversation(channel.channel_kind);
+    // Marks that cannot be read leave out every DM, and the other rooms stay.
+    if conversation
+        && (!is_member(state, user_id, &channel.channel_id).await?
+            || dm_deleted_by(state, user_id, channel).unwrap_or(true))
+    {
+        return Ok(false);
+    }
+    if blacklist.is_channel_banned(&channel.channel_id, user_id).await.is_some() {
+        return Ok(false);
+    }
+    if !conversation {
+        let open = match voice_tree_allows(state, user_id, &channel.channel_id).await {
+            // Deleted while the list was made.
+            Err(AppError::NotFound(_)) => false,
+            // Closed, but the owner sees that it is there, to move or delete it.
+            Ok(None) => state.is_owner(user_id).await,
+            allowed => allowed? == Some(true),
+        };
+        if !open {
+            return Ok(false);
+        }
+    }
+    Ok(!closed_to_ai_account(state, user_id, channel).await)
+}
+
+/// Whether a room somebody was banned from just now was open to them until
+/// then. It decides only who is told, never who may open a room. Where the
+/// voice parents cannot be followed, the room's own gate answers.
+pub(crate) async fn was_open_before_ban(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
+    match voice_tree_allows(state, user_id, channel_id).await? {
+        Some(open) => Ok(open),
+        None => own_channel_role_allows(state, user_id, channel_id).await,
+    }
+}
+
+/// Whether `child_id`, a room inside the voice room `parent_id`, was open to
+/// somebody who could open the parent, leaving out any ban on the parent: that
+/// one is new, or was looked at when the parent was itself the child. It
+/// decides only who is told about a breakout, never who may open one.
+pub(crate) async fn breakout_link_was_open(state: &AppState, user_id: i64, parent_id: &str, child_id: &str) -> Result<bool> {
+    let blacklist = state
+        .get_blacklist()
+        .await
+        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
+    Ok(blacklist.is_channel_banned(child_id, user_id).await.is_none()
+        && own_channel_role_allows(state, user_id, child_id).await?
+        && (is_member(state, user_id, parent_id).await? || state.is_admin(user_id).await))
 }
 
 async fn require_rules_for_mutation(

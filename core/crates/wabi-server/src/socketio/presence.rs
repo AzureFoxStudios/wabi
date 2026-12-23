@@ -188,7 +188,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "serverMembers": server_members,
         "emotes": [],
         "emojis": [],
-        "roleDefinitions": server_role_catalog()["roles"],
+        "roleDefinitions": role_catalog_for(&state, manages_lore_roles(&state, &socket).await)["roles"],
         "voiceState": voice_state,
         "messagePurgeVersion": 0,
         "session": { "sessionId": socket.id.to_string() },

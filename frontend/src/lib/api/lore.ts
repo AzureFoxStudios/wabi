@@ -1149,6 +1149,8 @@ export async function getLorePromotesForMessage(token: string, messageId: string
 //
 // Socket contract (server is source of truth; this file only drives it):
 // - emit `lore-roles-list` → server replies `lore-roles-updated` { roles, defaultPolicy }
+// - after every change the server sends `lore-roles-updated` to the owner and admins only;
+//   other members get `lore-roles-changed` {}, guests get nothing
 // - emit `lore-roles-upsert` { id?, name, description, capabilities }
 //     → `lore-roles-updated` or `lore-roles-error` { requestId?, error }
 // - emit `lore-roles-delete` { id } → same acks
@@ -1249,7 +1251,7 @@ function normalizeLoreRolesState(payload: any): LoreRolesState | null {
 
 /**
  * Emit a lore-roles request, then resolve with the next correlated ack.
- * `lore-roles-updated` is also a broadcast, so it is accepted even when it
+ * `lore-roles-updated` is also sent to every admin after a change, so it is accepted even when it
  * carries no requestId; `lore-roles-error` is only accepted for this request
  * (or when it carries no requestId at all).
  */

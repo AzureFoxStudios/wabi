@@ -438,7 +438,7 @@ async fn set_bot_channel_access(
         crate::socketio::announce_new_shared_members(&state, &req.channel_id, req.bot_user_id as i64);
     } else if !req.allow && member {
         state.wdb.remove_channel_member(&req.channel_id, req.bot_user_id).await?;
-        crate::socketio::announce_hidden_after_loss(&state, vec![req.channel_id.clone()], Some(req.bot_user_id as i64));
+        crate::socketio::announce_hidden_after_loss(&state, vec![req.channel_id.clone()], Some(req.bot_user_id as i64), Default::default());
     }
     if !req.allow {
         // A later re-grant starts trigger-only again.

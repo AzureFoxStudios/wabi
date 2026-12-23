@@ -186,6 +186,14 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
         }),
     );
 
+    // Its breakouts are shown only to people who were let in, so whoever comes
+    // in while they are open learns of them now.
+    let breakouts = state.breakout_rooms.read().await.get(&channel_id).cloned().unwrap_or_default();
+    if !breakouts.is_empty() {
+        let seen = rooms_seen(&state.app, &io, Some(user_id_num), breakouts.iter().map(|room| room.id.clone()).collect()).await;
+        emit_breakout_rooms(&io, &seen, None, &channel_id, "breakout-rooms-created", &breakouts, |room| &room.id);
+    }
+
     let participant_view = voice_participant_to_view(&participant);
     emit_voice_roster(&io, &state.app, &[channel_id.as_str()], Some(socket_id.as_str()), "voice-channel-joined", &json!({
         "channelId": channel_id,

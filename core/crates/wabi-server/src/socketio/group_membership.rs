@@ -383,7 +383,7 @@ async fn announce_group_membership(
         announce_new_shared_members(&state.app, id, added as i64);
     }
     if let Some(removed) = removed {
-        announce_hidden_after_loss(&state.app, vec![id.to_string()], Some(removed as i64));
+        announce_hidden_after_loss(&state.app, vec![id.to_string()], Some(removed as i64), HashSet::from([(removed as i64, id.to_string())]));
     }
     Ok(channel)
 }

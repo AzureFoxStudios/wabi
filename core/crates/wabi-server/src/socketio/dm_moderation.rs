@@ -275,7 +275,7 @@ async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id
         app.conversation_hidden.delete_for(channel_id, &leaving, before, &boards)
             .map_err(crate::channel_access::marks_unreadable)?;
     }
-    close_channel_for_user(io, app, channel_id, user_id, false).await;
+    close_channel_for_user(io, app, channel_id, user_id, false, false).await;
     // The delete is done. If the erase stops halfway, the minute sweep or the
     // next start ends it, and nobody can open the chat meanwhile.
     if let Err(error) = crate::conversation_erase::finish_part(app, channel_id).await {

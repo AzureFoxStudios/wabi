@@ -210,11 +210,22 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
         _ => false,
     };
+    // Who sees the rooms until now, worked out before anybody has to wait, and
+    // only for somebody the role gate below can let through.
+    let staff = match socket.extensions.get::<SioIdentity>().filter(|handshake| !handshake.is_guest).map(|handshake| handshake.user_id) {
+        Some(user_id) => state.app.is_admin(user_id).await || state.app.has_role(user_id, "Moderator").await,
+        None => false,
+    };
+    let mut rooms: Vec<String> = channels.iter().flat_map(|entry| [entry.get("id"), entry.get("parentId")])
+        .flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if writer_wanted { rooms.extend(breakout_ids(&state.app).await); }
+    let seen = if staff { Some(rooms_seen(&state.app, &io, None, rooms.clone()).await) } else { None };
     let (_shared_membership, membership) = if writer_wanted {
         (None, Some(state.app.membership_gate.write().await))
     } else {
         (Some(state.app.membership_gate.clone().read_owned().await), None)
     };
+    let seen = match seen { Some(seen) => Some(confirm_seen(seen, &state.app, &io, &rooms).await), None => None };
     let (shared_only, relinked) = reorder_batch_links(&state, channels).await;
 
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
@@ -254,6 +265,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             return;
         }
     }
+    let seen = match seen { Some(seen) => seen, None => rooms_seen(&state.app, &io, None, rooms.clone()).await };
     // Held from the loop check through the last write: an opposing move from
     // another socket must check against this batch's tree, not the one before.
     let tree = state.app.channel_tree_lock.lock().await;
@@ -278,6 +290,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             return;
         }
     };
+    let mut moved: HashSet<String> = HashSet::new();
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
@@ -285,6 +298,10 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         };
         let position = entry.get("position").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
         let parent_id = entry.get("parentId").and_then(|v| v.as_str());
+        if !matches!(state.app.wdb.get_channel(&id).await,
+            Ok(Some(stored)) if stored.position == position && stored.parent_id.as_deref() == parent_id) {
+            moved.insert(id.clone());
+        }
 
         // Single durable event per channel, routed through `update_channel`
         // so it lands as `channel_updated` — the event type the channels
@@ -316,15 +333,15 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     drop(tree);
     if membership.is_some() {
         for id in &relinked {
-            crate::socketio::evict_channel_disallowed(&io, &state.app, id).await;
+            crate::socketio::evict_channel_disallowed(&io, &state.app, id, &seen).await;
         }
-        crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
+        crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None, &seen).await;
         for id in &relinked {
             refresh_voice_after_relink(&state, &io, id).await;
         }
     }
     drop(membership);
-    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;
+    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id, Some(&seen)).await;
 
     let reordered: Vec<Value> = channels.iter().map(|entry| {
         // Always include parentId (null clears folder membership). Omitting it
@@ -337,6 +354,12 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         })
     }).collect();
 
+    drop(_shared_membership);
+    // The caller sees every room it sent. Everybody else hears of their own.
+    // Only a voice link changes who sees a room, so only then is it asked again.
+    if !relinked.is_empty() { emit_rooms_gained(&io, &state.app, &seen, &rooms).await; }
+    let sees = if relinked.is_empty() { seen } else { seen_after_change(seen, &state.app, &io, breakout_ids(&state.app).await.into_iter().chain(relinked)).await };
+    emit_channels_reordered(&io, &state.app, &sees, Some(&socket.id.to_string()), &reordered, &moved).await;
+    // Last, so that its answer means everybody was told.
     let _ = socket.emit("channels-reordered", &json!({"channels": reordered}));
-    let _ = io.broadcast().emit("channels-reordered", &json!({"channels": reordered})).await;
 }
