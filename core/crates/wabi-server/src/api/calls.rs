@@ -181,6 +181,7 @@ async fn create_session(
             require_principal(&state, uid as i64).await?;
         }
     }
+    crate::api::conversation_bots::admit_call(&state, auth.user_id, &chat_of(&scope)?, "call_start").await?;
     if let Some(existing) = state.wdb.get_call_session(&req.session_id).await? {
         // Authorize against persisted ownership before considering the new hint.
         refuse_private_outsider(&state, auth.user_id, &existing).await?;
@@ -250,6 +251,7 @@ async fn join_session(
     let session = require_session(&state, auth.user_id, &id).await?;
     require_membership_revision(&state, &session.channel_id, &epoch).await?;
     refuse_timed_out(&state, auth.user_id, &session.channel_id).await?;
+    crate::api::conversation_bots::admit_call(&state, auth.user_id, &chat_of(&session.channel_id)?, "call_join").await?;
     if !session.active {
         return Err(AppError::Conflict("Call has ended".into()));
     }
@@ -365,6 +367,7 @@ async fn emit_signal(
     let session = require_session(&state, auth.user_id, &id).await?;
     require_participant(&state, &session, auth.user_id as u64).await?;
     refuse_timed_out(&state, auth.user_id, &session.channel_id).await?;
+    crate::api::conversation_bots::admit_call(&state, auth.user_id, &chat_of(&session.channel_id)?, "call_signal").await?;
     if !matches!(
         req.signal_type.as_str(),
         "offer" | "answer" | "ice" | "mute" | "unmute" | "video"

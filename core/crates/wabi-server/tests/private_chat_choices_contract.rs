@@ -839,6 +839,67 @@ async fn bots_work_in_a_private_chat_only_while_its_people_allow_it() {
     }
 }
 
+/// A bot can put no file into a chat message, so a file it uploads there is work
+/// on its own, and so is a call it opens.
+#[tokio::test]
+async fn a_bot_uploads_and_calls_in_a_private_chat_only_while_its_people_allow_it() {
+    let s = Server::start().await;
+    let group = "group-files";
+    s.state.wdb.create_group(group, "g", s.anna, &[s.anna, s.ben, s.bot]).await.unwrap();
+    let dm = s.dm(s.anna, s.bot).await;
+    let [low, high] = if format!("user-{}", s.anna) < format!("user-{}", s.bot) { [s.anna, s.bot] } else { [s.bot, s.anna] };
+    let direct = format!("dm:user-{low}:user-{high}");
+    let file = |room: &str, album: bool| json!({"fileName": "b.txt", "fileSize": 0, "mimeType": "text/plain", "channelId": room, "forAlbum": album});
+    let call = |id: &str, room: &str| json!({"session_id": id, "channel_id": room, "call_type": "audio-call", "max_participants": 2, "transport": "wabidb"});
+    let tries = |room: &'static str| vec![
+        ("file_upload", "/upload/resumable/init", file(room, false)),
+        ("file_upload", "/upload/resumable/init", file(room, true)),
+        ("call_start", "/calls/sessions", call(&format!("channel:{room}"), room)),
+    ];
+    let mut shut = tries(group);
+    shut.push(("file_upload", "/upload/resumable/init", file(&dm, true)));
+    shut.push(("call_start", "/calls/sessions", call(&direct, &dm)));
+    let mut through = vec![];
+    for (what, path, body) in shut {
+        let (status, answer) = s.call("POST", path, s.bot, body.clone()).await;
+        let refused = status == StatusCode::FORBIDDEN && answer["error"].as_str().is_some_and(|text| text.contains("only when its members turn it on"));
+        let logged = audit(&s).lines().any(|line| line.contains("workspace_write_refused") && line.contains(&format!("\"{what}\"")));
+        if !refused || !logged {
+            through.push(format!("{body} -> {status} {answer}"));
+        }
+    }
+    assert!(through.is_empty(), "the bot got past the switch:\n{}", through.join("\n"));
+    assert!(s.state.wdb.get_call_session(&format!("channel:{group}")).await.unwrap().is_none());
+    assert!(s.state.wdb.get_call_session(&direct).await.unwrap().is_none());
+
+    // A person is not asked, and the bot may not join their call either.
+    let started = call(&format!("channel:{group}"), group);
+    assert_eq!(s.call("POST", "/calls/sessions", s.ben, started).await.0, StatusCode::OK);
+    let join = format!("/calls/sessions/channel:{group}/join");
+    let as_bot = json!({"stable_user_id": format!("user-{}", s.bot)});
+    assert_eq!(s.call("POST", &join, s.bot, as_bot.clone()).await.0, StatusCode::FORBIDDEN);
+    s.upload(group, s.ben, b"a person's").await;
+
+    let switch = format!("/conversation-bot-workspace/{group}");
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    let (_, opened) = s.call("POST", "/upload/resumable/init", s.bot, file(group, false)).await;
+    let (id, token) = (opened["uploadId"].clone(), opened["uploadToken"].clone());
+    assert!(id.is_string(), "{opened}");
+    assert_eq!(s.call("POST", &join, s.bot, as_bot).await.0, StatusCode::OK);
+    // Switched off between the start and the end of an upload: the file does not arrive.
+    let finish = json!({"uploadId": id, "uploadToken": token});
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": false})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/upload/resumable/complete", s.bot, finish.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/upload/resumable/complete", s.bot, finish).await.0, StatusCode::OK);
+
+    // A community room does not ask it.
+    let room = s.state.wdb.create_channel("voice", ChannelKind::Voice, s.owner, false).await.unwrap();
+    s.state.wdb.add_channel_member(&room, s.bot, MemberRole::Member).await.unwrap();
+    assert_eq!(s.call("POST", "/calls/sessions", s.bot, call("free", &room)).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/upload/resumable/init", s.bot, file(&room, false)).await.0, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn switching_bots_off_waits_for_a_write_that_was_let_in() {
     let s = Server::start().await;

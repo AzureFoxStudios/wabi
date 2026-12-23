@@ -105,6 +105,15 @@ pub async fn refuse_private_outsider(state: &AppState, uid: i64, session: &CallS
     Ok(())
 }
 
+/// The DM of the two people of a direct call, which need not exist; for every
+/// other call its room.
+pub fn chat_of(scope: &str) -> Result<String> {
+    Ok(match direct_pair(scope)? {
+        Some([first, second]) => format!("dm-user-{first}-user-{second}"),
+        None => scope.to_owned(),
+    })
+}
+
 pub async fn require_participant(state: &AppState, session: &CallSession, uid: u64) -> Result<()> {
     if !session.active
         || !state
