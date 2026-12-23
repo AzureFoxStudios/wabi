@@ -194,8 +194,49 @@ try {
 	await page.locator('.note-heading').waitFor();
 	await padWindow.close();
 
+	// A chat takes what is being written along when it floats and when it docks: the new editor opens
+	// before the old one is gone. Sending comes last, once the old one has taken itself down.
+	await page.evaluate(async () => {
+		const { channels } = await import('/src/lib/channelStore.ts');
+		let all; channels.subscribe(value => { all = value; })();
+		(await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel();
+		(await import('/src/lib/channelDockPanels.ts')).openChannelInDock(all.find(channel => channel.type === 'text'));
+	});
+	const chatDock = page.locator('.right-panel'), chatFloat = page.locator('.float[data-panel-id^="channel:"]');
+	const field = place => place.locator('.composer__input');
+	await field(chatDock).fill('What goes in first?');
+	await field(chatDock).press('Enter');
+	const asked = chatDock.locator('.message').filter({ hasText: 'What goes in first?' }).first();
+	await asked.waitFor();
+	await asked.hover();
+	await asked.getByRole('button', { name: /more/i }).first().click();
+	await page.getByRole('menuitem', { name: 'Reply', exact: true }).click();
+	await field(chatDock).fill('The tall jars, then');
+	await chatDock.locator('.composer input[type="file"]').first().setInputFiles({ name: 'kiln-plan.txt', mimeType: 'text/plain', buffer: Buffer.from('shelf one') });
+	const draftIn = async place => {
+		await field(place).waitFor();
+		assert.equal(await field(place).inputValue(), 'The tall jars, then', 'the text came along');
+		await place.locator('.reply-bar').getByText('What goes in first?').waitFor();
+		await place.locator('.composer').getByText('kiln-plan.txt').first().waitFor();
+	};
+	await draftIn(chatDock);
+	await chatDock.getByRole('button', { name: 'Float over the page', exact: true }).click();
+	await draftIn(chatFloat);
+	await page.waitForTimeout(400);
+	await draftIn(chatFloat);
+	await chatFloat.getByRole('button', { name: /beside/i }).click();
+	await draftIn(chatDock);
+	await page.waitForTimeout(400);
+	await chatDock.locator('.composer__send').click();
+	await page.waitForFunction(() => document.querySelector('.right-panel .composer__input')?.value === '');
+	const sent = chatDock.locator('.message').filter({ hasText: 'The tall jars, then' });
+	await sent.first().waitFor();
+	assert.equal(await sent.count(), 1, 'it is sent once');
+	await chatDock.locator('.message').filter({ hasText: 'kiln-plan.txt' }).first().waitFor();
+	assert.equal(await chatDock.locator('.reply-bar').count(), 0);
+
 	assert.deepEqual(errors, [], 'no uncaught errors');
-	console.log('PASS: floating panels drag, cancel, snap, nudge, persist, dock and open in a window of their own; the Scratchpad floats and goes back with its words');
+	console.log('PASS: floating panels drag, cancel, snap, nudge, persist, dock and open in a window of their own, with their drafts; the Scratchpad floats and goes back with its words');
 } catch (error) {
 	await page?.screenshot({ path: `${scratch}/failure.png` }).catch(() => {});
 	console.error(`Evidence: ${scratch}`);
