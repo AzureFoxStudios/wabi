@@ -306,7 +306,7 @@ if (wanted.includes('back')) {
 			const now = await look(here, server);
 			report.back[title] = { starts: true, seconds: Math.round(server.readyMs) / 1000 };
 			say(`BACK ${title}: the old version starts after ${Math.round(server.readyMs)} ms`);
-			compare(`back ${title}`, who, seen, now, seen === before ? announced.bySelf : announced.back);
+			compare(`back ${title}`, who, seen, now, seen === before ? announced.backAtOnce : announced.back);
 			await stop(server);
 			if (accepted_) allThere(`back ${title}`, home, accepted_);
 			if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
