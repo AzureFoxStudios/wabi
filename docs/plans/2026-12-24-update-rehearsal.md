@@ -2,7 +2,7 @@
 
 24 December 2026. From the version that runs on the live server (`f66c6aa`) to
 the audit branch at `50d45c96`, and back; then once more, shorter, with the newest state of that
-branch (`04f56fac`). The first rehearsal was a day earlier: [23 December](2026-12-23-update-rehearsal.md).
+branch (`dce03f76`). The first rehearsal was a day earlier: [23 December](2026-12-23-update-rehearsal.md).
 What it explains in detail (missing files, keys) is not repeated here.
 Everything was done by an AI agent with made-up people and made-up content on a test
 machine, in a network without any way out. Nothing touched the live server.
@@ -10,7 +10,7 @@ machine, in a network without any way out. Nothing touched the live server.
 ## In plain words
 
 - **The update goes well.** No message, file, vote or setting was lost, there and back.
-- **The first start takes about three seconds longer than usual** with 100,000 messages, once. The server counts the forum votes again. After that it starts as before.
+- **The first start takes about two seconds longer than usual** with 100,000 messages, once. The server counts the forum votes again. After that it starts as before.
 - **Going back became easier.** After an ordinary stop the old version now always starts. Only after a crash, soon after somebody added a picture to an album, it does not.
 - **The backup right before the update is still the only way to get everything exactly as it was.**
 - **Tell your people one thing: old messages can be read again.** Before, a room showed its last 100 messages. Now everybody who may enter a room, guests too, can read back to the first message it still keeps.
@@ -25,7 +25,7 @@ machine, in a network without any way out. Nothing touched the live server.
    - Are there old rooms that new members or guests should not read back to the beginning? Set who may enter them, or how long they keep messages, now.
 2. **Write down which version runs now.** You need it to go back.
 3. **Stop the server and copy its data**, all of it, never single files: [the stopped backup](../deployment/BACKUP_AND_RECOVERY.md#safest-supported-backup-stop-copy-start). This takes longer than the update.
-4. **Put the new version in place and start it.** Give the first start time and do not stop it: 
+4. **Put the new version in place and start it.** Give the first start time, and do not stop it:
 
    | Messages on the server | First start | Every later start | Old version |
    |---|---|---|---|
@@ -184,15 +184,16 @@ Each has a rule with its document in `scripts/update-rehearsal/announced.mjs`. N
 
 ## Once more with the newest state
 
-The audit branch at `04f56fac`, with the closing of the audit list and the final review in it. The short rehearsal
-(`--messages 2000`), all parts, there and back:
+The audit branch at `dce03f76`, with the closing of the audit list, the final review and the repairs of the second walk in it. The short
+rehearsal (`--messages 2000`), all parts, there and back. (It was also run at `04f56fac`, with the same result.)
 
-- **No difference that no document announces**, in any part. Everything stored was compared 40 times. 2,707 of 2,707 messages were there after the hard kills.
+- **No difference that no document announces**, in any part. Everything stored was compared 40 times. 2,668 of 2,668 messages were there after the hard kills.
 - **One new meant difference:** an album of a private chat answers outsiders "not found" and no longer "access denied", so nobody can count such albums ([the closing page](../audits/2026-12-24-audit-closing.md)).
 - **All 43 kinds of damage were noticed** here too.
+- **A bot key that was renewed while the old version ran** is not called an old key after going forward again.
 - **Refused after a crash:** the old version did not start, the new one was started and stopped once, and then the old one started with everything in place.
-- **Start:** 0.12 s with 2,000 messages, 0.09 s the second time.
-- **Speed,** a shorter check with 20,000 messages and up to seven rounds: the same picture. Deleting a message with a file took 18 ms there (old: 1.8), so the time does grow with the number of messages. Memory after the start: 54 MB (old: 50).
+- **Start:** a tenth of a second with 2,000 messages.
+- **Speed,** a shorter check at `04f56fac` with 20,000 messages and up to seven rounds: the same picture. Deleting a message with a file took 18 ms there (old: 1.8), so the time does grow with the number of messages. Memory after the start: 54 MB (old: 50).
 
 **New in this state: each account has a budget for what it sends over the live connection.** A person does not reach it.
 A program that never pauses does: after about 300 messages in one go it gets one through every 20 ms, and after about 200 pages
