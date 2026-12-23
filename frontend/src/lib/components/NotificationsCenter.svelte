@@ -32,9 +32,8 @@
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import ActivityStageHeader, { type ActivityFilter } from './ActivityStageHeader.svelte';
-	export let error = '';
 
-	const dispatch = createEventDispatcher<{ openDm: { channelId: string }; message: User; settings: void; openChannel: { channelId: string } }>();
+	const dispatch = createEventDispatcher<{ openDm: { channelId: string }; settings: void; openChannel: { channelId: string } }>();
 	const HEADER_OWNER = 'activity';
 	let filter: ActivityFilter = 'all';
 	let serverFilter = 'all';
@@ -189,7 +188,7 @@
 		props: { value: filter, counts, onchange: (next: ActivityFilter) => (filter = next) },
 		actions: headerActions
 	});
-	$: shownError = error || actionError;
+	$: shownError = actionError;
 </script>
 
 <main class="activity" aria-label={$_('shell.mobile.activity')}>

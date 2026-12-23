@@ -15,7 +15,7 @@
 	let hubView: 'overview' | 'people' = 'overview';
 	export let welcome = false;
 
-	const dispatch = createEventDispatcher<{ back: void; browse: void; openRoom: void; messages: void; members: void; settings: void; profileSettings: void; manage: void; complete: void }>();
+	const dispatch = createEventDispatcher<{ openRoom: void; settings: void; manage: void; complete: void }>();
 	$: serverName = $currentSavedServer?.effectiveName || (() => {
 		try { return new URL(getServerUrl()).hostname; } catch { return $_('server_hub.this_server'); }
 	})();
@@ -47,7 +47,7 @@
 		{#if welcome || hubView === 'overview'}
 			<ReceptionBoard mode={welcome ? 'welcome' : 'desk'} on:openRoom={() => { finishWelcome(); dispatch('openRoom'); }} />
 		{:else}
-			<div class="hub-people"><UserListTab on:openSettings={() => dispatch('profileSettings')} /></div>
+			<div class="hub-people"><UserListTab /></div>
 		{/if}
 	</div>
 </section>

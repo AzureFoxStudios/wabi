@@ -10,7 +10,7 @@
 	import { _ } from '$lib/i18n';
 	import './UserListTabImpl.css';
 	import { get, type Readable } from 'svelte/store';
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { users, serverMembers, currentUser, currentChannel, channels, createDM, joinChannel, socket, roleDefinitions, voiceChannelMembers, typingUsers } from '$lib/socket';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
@@ -146,7 +146,6 @@
 	let showProfile = false;
 	let listRoot: HTMLElement | null = null;
 	let friendActionBusy = false;
-	const dispatch = createEventDispatcher<{ openSettings: void }>();
 	let friendSearchQuery = '';
 	let peopleShow: PeopleShow = 'all';
 	let peopleGrouping: PeopleGrouping = 'place';
@@ -789,6 +788,5 @@
 		anchorElement={profileAnchor}
 		isOwnProfile={Boolean(profileUser && isCurrentUserEntry(profileUser, $currentUser))}
 		on:close={closeProfile}
-		on:openFullProfile={() => dispatch('openSettings')}
 	/>
 </div>

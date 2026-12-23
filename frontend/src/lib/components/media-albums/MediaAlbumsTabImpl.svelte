@@ -1065,11 +1065,11 @@
 									canDrag={canDragReorderItems}
 									{deletingItemId}
 									canDeleteItem={canDeleteItem}
-									on:open={() => void openSelectedAlbumViewerAtItem(item)}
+									onOpen={() => void openSelectedAlbumViewerAtItem(item)}
 									onDelete={() => void removeItem(item.id)}
-									on:dragstart={() => (draggingItemId = item.id)}
-									on:dragend={() => (draggingItemId = null)}
-									on:drop={() => void handleItemDrop(item.id)}
+									onDragStart={() => (draggingItemId = item.id)}
+									onDragEnd={() => (draggingItemId = null)}
+									onDrop={() => void handleItemDrop(item.id)}
 								/>
 							{/each}
 					{/if}
