@@ -11,11 +11,11 @@ interface HistoryViewOptions {
 
 const HIGHLIGHT_MS = 2000;
 
-/** While one room gives way to the next, the pane that leaves is still there, with the same rows. */
+/** While one room gives way to the next, the pane that leaves is still there, before or after the new one; Svelte makes it inert. */
 const panesIn = (container: HTMLElement) => container.querySelectorAll<HTMLElement>(':scope > .messages-pane');
 function rowsIn(container: HTMLElement): HTMLElement[] {
-	const panes = panesIn(container);
-	return [...(panes[panes.length - 1] ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
+	const pane = [...panesIn(container)].find((candidate) => !candidate.inert);
+	return [...(pane ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
 }
 const idOf = (row: HTMLElement) => row.dataset.messageId ?? '';
 

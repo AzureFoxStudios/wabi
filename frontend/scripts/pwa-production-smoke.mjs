@@ -74,14 +74,21 @@ try {
   }, precache.assets);
   assert.equal(assetCount, precache.assets.length, 'all lazy application assets were cached');
   assert.ok(unvisitedAsset, 'a lazy chunk had not yet been visited');
-  const offlineAssetFailures = [];
-  page.on('requestfailed', request => {
-    if (new URL(request.url()).pathname.startsWith('/_app/immutable/')) offlineAssetFailures.push(request.url());
-  });
   await context.setOffline(true);
+  // A file counts as missing when it never arrived. The browser may break off one request for a
+  // script and ask again; what it said the first time is in the message and in the log.
+  const failedAssets = new Map(), arrivedAssets = new Set();
+  const isAsset = request => new URL(request.url()).pathname.startsWith('/_app/immutable/');
+  page.on('requestfailed', request => {
+    if (isAsset(request)) failedAssets.set(request.url(), request.failure()?.errorText ?? 'no reason given');
+  });
+  page.on('requestfinished', request => { if (isAsset(request)) arrivedAssets.add(request.url()); });
   const offlineResponse = await page.reload({ waitUntil: 'load' });
   assert.equal(offlineResponse?.status(), 200, 'offline navigation returns the cached app shell');
-  assert.deepEqual(offlineAssetFailures, [], 'the offline shell loaded its application assets');
+  const missingAssets = () => [...failedAssets].filter(([url]) => !arrivedAssets.has(url)).map(([url, reason]) => `${url}: ${reason}`);
+  for (let waited = 0; waited < 5000 && missingAssets().length; waited += 100) await page.waitForTimeout(100);
+  if (failedAssets.size) console.log('Offline requests that failed at first:', JSON.stringify([...failedAssets]));
+  assert.deepEqual(missingAssets(), [], 'the offline shell loaded its application assets');
   const unvisitedOfflineStatus = await page.evaluate(async (path) => (await fetch(path)).status, unvisitedAsset);
   assert.equal(unvisitedOfflineStatus, 200, 'an unvisited lazy chunk loads from cache offline');
   assert.ok(await page.locator('body').innerText(), 'offline shell rendered');
