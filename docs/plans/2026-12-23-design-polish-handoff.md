@@ -5,7 +5,8 @@ that lift out and open in their own windows. `claude/bold-pasteur-gfch5s` is mer
 `b8c451880`, and this branch is meant to go into it. The small branch
 `fix/desktop-questions-and-whiteboard` is already merged there.
 
-This branch is not merged or deployed. Both need the owner's explicit go-ahead.
+It was merged into `claude/bold-pasteur-gfch5s` at `cd967a2` on 23 December 2026, after the owner's "Add the new look".
+It is not in `main` and not deployed; both need the owner's explicit go-ahead.
 
 ## What is new since `df6b4e540`
 
