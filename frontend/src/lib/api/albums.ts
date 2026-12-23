@@ -1,6 +1,7 @@
 import { getApiBase, fetchWithTimeout, safeJsonParse } from './utils';
 import { fetchChannel } from './channelAccess';
 import { whenServerHasTime } from './busyServer';
+import { getStoredDbUserId } from '../authSession';
 
 export type MediaAlbumScopeType = 'channel' | 'dm';
 
@@ -185,17 +186,27 @@ export async function addMediaAlbumItem(
 		attachmentMime?: string | null;
 		messageId?: string | null;
 		caption?: string | null;
-	}
+	},
+	/** Asked before every try: Stop, or whoever asked is gone. */
+	wanted: { signal?: AbortSignal; isCurrent?: () => boolean } = {}
 ): Promise<MediaAlbumItem> {
+	// This sign-in belongs to this server and account: a later try must not take it to another one.
+	const server = getApiBase();
+	const account = getStoredDbUserId(server);
 	// Many pictures at once are added one after the other, fast enough to meet the server's limit.
-	const res = await whenServerHasTime(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items`, {
-		method: 'POST',
-		headers: {
-			Authorization: `Bearer ${token}`,
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify(payload)
-	}));
+	const res = await whenServerHasTime(async () => {
+		if (wanted.signal?.aborted || wanted.isCurrent?.() === false || getApiBase() !== server || getStoredDbUserId(server) !== account) {
+			throw new Error('Upload context changed');
+		}
+		return fetchWithTimeout(`${server}/api/albums/${albumId}/items`, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json'
+			},
+			body: JSON.stringify(payload)
+		});
+	}, wanted.signal);
 	if (!res.ok) {
 		const payload = await res.json().catch(() => ({} as Record<string, any>));
 		const code = typeof payload.code === 'string' ? payload.code : null;

@@ -389,7 +389,7 @@
 						<div class="ll-section-head"><h3 id="ll-conflicts">{$_('lore_local.conflicts_title')}<span class="w-count">{conflicts.length}</span></h3>
 							{#if conflicts.length > 1}
 								<div class="ll-actions">
-									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
+									<button class="w-btn w-btn--sm" disabled={busy || !mayPublish || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
 									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(useAllServer)}>{$_('lore_local.use_all_server')}</button>
 								</div>
 							{/if}
@@ -401,7 +401,7 @@
 									<span class="ll-kind" data-kind="conflict">{$_('lore_local.kind_conflict')}</span>
 									<span class="ll-path">{change.path}</span>
 									<span class="ll-actions">
-										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
+										<button class="w-btn w-btn--sm" disabled={busy || !mayPublish || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
 										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(() => useServer(change))}>{$_('lore_local.use_server')}</button>
 										{@render fileMenu(change)}
 									</span>
@@ -442,7 +442,7 @@
 								<p class="ll-meta">{$_('lore_local.publishing', { values: { done: progress.done, total: progress.total } })}</p>
 							{/if}
 							<label class="ll-label" for="ll-summary">{$_('lore_local.summary_label')}</label>
-							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
+							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || !mayPublish || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
 							<div class="ll-publish-row">
 								<p class="ll-meta">{!stagedCount ? $_('lore_local.hint_select') : !summary.trim() ? $_('lore_local.hint_summary') : $_('lore_local.publish_note')}</p>
 								<button class="w-btn" class:w-btn--primary={primary === 'publish'} disabled={busy || !canPublish} onclick={() => perform(publish)}>{busy && progress?.verb === 'publishing' ? $_('lore_local.working') : stagedCount ? plural('publish_action', stagedCount) : $_('lore_local.publish')}</button>
