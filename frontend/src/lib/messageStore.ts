@@ -18,6 +18,7 @@ import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, E2EE_READ, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
+import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { showToast } from './toast';
 import { encryptionFailureText } from './e2eeSendFailure';
 
@@ -41,7 +42,9 @@ const e2eeSeenText = new Map<string, string>();
  */
 channelMessages.subscribe((state) => {
 	let liveCiphertextKeys: Set<string> | null = e2eeSeenText.size ? new Set() : null;
-	for (const [channelId, messages] of Object.entries(state)) {
+	for (const [held, messages] of Object.entries(state)) {
+		// Two views of a room hold the same message: it is opened once, for both.
+		const channelId = roomOf(held);
 		for (const message of messages) {
 			const ciphertext = typeof message?.text === 'string' ? message.text : '';
 			if (!ciphertext.startsWith(E2EE_MESSAGE_PREFIX)) continue;
@@ -54,9 +57,7 @@ channelMessages.subscribe((state) => {
 			e2eeSeenText.set(scanKey, ciphertext);
 			void prepareIncomingE2eeMessage(channelId, message)
 				.then((prepared) => {
-					channelMessages.update((current) => {
-						const list = current[channelId];
-						if (!list) return current;
+					channelMessages.update((current) => inRuns(current, runsOf(channelId), (list) => {
 						let changed = false;
 						const next = list.map((candidate) => {
 							const sameIdentity = candidate.id === message.id ||
@@ -65,8 +66,8 @@ channelMessages.subscribe((state) => {
 							changed = true;
 							return prepared;
 						});
-						return changed ? { ...current, [channelId]: next } : current;
-					});
+						return changed ? next : list;
+					}));
 				})
 				.catch((error) => console.warn('[e2ee] Message hydration failed', error))
 				.finally(() => e2eeHydrating.delete(key));
@@ -79,17 +80,33 @@ channelMessages.subscribe((state) => {
 	}
 });
 
-export function channelMessagesStore(channelId: string): Readable<Message[]> {
-	if (!channelId) return readable([]);
+/**
+ * A page of messages with its envelopes opened, so that it is drawn once, in its final height. One
+ * that takes longer than this stays closed and is opened after it was drawn, like any other.
+ */
+const PAGE_OPENS_WITHIN_MS = 1500;
+export async function openEnvelopes(channelId: string, messages: Message[], within = PAGE_OPENS_WITHIN_MS): Promise<Message[]> {
+	const opened = [...messages];
+	const all = Promise.all(messages.map(async (message, at) => {
+		opened[at] = await prepareIncomingE2eeMessage(channelId, message).catch(() => message);
+	}));
+	await Promise.race([all, new Promise((resolve) => setTimeout(resolve, within))]);
+	return [...opened];
+}
+
+/** `key` is a room (its latest end) or one view of it (historyRuns.ts). */
+export function channelMessagesStore(key: string): Readable<Message[]> {
+	if (!key) return readable([]);
 	// The slice only needs the global subscription while a view displays it.
 	// In particular, switching channels must not retain a subscription and
 	// message array for every channel visited during a long session.
-	const initial = get(channelMessages)[channelId] || [];
+	const initial = rowsAt(get(channelMessages), key) || [];
 	return readable<Message[]>(initial, (set) => {
 		let prev = initial;
 		return channelMessages.subscribe((map) => {
-			const next = map[channelId] || [];
-			if (next !== prev && !(map[channelId] === undefined && prev.length === 0)) {
+			const rows = rowsAt(map, key);
+			const next = rows || [];
+			if (next !== prev && !(rows === undefined && prev.length === 0)) {
 				prev = next;
 				set(next);
 			}
@@ -111,30 +128,31 @@ function computeOptimisticDeletionTime(channelId: string, timestamp: number): nu
 	return age < OPTIMISTIC_DELETE_WINDOW_MS ? Date.now() + (OPTIMISTIC_DELETE_WINDOW_MS - age) : undefined;
 }
 
-const ownMessageListeners = new Set<(channelId: string) => void>();
-/** Hear that this device just put a message of its own under a room. */
-export function onOwnMessageShown(listener: (channelId: string) => void): void {
-	ownMessageListeners.add(listener);
+/** Under which runs a message written here is put. messagePagination.ts leaves out a view that reads far back. */
+let runsForOwn: (channelId: string) => string[] = runsOf;
+export function placeOwnMessages(choose: (channelId: string) => string[]): void {
+	runsForOwn = choose;
 }
 
-function appendOptimisticMessage(channelId: string, message: Message): void {
-	channelMessages.update((msgs) => ({ ...msgs, [channelId]: [...(msgs[channelId] || []), message] }));
-	for (const listener of ownMessageListeners) listener(channelId);
+/** Add a row that only this device has. */
+export function addOwnRow(channelId: string, message: Message): void {
+	const keys = runsForOwn(channelId);
+	channelMessages.update((msgs) => inRuns(msgs, keys, (rows) => [...rows, message]));
 }
 function removeOptimisticMessage(channelId: string, messageId: string): void {
-	channelMessages.update((msgs) => ({ ...msgs, [channelId]: (msgs[channelId] || []).filter((m) => m.id !== messageId) }));
+	channelMessages.update((msgs) => inRuns(msgs, runsOf(channelId), (rows) =>
+		rows.some((m) => m.id === messageId) ? rows.filter((m) => m.id !== messageId) : rows));
 }
 function updateOptimisticMessage(channelId: string, matcher: (message: Message) => boolean, patch: Partial<Message>): void {
-	channelMessages.update((msgs) => {
-		const existing = msgs[channelId] || [];
+	channelMessages.update((msgs) => inRuns(msgs, runsOf(channelId), (existing) => {
 		let changed = false;
 		const nextMessages = existing.map((message) => {
 			if (!matcher(message)) return message;
 			changed = true;
 			return { ...message, ...patch };
 		});
-		return changed ? { ...msgs, [channelId]: nextMessages } : msgs;
-	});
+		return changed ? nextMessages : existing;
+	}));
 }
 
 /**
@@ -294,7 +312,7 @@ export async function sendMessage(
 			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
 		rememberE2eeRead(optimisticMessage, wireText, sent);
 	}
-	appendOptimisticMessage(channelId, optimisticMessage);
+	addOwnRow(channelId, optimisticMessage);
 
 	if (db && !online) {
 		const groupRealm = groupMembership.realm();
@@ -372,7 +390,7 @@ const pendingEdits = new Map<string, { channelId: string; previous: Partial<Mess
 function rememberPendingEdit(channelId: string, messageId: string): void {
 	// A second edit before the first is answered keeps the last state the server holds.
 	if (pendingEdits.has(messageId)) return;
-	const row = (get(channelMessages)[channelId] || []).find((m) => m.id === messageId) as any;
+	const row = findRow(get(channelMessages), channelId, messageId) as any;
 	if (!row) return;
 	pendingEdits.set(messageId, {
 		channelId,
@@ -445,14 +463,20 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	sock.emit('edit-message', { channelId, messageId, newText: wireText });
 }
 
-/** A row hidden by a delete the server has not yet answered, so a refusal can put it back. */
-const pendingDeletes = new Map<string, { channelId: string; row: Message; index: number; nextId?: string }>();
+/** A row hidden by a delete the server has not yet answered, and where it stood, so a refusal can put it back. */
+const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { index: number; nextId?: string }> }>();
 
 function rememberPendingDelete(channelId: string, messageId: string): void {
-	const rows = get(channelMessages)[channelId] || [];
-	const index = rows.findIndex((m) => m.id === messageId);
-	if (index < 0) return;
-	pendingDeletes.set(messageId, { channelId, row: rows[index], index, nextId: rows[index + 1]?.id });
+	const state = get(channelMessages);
+	const row = findRow(state, channelId, messageId);
+	if (!row) return;
+	const places = new Map<string, { index: number; nextId?: string }>();
+	for (const key of runsOf(channelId)) {
+		const rows = state[key] || [];
+		const index = rows.findIndex((m) => m.id === messageId);
+		if (index >= 0) places.set(key, { index, nextId: rows[index + 1]?.id });
+	}
+	pendingDeletes.set(messageId, { channelId, row, places });
 }
 
 /** The server removed this message (`message-deleted`): nothing to restore. */
@@ -465,13 +489,13 @@ export function rejectPendingDelete(messageId: string, error?: string): boolean 
 	const pending = pendingDeletes.get(messageId);
 	if (!pending) return false;
 	pendingDeletes.delete(messageId);
-	channelMessages.update((msgs) => {
-		const rows = msgs[pending.channelId] || [];
-		if (rows.some((m) => m.id === messageId)) return msgs;
-		const after = pending.nextId ? rows.findIndex((m) => m.id === pending.nextId) : -1;
-		const at = after >= 0 ? after : Math.min(pending.index, rows.length);
-		return { ...msgs, [pending.channelId]: [...rows.slice(0, at), pending.row, ...rows.slice(at)] };
-	});
+	channelMessages.update((msgs) => inRuns(msgs, [...pending.places.keys()].filter((key) => msgs[key]), (rows, key) => {
+		const place = pending.places.get(key)!;
+		if (rows.some((m) => m.id === messageId)) return rows;
+		const after = place.nextId ? rows.findIndex((m) => m.id === place.nextId) : -1;
+		const at = after >= 0 ? after : Math.min(place.index, rows.length);
+		return [...rows.slice(0, at), pending.row, ...rows.slice(at)];
+	}));
 	showToast(error || 'Message was not deleted.', 'error');
 	return true;
 }
@@ -510,7 +534,7 @@ export function _incrementUnreadCount(channelId: string, messageId: string): voi
 	// Only the first one marks the spot; later arrivals must not move the divider down.
 	if (!get(channelFirstUnread)[channelId]) channelFirstUnread.update((marks) => ({ ...marks, [channelId]: messageId }));
 }
-export function _appendOptimisticMessage(channelId: string, message: Message): void { appendOptimisticMessage(channelId, message); }
+export function _appendOptimisticMessage(channelId: string, message: Message): void { addOwnRow(channelId, message); }
 export function _removeOptimisticMessage(channelId: string, messageId: string): void { removeOptimisticMessage(channelId, messageId); }
 export function _updateOptimisticMessage(channelId: string, matcher: (message: Message) => boolean, patch: Partial<Message>): void {
 	updateOptimisticMessage(channelId, matcher, patch);

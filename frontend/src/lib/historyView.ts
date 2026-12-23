@@ -1,21 +1,27 @@
 /** The screen side of reading back: where a room's rows stand, and bringing one of them into view. */
-import type { HistoryView } from './messagePagination';
+import { get } from 'svelte/store';
+import { historyRun } from './historyRuns';
+import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryFailed, channelHistoryLoading, loadNewerHistory, loadOlderHistory, registerHistoryView, type HistoryView } from './messagePagination';
 
 interface HistoryViewOptions {
+	/** The view in the center, where links lead. */
+	center?: boolean;
 	container: () => HTMLElement | null | undefined;
 	following: () => boolean;
 	follow: (latest: boolean) => void;
 	gathers?: () => boolean;
 	endSearch?: () => void;
+	/** Put away what lies over the messages. */
+	reveal?: () => void;
 }
 
 const HIGHLIGHT_MS = 2000;
 
-/** While one room gives way to the next, the pane that leaves is still there, with the same rows. */
+/** While one room gives way to the next, the pane that leaves is still there, before or after the new one; Svelte makes it inert. */
 const panesIn = (container: HTMLElement) => container.querySelectorAll<HTMLElement>(':scope > .messages-pane');
 function rowsIn(container: HTMLElement): HTMLElement[] {
-	const panes = panesIn(container);
-	return [...(panes[panes.length - 1] ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
+	const pane = [...panesIn(container)].find((candidate) => !candidate.inert);
+	return [...(pane ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
 }
 const idOf = (row: HTMLElement) => row.dataset.messageId ?? '';
 
@@ -49,8 +55,9 @@ function overNextFrames(container: HTMLElement, place: () => void, done = () => 
 	requestAnimationFrame(again);
 }
 
-export function createHistoryView(options: HistoryViewOptions): HistoryView {
+function createHistoryView(options: HistoryViewOptions): HistoryView {
 	return {
+		center: options.center,
 		place() {
 			const container = options.container();
 			if (!container || options.following()) return null;
@@ -103,6 +110,54 @@ export function createHistoryView(options: HistoryViewOptions): HistoryView {
 			return true;
 		},
 		gathers: options.gathers,
-		endSearch: options.endSearch
+		endSearch: options.endSearch,
+		reveal() {
+			const container = options.container();
+			if (!options.reveal || !container || container.getClientRects().length) return false;
+			options.reveal();
+			return true;
+		},
+		writing() {
+			const surface = options.container()?.closest('.chat-container, .dm-conversation, .dm-message-view');
+			return Boolean(surface?.contains(document.activeElement));
+		}
+	};
+}
+
+/** Reading back in one view: which rows it shows, and loading on before their end is met. */
+export function createHistoryReader(options: HistoryViewOptions) {
+	const view = createHistoryView(options);
+	let channelId = '';
+	let key = '';
+	let leave = () => {};
+	let lastScrollTop = 0;
+	return {
+		/** Read this room ('' for none). Returns the key of its rows; empty for none. */
+		read(next: string): string {
+			if (next === channelId) return key;
+			leave();
+			channelId = next;
+			key = next ? historyRun(next) : '';
+			lastScrollTop = 0;
+			// The room before this one may have been read far back; this one starts at its end.
+			if (next) options.follow(true);
+			leave = next ? registerHistoryView(key, view) : () => {};
+			return key;
+		},
+		/** The reader scrolled: load on in the direction they are going. */
+		scrolled(target: HTMLElement): void {
+			const up = target.scrollTop < lastScrollTop;
+			const down = target.scrollTop > lastScrollTop;
+			lastScrollTop = target.scrollTop;
+			if (!key || get(channelHistoryLoading)[key] || get(channelHistoryFailed)[key]) return;
+			const near = Math.max(400, target.clientHeight);
+			if (up && target.scrollTop < near && get(channelHasMoreHistory)[key]) loadOlderHistory(key);
+			else if (down && target.scrollHeight - target.scrollTop - target.clientHeight < near && get(channelHasNewerHistory)[key]) loadNewerHistory(key);
+		},
+		stop(): void {
+			leave();
+			leave = () => {};
+			channelId = key = '';
+		}
 	};
 }

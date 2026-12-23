@@ -4,7 +4,7 @@
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
-	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, loadLatestHistory, retryHistory, showMessage, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
+	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderHistory, loadLatestHistory, retryHistory, showMessage, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
@@ -68,7 +68,6 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
-	import Skeleton from './ui/Skeleton.svelte';
 	import Icon from './ui/Icon.svelte';
 	import { addMediaAlbumItem, createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 	import { retentionClockShouldTick } from '$lib/messageRetentionClock';
@@ -126,8 +125,8 @@
 	export let messages: Message[];
 	export let channelId: string | null = null;
 	export let messageDomScope = '';
-	/** The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. */
-	export let windowed = false;
+	/** Whose rows these are, when the host reads back page by page (historyView.ts); empty for a room without pages. */
+	export let historyKey = '';
 	/** While searching: show a result among the messages it stands in. */
 	export let onShowResult: ((messageId: string) => void) | null = null;
 	export let onReply: (message: Message) => void = () => {};
@@ -135,7 +134,6 @@
 	export let firstUnreadMessageId: string | null = null;
 	const dispatch = createEventDispatcher();
 	const MESSAGE_RENDER_BATCH = 120;
-	const MESSAGE_RENDER_MAX = 360;
 	const MESSAGE_ANIMATION_BURST_WINDOW_MS = 600;
 	const MESSAGE_ANIMATION_BURST_THRESHOLD = 3;
 	const MESSAGE_ANIMATION_BURST_COOLDOWN_MS = 900;
@@ -1764,8 +1762,8 @@
 			setTimeout(() => {
 				highlightedMessageId = null;
 			}, 2000);
-		} else if (windowed) {
-			showMessage(activeChannelId, messageId);
+		} else if (historyKey) {
+			showMessage(historyKey, messageId);
 		}
 	}
 	// Extract URLs from message text
@@ -1958,12 +1956,6 @@
 		event.stopPropagation();
 	}
 
-	// Pagination state (client-side archives)
-	let showLoadMore = false;
-	let isLoadingOlder = false;
-	let hasMoreMessages = false;
-	let nextArchivePeriod: string | null = null;
-
 	// Server-side history pagination state
 	let hasMoreServerHistory = false;
 	let isLoadingServerHistory = false;
@@ -1979,23 +1971,9 @@
 	// optimization; a new `messages` array reference must ALWAYS re-filter.
 	let lastRenderSourceMessages: Message[] | null = null;
 
-	// Reactive statements to compute pagination state based on current channel
 	$: {
-		const currentChannelData = $channels.find(ch => ch.id === activeChannelId);
-		showLoadMore = currentChannelData?.persistMessages === true;
-
-		// Client-side archive pagination
-		if (showLoadMore) {
-			const available = $channelAvailableArchives[activeChannelId] || [];
-			const loaded = $channelLoadedArchives[activeChannelId] || new Set();
-			isLoadingOlder = $channelLoadingOlder[activeChannelId] || false;
-			hasMoreMessages = available.length > loaded.size;
-			nextArchivePeriod = available.find(a => !loaded.has(a)) || null;
-		}
-
-		// Server-side history pagination
-		hasMoreServerHistory = $channelHasMoreHistory[activeChannelId] ?? false; // Hidden until server confirms
-		isLoadingServerHistory = $channelHistoryLoading[activeChannelId] || false;
+		hasMoreServerHistory = (historyKey && $channelHasMoreHistory[historyKey]) || false; // Hidden until server confirms
+		isLoadingServerHistory = $channelHistoryLoading[historyKey] || false;
 	}
 	$: if (lastChannelForRenderWindow !== activeChannelId) {
 		lastChannelForRenderWindow = activeChannelId;
@@ -2020,9 +1998,10 @@
 		lastObservedLastMessageId = latestMessageId;
 	}
 	$: {
-		// Search results, and a room open in two places, can be longer than one window.
-		const boundedLimit = windowed && !onShowResult && messages.length <= WINDOW_ROWS + 2 * WINDOW_SLACK ? messages.length
-			: Math.min(Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH), windowed ? Number.POSITIVE_INFINITY : MESSAGE_RENDER_MAX);
+		// The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. Only
+		// search results can be longer than that.
+		const boundedLimit = !onShowResult && messages.length <= WINDOW_ROWS + 2 * WINDOW_SLACK ? messages.length
+			: Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH);
 		messageRenderLimit = Math.max(boundedLimit, MESSAGE_RENDER_BATCH);
 		visibleMessageStart = Math.max(0, messages.length - boundedLimit);
 		const policyChanged = retentionEpochs !== lastRenderRetentionEpochs || activeChannelId !== lastRenderChannelId;
@@ -2086,11 +2065,12 @@
 		return {};
 	}
 
-	// Jump to latest (§8.3): only the channel stage's scroller gets the pill (the DM views draw
-	// their own). Counts rows that arrive while the reader is up in the history. Phones keep
+	// Jump to latest (§8.3): only a channel's scroller gets the pill and the floating day (the DM
+	// views draw their own pill). Counts rows that arrive while the reader is up in the history. Phones keep
 	// Chat.svelte's own jump control there, so the pill stays off in the phone shell (one control).
 	const JUMP_DISTANCE_PX = 240;
 	let streamScroller: HTMLElement | null = null;
+	let inChannel = false;
 	let awayFromLatest = false;
 	let unseenCount = 0;
 	let lastSeenLatestKey = '';
@@ -2098,7 +2078,7 @@
 	/** The room goes on below the last row drawn. */
 	let goesOn = false;
 	let wentOn = false;
-	$: goesOn = windowed && ($channelHasNewerHistory[activeChannelId] ?? false);
+	$: goesOn = ($channelHasNewerHistory[historyKey] ?? false);
 	$: if (goesOn) awayFromLatest = true;
 	function messageKeyOf(message: Message | undefined): string {
 		if (!message) return '';
@@ -2117,7 +2097,7 @@
 	let floatingDay: FloatingDay | null = null;
 	let floatingDayFrame = 0;
 	function readFloatingDay(): void {
-		if (!streamScroller || floatingDayFrame) return;
+		if (!streamScroller || !inChannel || floatingDayFrame) return;
 		floatingDayFrame = requestAnimationFrame(() => {
 			floatingDayFrame = 0;
 			const scroller = streamScroller;
@@ -2145,8 +2125,9 @@
 	}
 	$: if (streamMarks && streamScroller) readFloatingDay();
 	function attachStreamScroller(node: HTMLElement) {
-		const scroller = node.closest<HTMLElement>('.messages');
+		const scroller = node.closest<HTMLElement>('.messages, .dm-messages, .dm-conversation-messages');
 		if (!scroller) return {};
+		inChannel = scroller.matches('.messages');
 		streamScroller = scroller;
 		const onScroll = () => readStreamScroll();
 		scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -2172,10 +2153,10 @@
 		lastSeenCount = messages.length;
 		wentOn = goesOn;
 	}
-	$: newBelow = unseenCount + (windowed ? $channelMissedMessages[activeChannelId] || 0 : 0);
+	$: newBelow = unseenCount + ($channelMissedMessages[historyKey] || 0);
 	function jumpToLatest(): void {
 		if (!streamScroller) return;
-		if (goesOn) { unseenCount = 0; loadLatestHistory(activeChannelId); return; }
+		if (goesOn) { unseenCount = 0; loadLatestHistory(historyKey); return; }
 		const reduce =
 			document.documentElement.dataset.motion === 'reduce' ||
 			window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -2184,14 +2165,14 @@
 	}
 
 	// Reading back, in words: what is loading, and that the beginning is reached.
-	$: historyFailure = windowed ? $channelHistoryFailed[activeChannelId] : undefined;
+	$: historyFailure = $channelHistoryFailed[historyKey];
 	let historyNews = '';
 	let wasLoadingHistory = false;
 	let newsChannelId = '';
 	$: {
 		if (newsChannelId !== activeChannelId) { newsChannelId = activeChannelId; historyNews = ''; wasLoadingHistory = false; }
-		if (windowed && awayFromLatest && isLoadingServerHistory) historyNews = $_('messages.pagination.loading');
-		else if (windowed && wasLoadingHistory) historyNews = historyFailure ? '' : hasMoreServerHistory ? $_('messages.pagination.loaded') : $_('messages.pagination.beginning');
+		if (awayFromLatest && isLoadingServerHistory) historyNews = $_('messages.pagination.loading');
+		else if (wasLoadingHistory) historyNews = historyFailure ? '' : hasMoreServerHistory ? $_('messages.pagination.loaded') : $_('messages.pagination.beginning');
 		wasLoadingHistory = Boolean(historyNews) && isLoadingServerHistory;
 	}
 	/** The button that loads is gone once the beginning is there: the focus goes on to that. */
@@ -2201,30 +2182,18 @@
 	beforeUpdate(() => { olderHadFocus = Boolean(olderButton) && document.activeElement === olderButton; });
 	afterUpdate(() => { if (olderHadFocus && !olderButton) streamStart?.focus({ preventScroll: true }); });
 
-	async function handleLoadMore() {
+	function handleLoadMore() {
 		if (!activeChannelId) return;
 		if (visibleMessageStart > 0) {
-			messageRenderLimit = Math.min(windowed ? Number.POSITIVE_INFINITY : MESSAGE_RENDER_MAX, messageRenderLimit + MESSAGE_RENDER_BATCH);
+			messageRenderLimit += MESSAGE_RENDER_BATCH;
 			return;
 		}
 		// Prefer server-side history loading
 		// Pressed by keyboard it may be far above what is on screen: go there, or nothing seems to happen.
-		if (windowed) olderButton?.scrollIntoView({ block: 'nearest' });
-		if (historyFailure === 'before') retryHistory(activeChannelId);
+		olderButton?.scrollIntoView({ block: 'nearest' });
+		if (historyFailure === 'before') retryHistory(historyKey);
 		else if (hasMoreServerHistory && !isLoadingServerHistory) {
-			loadOlderHistory(activeChannelId);
-		} else if (hasMoreMessages && !isLoadingOlder) {
-			// Fallback to client-side archives
-			await loadOlderMessages(activeChannelId);
-		}
-	}
-
-	// Scroll handler for infinite scroll
-	function handleScroll(e: Event) {
-		const target = e.target as HTMLElement;
-		// Load more when scrolled near the top (within 100px)
-		if (target.scrollTop < 100 && hasMoreServerHistory && !isLoadingServerHistory) {
-			loadOlderHistory(activeChannelId);
+			loadOlderHistory(historyKey);
 		}
 	}
 </script>
@@ -2256,8 +2225,8 @@
 
 <!-- Top of the stream: a quiet "Load older" (skeleton rows while it loads), or the start of the
      channel. Either one takes the free space above, so a short conversation sits on the composer. -->
-{#if windowed}<span class="sr-only" role="status">{historyNews}</span>{/if}
-{#if windowed && (visibleMessageStart > 0 || hasMoreServerHistory)}
+{#if historyKey}<span class="sr-only" role="status">{historyNews}</span>{/if}
+{#if visibleMessageStart > 0 || hasMoreServerHistory}
 	<!-- One height in every state, so that nothing moves when loading starts. -->
 	<div class="stream-older">
 		<div class="stream-older__action" role={historyFailure === 'before' ? 'alert' : undefined}>
@@ -2266,18 +2235,6 @@
 				{isLoadingServerHistory ? $_('messages.pagination.loading') : historyFailure === 'before' ? $_('messages.pagination.try_again') : visibleMessageStart > 0 ? $_('messages.pagination.show_older_loaded') : $_('messages.pagination.load_older')}
 			</button>
 		</div>
-	</div>
-{:else if !windowed && (visibleMessageStart > 0 || ((hasMoreServerHistory || hasMoreMessages) && messages.length >= 50))}
-	<div class="stream-older">
-		{#if isLoadingServerHistory || isLoadingOlder}
-			<Skeleton variant="message" rows={2} label={$_('messages.pagination.loading')} />
-		{:else}
-			<div class="stream-older__action">
-				<button type="button" class="load-more-btn w-btn w-btn--quiet w-btn--sm" on:click={handleLoadMore}>
-					{visibleMessageStart > 0 ? $_('messages.pagination.show_older_loaded') : $_('messages.pagination.load_older')}
-				</button>
-			</div>
-		{/if}
 	</div>
 {:else if messages.length > 0}
 	<div class="stream-start" bind:this={streamStart} tabindex="-1">
@@ -2416,7 +2373,7 @@
 			onHandleUsernameClick={handleUsernameClick}
 			onHandleUsernameContextMenu={handleUsernameContextMenu}
 			onHandleAlbumAnnouncementKeydown={handleAlbumAnnouncementKeydown}
-			quoteCanLoad={windowed}
+			quoteCanLoad={Boolean(historyKey)}
 		/>
 		{#if onShowResult}
 			<div class="stream-older__action stream-older__action--result">
@@ -2426,12 +2383,12 @@
 	{/if}
 {/each}
 
-{#if windowed && (goesOn || historyFailure === 'after' || historyFailure === 'latest') && !onShowResult}
+{#if (goesOn || historyFailure === 'after' || historyFailure === 'latest') && !onShowResult}
 	{@const failed = historyFailure === 'after' || historyFailure === 'latest'}
 	<div class="stream-older stream-older--newer">
 		<div class="stream-older__action" role={failed ? 'alert' : undefined}>
 			{#if failed}<span class="stream-older__failed">{$_('messages.pagination.failed_newer')}</span>{/if}
-			<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-disabled={isLoadingServerHistory} aria-busy={isLoadingServerHistory} on:click={() => failed ? retryHistory(activeChannelId) : loadNewerHistory(activeChannelId)}>
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-disabled={isLoadingServerHistory} aria-busy={isLoadingServerHistory} on:click={() => failed ? retryHistory(historyKey) : loadNewerHistory(historyKey)}>
 				{isLoadingServerHistory ? $_('messages.pagination.loading') : failed ? $_('messages.pagination.try_again') : $_('messages.pagination.load_newer')}
 			</button>
 		</div>
@@ -2439,7 +2396,7 @@
 {/if}
 
 <div class="stream-jump" use:attachStreamScroller>
-	{#if awayFromLatest && visibleMessages.length > 0 && !$isMobile}
+	{#if inChannel && awayFromLatest && visibleMessages.length > 0 && !$isMobile}
 		<button
 			type="button"
 			class="stream-jump__btn"

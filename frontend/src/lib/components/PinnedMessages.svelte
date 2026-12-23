@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Message } from '$lib/socket';
-	import { currentChannel, togglePinMessage, userLookup, getUserByUsername } from '$lib/socket';
+	import { togglePinMessage, userLookup, getUserByUsername } from '$lib/socket';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from './ui/Icon.svelte';
 	import { canPinIn } from '$lib/messagePinAccess';
@@ -8,6 +8,7 @@
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
 	export let pinnedMessages: Message[];
+	export let channelId: string;
 
 	$: inkOf = (username: string) => $inkFor(getUserByUsername(username, $userLookup)?.color);
 
@@ -20,7 +21,7 @@
 	}
 
 	function handleUnpin(messageId: string) {
-		togglePinMessage($currentChannel, messageId);
+		togglePinMessage(channelId, messageId);
 	}
 </script>
 
@@ -37,7 +38,7 @@
 					<span class="who" style={inkOf(message.user)}>{message.user}</span>
 					<span class="text">{#if isE2eeEnvelopeText(message.text)}<span class="sr-only">{$_('messages.opening_encrypted')}</span>{:else}{message.text.substring(0, 100)}{message.text.length > 100 ? '…' : ''}{/if}</span>
 					<time datetime={new Date(message.timestamp).toISOString()}>{formatTime(message.timestamp)}</time>
-					{#if $canPinIn($currentChannel, message)}
+					{#if $canPinIn(channelId, message)}
 						<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')} aria-label={$_('pinned.actions.unpin_title')}><Icon name="x" size={14} /></button>
 					{/if}
 				</li>

@@ -8286,8 +8286,6 @@
     "every_participant": "ผู้เข้าร่วมทุกคน",
     "verb_have": "มี",
     "verb_has": "มี",
-    "load_loading": "กำลังโหลดข้อความก่อนหน้า…",
-    "load_earlier": "โหลดข้อความก่อนหน้า",
     "group_empty": "การสนทนากับ {names} เริ่มต้นที่นี่",
     "messaging": "คุณกำลังส่งข้อความถึง {name}",
     "send_message": "ส่งข้อความ",

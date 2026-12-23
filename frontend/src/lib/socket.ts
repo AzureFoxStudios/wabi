@@ -201,7 +201,6 @@ export {
 	loadLatestHistory,
 	retryHistory,
 	showMessage,
-	syncNewerMessages,
 
 	// User operations
 	sendTyping,

@@ -53,6 +53,7 @@
 		type ChannelSettingsTab,
 		type RetentionChoice
 	} from './channelSettingsModel';
+	import { inRuns, runsOf } from '$lib/historyRuns';
 	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
 	import { LIVE_RETENTION, isLiveRetention, type MessageRetentionDuration } from '../../../../../shared/messageRetention.js';
 
@@ -794,7 +795,7 @@
 		if (!confirmed) return;
 		try {
 			const { channelMessages } = await import('$lib/socket');
-			channelMessages.update((state) => ({ ...state, [channel.id]: [] }));
+			channelMessages.update((state) => inRuns(state, runsOf(channel.id), () => []));
 			localClearState = 'done';
 		} catch (err) {
 			console.warn('[channel-settings] local clear failed', err);

@@ -21,8 +21,8 @@
   import { get, writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
-  import { channelMessages, channelHasMoreHistory, channelHistoryLoading, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadOlderHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
-  import { normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
+  import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
+  import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
   import { callRefusalKey, isGuestAccount } from '$lib/guestAccount';
@@ -51,6 +51,10 @@
   import { formatTypingUsers } from './chat/typing';
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
   import { filterMessages } from './chat/search';
+  import { createHistoryReader } from '$lib/historyView';
+  import { isNearMessageBottom } from '$lib/messageViewport';
+  import { channelPins, pinnedIn } from '$lib/channelPins';
+  import PinnedMessagesModal from './PinnedMessagesModal.svelte';
   import type { Channel, Message, User } from '$lib/socket-types';
   import { resolveDmOtherUser } from '$lib/dmConversations';
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
@@ -80,20 +84,33 @@
   $: recipientPresenceLabel = recipientPresence === 'active' ? $_('user.status.online') : recipientPresence === 'away' ? $_('user.status.away') : recipientPresence === 'busy' ? $_('profile_settings.presence_busy') : recipientPresence === 'offline' ? $_('user.status.offline') : '';
   $: groupParticipants = groupRecipientSummary(channel, $currentUser, [...$serverMembers, ...$users]);
   $: missingDeviceLabel = missingDeviceParticipantLabel(e2eeStatus?.missingUserIds || [], [...$serverMembers, ...$users]);
-  $: if (channelId && channelId !== lastJoinedChannelId) {
+  // Reading back, as in a community room: this view has rows of its own (historyView.ts). A live
+  // conversation keeps nothing to page through.
+  const historyReader = createHistoryReader({
+    center: context === 'center',
+    container: () => chatContainer,
+    following: () => followLatest,
+    follow: (latest) => { followLatest = latest; },
+    reveal: () => { showNotes = false; showGroupSettings = false; }
+  });
+  $: historyPages = Boolean(channelId) && !isLiveRetention(channel?.autoDeleteAfter);
+  let historyKey = '';
+  $: historyKey = historyReader.read(historyPages && channelId ? channelId : '') || channelId || '';
+  onDestroy(() => historyReader.stop());
+  $: messagesForChannel = channelMessagesStore(historyKey);
+  $: messages = $messagesForChannel || [];
+  $: if (channelId && historyKey && channelId !== lastJoinedChannelId) {
     lastJoinedChannelId = channelId;
     showGroupSettings = false;
     showNotes = false;
     notesMounted = false;
-    olderAnchor = null;
+    showPins = false;
     joinChannel(channelId);
-    loadHistory(channelId, { limit: 50 });
+    loadHistory(historyKey, { limit: 50 });
     followLatest = true;
-    showJumpToLatest = false;
   }
-  $: messages = channelId ? ($channelMessages[channelId] || []) : [];
   $: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
-  $: pinnedMessages = messages.filter((m: Message) => m.isPinned);
+  $: pinnedMessages = pinnedIn(messages, $channelPins[channelId ?? '']);
   $: channelDisplayName = isGroup ? (channel?.name || $_('dmconv.group_message')) : (otherUser?.username || otherUser?.handle || $_('dm_hub.recipient_unavailable'));
   $: selectedRetention = dmRetentionChoice(channel);
   // The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
@@ -145,8 +162,11 @@
   let chatContainer: HTMLDivElement | undefined;
   let chatComposer: ChatComposer;
   let followLatest = true;
-  let showJumpToLatest = false;
+  $: showJumpToLatest = (!followLatest || Boolean($channelHasNewerHistory[historyKey])) && messages.length > 0;
+  $: missedMessages = $channelMissedMessages[historyKey] || 0;
   let lastMessageKey = '';
+  let lastMessages: Message[] | null = null;
+  let showPins = false;
   let showGroupSettings = false;
   let showNotes = false;
   let notesMounted = false;
@@ -158,7 +178,6 @@
     onActive: (active: boolean) => { isDraggingFiles = active; },
     onFiles: (files: File[]) => chatComposer?.receiveFiles(files, 'append')
   };
-  let olderAnchor: { channelId: string; firstId: string; height: number; top: number } | null = null;
 
   // ── E2EE conversation state ──────────────────────────────────────────────
   let e2eeStatus: E2eeRoomStatus | null = null;
@@ -366,44 +385,26 @@
 
   function handleScroll(): void {
     if (!chatContainer) return;
-    followLatest = chatContainer.scrollHeight - chatContainer.scrollTop - chatContainer.clientHeight < 128;
-    showJumpToLatest = !followLatest && messages.length > 0;
-    if (chatContainer.scrollTop < 72) loadEarlier();
-  }
-
-  function loadEarlier(): void {
-    if (!channelId || !chatContainer || olderAnchor || !$channelHasMoreHistory[channelId] || $channelHistoryLoading[channelId]) return;
-    const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-    if (!firstId) return;
-    olderAnchor = { channelId, firstId, height: chatContainer.scrollHeight, top: chatContainer.scrollTop };
-    followLatest = false;
-    loadOlderHistory(channelId);
+    followLatest = isNearMessageBottom(chatContainer) && !$channelHasNewerHistory[historyKey];
+    historyReader.scrolled(chatContainer);
   }
 
   async function scrollToLatest(): Promise<void> {
+    if ($channelHasNewerHistory[historyKey]) { loadLatestHistory(historyKey); return; }
     followLatest = true;
-    showJumpToLatest = false;
     await tick();
     chatContainer?.scrollTo({ top: chatContainer.scrollHeight, behavior: 'smooth' });
     markVisibleMessagesRead();
   }
 
   afterUpdate(() => {
-    if (olderAnchor && olderAnchor.channelId !== channelId) olderAnchor = null;
-    if (olderAnchor && chatContainer) {
-      const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-      if (firstId && firstId !== olderAnchor.firstId) {
-        chatContainer.scrollTop = olderAnchor.top + chatContainer.scrollHeight - olderAnchor.height;
-        olderAnchor = null;
-      } else if (!$channelHistoryLoading[channelId || '']) {
-        olderAnchor = null;
-      }
-    }
     const newest = messages.at(-1);
     const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
+    // Also when nothing was added: an encrypted message gets its height when it is opened.
+    if (messages !== lastMessages && followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight;
+    lastMessages = messages;
     if (nextKey !== lastMessageKey) {
       lastMessageKey = nextKey;
-      if (followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight;
       markVisibleMessagesRead();
     }
   });
@@ -552,6 +553,7 @@
           { id: 'video', label: $_('dmconv.video_call_named', { values: { name: callTarget } }), icon: 'video', keepCase: true, disabled: callBlocked, hint: callBlockedWord || undefined, onSelect: () => void startConversationCall(true) }
         ] as MenuEntry[]
       : []),
+    ...(pinnedMessages.length ? [{ id: 'pins', label: $_('pinned.summary.title'), icon: 'pin', hint: String(pinnedMessages.length), onSelect: () => { showPins = true; } } as MenuEntry] : []),
     { id: 'notes', label: showNotes ? $_('dm.back_to_messages') : $_('shared_notes.title'), icon: 'note', onSelect: toggleSharedNotes },
     ...(isGroup ? [{ id: 'group', label: showGroupSettings ? $_('dmconv.back_to_group_messages') : $_('dm.group_settings'), icon: 'users', onSelect: toggleGroupSettings } as MenuEntry] : []),
     ...(withBot ? [{ id: 'bots', label: $_('bot_workspace.short'), role: 'menuitemcheckbox', checked: botsMayEdit, disabled: $botSwitch.state !== 'ready', keepCase: true, onSelect: () => void toggleBots() } as MenuEntry] : []),
@@ -673,6 +675,13 @@
               </Menu>
             </Tooltip>
           {/if}
+          {#if pinnedMessages.length}
+            <Tooltip text={$_('pinned.summary.title')} placement="bottom">
+              <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-pins-action" aria-haspopup="dialog" aria-label={`${$_('pinned.summary.title')}: ${pinnedMessages.length}`} on:click={() => (showPins = true)}>
+                <Icon name="pin" size={14} /><span class="w-count">{pinnedMessages.length}</span>
+              </button>
+            </Tooltip>
+          {/if}
           <Tooltip text={$_('shared_notes.title')} placement="bottom" disabled={!toolWordsHidden}>
             <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-notes-action" aria-pressed={showNotes} on:click={toggleSharedNotes}>
               <Icon name="note" size={14} /><span class="dm-tool-label">{$_('shared_notes.title')}</span>
@@ -718,14 +727,10 @@
       bind:this={chatContainer}
       on:scroll={handleScroll}
     >
-      {#if channelId && $channelHasMoreHistory[channelId]}
-        <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-load-earlier" aria-busy={$channelHistoryLoading[channelId]} disabled={$channelHistoryLoading[channelId]} on:click={loadEarlier}>
-          {$channelHistoryLoading[channelId] ? $_('dmconv.load_loading') : $_('dmconv.load_earlier')}
-        </button>
-      {/if}
       <ChatMessagesPane
         currentChannel={channelId || ''}
         messageDomScope={`dm-conversation-${context}`}
+        historyKey={historyPages ? historyKey : ''}
         searchInput=""
         {channelDisplayName}
         filteredMessages={filteredMessages}
@@ -753,8 +758,8 @@
       />
     </div>
     {#if showJumpToLatest}
-      <button type="button" class="dm-jump-latest" aria-label={$_('dmconv.jump_latest')} on:click={() => void scrollToLatest()}>
-        {$_('dmconv.latest')}<Icon name="chevDown" size={16} />
+      <button type="button" class="dm-jump-latest" aria-label={missedMessages ? $_('messages.jump_latest_label', { values: { count: missedMessages } }) : $_('dmconv.jump_latest')} on:click={() => void scrollToLatest()}>
+        {missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
       </button>
     {/if}
   </div>
@@ -827,6 +832,7 @@
       </div>
     {/if}
   </div>
+  {#if channelId && showPins}<PinnedMessagesModal bind:isOpen={showPins} {channelId} {historyKey} name={channelDisplayName} />{/if}
   {#if directOpen && channelId && directPeerId !== null}
     <DirectDmDialog channelId={channelId} peerUserId={directPeerId} peerName={channelDisplayName} onClose={() => (directOpen = false)} />
   {/if}
@@ -1090,10 +1096,6 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-  }
-  .dm-load-earlier {
-    display: flex;
-    margin: 8px auto 12px;
   }
   .dm-jump-latest {
     position: absolute;
