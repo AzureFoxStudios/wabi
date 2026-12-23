@@ -1606,8 +1606,8 @@ async fn resolve_identity_under(
 ) -> Option<SocketIdentity> {
     let sio = socket.extensions.get::<SioIdentity>().map(|x| x.clone());
 
-    let (user_id, username, is_guest) = if let Some(ref id) = sio {
-        (id.user_id, id.username.clone(), id.is_guest)
+    let (user_id, is_guest) = if let Some(ref id) = sio {
+        (id.user_id, id.is_guest)
     } else {
         // Fallback: no handshake identity (e.g. legacy connection).
         // Apply the same credential policy as a fresh handshake.
@@ -1620,7 +1620,7 @@ async fn resolve_identity_under(
             return None;
         }
         let identity = validate_token_sync(&token, &state.app.config.jwt_secret).ok()?;
-        (identity.user_id, identity.username, identity.is_guest)
+        (identity.user_id, identity.is_guest)
     };
 
     // Revoked tokens get a disconnect, not just a rejected handler.
@@ -1638,10 +1638,22 @@ async fn resolve_identity_under(
         return None;
     }
 
-    if crate::auth_extractor::ensure_human_principal(&state.app, user_id).await.is_err() {
+    // The name of today, not the one the sign-in was made with: after a rename
+    // somebody else may carry the old one.
+    let Ok(username) = crate::auth_extractor::current_human_name(&state.app, user_id).await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "account access unavailable; please sign in again" }));
         cut_off(socket.clone());
         return None;
+    };
+
+    // What is drawn from the list of connected people shows that name too. Only
+    // tried: whoever holds the list may be waiting for what is held here.
+    let socket_id = socket.id.to_string();
+    let renamed = state.connected_users.try_read().is_ok_and(|connected| connected.get(&socket_id).is_some_and(|user| user.username != username));
+    if renamed {
+        if let Ok(mut connected) = state.connected_users.try_write() {
+            if let Some(user) = connected.get_mut(&socket_id) { user.username = username.clone(); }
+        }
     }
 
     // Banned users are rejected at the socket-event level too (not just REST).

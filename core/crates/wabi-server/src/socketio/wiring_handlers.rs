@@ -901,7 +901,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         let _ = socket.emit("channel-settings-error", &json!({"error":"Use the conversation settings flow"}));
         return;
     }
-    if !state.app.is_admin(caller_id).await {
+    if identity.is_guest || !state.app.is_admin(caller_id).await {
         warn!("[sio] update-channel-settings: user {} not authorized", caller_id);
         return;
     }

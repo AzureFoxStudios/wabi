@@ -311,9 +311,9 @@ describe('markup: words over glyphs, true labels (§2.6, §9)', () => {
 		for (const source of [markup(channel), markup(reply)]) {
 			expect(source).not.toMatch(/disabled=\{[^}]*(voting|votingIds)/);
 			expect(source.split("aria-disabled={").length - 1).toBeGreaterThanOrEqual(2);
-			expect(source).toContain('A vote cannot be changed or taken back.');
+			expect(source).toContain('You can switch it, but not take it back.');
 		}
-		expect(channel).toContain('myVotes[post.post_id]) return;');
+		expect(channel).toContain('post.vote_final).locked) return;');
 	});
 
 	test('votes are one labelled pill: aria-pressed and "Upvote, N points" on each button (forum-wiki#8)', () => {

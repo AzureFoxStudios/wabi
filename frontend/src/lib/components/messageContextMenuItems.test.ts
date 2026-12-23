@@ -20,7 +20,7 @@ const words: Record<string, string> = {
 	'context_menu.unpin_local_message': 'Unpin on this device',
 	'context_menu.delete_message': 'Delete message',
 	'context_menu.delete_message_uploads': 'Delete message and uploads…',
-	'context_menu.delete_message_uploads_hint': 'Also deletes the attached files',
+	'context_menu.delete_message_uploads_hint': 'Its files stop opening too',
 	'context_menu.delete_message_unavailable_hint': 'Only your own messages can be deleted'
 };
 const noop = () => {};
@@ -117,7 +117,7 @@ describe('message menu (§8.9)', () => {
 		expect(plain.hint).toBeUndefined();
 		const withFiles = buildMessageMenu(input({ hasFile: true })).at(-1)!;
 		expect(withFiles.label).toBe('Delete message and uploads…');
-		expect(withFiles.hint).toBe('Also deletes the attached files');
+		expect(withFiles.hint).toBe('Its files stop opening too');
 		const unavailable = buildMessageMenu(input({ canDelete: false, hasFile: true })).at(-1)!;
 		expect(unavailable.label).toBe('Delete message');
 		expect(unavailable.disabled).toBe(true);

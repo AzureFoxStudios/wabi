@@ -282,6 +282,9 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	I.posts = [first, second, third];
 	for (const name of ['member_01', 'member_03', 'member_05']) await P[name].post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${first}/vote`, { direction: 'up' });
 	await P.member_06.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${second}/vote`, { direction: 'down' });
+	// The old version counts every press: here one person pressed four times, and one changed their mind.
+	for (let press = 0; press < 4; press++) await P.member_07.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${I.thread}/vote`, { direction: 'up' });
+	for (const direction of ['up', 'down']) await P.member_03.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${I.thread}/vote`, { direction });
 	await P.member_01.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${first}/solution`);
 	await P.member_03.put(`/api/forum/${R.forum}/threads/${I.thread}/posts/${second}`, { body: 'Three, no: four.' });
 	await P.member_04.remove(`/api/forum/${R.forum}/threads/${I.thread}/posts/${third}`);

@@ -7,6 +7,9 @@ export const workspaceExportState=writable<ExportState>({phase:'idle',message:''
 const ports:ExportPorts={
     desktop:isDesktopTauri,
     native:async input=>{
+        // A window of its own has no right to save; the main window asks for it.
+        const {isDetachedWindow,saveThroughMain}=await import('$lib/detachedSession');
+        if(isDetachedWindow())return saveThroughMain(input);
         const {invoke}=await import('@tauri-apps/api/core');
         return invoke('workspace_export_file',{input});
     },

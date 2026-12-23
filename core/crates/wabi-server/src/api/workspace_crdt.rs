@@ -13,6 +13,23 @@ fn apply(doc:&Doc,encoded:&str)->Result<()>{if encoded.is_empty(){return Ok(());
 pub(super) fn load(artifact:&Artifact)->Result<Doc>{let doc=empty();apply(&doc,&artifact.checkpoint)?;for update in &artifact.updates{apply(&doc,update)?;}Ok(doc)}
 fn snapshot(doc:&Doc)->Vec<u8>{doc.transact().encode_state_as_update_v1(&StateVector::default())}
 pub(super) fn data(doc:&Doc)->Result<Value>{let map=doc.get_or_insert_map("data");serde_json::to_value(map.to_json(&doc.transact())).map_err(|_|bad("Invalid workspace data"))}
+/// Everything a stored document shows, as text. An address changed bit by bit
+/// stands in no single piece of what is stored.
+pub(crate) fn shown_text(stored:&Value)->std::result::Result<String,String>{
+    let read=||->Result<String>{
+        let artifact:Artifact=serde_json::from_value(stored.clone()).map_err(|_|bad("Workspace document cannot be read"))?;
+        let doc=load(&artifact)?;
+        // One statement each: opening a root waits for ever for a transaction that is still held.
+        let title=doc.get_or_insert_text("title").get_string(&doc.transact());
+        let body=doc.get_or_insert_text("body").get_string(&doc.transact());
+        let mut text=format!("{title}\n{body}");strings(&data(&doc)?,&mut text);Ok(text)
+    };read().map_err(|error|error.to_string())
+}
+fn strings(value:&Value,text:&mut String){match value{
+    Value::String(one)=>{text.push('\n');text.push_str(one);}
+    Value::Array(items)=>items.iter().for_each(|item|strings(item,text)),
+    Value::Object(fields)=>fields.iter().for_each(|(key,item)|{text.push('\n');text.push_str(key);strings(item,text);}),_=>{}
+}}
 fn walk(value:&Value,depth:usize,count:&mut usize)->Result<()>{
     *count+=1;if depth>64||*count>300000{return Err(bad("Workspace complexity limit exceeded"));}
     match value{

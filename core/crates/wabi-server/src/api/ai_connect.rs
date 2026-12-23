@@ -227,7 +227,7 @@ async fn project_for(state: &AppState, reach: &Reach) -> Result<Option<wabidb::d
 /// Making a connection needs the owner's password step-up (question 11): it
 /// creates a bot, and for a Project lets it in. Nobody is given the bot's key.
 async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, reach: Reach, origin: &str) -> Result<Json<Value>> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
     let origin = checked_origin(origin)?;
@@ -329,7 +329,7 @@ async fn people(state: &AppState, sessions: impl Iterator<Item = &Session>) -> R
 /// The connections for the whole server, for the owner only: the owner decides
 /// whom to send an invitation. Their rooms are at `GET /api/bot/channel-access`.
 async fn list_server(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
     let mut out = vec![];
@@ -371,7 +371,7 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_i
 }
 
 async fn remove(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>) -> Result<Json<Value>> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
     let actor = auth.user_id;

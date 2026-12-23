@@ -7,6 +7,7 @@ import { _ } from './i18n';
 import { toast } from './toast';
 import { channels } from './channelStore';
 import { openChannel } from './channelNavigation';
+import { isPrivateConversationType } from './privacy/privacyState';
 import { isTextLikeChannelType } from './channelTypes';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { onMessageMissing, showMessage } from './messagePagination';
@@ -28,8 +29,8 @@ export function openMessage(channelId: string, messageId: string): void {
 	const room = get(channels).find((channel) => channel.id === channelId);
 	if (!room) { toast(get(_)('messages.jump.no_room')); return; }
 	openChannel(channelId);
-	// A private chat has a screen of its own, which pages back but does not jump.
-	if (room.type === 'dm' || room.type === 'group' || !isTextLikeChannelType(room.type) || isLiveRetention(room.autoDeleteAfter)) return;
+	const pages = isPrivateConversationType(room.type) || isTextLikeChannelType(room.type);
+	if (!pages || isLiveRetention(room.autoDeleteAfter)) return;
 	showMessage(channelId, messageId);
 }
 

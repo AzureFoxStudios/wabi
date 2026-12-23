@@ -193,6 +193,10 @@ struct ServerCenterData {
     /// Timeouts ended from a profile, the newest last. An older version ignores
     /// this list and drops it at its next save.
     #[serde(default)] member_actions: Vec<MemberAction>,
+    /// Report id → the files its message had. Beside the reports and not in
+    /// them: whoever knows a file's name may be able to open it, and staff are
+    /// sent the reports.
+    #[serde(default)] report_files: HashMap<String, Vec<String>>,
 }
 
 /// What staff did to a member outside a report.
@@ -255,6 +259,12 @@ impl ServerCenterStore {
                 report.evidence_deleted_at = Some(now.to_rfc3339());
                 expired += 1;
             }
+        }
+        // The names of its files are evidence too, also without any words.
+        let ended = |report: &ModerationReport| report.evidence_deleted_at.is_some() || report.evidence_expires_at.as_deref()
+            .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok()).is_some_and(|until| until <= now);
+        for report in self.data.reports.iter().filter(|report| ended(report)) {
+            if self.data.report_files.remove(&report.id).is_some() { expired += 1; }
         }
         if expired > 0 {
             if let Err(error) = self.persist() {
@@ -1760,6 +1770,8 @@ async fn create_report(
         Ok(cutoff) => cutoff,
         Err(error) => return error.into_response(),
     };
+    // Until the report is saved: see `UploadWrites::hold`.
+    let _files_stay = state.wdb.upload_writes.hold().await;
     let mut evidence = match report_evidence(&state, &input.channel_id, &input.message_id).await {
         Ok(evidence) => evidence,
         Err(response) => return response,
@@ -1805,15 +1817,69 @@ async fn create_report(
         assigned_to_user_id: None, assigned_to_username: None, resolution: None, staff_comments: Vec::new(),
         actions: Vec::new(),
     };
+    // Unread, the report goes without them: they are then looked for when one would be erased.
+    let files = crate::upload_uses::names_in_message(&state, &report.channel_id, &report.message_id).await.ok();
     let mut guard = store.write().await;
     let before = guard.data.clone();
     guard.data.reports.push(report.clone());
+    if let Some(files) = files { guard.data.report_files.insert(report.id.clone(), files); }
     if let Err(error) = guard.persist() {
         guard.data = before;
         tracing::error!(%error, "failed to persist moderation report");
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Report could not be saved");
     }
     Json(json!({ "report": report })).into_response()
+}
+
+/// A report whose message is still needed as evidence: made by a member, not
+/// closed yet, and its evidence neither removed nor run out.
+fn holds_evidence(report: &ModerationReport, now: chrono::DateTime<chrono::Utc>) -> bool {
+    report.source.starts_with("user_report")
+        && matches!(report.status, ReportStatus::Open | ReportStatus::Reviewing)
+        && report.evidence_deleted_at.is_none()
+        && report.evidence_expires_at.as_deref()
+            .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok())
+            .is_none_or(|until| until > now)
+}
+
+pub(crate) struct HeldEvidence {
+    pub channel_id: String,
+    pub message_id: String,
+    pub snapshot: String,
+    /// `None` for a report from before they were noted.
+    pub files: Option<Vec<String>>,
+}
+
+pub(crate) async fn reports_holding_evidence(state: &AppState) -> Vec<HeldEvidence> {
+    let guard = state.server_center.read().await;
+    let now = chrono::Utc::now();
+    guard.data.reports.iter().filter(|report| holds_evidence(report, now)).map(|report| guard.data.evidence_of(report)).collect()
+}
+
+impl ServerCenterData {
+    fn evidence_of(&self, report: &ModerationReport) -> HeldEvidence {
+        HeldEvidence {
+            channel_id: report.channel_id.clone(),
+            message_id: report.message_id.clone(),
+            snapshot: report.message_snapshot.clone(),
+            files: self.report_files.get(&report.id).cloned(),
+        }
+    }
+
+    /// What this report held, when the change since `before` ended that.
+    fn ended_since(&self, before: &ServerCenterData, report_id: &str) -> Option<HeldEvidence> {
+        let now = chrono::Utc::now();
+        let find = |data: &ServerCenterData| data.reports.iter().position(|report| report.id == report_id && holds_evidence(report, now));
+        let held = find(before)?;
+        find(self).is_none().then(|| before.evidence_of(&before.reports[held]))
+    }
+}
+
+/// A report has ended: erase the files that waited for it. In a task of
+/// its own, because it can read everything stored.
+fn release_files(state: &Arc<AppState>, by: i64, report: HeldEvidence) {
+    let app = state.clone();
+    state.instance_operations.spawn(async move { crate::upload_uses::erase_waiting(&app, Some(crate::upload_uses::Released { by, report })).await });
 }
 
 /// A safety flag is a case reference, not a second content-retention path.
@@ -2031,7 +2097,9 @@ async fn update_report_status(
         tracing::error!(%error, "failed to persist moderation status");
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Report status could not be saved");
     }
+    let ended = guard.data.ended_since(&before, &report_id);
     drop(guard);
+    if let Some(report) = ended { release_files(&state, user_id, report); }
     hide_private_chat(&state, user_id, &mut updated).await;
     Json(json!({ "report": updated })).into_response()
 }
@@ -2499,11 +2567,15 @@ async fn delete_report_evidence(
     };
     report.message_snapshot.clear();
     report.evidence_deleted_at = Some(chrono::Utc::now().to_rfc3339());
+    guard.data.report_files.remove(&report_id);
     if let Err(error) = guard.persist() {
         guard.data = before;
         tracing::error!(%error, "failed to remove report snapshot");
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Report snapshot could not be removed");
     }
+    let ended = guard.data.ended_since(&before, &report_id);
+    drop(guard);
+    if let Some(report) = ended { release_files(&state, caller, report); }
     Json(json!({ "success": true })).into_response()
 }
 

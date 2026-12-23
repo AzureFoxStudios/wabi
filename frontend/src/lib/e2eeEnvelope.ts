@@ -37,6 +37,9 @@ export function isE2eeObserved(message: unknown): boolean {
  */
 export const E2EE_READ: unique symbol = Symbol('wabi.e2eeRead');
 
+/** This client read the message; false for one it could not open. */
+export const isE2eeRead = (message: object): boolean => E2EE_READ in message;
+
 type ReadRecord = { envelope: string; fields: Record<string, unknown> };
 
 export function rememberE2eeRead<T extends object>(message: T, envelope: string, fields: Record<string, unknown>): T {

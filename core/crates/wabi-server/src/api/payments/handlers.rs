@@ -367,7 +367,7 @@ pub async fn clear_user_block(
             }
             if let Err(e) = state
                 .wdb
-                .delete_payment_user_block(DEFAULT_WORKSPACE_ID, blocked_user_id)
+                .delete_payment_user_block(DEFAULT_WORKSPACE_ID, blocked_user_id, actor)
                 .await
             {
                 return json_error(

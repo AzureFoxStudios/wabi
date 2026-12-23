@@ -62,7 +62,7 @@ Primary target: Android first for hands-on iteration, while keeping iOS architec
 - Add a native capability bridge with explicit commands/events instead of broad privilege.
 - Account-scoped local SQLite cache/queue behind Rust APIs.
 - Secure credential storage using platform secure storage/key material.
-- Native share-to-Wabi ingress.
+- Native share-to-Wabi ingress. Source implemented on 23 December on the audit branch, not tried on a device: [pictures and sharing](2026-12-23-phone-pictures-and-sharing.md).
 - Native notification adapters; UnifiedPush-compatible Android path is a target.
 
 ### Batch D — calls

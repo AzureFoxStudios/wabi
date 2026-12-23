@@ -5,7 +5,8 @@ let server = 'https://one.example';
 let account = '1';
 let generation = 0;
 let token = 'one';
-const fakeSocket = { on() {}, off() {}, emit() {} };
+const heard = new Map<string, (payload: any) => void>();
+const fakeSocket = { on(name: string, handler: (payload: any) => void) { heard.set(name, handler); }, off() {}, emit() {} };
 const socketStore = writable<any>(fakeSocket);
 mock.module('./socketConnection', () => ({ socket: socketStore, connected: writable(true), getSocket: () => fakeSocket }));
 mock.module('$lib/wabidb', () => ({ getWabiDB: () => null }));
@@ -49,6 +50,33 @@ test('current session hydrates the Authority policy', async () => {
   try {
     await fetchVoicePolicy('voice');
     expect(get(channels)[0].voiceSettings?.entryMode).toBe('muted');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('the rules of a voice room are asked for once it is joined, and a refusal is not repeated', async () => {
+  const asked: string[] = [];
+  let joined = false;
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url).split('/').pop()!);
+    return joined ? new Response(JSON.stringify({ voiceSettings: { userLimit: 3 } })) : new Response('{}', { status: 403 });
+  }) as unknown as typeof fetch;
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  try {
+    // A new connection, as at sign-in. One server says what is joined, an older one does not.
+    socketStore.set({ ...fakeSocket });
+    channels.set([{ id: 'closed', name: 'A', createdAt: 0, type: 'voice', joined: false }, { id: 'old', name: 'B', createdAt: 0, type: 'voice' }]);
+    await settle();
+    for (let n = 0; n < 5; n++) channels.update((list) => [...list]);
+    await settle();
+    expect(asked).toEqual(['old']);
+    joined = true;
+    for (const id of ['closed', 'old']) heard.get('voice-channel-admitted')!({ channelId: id });
+    await settle();
+    expect(asked).toEqual(['old', 'closed', 'old']);
+    expect(get(channels).map((channel) => channel.voiceSettings?.userLimit)).toEqual([3, 3]);
+    channels.update((list) => [...list]);
+    await settle();
+    expect(asked).toHaveLength(3);
   } finally { globalThis.fetch = originalFetch; }
 });
 

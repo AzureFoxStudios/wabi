@@ -138,7 +138,7 @@ test('every new text is there in three languages, and none claims too much', () 
 				expect([...new Set(values(other[part][key]))], `${part}.${key}`).toEqual([...new Set(values(text))]);
 			}
 			expect(text).not.toMatch(/no AI\b|AI-free/i);
-			// AI accounts are refused a forum vote, so none is promised.
+			// Forum votes of AI accounts are explained at the score, not here.
 			expect(text).not.toMatch(/vote/i);
 		}
 	}

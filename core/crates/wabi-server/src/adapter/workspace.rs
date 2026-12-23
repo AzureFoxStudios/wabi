@@ -38,6 +38,8 @@ impl WdbAdapter {
         event_type: &str,
         plaintext: Vec<u8>,
     ) -> ApiResult<()> {
+        // Held until the document is saved, so a delete that is closing a file looks at it again.
+        let _changes_document = self.upload_writes.begin_document(key).await;
         let stream_id = format!("workspace:{key}");
         self.engine.get_or_create_stream_key(&stream_id).await?;
         self.engine

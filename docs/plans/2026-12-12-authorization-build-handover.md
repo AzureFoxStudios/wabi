@@ -275,7 +275,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Today: Not answered. In the design the keeper and the keeper's own AIs may call it by default. The plan follows the recommended answer. It is built that way since 23 December, on the branch only (`894f08a`).
   - Recommended: Recommended: nobody until its keeper opens it. The file names no alternative.
 - **A3 (AI design question).** How do votes count when one member has several AIs, and are old forum scores recounted once when the one-vote fix starts?
-  - Today: Not answered. In the design AI accounts are refused a forum vote until votes count once per account. That fix is not built.
+  - Today: Not answered by the owner. Built on 23 December on the audit branch only, chosen by the agent on 23 December, the owner can change it: all AIs of one member together are one vote on a post, next to the member's own, and the score says how many votes came from AIs; in a human space no AI votes. Old scores are recounted once where the server still has its whole history, and stay where it does not. The log is never changed.
   - Recommended: Two recommendations disagree. The design: one member's AIs together count as one vote on a post. The votes plan: every AI account counts once, since the owner approves each AI. No recommendation is given on recounting old scores.
 - **A4 (AI design question).** A private group with an AI account in it turns encryption on. Is that allowed? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
   - Today: Not answered. One task waits, so nothing is built for this case.

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Real Linux app: a chat opens in a desktop window of its own, signed in without asking, writes,
-// goes back beside the page, and stops when the main window signs out.
+// saves a file, goes back beside the page, and stops when the main window signs out. After that, wrong
+// passwords: the app says how long to wait.
 //
 // Build with the sidecars staged (BUILD-NATIVE.md):
 //   cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --bin wabi-desktop
-// Run (needs WebKitWebDriver) on any private screen, for example:
+// Run (needs WebKitWebDriver and xdotool) on any private screen, for example:
 //   xvfb-run -a dbus-run-session -- node scripts/desktop-panel-windows-smoke.mjs src-tauri/target/debug/wabi-desktop
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures. Nothing outside this computer is reached.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -19,7 +20,7 @@ const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
 const PASSWORD = 'Disposable-Panel-Windows-2026!';
 const scratch = await mkdtemp(join(tmpdir(), 'wabi-panel-windows-'));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-for (const name of ['data', 'config', 'cache', 'home']) await mkdir(join(scratch, name));
+for (const name of ['data', 'config', 'cache', 'home', 'home/Downloads']) await mkdir(join(scratch, name));
 
 const port = 47340;
 const driver = spawn('WebKitWebDriver', [`--port=${port}`, '--host=127.0.0.1'], {
@@ -28,9 +29,10 @@ const driver = spawn('WebKitWebDriver', [`--port=${port}`, '--host=127.0.0.1'], 
     XDG_DATA_HOME: join(scratch, 'data'), XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
     http_proxy: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9', no_proxy: '127.0.0.1,localhost',
     HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '', NO_PROXY: '127.0.0.1,localhost',
-    TAURI_WEBVIEW_AUTOMATION: 'true', WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+    GDK_BACKEND: 'x11', TAURI_WEBVIEW_AUTOMATION: 'true', WEBKIT_DISABLE_DMABUF_RENDERER: '1'
   },
-  stdio: ['ignore', 'pipe', 'pipe'],
+  // A save window opens in the folder the app was started in.
+  cwd: join(scratch, 'home/Downloads'), stdio: ['ignore', 'pipe', 'pipe'],
   // A group of its own, so that a failed run can end the app and its server too.
   detached: true
 });
@@ -92,6 +94,19 @@ async function nativeCall(command, args) {
   await execute(`window.__asked = null; window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]).then(() => { window.__asked = 'done'; }, (error) => { window.__asked = 'refused: ' + error; })`, command, args);
   return waitFor(() => execute('return window.__asked'), `an answer to ${command}`);
 }
+const saveWindow = () => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--name', 'Save a file from Wabi'], { encoding: 'utf8' }).trim().split('\n').at(-1); } catch { return ''; } };
+/** What reached the home folder of this run. */
+const saved = async () => (await readdir(join(scratch, 'home'), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && /kept/.test(entry.name)).map((entry) => join(entry.parentPath, entry.name));
+/** As a save button of the app does it: a link that is never in the page. */
+const pressSave = (words) => execute('const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([arguments[0]])); link.download = "kept words.txt"; link.click()', words);
+async function answerSave(key) {
+  const dialog = await waitFor(saveWindow, 'the save window');
+  // A window that is not drawn yet takes no focus.
+  await waitFor(() => { execFileSync('xdotool', ['windowfocus', dialog], { stdio: 'ignore' }); return true; }, 'the save window drawn');
+  await sleep(500);
+  execFileSync('xdotool', ['key', key]);
+  await waitFor(() => !saveWindow(), 'the save window closed');
+}
 const gone = (handle) => waitFor(async () => !(await handles()).includes(handle), 'the window to close');
 
 try {
@@ -135,6 +150,20 @@ try {
   step('what is written there arrives in the main window');
 
   await show(popout);
+  assert.match(await nativeCall('workspace_export_file', { input: { protocol: 1, suggestedName: 'kept by hand.txt', bytesBase64: '', byteLength: 0 } }), /^refused: /);
+  await pressSave('words to keep, สวัสดี');
+  await answerSave('Escape');
+  await sleep(1000);
+  assert.deepEqual(await saved(), []);
+  assert.doesNotMatch(await execute('return document.body.innerText'), /could not be saved|couldn’t be saved/i);
+  await pressSave('words to keep, สวัสดี');
+  await answerSave('Return');
+  await textShown('The file is saved.');
+  await picture('chat-window-saved');
+  const [file] = await saved();
+  assert.equal(await readFile(file, 'utf8'), 'words to keep, สวัสดี');
+  step('a save there opens the save window of the app; the window itself may still not save');
+
   await press('button', 'beside');
   await gone(popout);
   await show(main);
@@ -157,6 +186,19 @@ try {
   await press('.detached__stop button', '^Close');
   await gone(popout);
   step('signing out stops the window too, which says so and can be closed');
+
+  await show(main);
+  const said = async () => (await execute('return document.body.innerText')).match(/Too many wrong passwords were tried here\. Wait [^.]+, then try again\./)?.[0];
+  let wait;
+  for (let tries = 0; tries < 15 && !wait; tries++) {
+    await execute(`for (const [selector, value] of [['input[autocomplete="username"]', 'window_tester'], ['input[type="password"]', 'wrong ' + arguments[0]]]) { const input = document.querySelector(selector); if (!input) continue; input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }
+      document.querySelector('input[type="password"]').closest('form').requestSubmit()`, tries);
+    await sleep(1200);
+    wait = await said();
+  }
+  assert.ok(wait, 'no wait was shown');
+  await picture('password-wait');
+  step(`after wrong passwords the app says: ${wait}`);
   console.log('PASS: panels open in desktop windows of their own, signed in, and go back');
 } catch (error) {
   const shot = session && await request('GET', `/session/${session}/screenshot`).catch(() => null);

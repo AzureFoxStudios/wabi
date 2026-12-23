@@ -220,7 +220,23 @@ async fn record_media_advertisement(
     }
 
     let record = state.media_nodes.upsert(&node_id, req).await?;
+    keep_only_if_admitted(&state.node_registry, &state.media_nodes, &node_id, node_secret).await?;
     Ok(Json(json!({ "ok": true, "mediaNode": record })))
+}
+
+/// Revoked between the check and the entry: revoking has already cleared the
+/// catalog, so what was entered since comes out again.
+async fn keep_only_if_admitted(
+    registry: &crate::nodes::NodeRegistry,
+    catalog: &super::media_node_catalog::MediaNodeCatalog,
+    node_id: &str,
+    node_secret: &str,
+) -> Result<()> {
+    let Err(refusal) = registry.authenticate_node(node_id, node_secret).await else { return Ok(()) };
+    if let Err(error) = catalog.remove(node_id).await {
+        tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
+    }
+    Err(registry_error_to_app_error(refusal))
 }
 
 async fn revoke_node(
@@ -236,6 +252,10 @@ async fn revoke_node(
         .map_err(registry_error_to_app_error)?;
     if let Err(error) = state.media_nodes.remove(&node_id).await {
         tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
+    }
+    let released = state.media_registry.release_node(&node_id).await;
+    if released > 0 {
+        tracing::info!(node_id, released, "call rooms of the revoked helper wait for another one");
     }
     Ok(Json(json!({ "ok": true, "node": node })))
 }
@@ -255,7 +275,7 @@ async fn require_admin(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or_else(|| AppError::Unauthorized("valid auth token required".into()))?;
     let auth = authenticate_access_token(state, token).await?;
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("admin access required".into()));
     }
     Ok(auth.user_id)
@@ -272,5 +292,34 @@ fn registry_error_to_app_error(error: NodeRegistryError) -> AppError {
             AppError::Unauthorized(error.to_string())
         }
         NodeRegistryError::Persistence(_) => AppError::Internal(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{api::media_node_catalog::MediaNodeCatalog, nodes::{JoinNodeRequest, NodeReachability, NodeRegistry}};
+
+    /// The order of a revocation that falls between the check and the entry.
+    #[tokio::test]
+    async fn an_advertisement_entered_after_the_revocation_is_taken_out_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, catalog) = (NodeRegistry::new_in_memory("a".into()), MediaNodeCatalog::open(dir.path().to_str().unwrap()));
+        let token = registry.create_pairing_token("n".into(), vec![NodeCapability::MediaRelay], Duration::from_secs(60)).await.unwrap().token;
+        let node = registry.join_with_token(JoinNodeRequest {
+            token, display_name: "n".into(), public_key: "k".into(), reachability: NodeReachability::OutboundOnly, endpoint: None,
+        }).await.unwrap();
+        let (id, secret) = (node.node.node_id, node.node_secret);
+        let entry = || serde_json::from_value::<MediaNodeAdvertisement>(json!({ "provider": "livekit" })).unwrap();
+
+        catalog.upsert(&id, entry()).await.unwrap();
+        assert!(keep_only_if_admitted(&registry, &catalog, &id, &secret).await.is_ok());
+        assert!(catalog.get(&id).await.is_some(), "a helper in good standing stays");
+
+        registry.revoke_node(&id).await.unwrap();
+        catalog.remove(&id).await.unwrap();
+        catalog.upsert(&id, entry()).await.unwrap();
+        assert!(keep_only_if_admitted(&registry, &catalog, &id, &secret).await.is_err());
+        assert!(catalog.get(&id).await.is_none(), "the revoked helper is offered for calls");
     }
 }

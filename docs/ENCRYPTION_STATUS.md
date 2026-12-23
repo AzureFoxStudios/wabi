@@ -66,6 +66,8 @@ Each account's device keys can be listed, named and removed in the same place.
 
 The renderer never shows a message whose text is still an envelope: it shows skeleton lines until the message opens.
 
+Older pages and the list of pinned messages (2026-12-23, on the audit branch only) are opened the same way, on the device. A page is drawn once its messages are open, or after 1.5 seconds with those still closed as skeleton lines. What was opened is held in memory, never written on the device (`frontend/scripts/private-history-browser-smoke.mjs` reads the browser's storage to see that).
+
 Proof:
 - `frontend/src/lib/e2eeHydration.test.ts` counts the requests. No requests when the keys are local; one per conversation otherwise; one more for a burst from a new device. A changed key still fails locally.
 - `frontend/scripts/e2ee-dm-open-speed-smoke.mjs`: 40 messages, 300 ms simulated latency. Before: raw envelopes on screen, 43 status requests, 2.9 s. After: no envelope ever in the page, 3 requests, about 1.2 s.
@@ -92,7 +94,7 @@ Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No ou
 | A new device cannot read old messages; losing every device loses history | By design for now. Decided: ADR-0002 §9, answers 3 and 5. |
 | One room key covers all messages until the next key change (no forward secrecy inside a key period) | Addressed by the move to MLS, ADR-0002 stage 2. |
 | No post-quantum key exchange: someone who records traffic or keeps wrapped room keys could open them with a future quantum computer. P-256 is as exposed to that as RSA is. Wabi uses no RSA | Decided 2026-12-03: a hybrid ML-KEM ciphersuite is a requirement of stage 2 (ADR-0002 §10, answer 10; background in [the 2026-12-01 research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md)). The direct DM for server outages already adds ML-KEM-768 when both browsers support it. |
-| Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. |
+| Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. What is built so far, on the audit branch only: the files of a deleted message stop opening, and with an owner's rule that is off at first the scrambled copy is erased from the server's disk too ([what that covers](SECURITY-MODEL.md#erasing-the-files-of-a-deleted-message)). It says nothing about keys, ciphertext of messages, backups or people's devices. |
 | The terminal client cannot read or send encrypted messages | Open. Arrives with the shared MLS library, stage 2. |
 
 ## Reviews so far

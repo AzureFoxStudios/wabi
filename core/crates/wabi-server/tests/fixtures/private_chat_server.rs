@@ -21,7 +21,10 @@ use crate::socket_connect;
 
 pub async fn open_state(path: &Path) -> Arc<AppState> {
     std::fs::create_dir_all(path).unwrap();
-    std::fs::write(path.join("admin_policies.json"), r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#).unwrap();
+    // Settings a test saved are there after a restart too.
+    if !path.join("admin_policies.json").exists() {
+        std::fs::write(path.join("admin_policies.json"), r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#).unwrap();
+    }
     Arc::new(
         AppState::new(ServerConfig {
             host: "127.0.0.1".into(),

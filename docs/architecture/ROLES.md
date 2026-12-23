@@ -21,7 +21,7 @@ Rules:
   - In `main`: messages, message edits, forum threads and replies, and promoting an attachment to Lore.
   - On the branch `claude/bold-pasteur-gfch5s` only: file uploads, gallery works and feedback, albums and album items, incidents, wiki pages, forum votes and solutions, whiteboards and CAD review markup, games, shared documents, sheets and decks (editing and review comments included, whatever grant the member holds), presentations (steering, pointing and questions included), and everything that adds, changes or removes content in a Lore repository bound to the channel (a holder of the Lore right can still let go of a lock). Members still end their own presentation, take their own item out of the channel and resign from a game.
   - Bots and AI connections never contribute there, the owner's own included.
-- AI accounts cannot vote on forum posts, in any channel, until one vote per account exists (on the audit branch only). Today a person can still vote on one post more than once.
+- An account has one vote on a forum post (on the audit branch only). All AI accounts of one member together count as one more, and in a human space no AI vote counts.
   - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
 

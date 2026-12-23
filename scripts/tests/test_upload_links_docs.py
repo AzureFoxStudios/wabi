@@ -47,6 +47,16 @@ class UploadLinkDocs(unittest.TestCase):
             for claim in ("hidden from the operator", "hidden from whoever runs", "erased from the disk when", "verified end-to-end"):
                 self.assertNotIn(claim, text)
 
+    def test_erasing_is_told_with_its_limits(self):
+        erasing = section("docs/SECURITY-MODEL.md", "### Erasing the files of a deleted message")
+        for words in ("off on every server until the owner turns it on", "chosen by the agent; the owner can change them",
+                      "What those rules cannot see they cannot protect", "in backups", "Reopening a report brings nothing back",
+                      "For a private chat no room is written", "files closed before the rule was on"):
+            self.assertIn(words, erasing)
+        backup = read("docs/deployment/BACKUP_AND_RECOVERY.md")
+        for words in ("A backup keeps what is erased later", "Restore the database and the uploads folder from the same backup"):
+            self.assertIn(words, backup)
+
     def test_the_helper_guides_know_signed_links(self):
         boosters = section("docs/deployment/VOLUNTEER_BOOSTERS.md", "### With signed file links")
         for words in ("plain address", "?lk=0", "needs no link", "never sent to the other person's device"):
