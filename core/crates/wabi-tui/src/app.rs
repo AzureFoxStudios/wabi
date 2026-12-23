@@ -57,6 +57,7 @@ pub enum BgMsg {
         username: String,
         highest_role: Option<String>,
         device_proof: Option<String>,
+        staff_reset_at_ms: Option<i64>,
     },
     LoginErr {
         request_id: u64,
@@ -1172,6 +1173,7 @@ impl App {
                     username,
                     highest_role,
                     device_proof,
+                    staff_reset_at_ms,
                 } => {
                     if self.mode != AppMode::LoginLoading || request_id != self.login_request_id {
                         continue;
@@ -1196,6 +1198,12 @@ impl App {
                         highest_role.as_deref().unwrap_or("?")
                     ));
                     self.mode = AppMode::Normal;
+                    // On the notice line: the status line is replaced at once
+                    // by the live connection's own message.
+                    if let Some(notice) = staff_reset_at_ms.and_then(staff_reset_notice) {
+                        self.log(notice.clone());
+                        self.set_error(notice);
+                    }
                     self.spawn_load_channels();
                     self.spawn_load_users();
                     self.spawn_admin_stats();
@@ -2165,6 +2173,7 @@ impl App {
                                         username: r.username,
                                         highest_role: r.highest_role,
                                         device_proof: r.device_proof,
+                                        staff_reset_at_ms: r.staff_reset_at_ms,
                                     })
                                     .await;
                             }
@@ -2340,6 +2349,16 @@ fn collect_push_files(root: &std::path::Path) -> std::io::Result<Vec<(std::path:
     }
     out.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(out)
+}
+
+/// What a member reads after signing in while the password staff gave them is
+/// still in use.
+fn staff_reset_notice(at_ms: i64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp_millis(at_ms)?;
+    Some(format!(
+        "Staff reset your password on {} UTC. Did you not ask for it? Tell the server owner and set a new password in the web app.",
+        at.format("%Y-%m-%d %H:%M")
+    ))
 }
 
 #[cfg(test)]
@@ -2605,6 +2624,64 @@ mod tests {
         let saved = std::fs::read_to_string(&cfg).expect("saved config");
         assert!(saved.contains("http://new.example:2"));
         assert!(!saved.contains("avery"), "saved config still has the old username");
+    }
+
+    fn screen_text(app: &App) -> String {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
+        terminal.draw(|frame| crate::ui::render(frame, app)).expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        (0..24)
+            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Signing in with a password staff set: the notice fits a small terminal
+    /// and stays until it is dismissed, also when the live connection reports.
+    #[tokio::test]
+    async fn a_staff_password_reset_is_told_after_signing_in() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for (at, told) in [(Some(1_766_000_000_000), true), (None, false)] {
+            let (mut app, _cfg) = signed_in_app("reset").await;
+            app.api = ApiClient::new("http://127.0.0.1:1");
+            app.mode = AppMode::LoginLoading;
+            app.login_request_id = 7;
+            app.bg_tx
+                .send(BgMsg::LoginOk {
+                    request_id: 7,
+                    token: "NEW".into(),
+                    user_id: 1,
+                    username: "avery".into(),
+                    highest_role: None,
+                    device_proof: None,
+                    staff_reset_at_ms: at,
+                })
+                .await
+                .expect("send");
+            app.poll_bg();
+            assert_eq!(app.error.is_some(), told);
+            app.status = "LIVE".into();
+            let screen = screen_text(&app);
+            for words in ["Staff reset your password", "2025-12-17", "server owner", "web app."] {
+                assert_eq!(screen.contains(words), told, "{words}: {screen}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn both_reset_prompts_say_that_the_member_is_told() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut app, _cfg) = signed_in_app("prompt").await;
+        app.mode = AppMode::Prompt;
+        app.prompt = "typed-secret".into();
+        for kind in [PromptKind::ResetPassword, PromptKind::ResetPasswordOwn] {
+            app.prompt_kind = Some(kind);
+            let screen = screen_text(&app);
+            assert!(screen.contains("They will be told at sign-in; the owner can see it."), "{screen}");
+            assert!(screen.contains("Enter confirm"), "{screen}");
+            assert!(!screen.contains("typed-secret"), "a password is on the screen");
+        }
     }
 
     #[tokio::test]

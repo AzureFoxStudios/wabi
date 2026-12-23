@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { replacementUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { profileMotionAllowed } from '$lib/profileAppearance';
 	let { src, alt = '', class: className = '', style = '', decorative = false }: {
 		src: string; alt?: string; class?: string; style?: string; decorative?: boolean;
@@ -23,8 +24,18 @@
 			context.drawImage(image, 0, 0, target.width, target.height);
 			stillReady = true;
 		};
-		image.onerror = () => { if (!cancelled) failed = true; };
-		image.src = src;
+		let tries = 0;
+		// Not in the page, so the keeper cannot help it.
+		image.onerror = () => {
+			if (cancelled) return;
+			if ((tries += 1) > 5) { failed = true; return; }
+			void replacementUrl(image.src).then((next) => {
+				if (cancelled) return;
+				if (next) image.src = next; else failed = true;
+			});
+		};
+		// A picture of its own, not in the page: it needs the finished address.
+		void signedUploadUrl(src).then((url) => { if (!cancelled) image.src = url; });
 		return () => { cancelled = true; image.onload = null; image.onerror = null; image.src = ''; };
 	});
 </script>

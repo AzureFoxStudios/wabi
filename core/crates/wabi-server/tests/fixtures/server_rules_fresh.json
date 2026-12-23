@@ -421,6 +421,35 @@
       "youMayChange": true
     },
     {
+      "default": "on",
+      "group": "safety",
+      "home": "admin:storage",
+      "id": "plain_upload_links",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 12,
+      "group": "safety",
+      "home": "admin:storage",
+      "id": "upload_link_lifetime",
+      "range": [
+        1,
+        168
+      ],
+      "state": "ok",
+      "value": 12,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
       "blockedBy": [
         "statement_only"
       ],

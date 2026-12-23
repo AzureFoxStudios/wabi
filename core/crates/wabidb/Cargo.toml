@@ -38,6 +38,8 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 
 # Hex encoding (used by blobs/write.rs and snapshot debug)
 hex = "0.4"
+# Looks for many file names in one pass over the stored rows
+aho-corasick = "1"
 
 # Compact binary serialization (replaces manual codecs)
 postcard = { version = "1", features = ["alloc"] }

@@ -1,3 +1,5 @@
+import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { get, writable } from 'svelte/store';
 import { activeServerUrl, getServerUrl } from './serverUrl';
 import { authSessionGeneration, getAuthToken, getStoredDbUserId, onAuthSessionCleared } from './authSession';
@@ -158,7 +160,7 @@ async function receive(captured: Scope, source: string, file: BoostFile, signal:
 }
 /** Used by explicit attachment downloads. Inline media remains on its normal origin path. */
 export async function downloadWithBoosters(url: string): Promise<Blob> {
-    observe(); const captured = scope(); const path = boosterPath(url, captured.server);
+    observe(); const captured = scope(); const path = boosterPath(plainUploadUrl(url), captured.server);
     const receiving = !!receiverScope && valid(receiverScope); const source = running;
     const receiveSignal = receiveAbort.signal; const requestedReceiver = receiverScope;
     let descriptor: { file: BoostFile; candidates: string[] } | null = null;
@@ -174,7 +176,7 @@ export async function downloadWithBoosters(url: string): Promise<Blob> {
     if (bytes) blob = new Blob([bytes]);
     else {
         // Request the supplied origin URL. Never forward account credentials to a peer.
-        const response = await fetch(url);
+        const response = await fetchUpload(url);
         if (!response.ok) throw new Error(`Download failed (${response.status})`);
         blob = await response.blob();
     }

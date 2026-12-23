@@ -76,6 +76,7 @@
 </script>
 
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Message, Emoji } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -250,7 +251,7 @@
 						<span class="quick-reaction-fallback" aria-hidden="true">{emojiText(quickEmoji)}</span>
 					{:else}
 						<img
-							src={quickEmoji.url}
+							src={shownUrl(quickEmoji.url)}
 							alt=""
 							class="quick-reaction-emoji"
 							loading="lazy"

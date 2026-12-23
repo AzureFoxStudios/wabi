@@ -118,10 +118,18 @@ back a failed restore puts the old tree back with its old key. These come back
 as they were in the snapshot and do not depend on the key: bans, role and
 password changes, bot keys revoked since (bot keys are not signed with
 `jwt_secret`; they work again), invites revoked since and recovery codes used
-since. Repeat those changes after restoring. Push notifications stop for every
-device registered before the restore: the restore empties the device list in
-the staged `web_push.json` and keeps its server (VAPID) keys, so each person
-turns notifications on again after signing in. Copying the data folder back by
+since. Repeat those changes after restoring. No device gets notifications
+until its person signs in again on it. The restore empties the server's list of
+web-push devices in the staged `web_push.json`, keeping its server (VAPID) keys
+and each member's notification settings. Alerts while the app is closed
+(background web push) usually come back by themselves when the person signs in
+again on a browser or installed app that still allows notifications and where
+they had not switched them off. Otherwise they turn Notifications off and on
+again in Settings › Notifications; if that does not help either, they tell the
+server's owner. Notifications inside the open app and the desktop app's own
+notifications return with the new sign-in. When one of the steps that sign
+people out fails (the marker, the new key or the device list), the message
+names that step and its cause, and nothing is replaced. Copying the data folder back by
 hand bypasses this and keeps every old sign-in valid.
 
 Stopped operations verify that the held lock still names the same regular file.

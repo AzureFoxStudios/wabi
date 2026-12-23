@@ -79,7 +79,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 15.** With the admins switch on, may admins time out and channel-ban each other?
   - Decided (your decision): Yes. With the admins switch on, admins can also time out and channel-ban each other. A restriction the owner placed on an admin is still lifted only by the owner.
     - This replaces an earlier reading: Replaces the cautious default recorded on 9 December (admins do not time out or channel-ban each other directly).
-  - Stands: Queued: 2 tasks; 2 queued (8d).
+  - Stands: Built: 2 tasks on 22 December (`0264cef`, repaired in `ec7b19b` and `831b8eb`; the words of the switch `3e5bf21`).
 - **admins switch.** Should there be a way for admins to act on other admins?
   - Decided (your decision): The owner approved building it on 2026-12-09: one switch, 'Admins can act on other admins'. It is off by default. Only the owner changes it. It is for admins only. An admin demoted through it is an ordinary member afterwards. Demoting asks for no second password.
   - Stands: Partly built. 6 tasks: 5 fixed, 1 partly fixed. Full run after it: 1355 / 12. The switch screens have not been seen on a real device.
@@ -229,13 +229,13 @@ Six readers drew these out of the working record. A second reader corrected the 
     - This replaces an earlier reading: Corrects row 10's own wording 'Stored-data change through the versioned path'.
   - Then (the agent's choice, open to your correction): In a file beside the settings files, not in a WabiDB record. So no stored record changes.
     - This replaces an earlier reading: Corrects the "versioned path" wording in row 10 of the numbered answers: no stored-data change is needed.
-  - Stands: Partly built: 2 tasks; 1 built (8c2), 1 queued (8f). Round 8c2 (269aa26). The record is a new sidecar file, not a stored database record. Not merged, not deployed.
+  - Stands: Built: 2 tasks; 1 in round 8c2 (269aa26), 1 on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live). The record is a sidecar file, not a stored database record. The member is told at the next sign-in, in the app and in the terminal client; the owner can read the list.
 - **Question 11.** Which sensitive actions ask for the password again?
   - Decided (your decision): Making an admin, and creating, renewing or giving channels to a bot, asks for the password again. As built, each needs a password proof that is the caller's own, not revoked and at most 120 seconds old. Moderator and member changes need none. The web app asks the owner for their password before making an admin and before connecting an AI app. The app has no screen for renewing a bot's key.
   - Stands: Built: 3 tasks; 3 built (8b1). Round 8b1, 10 December; recorded as fixed. Not merged, not deployed. The password prompt when making an admin has not been seen in a real browser.
 - **Question 12.** Do notifications stop for someone who is banned, reset or signed out everywhere?
   - Decided (your decision): Notifications to that person's devices stop after a ban, password reset or sign-out everywhere. The owner checks it on a real phone. As built, every push goes through one function that sends nothing while the account is banned, switched off or missing, and deletes each device whose registering session was cut off.
-  - Stands: Partly built: 3 tasks; 1 built (8c2), 2 queued (8d, 8f). L89 calls it 'the server part'; L96 names nothing left to build. Round 8c2 (f5bc91d, repaired in 646e7f3). Not merged, not deployed, not tried on a real phone.
+  - Stands: Built: 3 tasks; 1 in round 8c2 (f5bc91d, repaired in 646e7f3), 2 on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live). Not tried with a real push message or on a real phone.
 - **L02.** The previous owner's recovery codes still work after ownership is transferred. Change it?
   - Decided (your decision): Cancel them at transfer. If that needs a change to the stored data format, stop and report instead (AGENTS.md rule 5).
   - Stands: Built. Fixed on the branch. Not merged, not deployed.
@@ -251,7 +251,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 8.** Does signing one device out close that sign-in's other open tabs?
   - You said: "8a"
   - Decided (your decision): (a): yes. Other devices are left alone.
-  - Stands: Partly built: 6 tasks; 4 built (8c2), 2 queued (8f). Server and terminal client built in round 8c2 (45f1d69, 03cbef8, 6c16dc3, de0a0f3). The web and desktop part is a round 8f task (no task id given here).
+  - Stands: Built: 6 tasks; 4 in round 8c2 (45f1d69, 03cbef8, 6c16dc3, de0a0f3), 2 on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live). In the browser, the other tabs of the same sign-in end with it.
 - **U2.** When a sign-in token that was already used comes back, sign out only that one sign-in, or every device as before?
   - You said: "U2 what is basic security protocol? I like discord because I can have different tabs/machines/app open at the same time but I do awknowledge discord is a mess"
   - Decided (your decision): The owner asked what the standard is. Common practice is to rotate the token on every use and, when a used one comes back, end the sign-in it belongs to and leave the person's other devices alone. That is (a), taken as the owner's answer. Several tabs, machines and apps stay signed in at once either way, because each has its own sign-in.
@@ -271,10 +271,10 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built. Built in 4d7b528 (build round 8c2). Raised by the round's sweep and settled in the round, open to correction.
 - **Push device status route.** Can the app ask the server whether this device still gets background alerts?
   - Decided (the agent's choice, open to your correction): A signed-in account can ask whether one push endpoint is listed for its own account and not cut off. An endpoint listed for someone else and an unknown one get the same answer. Guests and bots are told only that their account cannot use push. Asking changes nothing.
-  - Stands: Queued: 1 task; 1 queued (8d). Round 8d, after the test that pins the push cut-off. Not built.
+  - Stands: Built: 1 task (`50820de`, 23 December; on the audit branch, not in `main`, not live).
 - **Notification switch asks the server.** When does the notification switch in Settings read on?
   - Decided (the agent's choice, open to your correction): Only when the browser holds a subscription and the server lists the device. Otherwise a short note says the server is not sending alerts to this device. Nothing is posted until the person turns the switch on.
-  - Stands: Queued: 1 task; 1 queued (8f). Round 8f. Not built. Today the switch can read on while the server sends nothing, after a ban, a password reset, a sign-out or a restore.
+  - Stands: Built: 1 task (`50820de`, 23 December; on the audit branch, not in `main`, not live). The switch reads on only when the server says this device is on its list. With an older server it behaves as before; when the server cannot be asked it reads off and offers to check again (the builder's choice, stricter than the record).
 - **Push: left out on purpose.** What was left out of the notification repair on purpose?
   - Decided (the agent's choice, open to your correction): Left out: dropping the browser's subscription after a refused turn-off; answering differently for "not listed" and "listed for someone else"; and making the browser-wide "push off" flag per server and per account, an older gap that is worth its own task.
   - Stands: Nothing to build. Not planned, not queued.
@@ -282,16 +282,16 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "T3a"
   - Decided (your decision): (a): yes, as signing in already does. The alternative, refusing while another account holds the alerts, was not chosen.
   - Then (your decision): (a): turning it on moves that browser's alerts to the person now signed in.
-  - Stands: Queued. The queued task stays as it is. These lines do not name it.
+  - Stands: Built: turning it on makes the person now signed in the one this browser's alerts go to, as signing in does. The switch that asks the server came on 23 December (`50820de`; on the audit branch, not in `main`, not live).
 - **Sign-out (8).** How does signing out one sign-in work?
   - Decided (the agent's choice, open to your correction): Each sign-in gets an id that its tokens carry. Signing out ends that sign-in's refresh token and its live connections. A tab signed in separately without 'remember me' counts as another device and stays open. Lore connect tokens and bot credentials are not ended.
-  - Stands: Queued: 1 task; 1 queued (8f). Built on the server and terminal client: 45f1d69, 03cbef8, 6c16dc3, de0a0f3, repaired in 4d7b528 and 9607d41. Web and desktop app not yet (round 8f).
+  - Stands: Built: the server and the terminal client in round 8c2 (45f1d69, 03cbef8, 6c16dc3, de0a0f3, repaired in 4d7b528 and 9607d41), the web and desktop app on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live).
 - **Sign-out (8): as built.** What does the built sign-out do on the server?
   - Decided (the agent's choice, open to your correction): Signing out, even with a token expired up to 31 days, makes the server refuse every token of that sign-in. Its live connections close, its refresh token gets a plain 401 and its push devices are deleted. Older tokens without a sign-in id still revoke only themselves. The terminal client now signs out on logout and when switching server.
   - Stands: Built. Commits as in the entry above. In `main` and live since 22 December.
 - **Sign-out (8): still possible.** What does sign-out still not cover?
   - Decided (the agent's choice, open to your correction): The web and desktop app never call logout yet, so there sign-out ends no sign-in on the server and a device's push record can stay. A media connection on the experimental LiveKit relay is not ended. Anyone holding a stolen access token of a sign-in can end that sign-in. After a downgrade to an older server, the sign-out entries are ignored.
-  - Stands: Queued: 1 task; 1 queued (8f). The web and desktop part is task f8-web-signout-tells-server in round 8f. No task is named for the other three.
+  - Stands: Built in part: the web and desktop app now tell the server (`50820de`, 23 December; on the audit branch, not in `main`, not live). No task is named for the other three.
 - **Found while planning: changing your own password signs you out (real, low).** Why was a member who changed their own password signed out on every device within about fifteen minutes?
   - Decided (the agent's choice, open to your correction): The device they used still held a sign-in token from before the change. Now an out-of-date refresh token gets a plain 401 that writes nothing and signs out nobody, and changing your own password answers with a new token pair that continues the same sign-in. Every other device is still signed out by the change. It let nobody in.
   - Stands: Built: 2 tasks; 2 built (8c2). 1282da5, de595e7, repaired in ee47068. In `main` and live since 22 December. One narrow case is left (for example clock skew).
@@ -314,7 +314,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 18.** Can a staff member handle a report about their own message?
   - Decided (the agent's choice, open to your correction): Agent's reading: a staff member cannot open a report about their own message; they do not see who reported them and cannot close it. As built, such a report or safety flag is left out of that staff member's report list altogether. Changing its status or commenting on it is refused. The owner is exempt. Other staff still see every report in full.
   - Then (the agent's choice, open to your correction): A fixed rule, not a setting. A staff member sees nothing of a report about their own message. The case is left out of their list.
-  - Stands: Partly built: 2 tasks; 1 built (8b1), 1 queued (8f). Server part built in round 8b1, 10 December, recorded as fixed. Report screens not built. Not merged, not deployed.
+  - Stands: Built: 2 tasks; 1 in round 8b1 (10 December), 1 on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live): should a server list a report about your own message, the screen shows its reason and status only.
 - **sio-voice-channels#3.** A channel timeout does not stop speaking in that channel's voice room. Change it?
   - Decided (your decision): A timeout also stops speaking in voice.
   - Stands: Built. Fixed on the branch. Not merged, not deployed.
@@ -420,7 +420,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: private DM and group call rooms on LiveKit are included, because the person's own sign-in ended and not because of any server rank.
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: a one-hour watch; a 75-second list of recently issued join tokens; a 30-second watch pass; two retries; a 120-second fallback when LiveKit gives no join time. As built on 22 December: the server remembers a device for a day, the node looks every 10 to 30 seconds, and after a sign-out or a ban it goes on until 12 minutes after a device last came back.
   - Then (the agent's choice, open to your correction): Agent's choice, open to the owner's correction: a shared Media Node binds to a community on first use. As repaired on 22 December: a community that another pairing already holds is refused, and the node's operator clears a saved one with `--clear-community` while the node is stopped.
-  - Stands: Partly built: 10 tasks; 9 built (8d, parts 1 and 2, and 22 December), 1 queued (8f). The Wabi server sends the removal and the Media Node carries it out. Still queued: signing out in the web and desktop app tells the server (`f8-web-signout-tells-server`), so that sign-out removes nobody yet. Tested against a small stand-in; not tried against a real LiveKit server. LiveKit is experimental and off in a normal build. On the branch only, not live.
+  - Stands: Built: 10 tasks (8d, parts 1 and 2, 22 and 23 December). The Wabi server sends the removal and the Media Node carries it out. Signing out in the web and desktop app tells the server since 23 December (`50820de`). Tested against a small stand-in; not tried against a real LiveKit server. LiveKit is experimental and off in a normal build. On the branch only, not live.
 - **L1.** Should voice kick and channel ban also take the person out of that one LiveKit room?
   - You said: "L1a"
   - Decided (your decision): (a): yes, as a small follow-up to the S1 tasks, using the same removal job limited to that one room. It keeps the rank rule the kick or channel ban already passed and adds no new staff power. Today both take the person off Wabi's own list and the built-in relay, but neither stops LiveKit media, so a modified app could stay in a LiveKit call after a kick.
@@ -541,7 +541,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 4.** Do admins keep seeing the names and chat ids of files stored in private chats (Admin > Storage)?
   - You said: "4a"
   - Decided (your decision): (a): no. The owner still sees them, because answer 27 lets the owner remove such a file.
-  - Stands: Partly built: 4 tasks; 3 built (8c1), 1 queued (8f). Round 8c1: fca84fe, ea1583f, 3c178cf. Not merged, not deployed. Admin > Storage as an admin outside a private chat has not been seen on a real device.
+  - Stands: Built: 4 tasks; 3 in round 8c1 (fca84fe, ea1583f, 3c178cf), 1 on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live). Not seen on a real device by an admin outside a private chat.
 - **Admin storage lists (4).** Who still sees a private chat's file on the admin file lists?
   - Decided (the agent's choice, open to your correction): The owner, the members of the chat and the uploader still see a private chat's file. Other admins do not, on all three admin file lists, and the totals still count those files. Whoever runs the machine can read the files and registries on disk.
   - Stands: Built. For Admin > Storage, GET /api/admin/uploads and GET /api/blobs (3c178cf). In `main` and live since 22 December.
@@ -625,7 +625,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): A signed link opens the file for whoever holds it, signed in or not, until it runs out. That is how Discord works and is weaker than "with login". A ban, sign-out or password change stops that person's links at once. Any signed-in account that has a file's name can still open it. Once plain links are off, a desktop app that was not updated stops showing files.
   - Then (your decision): When the author deletes their own message, the files they uploaded with it into that room answer "removed", unless something else still uses them (a forwarded copy, an album, another message). Retention expiry, removal by staff, clearing a channel and deleting an account stop no files. The bytes stay on the server's disk and in backups. Stopping refuses, it does not erase, and it cannot be undone.
   - Then (the agent's choice, open to your correction): Three gaps are written into the tasks and their docs. A message with several files whose in-memory copy is gone stops nothing, because the app and the server name the file list differently (already listed as the next open task in docs/ENCRYPTION_STATUS.md). A crash between the delete and the stop leaves the file served. Album photos always count as in use.
-  - Stands: Queued: 3 tasks; 3 queued (8e, 8i). Left as known gaps, written into the tasks and their docs.
+  - Stands: Built with W1: 3 tasks (`67227e6`, 23 December; on the audit branch, not in `main`, not live). Any sign-in opens a file; whether the person can read its room is not asked (the owner's answer).
 - **W1.** Accept links that expire as the way files need a sign-in, and how long should a link last?
   - You said: "W1shouldn't we have an ability to change time? it's self-hosted so we should let people sort of decide that right? I could be wrong."
   - Decided (your decision): None of the three lengths offered was picked. Agent's reading: yes to links that expire, and how long a link lasts is a setting the owner changes, with a default and limits. The plan had recommended 6 to 12 hours.
@@ -634,7 +634,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): The numbers in the W1 row: 12 hours by default, from 1 hour to 7 days, a guest's link at most a day. The numbers are the agent's choice, taken as the planners recommended.
   - Then (the agent's choice, open to your correction): Only the owner changes them.
   - Then (the agent's choice, open to your correction): Plain file links are refused. That is the strict side, the standing rule. The screens and the log say so loudly.
-  - Stands: Queued and held: 11 tasks; 10 queued (8i), 1 held. Part of the W1 plan (u1- tasks, round 8i). Not built.
+  - Stands: Built and held: 10 tasks built (`67227e6`, 23 December; on the audit branch, not in `main`, not live), 1 held. Files still open from a plain link until the owner switches that off in Admin > Storage. A signed link lasts 12 hours unless the owner chooses otherwise.
 - **W2.** When staff who outrank the author remove a message, should its files stop too?
   - You said: "W2 I lean towards b. let's argue it's an nsfw image in sfw. why do you want the image? for security auditing? on paper you want to throw out the image asap right?"
   - Decided (your decision): The owner leans to (b), yes. Agent's reading: a removal by staff stops the message's files being served, like the author's own delete. So far stopping refuses and does not erase the bytes on disk or in backups. The owner's words point at erasing. A read-only round plans whether bytes can be erased when nothing else uses them and what a report still needs; the cost comes back to the owner.
@@ -642,7 +642,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (your decision): When staff who outrank the author remove a message, its files stop loading. The plan also erases those files from the server's disk when nothing else uses them, logged with who did it. A file under an open report is kept, unopenable, until the report is closed or its evidence time ends. Erasing cannot be undone, so the erase tasks wait for H1. Staff still cannot touch DMs or groups.
   - Then (the agent's choice, open to your correction): They erase, not only stop, once H1 is answered.
   - Then (the agent's choice, open to your correction): The file's words: "a safety-rule flag keeps nothing". I read it as: a flag raised by a safety rule does not make the server keep the file, unlike an open report. The line does not explain further.
-  - Stands: Queued and held: 6 tasks; 1 queued (8e), 5 held. Part of the W2 plan. These lines do not say which task holds it or whether it waits for H1.
+  - Stands: Partly built: 6 tasks; 1 built (`67227e6`, 23 December; on the audit branch, not in `main`, not live), 5 held. Deleting a message, by its author or by staff who outrank the author, makes its files stop opening when nothing else uses them. Nothing is erased from the disk: the erase tasks wait for the owner's answer H1.
 - **Two truths the planners found.** What does deleting a room really do today, and what will the screens and docs say?
   - You said: "we actually delete it"
   - Decided (the agent's choice, open to your correction): Today deleting a room only takes it off the list. Nobody can open it in Wabi, but its messages stay in the server's files and in every backup, its uploaded files still open by link, and its timed messages are no longer cleared on schedule. The owner's words say delete; today's code does not. The plan makes the wording honest (rule 13).
@@ -724,7 +724,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built: 1 task; 1 built (22 December, `169afca`). Merged and live since that day. A rarer hang through the owner record was repaired separately (`ece69f0`), live since 22 December, not in `main` yet.
 - **15 (choices the agent took).** What does the bot-download setting do when turned off, and who may turn it on?
   - Decided (the agent's choice, open to your correction): Turned off, the setting refuses every bot key on both fingerprint routes (the file and its details). Uploads are not affected. Turning it on asks for the owner's password again, even when nothing is saved yet.
-  - Stands: Queued.
+  - Stands: Built: the server setting on 22 December (`3b41b4e`), its switch in Admin > Storage on 23 December (`1dbafe1`, merged at `fea8973`; on the audit branch, not in `main`, not live).
 - **AI integration.** What does the owner want from AI in Wabi?
   - You said: "ai integration kind of sucks where it stands. Half the point of bringing ai into wabi was to help organize BIG projects with multiple people's ai outputs if they consented."
   - Decided (your decision): A direction the owner gave, outside this audit; nothing is built for it. The owner also passed on notes from another session on how AI agents work together well; these are leads and were not checked. A read-only round mapped where AI stands in the code and docs, and the owner was given the findings with questions (answered as A1 to A4).
@@ -819,20 +819,20 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "K1A+B (Lazy is anywhere, set up is admins making a human space and ai space that you can change)"
   - Decided (your decision): (a) and (b) together. Agent's reading: out of the box AIs may talk in every community channel they are in. The owner or an admin can mark a channel as a human space, where AIs do not talk on their own, and can change it back. One server-wide choice sets how a channel starts. In forum threads the wait-for-a-person rule applies whatever the answer.
   - Then (your decision): The owner's answers became the final AI design (see the entries labelled "The AI design"). It was planned as 67 tasks in seven groups: chat guards 5; guards on forums, wiki and cards 7; keeper 10; reach 12; conversation 14; votes, cards and wiki 7; screens 12.
-  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. That is live. In a room with its own mark "AI space", bots the owner made can answer each other when one @-mentions the other, within limits that end the conversation; that is on the branch only, not live.
+  - Stands: Partly built: 67 tasks; 28 built (22 and 23 December), 32 queued (8j, 8k, 8l, 8m), 7 held. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. That is live. In a room with its own mark "AI space", bots the owner made can answer each other when one @-mentions the other, within limits that end the conversation; that is on the branch only, not live.
 - **K2.** Who may wake a member's AI with an @-mention?
   - You said: "and they want the two talking. shouldn't it be both bots literalliy talking to each other?"
   - Decided (your decision): Neither option as written. Agent's reading: AIs must be able to talk to each other directly, one AI's message waking another, at least between AIs of the same keeper, inside the limits already designed (the wait-for-a-person rule and each AI's budget). Who else may wake a member's AI is designed again around that in the read-only round.
-  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. Built for the bots the owner made: they answer each other's @-mention in a room with its own mark "AI space", within four limits, and the owner can switch it off (`05bbf04` to `9cd4e6a`). On the branch only, not live. Who may wake a member's own AI waits until members can have one. The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
+  - Stands: Partly built: 67 tasks; 28 built (22 and 23 December), 32 queued (8j, 8k, 8l, 8m), 7 held. Built for the bots the owner made: they answer each other's @-mention in a room with its own mark "AI space", within four limits, and the owner can switch it off (`05bbf04` to `9cd4e6a`). On the branch only, not live. Who may wake a member's own AI waits until members can have one. The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
 - **K3.** When staff time out, ban or remove a member's AI, whose rank counts?
   - You said: "K3 if the keeper is a member then moderators/admin/owners out rank them since they RUN the community. if it's a moderator then there's some tension but if it's a mod getting silenced then they didn't follow the rules they swore to uphold I suppose"
   - Decided (your decision): (a): the keeper's rank. Staff who outrank the keeper can time out, ban or remove the AI. A moderator's AI can be silenced by admins and the owner. Today any moderator can act on any bot, an admin's included.
   - Then (your decision): Staff time out, ban or remove an AI only when they outrank its keeper.
-  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. What is built is human spaces, not this. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). The owner's own bots are open question A6.
+  - Stands: Partly built: 67 tasks; 28 built (22 and 23 December), 32 queued (8j, 8k, 8l, 8m), 7 held. What is built is human spaces, not this. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). The owner's own bots are open question A6.
 - **K4.** May AIs vote in forums?
   - You said: "K4 b+c we should have \"ai this is a human space\" notes. if toggled then just humans if not then people should expect ai's."
   - Decided (your decision): (b) and (c), by place. Agent's reading: the same per-channel mark as K1. In a human space only people vote. Elsewhere AI votes count like people's, once one account can only vote once. That fix (ai-18) comes first and changes how stored votes are counted.
-  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. The human space notes in the room header are built, and an AI account cannot vote anywhere (`a1df3d4`, on the branch only). One vote per account (ai-18) is held for question A3. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
+  - Stands: Partly built: 67 tasks; 28 built (22 and 23 December), 32 queued (8j, 8k, 8l, 8m), 7 held. The human space notes in the room header are built, and an AI account cannot vote anywhere (`a1df3d4`, on the branch only). One vote per account (ai-18) is held for question A3. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
 - **The AI design.** Which rooms are open to AI accounts, and who can change that?
   - You said: "Lazy is anywhere"
   - You said: "if toggled then just humans"
@@ -907,7 +907,7 @@ Six readers drew these out of the working record. A second reader corrected the 
     - This replaces an earlier reading: The file calls it the amended choice for 42; L201 says the choice was amended in `3b91362`.
   - Then (the agent's choice, open to your correction): A restored live checkpoint stays inactive and locked against writing, and keeps the checkpoint's sign-in key, because the restore checks that key against the checkpoint. The sign-out applies when a live checkpoint is first activated or promoted into a serving server. No such path exists yet. Any future one must write a new key before the server starts.
     - This replaces an earlier reading: The agent's first choice said restoring a live checkpoint also signs everyone out. Build round 8c3 amended it (3b91362). The change was not put to the owner first; it is now question R6.
-  - Stands: Partly built: 13 tasks; 10 built (8c3, 8c5, and 22 December), 3 queued (8d). Round 8c3: e9c6e71 (partly fixed: live checkpoint restores left as they are), 45a96cd, 9a5e52f, repair 4922d76. Round 8c5 repaired the restore guide (b868f94). The sign-out after a restore no longer trusts one clock: `368ac20`, 22 December; on the audit branch, not in `main`, not live.
+  - Stands: Built: 13 tasks (8c3, 8c5, 22 and 23 December). Round 8c3: e9c6e71 (live checkpoints: no command turns one into a serving server; the refusal says why since `50820de`), 45a96cd, 9a5e52f, repair 4922d76. Round 8c5 repaired the restore guide (b868f94). The sign-out after a restore no longer trusts one clock: `368ac20`, 22 December; on the audit branch, not in `main`, not live.
 - **Question 43.** Does the experimental copy server receive the login key?
   - Decided (you left it to the agent): Left to the agent's judgement: the experimental copy server does not receive the login key; the operator sets it by hand on a switch-over. As built, the Authority never sends the key, the receiver refuses it and never lists it, and a passive restore keeps no key.
   - Stands: Built: 1 task; 1 built (8c3). Round 8c3 (2caa109). Two docs that said untrue things about the lane were corrected (8c12489). Not merged, not deployed.
@@ -917,7 +917,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Restore texts: notifications.** What should the restore texts say about notifications?
   - Decided (the agent's choice, open to your correction): No device gets notifications until its person signs in again. Background push then usually comes back by itself. Otherwise the person turns Notifications off and on again. The earlier texts were wrong to say each person must turn notifications on again.
     - This replaces an earlier reading: Corrects the texts added in 5b266e6, which said notifications stop on every device after a desktop restore. Only the server's list of push devices is emptied.
-  - Stands: Queued: 1 task; 1 queued (8d). Round 8d. English, Spanish and Thai restore texts and the guides. The Spanish and Thai were written by the agent, not a native speaker.
+  - Stands: Built: 1 task (`50820de`, 23 December; on the audit branch, not in `main`, not live). English, Spanish and Thai. The Spanish and Thai were written by an agent, not a native speaker.
 - **Restore sign-out: sign-out time ahead of the clock.** How is nobody locked out when the sign-out time after a restore is ahead of the machine's clock?
   - Decided (the agent's choice, open to your correction): Two tasks come first. A wabi-sync login made after the restore works at once. The "password confirmed in the last two minutes" check keeps counting real time. That check is never looser than today.
   - Stands: Built: 2 tasks (`368ac20`, 22 December; on the audit branch, not in `main`, not live).
@@ -932,7 +932,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built: 1 task (`368ac20`, 22 December; on the audit branch, not in `main`, not live).
 - **Restore: push cut-off test.** Is the claim that notifications stop after a command-line restore tested?
   - Decided (the agent's choice, open to your correction): A test is added for the claim, which so far comes from reading the code only. The desktop restore keeps the cause when it cannot write the key. The task also takes the review's smaller notes. Its record was replaced, and it is built after the r1- tasks.
-  - Stands: Queued: 1 task; 1 queued (8d). Round 8d, after the r1- tasks. Not built.
+  - Stands: Built: 1 task (`50820de`, 23 December; on the audit branch, not in `main`, not live). The test drives the server's own delivery rule; no real push message was sent.
 - **Restore sign-out: gap left open on purpose.** What gap stays open after the clock repair?
   - Decided (the agent's choice, open to your correction): When both the restoring machine's clock and the server's clock are behind, and the server takes its key from .env, sign-ins the old server made after the backup stay valid until the operator sets a new key or signs everyone out with a right clock. The tool output, the log and the docs say so. A slow clock that is still later than the backup cannot be noticed.
   - Stands: Nothing to build. Left open on purpose. Question T1 asks the owner whether the server should close it by itself.
@@ -1197,7 +1197,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Nothing to build. Done on 12 December: review (run wf_42d85539-d0e), planning, last check and merging.
 - **Merged repair order.** In what order do the repair tasks go into the build?
   - Decided (the agent's choice, open to your correction): 25 tasks at the front of round 8c, in this order: the relay (deny-list spellings and docs, then the repair for calls where both people need the relay), launch.sh (six tasks), the Windows script (nine tasks, starting with a behaviour-test harness), and private access (three tasks). Five queued tasks got changed records so they fit the repairs built before them.
-  - Stands: Queued: 5 tasks; 5 queued (8e, 8f, 8h). Records are in round8-build-order.json. Build round 8c6 later built the relay and launch.sh parts. The five ids listed are the tasks whose records changed.
+  - Stands: Built: the 5 tasks whose records changed are built, the last two on 23 December (`50820de`, 23 December; on the audit branch, not in `main`, not live).
 - **Held tasks.** Which repair tasks are held for the owner's answers?
   - Decided (the agent's choice, open to your correction): Six tasks were held: three for N5, one for N7, one for N8, and the operator switch for answer (b) of N2. After the thirteenth reply, the three N5 tasks and the N8 task were released into round 8c, behind build part 8c7. The N2 (b) switch stays unbuilt because the owner chose (a). The N7 task stays held.
   - Stands: Held. No queued task names the N2 (b) switch's setting. These lines give no ids for the held tasks.
@@ -1209,7 +1209,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Nothing to build. Stated in the review of build round 8c4's repairs.
 - **Planning of the fourth and fifth replies: where new settings are kept.** Do the planned tasks change any record the database stores?
   - Decided (the agent's choice, open to your correction): No. None of the 76 tasks changes a record WabiDB stores. Each new setting is a key in the sidecar file admin_policies.json or a sidecar file of its own.
-  - Stands: Queued. A property of the plans; 72 tasks placed in rounds 8c to 8f and 4 held at planning time.
+  - Stands: Nothing to build. A property of the plans, and it held: the tasks built so far changed no record WabiDB stores.
 - **Questions these plans raised: what gets built meanwhile.** What do the tasks build while a question waits for the owner?
   - Decided (the agent's choice, open to your correction): The tasks build the recommended answer unless the question's line says held.
   - Stands: Nothing to build. A working rule for the questions raised by the plans of the fourth and fifth replies.
@@ -1250,7 +1250,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 41.** Is a room behind a role hidden from people who cannot open it?
   - Decided (your decision): Both. A room behind a role is hidden from people who cannot open it, unless members can pick that role themselves; the role then says which rooms it opens.
-  - Stands: Partly built: 2 tasks; 1 built on 22 December (`4e3067a`): the Welcome board names a room behind a role only to people who can open it and to members who may pick that role themselves. Still queued: the words on the role card that say which rooms it opens (8d, 8f). The built part is on the branch only, not live.
+  - Stands: Built: 2 tasks on 22 December (`4e3067a`, `d29c48f`): the Welcome board names a room behind a role only to people who can open it and to members who may pick that role themselves. The role card says which rooms it opens. On the branch only, not live.
 - **twelve follow-up questions.** What became of the twelve follow-up questions the owner answered in the fourth and fifth replies?
   - Decided (your decision): Settled by the owner's fourth and fifth replies, together with the guardrail design for question 32. These lines name as built, from those two replies: the fifth reply's answers 4 and 8 and the fourth reply's line on same-network routes for media rooms. The rest are not named here.
   - Stands: Partly built. Three items named as built in rounds 8c1 and 8c2. The others are not named in these lines.

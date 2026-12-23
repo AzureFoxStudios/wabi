@@ -39,7 +39,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         None => return,
     };
     let new_text = match data.get("newText").and_then(|v| v.as_str()) {
-        Some(t) => t.to_string(),
+        Some(t) => crate::upload_uses::plain_upload_text(t),
         None => return,
     };
 

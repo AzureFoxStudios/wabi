@@ -17,6 +17,7 @@
  *    inline player for decrypted media must first refuse bodies that start with #EXTM3U.
  */
 import { getServerUrl } from '$lib/serverUrl';
+import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 
 /** The origins that count as "this Wabi server": the page, and the server it talks to. */
 export function wabiOrigins(): string[] {
@@ -150,7 +151,8 @@ export function resolveAttachmentUrl(
 		const isLocalUpload =
 			(absolute.hostname === 'localhost' || absolute.hostname === '127.0.0.1') && absolute.pathname.startsWith('/uploads/');
 		if (isLocalUpload) return onServer(`${absolute.pathname}${absolute.search}${absolute.hash}`, serverBase, origins);
-		return { url: absolute.href, local: isWabiServerMediaUrl(absolute.href, origins), inline: false };
+		const local = isWabiServerMediaUrl(absolute.href, origins);
+		return { url: local ? signUploadUrl(absolute.href) : absolute.href, local, inline: false };
 	}
 	if (scheme) return { url: '', local: true, inline: false };
 	return onServer(raw, serverBase, origins);
@@ -165,7 +167,7 @@ function onServer(path: string, serverBase: URL, origins: string[]): ResolvedAtt
 	}
 	if (resolved.origin !== serverBase.origin) return { url: '', local: true, inline: false };
 	const withServer = origins.includes(serverBase.origin) ? origins : [...origins, serverBase.origin];
-	return { url: resolved.href, local: isWabiServerMediaUrl(resolved.href, withServer), inline: false };
+	return { url: signUploadUrl(resolved.href), local: isWabiServerMediaUrl(resolved.href, withServer), inline: false };
 }
 
 /** Attachment URLs of a message, as rendered, that would be fetched from another host. */

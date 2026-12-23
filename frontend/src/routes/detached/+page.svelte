@@ -6,7 +6,8 @@
 	import MapWorkspace from '$lib/components/MapWorkspace.svelte';
 	import WorkspacePanelHost from '$lib/components/WorkspacePanelHost.svelte';
 	import { initSocket, disconnect, joinChannel } from '$lib/socket';
-	import { getAuthToken, getStoredDbUserId, getStoredUsername } from '$lib/authSession';
+	import { getAuthToken, getStoredDbUserId, getStoredUsername, onAuthSessionCleared } from '$lib/authSession';
+	import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { initializeTheme, watchThemeChanges, syncThemeToLocalStorage } from '$lib/theme/initTheme';
 	import { startTimedThemeModeScheduler } from '$lib/timedThemeMode';
 	import { readDetachedPanelState } from '$lib/detachedPanels';
@@ -32,6 +33,11 @@
 	$: if (panelState?.kind === 'workspace-panel' && panelState.panelId) {
 		workspaceManifest = getWorkspacePanelManifest(panelState.panelId as any);
 	}
+
+	// Signed out in another window: nothing of the chat may stay on this screen.
+	onMount(() => onAuthSessionCleared((server) => {
+		if (server === normalizeServerUrl(getServerUrl())) window.location.replace('/');
+	}));
 
 	onMount(async () => {
 		if (!panelState) {

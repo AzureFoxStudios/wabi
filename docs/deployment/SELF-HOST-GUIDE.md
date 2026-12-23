@@ -161,8 +161,16 @@ again with the password they had when the snapshot was taken. These come back
 as they were in the snapshot: bans, role and password changes, bot keys revoked
 since (they work again), invites revoked since and recovery codes used since.
 Repeat those changes after restoring: ban again, revoke the bot keys again and
-give out new recovery codes. Notifications stop on every device registered
-before the restore; each person turns them on again after signing in.
+give out new recovery codes. No device gets notifications until
+its person signs in again on it. The restore also empties the server's list of
+web-push devices in `web_push.json`, keeping its server (VAPID) keys and each
+member's notification settings. Alerts while the app is closed (background web
+push) usually come back by themselves when the person signs in again on a
+browser or installed app that still allows notifications and where they had not
+switched them off. Otherwise they turn Notifications off and on again in
+Settings › Notifications; if that does not help either, they tell the server's
+owner. Notifications inside the open app and the desktop app's own
+notifications return with the new sign-in.
 Keep the saved `host.json` with a full hosting-folder backup: it records the
 community identity, local port and data location. Restoring on a different
 machine currently needs an operator migration; see

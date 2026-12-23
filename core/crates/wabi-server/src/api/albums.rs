@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
+use crate::upload_uses::upload_name;
 use wabidb::engine::wabi_store::WabiStore;
 
 fn album_json(album: &wabidb::domain::Album, item_count: usize, preview_items: Vec<Value>) -> Value {
@@ -44,21 +45,12 @@ fn item_json(item: &wabidb::domain::AlbumItem) -> Value {
     })
 }
 
-/// The stored file name behind an item's address, when the item is one of this server's uploads.
-/// Only this server's own `/uploads/<name>` path counts: an address on another host, or one that
-/// merely contains `/uploads/` further along, names no upload here.
-fn upload_file_name(url: &str) -> Option<&str> {
-    let path = url.split(['?', '#']).next().unwrap_or(url);
-    let name = path.strip_prefix("/uploads/")?;
-    (!name.is_empty() && !name.contains('/') && !name.contains("..")).then_some(name)
-}
-
 /// An item with who submitted it. The album item itself does not record a person, so this is
 /// the uploader of its file, taken from the upload record. Items whose file has no record
 /// (older data, or an address from elsewhere) carry no `uploaded_by`.
 async fn item_json_with_uploader(state: &AppState, item: &wabidb::domain::AlbumItem) -> Value {
     let mut value = item_json(item);
-    let Some(name) = upload_file_name(&item.url) else { return value };
+    let Some(name) = upload_name(&item.url) else { return value };
     if let Some(uploader) = state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id) {
         value["uploaded_by"] = json!(uploader);
     }
@@ -314,7 +306,7 @@ async fn add_item(
                 .wdb
                 .add_item(
                     &album_id,
-                    &payload.attachment_url,
+                    &crate::upload_uses::plain_upload_path(&payload.attachment_url),
                     &payload.attachment_name,
                     payload.caption.as_deref(),
                     payload.attachment_size,
@@ -355,7 +347,7 @@ async fn delete_item(
                 .find(|i| i.item_id == item_id)
                 .ok_or_else(|| AppError::NotFound("Album item not found".into()))?;
             // The item records no submitter, so the uploader of its file stands in for one.
-            let uploader = match upload_file_name(&item.url) {
+            let uploader = match upload_name(&item.url) {
                 Some(name) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id),
                 None => None,
             };

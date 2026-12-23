@@ -1,3 +1,4 @@
+import { clearUploadLinks } from '../fileLinks/uploadLinkStore';
 import type { Message } from '../socket-types';
 import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedChannelPollChannelResult, FollowedChannelPollRequest, FollowedChannelPollResponse as SharedFollowedChannelPollResponse, UserSettingsPayload, UserSettingsResponse } from '../../../../shared/userContracts';
 import { authStore } from '../authStore';
@@ -139,6 +140,8 @@ export async function changePassword(
 		setRefreshToken(data.refreshToken, base);
 		persistRememberedAuthAfterRefresh(base);
 	}
+	// The links this device holds for files were ended too.
+	if (base) clearUploadLinks(base);
 	// The change signs out this account's other sessions, and push follows the
 	// session a device registered with. Re-register this device with its
 	// still-valid session so it keeps getting notifications. Best effort.

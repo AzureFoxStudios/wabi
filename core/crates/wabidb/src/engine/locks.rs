@@ -511,6 +511,46 @@ impl ProjectionState {
         }
     }
 
+    /// Every row of every in-memory index, with the index name, until `f`
+    /// returns `Ok(false)`. The indexes are taken one at a time, so a long walk
+    /// does not hold up a commit that adds an index.
+    pub(crate) fn for_each_index_row(
+        &self,
+        mut f: impl FnMut(&str, &[u8], &[u8]) -> Result<bool>,
+    ) -> Result<()> {
+        let names: Vec<String> = self.indexes.read().unwrap().keys().cloned().collect();
+        for name in names {
+            let mut after: Option<Vec<u8>> = None;
+            loop {
+                // A few rows per lock: a writer waiting for it blocks readers.
+                let mut rows = Vec::new();
+                {
+                    let indexes = self.indexes.read().unwrap();
+                    let Some(map) = indexes.get(&name) else { break };
+                    let mut bytes = 0;
+                    let from = after.as_deref().map_or(Bound::Unbounded, Bound::Excluded);
+                    let mut current = map.lower_bound(from);
+                    while let Some(entry) = current {
+                        bytes += entry.value().len();
+                        rows.push((entry.key().clone(), entry.value().clone()));
+                        if rows.len() == 256 || bytes > 1024 * 1024 {
+                            break;
+                        }
+                        current = entry.next();
+                    }
+                }
+                let Some((last, _)) = rows.last() else { break };
+                after = Some(last.clone());
+                for (key, value) in &rows {
+                    if !f(&name, key, value)? {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Iterate entries whose key starts with `prefix`, calling `f` for each.
     /// Uses the underlying SkipMap's ordering to skip non-matching entries.
     pub fn prefix_scan<F>(&self, index: &str, prefix: &[u8], mut f: F)

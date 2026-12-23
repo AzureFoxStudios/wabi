@@ -139,6 +139,8 @@ in `blockedByCodes`:
 | `private_chat_word_filters` | `off` | `server_center.json#privacy.privateContentAutomation` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `report_snapshot_days` | `until_removed` | `server_center.json#privacy.reportEvidenceDays` | `report_evidence_days` | the owner and admins | `admin:privacy` |
 | `default_retention` | `24h` | `server_center.json#privacy.defaultRetention` | `privacy_default_retention` | the owner and admins | `admin:privacy` |
+| `plain_upload_links` | `on` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
+| `upload_link_lifetime` | `12` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
 | `analytics` | `off` | `server_center.json#privacy.analyticsMode` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `external_processing` | `none` | `server_center.json#privacy.externalProcessing` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |
@@ -162,6 +164,10 @@ in `blockedByCodes`:
 | `addon_lore` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
 | `lore_default_access` | `view` | `lore_roles.json#defaultPolicy` | `default_policy_is_open` | the owner and admins | `lore` |
 | `lore_guest_file_changes` | `off` | `lore_roles.json#guestFileChanges` | `guest_file_changes_allowed` | the owner and admins | `lore` |
+
+The two file link rules (`plain_upload_links` and `upload_link_lifetime`) are read and saved under the policy name `upload_links`,
+like the others, but kept in a file of their own, `upload_links.json`, so that the owner can
+repair them in the app when that file is damaged.
 
 Not a rule, so without a row. The page names these under "Also set elsewhere":
 

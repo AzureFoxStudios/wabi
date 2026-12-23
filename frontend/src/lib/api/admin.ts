@@ -29,6 +29,7 @@ export type AdminPolicyKey =
 	| 'frontend_app_metadata'
 	| 'translator_assist'
 	| 'staff_peer_actions'
+	| 'upload_links'
 	| 'ai_space_marking'
 	| 'channel_deletion'
 	| 'account_names'

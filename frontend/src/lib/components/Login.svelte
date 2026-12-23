@@ -21,11 +21,12 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
 	import { buildLaunchPageStyles, hasOperatorLaunchStyling, injectNeutralBranding } from '$lib/components/loginHelpers';
 	import type { StarterChannel } from '$lib/api/auth';
+	import { staffPasswordResetAt } from '$lib/staffPasswordReset';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	// Styles: styles/login-skin.css (loaded by the root layout).
 
 	const dispatch = createEventDispatcher<{
-		login: { username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean };
+		login: { username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean; staffPasswordResetAt?: number };
 	}>();
 
 	/** Why the person is here, when it was not their choice (a guest visit the server ended). */
@@ -241,7 +242,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 					setPersistentAuthToken(rememberMe ? result.accessToken : null);
 			if (result.user.id) { setStoredDbUserId(result.user.id); /* DM-strip: removed initE2E + retryDecryptLoadedDmMessages */ }
 			localStorage.setItem('wabi_has_logged_in', 'true');
-			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', mustChangePassword: result.mustChangePassword === true });
+			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', mustChangePassword: result.mustChangePassword === true, staffPasswordResetAt: staffPasswordResetAt(result) });
 		} catch (err) { error = err instanceof Error ? err.message : t('login.errors.login_failed'); explainConnectionFailure(err); }
 		finally { loading = false; }
 	}

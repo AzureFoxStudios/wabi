@@ -38,6 +38,7 @@
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
+	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
 		applyWabiNavTarget,
 		consumeWabiNavFromLocation,
@@ -66,6 +67,7 @@
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;
 let onlineHandler: (() => void) | null = null;
 let cleanupInstallPrompt: (() => void) | null = null;
+let cleanupUploadKeeper: (() => void) | null = null;
 let cleanupSwNav: (() => void) | null = null;
 let cleanupMobileShell: (() => void) | null = null;
 let cleanupSwUpdate: (() => void) | null = null;
@@ -196,6 +198,7 @@ function isLocalPreviewHost(): boolean {
 
 	onMount(async () => {
 		startupMark('layout:onMount:start');
+		cleanupUploadKeeper = startUploadKeeper();
 		if (isShowcaseMode()) { initEmojis(); return; }
 
 		cleanupInstallPrompt = startInstallPromptCapture();
@@ -317,6 +320,7 @@ function isLocalPreviewHost(): boolean {
 	});
 
 	onDestroy(() => {
+		cleanupUploadKeeper?.();
 		if (cleanupInstallPrompt) {
 			cleanupInstallPrompt();
 			cleanupInstallPrompt = null;
