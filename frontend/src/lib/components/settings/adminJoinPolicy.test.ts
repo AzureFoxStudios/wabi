@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode } from './adminJoinPolicy';
+import { closesGuestAccess, guestSwitchAvailable, guestSwitchView, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, saveRefusalKey } from './adminJoinPolicy';
 
 const wizardOpen = { mode: 'open', allowRegister: true, allowGuest: true, emailVerifyRequired: false };
 
@@ -101,7 +101,8 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(tab).toContain('if (closesGuestAccess(policy, next)) pendingClose = next;');
 		// What happened to them is the server's answer, not a guess from the setting.
 		expect(tab).toContain("outcome ? $t(outcome.key, { values: outcome.values }) : $t('ast.policy_saved')");
-		expect(tab).toContain("$t('ast.guest_off_hint')");
+		expect(tab).toContain('guestSwitch.hintKeys.map((key) => $t(key))');
+		expect(guestSwitchView({ owner: true, policy: wizardOpen, ready: true, saving: false, opening: { state: 'ready', on: false } }).hintKeys).toContain('ast.guest_off_hint');
 		// Raid mode signs guests out, too, and says so before it is switched on.
 		expect(readFileSync(new URL('../admin/RaidModePanel.svelte', import.meta.url), 'utf8')).toContain("$_('ast.raid_desc')");
 	});
@@ -115,5 +116,49 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(source).toContain("joinMode === 'unsupported'");
 		expect(source).toContain('login.wizard.join_title');
 		expect(source).not.toMatch(/\balert\(|window\.confirm/);
+	});
+});
+
+describe('only the owner turns guests on, unless the owner lets admins', () => {
+	const off = { ...wizardOpen, allowGuest: false };
+	const view = (owner: boolean, policy: typeof wizardOpen, state: string, on = false, saving = false) =>
+		guestSwitchView({ owner, policy, ready: true, saving, opening: { state, on } });
+
+	test('an admin finds it locked while guests are off and nothing says otherwise', () => {
+		for (const [state, on] of [['loading', false], ['error', false], ['ready', false], ['loading', true], ['error', true]] as const) {
+			const shown = view(false, off, state, on);
+			expect([shown.disabled, shown.hintKeys.at(-1)]).toEqual([true, 'ast.guest_on_owner_only']);
+		}
+		expect(view(false, off, 'ready', true)).toEqual({ checked: false, disabled: false, hintKeys: ['login.wizard.join_guest_desc'] });
+	});
+
+	test('an admin can always turn guests off, and is told who can turn them back on', () => {
+		for (const state of ['loading', 'error', 'ready']) {
+			const shown = view(false, wizardOpen, state);
+			expect([shown.checked, shown.disabled, shown.hintKeys.at(-1)]).toEqual([true, false, 'ast.guest_off_owner_reopens']);
+		}
+		expect(view(false, wizardOpen, 'ready', true).hintKeys.at(-1)).toBe('ast.guest_off_hint');
+	});
+
+	test('the owner is never held up by the setting; the older locks still hold', () => {
+		for (const state of ['loading', 'error', 'ready']) for (const policy of [off, wizardOpen]) expect(view(true, policy, state).disabled).toBe(false);
+		expect(view(true, off, 'ready', false, true).disabled).toBe(true);
+		for (const owner of [true, false]) {
+			expect(view(owner, { ...wizardOpen, mode: 'invite' }, 'ready', true)).toEqual({ checked: false, disabled: true, hintKeys: ['ast.invite_no_guests'] });
+			expect(view(owner, { ...wizardOpen, mode: 'closed' }, 'ready', true).hintKeys).toEqual(['ast.closed_no_guests']);
+			expect(view(owner, { ...wizardOpen, mode: 'verified' }, 'ready', true).hintKeys).toEqual(['ast.guest_first']);
+		}
+	});
+
+	test('a refusal says why only when guests were being turned on', () => {
+		expect(saveRefusalKey(403, true)).toBe('ast.guest_on_refused_owner_only');
+		for (const [status, opens] of [[403, false], [503, true], [undefined, true]] as const) expect(saveRefusalKey(status, opens)).toBe('ast.policy_not_saved');
+	});
+
+	test('the page asks these functions and shows the owner\'s switch once', () => {
+		const page = readFileSync(new URL('./AdminSettingsTab.svelte', import.meta.url), 'utf8');
+		expect(page.split('<GuestAccessOpeningRow').length).toBe(2);
+		expect(page).toContain('disabled={guestSwitch.disabled}');
+		expect(page).toContain('saveRefusalKey(status,');
 	});
 });
