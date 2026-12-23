@@ -3210,21 +3210,6 @@
     "sub_one": "{count} sub-project",
     "sub_other": "{count} sub-projects"
   },
-  "ssp": {
-    "title": "FFXIV screenshot pipe",
-    "hint": "Route desktop screenshots into the current album scope.",
-    "disabled": "Disabled",
-    "scanning": "Scanning...",
-    "scan_now": "Scan now",
-    "folder_ph": "FFXIV screenshot folder path",
-    "detecting": "Detecting...",
-    "detect": "Detect folder",
-    "pipe": "Pipe into selected album",
-    "clear": "Clear target",
-    "target": "Target album: {name}",
-    "no_target": "No target album set for this scope.",
-    "no_folder": "No folder selected yet."
-  },
   "crt": {
     "light": "Light phosphor",
     "arcade": "Arcade monitor",

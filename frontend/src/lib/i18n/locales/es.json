@@ -3210,21 +3210,6 @@
     "sub_one": "{count} subproyecto",
     "sub_other": "{count} subproyectos"
   },
-  "ssp": {
-    "title": "Canal de capturas de FFXIV",
-    "hint": "Dirige las capturas de escritorio al ámbito del álbum actual.",
-    "disabled": "Desactivado",
-    "scanning": "Escaneando...",
-    "scan_now": "Escanear ahora",
-    "folder_ph": "Ruta de la carpeta de capturas de FFXIV",
-    "detecting": "Detectando...",
-    "detect": "Detectar carpeta",
-    "pipe": "Enviar al álbum seleccionado",
-    "clear": "Borrar destino",
-    "target": "Álbum de destino: {name}",
-    "no_target": "No hay álbum de destino para este ámbito.",
-    "no_folder": "Aún no se ha seleccionado ninguna carpeta."
-  },
   "crt": {
     "light": "Fósforo ligero",
     "arcade": "Monitor de arcade",
