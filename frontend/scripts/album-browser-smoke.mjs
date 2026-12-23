@@ -57,7 +57,10 @@ async function signedIn(person) {
 	return page;
 }
 const names = page => page.locator('.item-row .item-main a').allTextContents().then(found => found.map(name => name.trim()));
-const byHand = page => page.locator('.item-toolbar select, select:has(option[value="manual"])').first().selectOption('manual');
+async function byHand(page) {
+	await page.getByRole('button', { name: /^Sort items: / }).click();
+	await page.getByRole('menuitemradio', { name: 'Manual order' }).click();
+}
 async function shows(page, wanted) {
 	let found;
 	for (let tries = 0; tries < 100 && (found = await names(page)).join() !== wanted.join(); tries++) await page.waitForTimeout(100);
@@ -89,7 +92,7 @@ try {
 	await page.locator('.album-card').first().click({ button: 'right' });
 	const menu = page.locator('.album-context-menu');
 	await menu.waitFor();
-	assert.ok(await menu.getByRole('button').count() >= 2);
+	assert.ok(await menu.getByRole('menuitem').count() >= 2);
 	assert.doesNotMatch(await menu.textContent() + await page.locator('.items-header').textContent(), /feature/i);
 	await page.keyboard.press('Escape');
 
@@ -121,6 +124,7 @@ try {
 	// A second drag while the first is on its way is saved too. A window without the focus cannot drag.
 	await page.bringToFront();
 	await page.route('**/items/reorder', async route => { await page.waitForTimeout(1500); await route.continue(); });
+	const readAgain = page.waitForResponse(response => response.request().method() === 'GET' && response.url().includes(`/albums/${album}/items?`));
 	let answers = 0;
 	page.on('response', response => { if (response.url().endsWith('/items/reorder')) answers++; });
 	await row('two.png').dragTo(row('three.png'));
@@ -132,10 +136,12 @@ try {
 	const kept = await call(`/albums/${album}/items`, 'GET', undefined, owner);
 	assert.deepEqual(kept.items.map(item => item.attachment_name), ['one.png', 'two.png', 'three.png']);
 	await page.unroute('**/items/reorder');
+	// After saving, the page reads the album once more. An item added before that would be no surprise to it.
+	await readAgain;
 	// The album changed meanwhile: the reason is shown and the list is the real one.
 	const extra = (await call(`/albums/${album}/items`, 'POST', { attachmentUrl: file, attachmentName: 'four.png', attachmentMime: 'image/png' }, adder)).item.id;
 	await row('three.png').dragTo(row('one.png'));
-	await page.locator('.error-banner').filter({ hasText: 'The order was not saved' }).waitFor();
+	await page.getByRole('alert').filter({ hasText: 'The order was not saved' }).waitFor();
 	await shows(page, ['one.png', 'two.png', 'three.png', 'four.png']);
 	await call(`/albums/${album}/items/${extra}`, 'DELETE', undefined, adder);
 	await page.reload();
@@ -160,7 +166,7 @@ try {
 
 	await other.bringToFront();
 	// Who added an item takes it out; the others stay, in their order.
-	const deletes = other.locator('.item-row .item-delete-btn');
+	const deletes = other.locator('.item-row').getByRole('button', { name: 'Delete', exact: true });
 	assert.deepEqual(await deletes.evaluateAll(buttons => buttons.map(button => !button.disabled)), [false, false, true]);
 	await deletes.last().click();
 	const question = other.getByRole('dialog').or(other.getByRole('alertdialog')).last();

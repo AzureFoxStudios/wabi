@@ -81,7 +81,7 @@ async function sources(): Promise<[string, string][]> {
 	for await (const path of new Glob('**/*.{ts,js,svelte,html}').scan(SRC)) {
 		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/__|\.d\.ts$/.test(path)) continue;
 		const text = await Bun.file(SRC + path).text();
-		all.push([path, text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '').replace(/<!--[\s\S]*?-->/g, '')]);
+		all.push([path, text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '')]);
 	}
 	return all.sort(([a], [b]) => (a < b ? -1 : 1));
 }
