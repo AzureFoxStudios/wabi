@@ -409,6 +409,9 @@ export class SocketManager {
 					// use the previously captured session credential.
 					const liveToken = getAuthToken() || undefined;
 					this.authToken = liveToken || this.authToken;
+					// The attempt before this one is over; the guard against a second connect()
+					// at once must not swallow the retry, or nothing would ever try again.
+					this.lastConnectStartedAt = 0;
 					this.connect(this.username, this.authToken || undefined);
 				})();
 			}, delay)

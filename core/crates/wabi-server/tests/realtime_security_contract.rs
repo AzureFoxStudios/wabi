@@ -2648,7 +2648,11 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
         .unwrap();
     assert!(state.wdb.is_user_muted(&channel, publisher).await.unwrap());
     publish(&sender, &session, 1, "muted-publisher-drop").await;
+    // Neither the screen nor its sound (owner's answer 20).
+    let screen = |seq: u64, data: &str| json!({"sessionId":session,"kind":"video","source":"screen","seq":seq,"data":data});
+    sender.emit("wabidb-media", screen(0, "muted-screen-drop")).await;
     sender.barrier().await;
+    not_received(&mut healthy, "muted-screen-drop").await;
     not_received(&mut healthy, "muted-publisher-drop").await;
     not_received(&mut restricted, "muted-publisher-drop").await;
     assert!(
@@ -2664,6 +2668,9 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
     publish(&sender, &session, 1, "unmuted-publisher-recovers").await;
     received(&mut healthy, "unmuted-publisher-recovers").await;
     received(&mut restricted, "unmuted-publisher-recovers").await;
+    sender.emit("wabidb-media", screen(0, "unmuted-screen")).await;
+    received(&mut healthy, "unmuted-screen").await;
+    received(&mut restricted, "unmuted-screen").await;
 
     state
         .wdb

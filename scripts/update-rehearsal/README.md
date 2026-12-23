@@ -45,8 +45,19 @@ by more than the spread, `probably WORSE` when chance would hardly do it, and
 `--keep FOLDER` keeps the filled servers and uses them again. Use them within
 the hour: after that some made-up things have run out (a shared walk, the sign-in of
 an AI app), and the comparison reports them. `--only update,back`
-runs parts, `--data full` one of the three servers. `--spoil NAME` and
+runs parts, `--data full` one of the three servers, `--ways clean,chat` some of the ways back. `--spoil NAME` and
 `--spoil-back NAME` do damage before the update, or after the old version was used.
+
+**To be quicker,** start the program several times with the same `--keep`, each with its own
+`--only` or `--ways`. A made-up server keeps its address through every copy, so each of these
+processes needs a network of its own (Linux, as root):
+
+```bash
+unshare -n bash -c 'ip link set lo up && node scripts/update-rehearsal/rehearse.mjs ... --keep FOLDER --only back --ways clean'
+```
+
+In such a network there is nothing but this machine, so it also shows that nothing reaches further.
+Do not measure how long a start takes that way, and never the speed.
 
 ## What the rehearsal does
 
@@ -64,7 +75,12 @@ runs parts, `--data full` one of the three servers. `--spoil NAME` and
    once as it was left, once after people used OLD for a while. Only what those
    people wrote may be new.
 5. **Restores** the backup with the commands of the runbook, read out of the runbook.
-6. **Takes away** each side file and each key, one by one.
+6. **Takes away** each side file and each key, one by one, and cuts each in half.
+7. **Changes the owner**: recovery codes, used and unused, and a handover, before the update, after it, and back.
+
+`expect.mjs` goes further than a comparison. It knows who pressed which vote button, which
+message stands far back in a long room, and which file is still used, and asks for exactly that:
+a comparison only tells that a score changed, this tells that it changed to the right one.
 
 A difference that a document announces has a rule in `announced.mjs` with the
 name of that document. Every other difference is a finding, and the program
@@ -73,7 +89,7 @@ ends with an error.
 ## Before every update
 
 The rules in `announced.mjs`, the list of new settings and the use of new things
-in `use-new.mjs`, and the ways to do damage in `spoil.mjs` belong to one pair of
+in `use-new.mjs`, the counts in `expect.mjs`, and the ways to do damage in `spoil.mjs` belong to one pair of
 versions. For the next update: move what is in `use-new.mjs` into `fill.mjs`
 (OLD can do it now), empty the rules `update` and `back`, run, and write a rule
 only for what a document announces.

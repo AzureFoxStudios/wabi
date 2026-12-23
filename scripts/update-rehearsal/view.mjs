@@ -3,7 +3,9 @@
 // the live connection with every message of every room, and every file.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { once, together } from './client.mjs';
+import { argument } from './server.mjs';
 import { NEW_SETTINGS } from './use-new.mjs';
 
 const table = JSON.parse(await readFile(new URL('../../docs/audits/authz-routes.json', import.meta.url))).routes;
@@ -20,7 +22,7 @@ function choices(world, path, word) {
 	const every = Object.values(rooms);
 	const persons = ['owner', 'admin_one', 'member_01', 'member_02', 'member_05', 'member_08', 'member_10', 'guest', 'bot_helper'].map(name => people[name].id);
 	const lists = {
-		channel_id: every, parent_id: every, board_id: [rooms.board, `channel:${rooms.board}`, rooms.lobby], file_id: [ids.boardFile], thread_id: [ids.thread], page_id: [ids.page, ids.childPage],
+		channel_id: every, parent_id: every, board_id: [rooms.board, `channel:${rooms.board}`, rooms.lobby], file_id: [ids.boardFile], thread_id: [ids.thread, ids.voteThread, ids.humanThread], page_id: [ids.page, ids.childPage, ids.pageWithFile],
 		revision_id: ids.revisions ?? [], work_id: ids.works, incident_id: [ids.incident], task_id: ids.cards, hash: [ids.blob], session_id: [ids.field], user_id: persons, room_id: [rooms.voice], key: [...POLICIES, ...Object.keys(NEW_SETTINGS)], run_id: ids.runs
 	};
 	if (word !== 'id') return lists[word] ?? [];
@@ -76,13 +78,15 @@ export async function look(world, server, { viewers = VIEWERS, only = () => true
 			if (answer.ok && digest(raw) !== file.sha256) mine[`file ${key}`].body = `NOT THE BYTES THAT WERE UPLOADED: ${digest(raw)}`;
 		}
 		if (name === 'nobody') continue;
-		mine.live = await live(world, person);
+		mine.live = await live(world, person, isNewer(server));
 	}
 	return seen;
 }
 
-/** Rooms with more messages than this are kept as one line per message. */
-async function live(world, person) {
+const isNewer = server => server.program === resolve(argument('--new'));
+/** The old version opens a room with its last hundred messages, the new one with fifty and pages back. The fifty have to be the same. */
+const OPENS_WITH = 50;
+async function live(world, person, newer) {
 	try { await person.connect(); } catch (error) { person.disconnect(); return { connected: false, why: String(error.message).replace(/\d+ seconds/, 'time') }; }
 	const { init } = person;
 	const mine = { connected: true, init: { ...init, session: undefined, users: undefined }, rooms: {} };
@@ -97,7 +101,11 @@ async function live(world, person) {
 		const answer = await Promise.race([opened, refused]).catch(() => ({ error: 'no answer' }));
 		if (answer.error) { mine.rooms[room] = { refused: answer.error }; continue; }
 		const history = await person.wholeHistory(id);
-		mine.rooms[room] = { shown: byId(answer.messages), all: byId(history), order: digest(history.map(message => message.id).join()), count: history.length };
+		mine.rooms[room] = { shown: byId(answer.messages.slice(-OPENS_WITH)), all: byId(history), order: digest(history.map(message => message.id).join()), count: history.length };
+		const missing = answer.messages.filter(({ id: shown }) => !history.some(message => message.id === shown)).length;
+		if (missing) mine.rooms[room].shownButNotInTheHistory = missing;
+		// The old version has no such question and would never answer it.
+		if (newer) mine.rooms[room].pins = byId((await person.ask('load-pins', { channelId: id }, 'pins-loaded', value => value.channelId === id, 'pins-error')).messages);
 		if (person.device) {
 			const clear = {};
 			for (const message of history) if (message.text?.startsWith?.('wabi-e2ee-v1:')) clear[message.id] = await person.unwhisper(id, message.text).catch(error => `cannot be opened: ${error.message}`);
@@ -117,9 +125,9 @@ export function missingFromPicture(world, seen) {
 	const { rooms: R, ids: I, messages: M, people: P } = world;
 	const missing = [];
 	const has = (what, ok) => { if (!ok) missing.push(what); };
-	const lobby = seen.member_01.live.rooms.lobby.all, gone = ['deleted', 'deleted_with_file', 'removed_by_staff'];
+	const lobby = seen.member_01.live.rooms.lobby.all, gone = ['deleted', 'deleted_with_file', 'removed_by_staff', 'use_half_first'];
 	for (const [key, { id, room }] of Object.entries(M)) {
-		const who = { members_only: 'owner', mods_only: 'moderator', admins_only: 'admin_one', inside: 'owner' }[room] ?? 'member_01';
+		const who = { members_only: 'owner', mods_only: 'moderator', admins_only: 'admin_one', inside: 'owner', closing: 'member_02' }[room] ?? 'member_01';
 		const there = Boolean(seen[who].live.rooms[room]?.all?.[id]);
 		has(`message ${key} ${gone.includes(key) ? 'is still there' : 'is not there'}`, there === !(gone.includes(key) || ['live', 'minute'].includes(room)));
 	}
@@ -127,6 +135,8 @@ export function missingFromPicture(world, seen) {
 	for (const who of ['owner', 'admin_one', 'moderator', 'member_01', 'member_05', 'member_10', 'member_25', 'guest']) if (seen[who]) has(`${who}, with a live connection,`, seen[who].live.connected);
 	has('the guest, who can open the lobby,', seen.guest.live.rooms?.lobby?.count > 10);
 	has('two pins', Object.values(lobby).filter(message => message.isPinned).length === 2);
+	for (const [room, count] of [['dm_readable', 231], ['group_readable', 131], ['dm_secret', 122]]) has(`all ${count} messages of ${room}`, seen.member_01.live.rooms[room].count === count);
+	has('the changed line far back in a private chat', seen.member_03.live.rooms.dm_readable.all[world.far.dm_readable[2]]?.text === 'line 2 of dm_readable, changed');
 	has('three reactions', JSON.stringify(seen.member_01[`/api/channels/${R.lobby}/reactions`]).split(M.question.id).length === 4);
 	has('a quoted message', JSON.stringify(lobby[M.answer.id]?.replyTo ?? '').includes(M.question.id));
 	has('several files in one message', lobby[M.several_files.id]?.files?.length === 2);

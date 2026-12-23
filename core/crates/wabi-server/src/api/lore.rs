@@ -689,8 +689,24 @@ async fn ensure_channel_participant(state: &AppState, channel_id: i64, user_id: 
 async fn ensure_channel_contributor(state: &AppState, channel_id: i64, auth: &AuthUser) -> Result<()> {
     let ch_str = format!("ch_{:x}", channel_id);
     crate::auth_extractor::ensure_active_principal(state, auth.user_id).await?;
-    crate::channel_access::require_contribution(state, auth.user_id, auth.is_bot, &ch_str).await?;
+    let channel = crate::channel_access::require_contribution(state, auth.user_id, auth.is_bot, &ch_str).await?;
+    // In a private chat a bot changes nothing its people did not let it change.
+    crate::api::conversation_bots::admit_write(state, auth.user_id, &channel, "lore_write").await?;
     require_listed_member(state, channel_id, &ch_str, auth.user_id).await
+}
+
+/// `ensure_channel_contributor` for putting something in. What Lore keeps the
+/// server can read, so in a private chat it follows the chat's own rules: nothing
+/// while the chat is encrypted or waiting for it. Only chats made before September 2026 have an id Lore can name.
+async fn ensure_channel_addition(state: &AppState, channel_id: i64, auth: &AuthUser) -> Result<()> {
+    ensure_channel_contributor(state, channel_id, auth).await?;
+    let ch_str = format!("ch_{:x}", channel_id);
+    let channel = state.wdb.get_channel(&ch_str).await?
+        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+    if crate::channel_access::is_conversation(channel.channel_kind) {
+        crate::api::e2ee::require_server_readable_text(state, &ch_str, auth.user_id, "Lore files")?;
+    }
+    Ok(())
 }
 
 async fn require_listed_member(state: &AppState, channel_id: i64, ch_str: &str, user_id: i64) -> Result<()> {
@@ -757,7 +773,7 @@ async fn create_repo(
     admission
         .run(&operation_state, move |mut rights| async move {
             let channel_id = payload["channelId"].as_i64().unwrap_or(0);
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             // L8: repo management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -837,7 +853,7 @@ async fn link_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             // L8: repo management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -902,7 +918,9 @@ async fn link_repo(
             };
             let mut bound = false;
             for other in lore.list_repos().await {
-                if !other.repo_name.eq_ignore_ascii_case(repo_name) {
+                // The name of a mirror is chosen freely and says nothing about who
+                // holds a project of that name on the Lore server.
+                if other.read_only() || !other.repo_name.eq_ignore_ascii_case(repo_name) {
                     continue;
                 }
                 bound = true;
@@ -1142,7 +1160,7 @@ async fn set_binding(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, "lore.manage-binding").await {
                 return Err(AppError::Forbidden(
                     "Managing Lore bindings requires the lore.manage-binding capability".into(),
@@ -1397,7 +1415,7 @@ async fn promote_from_message(
         })?;
     // The capability checks below are global; membership of the *target* repo
     // channel is what scopes a promote to repos the caller may write to.
-    ensure_channel_contributor(&state, repo_channel_id, &auth).await?;
+    ensure_channel_addition(&state, repo_channel_id, &auth).await?;
     let base_path = payload
         .path
         .clone()
@@ -1706,7 +1724,7 @@ async fn register_external_mirror(
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, move |mut rights| async move {
-    ensure_channel_contributor(&state, channel_id, &auth).await?;
+    ensure_channel_addition(&state, channel_id, &auth).await?;
     if !can_edit_lore(&state, auth.user_id).await {
         return Err(AppError::Forbidden(
             "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1761,7 +1779,7 @@ async fn refresh_mirror_cache(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
                     "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1830,7 +1848,7 @@ async fn import_repo(
     let admission = admit_change(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, move |mut rights| async move {
-    ensure_channel_contributor(&state, payload.channel_id, &auth).await?;
+    ensure_channel_addition(&state, payload.channel_id, &auth).await?;
     if !can_edit_lore(&state, auth.user_id).await {
         return Err(AppError::Forbidden(
             "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1915,7 +1933,7 @@ async fn snapshot(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             // L8: commits = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -2417,7 +2435,7 @@ async fn admit_file_upload(
     repo_path: &str,
 ) -> Result<Option<Arc<wabi_lore::LoreService>>> {
     refuse_guest_lore_file_change(state, auth)?;
-    ensure_channel_contributor(state, channel_id, auth).await?;
+    ensure_channel_addition(state, channel_id, auth).await?;
     // L8: asset writes = Owner/Admin/Developer/Artist
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden(
@@ -2654,7 +2672,7 @@ async fn admit_recording_upload(
             AppError::Internal(format!("Invalid Recordings channel id {channel_id_str}"))
         })?;
 
-    ensure_channel_contributor(state, lore_channel_id, auth).await?;
+    ensure_channel_addition(state, lore_channel_id, auth).await?;
     // Same asset-write gate as upload_file.
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden(
@@ -3161,7 +3179,7 @@ async fn lock_file(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await {
                 return Err(AppError::Forbidden(
                     "Lore locking requires the lore.lock capability".into(),
@@ -3341,7 +3359,7 @@ async fn create_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            ensure_channel_addition(&state, channel_id, &auth).await?;
             // L8: branch management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(

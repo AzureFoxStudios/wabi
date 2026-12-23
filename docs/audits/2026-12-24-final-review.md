@@ -115,17 +115,11 @@ None is urgent.
 A real phone, the desktop app, Windows, a release build, a real LiveKit, a real AI app or model, the real `lore` program, real private access, payments, standby and replication, helper programs while they run, office documents
 while they are changed, group calls, data really written by the live version, switching between two servers in one tab, VR.
 
-## For whoever merges
-
-`claude/close-findings` was not in the audit branch yet. Together they conflict in `socketio/wiring.rs`, at two events: keep the bodies from here and give
-`scoped_socket_event_then` the new first argument from there, `Event::new(Kind::Ordinary, "delete-dm", &data)` and the same with `"close-breakout-rooms"`. The other
-conflict is the generated permission table: run its script again.
-
 ## Tests
 
 - **Server, all of it, with the Lore add-on:** 2660 passed, 6 failed. Three always fail in this sandbox (no IPv6, signed in as root). Three were from this
-  work: one showed a mistake in repair 3 (the chat's own album counted as a use outside it), two were mistakes in new tests. After the repairs, and after the merge with the
-  audit branch at `12ca480`, the eight test files concerned were run again and all passed; the whole run was not repeated.
+  work: one showed a mistake in repair 3 (the chat's own album counted as a use outside it), two were mistakes in new tests. All are repaired. The audit session
+  found the mistake in repair 3 by itself at the same time (`b35dbb7`). The whole run is repeated on the state merged with the audit branch at `7552f41`; its numbers follow.
 - **Database:** 1036 passed, none failed. A first version of repair 4 was too wide; an older test caught it.
 - **Without the Lore add-on:** it compiles, tests included; they were not run that way.
 - **Web app:** all pass except the file that needs the package `xlsx`, which cannot be downloaded here. The type check has its four known errors for the same reason.

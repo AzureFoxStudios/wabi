@@ -1730,6 +1730,59 @@ async fn guests_cannot_make_repos_branches_locks_or_links_while_guest_files_are_
     }
 }
 
+/// Chats made before September 2026 have an id Lore can name. What Lore keeps the
+/// server can read, so such a chat takes nothing in while it is encrypted or
+/// waiting for it, and nothing of a bot its people did not let write (bot-reach#8).
+#[tokio::test]
+async fn a_private_chat_that_waits_for_encryption_takes_no_lore_files() {
+    let f = fixture().await;
+    let user = |name: &'static str| async { f.state.wdb.get_user_by_username(name).await.unwrap().unwrap().user_id };
+    let (one, two) = (user("nobody").await, user("committer").await);
+    let bot = f.state.wdb.create_user("helper", None, "x").await.unwrap();
+    let (key, _) = f.state.bot_registry.create(bot).await.unwrap();
+    let make = |state: Arc<AppState>| async move {
+        let chat = state.wdb.create_channel("old group", ChannelKind::GroupDm, one, false).await.unwrap();
+        for id in [one, two, bot] {
+            state.wdb.add_channel_member(&chat, id, MemberRole::Member).await.unwrap();
+        }
+        chat
+    };
+    let ask = |who: String, method: Method, uri: String, body: Value| {
+        let app = f.app.clone();
+        async move {
+            let request = Request::builder().method(method).uri(uri).header("authorization", who).header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap();
+            let answer = app.oneshot(request).await.unwrap();
+            let status = answer.status();
+            (status, String::from_utf8_lossy(&to_bytes(answer.into_body(), 1 << 20).await.unwrap()).into_owned())
+        }
+    };
+    let person = format!("Bearer {}", f.tokens["committer"]);
+    let writes = |chat: &str| {
+        let id = numeric(chat);
+        [
+            (Method::POST, "/addons/lore/repos".to_string(), json!({"channelId": id, "repoName": format!("old-{id}")})),
+            (Method::PUT, format!("/addons/lore/repos/{id}/files/notes.txt"), json!("what nobody should store")),
+        ]
+    };
+    let (open, waits) = (make(f.state.clone()).await, make(f.state.clone()).await);
+    let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {(waits.clone()): {"mode": "pending_encryption", "createdAt": "2026-12-22T00:00:00Z", "chosenByUserId": null}}});
+    std::fs::write(f._dir.path().join("e2ee_state.json"), pending.to_string()).unwrap();
+    for (method, uri, body) in writes(&open) {
+        let (status, answer) = ask(format!("Bot {key}"), method.clone(), uri.clone(), body.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a bot, {method} {uri}: {answer}");
+        let (status, answer) = ask(person.clone(), method.clone(), uri.clone(), body).await;
+        assert_eq!(status, StatusCode::OK, "an older chat goes on, {method} {uri}: {answer}");
+    }
+    for (method, uri, body) in writes(&waits) {
+        for who in [person.clone(), format!("Bot {key}")] {
+            let (status, answer) = ask(who, method.clone(), uri.clone(), body.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+            assert!(answer.contains("encrypt") || answer.contains("bot") || answer.contains("Bot"), "refused for another reason: {answer}");
+        }
+    }
+}
+
 /// Each person's own Lore rights, as the app asks for them: exactly what the routes
 /// then allow, also after the roles, the default or the guest switch changed, and
 /// not a word about roles, rooms, repositories or the default.

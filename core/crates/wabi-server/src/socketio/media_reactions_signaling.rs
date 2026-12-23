@@ -159,6 +159,10 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         None => return,
     };
 
+    // Whoever may not open the room does not wait in its queue either.
+    if let Some(channel_id) = session_id.strip_prefix("channel:") {
+        if !can_access_channel(&state, identity.user_id, channel_id).await { return; }
+    }
     let _channel = match session_id.strip_prefix("channel:") {
         Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
         None => None,
@@ -197,15 +201,6 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
     if !socket.rooms().iter().any(|r| r.as_ref() == room_id.as_str()) {
         warn!(
             "[sio] wabidb-media relay denied: socket {} not in room {}",
-            socket.id, room_id
-        );
-        return;
-    }
-
-    // SEC-1: per-socket token bucket — floods drop instead of fanning out.
-    if !media_rate_allow(&socket.id.to_string(), json_size_hint(&data)) {
-        warn!(
-            "[sio] wabidb-media rate limit: dropping envelope from {} (room {})",
             socket.id, room_id
         );
         return;

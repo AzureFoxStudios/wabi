@@ -93,12 +93,18 @@ async fn authorized_album(state: &AppState, auth: &AuthUser, album_id: &str) -> 
     .filter(|record| !record.is_deleted)
     .map(wabidb::domain::Album::from)
     .ok_or_else(|| AppError::NotFound("Album not found".into()))?;
-    require_scope(state, auth, &album.scope_type, &album.scope_id).await.map_err(|error| match error {
+    if let Err(error) = require_scope(state, auth, &album.scope_type, &album.scope_id).await {
         // The caller asked for an album: a room it may not know of must not
-        // give a different answer than an album that is not there.
-        AppError::NotFound(_) => AppError::NotFound("Album not found".into()),
-        error => error,
-    })?;
+        // give a different answer than an album that is not there. Nor may a
+        // private chat of others, or its albums could be counted.
+        let private = matches!(error, AppError::Forbidden(_))
+            && crate::channel_access::private_chat_hidden_from(state, auth.user_id, &album.scope_id).await?;
+        return Err(match error {
+            AppError::NotFound(_) => AppError::NotFound("Album not found".into()),
+            _ if private => AppError::NotFound("Album not found".into()),
+            error => error,
+        });
+    }
     if crate::channel_access::made_before_delete(state, auth.user_id, &album.scope_id, album.created_at_micros).await? {
         return Err(AppError::NotFound("Album not found".into()));
     }

@@ -365,9 +365,8 @@ fn row_uses(
 ) -> wabidb::error::Result<()> {
     use wabidb::projections::{upload_assets, upload_revocations, workspace};
     let there = |room: &String| !gone_rooms.contains(room);
-    let album_there = |album: &albums::AlbumRecord| {
-        !album.is_deleted && (!matches!(album.scope_type.as_str(), "channel" | "dm") || there(&album.scope_id))
-    };
+    // An album belongs to a room or to a private chat; both are named the same way.
+    let album_there = |album: &albums::AlbumRecord| !album.is_deleted && there(&album.scope_id);
     let counts = match index {
         upload_assets::INDEX | upload_revocations::INDEX | "audit_log" => false,
         "albums" => album_there(&albums::decode_record(value)?),

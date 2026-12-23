@@ -604,7 +604,11 @@ async fn update_settings(
         if patch.username.is_some() {
             state.sync_name_rule().await;
         }
+        let renamed = patch.username.clone();
         state.wdb.update_user(auth.user_id as u64, patch).await?;
+        if let Some(name) = renamed {
+            crate::socketio::name_changed(&state, auth.user_id, &name).await;
+        }
     }
     if let Some(root) = theme_patch {
         state

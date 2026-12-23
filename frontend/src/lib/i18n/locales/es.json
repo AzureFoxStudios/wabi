@@ -8117,7 +8117,7 @@
   },
   "app_page": {
     "setting_up": "Configurando Wabi",
-    "bundle_failed": "No se pudo cargar el paquete de la aplicación. Consulta la consola para ver los detalles.",
+    "bundle_failed": "Wabi no pudo cargar todo lo que necesita. Lo sigue intentando y se abrirá solo cuando vuelva la conexión.",
     "import_profile_1": "¿Importar tu nombre para mostrar y tu foto de perfil desde {source}?",
     "import_profile_2": "Si el nombre para mostrar no está disponible en este servidor, {brand} intentará igualmente importar la foto.",
     "import_failed": "La importación del perfil no se completó.",

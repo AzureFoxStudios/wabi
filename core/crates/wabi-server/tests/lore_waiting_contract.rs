@@ -25,8 +25,8 @@ async fn repo() -> Repo {
     let room = w.room("Repo", ChannelKind::Lore, &[w.owner, w.admin, w.hana]).await;
     let number = i64::from_str_radix(room.strip_prefix("ch_").unwrap(), 16).unwrap();
     let binary = w.file("lore-fixture");
-    // Each command waits as long as the file "slow" says.
-    fake_program::install_program(&binary, format!("#!/bin/sh\nsleep \"$(cat '{}' 2>/dev/null || echo 0)\"\nif [ \"$1\" = \"--offline\" ] && [ \"$2\" = \"--local\" ]; then shift 2; fi\ncase \"$1\" in\n commit) printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n *) exit 0 ;;\nesac\n", w.file("slow").display()));
+    // Each command leaves the file "ran" and waits as long as the file "slow" says.
+    fake_program::install_program(&binary, format!("#!/bin/sh\n: > '{}'\nsleep \"$(cat '{}' 2>/dev/null || echo 0)\"\nif [ \"$1\" = \"--offline\" ] && [ \"$2\" = \"--local\" ]; then shift 2; fi\ncase \"$1\" in\n commit) printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n *) exit 0 ;;\nesac\n", w.file("ran").display(), w.file("slow").display()));
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig { enabled: true, lore_binary_path: binary, lore_data_dir: w.file("lore"), ..Default::default() }));
     lore.create_repo(number, w.owner as i64, "repo").await.unwrap();
     wabidb::engine::wabi_store::WabiStore::lore_create_repo(&*w.state.wdb, number, "repo", "embedded://repo", w.owner as i64).await.unwrap();
@@ -141,11 +141,17 @@ async fn a_change_that_a_ban_overtakes_is_finished_and_not_answered() {
     let r = repo().await;
     std::fs::write(r.w.file("slow"), "0.6").unwrap();
     let admin = r.w.person(r.w.admin);
-    let (status, ..) = while_asking(&r, "PUT", "/files/mine.txt", &admin, "words", async {
-        // It has begun: its file is in the project, and the program still runs.
-        while !r.tree.join("mine.txt").exists() { tokio::time::sleep(Duration::from_millis(5)).await; }
+    // Changes of other tests in this file stand in the same line, so not after a fixed time.
+    let ran = r.w.file("ran");
+    std::fs::remove_file(&ran).unwrap();
+    let once_it_runs = async {
+        for _ in 0..2000 {
+            if ran.exists() { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         ban(&r.w, r.w.admin).await;
-    }).await;
+    };
+    let (status, ..) = while_asking(&r, "PUT", "/files/mine.txt", &admin, "words", once_it_runs).await;
     assert!([401, 403].contains(&status), "a banned person got {status}");
     assert_eq!(std::fs::read(r.tree.join("mine.txt")).unwrap(), b"words");
     let (_, told) = r.w.call(Method::GET, &format!("{}/changes", r.base), &r.w.person(r.w.owner), Value::Null).await;

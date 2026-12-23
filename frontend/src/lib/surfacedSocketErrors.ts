@@ -25,5 +25,7 @@ export const SURFACED_SOCKET_ERRORS = [
 	'voice-undeafen-error',
 	'move-user-to-voice-channel-error',
 	'breakout-rooms-error',
-	'delete-emoji-error'
+	'delete-emoji-error',
+	// Only when thousands of events wait. A message and a saved board also get their own answer.
+	'rate-limited'
 ] as const;

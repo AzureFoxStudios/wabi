@@ -567,7 +567,16 @@ fn session_view(session: &SessionRecord, viewer: u64) -> SessionView {
     }
 }
 
-fn can_view(session: &SessionRecord, user_id: u64) -> bool {
+/// Only an admin starts a session, so whoever led one and is no admin any more
+/// (`leads` false) does not go on watching it. They may still end it.
+fn watches_no_more(session: &SessionRecord, user_id: u64, leads: bool) -> bool {
+    session.leader_user_id == user_id && !leads
+}
+
+fn can_view(session: &SessionRecord, user_id: u64, leads: bool) -> bool {
+    if watches_no_more(session, user_id, leads) {
+        return false;
+    }
     session.leader_user_id == user_id
         || session
             .participants
@@ -648,11 +657,12 @@ async fn list_sessions(
     auth: AuthUser,
 ) -> Result<Json<SessionsResponse>> {
     let viewer = account(&state, &auth).await?;
+    let leads = state.is_admin(viewer as i64).await;
     let store = read_store(&state.config.data_dir, now_ms())?;
     let mut sessions = Vec::new();
     let mut invitations = Vec::new();
     for session in &store.sessions {
-        if can_view(session, viewer) {
+        if can_view(session, viewer, leads) {
             sessions.push(session_view(session, viewer));
         } else if session
             .participants
@@ -757,9 +767,10 @@ async fn get_session(
     Path(session_id): Path<String>,
 ) -> Result<Json<SessionResponse>> {
     let viewer = account(&state, &auth).await?;
+    let leads = state.is_admin(viewer as i64).await;
     let store = read_store(&state.config.data_dir, now_ms())?;
     let session = active_session(&store, &session_id)?;
-    if !can_view(session, viewer) {
+    if !can_view(session, viewer, leads) {
         return Err(not_found());
     }
     Ok(Json(SessionResponse {
@@ -773,9 +784,13 @@ async fn consent(
     Path(session_id): Path<String>,
 ) -> Result<Json<SessionResponse>> {
     let viewer = account(&state, &auth).await?;
+    let leads = state.is_admin(viewer as i64).await;
     let now = now_ms();
     let view = mutate_store(&state.config.data_dir, now, |store| {
         let session = active_session_mut(store, &session_id)?;
+        if watches_no_more(session, viewer, leads) {
+            return Err(not_found());
+        }
         let participant = session
             .participants
             .iter_mut()
@@ -885,6 +900,7 @@ async fn checkin(
     Json(input): Json<CheckinInput>,
 ) -> Result<Json<CheckinResponse>> {
     let viewer = account(&state, &auth).await?;
+    let leads = state.is_admin(viewer as i64).await;
     if !valid_nonce(&input.nonce) {
         return Err(AppError::BadRequest("Use a short check-in nonce".into()));
     }
@@ -900,6 +916,9 @@ async fn checkin(
     let now = now_ms();
     let (view, receipt) = mutate_store(&state.config.data_dir, now, |store| {
         let session = active_session_mut(store, &session_id)?;
+        if watches_no_more(session, viewer, leads) {
+            return Err(not_found());
+        }
         let receipt = checkin_in_session(session, viewer, &input, now)?;
         Ok((session_view(session, viewer), receipt))
     })?;
@@ -915,10 +934,11 @@ async fn acknowledge(
     Path((session_id, checkin_id)): Path<(String, String)>,
 ) -> Result<Json<SessionResponse>> {
     let viewer = account(&state, &auth).await?;
+    let leads = state.is_admin(viewer as i64).await;
     let now = now_ms();
     let view = mutate_store(&state.config.data_dir, now, |store| {
         let session = active_session_mut(store, &session_id)?;
-        if session.leader_user_id != viewer {
+        if session.leader_user_id != viewer || !leads {
             return Err(not_found());
         }
         let participant = session
@@ -991,10 +1011,11 @@ async fn revoke(
     Path((session_id, user_id)): Path<(String, u64)>,
 ) -> Result<Json<SessionResponse>> {
     let viewer = account(&state, &auth).await?;
+    let leads = state.is_admin(viewer as i64).await;
     let now = now_ms();
     let view = mutate_store(&state.config.data_dir, now, |store| {
         let session = active_session_mut(store, &session_id)?;
-        if session.leader_user_id != viewer || user_id == viewer {
+        if session.leader_user_id != viewer || !leads || user_id == viewer {
             return Err(not_found());
         }
         let index = session
@@ -1228,9 +1249,10 @@ mod tests {
         let path = dir.path().to_str().unwrap();
         let now = 1_700_000_000_000;
         let session = sample(now);
-        assert!(can_view(&session, 1));
-        assert!(!can_view(&session, 2));
-        assert!(!can_view(&session, 3));
+        assert!(can_view(&session, 1, true));
+        assert!(!can_view(&session, 1, false));
+        assert!(!can_view(&session, 2, true));
+        assert!(!can_view(&session, 3, true));
         mutate_store(path, now, |store| {
             store.sessions.push(session);
             Ok(())

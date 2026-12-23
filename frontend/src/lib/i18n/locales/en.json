@@ -8117,7 +8117,7 @@
   },
   "app_page": {
     "setting_up": "Setting up Wabi",
-    "bundle_failed": "App bundle failed to load — see console for details.",
+    "bundle_failed": "Wabi could not load everything it needs. It keeps trying, and opens by itself once the connection is back.",
     "import_profile_1": "Import your display name and profile picture from {source}?",
     "import_profile_2": "If the display name is unavailable on this server, {brand} will still try the picture.",
     "import_failed": "Profile import did not complete.",

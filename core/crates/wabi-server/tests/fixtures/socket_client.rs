@@ -90,7 +90,12 @@ impl Client {
 
     /// The first event with one of these names, kept or still to come.
     pub async fn one_of(&mut self, names: &[&str]) -> (String, Value) {
-        for _ in 0..40 {
+        // A time, not a number of packets: news of others comes in between, and an
+        // account that starts dozens of connections at once waits its turn.
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut polls = 0;
+        while polls < 40 || tokio::time::Instant::now() < until {
+            polls += 1;
             if let Some(at) = self.events.iter().position(|event| names.iter().any(|name| event[0] == *name)) {
                 let event = self.events.remove(at);
                 return (event[0].as_str().unwrap().into(), event[1].clone());
@@ -108,6 +113,21 @@ impl Client {
     pub async fn settle(&mut self) {
         self.emit("get-role-definitions", json!(null)).await;
         self.event("role-definitions-updated").await;
+    }
+
+    /// Many events in one request, as a connection carries them when the app sends a burst.
+    pub async fn burst(&self, events: &[(&str, Value)]) {
+        for part in events.chunks(50) {
+            let packets: Vec<String> = part.iter().map(|(name, payload)| format!("42{}", json!([name, payload]))).collect();
+            Self::transport(&self.app, Method::POST, &self.path(), packets.join("\u{1e}")).await;
+        }
+    }
+
+    /// How many of these came until this long from now.
+    pub async fn count_for(&mut self, name: &str, wait: Duration) -> usize {
+        let until = tokio::time::Instant::now() + wait;
+        while tokio::time::timeout_at(until, self.poll()).await.is_ok() {}
+        self.events.iter().filter(|event| event[0] == name).count()
     }
 
     pub async fn saw(&mut self, name: &str) -> bool {
