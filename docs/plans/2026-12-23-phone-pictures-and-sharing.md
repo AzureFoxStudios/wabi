@@ -21,11 +21,12 @@ text, links, pictures, videos and files.
    the room's privacy line, encryption, size limits and guest rules are the ones that always apply.
 
 It is deleted when the person cancels, when the message box has it, when somebody signs out by hand,
-and after a day. When it could not be kept, the app says that it was lost.
+and after a day. Once an account has seen it, no other account on that device gets it. If the person
+leaves the room before the message box has everything, the question comes back. When it could not be kept, the app says that it was lost.
 
 **Out of Wabi.** *Share to another app* in a message's menu, and the share key of the picture viewer,
 give the words, the outside address or the file itself to the phone's share sheet. A file address of
-the server never goes out. Where there is no share sheet, the file is saved or the words are copied,
+the server never goes out; in words it is replaced by the address of the message. Where there is no share sheet, the file is saved or the words are copied,
 and the app says so.
 
 ## Chosen by the agent; the owner can change it
@@ -35,6 +36,8 @@ and the app says so.
 - Sending takes two steps: choose the room, then send in the room.
 - Kept for one day, at most five shares, at most 20 files in one share, 1 GB for one file.
 - A share that is not sent is thrown away when somebody signs out by hand.
+- Planning and Lore rooms are not offered: they do not open on a message box.
+- In the Android app, another app that stops answering for 30 seconds is given up, and 200 MB stay free.
 - Shared words that begin with `/` get a `>` in front, so they are never a command.
 - A picture or file of an encrypted private chat can be shared out from the message menu, as it can
   be downloaded: it is the person's own press. The picture viewer offers no sharing for those.

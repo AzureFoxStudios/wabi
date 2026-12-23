@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { get } from 'svelte/store';
-import { KEEP_SHARED_MS, MAX_SHARED_FILES, MAX_SHARED_ITEMS, SHARED_DB, SHARED_STORE, SHARE_PARAM, neverACommand, sharedText, sortShared, takeShareResult, usableFiles, type SharedItem } from './sharedInbox';
+import { KEEP_SHARED_MS, MAX_SHARED_FILES, MAX_SHARED_ITEMS, SHARED_DB, SHARED_STORE, SHARE_PARAM, claimShared, neverACommand, sharedText, sortShared, takeShareResult, usableFiles, type SharedItem } from './sharedInbox';
 import { sharedIntoRoom, takeSharedIntoRoom } from './sharedIntoRoom';
 import { leavable, shareOut, type ShareOut, type ShareOutParts } from './shareOut';
 import { enforcePreviewBudget } from '$lib/components/chat/fileHandlers';
@@ -112,8 +112,25 @@ describe('what another app shares in', () => {
 		expect(usableFiles({ files: [huge, ...files] })).toEqual({ files: files.slice(0, MAX_SHARED_FILES), left: ['huge.mov', `${MAX_SHARED_FILES}.txt`] });
 	});
 
+	test('what one account has seen is never shown to the next', () => {
+		const saved = new Map<string, string>();
+		const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
+		const first = item({ id: 'first' }), later = item({ id: 'later' });
+		expect(claimShared([first], 'server 1', storage)).toEqual({ mine: [first], others: [] });
+		// The page looks before the items are read, too.
+		claimShared([], 'server 2', storage);
+		expect(claimShared([first, later], 'server 2', storage)).toEqual({ mine: [later], others: [first] });
+		expect(claimShared([later], 'server 2', storage)).toEqual({ mine: [later], others: [] });
+	});
+
+	test('a message box takes all of it or gives it back', () => {
+		const composer = read('../components/chat/ChatComposer.svelte');
+		expect(composer).toMatch(/if \(!operationCurrent\(\)\) \{ shared\.back\(\); return; \}/);
+		expect(composer).toMatch(/onDestroy\(\(\) => \{\s*sharedOnItsWay\?\.back\(\)/);
+	});
+
 	test('only the message box of the chosen room takes it, once', () => {
-		const shared = { id: 'a', channelId: 'room', text: 'x', files: [], taken: () => {} };
+		const shared = { id: 'a', channelId: 'room', text: 'x', files: [], taken: () => {}, back: () => {} };
 		sharedIntoRoom.set(shared);
 		expect(takeSharedIntoRoom('a', 'other')).toBeNull();
 		expect(takeSharedIntoRoom('a', 'room')).toBe(shared);
@@ -133,7 +150,10 @@ describe('what goes out to another app', () => {
 		expect(leavable({ url: signed })).toEqual({});
 		expect(leavable({ url: '/uploads/pic.png' })).toEqual({});
 		expect(leavable({ url: 'https://media.example/cat.gif' })).toEqual({ url: 'https://media.example/cat.gif' });
-		expect(JSON.stringify(leavable({ text: `see ${signed}` }))).not.toContain('secret');
+		expect(leavable({ text: `see ${signed} there`, link: 'https://wabi.test/#channel/a/message/b' })).toEqual({ text: 'see https://wabi.test/#channel/a/message/b there' });
+		expect(leavable({ text: '/uploads/pic.png' })).toEqual({});
+		const elsewhere = 'https://blog.example/wp-content/uploads/a.png';
+		expect(leavable({ text: elsewhere, url: elsewhere })).toEqual({ text: elsewhere, url: elsewhere });
 	});
 
 	test('nothing is opened or copied when only such an address was given', async () => {

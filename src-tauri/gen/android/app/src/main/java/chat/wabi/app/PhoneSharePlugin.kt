@@ -28,6 +28,11 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Sharing into Wabi, out of Wabi, and the phone's own photo picker. None of them needs a permission.
@@ -42,6 +47,9 @@ import java.util.concurrent.Executors
 class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
   /** One thread, so a question about what is waiting is answered after the copying before it. */
   private val worker = Executors.newSingleThreadExecutor()
+  /** The other app's part of a copy, which may never answer. */
+  private val reader = Executors.newCachedThreadPool()
+  private val lost = AtomicInteger()
   private val incoming get() = File(activity.cacheDir, "shared-in")
   private val outgoing get() = File(activity.cacheDir, "shared-out")
 
@@ -56,6 +64,7 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
   override fun onDestroy() {
     // What was handed over is still copied.
     worker.shutdown()
+    reader.shutdown()
   }
 
   private fun receive(intent: Intent?) {
@@ -69,7 +78,14 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
       // The activity keeps its last intent; a restart of it must not share this twice.
       activity.intent = Intent(Intent.ACTION_MAIN)
       if (text.isBlank() && title.isBlank() && files.isEmpty()) return
-      worker.execute { stage(UUID.randomUUID().toString(), title.take(MAX_TEXT), text.take(MAX_TEXT), files) }
+      worker.execute {
+        try {
+          stage(UUID.randomUUID().toString(), title.take(MAX_TEXT), text.take(MAX_TEXT), files)
+        } catch (error: Exception) {
+          Logger.error(TAG, "a shared item could not be kept", error)
+          lost.incrementAndGet()
+        }
+      }
     } catch (error: RuntimeException) {
       // Another app wrote the intent; what cannot be read is not shared.
       Logger.error(TAG, "a shared item could not be read", error)
@@ -90,27 +106,60 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
     folder.mkdirs()
     val files = JSONArray()
     val left = JSONArray()
-    for ((index, uri) in uris.withIndex()) {
+    try {
+      var silent = false
+      for ((index, uri) in uris.withIndex()) {
+        val file = if (silent || index >= MAX_FILES) null else takeOver(uri, index, File(folder, index.toString())) { silent = true }
+        if (file == null) left.put("file ${index + 1}") else if (file.has("size")) files.put(file) else left.put(file.getString("name"))
+      }
+      val item = JSObject()
+      item.put("id", id).put("at", System.currentTimeMillis()).put("title", title).put("text", text).put("files", files).put("left", left)
+      File(folder, ITEM).writeText(item.toString())
+      return item
+    } catch (error: Exception) {
+      folder.deleteRecursively()
+      throw error
+    }
+  }
+
+  /**
+   * One file, read on a thread of its own. An app that stops answering is given up, so it cannot
+   * hold up the next share or the photo picker. Without a size the file could not be taken over.
+   */
+  private fun takeOver(uri: Uri, index: Int, target: File, onSilence: () -> Unit): JSONObject? {
+    val copied = AtomicLong()
+    val givenUp = AtomicBoolean()
+    val task = reader.submit<JSONObject> {
       val type = typeOf(uri)
-      val name = nameOf(uri, type, index)
-      val target = File(folder, index.toString())
+      val file = JSONObject().put("index", index).put("name", nameOf(uri, type, index)).put("mime", type)
       try {
-        if (index >= MAX_FILES) throw IOException("too many files")
-        copy(uri, target)
-        files.put(JSONObject().put("index", index).put("name", name).put("mime", type).put("size", target.length()))
+        copy(uri, target, copied, givenUp)
+        file.put("size", target.length())
       } catch (error: Exception) {
         Logger.error(TAG, "a file could not be taken over", error)
         target.delete()
-        left.put(name)
+      }
+      file
+    }
+    var before = -1L
+    while (true) {
+      try {
+        return task.get(SILENCE_SECONDS, TimeUnit.SECONDS)
+      } catch (_: TimeoutException) {
+        val now = copied.get()
+        if (now == before || now == 0L) {
+          givenUp.set(true)
+          task.cancel(true)
+          target.delete()
+          onSilence()
+          return null
+        }
+        before = now
       }
     }
-    val item = JSObject()
-    item.put("id", id).put("at", System.currentTimeMillis()).put("title", title).put("text", text).put("files", files).put("left", left)
-    File(folder, ITEM).writeText(item.toString())
-    return item
   }
 
-  private fun copy(uri: Uri, target: File) {
+  private fun copy(uri: Uri, target: File, copied: AtomicLong, givenUp: AtomicBoolean) {
     // Only what another app hands out. A `file:` address or Wabi's own provider would make Wabi
     // read its own private files and put them in a message.
     val owner = uri.authority.orEmpty().substringAfterLast('@')
@@ -130,6 +179,9 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
             if (count < 0) break
             total += count
             if (total > MAX_BYTES) throw IOException("too large")
+            if (activity.cacheDir.usableSpace < KEEP_FREE) throw IOException("the phone is nearly full")
+            if (givenUp.get()) throw IOException("given up")
+            copied.set(total)
             output.write(piece, 0, count)
           }
         }
@@ -162,17 +214,17 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun waiting(invoke: Invoke) = worker.execute {
     val items = JSONArray()
-    var lost = 0
+    var gone = lost.getAndSet(0)
     for (folder in incoming.listFiles().orEmpty().filter { !it.name.startsWith(PICKED) }) {
       try {
         items.put(JSONObject(File(folder, ITEM).readText()))
       } catch (_: Exception) {
         folder.deleteRecursively()
-        lost += 1
+        gone += 1
       }
     }
     val answer = JSObject()
-    answer.put("items", items).put("lost", lost)
+    answer.put("items", items).put("lost", gone)
     invoke.resolve(answer)
   }
 
@@ -251,6 +303,9 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
     const val ITEM = "item.json"
     const val PICKED = "picked-"
     const val MAX_FILES = 20
+    const val SILENCE_SECONDS = 30L
+    /** Left free on the phone, whatever another app shares. */
+    const val KEEP_FREE = 200L * 1024 * 1024
     const val MAX_TEXT = 1_000_000
     /** The most one file in a message may have. */
     const val MAX_BYTES = 1024L * 1024 * 1024

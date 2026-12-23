@@ -93,6 +93,8 @@ try {
 			window.__shared.push({ keys: Object.keys(what), files: await Promise.all((what.files ?? []).map(async (file) => ({ name: file.name, type: file.type, size: file.size }))) });
 		};
 	});
+	// Nothing but the server of this check is ever asked.
+	await context.route((url) => !['wabi.test', '127.0.0.1'].includes(url.hostname) && url.protocol.startsWith('http'), (route) => route.abort());
 	const page = await context.newPage();
 	page.setDefaultTimeout(20_000);
 	const signIn = (person, where = page) => where.evaluate(({ person, origin }) => {
@@ -241,6 +243,19 @@ try {
 	for (let turn = 0; turn < 40 && await kept(page); turn++) await page.waitForTimeout(50);
 	assert.equal(await kept(page), 0, 'a sign-out throws it away');
 	step('a sign-out throws away what was not sent');
+
+	// Seen by one account, then the session ends without a sign-out by hand: the next account does not get it.
+	const next = await api.register('phone_next');
+	await signIn(await api.signIn('phone_member'));
+	await shareInto(page, { text: 'only the member knows' });
+	await dialog.waitFor();
+	await signIn(next);
+	await page.reload({ waitUntil: 'load' });
+	await page.getByText('What you shared did not arrive or was kept too long. Please share it again.').waitFor();
+	assert.equal(await dialog.count(), 0, 'another account never sees it');
+	for (let turn = 0; turn < 40 && await kept(page); turn++) await page.waitForTimeout(50);
+	assert.equal(await kept(page), 0);
+	step('what one account has seen is not shown to the next');
 
 	// An encrypted private chat: the shared words arrive at the server as ciphertext only.
 	const friend = await api.register('phone_friend');

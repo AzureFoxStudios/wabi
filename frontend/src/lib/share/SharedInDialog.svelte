@@ -16,6 +16,8 @@
 	interface Props { item: SharedItem; oncancel: () => void; onchoose: (channelId: string, text: string, files: File[]) => void }
 	let { item, oncancel, onchoose }: Props = $props();
 
+	/** Rooms that open on something else than a message box. */
+	const NO_MESSAGE_BOX = new Set(['category', 'planning', 'lore']);
 	const limit = get(composerEnhancementSettingsStore).splitLargeMessagesInputMaxLength;
 	const given = untrack(() => ({ text: sharedText(item), ...usableFiles(item) }));
 	// A message box holds so much text; more than that travels as a text file, whole.
@@ -42,7 +44,7 @@
 	ready={Boolean(text.trim()) || rows.length > 0}
 	focusSearch={false}
 	{nameOf}
-	fits={(channel) => channel.type !== 'category' && !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
+	fits={(channel) => !NO_MESSAGE_BOX.has(channel.type ?? '') && !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
 	onpick={(channelId) => onchoose(channelId, neverACommand(text.trim()), rows.map(({ file }) => file))}
 	onclose={oncancel}
 >

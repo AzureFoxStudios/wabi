@@ -43,7 +43,7 @@ import type { MediaAlbum } from '$lib/api';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
-	import { sharedIntoRoom, takeSharedIntoRoom } from '$lib/share/sharedIntoRoom';
+	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
 	import type { MediaAlbumScopeType } from '$lib/api';
@@ -687,13 +687,20 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	// Shared from another app, and the person chose this room (share/SharedInHost.svelte): a draft like any other.
 	$effect(() => { const shared = $sharedIntoRoom; if (shared?.channelId === draftChannel) untrack(() => void takeShared(shared.id)); });
+	let sharedOnItsWay: SharedIntoRoom | null = null;
 	async function takeShared(id: string): Promise<void> {
 		if (postingBlocked || !operationCurrent()) return;
 		const shared = takeSharedIntoRoom(id, draftChannel);
 		if (!shared) return;
+		// All of it or nothing: getting files ready can take a while, and the person may leave meanwhile.
+		sharedOnItsWay = shared;
+		const files = await prepareIncomingFiles(shared.files);
+		if (sharedOnItsWay !== shared) return;
+		sharedOnItsWay = null;
+		if (!operationCurrent()) { shared.back(); return; }
 		if (editingMessage) cancelEdit();
 		if (shared.text) { messageInput = messageInput.trim() ? `${messageInput}\n\n${shared.text}` : shared.text; syncComposerEntities(); }
-		if (shared.files.length > 0) await receiveFiles(shared.files, 'append');
+		if (files.length > 0) applySelectedFiles(files, 'append');
 		shared.taken();
 	}
 	function fileIdentity(file: File): string { return `${file.name}\u0000${file.size}\u0000${file.lastModified}`; }
@@ -829,6 +836,7 @@ import type { MediaAlbum } from '$lib/api';
 		return () => observer.disconnect();
 	}
 	onDestroy(() => {
+		sharedOnItsWay?.back(); sharedOnItsWay = null;
 		draftOwner.save(snapshotDraft());
 		draftOwner.release();
 		mounted = false;

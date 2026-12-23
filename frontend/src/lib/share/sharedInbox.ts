@@ -68,6 +68,24 @@ export function sortShared(all: SharedItem[], now: number): { keep: SharedItem[]
 	return { keep, drop: all.filter((item) => !keep.includes(item)) };
 }
 
+const OWNERS = 'wabi_shared_owners';
+
+function readOwners(storage: Pick<Storage, 'getItem'>): Record<string, string> {
+	try { return JSON.parse(storage.getItem(OWNERS) ?? '{}') ?? {}; } catch { return {}; }
+}
+
+/**
+ * Whose a waiting share is: nobody's until it was shown, then the account's that saw it. Somebody
+ * else who signs in on this device never gets it. Kept beside the files, so they are not written again.
+ */
+export function claimShared(items: SharedItem[], me: string, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage): { mine: SharedItem[]; others: SharedItem[] } {
+	const owners = readOwners(storage);
+	const mine = items.filter(({ id }) => (owners[id] ?? me) === me);
+	const known = [...Object.entries(owners), ...items.filter(({ id }) => !(id in owners)).map(({ id }) => [id, me])].slice(-50);
+	try { storage.setItem(OWNERS, JSON.stringify(Object.fromEntries(known))); } catch { /* no storage: it stays nobody's */ }
+	return { mine, others: items.filter((item) => !mine.includes(item)) };
+}
+
 /** Title, text and address in one text, each said once: many apps repeat the address inside the text. */
 export function sharedText(item: Pick<SharedItem, 'title' | 'text' | 'url'>): string {
 	const parts: string[] = [];

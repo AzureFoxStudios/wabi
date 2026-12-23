@@ -10,11 +10,12 @@ import { _ } from '$lib/i18n';
 import { toast } from '$lib/toast';
 import { confirmAction } from '$lib/confirm';
 import type { Message } from '$lib/socket-types';
-import { plainUploadText, uploadNameOf } from '$lib/fileLinks/uploadLinks';
+import { getServerUrl } from '$lib/serverUrl';
 import { getMessageAttachmentActionItems, selectAttachmentActionItems } from '$lib/components/message/messageAttachmentActions';
 import { isAndroidApp, openAndroidShareSheet } from './androidShare';
 
-export interface ShareOut { text?: string; url?: string; files?: File[] }
+/** `link`: Wabi's own address of the message, said instead of a file address in its words. */
+export interface ShareOut { link?: string; text?: string; url?: string; files?: File[] }
 export type ShareOutcome = 'shared' | 'cancelled' | 'copied' | 'saved' | 'failed';
 
 export interface ShareOutParts {
@@ -64,7 +65,7 @@ const named = (error: unknown, name: string): boolean => (error as { name?: stri
 /** What may leave: file addresses of the server lose their key, and never go as the address. */
 export function leavable(what: ShareOut): ShareOut {
 	const out: ShareOut = {};
-	const text = what.text ? plainUploadText(what.text).trim() : '';
+	const text = (what.text ?? '').replace(/[^\s"'<>()[\]]*\/uploads\/[^\s"'<>()[\]]+/g, (address) => (isUploadAddress(address) ? (what.link ?? '') : address)).trim();
 	if (text) out.text = text;
 	if (what.url && !isUploadAddress(what.url)) out.url = what.url;
 	if (what.files?.length) out.files = what.files;
@@ -73,7 +74,8 @@ export function leavable(what: ShareOut): ShareOut {
 
 function isUploadAddress(url: string): boolean {
 	try {
-		return uploadNameOf(new URL(url, 'https://wabi.invalid').pathname) !== null || /\/uploads\//.test(url);
+		// Only at the root, as Wabi has them: other sites keep pages under `/something/uploads/`.
+		return decodeURIComponent(new URL(url, 'https://wabi.invalid').pathname).startsWith('/uploads/');
 	} catch {
 		return true;
 	}
@@ -125,7 +127,8 @@ export async function shareOutAndSay(what: ShareOut): Promise<void> {
 export async function shareMessage(message: Message, channelId: string): Promise<void> {
 	const items = getMessageAttachmentActionItems(message);
 	if (!items.length) {
-		await shareOutAndSay(message.gifUrl ? { url: message.gifUrl } : { text: message.text });
+		const { messageLink } = await import('$lib/messageLinks');
+		await shareOutAndSay(message.gifUrl ? { url: message.gifUrl } : { text: message.text, link: messageLink({ origin: getServerUrl(), pathname: '/' }, channelId, message.id) });
 		return;
 	}
 	const chosen = await selectAttachmentActionItems(items);

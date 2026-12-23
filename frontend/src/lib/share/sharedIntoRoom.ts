@@ -12,6 +12,8 @@ export interface SharedIntoRoom {
 	files: File[];
 	/** It is in the message box now. */
 	taken: () => void;
+	/** The message box went away before it had everything; nothing of it was put in. */
+	back: () => void;
 }
 
 export const sharedIntoRoom = writable<SharedIntoRoom | null>(null);

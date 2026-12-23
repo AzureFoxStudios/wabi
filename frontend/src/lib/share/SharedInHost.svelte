@@ -8,16 +8,23 @@
 	import { _ } from '$lib/i18n';
 	import { toast } from '$lib/toast';
 	import { currentUser } from '$lib/presenceStore';
+	import { get } from 'svelte/store';
+	import { getServerUrl } from '$lib/serverUrl';
 	import { openChannel } from '$lib/channelNavigation';
 	import { isAndroidApp, takeAndroidShares } from './androidShare';
-	import { dropShared, keepShared, takeShareResult, waitingShared, type SharedItem } from './sharedInbox';
+	import { claimShared, dropShared, keepShared, takeShareResult, waitingShared, type SharedItem } from './sharedInbox';
 	import { sharedIntoRoom } from './sharedIntoRoom';
 
 	let { loggedIn }: { loggedIn: boolean } = $props();
 
 	let items = $state.raw<SharedItem[]>([]);
 	let saidWaiting = false;
-	const current = $derived(loggedIn && $currentUser ? (items[0] ?? null) : null);
+	const me = $derived(loggedIn && $currentUser ? `${getServerUrl()} ${$currentUser.dbUserId || $currentUser.id}` : null);
+	const current = $derived(me ? (items.find((item) => !elsewhere.has(item.id)) ?? null) : null);
+	/** On the way to a message box, or checked and somebody else's: not to be shown. */
+	let elsewhere = $state.raw(new Set<string>());
+	let checked = $state<string | null>(null);
+	const shown = $derived(checked === me ? current : null);
 
 	// These two show on the sign-in page too, so they are among its words (`app_page`).
 	const sayLost = () => toast($_('app_page.shared_lost'), { tone: 'error', timeout: 10_000 });
@@ -32,6 +39,17 @@
 			if (expected) sayLost();
 		}
 	}
+
+	// Before anything is shown: what another account on this device has seen is not for this one.
+	$effect(() => {
+		if (!me) { sharedIntoRoom.set(null); elsewhere = new Set(); checked = null; return; }
+		const waiting = items, account = me;
+		untrack(() => {
+			const { mine, others } = claimShared(waiting, account);
+			if (others.length) { items = mine; for (const item of others) forget(item.id); sayLost(); }
+			checked = account;
+		});
+	});
 
 	let asking: Promise<void> | null = null;
 	function askAndroid(): Promise<void> {
@@ -81,17 +99,20 @@
 	}
 
 	function choose(id: string, channelId: string, text: string, files: File[]): void {
-		items = items.filter((item) => item.id !== id);
+		const back = () => { elsewhere = new Set([...elsewhere].filter((other) => other !== id)); };
+		// One still on its way to a room that never opened is asked about again.
+		get(sharedIntoRoom)?.back();
+		elsewhere = new Set(elsewhere).add(id);
 		// Kept on the device until a message box really holds it.
-		sharedIntoRoom.set({ id, channelId, text, files, taken: () => forget(id) });
+		sharedIntoRoom.set({ id, channelId, text, files, taken: () => forget(id), back });
 		openChannel(channelId);
 	}
 </script>
 
-{#if current}
+{#if shown}
 	{#await import('./SharedInDialog.svelte') then { default: SharedInDialog }}
-		{#key current.id}
-			<SharedInDialog item={current} oncancel={() => forget(current.id)} onchoose={(channelId, text, files) => choose(current.id, channelId, text, files)} />
+		{#key shown.id}
+			<SharedInDialog item={shown} oncancel={() => forget(shown.id)} onchoose={(channelId, text, files) => choose(shown.id, channelId, text, files)} />
 		{/key}
 	{/await}
 {/if}
