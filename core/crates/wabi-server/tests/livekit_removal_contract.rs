@@ -984,6 +984,24 @@ async fn a_refused_ban_and_a_ban_outside_voice_queue_nothing() {
     assert!(f.removals().await.is_empty());
 }
 
+/// Without it the room stayed missing from the list of the person it was given back to until a reload.
+#[tokio::test]
+async fn a_lifted_room_ban_is_heard_by_the_person() {
+    let f = Fixture::new().await;
+    let mut member = SocketClient::connect(&f.app, &token(&f.state, f.member, &new_sign_in())).await;
+    let mut other = SocketClient::connect(&f.app, &token(&f.state, f.owner, &new_sign_in())).await;
+    let action = report_action(&f, &f.channels[0], f.member).await;
+    act(&f, &action, "channel_ban").await;
+    member.barrier().await;
+    other.barrier().await;
+    member.events.clear();
+    other.events.clear();
+    act(&f, &action, "lift_channel_ban").await;
+    member.event("channel-access-policy-updated").await;
+    other.barrier().await;
+    assert!(!other.events.iter().any(|event| event[0] == "channel-access-policy-updated"), "{:?}", other.events);
+}
+
 #[tokio::test]
 async fn a_word_filter_ban_in_a_voice_room_queues_the_removal_too() {
     let f = Fixture::new().await;
