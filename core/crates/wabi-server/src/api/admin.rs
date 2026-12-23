@@ -2756,6 +2756,9 @@ async fn revoke_user(
     if state.is_owner(input.user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Cannot revoke the server owner");
     }
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state, actor_id, input.user_id).await {
+        return json_error(StatusCode::FORBIDDEN, refusal.text());
+    }
     if input.user_id != actor_id
         && !state.is_owner(actor_id).await
         && !state.outranks(actor_id, input.user_id).await

@@ -506,6 +506,10 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
     // admin (to Moderator or Member only, by the grant ceiling below); the
     // event records that admin as the one who did it.
     if target_user_id != caller_id {
+        if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": refusal.text() }));
+            return;
+        }
         if !state.app.outranks_or_peer(crate::state::PeerAction::DemoteAdmin, caller_id, target_user_id).await {
             warn!("[sio] assign-role: user {} does not outrank {}", caller_id, target_user_id);
             let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
@@ -803,6 +807,10 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
         return;
     }
 
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+        let _ = socket.emit("remove-role-error", &json!({ "targetUserId": target_user_id, "error": refusal.text() }));
+        return;
+    }
     // Same hierarchy as `handle_admin_ban_user`: a non-owner admin may not
     // strip another administrator's role.
     if !state.app.is_owner(caller_id).await && !state.app.outranks(caller_id, target_user_id).await {

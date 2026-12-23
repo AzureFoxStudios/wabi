@@ -104,9 +104,12 @@ async fn report_actions_follow_the_keepers_rank() {
     // The same for its timeouts from the profile.
     let timeouts = |who: u64, bot: u64| w.call(Method::GET, Box::leak(format!("/server-center/members/{bot}/timeouts").into_boxed_str()), Box::leak(w.person(who).into_boxed_str()), Value::Null);
     let lift = |who: u64, bot: u64| w.call(Method::POST, Box::leak(format!("/server-center/members/{bot}/timeouts/lift").into_boxed_str()), Box::leak(w.person(who).into_boxed_str()), json!({}));
-    for (who, bot, may) in [(r.admin2, &r.admins, 403), (w.moderator, &r.plain, 403), (w.moderator, &r.mods, 403), (w.moderator, &r.members, 200), (w.owner, &r.plain, 200)] {
+    for (who, bot, may) in [(r.admin2, &r.admins, 403), (w.moderator, &r.mods, 403), (w.moderator, &r.members, 200), (w.owner, &r.plain, 200)] {
         assert_eq!((timeouts(who, bot.id).await.0, lift(who, bot.id).await.0), (may, may));
     }
+    // Staff see that an AI of the owner is timed out, and end only what a word filter did.
+    assert_eq!(r.act(w.owner, r.plain.id, "channel_timeout").await.0, 200);
+    assert_eq!((timeouts(w.moderator, r.plain.id).await.0, lift(w.moderator, r.plain.id).await.0), (200, 403));
     // People as before.
     assert_eq!(r.act(w.moderator, w.hana, "channel_timeout").await.0, 200);
     assert_eq!(r.act(w.moderator, r.mod2, "channel_timeout").await.0, 403);

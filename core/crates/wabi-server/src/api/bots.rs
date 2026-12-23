@@ -159,6 +159,7 @@ async fn handle_create(
                 .wdb
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
                 .await?;
+            state.member_ais.forget_reused(user_id);
             let (bot_token, _record) = state.bot_registry.create(user_id).await?;
             Ok(Json(BotCreateResponse {
                 bot_user_id: user_id,
@@ -882,6 +883,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         .await
         .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
     drop(grants_guard);
+    state.member_ais.forget_reused(user_id);
     let (_token, _) = state.bot_registry.create(user_id).await?;
     state.bot_policy.record(AuditEvent::new(user_id, "created")).await;
     tracing::info!(
@@ -923,7 +925,7 @@ async fn require_unfiltered(state: &AppState, member: i64, content: &str, privat
 
 /// The word filters for a bot that posts with its own key: as for a member's
 /// message, whoever made the bot. Gives back the rule of a post that is only
-/// flagged. A timeout or ban is the bot's own; staff lift it like a person's.
+/// flagged. A timeout or ban is the bot's own; staff end the timeout like a person's.
 ///
 /// Call it before the bot's credential is held: ending what the bot has open asks
 /// more than that allows. A room the server cannot read is never looked at.

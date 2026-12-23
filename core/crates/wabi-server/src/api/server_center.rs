@@ -1549,6 +1549,9 @@ async fn put_member_roles(
         Ok(_) => return json_error(StatusCode::BAD_REQUEST, "Roles are for active member accounts"),
         Err(error) => { tracing::error!(%error, "member lookup for roles failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The member could not be checked"); }
     }
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state, actor, user_id).await {
+        return ai_refused(refusal);
+    }
     if user_id != actor && !state.outranks(actor, user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles");
     }
@@ -1790,7 +1793,13 @@ async fn list_reports(
     // A staff member sees nothing of a report (or safety flag) about their
     // own message: not that it exists, nor its room, reason or reporter. The
     // owner is exempt. Status and comment routes refuse such a case by id.
-    reports.retain(|report| !is_own_case(report, user_id, is_owner));
+    // Nor of one about an AI they keep, or while it cannot be read whose it is.
+    let bots = state.bot_registry.ids();
+    reports.retain(|report| !is_own_case(report, user_id, is_owner)
+        && (is_owner || !bots.contains(&report.author_user_id) || match state.member_ais.of(report.author_user_id) {
+            Ok(ai) => ai.is_none_or(|ai| ai.keeper as i64 != user_id),
+            Err(_) => false,
+        }));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     // The app goes by this and not by the caller's role word, which says
     // nothing of an admin named in the server's configuration.
@@ -2218,8 +2227,12 @@ async fn member_timeout_access(state: &AppState, actor: i64, target: i64, peer: 
     if state.is_owner(target).await {
         return Err(json_error(StatusCode::FORBIDDEN, "The server owner cannot be restricted"));
     }
-    if let Some(refusal) = crate::member_ai::staff_refusal(state, actor, target).await {
-        return Err(ai_refused(refusal));
+    // An AI of the owner can be timed out by a word filter, and staff end that as
+    // for a person; `member_timeout_lift_check` keeps them from what the owner placed.
+    if !crate::member_ai::is_the_owners(state, actor, target).await {
+        if let Some(refusal) = crate::member_ai::staff_refusal(state, actor, target).await {
+            return Err(ai_refused(refusal));
+        }
     }
     if state.outranks(actor, target).await {
         return Ok(false);
@@ -2244,6 +2257,12 @@ async fn member_timeout_lift_check(
     lines: &[(String, crate::blacklist::BlacklistEntry)], peer: Option<PeerAction>,
 ) -> Result<(), Response> {
     if !member_timeout_access(state, actor, target, peer).await? {
+        if crate::member_ai::is_the_owners(state, actor, target).await {
+            let guard = store.read().await;
+            if lines.iter().any(|(channel, line)| channel_restriction_placement(&guard.data, channel, target, true, line.expires_at).is_some()) {
+                return Err(ai_refused(StaffRefusal::Rank));
+            }
+        }
         return Ok(());
     }
     let owner = *state.owner_user_id.read().await;

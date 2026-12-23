@@ -173,6 +173,7 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
         let name = request.username;
         super::auth::refuse_taken_names(&state, &[(&name, "Username")]).await?;
         let bot = state.wdb.create_user(&name, Some(&name.to_lowercase()), &dummy).await?;
+        state.member_ais.forget_reused(bot);
         // The key is dropped here, unseen.
         state.bot_registry.create(bot).await?;
         match state.member_ais.decide(&request.request_id, Some(bot), actor) {
@@ -224,13 +225,21 @@ async fn pause(State(state): State<Arc<AppState>>, auth: AuthUser, headers: Head
     let (actor, bot, paused) = (auth.user_id, change.bot_user_id, change.paused);
     // What was let in before the pause has finished when this answers.
     let membership = state.membership_gate.clone().write_owned().await;
-    let by_owner = state.keeper_bot_operation(auth, stepup, move |state| async move {
+    let (by_owner, saved) = state.keeper_bot_operation(auth, stepup, move |state| async move {
         let _membership = membership;
         let _deciding = state.member_ais.deciding.lock().await;
         // The same answer for somebody else's AI and for none.
         let not_yours = || AppError::NotFound("No such AI of yours".into());
         state.member_ais.refresh();
-        let ai = state.member_ais.of(bot).map_err(|Unknown| unreadable())?.ok_or_else(not_yours)?;
+        let ai = match state.member_ais.of(bot) {
+            Ok(ai) => ai.ok_or_else(not_yours)?,
+            // The owner's pause is kept in memory until the file can be saved.
+            Err(Unknown) if paused && state.is_owner(actor).await && state.bot_registry.is_bot(bot).await => {
+                state.member_ais.hold(bot);
+                return Ok((true, false));
+            }
+            Err(Unknown) => return Err(unreadable()),
+        };
         let by_owner = ai.keeper as i64 != actor;
         if by_owner && !state.is_owner(actor).await {
             return Err(not_yours());
@@ -239,10 +248,16 @@ async fn pause(State(state): State<Arc<AppState>>, auth: AuthUser, headers: Head
             Refused::Decided if by_owner => AppError::Conflict("This AI was already retired".into()),
             _ => not_yours(),
         })?;
-        Ok(by_owner)
+        Ok((by_owner, true))
     }).await?;
     let event = if paused { "member_ai_paused" } else { "member_ai_resumed" };
     state.bot_policy.record(AuditEvent::new(bot, event).actor(actor)).await;
+    if !saved {
+        return Ok(Json(json!({
+            "botUserId": bot, "paused": true, "by": "owner", "saved": false,
+            "note": "No member's AI works while bot_requests.json cannot be read. This one stays paused after the repair, unless the server is restarted first: then pause it again",
+        })));
+    }
     let ai = state.member_ais.all().ok().into_iter().flatten().find(|request| request.bot_user_id == Some(bot));
     Ok(Json(json!({
         "botUserId": bot,
@@ -345,6 +360,10 @@ async fn take_out_as_staff(state: Arc<AppState>, actor: i64, bot: u64, input: Ta
                 StaffRefusal::Unknown => AppError::ServiceUnavailable(refusal.text().into()),
                 _ => AppError::Forbidden(refusal.text().into()),
             });
+        }
+        // Banned while waiting for the gate.
+        if !is_member_in_good_standing(&worker, actor as u64).await? {
+            return Err(AppError::Forbidden("Staff access required".into()));
         }
         crate::channel_access::require_access(&worker, actor, &room_id).await?;
         take_out(&worker, bot, &room_id).await

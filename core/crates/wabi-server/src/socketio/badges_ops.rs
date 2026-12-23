@@ -112,7 +112,7 @@ pub async fn handle_assign_badge(socket: SocketRef, data: Value, state: &SioStat
     }
     // A badge on another account is a staff power on that account: only a
     // strictly higher rank may give or take it (nobody acts on the owner).
-    if target_user_id != caller_id && !state.app.outranks(caller_id, target_user_id).await {
+    if target_user_id != caller_id && (crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await.is_some() || !state.app.outranks(caller_id, target_user_id).await) {
         warn!("[sio] assign-badge: user {} does not outrank user {}", caller_id, target_user_id);
         fail("Not authorized");
         return;
@@ -175,7 +175,7 @@ pub async fn handle_remove_badge(socket: SocketRef, data: Value, state: &SioStat
     }
     // A badge on another account is a staff power on that account: only a
     // strictly higher rank may give or take it (nobody acts on the owner).
-    if target_user_id != caller_id && !state.app.outranks(caller_id, target_user_id).await {
+    if target_user_id != caller_id && (crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await.is_some() || !state.app.outranks(caller_id, target_user_id).await) {
         warn!("[sio] remove-badge: user {} does not outrank user {}", caller_id, target_user_id);
         fail("Not authorized");
         return;

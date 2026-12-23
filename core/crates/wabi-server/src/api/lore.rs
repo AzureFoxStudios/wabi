@@ -373,6 +373,11 @@ pub(crate) async fn can_lore(state: &AppState, user_id: i64, capability: &str) -
 /// actor does not strictly outrank. Member-rank targets keep the plain
 /// capability gate. An unknown rank counts as the owner's.
 async fn lore_rank_refuses(state: &AppState, actor: i64, target: i64) -> bool {
+    // A member's AI counts as its keeper.
+    let target = match crate::member_ai::behind(state, target).await {
+        Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+        Err(_) => return !state.is_owner(actor).await,
+    };
     target != actor
         && state.staff_rank(target).await.unwrap_or(3) > 0
         && !state.outranks(actor, target).await

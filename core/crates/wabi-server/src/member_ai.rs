@@ -24,6 +24,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Mutex, PoisonError,
     },
+    collections::HashSet,
     time::SystemTime,
 };
 
@@ -158,8 +159,14 @@ pub struct MemberAis {
     store: SidecarStore<Requests>,
     /// Size and time of the file when it was last looked at.
     seen: Mutex<Option<(u64, SystemTime)>>,
-    /// It was damaged or taken away since it was last read well.
+    /// It was damaged or taken away since it was last read well, or lost an AI.
     damaged: AtomicBool,
+    /// AIs of members that were in the file and are not any more: an older copy
+    /// was put in its place. They stay refused until they are back or a restart.
+    lost: Mutex<HashSet<u64>>,
+    /// AIs the owner paused while the file could not be read. Memory only, until it
+    /// can be saved.
+    held: Mutex<HashSet<u64>>,
     /// One decision about requests at a time, from its check to the saved answer.
     /// Taken after the membership gate and the credentials, never while a bot
     /// credential is held.
@@ -170,7 +177,7 @@ impl MemberAis {
     pub fn open(data_dir: &str) -> Self {
         let path = Path::new(data_dir).join(FILE);
         let seen = stamp(&path);
-        Self { store: SidecarStore::open(data_dir, FILE), path, seen: Mutex::new(seen), damaged: AtomicBool::new(false), deciding: Default::default() }
+        Self { store: SidecarStore::open(data_dir, FILE), path, seen: Mutex::new(seen), damaged: AtomicBool::new(false), lost: Default::default(), held: Default::default(), deciding: Default::default() }
     }
 
     /// Notice that somebody changed, damaged, repaired or took away the file.
@@ -178,18 +185,70 @@ impl MemberAis {
     pub fn refresh(&self) {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let now = stamp(&self.path);
-        if *seen == now {
+        let known = self.store.get();
+        // While something is wrong it is read every time: new permissions change
+        // neither its size nor its time.
+        if *seen == now && known.is_ok() && !self.damaged.load(Ordering::Acquire) {
             return;
         }
         // Gone, although there were requests: that would hand every AI to the owner.
-        let gone = now.is_none() && self.store.get().is_ok_and(|known| !known.0.is_empty());
+        let gone = now.is_none() && known.as_ref().is_ok_and(|known| !known.0.is_empty());
         // Without a change nothing is written; the content is read again.
-        let damaged = gone || self.store.update(|_| ()).is_err();
+        let read = !gone && self.store.update(|_| ()).is_ok();
+        let mut damaged = !read;
+        if read {
+            let mut lost = locked(&self.lost);
+            lost.extend(known.iter().flat_map(|known| known.0.iter().filter_map(|request| request.bot_user_id)));
+            if let Ok(found) = self.store.get() {
+                lost.retain(|bot| !found.0.iter().any(|request| request.bot_user_id == Some(*bot)));
+            }
+            damaged = !lost.is_empty();
+        }
         if damaged && !self.damaged.load(Ordering::Acquire) {
             tracing::error!(file = FILE, "cannot be read any more; the AIs of members are refused until it is repaired");
         }
         self.damaged.store(damaged, Ordering::Release);
         *seen = now;
+        if !damaged {
+            self.save_held();
+        }
+    }
+
+    /// Save the pauses the owner set while that was not possible. One for a bot that
+    /// turns out to be the owner's own is dropped.
+    fn save_held(&self) {
+        let mut held = locked(&self.held);
+        if held.is_empty() {
+            return;
+        }
+        let saved = self.store.update(|requests| {
+            for request in requests.0.iter_mut().filter(|request| request.bot_user_id.is_some_and(|bot| held.contains(&bot))) {
+                request.paused_by_owner = true;
+            }
+        });
+        match saved {
+            Ok(()) => held.clear(),
+            Err(error) => tracing::error!(%error, "a pause of the owner could not be saved yet"),
+        }
+    }
+
+    /// The owner pauses an AI while the file cannot be read.
+    pub fn hold(&self, bot: u64) {
+        locked(&self.held).insert(bot);
+    }
+
+    /// This account was made a moment ago, so a line that names it comes from another
+    /// time of this server: its database was restored and the number given out
+    /// again. Called for every new bot, before anybody can use it.
+    pub fn forget_reused(&self, bot: u64) {
+        self.refresh();
+        if !matches!(self.of(bot), Ok(Some(_))) {
+            return;
+        }
+        tracing::warn!(bot, "bot_requests.json names an account that was only made now; that line is removed");
+        if let Err(error) = self.store.update(|requests| requests.0.retain(|request| request.bot_user_id != Some(bot))) {
+            tracing::error!(%error, bot, "that line could not be removed");
+        }
     }
 
     /// Whose AI this account is: a member's, or `None` for the owner's own. Only
@@ -199,9 +258,9 @@ impl MemberAis {
             keeper: request.member_user_id,
             retired: request.status == Status::Retired,
             paused_by_keeper: request.paused_by_keeper,
-            paused_by_owner: request.paused_by_owner,
+            paused_by_owner: request.paused_by_owner || locked(&self.held).contains(&bot),
         });
-        if found.is_some() && self.damaged.load(Ordering::Acquire) {
+        if found.is_some() && self.damaged.load(Ordering::Acquire) || found.is_none() && locked(&self.lost).contains(&bot) {
             return Err(Unknown);
         }
         Ok(found)
@@ -221,7 +280,13 @@ impl MemberAis {
         if self.damaged.load(Ordering::Acquire) {
             return Err(SidecarError::Unreadable("it was damaged or taken away".into()));
         }
-        self.store.update(|requests| change(&mut requests.0))
+        self.store.update(|requests| {
+            let mut next = requests.0.clone();
+            let answer = change(&mut next);
+            // Never write what could not be read again.
+            *requests = Requests::try_from(Stored { requests: next }).map_err(SidecarError::NotSaved)?;
+            Ok(answer)
+        })?
     }
 
     pub fn ask(&self, member: u64, username: &str, note: &str) -> Changed<String> {
@@ -279,6 +344,10 @@ impl MemberAis {
             Ok(())
         })
     }
+}
+
+fn locked(ids: &Mutex<HashSet<u64>>) -> std::sync::MutexGuard<'_, HashSet<u64>> {
+    ids.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn working(requests: &mut [Request], bot: u64) -> std::result::Result<&mut Request, Refused> {
@@ -410,6 +479,14 @@ impl StaffRefusal {
             Self::Unknown => STAFF_UNREADABLE,
         }
     }
+}
+
+/// An AI of the owner, and somebody else is asking.
+pub async fn is_the_owners(state: &AppState, actor: i64, account: i64) -> bool {
+    account > 0
+        && state.bot_registry.is_bot(account as u64).await
+        && matches!(state.member_ais.of(account as u64), Ok(None))
+        && !state.is_owner(actor).await
 }
 
 /// Asked before the rank rules for people, which are then asked as well. `None`
