@@ -3,6 +3,7 @@
 // `world`, so that a thing the server silently refuses cannot be forgotten.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { deflateSync, crc32 } from 'node:zlib';
 import { signInApp } from './ai-app.mjs';
@@ -45,9 +46,10 @@ export const by = (world, name) => world.people[name];
  * for five minutes, about a minute after a start, and that is not what is asked here.
  */
 export function moveTo(world, server) {
-	const moved = { ...world, people: Object.fromEntries(Object.entries(world.people).map(([name, person]) => [name, person.on(server)])) };
+	const secret = readFileSync(`${server.dataDir}/jwt_secret`, 'utf8').trim();
+	const moved = { ...world, secret, people: Object.fromEntries(Object.entries(world.people).map(([name, person]) => [name, person.on(server).lasting(secret)])) };
 	if (server.child && !server.guests) {
-		const guests = Object.entries(world.people).filter(([name]) => name.startsWith('guest')).map(([, person]) => person.on(server));
+		const guests = Object.entries(world.people).filter(([name]) => name.startsWith('guest')).map(([, person]) => person.on(server).lasting(secret));
 		server.guests = Promise.all(guests.map(guest => guest.connect().catch(() => {})));
 		server.leaving = () => { for (const guest of guests) guest.disconnect(); };
 	}

@@ -26,18 +26,15 @@ export async function rehearseRestore({ root, base, world, older, newer, say, re
 	await mkdir(`${site}/data`, { recursive: true });
 	await cp(`${base}/data`, `${site}/data/wabi-server`, { recursive: true, preserveTimestamps: true });
 	await cp(`${base}/uploads`, `${site}/uploads`, { recursive: true, preserveTimestamps: true });
-	for (const place of [site, elsewhere]) { await mkdir(place, { recursive: true }); await cp(`${base}/port`, `${place}/port`); }
+	for (const place of [site, elsewhere, join(root, 'site', 'wabi-set-aside', 'after-update-tried')]) { await mkdir(place, { recursive: true }); await cp(`${base}/port`, `${place}/port`); }
 	await writeFile(`${site}/.env`, 'MADE_UP=1\n', { mode: 0o600 });
 	const run = (title, code, cwd) => {
-		const lines = code.replaceAll('/srv/wabi-restored', elsewhere).replaceAll('/path/to/wabi-instance-snapshot', tool ?? 'NO-TOOL-GIVEN').replaceAll('/path/to/wabi-server', older)
-			.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
-		// Starting the server and asking whether it is ready is done below, on a free port.
-		const doing = lines.filter(line => !/^curl |wabi-server --data-dir/.test(line));
-		const left = lines.filter(line => !doing.includes(line));
-		for (const line of doing) console.log(`    $ ${line.replaceAll(root, '…')}`);
-		for (const line of left) console.log(`    (the rehearsal does this itself, on a free port) ${line.replaceAll(root, '…')}`);
-		const script = `set -e\n${title === 'restore' ? doing.join('\n').replaceAll('../wabi-backups', join(root, 'site', 'wabi-backups')) : doing.join('\n')}`;
-		const { status, stdout, stderr } = spawnSync('bash', ['-c', script], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } });
+		const lines = code.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+		// Starting the server and asking whether it is ready is done below, on a port of its own.
+		const ownWork = line => /^curl |wabi-server --data-dir/.test(line);
+		const real = line => line.replaceAll('/srv/wabi-restored', elsewhere).replaceAll('/path/to/wabi-instance-snapshot', tool ?? 'NO-TOOL-GIVEN');
+		for (const line of lines) console.log(`    ${ownWork(line) ? '(done by the rehearsal, on its own port)' : '$'} ${real(line).replaceAll(root, '…')}`);
+		const { status, stdout, stderr } = spawnSync('bash', ['-ec', lines.filter(line => !ownWork(line)).map(real).join('\n')], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } });
 		if (stdout.trim()) console.log(`    ${stdout.trim().replaceAll(root, '…').split('\n').join('\n    ')}`);
 		if (status !== 0) { say(`the runbook's ${title} stops: ${stderr.trim()}`); report.findings.push({ title: `runbook: ${title}`, words: stderr.trim() }); }
 		return status === 0;
@@ -46,10 +43,10 @@ export async function rehearseRestore({ root, base, world, older, newer, say, re
 	assert.ok(run('backup', block(text, '### Binary (cargo) example'), site), 'the backup of the runbook works');
 
 	const settings = home => ({ WABI_UPLOADS_DIR: `${home}/uploads`, WABI_LOG_DIR: `${home}/logs` });
-	const serve = (program, home) => start(program, home, { env: settings(home), dataDir: `${home}/data/wabi-server` });
+	const serve = (program, home, data) => start(program, home, data ? { env: { WABI_UPLOADS_DIR: `${data}/uploads` }, dataDir: `${data}/wabi-server` } : { env: settings(home), dataDir: `${home}/data/wabi-server` });
 	say('the update, and an hour of use');
 	let server = await serve(newer, site);
-	const owner = world.people.owner.on(server);
+	const { owner } = moveTo(world, server).people;
 	await owner.connect(); await owner.enter(world.rooms.lobby); const after = await owner.say(world.rooms.lobby, 'written after the update'); owner.disconnect();
 	await stop(server);
 
@@ -58,19 +55,35 @@ export async function rehearseRestore({ root, base, world, older, newer, say, re
 	const kept = await fingerprints(backup);
 	run('restore', block(text, 'restoring the example backup above into a new, empty directory is'), site);
 	assert.deepEqual(await fingerprints(backup), kept, 'restoring leaves the backup as it was');
-	server = await serve(older, elsewhere);
-	const here = moveTo(world, server);
-	const old = (await here.people.owner.call('/api/user/me')).status;
-	say(`a sign-in from before the backup answers ${old} after the restore`);
-	report.restore = { signInFromBefore: old, readyMs: Math.round(server.readyMs) };
-	for (const [name, person] of Object.entries(here.people)) if (!person.bot && !/^guest/.test(name) && !['member_08'].includes(name)) await person.signIn();
-	const viewers = ['owner', 'admin_one', 'moderator', 'member_01', 'member_02', 'member_03', 'member_05', 'bot_helper', 'nobody'];
-	const seen = await look(here, server, { viewers });
-	compare('restored from the backup', here, Object.fromEntries(viewers.map(name => [name, before[name]])), seen, announced.restore ?? announced.bySelf);
-	await here.people.owner.connect();
-	const there = (await here.people.owner.enter(world.rooms.lobby)).some(message => message.id === after);
-	here.people.owner.disconnect();
-	assert.ok(!there, 'what was written after the update is not in the backup');
-	say('what was written after the update is gone, as the runbook says');
-	await stop(server);
+	await check('restored elsewhere', elsewhere);
+	run('way back on the same machine', block(text, '### Taking back an update on the same machine'), site);
+	run('new sign-in key', '/path/to/wabi-instance-snapshot rotate-signing-key --data-dir data/wabi-server', site);
+	await check('taken back in place', site);
+	server = await serve(newer, join(root, 'site', 'wabi-set-aside', 'after-update-tried'), join(root, 'site', 'wabi-set-aside', 'after-update')).catch(error => { report.findings.push({ title: 'the data set aside', words: error.message }); return undefined; });
+	if (server) {
+		const { owner: again } = moveTo(world, server).people;
+		await again.connect();
+		assert.ok((await again.enter(world.rooms.lobby)).some(message => message.id === after), 'the data that was set aside still opens with the new version');
+		again.disconnect(); await stop(server);
+		say('the data that was set aside still opens with the new version, with what was written since');
+	}
+
+	async function check(title, home) {
+		const server = await serve(older, home);
+		// Signed with the key from before, as the people's devices still hold it.
+		const oldKey = (await readFile(`${base}/data/jwt_secret`, 'utf8')).trim();
+		const old = (await world.people.owner.on(server).lasting(oldKey).call('/api/user/me')).status;
+		say(`${title}: ready after ${Math.round(server.readyMs)} ms; a sign-in from before the backup answers ${old}`);
+		assert.equal(old, 401, 'the runbook says that every old sign-in stops working');
+		const here = moveTo(world, server);
+		for (const [name, person] of Object.entries(here.people)) if (!person.bot && !/^guest/.test(name) && name !== 'member_08') await person.signIn();
+		const viewers = ['owner', 'admin_one', 'moderator', 'member_01', 'member_02', 'member_03', 'member_05', 'bot_helper', 'nobody'];
+		compare(title, here, Object.fromEntries(viewers.map(name => [name, before[name]])), await look(here, server, { viewers }), announced.restore);
+		await here.people.owner.connect();
+		const there = (await here.people.owner.enter(world.rooms.lobby)).some(message => message.id === after);
+		here.people.owner.disconnect();
+		assert.ok(!there, 'what was written after the update is not in the backup');
+		await stop(server);
+		say(`${title}: what was written after the update is gone, as the runbook says`);
+	}
 }

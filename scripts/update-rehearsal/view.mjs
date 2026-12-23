@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { once, together } from './client.mjs';
+import { NEW_SETTINGS } from './use-new.mjs';
 
 const table = JSON.parse(await readFile(new URL('../../docs/audits/authz-routes.json', import.meta.url))).routes;
 // Not asked: doors that fetch from other machines, or that carry somebody away from the app.
@@ -20,7 +21,7 @@ function choices(world, path, word) {
 	const persons = ['owner', 'admin_one', 'member_01', 'member_02', 'member_05', 'member_08', 'member_10', 'guest', 'bot_helper'].map(name => people[name].id);
 	const lists = {
 		channel_id: every, parent_id: every, board_id: [rooms.board, `channel:${rooms.board}`, rooms.lobby], file_id: [ids.boardFile], thread_id: [ids.thread], page_id: [ids.page, ids.childPage],
-		revision_id: ids.revisions ?? [], work_id: ids.works, incident_id: [ids.incident], task_id: ids.cards, hash: [ids.blob], session_id: [ids.field], user_id: persons, room_id: [rooms.voice], key: POLICIES, run_id: ids.runs
+		revision_id: ids.revisions ?? [], work_id: ids.works, incident_id: [ids.incident], task_id: ids.cards, hash: [ids.blob], session_id: [ids.field], user_id: persons, room_id: [rooms.voice], key: [...POLICIES, ...Object.keys(NEW_SETTINGS)], run_id: ids.runs
 	};
 	if (word !== 'id') return lists[word] ?? [];
 	if (path.startsWith('/api/channels')) return every;
@@ -41,6 +42,7 @@ export function doors(world) {
 	const { rooms, ids, people } = world;
 	for (const [scope, id] of [['channel', rooms.gallery], ['channel', rooms.group_readable], ['channel', rooms.lobby]]) list.push(`/api/albums?scopeType=${scope}&scopeId=${id}`);
 	for (const bot of ['bot_helper', 'bot_news', 'bot_off']) list.push(`/api/bot/channel-access?botUserId=${people[bot].id}`, `/api/bot/audit?botUserId=${people[bot].id}&limit=200`);
+	if (world.fresh?.ai) for (const door of ['rooms', 'audit', 'connections']) list.push(`/api/bot/member-ai/${door}?botUserId=${world.fresh.ai}`);
 	list.push(`/api/admin/uploads?channel_id=${rooms.lobby}`, '/api/public/auth-policy', '/health', '/livez', '/readyz');
 	return [...new Set(list)];
 }
@@ -106,54 +108,6 @@ async function live(world, person) {
 	return mine;
 }
 const byId = messages => Object.fromEntries(messages.map(message => [message.id, message]));
-
-/** Lists become maps by their own id, so one lost entry is one difference and not a shifted list. */
-function shape(value) {
-	if (Array.isArray(value)) {
-		const key = ['id', 'messageId', 'message_id', 'channel_id', 'channelId', 'userId', 'user_id', 'dbUserId', 'roleName', 'filename', 'hash', 'name', 'key', 'kind', 'role'].find(word => value.length && value.every(entry => entry && typeof entry === 'object' && entry[word] !== undefined) && new Set(value.map(entry => entry[word])).size === value.length);
-		if (!key) return value.map(shape);
-		return { '(how many)': value.length, '(in this order)': value.map(entry => String(entry[key])).join(' '), ...Object.fromEntries(value.map(entry => [`#${entry[key]}`, shape(entry)])) };
-	}
-	if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, shape(entry)]));
-	return value;
-}
-
-/** Every single difference between two pictures: who, which door, where in the answer, before and after. */
-export function differences(before, after) {
-	const found = [];
-	const walk = (path, was, now) => {
-		if (Object.is(was, now)) return;
-		if (was && now && typeof was === 'object' && typeof now === 'object') {
-			for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) walk([...path, key], was[key], now[key]);
-			return;
-		}
-		found.push({ path, was, now });
-	};
-	for (const who of new Set([...Object.keys(before), ...Object.keys(after)])) {
-		const [was, now] = [before[who] ?? {}, after[who] ?? {}];
-		for (const door of new Set([...Object.keys(was), ...Object.keys(now)])) {
-			const from = found.length;
-			walk([], shape(was[door]), shape(now[door]));
-			for (const entry of found.slice(from)) Object.assign(entry, { who, door });
-		}
-	}
-	return found;
-}
-
-/** The same difference for many people or many rooms, told once. */
-export function grouped(list, world) {
-	const names = new Map(Object.entries(world.rooms).map(([name, id]) => [String(id), `<room ${name}>`]));
-	const plain = text => { let out = String(text); for (const [id, name] of names) out = out.split(encodeURIComponent(id)).join('<room>').split(id).join('<room>'); return out; };
-	const groups = new Map();
-	for (const entry of list) {
-		const door = plain(entry.door).replace(/[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{32,64}|(?<=[/=])\d+/g, '<id>');
-		const where = entry.path.map(step => plain(step).replace(/^#.*/, '#').replace(/^(?=.*\d)[0-9a-zA-Z_-]{18,}$/, '<id>')).join('.');
-		const key = `${door} | ${where}`;
-		const group = groups.get(key) ?? { door, where, who: new Set(), times: 0, was: entry.was, now: entry.now, example: entry };
-		group.who.add(entry.who); group.times++; groups.set(key, group);
-	}
-	return [...groups.values()];
-}
 
 /**
  * The first picture must really show what was put in: a comparison of two

@@ -6,11 +6,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { announced, announcedRows } from './announced.mjs';
+import { differences, grouped, named } from './compare.mjs';
 import { moveTo } from './fill.mjs';
 import { argument, copyHome, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
-import { filesDifferences, storedDifferences, storedRows } from './stored.mjs';
-import { differences, grouped, look } from './view.mjs';
+import { filesDifferences, rowsWrittenBy, storedDifferences, storedRows } from './stored.mjs';
+import { look } from './view.mjs';
 import { load } from './world.mjs';
 
 const [older, newer] = await twoPrograms('Usage: node scripts/update-rehearsal/spoil-all.mjs --old OLD --new NEW --keep FOLDER');
@@ -23,13 +24,13 @@ const picture = async (program, name, spoil) => {
 	const server = await start(program, home);
 	const seen = await look(moveTo(world, server), server, { viewers });
 	await stop(server);
-	const rows = storedDifferences(await storedRows(base), await storedRows(home)), files = await filesDifferences(base, home);
+	const rows = storedDifferences(await storedRows(base), await rowsWrittenBy(program, home)), files = await filesDifferences(base, home);
 	await throwAway(home);
 	return { what, seen, rows, files };
 };
 const before = await picture(older, 'before');
 const compare = after => {
-	const screens = grouped(differences(before.seen, after.seen), world).filter(group => !announced.update.some(rule => rule.applies(group))).map(group => `${group.door} ${group.where}`);
+	const screens = grouped(named(differences(before.seen, after.seen), world).filter(entry => !announced.update.some(rule => rule.applies(entry, world)))).map(group => `${group.door} ${group.where}`);
 	const rows = Object.entries(after.rows).flatMap(([table, sorts]) => Object.entries(sorts).filter(([how, list]) => list.length && !announcedRows.update[`${table} ${how}`]).map(([how, list]) => `${list.length} ${table} ${how}`));
 	return { screens, rows, files: after.files };
 };

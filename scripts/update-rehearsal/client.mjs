@@ -1,5 +1,6 @@
 // A made-up person (or bot) who uses a server through its real doors.
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { pause } from './server.mjs';
@@ -44,6 +45,19 @@ export class Person {
 		return next;
 	}
 	async register(extra = {}) { return this.#signed(await this.#door('/api/auth/register', { username: this.name, password: PASSWORD, ...extra })); }
+	/**
+	 * A sign-in lasts fifteen minutes and a rehearsal longer. This is the same
+	 * sign-in (same person, session and time) with a later end, signed with the key
+	 * of the made-up server. That a real one can be renewed is asked for separately.
+	 */
+	lasting(secret) {
+		if (this.bot || !this.token) return this;
+		const [head, body] = this.token.split('.');
+		const claims = { ...JSON.parse(Buffer.from(body, 'base64url')), exp: Math.floor(Date.now() / 1000) + 6 * 3600 };
+		const text = `${head}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
+		this.token = `${text}.${createHmac('sha256', secret).update(text).digest('base64url')}`;
+		return this;
+	}
 	async signIn(password = this.password ?? PASSWORD) { return this.#signed(await this.#door('/api/auth/login', { username: this.name, password })); }
 	async guest() { return this.#signed(await this.#door('/api/auth/guest', { username: this.name })); }
 	#signed(answer) {

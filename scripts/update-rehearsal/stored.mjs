@@ -3,15 +3,15 @@
 // only be seen here.
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { fingerprints } from './server.mjs';
+import { copyHome, fingerprints, start, stop, throwAway } from './server.mjs';
 process.removeAllListeners('warning');
 const { DatabaseSync } = await import('node:sqlite');
 
 const print = value => createHash('sha256').update(value).digest('base64url').slice(0, 16);
 
 /** `table key` -> fingerprint of the row, for the message store and for the snapshot. */
-export async function storedRows(home, dataDir = `${home}/data`) {
-	const rows = new Map(), folder = `${dataDir}/wabidb/projections`;
+export async function storedRows(home) {
+	const rows = new Map(), folder = `${home}/data/wabidb/projections`;
 	const database = new DatabaseSync(`${folder}/read-model.sqlite3`, { readOnly: true });
 	for (const { name } of database.prepare("select name from sqlite_master where type = 'table' and name not in ('read_model_meta', 'applied_commit_seq')").all()) {
 		for (const { key, record } of database.prepare(`select key, record from "${name}"`).iterate()) rows.set(`${name} ${Buffer.from(key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(record));
@@ -23,6 +23,40 @@ export async function storedRows(home, dataDir = `${home}/data`) {
 		rows.set(`${index} ${Buffer.from(key, 'hex').toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(value));
 	}
 	return rows;
+}
+
+/**
+ * Lets a program write its whole snapshot anew. It does that at a stop only when
+ * nobody is connected; after any other stop the file is an older one, and
+ * comparing it would compare the past with itself.
+ */
+export async function settle(program, home) {
+	const file = `${home}/data/wabidb/projections/snapshot.json`;
+	const before = await readFile(file, 'utf8').catch(() => '');
+	await stop(await start(program, home));
+	const height = text => Number(/^\{"watermark":(\d+)/.exec(text)?.[1] ?? -1);
+	const after = await readFile(file, 'utf8');
+	const database = new DatabaseSync(`${home}/data/wabidb/projections/read-model.sqlite3`, { readOnly: true });
+	const { seq } = database.prepare('select max(seq) as seq from applied_commit_seq').get();
+	database.close();
+	if (height(after) < height(before) || height(after) !== seq) throw new Error(`the snapshot of ${home} stands at ${height(after)}, the messages at ${seq}: it was not written at the stop`);
+}
+/** Every row as this program itself writes it, from a copy that nobody was connected to. */
+export async function rowsWrittenBy(program, home) {
+	const copy = await copyHome(home, `${home}-rows`);
+	await settle(program, copy);
+	const rows = await storedRows(copy);
+	await throwAway(copy);
+	return rows;
+}
+
+/** Of these messages, those that a STOPPED copy does not hold with the text they were sent with. */
+export function notStored(home, messages) {
+	const database = new DatabaseSync(`${home}/data/wabidb/projections/read-model.sqlite3`, { readOnly: true });
+	const find = database.prepare('select record from messages where message_id = ?');
+	const lost = messages.filter(({ id, text }) => { const row = find.get(id); return !row || !Buffer.from(row.record).includes(Buffer.from(text)); });
+	database.close();
+	return lost;
 }
 
 /** What is gone, changed or new between two copies, counted by table, with a few examples. */

@@ -1,6 +1,7 @@
 // Uses what only the NEW version has: every new kind of stored thing at least
 // once. `world.fresh` keeps what was made, for the way back and forward again.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { signInApp } from './ai-app.mjs';
 import { picture, resumable, room } from './fill.mjs';
 
@@ -13,7 +14,7 @@ export const NEW_SETTINGS = {
 	upload_links: { plainLinksWork: false, linkHours: 5 }
 };
 
-export async function useNewVersion(world, server) {
+export async function useNewVersion(world, server, { albumItems = true } = {}) {
 	const { people: P, rooms: R, ids: I, files } = world;
 	const { owner, member_01, member_02, member_03, member_05, member_17, member_18 } = P;
 	const fresh = (world.fresh = { settings: {} });
@@ -21,13 +22,15 @@ export async function useNewVersion(world, server) {
 
 	// Albums: an item with its adder, an arranged album, and an item in one that nobody arranged.
 	const add = async (who, album, key) => (await who.post(`/api/albums/${album}/items`, { attachmentUrl: files[key].url, attachmentName: `${key}.png`, attachmentSize: files[key].size, attachmentMime: 'image/png', caption: `added since: ${key}` })).item;
-	fresh.item = await add(member_03, I.albums[0], 'art_3');
-	assert.equal(String(fresh.item.added_by), String(member_03.id), 'a new item says who added it');
+	if (albumItems) {
+		fresh.item = await add(member_03, I.albums[0], 'art_3');
+		assert.equal(String(fresh.item.added_by), String(member_03.id), 'a new item says who added it');
+		fresh.taken = await add(member_02, I.albums[1], 'art_2');
+		await member_02.remove(`/api/albums/${I.albums[1]}/items/${fresh.taken.id}`);
+	}
 	const listed = (await owner.ok(`/api/albums/${I.albums[0]}/items`)).items.map(entry => entry.id);
 	await owner.put(`/api/albums/${I.albums[0]}/items/reorder`, { itemIds: [...listed].reverse() });
 	fresh.order = [...listed].reverse();
-	fresh.taken = await add(member_02, I.albums[1], 'art_2');
-	await member_02.remove(`/api/albums/${I.albums[1]}/items/${fresh.taken.id}`);
 
 	// Files: a new one behind a signed link, one closed with its message.
 	const upload = async (who, name, number) => (await resumable(who, R.lobby, name, 'image/png', picture(number))).fileUrl.replace(/^https?:\/\/[^/]+/, '');
@@ -37,6 +40,7 @@ export async function useNewVersion(world, server) {
 	fresh.closedFile = await upload(member_01, 'closed.png', 201);
 	const closing = await member_01.say(R.lobby, { type: 'file', text: 'Shared: closed.png', fileUrl: fresh.closedFile, fileName: 'closed.png', fileSize: 100 });
 	await member_01.ask('delete-message', { channelId: R.lobby, messageId: closing }, 'message-deleted', value => value.messageId === closing, 'delete-error');
+	world.files = { ...files, since: { url: fresh.file, sha256: createHash('sha256').update(picture(200)).digest('hex'), by: member_01.name }, closed_since: { url: fresh.closedFile, sha256: '', closed: true, by: member_01.name } };
 	const wait = Date.now();
 	while ((await member_01.call(fresh.closedFile)).status === 200) assert.ok(Date.now() - wait < 20_000, 'the file of a deleted message closes');
 
@@ -47,9 +51,12 @@ export async function useNewVersion(world, server) {
 		plain: await member_02.say(R.lobby, 'a plain word since the update'),
 		secret: await member_01.whisper(R.dm_secret, 'a secret since the update')
 	};
+	await owner.enter(R.lobby);
 	await owner.ask('toggle-pin-message', { channelId: R.lobby, messageId: fresh.messages.plain }, 'message-pinned', undefined, 'pin-error');
 	fresh.room = await room(owner, 'since the update', 'text');
 	await owner.put(`/api/channels/${fresh.room}/retention`, { retention: 'forever' });
+	world.rooms = { ...R, since: fresh.room };
+	await owner.enter(fresh.room); await owner.say(fresh.room, 'the first word in a new room');
 
 	// Private chats: hidden for one side, erased for both, bots let in, who may offer a file.
 	await member_05.ask('delete-dm', { channelId: R.dm_staff }, 'dm-deleted', undefined, 'dm-error');

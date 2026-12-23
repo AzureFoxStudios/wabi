@@ -1,0 +1,74 @@
+# Rehearsal of an update
+
+Before a new version goes onto a server that matters, these scripts rehearse the
+step from the version that runs now (OLD) to the new one (NEW), and back. They
+use made-up people and made-up content, in folders of their own, on this
+machine. They refuse an address in the place of a program and talk to nothing
+but `http://127.0.0.1`.
+
+You need Node 22, `npm ci` in `frontend/`, and the two `wabi-server` programs,
+each built from its own checkout with its own web build:
+
+```bash
+git worktree add --detach ../wabi-old OLD_COMMIT
+cd ../wabi-old/frontend && npm ci && WABI_SOURCE_REVISION=$(git rev-parse HEAD) STATIC_BUILD=1 npm run build && cd ..
+WABI_SOURCE_REVISION=$(git rev-parse HEAD) CARGO_INCREMENTAL=0 cargo build --locked --release -p wabi-server
+cp target/release/wabi-server ../wabi-server-OLD && cp target/release/wabi-instance-snapshot ../wabi-snapshot-OLD
+```
+
+Do the same for NEW. Give each its own `target` folder: one that is moved from
+the old checkout to the new one keeps parts of the old version.
+
+## The two commands
+
+```bash
+# The rehearsal: about 15 minutes with 100,000 messages, 5 with --messages 2000.
+node scripts/update-rehearsal/rehearse.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --old-tool ../wabi-snapshot-OLD
+
+# The speed check. Let nothing else run beside it. --long 600 adds ten minutes of use for each version.
+node scripts/update-rehearsal/speed.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --long 600
+```
+
+Two more, for once in a while:
+
+```bash
+# The first visit in a browser on a slowed line.
+node scripts/update-rehearsal/first-visit.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW
+# Would the rehearsal notice a loss? Damages copies on purpose and wants each to be reported.
+node scripts/update-rehearsal/spoil-all.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --keep FOLDER
+```
+
+`--keep FOLDER` keeps the filled servers and uses them again. `--only update,back`
+runs parts, `--data full` one of the three servers. `--help` is this page.
+
+## What the rehearsal does
+
+1. **Fills** three servers of OLD through their real doors: `full` (everything,
+   every setting changed), `plain` (nothing changed), `large` (many messages).
+2. **Looks** as 18 kinds of person: every reading door of
+   `docs/audits/authz-routes.json`, every room over the live connection, every
+   file. First it checks that what was put in is really shown.
+3. **Updates** a copy and compares every answer, every row of the database,
+   every upload byte for byte and every side file value by value. Then again
+   after a second start, after a hard kill, and without the snapshot file.
+4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again.
+5. **Restores** the backup with the commands of the runbook, read out of the runbook.
+6. **Takes away** each side file and each key, one by one.
+
+A difference that a document announces has a rule in `announced.mjs` with the
+name of that document. Every other difference is a finding, and the program
+ends with an error.
+
+## Before every update
+
+The rules in `announced.mjs`, the list of new settings and the use of new things
+in `use-new.mjs`, and the ways to do damage in `spoil.mjs` belong to one pair of
+versions. For the next update: move what is in `use-new.mjs` into `fill.mjs`
+(OLD can do it now), empty the rules `update` and `back`, run, and write a rule
+only for what a document announces.
+
+## What it cannot tell
+
+It looks through the doors a client uses, not at a screen. It does not use a
+real phone, a real AI, a real call between two networks, Docker, or real data.
+A person's own data on their device is not looked at.
