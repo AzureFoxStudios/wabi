@@ -62,6 +62,24 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+	// GitHub's machines sometimes leave the More menu open after Escape; it never happened anywhere else.
+	// Keep the last Escapes and the code that took each, for the report when a check fails.
+	await page.addInitScript(() => {
+		const keys = window.__escapes = [];
+		window.addEventListener('keydown', event => {
+			if (event.key !== 'Escape') return;
+			keys.push({ at: Math.round(performance.now()), tooltips: [...document.querySelectorAll('.w-tip:not([hidden])')].map(tip => tip.textContent),
+				menus: document.querySelectorAll('[role="menu"]').length, focus: document.activeElement?.outerHTML.slice(0, 120), takenBy: [] });
+			keys.splice(0, keys.length - 4);
+		}, true);
+		for (const name of ['stopPropagation', 'stopImmediatePropagation']) {
+			const original = Event.prototype[name];
+			Event.prototype[name] = function () {
+				if (this.type === 'keydown' && this.key === 'Escape') keys.at(-1)?.takenBy.push(new Error(name).stack.split('\n').slice(2, 4).join(' ').trim());
+				return original.call(this);
+			};
+		}
+	});
 	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
@@ -269,7 +287,8 @@ try {
 	const seen = await page?.evaluate(() => ({
 		menus: [...document.querySelectorAll('[role="menu"]')].map((menu) => menu.getAttribute('aria-label')),
 		tooltips: [...document.querySelectorAll('.w-tip:not([hidden])')].map((tip) => tip.textContent),
-		focus: document.activeElement?.outerHTML.slice(0, 160)
+		focus: document.activeElement?.outerHTML.slice(0, 160),
+		escapes: window.__escapes
 	})).catch(() => null);
 	console.error(`On screen: ${JSON.stringify(seen)}`);
 	console.error(`Evidence: ${scratch}`);

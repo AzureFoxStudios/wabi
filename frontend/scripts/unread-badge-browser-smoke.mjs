@@ -108,6 +108,8 @@ try {
 	await say('first while away');
 	await say('second while away');
 	await badge(there).waitFor();
+	// The badge appears with the first message; the second may still be on its way to this browser.
+	for (const until = Date.now() + 10_000; Date.now() < until && await unreadCount(there) < 2;) await page.waitForTimeout(50);
 	assert.equal(await unreadCount(there), 2, 'two messages counted while looking elsewhere');
 
 	// Open the room: both messages are there, with the divider above the first of them.
