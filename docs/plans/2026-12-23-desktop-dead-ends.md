@@ -184,7 +184,8 @@ On Linux, with a virtual screen, made-up accounts and a server of its own on thi
 - the older checks of the desktop app (own pages, shell): passed;
 - desktop app 93 Rust tests, web app 4,270 tests, 709 document and script tests (160 skipped
   themselves): none failed;
-- eleven browser checks of the web version, signed file links, gallery, forum, private chats and
+- twelve browser checks of the web version (four of them, files workspace, forum, reader and workspaces,
+  before the last repairs), signed file links, gallery, forum, private chats and
   the kept content of encrypted rooms among them: passed.
 
 Not tried: Windows, macOS, the phone app, a real mail or phone program (a stand-in wrote down what
