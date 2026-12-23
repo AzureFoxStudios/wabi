@@ -23,6 +23,7 @@ import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -219,7 +220,7 @@ try {
 	aliceSocket.emit('create-dm', { targetUserId: `user-${bob.user.id}` });
 	const dm = await created;
 	for (const page of [alicePage, bobPage]) {
-		await page.waitForFunction(async (id) => {
+		await waitForState(page, async (id) => {
 			const { channels } = await import('/src/lib/channelStore.ts');
 			let state;
 			channels.subscribe((value) => { state = value; })();

@@ -544,9 +544,33 @@ async fn may_read(state: &AppState, auth: &AuthUser, channel_id: i64) -> Result<
 /// its turn: what was sent before a ban and only waited is refused.
 static CHANGES: std::sync::LazyLock<Arc<tokio::sync::Mutex<()>>> = std::sync::LazyLock::new(Default::default);
 
+/// The changes of one account wait here for each other, so that only one of them stands in
+/// `CHANGES`. Somebody who sends many at once waits behind themselves, not in front of others.
+static CHANGES_OF_ONE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, std::sync::Weak<tokio::sync::Mutex<()>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+type Turn = tokio::sync::OwnedMutexGuard<()>;
+
+async fn turn_to_change(user_id: i64) -> (Turn, Turn) {
+    let own = {
+        let mut queues = CHANGES_OF_ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        queues.retain(|_, queue| queue.strong_count() > 0);
+        match queues.get(&user_id).and_then(std::sync::Weak::upgrade) {
+            Some(queue) => queue,
+            None => {
+                let queue = Arc::default();
+                queues.insert(user_id, Arc::downgrade(&queue));
+                queue
+            }
+        }
+    };
+    let own = own.lock_owned().await;
+    (CHANGES.clone().lock_owned().await, own)
+}
+
 struct LoreChange {
     admission: crate::channel_access::ChannelMutationGuard,
-    turn: tokio::sync::OwnedMutexGuard<()>,
+    turn: (Turn, Turn),
 }
 
 /// What a change holds while its rights are asked.
@@ -561,7 +585,7 @@ impl Rights {
 }
 
 async fn admit_change(state: &AppState, auth: &AuthUser) -> Result<LoreChange> {
-    let turn = CHANGES.clone().lock_owned().await;
+    let turn = turn_to_change(auth.user_id).await;
     Ok(LoreChange { admission: crate::channel_access::admit_mutation(state, auth).await?, turn })
 }
 
@@ -1038,7 +1062,7 @@ async fn get_binding(
     let _admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     ensure_channel_member(&state, channel_id, auth.user_id).await?;
     let mut binding = state.wdb.lore_get_binding(channel_id).await?;
-    // The repository may belong to another room, one AI accounts may not open.
+    // The repository may belong to another room, one the caller may not open.
     if let Some(repo) = binding.as_ref().map(|binding| binding.repo_channel_id) {
         if closed_repo(&state, &auth, repo).await {
             binding = None;
@@ -1563,11 +1587,12 @@ async fn promote_from_message(
     }).await
 }
 
-/// Whether the caller is an AI account and the repository's room is a human space,
-/// or one the keeper of this AI cannot open.
+/// Whether the repository's room is one the caller may not know of, or, for an AI account,
+/// a human space or one its keeper cannot open.
 async fn closed_repo(state: &AppState, auth: &AuthUser, repo_channel_id: i64) -> bool {
     let room = format!("ch_{repo_channel_id:x}");
-    auth.is_bot && (crate::ai_spaces::is_human_space_id(state, &room).await || crate::member_ai::room_id_is_closed(state, auth.user_id, &room).await)
+    !matches!(crate::channel_access::room_hidden_from(state, auth.user_id, &room).await, Ok(false))
+        || auth.is_bot && (crate::ai_spaces::is_human_space_id(state, &room).await || crate::member_ai::room_id_is_closed(state, auth.user_id, &room).await)
 }
 
 /// GET /promotes/{message_id} — promote state for a message's attachments
@@ -1581,7 +1606,7 @@ async fn promotes_for_message(
         return Err(AppError::Unauthorized("Authentication required".into()));
     };
     let _admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let mut promotes = state.wdb.lore_promotes_for_message(&message_id).await?;
+    let promotes = state.wdb.lore_promotes_for_message(&message_id).await?;
     if let Some(first) = promotes.first() {
         // A message in a room that is a secret to them looks like one that was never kept.
         if crate::channel_access::room_hidden_from(&state, auth.user_id, &format!("ch_{:x}", first.channel_id)).await? {
@@ -1589,18 +1614,21 @@ async fn promotes_for_message(
         }
         ensure_channel_member(&state, first.channel_id, auth.user_id).await?;
     }
+    // Nothing of a repository in a room they may not open.
+    let mut shown = Vec::with_capacity(promotes.len());
+    for promote in promotes {
+        if !closed_repo(&state, &auth, promote.repo_channel_id).await { shown.push(promote); }
+    }
+    let mut promotes = shown;
     if auth.is_bot {
-        // Nothing of a message hidden from an AI account, and nothing of a
-        // repository in a room it may not open.
+        // Nothing of a message hidden from an AI account.
         let mut open = Vec::with_capacity(promotes.len());
         for promote in promotes {
             let message = state.wdb.get_message_typed(&message_id).await?;
             let channel = state.wdb.get_channel(&format!("ch_{:x}", promote.channel_id)).await?;
             let (Some(message), Some(channel)) = (message, channel) else { continue };
             let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
-            if !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)
-                && !closed_repo(&state, &auth, promote.repo_channel_id).await
-            {
+            if !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros) {
                 open.push(promote);
             }
         }

@@ -268,6 +268,43 @@ Not built: a server-first plan with a direct fallback still uses the earlier
 one-sided handling when the relay fails (the caller falls to an offer; a callee
 whose relay fails waits for one). Group calls are not negotiated.
 
+## Changing a running call (2026-12-23)
+
+A direct connection (1:1 calls and the P2P side of group calls) is changed in
+place; it is not built anew when a camera goes on or off. The rules are in
+`frontend/src/lib/callNegotiation.ts`:
+
+- Only the side that made the connection makes SDP offers. The side that
+  answered asks for one. So two offers never cross and none is rolled back:
+  Chromium stops showing the picture of a lane after a rollback.
+- Each `call-offer` and `call-answer-sdp` description carries
+  `keepsConnection: true` and `camera: true|false`. A *word* is a `call-offer`
+  whose description has an empty `sdp` and `word: { wantsOffer, newPath }`; it
+  tells about the camera and may ask for an offer. The server passes
+  descriptions on unread; its consent check is the same for all of them.
+- The lane of the camera stays open after the first use. Most changes are only
+  a word.
+- An app that does not send `keepsConnection` is an older one and never gets a
+  word. If it answered the call, it gets a real offer for each change, for which
+  it builds its connection anew. If it placed the call, it takes no offers and
+  sees a camera switched on by the other side only after its own next change.
+- Everything about one peer runs in turn (`PeerQueue`) and ends when the
+  connection closes (`whileOpen`): a browser never answers what was asked of a
+  closed connection.
+- After 1.5 seconds without a path the placing side makes an offer with an ICE
+  restart, the other side asks for one a second later. A plan with a server
+  fallback still moves to the relay after five seconds.
+- Each direction of a screen share has its own connection.
+- Known limit: offers are addressed to an account, not a device. In a group call
+  set to direct-only, two devices of one account cannot both take part.
+
+On the relay a camera or screen that stops sends one `wabidb-media` envelope
+with `ended: true` and no payload. Older receivers pass it over and keep the
+last picture.
+
+When one device answers or declines, the Authority sends `call-cancelled` to
+the account's other devices only. A group call refused as `busy` does not.
+
 ## Microphone and screen sound
 
 `audioCapture.ts` owns the shared microphone and optional browser DSP graph.

@@ -129,6 +129,12 @@ On the audit branch, not in `main`.
 - **A new room can have its lowest role and its AI mark from the first moment** (`min_role` and `ai_space` of
   `POST /api/channels`, and the dialog). They are checked like the later change. The room and the choices are saved while
   every question about a room's role waits. If they cannot be saved, there is no room.
+  One gap is left: the room is stored a moment before its role. If the server process dies exactly between the two, the room is there
+  after the restart, open to everybody who may see ordinary rooms. Look at the new room after a crash.
+- **A stored file does not say where else it is.** Whoever has a file, or its hash, can ask the file store for it. It names the room, the
+  person and the file name only to those who may know of that room or private chat; others get the labels of their own
+  upload or none. A chat that is linked to a Lore room somebody may not see shows them no link. (The line Lore writes into a chat when a file is
+  put in the project still names the file's place there, for everybody in the chat.)
 - **The number of a DM names its two people.** For anybody else it is refused before anything is looked up, so the time
   of an answer tells nothing. A flag that a word filter raised in a private chat gives staff who are not in it
   `dm-hidden` or `group-hidden` in place of the number, the owner included. A report that somebody in the chat made names it, as before.
@@ -145,7 +151,8 @@ network or while a program runs:
 - **Services passed on by Wabi** (`service_access.rs`): rights are checked, the gate is let go, and they are checked again every second
   while the answer flows. Somebody who does not read for five seconds is disconnected.
 - **Conversion of office files**: rights are checked before and after. A person banned meanwhile gets nothing.
-- **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves. A
+- **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves,
+  one of each account at a time, so somebody who sends many waits behind themselves. A
   change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
 - **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
 

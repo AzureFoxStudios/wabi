@@ -156,10 +156,11 @@ async fn upload_blob(
         .store_received(incoming, q.original_name, q.mime_type, uploaded_by, q.channel_id, q.message_id)
         .await
         .map_err(BlobApiError::from)?;
-    // The same bytes may already be stored with a human-space room's tag. An
-    // AI account then gets its own labels, now and when it asks for the file:
-    // otherwise it could find out what people shared by sending guesses.
-    let meta = if auth.is_bot && belongs_to_human_space(&state, &meta).await {
+    // The same bytes may already be stored with the tag of a private chat of others, a
+    // hidden room or, for an AI account, a human space. The caller then gets their own
+    // labels, now and when they ask for the file: otherwise they could find out what
+    // people shared there by sending guesses.
+    let meta = if labels_hidden_from(&state, auth.user_id, &meta).await || auth.is_bot && belongs_to_human_space(&state, &meta).await {
         let own = crate::blobs::BlobMeta { hash: meta.hash, size: meta.size, storage_locations: vec!["primary".into()], ..own_labels };
         state.blob_registry.keep_own_copy(&auth.user_id.to_string(), own.clone()).await;
         own
@@ -217,7 +218,17 @@ async fn belongs_to_human_space(state: &AppState, meta: &crate::blobs::BlobMeta)
     }
 }
 
-/// The details of a file this caller may read.
+/// Whether the labels name a private chat or a room this account may not know of.
+/// When that cannot be told, they are kept back.
+async fn labels_hidden_from(state: &AppState, user_id: i64, meta: &crate::blobs::BlobMeta) -> bool {
+    match meta.channel_id.as_deref() {
+        Some(room) => !matches!(crate::channel_access::room_hidden_from(state, user_id, room).await, Ok(false)),
+        None => false,
+    }
+}
+
+/// The details of a file this caller may read. Who has the hash gets the file, but not
+/// from which hidden place it is, who put it there or how they named it.
 async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) -> Result<crate::blobs::BlobMeta, BlobApiError> {
     let meta = state.blob_registry.get_meta(hash).await.ok_or(BlobApiError::NotFound)?;
     if let Some(bot) = auth.0.as_ref().filter(|user| user.is_bot) {
@@ -231,7 +242,14 @@ async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) ->
             };
         }
     }
-    Ok(meta)
+    let Some(reader) = auth.0.as_ref() else { return Ok(meta) };
+    if !labels_hidden_from(state, reader.user_id, &meta).await {
+        return Ok(meta);
+    }
+    match state.blob_registry.own_copy(hash, &reader.user_id.to_string()).await {
+        Some(own) if !labels_hidden_from(state, reader.user_id, &own).await => Ok(own),
+        _ => Ok(crate::blobs::BlobMeta { original_name: String::new(), uploaded_by: None, channel_id: None, message_id: None, ..meta }),
+    }
 }
 
 /// GET /api/blobs/{hash}

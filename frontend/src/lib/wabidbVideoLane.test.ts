@@ -287,6 +287,28 @@ describe('wabidb video lane receiver display path', () => {
 		expect(FakeVideoDecoder.instances.length).toBe(0);
 	});
 
+	test('switching a camera or screen off takes the picture away at the other end, and only that one', async () => {
+		const sent: any[] = [];
+		const sender = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '6', socket: { emit: (_event: string, data: any) => sent.push(data) } });
+		await sender.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		sender.stopLocalVideoSource('screen');
+		expect(sent).toEqual([{ sessionId: 'channel:c1', userId: '6', kind: 'video', source: 'screen', seq: 0, payload: '', ended: true }]);
+		// A second one that replaces the first is no end: the picture just goes on.
+		await sender.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		await sender.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		expect(sent).toHaveLength(1);
+
+		const lane = makeLane();
+		for (const user of ['6', '7']) lane.handleRemoteEnvelope({ ...screenEnvelopeFrom(user, 0, new Uint8Array([1, 2]))[0], senderSocket: 'sock-other' });
+		await flush();
+		lane.handleRemoteEnvelope({ ...sent[0], source: 'camera', senderSocket: 'sock-other' });
+		expect(get(wabidbRemoteVideoStreams).has('user-6:screen')).toBe(true);
+		lane.handleRemoteEnvelope({ ...sent[0], senderSocket: 'sock-other' });
+		expect(get(wabidbRemoteVideoStreams).has('user-6:screen')).toBe(false);
+		expect(get(wabidbRemoteVideoStreams).has('user-7:screen')).toBe(true);
+		sender.stopAll(); lane.stopAll();
+	});
+
 	test('stopAll tears the exposed stream back out of the store', async () => {
 		const lane = makeLane();
 		const envelopes = screenEnvelopeFrom('4', 0, new Uint8Array([7, 8, 9]));

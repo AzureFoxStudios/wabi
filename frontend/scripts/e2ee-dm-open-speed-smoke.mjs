@@ -22,6 +22,7 @@ import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const MESSAGES = 40;
 const LATENCY_MS = 300;
@@ -134,7 +135,7 @@ try {
 	aliceSocket.emit('create-dm', { targetUserId: `user-${bob.user.id}` });
 	const dm = await created;
 	for (const { page } of [aliceApp, bobApp]) {
-		await page.waitForFunction(async (id) => {
+		await waitForState(page, async (id) => {
 			const { channels } = await import('/src/lib/channelStore.ts');
 			let state;
 			channels.subscribe((value) => { state = value; })();
@@ -172,7 +173,7 @@ try {
 	});
 	await bobApp.page.reload({ waitUntil: 'domcontentloaded' });
 	await waitForAppShell(bobApp.page);
-	await bobApp.page.waitForFunction(async (id) => {
+	await waitForState(bobApp.page, async (id) => {
 		const { channels } = await import('/src/lib/channelStore.ts');
 		let state;
 		channels.subscribe((value) => { state = value; })();
