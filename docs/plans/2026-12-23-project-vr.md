@@ -1,6 +1,7 @@
 # Project VR: ratings and customization
 
-Status: 23 December 2026. A plan with questions. **Nothing was built.** Written by an AI agent from
+Status: 23 December 2026. A plan with questions. **Nothing of Project VR was built**; only step 1,
+which is useful without it. Written by an AI agent from
 the audit branch at `e89f82d`; no person has reviewed it.
 
 ## What the card says
@@ -35,7 +36,7 @@ is only a guess. Building B on a guess would add stored records that Wabi must t
 |---|---|---|
 | VR | None. The only trace: the Sketchfab frame may use a headset (`xr-spatial-tracking`) | `ModelViewportTab.svelte` |
 | 3D viewer | Opens models to look at and measure, never to edit (AGENTS.md rule 12) | `plugins/ModelViewer3D.svelte` |
-| **3D engine** | **Loaded from another host (`esm.sh`) when a model opens**, as is the STEP/IGES reader. The packaged desktop app cannot load the engine | `THREE_BASE` in `ModelViewer3D`, `OcctCadViewer`, `ThreeMFViewer`, `model-loader.worker.ts`; `OCCT_MODULE_URL` in `occtCad.worker.ts` |
+| 3D engine | Was loaded from another host (`esm.sh`) when a model opened, as was the STEP/IGES reader. Since the same day both are part of Wabi: [what changed](2026-12-23-code-from-wabi-only.md) | `frontend/src/lib/threeEngine.ts`, `frontend/src/lib/cad/` |
 | Ratings | None. A gallery work, which can be a 3D model, takes written comments pinned to a place | `api/gallery.rs`, `projections/gallery.rs` |
 | Forum votes | Every click adds one, so one account can count many times. Another chat is repairing this. Not a pattern to copy | `apply_post_voted` in `projections/forum.rs` |
 | Reactions | Stored per message, account and emoji, so the same emoji from one account counts once. Guests cannot react | `composite_key` in `projections/reactions.rs` |
@@ -69,9 +70,7 @@ Three separate pieces. Each is useful without the others.
 
 - A "View in VR" button in the 3D viewer, shown only when the browser reports a headset. Walk around
   and look; no editing, no shared presence, no recording of head or hand movement.
-- **First the 3D engine has to come from the Wabi server itself.** Today it is a third-party download;
-  a headset mode must not build on that. This step helps everybody: 3D would work without that host,
-  and could work in the desktop app.
+- The 3D engine this needs comes from the Wabi server itself since 23 December (step 1 below).
 - The browser allows this only on a secure address (HTTPS), so a plain address on a home network will
   not do.
 - It cannot be proven here. It needs a person with a headset.
@@ -86,8 +85,8 @@ Three separate pieces. Each is useful without the others.
 ### The three questions of docs/VISION.md
 
 1. *In the way of someone who only wants to talk?* No, if all of it stays in the gallery and the viewer.
-2. *Harder to install, back up or restore?* No new file or setting: ratings live in WabiDB. Serving the
-   3D engine makes the program larger; measure that before deciding.
+2. *Harder to install, back up or restore?* No new file or setting: ratings live in WabiDB. The
+   3D engine is part of the program already.
 3. *Do the words about privacy match?* Only with the sentence about the operator in piece 1.
 
 ### Reading C is not a small variation
@@ -98,8 +97,8 @@ plan. The ratings above must not be used as grades.
 
 ## Steps, if the answer is B
 
-1. Serve the 3D engine and the STEP/IGES reader from Wabi. Proof: open each model type in a browser
-   with every other host blocked.
+1. **Built, 23 December, as a job of its own.** The 3D engine and the STEP/IGES reader come from Wabi:
+   [what changed](2026-12-23-code-from-wabi-only.md).
 2. Ratings in the store: record, golden bytes, replay, and tests for twice, change, take back and delete.
 3. Ratings on the server: one test for each refusal (guest, AI, author, muted, private chat, no access).
 4. Ratings on the screen: keyboard and screen reader, desktop and phone, en/es/th, a browser check.
@@ -122,11 +121,8 @@ The first one decides whether the others matter.
 5. **What should be customizable?** Recommended: only how a model is shown, not the model.
 6. **Which headset is there to test with?** Recommended: no headset button before there is one.
 7. **Does "standarized tests" belong to this?** Recommended: a card and a plan of its own.
-8. **Should step 1, the 3D engine from Wabi's own server, happen anyway?** Recommended: yes, as a card
-   of its own, whatever Project VR turns out to be.
 
 ## Chosen by the agent, the owner can change it
 
 - Plan only. The card stays open and was not edited.
-- Step 1 was not started, because this card does not ask for it.
-- No line in `docs/PROJECT_STATUS.md`, because nothing a person can use has changed.
+- Step 1 was built later the same day because the audit session asked for it, not because of this card.

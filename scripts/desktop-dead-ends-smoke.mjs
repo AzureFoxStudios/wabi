@@ -273,16 +273,16 @@ const sections = {
     await closeGlance();
   },
   async drawings() {
-    const step = await upload('bracket.step', 'model/step', Buffer.from('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n'));
+    // A real drawing, from the tests of the reader that is part of the app.
+    const step = await upload('bracket.step', 'model/step', await readFile(new URL('../frontend/node_modules/@sunbox/occt-import-js/test/testfiles/rounded-cube/rounded-cube.step', import.meta.url)));
     const from = await refusals();
     await say(step);
-    await waitFor(() => execute('return Boolean(document.querySelector(".model-launcher"))'), 'the drawing');
-    if (await seen('.occt-adapter .activate')) await click('.occt-adapter .activate');
-    await sleep(4000);
+    await waitFor(() => seen('.model-launcher .preview-state button'), 'the drawing');
+    await click('.model-launcher .preview-state button');
+    for (const end = Date.now() + 30_000; Date.now() < end && !(await seen('.model-launcher canvas')) && !(await seen('.model-launcher .w-notice'));) await sleep(250);
+    await sleep(2000);
     await picture('step');
-    const text = await textOf('.model-launcher');
-    check('STEP: no failed import', !(await seen('.occt-adapter')), `${text.replaceAll('\n', ' ')} ${(await refusedSince(from, /./)).join(' | ')}`);
-    check('STEP: a button opens the community in the browser', (await newlyOpened(() => outside('.model-launcher'))).join().startsWith(origin));
+    check('STEP: the drawing opens in the app', (await seen('.model-launcher canvas')) && !(await seen('.model-launcher .w-notice')), `${(await textOf('.model-launcher')).replaceAll('\n', ' ')} ${(await refusedSince(from, /./)).join(' | ')}`);
   },
   async plan() {
     const lines = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '100', '21', '80', '0', 'LINE', '8', '0', '10', '100', '20', '0', '11', '0', '21', '80', '0', 'ENDSEC', '0', 'EOF', ''];

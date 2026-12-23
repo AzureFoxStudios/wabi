@@ -5,6 +5,10 @@ branch only: not in `main`, not in any released app. Built by an AI agent; an AI
 tried to break it (last section). No person has reviewed it. Tried in a real window on Linux
 only, **not on Windows or macOS**.
 
+Later on 23 December, on `claude/project-vr`: the 3D engine and the STEP reader are part of Wabi, and
+STEP, IGES and 3MF need no note in the app any more ([what changed](2026-12-23-code-from-wabi-only.md)).
+That was not tried in the packaged app yet.
+
 Each point was first shown in the packaged form of the app: the built web app inside the
 binary, with the app's own content rules, not the dev server. The same check then ran on the
 repaired app. It is `scripts/desktop-dead-ends-smoke.mjs`.
