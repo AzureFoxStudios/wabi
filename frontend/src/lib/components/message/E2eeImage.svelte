@@ -1,17 +1,19 @@
 <script lang="ts">
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { dropDecrypted, keepDecrypted, keptDecrypted, mediaCopiesForgotten } from '$lib/fileLinks/mediaCopies';
 	import { onDestroy } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
 	import { _ } from '$lib/i18n';
+	import { holdPhotoSpace, photoBox, whenNear } from './photoSpace';
 	import type { AttachmentEncryptionMeta } from '../../../../../packages/wabi-protocol/src';
 
 	/**
 	 * Image from an E2EE room, decrypted in the browser for display: the
 	 * server only ever holds ciphertext and the room key never leaves the
-	 * client. Streams a loading state while the file downloads + decrypts,
-	 * and falls back to an honest "can't decrypt" card when the key or the
+	 * client. It starts when the picture comes near the screen, shows a
+	 * loading state while the file downloads + decrypts, and falls back to an honest "can't decrypt" card when the key or the
 	 * metadata is unavailable on this device.
 	 */
 	export let channelId: string;
@@ -30,6 +32,8 @@
 	let disposed = false;
 	let generation = 0;
 	let loadedKey = '';
+	/** Close enough to the screen to be loaded; stays so. */
+	let near = false;
 
 	onDestroy(() => {
 		disposed = true;
@@ -44,15 +48,24 @@
 		channelId && encryption
 			? `${channelId}|${url}|${encryption.fileId || ''}|${encryption.iv}|${encryption.epoch ?? ''}`
 			: '';
-	$: if (decKey && decKey !== loadedKey) void load(decKey);
+	$: if (near && decKey && decKey !== loadedKey) void load(decKey);
+	// In a gallery the tile has its size already.
+	$: box = imgClass.includes('inline-image') ? photoBox(url) : null;
 
 	async function load(key: string): Promise<void> {
 		const myGeneration = ++generation;
 		try {
-			// `url` is the plain address, so a new link never decrypts again.
-			const response = await fetchUpload(url);
-			if (!response.ok) throw new Error(`fetch failed with ${response.status}`);
-			const plain = await decryptAttachmentBlob(channelId, await response.blob(), encryption);
+			const forgotten = mediaCopiesForgotten();
+			// Decrypted before in this window: the server only says whether the file may still be
+			// opened, without sending it. `url` is the plain address, so a new link changes nothing.
+			const kept = keptDecrypted(key);
+			const response = await fetchUpload(url, kept && { method: 'HEAD' });
+			if (!response.ok) {
+				dropDecrypted(key);
+				throw new Error(`fetch failed with ${response.status}`);
+			}
+			const plain = kept ?? await decryptAttachmentBlob(channelId, await response.blob(), encryption);
+			if (!kept) keepDecrypted(key, url, plain, forgotten);
 			if (disposed || myGeneration !== generation) return;
 			loadedKey = key;
 			failed = false;
@@ -76,6 +89,8 @@
 	<!-- svelte-ignore a11y-click-events-have-key-events -->
 	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<img
+		decoding="async"
+		use:holdPhotoSpace={box ? url : ''}
 		src={objectUrl}
 		alt={alt || label}
 		class={imgClass}
@@ -91,7 +106,14 @@
 		<small>{$_('messages.encrypted')} · {$_('messages.errors.decrypt_failed')}</small>
 	</div>
 {:else}
-	<div class="e2ee-loading w-skel" aria-hidden="true"></div>
+	<div
+		class="e2ee-loading w-skel"
+		aria-hidden="true"
+		style:width={box?.known ? box.width : null}
+		style:aspect-ratio={box?.known ? box['aspect-ratio'] : null}
+		style:min-height={box?.known ? '0' : null}
+		use:whenNear={() => (near = true)}
+	></div>
 {/if}
 
 <style>

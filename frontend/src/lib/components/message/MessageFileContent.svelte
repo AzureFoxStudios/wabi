@@ -26,6 +26,7 @@
 		type AlbumAnnouncement
 	} from './messageItemUtils';
 	import E2eeImage from './E2eeImage.svelte';
+	import { holdPhotoSpace } from './photoSpace';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	export let message: Message;
@@ -207,6 +208,8 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										<img
+											loading="lazy"
+											decoding="async"
 											src={getFileUrl(fileAttachment.fileUrl)}
 											alt={fileAttachment.fileName}
 											class="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
@@ -383,6 +386,9 @@
 							<!-- svelte-ignore a11y-click-events-have-key-events -->
 							<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 							<img
+								loading="lazy"
+								decoding="async"
+								use:holdPhotoSpace={plainFileUrl(message.fileUrl)}
 								src={getFileUrl(message.fileUrl)}
 								alt={message.fileName}
 								class="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
