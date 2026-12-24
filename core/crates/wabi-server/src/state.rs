@@ -674,7 +674,11 @@ impl AppState {
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
-        std::fs::create_dir_all(&wdb_data_dir)?;
+        wabidb::storage::fsync::create_dir_durable(
+            std::path::Path::new(&config.data_dir),
+            &wdb_data_dir,
+        )
+        .await?;
 
         // Accounts that only these files still know keep their numbers.
         let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
