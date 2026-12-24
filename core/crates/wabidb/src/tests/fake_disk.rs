@@ -355,6 +355,8 @@ async fn open(data_dir: &Path) -> Result<WabiDbEngine> {
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        numbers_in_use: Vec::new(),
     })
     .await?;
     for channel in CHANNELS {
@@ -383,6 +385,7 @@ async fn send(engine: &WabiDbEngine, n: usize) -> Result<()> {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }),
     };
     let command = CommandCommit {
