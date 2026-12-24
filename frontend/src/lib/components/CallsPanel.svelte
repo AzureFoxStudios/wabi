@@ -32,6 +32,7 @@
 	import { inkFor } from '$lib/theme/identity';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import Icon from './ui/Icon.svelte';
+	import VoiceRestrictionLine from './VoiceRestrictionLine.svelte';
 
 	/** Stamps in a row before "+N" (the 304px panel keeps them on one line). */
 	const FACES = 5;
@@ -145,6 +146,7 @@
 						</span>
 						<span class="calls-row__count">{t('calls.in_call_count', { count: faces.length })}</span>
 					</div>
+					{#if session.channelId}<VoiceRestrictionLine channelId={session.channelId} />{/if}
 					<div class="calls-row__controls" data-silenced={silenced || undefined} style={`--w-range-fill: ${silenced ? 0 : session.volume}%`}>
 						<button
 							type="button"

@@ -114,9 +114,16 @@ async fn reorder_batch_links(state: &SioState, channels: &[Value]) -> (bool, Vec
     // batch before applying any position changes.
     let mut relinked: Vec<String> = Vec::new();
     for entry in channels {
+        let mut stored_parent = None;
         for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
-            if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
-                return (false, relinked);
+            match state.app.wdb.get_channel(id).await {
+                Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind) => {
+                    if entry.get("id").and_then(Value::as_str) == Some(id) { stored_parent = c.parent_id; }
+                }
+                // A row that only repeats a parent that is gone moves nothing;
+                // it must not stop the owner from ordering the other rooms.
+                Ok(None) if stored_parent.as_deref() == Some(id) => {}
+                _ => return (false, relinked),
             }
         }
         // A Voice child's Voice parent carries access policy (channel_access
@@ -181,12 +188,59 @@ async fn parent_change_creates_cycle(state: &SioState, changes: &[(&str, Option<
     false
 }
 
+/// Somebody who does not see the room another one stands in is told that it stands
+/// by itself, and so says of it. That must not take it out of there: such an entry
+/// gets the stored parent. Returns the batch and the rooms this was done for. A room
+/// the caller does not see either was never shown to them so: the entry stays as it is.
+async fn with_hidden_parents(state: &SioState, user_id: i64, channels: &[Value]) -> (Vec<Value>, HashSet<String>) {
+    let mut channels = channels.to_vec();
+    let mut hidden = HashSet::new();
+    let Some(blacklist) = state.app.get_blacklist().await else { return (channels, hidden) };
+    for entry in channels.iter_mut().filter(|entry| entry.get("parentId").is_none_or(|parent| !parent.is_string())) {
+        let Some(id) = entry.get("id").and_then(Value::as_str).map(str::to_owned) else { continue };
+        let Ok(Some(channel)) = state.app.wdb.get_channel(&id).await else { continue };
+        if matches!(crate::channel_access::shown_in_room_list(&state.app, &blacklist, user_id, &channel).await, Ok(true))
+            && crate::channel_access::parent_is_hidden(&state.app, user_id, &channel).await
+        {
+            entry["parentId"] = json!(channel.parent_id);
+            hidden.insert(id);
+        }
+    }
+    (channels, hidden)
+}
+
+/// Whether every room in the list, and every new place in the tree, are ones this person
+/// is shown. Only a parent that `with_hidden_parents` filled in, of the rooms in `filled_in`,
+/// is not asked about; one that is gone is for the other checks.
+async fn moves_only_what_is_shown(state: &SioState, user_id: i64, channels: &[Value], filled_in: &HashSet<String>) -> bool {
+    let Some(blacklist) = state.app.get_blacklist().await else { return false };
+    for entry in channels {
+        let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+        // One that is not there is for the other checks.
+        let Ok(Some(channel)) = state.app.wdb.get_channel(id).await else { continue };
+        let parent = entry.get("parentId").and_then(Value::as_str);
+        let mut concerned = vec![channel];
+        if let Some(parent) = parent.filter(|_| !filled_in.contains(id)) {
+            concerned.extend(state.app.wdb.get_channel(parent).await.ok().flatten());
+        }
+        for channel in &concerned {
+            if !matches!(crate::channel_access::shown_in_room_list(&state.app, &blacklist, user_id, channel).await, Ok(true)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[allow(dead_code)]
 async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channels = match data.get("channels").and_then(|v| v.as_array()) {
         Some(list) => list,
         None => return,
     };
+    let Some(asked_by) = socket.extensions.get::<SioIdentity>().map(|handshake| handshake.user_id) else { return; };
+    let (channels, parents_not_shown) = with_hidden_parents(&state, asked_by, channels).await;
+    let channels = channels.as_slice();
 
     // Only store reads before the lock: whether a voice link changes decides
     // which membership lock to take, and that lock must come before this
@@ -203,12 +257,24 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
         _ => false,
     };
+    // Who sees the rooms until now, worked out before anybody has to wait, and
+    // only for somebody the role gate below can let through.
+    let staff = match socket.extensions.get::<SioIdentity>().filter(|handshake| !handshake.is_guest).map(|handshake| handshake.user_id) {
+        Some(user_id) => state.app.is_admin(user_id).await || state.app.has_role(user_id, "Moderator").await,
+        None => false,
+    };
+    let mut rooms: Vec<String> = channels.iter().flat_map(|entry| [entry.get("id"), entry.get("parentId")])
+        .flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if writer_wanted { rooms.extend(breakout_ids(&state.app).await); }
+    let seen = if staff { Some(rooms_seen(&state.app, &io, None, rooms.clone()).await) } else { None };
     let (_shared_membership, membership) = if writer_wanted {
         (None, Some(state.app.membership_gate.write().await))
     } else {
         (Some(state.app.membership_gate.clone().read_owned().await), None)
     };
+    let seen = match seen { Some(seen) => Some(confirm_seen(seen, &state.app, &io, &rooms).await), None => None };
     let (shared_only, relinked) = reorder_batch_links(&state, channels).await;
+    let shown = moves_only_what_is_shown(&state, asked_by, channels, &parents_not_shown).await;
 
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let caller_id = identity.user_id;
@@ -230,7 +296,8 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
-    if !shared_only {
+    // A room they are not shown is answered like one that is not there.
+    if !shared_only || !shown {
         let _ = socket.emit("reorder-channels-error", &json!({"error":"Only shared channels can be reordered"}));
         return;
     }
@@ -241,6 +308,13 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
+    for id in &relinked {
+        if let Some(error) = unlink_refusal(&state, caller_id, id).await {
+            let _ = socket.emit("reorder-channels-error", &json!({"error": error}));
+            return;
+        }
+    }
+    let seen = match seen { Some(seen) => seen, None => rooms_seen(&state.app, &io, None, rooms.clone()).await };
     // Held from the loop check through the last write: an opposing move from
     // another socket must check against this batch's tree, not the one before.
     let tree = state.app.channel_tree_lock.lock().await;
@@ -258,6 +332,14 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
+    let ai_spaces = match crate::ai_spaces::before_moves(&state.app, &changes, caller_id).await {
+        Ok(before) => before,
+        Err(refusal) => {
+            let _ = socket.emit("reorder-channels-error", &json!({"error": refusal.message()}));
+            return;
+        }
+    };
+    let mut moved: HashSet<String> = HashSet::new();
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
@@ -265,6 +347,10 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         };
         let position = entry.get("position").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
         let parent_id = entry.get("parentId").and_then(|v| v.as_str());
+        if !matches!(state.app.wdb.get_channel(&id).await,
+            Ok(Some(stored)) if stored.position == position && stored.parent_id.as_deref() == parent_id) {
+            moved.insert(id.clone());
+        }
 
         // Single durable event per channel, routed through `update_channel`
         // so it lands as `channel_updated` — the event type the channels
@@ -296,11 +382,15 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     drop(tree);
     if membership.is_some() {
         for id in &relinked {
-            crate::socketio::evict_channel_disallowed(&io, &state.app, id).await;
+            crate::socketio::evict_channel_disallowed(&io, &state.app, id, &seen).await;
         }
-        crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
+        crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None, &seen).await;
+        for id in &relinked {
+            refresh_voice_after_relink(&state, &io, id).await;
+        }
     }
     drop(membership);
+    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id, Some(&seen)).await;
 
     let reordered: Vec<Value> = channels.iter().map(|entry| {
         // Always include parentId (null clears folder membership). Omitting it
@@ -313,6 +403,16 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         })
     }).collect();
 
+    drop(_shared_membership);
+    // The caller sees every room it sent. Everybody else hears of their own.
+    // Only a voice link changes who sees a room, so only then is it asked again.
+    if !relinked.is_empty() { emit_rooms_gained(&io, &state.app, &seen, &rooms).await; }
+    let sees = if relinked.is_empty() { seen } else { seen_after_change(seen, &state.app, &io, breakout_ids(&state.app).await.into_iter().chain(relinked)).await };
+    emit_channels_reordered(&io, &state.app, &sees, Some(&socket.id.to_string()), &reordered, &moved).await;
+    let mut reordered = reordered;
+    for entry in &mut reordered {
+        if entry["id"].as_str().is_some_and(|id| parents_not_shown.contains(id)) { entry["parentId"] = Value::Null; }
+    }
+    // Last, so that its answer means everybody was told.
     let _ = socket.emit("channels-reordered", &json!({"channels": reordered}));
-    let _ = io.broadcast().emit("channels-reordered", &json!({"channels": reordered})).await;
 }

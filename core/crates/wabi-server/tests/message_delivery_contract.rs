@@ -866,6 +866,10 @@ async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
     assert_eq!(content(sent.clone()).await, "hello");
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
 
+    // The owner chose the full rule: only then does a rule time an admin out.
+    std::fs::write(dir.path().join("admin_policies.json"), json!({"safety_rules_for_admins": {"mode": "full"}}).to_string()).unwrap();
+    admin.emit("message", json!({"channelId":channel,"clientMessageId":"own","text":"my own"})).await;
+    let own = admin.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
     // A Timeout falls on the editing admin, never on the message's author.
     admin
         .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"timeoutword"}))
@@ -876,6 +880,12 @@ async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
     let blacklist = state.get_blacklist().await.unwrap();
     assert!(blacklist.is_channel_timed_out(&channel, admin_id as i64).await.is_some());
     assert!(blacklist.is_channel_timed_out(&channel, author_id as i64).await.is_none());
+
+    // A pin is stored, so the timeout stops it too, on their own message as well.
+    admin.emit("toggle-pin-message", json!({"channelId":channel,"messageId":own})).await;
+    let (outcome, error) = admin.event_one_of(&["pin-error", "message-pinned"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("pin-error", &json!("timed_out")), "{error}");
+    assert!(!state.wdb.get_message_typed(&own).await.unwrap().unwrap().extras.is_pinned);
 }
 
 #[tokio::test]
@@ -1971,4 +1981,151 @@ async fn a_channel_muted_member_cannot_post_forum_threads_over_rest() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{reply}");
+}
+
+/// A restart empties the in-memory copy of a room. What people see must come
+/// back from storage alone: files, GIF, reply, pin and edited mark.
+#[tokio::test]
+async fn a_room_loaded_from_storage_shows_what_was_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _, channel) = seed(&state).await;
+    state.claim_ownership(owner as i64, "sender").await.unwrap();
+    let app = router(&state);
+    let mut client = Client::connect(&app, &token(&state, owner)).await;
+    client.join_channel(&channel).await;
+    let mut ids = Vec::new();
+    for (nonce, message) in [
+        ("several", json!({"type": "file", "text": "two files", "files": [
+            {"fileUrl": "/uploads/a.png", "fileName": "a.png", "fileSize": 3},
+            {"fileUrl": "/uploads/b.txt", "fileName": "b.txt", "fileSize": 4},
+        ]})),
+        ("one", json!({"type": "file", "text": "Shared: a.png", "fileUrl": "/uploads/a.png", "fileName": "a.png", "fileSize": 3})),
+        ("gif", json!({"type": "gif", "text": "", "gifUrl": "https://media.example.com/a.gif"})),
+        ("reply", json!({"type": "text", "text": "nice", "replyTo": "msg_parent"})),
+    ] {
+        let mut command = message;
+        command["channelId"] = json!(channel);
+        command["clientMessageId"] = json!(nonce);
+        client.emit("message", command).await;
+        ids.push(client.event("message-accepted").await["messageId"].as_str().unwrap().to_string());
+    }
+    client.emit("message", json!({"channelId": channel, "clientMessageId": "broken", "type": "file", "text": "lost?", "files": [{"fileName": "a.png"}]})).await;
+    assert_eq!(client.event("message-error").await["outcome"], "rejected", "a file that cannot be stored is not dropped in silence");
+    client.emit("toggle-pin-message", json!({"channelId": channel, "messageId": ids[0]})).await;
+    assert_eq!(client.event("message-pinned").await["isPinned"], true);
+    // An edit after the pin keeps the pin and the files.
+    client.emit("edit-message", json!({"channelId": channel, "messageId": ids[0], "newText": "two good files"})).await;
+    client.event("message-edited").await;
+
+    state.session_messages.write().await.clear();
+    client.emit("load-history", json!({"channelId": channel, "limit": 50, "requestId": "stored"})).await;
+    let history = client.event("history-loaded").await["messages"].clone();
+    client.emit("join-channel", json!(channel)).await;
+    let joined = client.event("channel-messages").await["messages"].clone();
+    for messages in [&history, &joined] {
+        let messages = messages.as_array().unwrap();
+        assert_eq!(messages.iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ids);
+        assert_eq!(messages[0]["type"], "file");
+        assert_eq!(messages[0]["files"].as_array().unwrap().len(), 2);
+        assert_eq!(messages[0]["files"][1]["fileUrl"], "/uploads/b.txt");
+        assert_eq!(messages[0]["text"], "two good files");
+        assert_eq!(messages[0]["isPinned"], true);
+        assert_eq!(messages[0]["isEdited"], true);
+        assert_eq!((&messages[1]["type"], &messages[1]["fileUrl"]), (&json!("file"), &json!("/uploads/a.png")));
+        assert_eq!(messages[1]["isEdited"], false, "nothing but an edit reads as one");
+        assert_eq!((&messages[2]["type"], &messages[2]["gifUrl"]), (&json!("gif"), &json!("https://media.example.com/a.gif")));
+        assert_eq!(messages[3]["replyTo"], "msg_parent");
+    }
+
+    // A message only storage remembers can be unpinned; a deleted one can be
+    // neither pinned nor edited back into view.
+    client.emit("toggle-pin-message", json!({"channelId": channel, "messageId": ids[0]})).await;
+    assert_eq!(client.event("message-pinned").await["isPinned"], false);
+    state.wdb.delete_message(&ids[0], owner).await.unwrap();
+    assert_eq!(state.wdb.toggle_message_pin(&ids[0], owner).await.unwrap(), None);
+    assert!(state.wdb.edit_message(&ids[0], owner, "back again").await.is_err());
+    assert!(state.wdb.list_messages_typed(&channel, 50).await.unwrap().iter().all(|m| m.message_id != ids[0]));
+}
+
+/// A new room reaches people who are already signed in, as a bare signal: its
+/// name is read from the channel list, where the access rules apply.
+#[tokio::test]
+async fn a_new_channel_is_announced_to_signed_in_people_without_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    state.claim_ownership(owner as i64, "sender").await.unwrap();
+    let app = router(&state);
+    let mut client = Client::connect(&app, &token(&state, member)).await;
+    let mut request = Request::post("/channels")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", token(&state, owner)))
+        .body(Body::from(json!({"name": "garden plans", "channel_type": "text"}).to_string()))
+        .unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 42000))));
+    assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::OK);
+    let created = client.event("channel-created").await;
+    assert_eq!(created.as_object().unwrap().keys().collect::<Vec<_>>(), ["channelId"], "{created}");
+    assert_eq!(state.wdb.get_channel(created["channelId"].as_str().unwrap()).await.unwrap().unwrap().name, "garden plans");
+}
+
+fn guest_token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("Guest_{uid}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+/// Owner's answer, Guests question 3, held by the server and not by a hidden
+/// button: a guest rings no person and starts no group call. Joining a group
+/// call that is already running is allowed, and rings nobody either.
+#[tokio::test]
+async fn a_guest_rings_nobody_but_may_join_a_running_group_call() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (caller_id, idle_id, _) = seed(&state).await;
+    let guest_id = state.wdb.create_user("Guest_caller", None, "").await.unwrap();
+    let group = state.wdb.create_channel("Trip", ChannelKind::GroupDm, caller_id, false).await.unwrap();
+    for user in [caller_id, idle_id, guest_id] {
+        state.wdb.add_channel_member(&group, user, MemberRole::Member).await.unwrap();
+    }
+    let app = router(&state);
+    let mut caller = Client::connect(&app, &token(&state, caller_id)).await;
+    let mut idle = Client::connect(&app, &token(&state, idle_id)).await;
+    let mut guest = Client::connect(&app, &guest_token(&state, guest_id)).await;
+
+    guest.emit("call-initiate", json!({"targetUserId": format!("user-{idle_id}"), "requestId": "person"})).await;
+    let refused = guest.event("call-error").await;
+    assert_eq!((&refused["code"], &refused["requestId"]), (&json!("guest_cannot_call"), &json!("person")));
+    guest.emit("call-initiate", json!({"channelId": group, "requestId": "group"})).await;
+    assert_eq!(guest.event("call-error").await["code"], "guest_cannot_call");
+    drain_events(&mut idle).await;
+    assert!(!idle.events.iter().any(|event| event[0] == "call-incoming"), "{:?}", idle.events);
+
+    // A member's call is unchanged, and the guest may come in.
+    caller.emit("call-initiate", json!({"channelId": group, "requestId": "start"})).await;
+    assert_eq!(caller.event("group-call-started").await["requestId"], "start");
+    assert_eq!(idle.event("call-incoming").await["userId"], format!("user-{caller_id}"));
+    guest.emit("call-initiate", json!({"channelId": group, "requestId": "join"})).await;
+    assert_eq!(guest.event("group-call-started").await["established"], true);
+    drain_events(&mut idle).await;
+    assert!(!idle.events.iter().any(|event| event[0] == "call-incoming"), "{:?}", idle.events);
 }

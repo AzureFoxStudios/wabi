@@ -17,6 +17,7 @@
 	 * - Keyboard (only while a card has focus): the cards are one roving tab stop; arrows move
 	 *   between cards, Enter opens, M opens "Move task…", [ and ] move one lane.
 	 */
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { tick } from 'svelte';
 	import { visibleKanbanColumns } from '$lib/business';
 	import type { KanbanColumn, Todo, TodoStatus } from '$lib/business/types';
@@ -45,12 +46,11 @@
 	export let columns: KanbanColumn[] | null = null;
 	/**
 	 * 'grid' (My Planner, §8.6): lanes share the stage in `repeat(N, minmax(240px, 1fr))`.
-	 * 'row' (default, the shared project board): one max-content row whose lanes the host sizes.
+	 * 'row' (default): one max-content row whose lanes the host sizes.
 	 */
 	export let layout: 'grid' | 'row' = 'row';
-	export let showPriorityLabel = false;
-	export let compactEmpty = false;
-	export let getColumnHint: (status: TodoStatus) => string = () => '';
+	/** Words of the quiet row that ends a lane; the shared board adds cards, the Planner adds tasks. */
+	export let addLabel = '';
 	export let dragOverColumn: TodoStatus | null = null;
 	/** The card being dragged (its lane shows where it came from; other lanes show a drop slot). */
 	export let draggingId: string | null = null;
@@ -61,7 +61,6 @@
 	export let isReadOnly = false;
 	/** Show each card's project (a dot and its name): only when the board spans several. */
 	export let showProjects = false;
-	export let getPriorityColor: (priority: Todo['priority']) => string;
 	export let formatEstimateHours: (minutes: number | undefined) => string;
 	export let getAssigneeName: (userId: number | undefined) => string;
 	export let getAssigneeColor: (userId: number | undefined) => string = () => '';
@@ -263,7 +262,6 @@
 				</span>
 				<div class="column-labels">
 					<h3 class="column-name" id="{uid}-lane-{column.id}">{name}</h3>
-					{#if getColumnHint(column.id)}<p class="column-hint">{getColumnHint(column.id)}</p>{/if}
 				</div>
 				<span class="column-count"><span aria-hidden="true">{cards.length}</span><span class="sr-only">{cards.length === 1 ? '1 task' : `${cards.length} tasks`}</span></span>
 				<span class="column-actions">
@@ -293,7 +291,7 @@
 					{@const working = getWorkingLabel(todo)}
 					{@const projectName = showProjects && todo.projectId ? getProjectName(todo.projectId) : ''}
 					{@const signed = (todo.signatures?.length ?? 0) > 0 || Boolean(todo.signedBy)}
-					{@const showMark = Boolean(mark) && !closed && !showPriorityLabel}
+					{@const showMark = Boolean(mark) && !closed}
 					<!-- No empty meta row: a done card without a completion date says nothing more. -->
 					{@const hasMeta = Boolean(dueText || showMark || projectName || todo.estimatedMinutes || signed || working || aid)}
 					<li class="kanban-card-item">
@@ -307,7 +305,6 @@
 							on:dragend={handleDragEnd}
 							on:click={(e) => handleCardSurfaceClick(e, todo)}
 						>
-							{#if showPriorityLabel}<span class="card-priority-label" style="--priority-color: {getPriorityColor(todo.priority)}">{todo.priority}</span>{/if}
 							<h4 class="card-title">
 								<button
 									type="button"
@@ -360,7 +357,7 @@
 										<PlannerAvatar
 											name={getAssigneeName(aid)}
 											color={getAssigneeColor(aid) || undefined}
-											src={getAssigneeAvatarUrl(aid)}
+											src={shownUrl(getAssigneeAvatarUrl(aid))}
 											size="sm"
 										/>
 										<span class="sr-only">Assigned to {getAssigneeName(aid) || 'a member'}</span>
@@ -382,7 +379,7 @@
 				disabled={isReadOnly}
 				title={isReadOnly ? 'Read-only: tasks cannot be added here' : undefined}
 			>
-				<Icon name="plus" size={16} /><span>{compactEmpty ? 'Add a card' : $_('planner.add_task')}</span>
+				<Icon name="plus" size={16} /><span>{addLabel || $_('planner.add_task')}</span>
 			</button>
 		</section>
 	{/each}

@@ -1,3 +1,4 @@
+import { fetchUpload } from '../fileLinks/fetchSigned';
 import { writable } from 'svelte/store';
 import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
@@ -103,7 +104,7 @@ async function ensureFontLoaded(boardId: string, record: FontRecord): Promise<vo
 			record.status = 'error';
 			return;
 		}
-		const response = await fetch(resolveUrl(record.fileUrl), { headers: authHeaders() });
+		const response = await fetchUpload(resolveUrl(record.fileUrl), { headers: authHeaders() });
 		if (!response.ok) throw new Error(`font fetch failed (${response.status})`);
 		const buffer = await response.arrayBuffer();
 		const face = new FontFace(record.family, buffer);

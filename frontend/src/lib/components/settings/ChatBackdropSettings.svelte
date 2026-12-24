@@ -9,6 +9,7 @@
 	  `customTheme.backgroundImage` is still read as a fallback and never deleted here.
 -->
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
@@ -242,7 +243,7 @@
 			{#if isVideo}
 				<video
 					class="backdrop-preview__media"
-					src={backgroundImage.url}
+					src={shownUrl(backgroundImage.url)}
 					autoplay
 					muted
 					loop
@@ -254,7 +255,7 @@
 			{:else}
 				<div
 					class="backdrop-preview__media"
-					style:background-image="url({JSON.stringify(backgroundImage.url)})"
+					style:background-image="url({JSON.stringify(shownUrl(backgroundImage.url))})"
 					style:background-size={size}
 					style:background-position={position.replaceAll('-', ' ')}
 					style:background-repeat={repeat}

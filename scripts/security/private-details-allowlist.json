@@ -48,6 +48,16 @@
       "reason": "Smoke-test fixtures for the LAN sharing flow; the host page uses 192.168.1.25 as its input placeholder."
     },
     {
+      "path": "docs/deployment/RELAY_VPS_WIREGUARD.md",
+      "values": ["10.213.49.1", "10.213.49.2"],
+      "reason": "The two ends of the WireGuard link the guide tells the reader to make. They must be private addresses a reader can really use, so a documentation range would be wrong. No real host."
+    },
+    {
+      "path": "scripts/tests/test_launch_proxy_switch.py",
+      "values": ["10.213.47.2"],
+      "reason": "The fixed address docker-compose.proxy.yml gives its own Caddy container. No real host."
+    },
+    {
       "path": "scripts/tests/test_setup_scripts_call_relay.py",
       "values": ["192.168.1.10", "10.0.0.5", "100.64.0.1", "172.16.0.1", "172.17.0.2"],
       "reason": "Unit-test fixtures: one address inside each of 192.168/16, 10/8, 100.64/10 and 172.16/12 that launch.sh must treat as private and keep the call relay off for, and a Docker-network address as the private half of a public/private TURN_EXTERNAL_IP pair. No real host."
@@ -56,6 +66,11 @@
       "path": "scripts/tests/test_setup_windows_behaviour.py",
       "values": ["192.168.1.10"],
       "reason": "unit-test fixtures: private addresses the Windows script must keep the relay off for"
+    },
+    {
+      "path": "scripts/tests/test_setup_windows_relay_rules.py",
+      "values": ["192.168.1.10"],
+      "reason": "unit-test fixtures: a private address the Windows script must not start the relay for"
     },
     {
       "path": "scripts/tests/desktop-host-invites.test.mjs",
@@ -116,6 +131,16 @@
       "path": "docs/audits/evidence/2026-12-authz/results/notes-8c5-8c6.json",
       "values": ["64:ff9b::5", "64:ff9b::808:808"],
       "reason": "Quoted by the readers who sorted the notes of build rounds 8c5 and 8c6 about the call relay's deny list: 64:ff9b::5 is 0.0.0.5, an address in the unroutable 0/8 range, written in the well-known NAT64 prefix 64:ff9b::/96 as a test peer, and 64:ff9b::808:808 is a well-known public resolver address in that prefix, the same generic test peer that is allowed for round8-reviews.json. No real host. Every other private address in this file is written with an x in the third place."
+    },
+    {
+      "path": "scripts/tests/test_wabi_media_node.py",
+      "values": ["192.168.1.4", "100.80.1.2"],
+      "reason": "Made-up home and overlay addresses: the test proves that plain http to them is allowed and to a public address is not."
+    },
+    {
+      "path": "scripts/wabi-media-node.py",
+      "values": ["10.0.0.0", "172.16.0.0", "192.168.0.0", "169.254.0.0", "100.64.0.0"],
+      "reason": "The standard private and shared address ranges themselves, which the script compares an address with."
     }
   ]
 }

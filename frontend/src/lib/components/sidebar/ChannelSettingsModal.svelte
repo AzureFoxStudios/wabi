@@ -28,6 +28,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveProblem, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
 	import {
 		gateOptions,
 		canManageChannel,
@@ -35,23 +36,33 @@
 		channelSettingsNote,
 		channelSettingsTabs,
 		channelSettingsTitle,
+		effectiveEntryMode,
+		effectiveListenOnlySpeakers,
+		entryModeChoices,
 		hasChannelGate,
 		isChatLikeKind,
+		listenOnlySpeakerChoices,
 		nextTab,
 		persistToggleTab,
 		retentionChoiceFor,
 		retentionOptions,
+		retentionProblem,
+		type RetentionProblem,
 		retentionValue,
 		type ChannelDraftBaseline,
 		type ChannelSettingsTab,
 		type RetentionChoice
 	} from './channelSettingsModel';
+	import { inRuns, runsOf } from '$lib/historyRuns';
+	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
 	import { LIVE_RETENTION, isLiveRetention, type MessageRetentionDuration } from '../../../../../shared/messageRetention.js';
 
 	export let channel: Channel;
 	export let canTogglePersistMessages = false;
 	export let canManageWatchQueue = false;
 	export let canManageVoiceSettings = false;
+	/** The owner: only they choose "only the owner speaks", or leave it. */
+	export let canSetOwnerOnlySpeakers = false;
 
 	const dispatch = createEventDispatcher<{
 		close: void;
@@ -79,7 +90,8 @@
 	$: isStaff = canManageChannel($currentUser?.highestRole);
 	// Clearing reaches every author at once, so the server allows only its owner.
 	$: canClearMessages = $currentUser?.highestRole === 'owner';
-	$: canDeleteChannel = isStaff && channel.id !== 'general' && channel.id !== 'voice';
+	// The owner, or an admin while the owner's switch allows it.
+	$: canDeleteChannel = $canDeleteCommunityChannel && channel.id !== 'general' && channel.id !== 'voice';
 
 	$: channelKind = (channel.type || 'text') as string;
 	$: isWikiChannel = channelKind === 'wiki';
@@ -103,7 +115,10 @@
 
 	function selectTab(id: ChannelSettingsTab): void {
 		activeTab = id;
-		if (id === 'permissions') void ensureGateLoaded();
+		if (id === 'permissions') {
+			ensureGateLoaded();
+			ensureAiSpaceLoaded();
+		}
 	}
 
 	/** At 640px and under the tablist is a row (see the style block); say so to assistive tech. */
@@ -129,7 +144,7 @@
 	// ---------------------------------------------------------------- current message lifetime
 	let currentRetention: string | null = null;
 	let retentionReady = false;
-	let retentionError: '' | 'signin' | 'invalid' | 'failed' = '';
+	let retentionError: '' | RetentionProblem = '';
 	let retentionRequestKey = '';
 	let retentionAbort: AbortController | null = null;
 	$: {
@@ -158,7 +173,15 @@
 			const response = await fetch(`${server}/api/privacy/channels/${encodeURIComponent(id)}`, {
 				headers: { Authorization: `Bearer ${token}` }, credentials: 'include', signal: abort.signal
 			});
-			if (!response.ok) throw new Error(`lifetime check failed (${response.status})`);
+			if (!response.ok) {
+				const refusal = await response.json().catch(() => null);
+				if (abort.signal.aborted || retentionRequestKey !== key) return;
+				if (retentionProblem(response.status, refusal?.error, isConversation) === 'unopened') {
+					retentionError = 'unopened';
+					return;
+				}
+				throw new Error(`lifetime check failed (${response.status})`);
+			}
 			const label = currentRetentionFromPrivacy(await response.json(), id);
 			if (abort.signal.aborted || retentionRequestKey !== key || getAuthToken(server) !== token || $activeServerUrl !== server) return;
 			if (label === null) {
@@ -180,7 +203,9 @@
 			? $_('chset.signin_check')
 			: retentionError === 'invalid'
 				? $_('chset.unknown_lifetime')
-				: $_('chset.until_confirmed');
+				: retentionError === 'unopened'
+					? $_('chset.unopened_text')
+					: $_('chset.until_confirmed');
 
 	/** Unsaved lifetime choice; undefined while the room keeps its current one. */
 	let draftRetention: RetentionChoice | undefined = undefined;
@@ -257,6 +282,45 @@
 
 	function ensureGateLoaded(): void {
 		if (isStaff && gateApplies && (gateStatus === 'idle' || gateStatus === 'error')) void loadGate();
+	}
+
+	// ---------------------------------------------------------------- AI accounts (human space or AI space)
+	let aiStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
+	let aiRoom: RoomAiSpace | null = null;
+	let aiBase: RoomChoice | null = null;
+	let tempAi: RoomChoice = '';
+	let aiServer = '';
+	let aiProblem = '';
+	$: aiReady = aiRoom?.state === 'ready' ? aiRoom : null;
+	$: aiEditable = aiReady !== null && canMarkRooms($currentUser?.highestRole, aiReady.adminsMayMark);
+	$: aiWarning = aiReady && aiBase !== null && tempAi !== aiBase
+		? markWarning($_, aiReady.effective, effectiveChoice(tempAi, aiReady.follows), aiReady.bots)
+		: null;
+
+	async function loadAiSpace(): Promise<void> {
+		const server = $activeServerUrl;
+		const id = channel.id;
+		aiServer = server;
+		aiStatus = 'loading';
+		try {
+			const token = getAuthToken(server);
+			if (!token) throw new Error('not signed in');
+			const answer = await loadRoomAiSpace({ server, token }, id);
+			if (aiServer !== server || channel.id !== id) return;
+			if (answer.state === 'unknown') throw new Error('unclear answer');
+			aiRoom = answer;
+			aiBase = answer.state === 'ready' ? answer.choice : null;
+			tempAi = aiBase ?? '';
+			aiStatus = 'ready';
+		} catch (error) {
+			if (aiServer !== server || channel.id !== id) return;
+			console.warn('[channel-settings] AI space load failed', error);
+			aiStatus = 'error';
+		}
+	}
+
+	function ensureAiSpaceLoaded(): void {
+		if (isStaff && gateApplies && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
 	}
 
 	// ---------------------------------------------------------------- Lore binding (spec 2026-08-28 P1.4)
@@ -371,6 +435,8 @@
 	let tempForceSpoiler = false;
 	let tempVoiceUserLimit = '';
 	let tempVoiceForceSolo = false;
+	let tempEntryMode = 'open';
+	let tempSpeakers = 'admins';
 	let tempLiveTtl = '';
 	let tempLiveCap = '';
 	let tempLiveGrace = '';
@@ -389,6 +455,8 @@
 		tempForceSpoiler = channel.forceSpoiler || false;
 		tempVoiceUserLimit = channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '';
 		tempVoiceForceSolo = channel.voiceSettings?.forceSolo === true;
+		tempEntryMode = effectiveEntryMode(channel.voiceSettings);
+		tempSpeakers = effectiveListenOnlySpeakers(channel.voiceSettings);
 		tempLiveTtl = '';
 		tempLiveCap = '';
 		tempLiveGrace = '';
@@ -399,6 +467,11 @@
 		draftRetention = undefined;
 		gateStatus = 'idle';
 		gateBase = null;
+		aiStatus = 'idle';
+		aiRoom = null;
+		aiBase = null;
+		tempAi = '';
+		aiProblem = '';
 		saveError = '';
 		clearState = 'idle';
 	}
@@ -415,8 +488,11 @@
 		persistMessages: channel.persistMessages || false,
 		voiceUserLimit: channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '',
 		voiceForceSolo: channel.voiceSettings?.forceSolo === true,
+		voiceEntryMode: effectiveEntryMode(channel.voiceSettings),
+		voiceListenOnlySpeakers: effectiveListenOnlySpeakers(channel.voiceSettings),
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
+		aiSpace: aiBase,
 		// Nothing stores this yet (see the handoff), so the client default is the baseline.
 		afkAnnounce: true
 	} satisfies ChannelDraftBaseline;
@@ -429,8 +505,11 @@
 			persistMessages: tempPersistMessages,
 			voiceUserLimit: tempVoiceUserLimit,
 			voiceForceSolo: tempVoiceForceSolo,
+			voiceEntryMode: tempEntryMode,
+			voiceListenOnlySpeakers: tempSpeakers,
 			renderWindow: tempLiveRenderWindow,
 			gate: gateStatus === 'ready' ? tempGate : null,
+			aiSpace: aiEditable ? tempAi : null,
 			afkAnnounce: liveActive ? tempAfkAnnounce : true,
 			retention: draftRetention,
 			liveFields: liveActive ? [tempLiveTtl, tempLiveCap, tempLiveGrace, tempLiveAttachMax] : []
@@ -502,6 +581,14 @@
 		}
 		if (channel.voiceSettings?.bitrateMode) {
 			next.bitrateMode = channel.voiceSettings.bitrateMode;
+		}
+		// Sent only when changed: the server keeps what a save leaves out, and an older listen-only
+		// room keeps its stricter rule until somebody really chooses another.
+		if (tempEntryMode !== effectiveEntryMode(channel.voiceSettings)) {
+			next.entryMode = tempEntryMode as VoiceChannelSettings['entryMode'];
+		}
+		if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings)) {
+			next.listenOnlySpeakers = tempSpeakers as VoiceChannelSettings['listenOnlySpeakers'];
 		}
 		return Object.keys(next).length > 0 ? next : undefined;
 	}
@@ -576,7 +663,35 @@
 	async function handleSave(): Promise<void> {
 		if (saving || !dirty) return;
 		saveError = '';
-		if (gateStatus === 'ready' && gateBase !== null && tempGate !== gateBase) {
+		if (aiEditable && aiBase !== null && tempAi !== aiBase) {
+			// Someone may have changed the room since this opened. Warn about what is true now.
+			saving = true;
+			const wanted = tempAi;
+			await loadAiSpace();
+			tempAi = wanted;
+			saving = false;
+			await tick();
+			if (aiStatus !== 'ready' || !aiEditable) {
+				activeTab = 'permissions';
+				return;
+			}
+		}
+		// Asked before anything is sent, so Cancel leaves the role gate alone too.
+		const opening = aiReady !== null && effectiveChoice(tempAi, aiReady.follows) === 'ai';
+		const steps = await planSave(
+			{
+				gate: gateStatus === 'ready' && gateBase !== null && tempGate !== gateBase,
+				mark: aiEditable && aiBase !== null && tempAi !== aiBase,
+				warning: aiWarning
+			},
+			(warning) => confirmAction({
+				title: $_('ai_space.confirm_title'),
+				body: warning,
+				confirm: $_(opening ? 'ai_space.confirm_open' : 'ai_space.confirm_close')
+			})
+		);
+		if (!steps) return;
+		if (steps.includes('gate')) {
 			saving = true;
 			try {
 				await gateRequest(
@@ -588,6 +703,23 @@
 			} catch (error) {
 				console.warn('[channel-settings] channel gate save failed', error);
 				saveError = 'gate';
+				saving = false;
+				activeTab = 'permissions';
+				return;
+			}
+			saving = false;
+		}
+		if (steps.includes('ai_space')) {
+			saving = true;
+			try {
+				const token = getAuthToken(aiServer);
+				if (!token) throw new Error('');
+				await saveRoomAiSpace({ server: aiServer, token }, channel.id, tempAi);
+				aiBase = tempAi;
+			} catch (error) {
+				console.warn('[channel-settings] AI space save failed', error);
+				aiProblem = saveProblem($_, error);
+				saveError = 'ai_space';
 				saving = false;
 				activeTab = 'permissions';
 				return;
@@ -663,7 +795,7 @@
 		if (!confirmed) return;
 		try {
 			const { channelMessages } = await import('$lib/socket');
-			channelMessages.update((state) => ({ ...state, [channel.id]: [] }));
+			channelMessages.update((state) => inRuns(state, runsOf(channel.id), () => []));
 			localClearState = 'done';
 		} catch (err) {
 			console.warn('[channel-settings] local clear failed', err);
@@ -795,6 +927,28 @@
 							</div>
 							<div class="w-srow__control">
 								<Switch labelledby="{uid}-solo-label" describedby="{uid}-solo-hint" bind:checked={tempVoiceForceSolo} disabled={!canManageVoiceSettings} />
+							</div>
+						</div>
+						<div class="w-srow cs-ai-row">
+							<div class="w-srow__text">
+								<p class="w-srow__label">{$_('chset.entry_mode_label')}</p>
+								<p class="w-srow__hint">
+									{$_('chset.entry_mode_hint')}{#if !canManageVoiceSettings}{' '}{$_('chset_model.managers_only_hint')}{/if}
+								</p>
+							</div>
+							<div class="w-srow__control">
+								<Select ariaLabel={$_('chset.entry_mode_label')} options={entryModeChoices($_, canSetOwnerOnlySpeakers, channel.voiceSettings)} bind:value={tempEntryMode} align="end" disabled={!canManageVoiceSettings} />
+							</div>
+						</div>
+						<div class="w-srow cs-ai-row">
+							<div class="w-srow__text">
+								<p class="w-srow__label">{$_('chset.listen_only_speakers_label')}</p>
+								<p class="w-srow__hint">
+									{$_('chset.listen_only_speakers_hint')}{#if !canManageVoiceSettings}{' '}{$_('chset_model.managers_only_hint')}{:else if !canSetOwnerOnlySpeakers}{' '}{$_('chset.listen_only_owner_hint')}{/if}
+								</p>
+							</div>
+							<div class="w-srow__control">
+								<Select ariaLabel={$_('chset.listen_only_speakers_label')} options={listenOnlySpeakerChoices($_, canSetOwnerOnlySpeakers, effectiveListenOnlySpeakers(channel.voiceSettings))} bind:value={tempSpeakers} align="end" disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
 					{/if}
@@ -957,12 +1111,39 @@
 						{#if saveError === 'gate'}
 							<Notice class="cs-notice" title={$_('chset.gate_save_title')} text={$_('chset.gate_save_text')} />
 						{/if}
+						{#if isStaff}
+							<div class="w-srow w-srow--seal cs-ai-row">
+								<div class="w-srow__text">
+									<p class="w-srow__label"><Icon name="users" size={14} />{$_('ai_space.label')}</p>
+									<p class="w-srow__hint">
+										{#if aiRoom?.state === 'unreadable'}{$_('ai_space.unreadable')}{:else}{$_('ai_space.hint')}{/if}
+										{#if aiReady && !aiEditable} {$_('ai_space.hint_admin_off')}{/if}
+									</p>
+									{#if aiWarning}<p class="w-srow__hint cs-ai-warning" role="status">{aiWarning}</p>{/if}
+								</div>
+								<div class="w-srow__control">
+									{#if aiReady && aiEditable}
+										<Select ariaLabel={$_('ai_space.label')} options={roomChoiceOptions($_, aiReady)} bind:value={tempAi} align="end" />
+									{:else if aiReady}
+										<span class="cs-fact">{$_(aiReady.effective === 'human' ? 'ai_space.human' : 'ai_space.ai')}</span>
+									{:else if aiStatus === 'loading' || aiStatus === 'idle'}
+										<span class="w-skel cs-skel" aria-hidden="true"></span>
+									{/if}
+								</div>
+							</div>
+							{#if aiStatus === 'error'}
+								<Notice class="cs-notice" title={$_('ai_space.load_failed')} onretry={() => void loadAiSpace()} retryLabel={$_('ai_space.retry')} />
+							{/if}
+							{#if saveError === 'ai_space'}
+								<Notice class="cs-notice" title={$_('ai_space.label')} text={aiProblem} />
+							{/if}
+						{/if}
 					{/if}
 					<div class="w-srow w-srow--seal">
 						<div class="w-srow__text">
 							<p class="w-srow__label"><Icon name="key" size={14} />{$_('chset.who_change_title')}</p>
 							<p class="w-srow__hint">
-								{$_('chset.who_change_text', { values: { noun: kindNoun, extra: isChatLikeChannel ? $_('chset.who_change_extra') : '' } })}
+								{$_(canDeleteChannel ? 'chset.who_change_text' : 'chset.who_change_text_kept', { values: { noun: kindNoun, extra: isChatLikeChannel ? $_('chset.who_change_extra') : '' } })}
 								{isStaff ? $_('chset.you_are_one') : $_('chset.ask_one')}
 							</p>
 						</div>
@@ -997,9 +1178,9 @@
 					{#if retentionError}
 						<Notice
 							class="cs-notice"
-							title={$_('chset.lifetime_check_title')}
+							title={retentionError === 'unopened' ? $_('chset.unopened_title') : $_('chset.lifetime_check_title')}
 							text={retentionErrorText}
-							onretry={() => void loadCurrentRetention($activeServerUrl, channel.id, retentionRequestKey)}
+							onretry={retentionError === 'unopened' ? undefined : () => void loadCurrentRetention($activeServerUrl, channel.id, retentionRequestKey)}
 							retryLabel={$_('chset.retry_lifetime')}
 						/>
 					{/if}
@@ -1200,6 +1381,11 @@
 		margin-top: 16px;
 	}
 
+	.cs-ai-warning { color: var(--w-text); }
+	/* The longest choice is a sentence: on a phone it sits under the words, not beside them. */
+	@media (max-width: 640px) {
+		.cs-ai-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+	}
 	.cs-fact {
 		color: var(--w-text);
 		font: var(--w-t-ui);

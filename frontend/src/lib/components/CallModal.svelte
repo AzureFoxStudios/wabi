@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import { _ } from '$lib/i18n';
 	import { fade } from 'svelte/transition';
 	import { socket, getSocket, users, currentUser, currentChannel, channels, voiceChannelMembers } from '$lib/socket';
@@ -60,7 +61,6 @@
 	import {
 		formatRecordingElapsed,
 		formatRecordingPresenceCopy,
-		hashString,
 		isSameIdList,
 		isSameSpeakerState,
 		sanitizePinnedIds,
@@ -77,7 +77,6 @@
 		buildWabidbScreenShares,
 		buildRosterParticipants,
 		buildShares,
-		getInitial,
 		type RenderTile
 	} from '$lib/callRenderModel';
 	import {
@@ -103,7 +102,6 @@
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import CallControls from './CallControls.svelte';
-	import CallRecordingPanel from './CallRecordingPanel.svelte';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -121,6 +119,7 @@
 		recordingNoteWords,
 		recordingReadout,
 		recordingResultWords,
+		recordingUploadWords,
 		sessionConnectionState
 	} from '$lib/callShell';
 	import { onDestroy, afterUpdate, onMount } from 'svelte';
@@ -581,30 +580,6 @@
 		lastIncomingCallToken = incomingToken;
 	}
 
-	function bubbleStyle(tileId: string): string {
-		if (orderedTiles.length === 1) {
-			return 'width:108px; height:108px;';
-		}
-		const seed = hashString(tileId);
-		const angle = (seed % 360) * (Math.PI / 180);
-		const radius = 24 + (seed % 16);
-		const x = Math.max(10, Math.min(90, 50 + Math.cos(angle) * radius));
-		const y = Math.max(15, Math.min(85, 50 + Math.sin(angle) * radius));
-		const size = 78 + (seed % 24);
-		return `left:${x}%; top:${y}%; width:${size}px; height:${size}px;`;
-	}
-
-	function bindMediaStream(node: HTMLMediaElement, stream: MediaStream | null) {
-		node.srcObject = stream ?? null;
-		return {
-			update(nextStream: MediaStream | null) {
-				node.srcObject = nextStream ?? null;
-			},
-			destroy() {
-				node.srcObject = null;
-			}
-		};
-	}
 
 	async function handleAnswer() {
 		if (!$incomingCall || !$socket) return;
@@ -625,15 +600,16 @@
 		cancelOutgoingCall($socket);
 	}
 
-	function handleEndCall() {
+	async function handleEndCall() {
 		if (stageSession) {
 			// Viewing a background call is not a request to hang up the
 			// foreground group/direct call. The shared action retains the
 			// recording guard and supports offline voice-intent cancellation.
-			if (!leaveViewedCall(stageSession)) return;
+			if (!(await leaveViewedCall(stageSession))) return;
 		} else {
+			if (!($socket || getSocket()) || !(await confirmLeaveWhileRecording())) return;
 			const sock = $socket || getSocket();
-			if (!sock || !confirmLeaveWhileRecording()) return;
+			if (!sock) return;
 			endCall(sock);
 		}
 		hatchOpen = false;
@@ -1121,17 +1097,13 @@
 		closeRingingMenu();
 	}
 
-	function isTileDisconnected(tile: RenderTile): boolean {
-		return !tile.isLocal && !tile.stream;
+	function personOf(tile: RenderTile): { avatarUrl: string | null; color: string | undefined; initial: string } {
+		const user = tile.isLocal
+			? $currentUser
+			: $users.find((entry) => entry.id === tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
+		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: (user?.username || tile.label).charAt(0).toUpperCase() };
 	}
 
-	function getParticipantAvatarUrl(tile: RenderTile): string | null {
-		if (tile.isLocal) return $currentUser?.profilePicture || null;
-		const byId = $users.find((user) => user.id === tile.participantId);
-		if (byId?.profilePicture) return byId.profilePicture;
-		const byName = $users.find((user) => user.username === tile.label);
-		return byName?.profilePicture || null;
-	}
 
 	function handleKeydown(event: KeyboardEvent): void {
 		if (event.key === 'Escape' && hatchOpen) {
@@ -1306,6 +1278,8 @@
 
 			{#if showRecordingPresenceBanner && recordingPresenceCopy}
 				<p class="call-recording-note" role="status">{recordingPresenceCopy}</p>
+			{:else if recordingLabel && !showRecordingPresenceBanner}
+				<p class="call-recording-note" role="status">{[recordingLabel, recordingUploadWords($callRecordingState)].filter(Boolean).join(' · ')}</p>
 			{/if}
 
 			{#if $callMode === 'group' && $groupCallRingingTargets.length > 0}
@@ -1344,10 +1318,8 @@
 					layoutTemplate={layoutResult.template}
 					{pinnedTileIds}
 					isSpeaking={isTileSpeaking}
-					{getParticipantAvatarUrl}
-					{getInitial}
+					{personOf}
 					onPin={togglePin}
-					{isTileDisconnected}
 					{presenterOverlayVisible}
 					{activePresenterOverlayTileId}
 					{presenterOverlayTool}
@@ -1410,10 +1382,6 @@
 					</div>
 				{/if}
 			</div>
-
-			{#if recordingLabel && !showRecordingPresenceBanner}
-				<CallRecordingPanel recordingState={$callRecordingState} {recordingLabel} />
-			{/if}
 
 			<CallControls
 				compact={compactDock}

@@ -22,6 +22,11 @@ pub struct NodeRegistry {
     authority_node_id: String,
     storage_path: Option<PathBuf>,
     inner: Arc<RwLock<NodeRegistryData>>,
+    /// The rule about who may add a call helper machine. Making and using a
+    /// call helper code share it from the check of the owner's setting to the
+    /// write; changing the setting takes it alone. Taken before the settings
+    /// file's own lock and before `inner`.
+    call_helper_rule: Arc<RwLock<()>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -122,6 +127,10 @@ pub struct HelperNode {
     /// Snapshot status for high-trust standby/backup nodes.
     #[serde(default)]
     pub standby: StandbySnapshotMetadata,
+    /// The account that made the pairing code this machine joined with, when
+    /// recorded. For the owner and admins; the machine itself is not told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,6 +143,21 @@ pub struct NodePairingToken {
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub used_at: Option<DateTime<Utc>>,
+    /// The account that made this code; empty for a code made before this was
+    /// recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<i64>,
+}
+
+impl NodePairingToken {
+    /// A machine paired with this code may carry calls.
+    pub fn grants_call_relay(&self) -> bool {
+        grants_call_relay(&self.capabilities)
+    }
+}
+
+pub fn grants_call_relay(capabilities: &[NodeCapability]) -> bool {
+    capabilities.contains(&NodeCapability::MediaRelay)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -202,6 +226,14 @@ pub enum NodeRegistryError {
     Persistence(String),
 }
 
+/// For Admin › Rules overview.
+pub(crate) fn file_is_damaged(path: &std::path::Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<NodeRegistryData>(&bytes).is_err(),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 impl NodeRegistry {
     #[cfg(test)]
     pub fn new_in_memory(authority_node_id: String) -> Self {
@@ -209,6 +241,7 @@ impl NodeRegistry {
             authority_node_id,
             storage_path: None,
             inner: Arc::new(RwLock::new(NodeRegistryData::default())),
+            call_helper_rule: Arc::new(RwLock::new(())),
         }
     }
 
@@ -243,8 +276,8 @@ impl NodeRegistry {
                     .map_err(|error| NodeRegistryError::Persistence(error.to_string()))?;
                 serde_json::from_str::<NodeRegistryData>(&content).map_err(|error| {
                     NodeRegistryError::Persistence(format!(
-                        "invalid node registry {}: {error}",
-                        storage_path.display()
+                        "it is damaged at line {}, column {}",
+                        error.line(), error.column()
                     ))
                 })?
             }
@@ -257,6 +290,7 @@ impl NodeRegistry {
             authority_node_id,
             storage_path: Some(storage_path),
             inner: Arc::new(RwLock::new(data)),
+            call_helper_rule: Arc::new(RwLock::new(())),
         })
     }
 
@@ -272,11 +306,63 @@ impl NodeRegistry {
         self.inner.read().await.pairing_tokens.clone()
     }
 
+    /// Hold this from reading the owner's call helper setting until the code is
+    /// made or used.
+    pub async fn hold_call_helper_rule(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.call_helper_rule.read().await
+    }
+
+    /// Hold this while the owner's call helper setting changes.
+    pub async fn change_call_helper_rule(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.call_helper_rule.write().await
+    }
+
+    /// Cancel every call helper code nobody has used yet, by ending it now.
+    /// Returns how many. Nothing changes when the registry cannot be saved.
+    pub async fn expire_unused_call_helper_tokens(&self) -> Result<usize, NodeRegistryError> {
+        self.expire_unused(NodePairingToken::grants_call_relay).await
+    }
+
+    /// Cancel every unused code this account made, of any kind, and those of
+    /// which nobody wrote down who made them.
+    pub async fn expire_unused_tokens_of(&self, maker: i64) -> Result<usize, NodeRegistryError> {
+        self.expire_unused(|token| token.created_by.is_none_or(|by| by == maker)).await
+    }
+
+    async fn expire_unused(&self, which: impl Fn(&NodePairingToken) -> bool) -> Result<usize, NodeRegistryError> {
+        let now = Utc::now();
+        let mut data = self.inner.write().await;
+        let mut next = data.clone();
+        let mut cancelled = 0;
+        for token in next.pairing_tokens.iter_mut().filter(|token| {
+            token.used_at.is_none() && token.expires_at > now && which(token)
+        }) {
+            token.expires_at = now;
+            cancelled += 1;
+        }
+        if cancelled > 0 {
+            self.persist_locked(&next).await?;
+            *data = next;
+        }
+        Ok(cancelled)
+    }
+
     pub async fn create_pairing_token(
         &self,
         label: String,
         capabilities: Vec<NodeCapability>,
         ttl: Duration,
+    ) -> Result<NodePairingToken, NodeRegistryError> {
+        self.create_pairing_token_by(label, capabilities, ttl, None).await
+    }
+
+    /// `create_pairing_token`, recording the account that made the code.
+    pub async fn create_pairing_token_by(
+        &self,
+        label: String,
+        capabilities: Vec<NodeCapability>,
+        ttl: Duration,
+        created_by: Option<i64>,
     ) -> Result<NodePairingToken, NodeRegistryError> {
         let label = label.trim().to_string();
         if label.is_empty() {
@@ -300,6 +386,7 @@ impl NodeRegistry {
             created_at: now,
             expires_at: now + ttl,
             used_at: None,
+            created_by,
         };
 
         let mut data = self.inner.write().await;
@@ -358,6 +445,7 @@ impl NodeRegistry {
             revoked_at: None,
             lan_reachable_at: None,
             standby: StandbySnapshotMetadata::default(),
+            paired_by: token.created_by,
         };
         next.node_secrets
             .insert(node.node_id.clone(), node_secret.clone());
@@ -384,7 +472,7 @@ impl NodeRegistry {
             .node_secrets
             .get(node_id)
             .ok_or(NodeRegistryError::InvalidNodeSecret)?;
-        if expected_secret != node_secret {
+        if !crate::secret_compare::same_secret(expected_secret, node_secret) {
             return Err(NodeRegistryError::InvalidNodeSecret);
         }
 
@@ -432,7 +520,7 @@ impl NodeRegistry {
             .node_secrets
             .get(node_id)
             .ok_or(NodeRegistryError::InvalidNodeSecret)?;
-        if expected_secret != node_secret {
+        if !crate::secret_compare::same_secret(expected_secret, node_secret) {
             return Err(NodeRegistryError::InvalidNodeSecret);
         }
         let node = data
@@ -623,6 +711,46 @@ mod tests {
 
     fn test_registry() -> NodeRegistry {
         NodeRegistry::new_in_memory("authority-test".to_string())
+    }
+
+    /// A registry file from before codes and machines recorded who made them.
+    #[tokio::test]
+    async fn a_registry_without_makers_loads_and_reads_them_as_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("node_registry.json");
+        let registry =
+            NodeRegistry::new_persistent("authority-test".into(), path.clone()).unwrap();
+        for used in [true, false] {
+            let token = registry
+                .create_pairing_token_by("old".into(), vec![NodeCapability::MediaRelay], Duration::from_secs(60), Some(7))
+                .await
+                .unwrap();
+            if used {
+                registry
+                    .join_with_token(JoinNodeRequest {
+                        token: token.token,
+                        display_name: "old".into(),
+                        public_key: "key".into(),
+                        reachability: NodeReachability::OutboundOnly,
+                        endpoint: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut removed = 0;
+        for (list, field) in [("nodes", "pairedBy"), ("pairing_tokens", "createdBy")] {
+            for row in stored[list].as_array_mut().unwrap() {
+                removed += row.as_object_mut().unwrap().remove(field).is_some() as usize;
+            }
+        }
+        assert_eq!(removed, 3);
+        std::fs::write(&path, stored.to_string()).unwrap();
+        let old = NodeRegistry::new_persistent("authority-test".into(), path).unwrap();
+        assert!(old.list_nodes().await.iter().all(|node| node.paired_by.is_none()));
+        assert!(old.list_pairing_tokens().await.iter().all(|token| token.created_by.is_none()));
     }
 
     #[test]

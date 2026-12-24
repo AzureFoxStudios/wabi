@@ -144,8 +144,11 @@ async fn runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_a
             assert!(turn["relayId"].is_null());
             let expiry = turn["expiresAt"].as_u64().unwrap();
             assert!(
-                (now + 86400..=chrono::Utc::now().timestamp() as u64 + 86400).contains(&expiry)
+                (now + 7200..=chrono::Utc::now().timestamp() as u64 + 7200).contains(&expiry)
             );
+            // The app counts these seconds itself, so a wrong clock on the
+            // person's computer does not throw a good password away.
+            assert_eq!(turn["expiresInSeconds"], 7200);
             let username = turn["username"].as_str().unwrap();
             assert_eq!(username, format!("{expiry}:{uid}"));
             // Validate the actual API output against coturn's REST HMAC
@@ -1356,6 +1359,7 @@ async fn bot_accounts_receive_no_turn_credentials_on_any_route() {
         let json: Value = serde_json::from_str(&body).unwrap();
         let username = json["turn"]["username"].as_str().unwrap();
         assert!(username.ends_with(&format!(":{member}")));
+        assert_eq!(json["turn"]["expiresInSeconds"], 7200, "{method} {path}");
         let mut mac = Hmac::<Sha1>::new_from_slice(TURN_SECRET.as_bytes()).unwrap();
         mac.update(username.as_bytes());
         let password = STANDARD

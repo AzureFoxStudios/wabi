@@ -32,9 +32,8 @@
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import ActivityStageHeader, { type ActivityFilter } from './ActivityStageHeader.svelte';
-	export let error = '';
 
-	const dispatch = createEventDispatcher<{ openDm: { channelId: string }; message: User; settings: void; openChannel: { channelId: string } }>();
+	const dispatch = createEventDispatcher<{ openDm: { channelId: string }; settings: void; openChannel: { channelId: string } }>();
 	const HEADER_OWNER = 'activity';
 	let filter: ActivityFilter = 'all';
 	let serverFilter = 'all';
@@ -189,7 +188,7 @@
 		props: { value: filter, counts, onchange: (next: ActivityFilter) => (filter = next) },
 		actions: headerActions
 	});
-	$: shownError = error || actionError;
+	$: shownError = actionError;
 </script>
 
 <main class="activity" aria-label={$_('shell.mobile.activity')}>
@@ -215,7 +214,7 @@
 								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else}{initial(row.name)}{/if}
 							</span>
 							<span class="activity-row__text">
-								<span class="activity-row__sentence"><strong class="activity-row__name" style={row.color ? $inkFor(row.color) : ''}>{row.name}</strong> {row.text}{#if row.where} <strong class="activity-row__where">{row.where}</strong>{/if}</span>
+								<span class="activity-row__sentence"><strong class="activity-row__name" style={row.color ? $inkFor(row.color) : ''}>{row.name}</strong> {row.text}{#if row.where}{' '}<strong class="activity-row__where">{row.where}</strong>{/if}</span>
 								<span class="activity-row__place">{row.place}{#if row.unread}<span class="sr-only"> · {$_('notif.unread')}</span>{/if}</span>
 								{#if row.preview}<span class="activity-row__preview">{row.preview}</span>{/if}
 							</span>

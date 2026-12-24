@@ -9,17 +9,25 @@
 	import { currentUser, channels, users, connected } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
 	import { getAdminPolicy, saveAdminPolicy } from '$lib/api';
+	import { closeToGuests } from '$lib/api/admin';
 	import type { AdminSection } from '$lib/adminNavigation';
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import GuestProfileImages from './GuestProfileImages.svelte';
+	import GuestAccessOpeningRow from './GuestAccessOpeningRow.svelte';
+	import GuestDepartureChoice from './GuestDepartureChoice.svelte';
+	import { DEFAULT_DEPARTURE, departureOutcome, departureQuery, type GuestDeparture } from './guestDeparture';
+	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
-	import { guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
+	import { closesGuestAccess, guestSwitchView, guestsAllowed, joinModeOf, policyForJoinMode, saveRefusalKey, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
+	import { guestAccessOpening } from '$lib/policySwitches';
 	import { captureScope, request } from '$lib/workspaces/bridge';
 
 	const dispatch = createEventDispatcher<{ openDashboard: { section: AdminSection } }>();
 	const canManageAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 	const destinations: Array<{ section: AdminSection; title: string; description: string }> = [
+		{ section: 'rules', title: $t('admin_nav.rules'), description: $t('admin_nav.rules_desc') },
 		{ section: 'users', title: $t('places.people'), description: $t('ast.dest_people_desc') },
 		{ section: 'branding', title: $t('ast.dest_identity'), description: $t('ast.dest_identity_desc') },
 		{ section: 'roles', title: $t('lore_roles.roles_eyebrow'), description: $t('ast.dest_roles_desc') },
@@ -31,13 +39,17 @@
 	let policyState = $state<'loading' | 'ready' | 'error'>('loading');
 	let policySaving = $state(false);
 	let policyNote = $state<{ text: string; error: boolean } | null>(null);
+	/** A change that would close the server to guests waits here until the admin says what happens to them. */
+	let pendingClose = $state<AuthPolicy | null>(null);
+	let departure = $state<GuestDeparture>(DEFAULT_DEPARTURE);
 
 	const label = (key: string, fallback: string) => {
 		const value = $t(key);
 		return value && value !== key ? value : fallback;
 	};
 	const joinMode = $derived(joinModeOf(policy));
-	const canSwitchGuests = $derived(policyState === 'ready' && !policySaving && guestSwitchAvailable(policy));
+	const isOwner = $derived($currentUser?.highestRole === 'owner');
+	const guestSwitch = $derived(guestSwitchView({ owner: isOwner, policy, ready: policyState === 'ready', saving: policySaving, opening: $guestAccessOpening }));
 	const roleWord = $derived(
 		$currentUser?.highestRole ? $currentUser.highestRole.charAt(0).toUpperCase() + $currentUser.highestRole.slice(1) : $t('gallery.unknown_creator')
 	);
@@ -59,7 +71,14 @@
 		}
 	}
 
-	async function savePolicy(next: AuthPolicy): Promise<void> {
+	function changePolicy(next: AuthPolicy): void {
+		pendingClose = null;
+		departure = DEFAULT_DEPARTURE;
+		if (closesGuestAccess(policy, next)) pendingClose = next;
+		else void savePolicy(next);
+	}
+
+	async function savePolicy(next: AuthPolicy, leaving?: GuestDeparture): Promise<void> {
 		const token = getAuthToken();
 		if (!policy || !token || policySaving) return;
 		const previous = policy;
@@ -67,13 +86,18 @@
 		policySaving = true;
 		policyNote = null;
 		try {
-			const saved = await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
+			const closed = leaving ? await closeToGuests<AuthPolicy>(token, next, departureQuery(leaving)) : null;
+			const saved = closed ? closed.config : await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
 			policy = { ...next, ...(saved ?? {}) };
-			policyNote = { text: $t('ast.policy_saved'), error: false };
+			pendingClose = null;
+			const outcome = closed && departureOutcome(closed.departure);
+			policyNote = { text: outcome ? $t(outcome.key, { values: outcome.values }) : $t('ast.policy_saved'), error: false };
 		} catch (error) {
 			console.warn('[Admin] auth policy save failed:', error);
 			policy = previous;
-			policyNote = { text: $t('ast.policy_not_saved'), error: true };
+			const status = (error as { status?: unknown } | null)?.status;
+			policyNote = { text: $t(saveRefusalKey(status, !guestsAllowed(previous) && guestsAllowed(next))), error: true };
+			if (status === 403) void guestAccessOpening.refresh();
 		} finally {
 			policySaving = false;
 		}
@@ -154,35 +178,43 @@
 								{ value: 'invite', label: $t('ast.invite_only') },
 								{ value: 'closed', label: label('login.wizard.join_closed_label', 'Closed') }
 							]}
-							value={joinMode}
+							value={joinModeOf(pendingClose ?? policy)}
 							disabled={policyState !== 'ready' || policySaving}
-							onchange={(value) => policy && void savePolicy(policyForJoinMode(policy, value as JoinMode))}
+							onchange={(value) => policy && changePolicy(policyForJoinMode(policy, value as JoinMode))}
 						/>
 					</div>
 				</div>
+				{#if joinMode === 'invite'}
+					<InviteLinkRow role={$currentUser?.highestRole} />
+				{/if}
 				<div class="w-srow">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="admin-join-guest">{label('login.wizard.join_guest_label', 'Allow guest access')}</p>
 						<p class="w-srow__hint" id="admin-join-guest-hint">
-							{#if policy && needsEmailCheck(policy)}
-								{$t('ast.guest_first')}
-							{:else if policy && !guestSwitchAvailable(policy)}
-								{joinMode === 'invite' ? $t('ast.invite_no_guests') : $t('ast.closed_no_guests')}
-							{:else}
-								{label('login.wizard.join_guest_desc', 'Let people join as temporary guests without an account.')}
-							{/if}
+							{guestSwitch.hintKeys.map((key) => $t(key)).join(' ')}
 						</p>
 					</div>
 					<div class="w-srow__control">
 						<Switch
 							labelledby="admin-join-guest"
 							describedby="admin-join-guest-hint"
-							checked={guestsAllowed(policy)}
-							disabled={!canSwitchGuests}
-							onchange={(on) => policy && void savePolicy({ ...policy, allowGuest: on })}
+							checked={guestsAllowed(pendingClose ?? policy)}
+							disabled={guestSwitch.disabled}
+							onchange={(on) => policy && changePolicy({ ...policy, allowGuest: on })}
 						/>
 					</div>
 				</div>
+				{#if pendingClose}
+					<div class="admin-join__departure">
+						<GuestDepartureChoice id="admin-join-departure" bind:value={departure} disabled={policySaving} />
+						<div class="admin-join__buttons">
+							<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={policySaving} onclick={() => pendingClose && void savePolicy(pendingClose, departure)}>{$t('ast.departure_confirm')}</button>
+							<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={policySaving} onclick={() => (pendingClose = null)}>{$t('common.cancel')}</button>
+						</div>
+					</div>
+				{/if}
+				<GuestAccessOpeningRow owner={isOwner} />
+				<GuestProfileImages role={$currentUser?.highestRole} />
 			</div>
 		{:else if policyState === 'loading'}
 			<p class="admin-join__note" role="status">{$t('ast.checking_join')}</p>
@@ -267,6 +299,20 @@
 {/if}
 
 <style>
+	.admin-join__departure {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 12px 24px;
+		padding: 12px 0 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.admin-join__buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
 	.admin-join__notice {
 		margin-top: 12px;
 	}

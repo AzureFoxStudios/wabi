@@ -4,7 +4,13 @@ export interface ApiRequestSession {
 	token: string | null;
 }
 
-export type RequestWithTimeout = RequestInit & { timeoutMs?: number; retries?: number };
+export type RequestWithTimeout = RequestInit & {
+	timeoutMs?: number;
+	retries?: number;
+	/** False where a 401 is about a password typed into this request: sending it again would
+	 * count one mistake twice (docs/plans/2026-12-22-password-guessing.md). */
+	refreshOn401?: boolean;
+};
 
 export class ApiRequestSessionChangedError extends Error {
 	constructor() { super('Your session changed before the request completed.'); this.name = 'ApiRequestSessionChangedError'; }
@@ -12,6 +18,13 @@ export class ApiRequestSessionChangedError extends Error {
 
 export const API_TIMEOUT_MS = 15_000;
 export const RETRY_DELAYS_MS = [600, 2000];
+
+/** For a request that carries a file. The server lets it take as long as it needs while at least 256 KB
+ * arrive every 30 seconds, and answers within five minutes after the last byte. This is what such a file
+ * can take at the longest, so that only a connection that died without a word ends here. */
+export function uploadTimeoutMs(bytes: number): number {
+	return Math.min(2 ** 31 - 1, 360_000 + Math.ceil(bytes / 8));
+}
 
 /** Account identity is only a client-side retry fence, never authentication.
  * Token signatures and permissions remain entirely the server's responsibility. */
@@ -48,7 +61,7 @@ function aborted(signal: AbortSignal): unknown {
 
 /** Settle even when a fixture/transport ignores AbortSignal. A shared refresh
  * may continue for other callers, but this request cannot replay after abort. */
-async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 	if (signal.aborted) { void work.catch(() => {}); throw aborted(signal); }
 	let remove = () => {};
 	const cancellation = new Promise<never>((_, reject) => {
@@ -82,7 +95,7 @@ export function createApiRequester(dependencies: {
 	retryDelays?: number[];
 }) {
 	return async function request(url: string, options: RequestWithTimeout = {}): Promise<Response> {
-		const { timeoutMs: requestedTimeout, retries: requestedRetries = 0, signal: external, ...init } = options;
+		const { timeoutMs: requestedTimeout, retries: requestedRetries = 0, refreshOn401 = true, signal: external, ...init } = options;
 		const timeoutMs = typeof requestedTimeout === 'number' && Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : API_TIMEOUT_MS;
 		let retries = Number.isSafeInteger(requestedRetries) && requestedRetries > 0 ? requestedRetries : 0;
 		const destination = apiRequestScope(url, dependencies.base());
@@ -129,7 +142,7 @@ export function createApiRequester(dependencies: {
 					}), attempt.signal);
 					check();
 					if (attempt.signal.aborted) throw aborted(attempt.signal);
-					if (response.status !== 401 || !/\bjson\b/i.test(response.headers.get('Content-Type') ?? '') ||
+					if (!refreshOn401 || response.status !== 401 || !/\bjson\b/i.test(response.headers.get('Content-Type') ?? '') ||
 						!destination.refreshablePath || !destination.server || !ownsCredential || refreshed || !replayable) return response;
 					refreshed = true;
 					// A sibling request may already have rotated the same account's

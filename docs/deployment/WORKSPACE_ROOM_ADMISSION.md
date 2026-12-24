@@ -1,6 +1,6 @@
 # Workspace room admission
 
-**Status:** main Wabi working-tree candidate. This is a prerequisite for
+**Status:** in `main`. This is a prerequisite for
 regional room ownership; it does not route work to another node.
 
 ## Write contract

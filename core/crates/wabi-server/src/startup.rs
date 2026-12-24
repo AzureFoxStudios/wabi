@@ -218,7 +218,7 @@ pub async fn run_with_modules(
     let args = Args::parse();
     // Dedicated opt-in before logging, maintenance, JWT, AppState/WabiDB and
     // upload setup. Recovery peers never become another community Authority.
-    if let Some(path) = args.recovery_node_config {
+    if let Some(path) = args.recovery_node_config.clone() {
         anyhow::ensure!(std::env::var_os("WABI_PURGE_ORPHANS").is_none(),
             "Recovery node mode cannot run Authority maintenance");
         anyhow::ensure!(std::env::var_os("WABI_SERVER_ROLE").is_none(),
@@ -253,11 +253,7 @@ pub async fn run_with_modules(
     let file_appender = tracing_appender::rolling::daily(&log_dir, "wabi-server.log");
     let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("wabi_server=info".parse()?)
-                .add_directive("tower_http=debug".parse()?),
-        )
+        .with_env_filter(log_filter(&std::env::var("RUST_LOG").unwrap_or_default()))
         .with_writer(non_blocking)
         .with_ansi(false)
         .with_target(false)
@@ -286,6 +282,17 @@ pub async fn run_with_modules(
         }
     });
 
+    // The caller prints the reason of a failed start on the screen. The log
+    // file must hold it too: it is where an operator looks afterwards.
+    let ended = serve(args, modules).await;
+    if let Err(error) = &ended {
+        tracing::error!("Wabi stopped: {error:#}");
+    }
+    ended
+}
+
+/// The server itself, once logging is set up.
+async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) -> anyhow::Result<()> {
     // One-shot maintenance mode: purge messages whose author no longer
     // exists as a user (orphaned/ghost messages). Triggered via the
     // WABI_PURGE_ORPHANS env var so it doesn't disturb clap arg parsing.
@@ -362,7 +369,7 @@ pub async fn run_with_modules(
         info!("📡 Starting stateless regional anchor on {}", bound_addr);
         info!("↪ Authority: {}", authority_url);
         axum::serve(
-            listener,
+            answers_at_once(listener),
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(wait_for_shutdown(args.shutdown_on_stdin_close))
@@ -444,6 +451,9 @@ pub async fn run_with_modules(
     let jwt_secret = resolve_jwt_secret(&args.data_dir)?;
 
     let turn = TurnStartupConfig::from_env().map_err(anyhow::Error::msg)?;
+    if let Some(notice) = turn.startup_notice() {
+        info!("{notice}");
+    }
 
     let config = ServerConfig {
         host: args.host,
@@ -522,6 +532,15 @@ pub async fn run_with_modules(
     );
     if state.admin_peer_actions_granted().await {
         info!("staff_peer_actions: admins can act on other admins (owner switch is ON)");
+    }
+    if state.admins_may_delete_channels().await {
+        info!("channel_deletion: admins may delete channels (owner setting)");
+    }
+    if !state.sync_name_rule().await {
+        info!("account_names: look-alike names allowed, exact copies refused (owner setting)");
+    }
+    if state.bots_paused().await {
+        info!("bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)");
     }
     // Create staging only after the missing-registry recovery guard inspects
     // uploads; an empty fresh instance must not look like lost upload history.
@@ -704,6 +723,9 @@ pub async fn run_with_modules(
                             }
                         };
                         last_full_sweep = Some(std::time::Instant::now());
+                        // Chats everyone deleted whose erase was cut short.
+                        crate::conversation_erase::finish_pending(&state).await;
+                        crate::upload_uses::sweep_waiting(&state).await;
                         let listed = channels
                             .into_iter()
                             .map(|channel| channel.channel_id)
@@ -727,6 +749,10 @@ pub async fn run_with_modules(
                             .cloned()
                             .collect()
                     };
+                    // Said at the start; not again for every room.
+                    if state.seen_files.waits_for("channel_retention.json") {
+                        return;
+                    }
                     let now_micros = chrono::Utc::now().timestamp_micros();
                     for channel_id in channel_ids {
                         if let Err(error) = api::retention_policy::sweep_expired_channel(
@@ -756,6 +782,24 @@ pub async fn run_with_modules(
             state.instance_operations.clone(),
         );
     }
+    let _storage_watch = spawn_storage_watch(&state);
+    // Lists the disk refused (it was full, for example) are saved once it takes them again.
+    let lists = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            lists.instance_operations.run(async { lists.seen_files.note() }).await;
+            if lists.blob_registry.is_unsaved() || (lists.media_registry.is_unsaved() && !lists.media_registry.is_damaged()) {
+                lists.instance_operations.run(async {
+                    lists.blob_registry.save_again().await;
+                    lists.media_registry.save_again().await;
+                }).await;
+            }
+        }
+    });
+    let _timeout_repeat_handle = crate::api::livekit_removal::spawn_timeout_repeat_loop(&state);
 
     // WDB had a one-time "register the ingest key with the database"
     // call. WDB has no equivalent. The block was removed in the WDB
@@ -865,8 +909,9 @@ pub async fn run_with_modules(
     };
 
     let shutdown_state = state.clone();
-    let server_result = axum::serve(
-        listener,
+    let (drain, draining) = tokio::sync::oneshot::channel::<()>();
+    let serving = axum::serve(
+        answers_at_once(listener),
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
@@ -896,11 +941,29 @@ pub async fn run_with_modules(
         }
         shutdown_state.checkpoint_jobs.shutdown_peer_verification().await;
         shutdown_state.tailcat.shutdown().await;
+        let _ = drain.send(());
     })
-    .await;
+    .into_future();
+    // Requests under way are finished, but one that never ends must not hold
+    // the stop until the machine kills the server: then nothing below runs.
+    let server_result = tokio::select! {
+        result = serving => result,
+        () = async {
+            if draining.await.is_err() { std::future::pending::<()>().await; }
+            tokio::time::sleep(DRAIN_AT_MOST).await;
+        } => {
+            tracing::warn!("Unfinished requests were cut off at the stop");
+            Ok(())
+        }
+    };
+    #[cfg(feature = "wabi-lore")]
+    crate::api::lore::end_changes().await;
     // The door's stop signal was sent, or its sender dropped with the future.
     let door_result = match door_task {
-        Some(task) => task.await.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)),
+        Some(mut task) => match tokio::time::timeout(std::time::Duration::from_secs(1), &mut task).await {
+            Ok(result) => result.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)),
+            Err(_) => { task.abort(); Ok(()) }
+        },
         None => Ok(()),
     };
 
@@ -912,6 +975,9 @@ pub async fn run_with_modules(
         Some(publisher) => publisher.shutdown().await,
         None => Ok(()),
     };
+    // A settings file made in the last minute is missed too if it is gone at the next start.
+    state.seen_files.note();
+    write_last_snapshot(&state).await;
     server_result?;
     door_result?;
     #[cfg(target_os = "linux")]
@@ -919,6 +985,30 @@ pub async fn run_with_modules(
 
     info!("Server shut down gracefully");
     Ok(())
+}
+
+/// How long a stop waits for requests under way.
+const DRAIN_AT_MOST: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Write the storage engine's last snapshot, so that the next start does not
+/// read the log since the one before. On a thread of its own, because leaving
+/// the runtime would wait for a blocking task: a disk that does not answer
+/// costs a longer next start, never a stop that hangs.
+async fn write_last_snapshot(state: &Arc<AppState>) {
+    let (done, written) = tokio::sync::oneshot::channel();
+    let state = state.clone();
+    let started = std::thread::Builder::new().name("wabi-last-snapshot".into()).spawn(move || {
+        let _ = done.send(state.wdb.engine().write_last_snapshot());
+    });
+    if let Err(error) = started {
+        tracing::warn!("The last snapshot was not written: {error}");
+        return;
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(20), written).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(error))) => tracing::warn!("The last snapshot was not written: {error}"),
+        Ok(Err(_)) | Err(_) => tracing::warn!("The last snapshot was not finished in time; the next start reads more of the log"),
+    }
 }
 
 /// Default port of the operator door when `WABI_OPERATOR_PORT` is unset.
@@ -983,10 +1073,109 @@ pub fn operator_door_plan(
     }
 }
 
+/// What reaches the log file. The storage engine's warnings always do: a first
+/// start that rebuilds, a full disk and a skipped commit are only said there.
+/// A level the operator set for everything, or for `wabidb`, is left alone.
+fn log_filter(rust_log: &str) -> tracing_subscriber::EnvFilter {
+    let covers_engine = rust_log
+        .split(',')
+        .map(str::trim)
+        .any(|part| !part.is_empty() && (!part.contains('=') || part.starts_with("wabidb")));
+    let mut filter = tracing_subscriber::EnvFilter::builder().parse_lossy(rust_log);
+    for directive in ["wabi_server=info", "tower_http=debug"] {
+        filter = filter.add_directive(directive.parse().expect("a fixed log directive"));
+    }
+    if !covers_engine {
+        filter = filter.add_directive("wabidb=warn".parse().expect("a fixed log directive"));
+    }
+    filter
+}
+
+/// Say that the database takes no more writes, on the screen and in the log, and
+/// say it again: the disk may have been too full for the first line.
+///
+/// Writing does not start again by itself. After a write that failed half way
+/// the running engine cannot know what reached the disk; a new start reads the
+/// files and finds out.
+fn spawn_storage_watch(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    let state = Arc::downgrade(state);
+    tokio::spawn(async move {
+        let mut said: Option<std::time::Instant> = None;
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let Some(state) = state.upgrade() else { return };
+            let Some(reason) = state.wdb.engine().halt_reason() else { continue };
+            if said.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(600)) {
+                continue;
+            }
+            said = Some(std::time::Instant::now());
+            let told = storage_stopped_text(&reason);
+            tracing::error!("{told}");
+            eprintln!("{told}");
+        }
+    })
+}
+
+fn storage_stopped_text(reason: &str) -> String {
+    let reason = reason.replace("INTERNAL INVARIANT VIOLATED: ", "");
+    format!(
+        "Wabi takes no more messages or changes until it is restarted; reading still works. The database reported: {reason}. \
+         If the disk is full, make room first. Then restart the server. Everything it had confirmed as saved is kept. \
+         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"After a full disk\"."
+    )
+}
+
+/// The listener with `TCP_NODELAY` on every connection it accepts: each part of
+/// an answer leaves at once, also a small one.
+fn answers_at_once(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, fn(&mut tokio::net::TcpStream)> {
+    fn at_once(connection: &mut tokio::net::TcpStream) {
+        if let Err(error) = connection.set_nodelay(true) {
+            tracing::debug!(%error, "TCP_NODELAY could not be set");
+        }
+    }
+    axum::serve::ListenerExt::tap_io(listener, at_once as fn(&mut tokio::net::TcpStream))
+}
+
+#[cfg(test)]
+mod answers_at_once_tests {
+    use super::*;
+    use axum::serve::Listener;
+
+    /// Without it the system holds back the second part of a small answer until
+    /// the first is confirmed, and a client may take 40 ms to confirm: a small
+    /// picture took 46 ms instead of 2, and eight people writing at once got
+    /// half as many messages through (docs/plans/2026-12-23-update-rehearsal.md).
+    #[tokio::test]
+    async fn an_accepted_connection_does_not_hold_small_answers_back() {
+        let listener = TcpListener::from_std(listener::bind_configured("127.0.0.1", 0).unwrap()).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = answers_at_once(listener);
+        let client = tokio::spawn(tokio::net::TcpStream::connect(address));
+        let (accepted, _) = Listener::accept(&mut listener).await;
+        assert!(accepted.nodelay().unwrap());
+        client.await.unwrap().unwrap();
+    }
+}
+
 #[cfg(test)]
 mod operator_door_tests {
     use super::{operator_door_plan, OperatorDoor};
     use std::ffi::OsStr;
+
+    #[test]
+    fn engine_warnings_reach_the_log_unless_the_operator_chose_a_level() {
+        for (rust_log, expected) in
+            [("", "wabidb=warn"), ("wabi_server=debug", "wabidb=warn"), ("wabidb=debug", "wabidb=debug")]
+        {
+            let filter = super::log_filter(rust_log).to_string();
+            assert!(filter.split(',').any(|part| part == expected), "{rust_log:?}: {filter}");
+        }
+        assert!(!super::log_filter("debug").to_string().contains("wabidb"));
+    }
 
     #[test]
     fn operator_door_plan_follows_answer_44() {

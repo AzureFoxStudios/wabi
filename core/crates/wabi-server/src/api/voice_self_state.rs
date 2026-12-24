@@ -11,6 +11,22 @@ use std::{collections::HashMap, sync::{OnceLock, RwLock}};
 pub struct SelfVoiceState {
     pub muted: bool,
     pub deafened: bool,
+    /// `muted` only because the room starts everybody muted. The person did not
+    /// choose it, so it stays behind when they move to another room.
+    pub room_mode: bool,
+}
+
+impl SelfVoiceState {
+    /// What the person chose themselves, to take along into another room.
+    pub fn own(self) -> Self {
+        Self { muted: self.muted && !self.room_mode, deafened: self.deafened, room_mode: false }
+    }
+
+    /// The person's own choice on entering a room.
+    pub fn entering(self, muted_on_entry: bool) -> Self {
+        let own = self.own();
+        Self { muted: own.muted || muted_on_entry, room_mode: muted_on_entry && !own.muted, ..own }
+    }
 }
 
 type StateMap = HashMap<(String, String), SelfVoiceState>;
@@ -40,6 +56,7 @@ pub fn update(
         .or_default();
     if let Some(value) = muted {
         state.muted = value;
+        state.room_mode = false;
     }
     if let Some(value) = deafened {
         state.deafened = value;
@@ -76,8 +93,8 @@ mod tests {
 
     #[test]
     fn self_state_is_scoped_to_channel_and_socket() {
-        set("voice-a", "socket-a", SelfVoiceState { muted: true, deafened: false });
-        set("voice-a", "socket-b", SelfVoiceState { muted: false, deafened: true });
+        set("voice-a", "socket-a", SelfVoiceState { muted: true, ..Default::default() });
+        set("voice-a", "socket-b", SelfVoiceState { deafened: true, ..Default::default() });
         assert!(get("voice-a", "socket-a").muted);
         assert!(!get("voice-a", "socket-a").deafened);
         assert!(!get("voice-a", "socket-b").muted);

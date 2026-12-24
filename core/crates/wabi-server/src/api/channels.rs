@@ -15,9 +15,11 @@ use std::sync::Arc;
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
+use crate::ai_spaces::SpaceMode;
 use wabidb::engine::wabi_store::WabiStore;
 
-fn channel_kind_to_type(kind: wabidb::domain::ChannelKind, asset_storage: bool) -> String {
+/// The kind of a channel in the words the API uses (`channel_type`).
+pub(crate) fn channel_kind_to_type(kind: wabidb::domain::ChannelKind, asset_storage: bool) -> String {
     use wabidb::domain::ChannelKind::*;
     let s = match kind {
         Text => if asset_storage { "lore" } else { "text" },
@@ -48,7 +50,19 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
         description: c.description,
         force_spoiler: c.force_spoiler,
         asset_storage: c.asset_storage || matches!(c.channel_kind, wabidb::domain::ChannelKind::Lore),
+        ai_refused: None,
+        min_role: None,
+        ai_space: None,
+        joined: None,
     }
+}
+
+/// `channel_to_response` for one account: a parent it may not know is left out.
+async fn response_for(state: &AppState, user_id: i64, mut channel: wabidb::domain::Channel) -> ChannelResponse {
+    if crate::channel_access::parent_is_hidden(state, user_id, &channel).await {
+        channel.parent_id = None;
+    }
+    channel_to_response(channel)
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -58,6 +72,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/{id}", axum::routing::get(get_channel))
         .route("/{id}", axum::routing::patch(update_channel))
         .route("/{id}", axum::routing::delete(delete_channel))
+        .route("/ai-states", axum::routing::get(super::room_ai_accounts::states))
+        .route("/{id}/ai-accounts", axum::routing::get(super::room_ai_accounts::accounts))
         .route("/{id}/join", axum::routing::post(join_channel))
         .route("/{id}/retention", axum::routing::get(get_channel_retention_epochs).put(set_channel_retention))
         .route("/{channel_id}/reactions", axum::routing::get(list_channel_reactions))
@@ -79,11 +95,27 @@ struct ChannelResponse {
     force_spoiler: bool,
     #[serde(default)]
     asset_storage: bool,
+    /// Why the AIs asked for with `ai_access` were not let in. The room was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_refused: Option<String>,
+    /// The lowest role and the AI mark a new room was made with, so that an app can
+    /// tell a server that took them from an older one that passed over them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_space: Option<SpaceMode>,
+    /// Voice rooms in the room list only: whether the account asking has joined it, so
+    /// that an app does not ask for the rules of a room that are refused until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joined: Option<bool>,
 }
 
 async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<ChannelListResponse>> {
     let mut channels = crate::channel_access::discoverable_channels(&state, auth.user_id).await?
         .into_iter().map(channel_to_response).collect::<Vec<_>>();
+    for channel in channels.iter_mut().filter(|c| c.channel_type == "voice") {
+        channel.joined = Some(crate::channel_access::is_member(&state, auth.user_id, &channel.id).await?);
+    }
     channels.sort_by_key(|c| c.position);
     Ok(Json(ChannelListResponse { channels }))
 }
@@ -93,6 +125,9 @@ async fn get_channel(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ChannelResponse>> {
+    if crate::channel_access::is_dm_of_others(auth.user_id, &id) {
+        return Err(AppError::Forbidden("Channel access denied".into()));
+    }
     let channel = match state.wdb.get_channel(&id).await
         .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? {
         Some(channel) => channel,
@@ -103,6 +138,22 @@ async fn get_channel(
     if crate::channel_access::is_conversation(channel.channel_kind) {
         crate::channel_access::require_access(&state, auth.user_id, &id).await?;
     } else {
+        // A room's name and description already say what it is about, and any
+        // other refusal would say that it exists: this comes first.
+        if crate::channel_access::closed_to_ai_account(&state, auth.user_id, &channel).await {
+            // To a bot that was never placed there, the room is not there.
+            return Err(if crate::channel_access::is_member(&state, auth.user_id, &id).await? {
+                crate::channel_access::human_space_refusal()
+            } else {
+                AppError::NotFound(format!("Channel {id} not found"))
+            });
+        }
+        if crate::member_ai::room_is_closed(&state, auth.user_id, &channel).await {
+            return Err(AppError::NotFound(format!("Channel {id} not found")));
+        }
+        if crate::channel_access::room_is_secret(&state, auth.user_id, &channel).await? {
+            return Err(AppError::NotFound(format!("Channel {id} not found")));
+        }
         if !crate::channel_access::channel_role_allows(&state, auth.user_id, &id).await? {
             return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
         }
@@ -111,7 +162,7 @@ async fn get_channel(
             return Err(AppError::Forbidden("Banned from this channel".into()));
         }
     }
-    Ok(Json(channel_to_response(channel)))
+    Ok(Json(response_for(&state, auth.user_id, channel).await))
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +175,15 @@ struct CreateChannelRequest {
     asset_storage: bool,
     #[serde(default)]
     force_spoiler: bool,
+    /// Let the AIs connected to the whole server into this new room. Owner only.
+    #[serde(default)]
+    ai_access: bool,
+    /// The lowest role that may open the room, from its first moment on. None: everybody.
+    #[serde(default)]
+    min_role: Option<String>,
+    /// Its own mark as a human or an AI space, from its first moment on.
+    #[serde(default)]
+    ai_space: Option<SpaceMode>,
     #[serde(flatten)]
     parent: CreateChannelParentCompat,
 }
@@ -143,12 +203,80 @@ impl CreateChannelRequest {
 
 fn default_channel_type() -> String { "text".to_string() }
 
+/// The voice rooms inside a voice room follow it when it keeps its chat shorter than they
+/// do, and never keep it longer because of it: a room somebody put there may have its own shorter time. The
+/// breakout rooms known to be open follow both ways, until somebody gives one its own time.
+/// After a restart they are not known any more, and count as any other room inside.
 pub(crate) async fn apply_channel_retention(
     state: &AppState,
     channel_id: &str,
     raw_label: &str,
 ) -> Result<String> {
-    let _guard = state.retention_policy_lock.lock().await;
+    // Asked first: when it cannot be told which rooms follow, nothing changes.
+    let inside = match state.wdb.get_channel(channel_id).await? {
+        Some(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => state.wdb.voice_descendants(channel_id).await?,
+        _ => vec![],
+    };
+    let label = keep_breakout_as(state, channel_id, raw_label).await?;
+    // From now on this one has its own time and is a room like any other.
+    state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).values_mut().for_each(|rooms| rooms.retain(|room| room != channel_id));
+    let breakouts = state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).get(channel_id).cloned().unwrap_or_default();
+    let mut followed = vec![];
+    for room in breakouts.iter().chain(inside.iter().filter(|room| !breakouts.contains(room))) {
+        let guard = state.retention_policy_lock.lock().await;
+        let theirs = retention_label(state, room).await?;
+        if theirs != label && (breakouts.contains(room) || keeps_longer(&theirs, &label)) {
+            apply_to_one_channel(state, &guard, room, &label).await?;
+            followed.push(room.as_str());
+        }
+    }
+    if let Some(io) = state.socket_io() {
+        for room in followed {
+            let payload = serde_json::json!({ "channelId": room, "autoDeleteAfter": label });
+            crate::socketio::emit_to_channel_viewers(&io, state, &[room], None, "channel-updated", &payload).await;
+        }
+    }
+    Ok(label)
+}
+
+/// The time of one room, and of nothing inside it. For a new breakout room: it follows on.
+pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) -> Result<String> {
+    let guard = state.retention_policy_lock.lock().await;
+    apply_to_one_channel(state, &guard, room, label).await
+}
+
+/// Whether a room with the first label keeps messages longer than one with the second.
+fn keeps_longer(one: &str, other: &str) -> bool {
+    let time = |label: &str| match label {
+        "live" => 0,
+        _ => crate::api::retention_policy::timed_ms(label).unwrap_or(u64::MAX),
+    };
+    time(one) > time(other)
+}
+
+/// How long this channel keeps its chat now. Rooms from before exact labels have
+/// only a number of days, or nothing, which means a day.
+pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Result<String> {
+    if let Some(current) = state.channel_auto_delete_label.read().await.get(channel_id).cloned() {
+        return Ok(current);
+    }
+    Ok(match state.wdb.get_channel_retention(channel_id).await? {
+        Some(policy) if policy.days == 0 => "forever".to_string(),
+        Some(policy) => format!("{}d", policy.days),
+        None => "24h".to_string(),
+    })
+}
+
+/// A deleted room has no rule about its chat any more.
+pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str) {
+    let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
+    state.channel_auto_delete_ms.write().await.remove(channel_id);
+    state.channel_auto_delete_label.write().await.remove(channel_id);
+    state.fast_retention_channels.write().await.remove(channel_id);
+}
+
+/// The caller holds `retention_policy_lock`.
+async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::MutexGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
     let raw = raw_label.trim().to_ascii_lowercase();
     let label = if matches!(raw.as_str(), "never" | "off") { "forever".to_string() } else { raw };
     let timer = if matches!(label.as_str(), "live" | "forever") { None } else {
@@ -156,15 +284,7 @@ pub(crate) async fn apply_channel_retention(
             .filter(|ms| *ms > 0 && *ms <= 365 * 86_400_000)
             .ok_or_else(|| AppError::BadRequest("Unsupported retention duration".into()))?)
     };
-    let previous_label = if let Some(current) = state.channel_auto_delete_label.read().await.get(channel_id).cloned() {
-        current
-    } else {
-        match state.wdb.get_channel_retention(channel_id).await? {
-            Some(policy) if policy.days == 0 => "forever".to_string(),
-            Some(policy) => format!("{}d", policy.days),
-            None => "24h".to_string(),
-        }
-    };
+    let previous_label = retention_label(state, channel_id).await?;
     crate::api::retention_policy::compact_empty_epochs(&state.config.data_dir, channel_id, |from, through| {
         Ok(!wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
             &state.wdb.engine().projection_state(), channel_id, from, through, 1,
@@ -199,8 +319,8 @@ async fn get_channel_retention_epochs(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
-    crate::channel_access::require_access(&state, auth.user_id, &id).await?;
-    let epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
+    let mut epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
         Some(epochs) => epochs,
         None => {
             let label = match state.wdb.get_channel_retention(&id).await? {
@@ -211,6 +331,13 @@ async fn get_channel_retention_epochs(
             vec![crate::api::retention_policy::RetentionEpoch { from_micros: 0, label }]
         }
     };
+    if let Some(cutoff) = crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)? {
+        // For somebody who deleted this DM once, the choice that held then is
+        // the first one: when it was changed before is not told.
+        let held = epochs.iter().rposition(|epoch| epoch.from_micros <= cutoff).unwrap_or(0);
+        epochs.drain(..held);
+        epochs[0].from_micros = 0;
+    }
     let epochs = epochs.into_iter().map(|epoch| serde_json::json!({
         "fromMicros": epoch.from_micros,
         "label": epoch.label,
@@ -232,6 +359,9 @@ async fn set_channel_retention(
             "Bots cannot change a room's retention".into(),
         ));
     }
+    if crate::channel_access::is_dm_of_others(auth.user_id, &id) {
+        return Err(AppError::Forbidden("Channel access denied".into()));
+    }
     let channel = match state.wdb.get_channel(&id).await? {
         Some(channel) => channel,
         None if id.starts_with("dm-") => return Err(AppError::Forbidden("Channel access denied".into())),
@@ -242,7 +372,9 @@ async fn set_channel_retention(
         // privilege. It changes every participant's storage, so a timed-out
         // member cannot make it.
         crate::channel_access::require_participation(&state, auth.user_id, &id).await?;
-    } else if !state.is_admin(auth.user_id).await {
+    } else if crate::channel_access::room_is_secret(&state, auth.user_id, &channel).await? {
+        return Err(AppError::NotFound(format!("Channel {id} not found")));
+    } else if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can change community-channel retention".into()));
     }
 
@@ -257,7 +389,9 @@ async fn set_channel_retention(
             // metadata: tell only its members, never every socket.
             match state.wdb.list_channel_members(&id).await {
                 Ok(members) => {
+                    // A person who deleted the DM hears nothing about it.
                     let rooms: Vec<_> = members.into_iter()
+                        .filter(|member| matches!(crate::channel_access::dm_deleted_by(&state, member.user_id as i64, &channel), Ok(false)))
                         .map(|member| format!("user-{}", member.user_id)).collect();
                     if !rooms.is_empty() {
                         let _ = io.to(rooms).emit("channel-updated", &payload).await;
@@ -278,8 +412,12 @@ async fn create_channel(
     auth: AuthUser,
     Json(req): Json<CreateChannelRequest>,
 ) -> Result<Json<ChannelResponse>> {
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can create channels".into()));
+    }
+    // Which rooms an AI reaches is the owner's choice, as in `set_bot_channel_access`.
+    if req.ai_access && (auth.is_bot || !state.is_owner(auth.user_id).await) {
+        return Err(AppError::Forbidden("Only the server owner can let AI into a channel".into()));
     }
     let name = req.name.trim().to_string();
     if name.is_empty() { return Err(AppError::BadRequest("channel name cannot be empty".into())); }
@@ -311,11 +449,50 @@ async fn create_channel(
         return Err(AppError::BadRequest("Use the conversation creation flow to select participants".into()));
     }
     let asset_storage = wants_asset_storage || is_lore;
+    // Checked as `set_channel_gate` and `put_ai_space` check the later change.
+    let min_role = req.min_role.as_deref().filter(|role| !role.is_empty());
+    if min_role.is_some_and(|role| !super::server_center::GATE_ROLES.contains(&role)) {
+        return Err(AppError::BadRequest("Choose no gate, member, moderator, or admin".into()));
+    }
+    if min_role.is_some() && !super::server_center::can_be_gated(channel_kind) {
+        return Err(AppError::BadRequest("Choose an ordinary room; conversations, Welcome, and category folders use separate access rules".into()));
+    }
+    if req.ai_space.is_some() {
+        if !crate::ai_spaces::can_be_marked(channel_kind) {
+            return Err(AppError::BadRequest("Choose an ordinary room; conversations, Welcome, and category folders are never human or AI spaces".into()));
+        }
+        if !state.is_owner(auth.user_id).await && !crate::ai_spaces::may_mark_rooms(&state, auth.user_id).await {
+            return Err(AppError::Forbidden("The owner has not allowed admins to mark rooms".into()));
+        }
+    }
 
     // Reject damaged/invalid defaults before creating discoverable state.
     crate::api::retention_policy::all(&state.config.data_dir)?;
     let default_retention = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
-    let channel_id = state.wdb.create_channel(&name, channel_kind, auth.user_id as u64, req.force_spoiler).await?;
+    // The parent is part of the first stored event: a room made inside a human
+    // voice room is never outside it, not even for a moment.
+    let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    let (name_stored, parent_stored) = (name.clone(), new_parent.clone());
+    let channel_id = {
+        // Deleting a room waits for this, so the parent is still there when the
+        // new room is stored.
+        let membership = state.membership_gate.clone().read_owned().await;
+        if let Some(parent) = new_parent.as_deref() {
+            // A private chat answers like a room that does not exist.
+            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind)) {
+                return Err(AppError::BadRequest("The room or folder to put this in does not exist".into()));
+            }
+        }
+        let (making, actor, min_role) = (state.clone(), auth.user_id, min_role.map(str::to_owned));
+        // In a task of its own: when the caller hangs up in the middle, the room
+        // must not stay without its role.
+        state.instance_operations.spawn(async move {
+            let _membership = membership;
+            super::server_center::make_room(&making, actor, min_role.as_deref(), req.ai_space, |wdb| async move {
+                wdb.create_channel_with_parent(&name_stored, channel_kind, actor as u64, req.force_spoiler, parent_stored.as_deref()).await
+            }).await
+        }).await.map_err(|_| AppError::Internal("The room could not be made".into()))??
+    };
     if let Err(error) = apply_channel_retention(&state, &channel_id, &default_retention).await {
         if let Err(cleanup) = state.wdb.delete_channel(&channel_id, auth.user_id as u64).await {
             tracing::error!(%channel_id, %cleanup, "failed to remove channel after initial retention save failed");
@@ -327,17 +504,18 @@ async fn create_channel(
     }
     state.wdb.add_channel_member(&channel_id, auth.user_id as u64, wabidb::domain::MemberRole::Owner).await?;
     let _ = req.description;
-
-    let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
-    if let Some(parent) = new_parent.as_deref() {
-        if let Err(e) = state.wdb.update_channel(
-            &channel_id,
-            &serde_json::json!({ "parent_id": parent }),
-            auth.user_id as u64,
-        ).await {
-            tracing::warn!(channel_id, parent, error = %e, "failed to set parent_id on new channel");
-        }
-    }
+    // The room exists by now, so a refusal is told and does not undo it.
+    let ai_refused = if req.ai_access {
+        super::bots::let_connected_ais_in(&state, &auth, &channel_id).await.err().map(|error| match error {
+            AppError::BadRequest(why) | AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => why,
+            other => {
+                tracing::warn!(%channel_id, error = %other, "new channel: AI was not let in");
+                "The channel was made, but AI could not be let in. Add it under Server Center > AI.".to_string()
+            }
+        })
+    } else {
+        None
+    };
 
     let lore_channel_id = channel_id.strip_prefix("ch_")
         .and_then(|hex| i64::from_str_radix(hex, 16).ok()).unwrap_or(0);
@@ -374,6 +552,13 @@ async fn create_channel(
     let new_position = max_pos + 1;
     let _ = state.wdb.update_channel(&channel_id, &serde_json::json!({ "position": new_position }), auth.user_id as u64).await;
 
+    // Tell people already signed in that there is a room to fetch. It carries
+    // no name: each app asks for its own list, where the access rules apply.
+    if let Some(io) = state.socket_io() {
+        let created = serde_json::json!({ "channelId": channel_id });
+        crate::socketio::emit_to_channel_viewers(&io, &state, &[channel_id.as_str()], None, "channel-created", &created).await;
+    }
+
     Ok(Json(ChannelResponse {
         id: channel_id,
         name,
@@ -383,6 +568,10 @@ async fn create_channel(
         description: None,
         force_spoiler: req.force_spoiler,
         asset_storage,
+        ai_refused,
+        min_role: min_role.map(str::to_owned),
+        ai_space: req.ai_space,
+        joined: None,
     }))
 }
 
@@ -400,7 +589,7 @@ async fn update_channel(
     Path(id): Path<String>,
     Json(req): Json<UpdateChannelRequest>,
 ) -> Result<Json<ChannelResponse>> {
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can update channels".into()));
     }
     let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
@@ -414,7 +603,7 @@ async fn update_channel(
     if let Some(force) = req.force_spoiler { patch.insert("force_spoiler".to_string(), serde_json::Value::Bool(force)); }
     state.wdb.update_channel(&id, &serde_json::Value::Object(patch), auth.user_id as u64).await?;
     let channel = state.wdb.get_channel(&id).await?.ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
-    Ok(Json(channel_to_response(channel)))
+    Ok(Json(response_for(&state, auth.user_id, channel).await))
 }
 
 async fn delete_channel(
@@ -423,16 +612,38 @@ async fn delete_channel(
     Path(id): Path<String>,
     Query(query): Query<DeleteChannelQuery>,
 ) -> Result<Json<serde_json::Value>> {
+    // Who sees the rooms that may go, worked out before anybody has to wait,
+    // and only for somebody who gets past the first check below.
+    let io = state.socket_io();
+    let seen = match &io {
+        Some(io) if !auth.is_guest && state.is_admin(auth.user_id).await => {
+            let channels = state.wdb.list_channels(None).await?;
+            Some(crate::socketio::rooms_seen(&state, io, None, room_and_all_inside(&channels, &id)).await)
+        }
+        _ => None,
+    };
     // Wait for admitted content operations before retiring their parent.
     let membership = state.membership_gate.clone().write_owned().await;
     let admission = auth.admit_current(&state).await?;
     let operation_state = state.clone();
-    admission
+    // The rooms that are gone, for closing their files after the gate is free.
+    let closing = Arc::new(std::sync::OnceLock::new());
+    let noted = closing.clone();
+    let result = admission
         .run(&operation_state, async move {
             let _membership = membership;
-            if !state.is_admin(auth.user_id).await {
+            if auth.is_guest || !state.is_admin(auth.user_id).await {
                 return Err(AppError::Unauthorized(
                     "only admins can delete channels".into(),
+                ));
+            }
+            // Owner's answer 47. The owner is asked first, so no settings file
+            // can stop them. Read under the membership writer: the save that
+            // switches this off waits for it. Before the DM lookup, so staff
+            // still cannot tell an existing DM from a missing one.
+            if !state.is_owner(auth.user_id).await && !state.admins_may_delete_channels().await {
+                return Err(AppError::Forbidden(
+                    "Only the server owner can delete channels on this server".into(),
                 ));
             }
             let all_channels = state.wdb.list_channels(None).await?;
@@ -444,23 +655,7 @@ async fn delete_channel(
                     "Delete conversations through their dedicated flow".into(),
                 ));
             }
-            let mut deleted_ids = vec![id.clone()];
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for channel in &all_channels {
-                    if channel.is_active
-                        && channel
-                            .parent_id
-                            .as_deref()
-                            .is_some_and(|parent| deleted_ids.iter().any(|id| id == parent))
-                        && !deleted_ids.iter().any(|id| id == &channel.channel_id)
-                    {
-                        deleted_ids.push(channel.channel_id.clone());
-                        changed = true;
-                    }
-                }
-            }
+            let mut deleted_ids = room_and_all_inside(&all_channels, &id);
             for channel in all_channels
                 .iter()
                 .filter(|c| deleted_ids.contains(&c.channel_id))
@@ -493,7 +688,32 @@ async fn delete_channel(
                     "A voice room's breakout rooms cannot be kept when it is deleted. Delete them with it, or move them out first.".into(),
                 ));
             }
+            // Owner's answer G3: whatever is inside a voice room is deleted with it.
+            if query.preserve_children
+                && all_channels.iter().any(|c| {
+                    c.channel_id == id && c.channel_kind == wabidb::domain::ChannelKind::Voice
+                })
+                && deleted_ids.len() > 1
+            {
+                return Err(AppError::BadRequest(
+                    "A voice room's rooms are deleted with it and cannot be kept. Delete it without keeping them.".into(),
+                ));
+            }
+            // Before the rooms inside move out: that changes nothing about who
+            // sees them, and the note then holds without being made again.
+            let seen = match (seen, &io) {
+                (Some(seen), Some(io)) => Some(crate::socketio::confirm_seen(seen, &state, io, &deleted_ids).await),
+                (None, Some(io)) => Some(crate::socketio::rooms_seen(&state, io, None, deleted_ids.clone()).await),
+                _ => None,
+            };
             if query.preserve_children {
+                // A room kept stays a human space if it was in one.
+                let moves: Vec<(&str, Option<&str>)> = all_channels.iter()
+                    .filter(|c| c.is_active && c.parent_id.as_deref() == Some(id.as_str()))
+                    .map(|c| (c.channel_id.as_str(), None))
+                    .collect();
+                crate::ai_spaces::keep_across_moves(&state.config.data_dir, &all_channels, &moves, auth.user_id, true)
+                    .map_err(|refusal| AppError::Conflict(refusal.message().into()))?;
                 let mut root_position = all_channels
                     .iter()
                     .filter(|channel| channel.is_active && channel.parent_id.is_none())
@@ -504,6 +724,8 @@ async fn delete_channel(
                 // Only the deleted room's direct children lose their parent.
                 // Deeper rooms keep theirs: a breakout stays under its voice
                 // room, whose membership and bans still guard it.
+                let mut moved_out = Vec::new();
+                let mut failed = None;
                 for channel_id in deleted_ids.iter().skip(1) {
                     let direct_child = all_channels.iter().any(|channel| {
                         channel.channel_id == *channel_id
@@ -513,40 +735,47 @@ async fn delete_channel(
                     if !direct_child {
                         continue;
                     }
-                    state
+                    if let Err(error) = state
                         .wdb
                         .update_channel(
                             channel_id,
                             &serde_json::json!({ "parent_id": null, "position": root_position }),
                             auth.user_id as u64,
                         )
-                        .await?;
+                        .await
+                    {
+                        failed = Some(error);
+                        break;
+                    }
+                    moved_out.push((channel_id.clone(), root_position));
                     root_position += 1;
+                }
+                // An app drops everything it still finds inside a room that goes.
+                if let (Some(io), Some(seen)) = (&io, &seen) {
+                    crate::socketio::emit_rooms_moved_out(io, &state, seen, &moved_out).await;
+                }
+                if let Some(error) = failed {
+                    return Err(error.into());
                 }
                 deleted_ids.truncate(1);
             }
-            for channel_id in &deleted_ids {
-                state
-                    .wdb
-                    .delete_channel(channel_id, auth.user_id as u64)
-                    .await?;
-                let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
-                state
-                    .channel_auto_delete_ms
-                    .write()
-                    .await
-                    .remove(channel_id);
-                state
-                    .channel_auto_delete_label
-                    .write()
-                    .await
-                    .remove(channel_id);
-                state
-                    .fast_retention_channels
-                    .write()
-                    .await
-                    .remove(channel_id);
+            let guests_saw = crate::socketio::guests_sharing(&state, &deleted_ids, None, &Default::default()).await;
+            // Noted first, so that a stop from here on leaves no file open.
+            let closing = crate::upload_uses::RoomsClosing { rooms: deleted_ids.clone(), deleter: auth.user_id };
+            state.pending_closings.note_rooms(&closing);
+            let _ = noted.set(closing);
+            // Innermost first: should one fail, no room is left without its parent.
+            let mut failed = None;
+            let mut gone = std::collections::HashSet::new();
+            for channel_id in deleted_ids.iter().rev() {
+                if let Err(error) = state.wdb.delete_channel(channel_id, auth.user_id as u64).await {
+                    failed = Some(error);
+                    break;
+                }
+                gone.insert(channel_id.clone());
+                forget_channel_retention(&state, channel_id).await;
             }
+            deleted_ids.retain(|channel_id| gone.contains(channel_id));
             {
                 let mut session = state.session_messages.write().await;
                 for channel_id in &deleted_ids {
@@ -556,20 +785,46 @@ async fn delete_channel(
             for channel_id in &deleted_ids {
                 crate::socketio::remove_board_version(&format!("channel:{}", channel_id));
             }
-            if let Some(io) = state.socket_io() {
-                let _ = io
-                    .broadcast()
-                    .emit(
-                        "channel-deleted",
-                        &serde_json::json!({ "channelId": &id, "channelIds": &deleted_ids }),
-                    )
-                    .await;
+            // Each account hears only of the rooms it saw. When one could not
+            // be deleted, people are still told about those that are gone.
+            if let (Some(io), Some(seen)) = (&io, &seen) {
+                crate::socketio::emit_channels_deleted(io, seen, &id, &deleted_ids);
             }
-            Ok(Json(
-                serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }),
-            ))
+            crate::socketio::announce_hidden_since(&state, guests_saw);
+            if let Some(error) = failed {
+                return Err(error.into());
+            }
+            Ok(serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }))
         })
-        .await
+        .await;
+    // It reads everything stored, so nobody may have to wait for it.
+    let files = match closing.get() {
+        Some(noted) => crate::upload_uses::close_files_of_noted_rooms(&operation_state, noted).await,
+        None => Default::default(),
+    };
+    let mut answer = result?;
+    answer["filesStopped"] = files.stopped.into();
+    answer["filesStillUsed"] = files.still_used.into();
+    // Tried again when the server starts next.
+    answer["filesNotStopped"] = files.not_saved.into();
+    Ok(Json(answer))
+}
+
+/// `id` and every live room inside it, at any depth, outermost first.
+fn room_and_all_inside(channels: &[wabidb::domain::Channel], id: &str) -> Vec<String> {
+    let mut rooms = vec![id.to_string()];
+    let mut next = 0;
+    while next < rooms.len() {
+        let inside: Vec<String> = channels
+            .iter()
+            .filter(|channel| channel.is_active && channel.parent_id.as_deref() == Some(rooms[next].as_str()))
+            .map(|channel| channel.channel_id.clone())
+            .filter(|room| !rooms.contains(room))
+            .collect();
+        rooms.extend(inside);
+        next += 1;
+    }
+    rooms
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -581,6 +836,9 @@ async fn join_channel(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     let user_id = auth.user_id;
+    if crate::channel_access::is_dm_of_others(user_id, &id) {
+        return Err(AppError::Forbidden("Conversation membership required".into()));
+    }
     let channel = match state.wdb.get_channel(&id).await
         .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? {
         Some(channel) => channel,
@@ -588,12 +846,19 @@ async fn join_channel(
         None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
     };
     let already_member = crate::channel_access::is_member(&state, user_id, &id).await?;
+    // Before the answers below, which tell a Project from another room.
+    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
+        return Err(if already_member { crate::channel_access::human_space_refusal() } else { AppError::NotFound(format!("Channel {id} not found")) });
+    }
+    if crate::channel_access::room_is_secret(&state, user_id, &channel).await? {
+        return Err(AppError::NotFound(format!("Channel {id} not found")));
+    }
     let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
     if blacklist.is_channel_banned(&id, user_id).await.is_some() {
         return Err(AppError::Forbidden("Banned from this channel".into()));
     }
     if crate::channel_access::is_conversation(channel.channel_kind) {
-        return if already_member { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
+        return if already_member && !crate::channel_access::dm_deleted_by(&state, user_id, &channel)? { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
     }
     // Bots never join by themselves: the owner grants each channel through
@@ -624,6 +889,7 @@ async fn join_channel(
     }
     state.wdb.add_channel_member(&id, user_id as u64, wabidb::domain::MemberRole::Member).await
         .map_err(|e| AppError::Internal(format!("wdb add_channel_member: {e}")))?;
+    crate::socketio::announce_new_shared_members(&state, &id, user_id);
     Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
 }
 
@@ -632,8 +898,10 @@ async fn list_channel_reactions(
     auth: AuthUser,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>> {
-    crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
+    let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
+    messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut all_reactions = Vec::new();
     for msg in &messages {
         for r in state.wdb.list_reactions(&msg.message_id).await? { all_reactions.push(serde_json::json!(r)); }

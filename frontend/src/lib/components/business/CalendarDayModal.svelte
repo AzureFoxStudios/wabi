@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import BaseModal from '$lib/components/BaseModal.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -26,37 +29,9 @@
 	}
 </script>
 
-<div
-	class="modal-overlay"
-	role="button"
-	tabindex="0"
-	on:click={closeModal}
-	on:keydown={(event) => {
-		const tag = (event.target as HTMLElement).tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-		if (event.key === 'Enter' || event.key === ' ') {
-			event.preventDefault();
-			closeModal();
-		}
-	}}
->
-	<div
-		class="modal day-detail-modal"
-		role="button"
-		tabindex="0"
-		on:click|stopPropagation
-		on:keydown|stopPropagation={(event) => {
-			const tag = (event.target as HTMLElement).tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-			}
-		}}
-	>
-		<div class="modal-header">
-			<h2>{new Date($selectedDate).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
-			<button class="close-btn" on:click={closeModal}>&times;</button>
-		</div>
+<BaseModal isOpen onClose={closeModal} size="md" closeLabel={$_('common.close')} title={new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
+	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
+	<div class="planner-dialog planner"><div class="modal modal--framed day-detail-modal">
 		<div class="day-detail-content">
 			{#if selectedDayEvents.length > 0}
 				<div class="detail-section">
@@ -65,7 +40,7 @@
 						{#each selectedDayEvents as event}
 							<li>
 								<button class="event-detail-item" on:click={() => openEditModal(event)}>
-									<div class="event-color" style="background-color: {event.color || '#5865f2'}"></div>
+									<div class="event-color" style="background-color: {event.color || 'var(--w-mute)'}"></div>
 									<div class="event-details">
 										<span class="event-title">{event.title}</span>
 										<div class="event-meta">
@@ -76,11 +51,11 @@
 											{/if}
 											{#if (event.signatures?.length ?? 0) > 0}
 												<span class="signature" title={$_('day_modal.signed_off', { values: { names: event.signatures!.map((s) => s.name).join(', ') } })}>
-													✍ {event.signatures!.map((s) => s.name).join(', ')}
+													<Icon name="pencil" size={12} /> {event.signatures!.map((s) => s.name).join(', ')}
 												</span>
 											{:else if event.signedBy}
 												<span class="signature" title={$_('day_modal.signed_by', { values: { name: event.signedBy } })}>
-													✍ {event.signedBy}
+													<Icon name="pencil" size={12} /> {event.signedBy}
 												</span>
 											{/if}
 										</div>
@@ -109,7 +84,7 @@
 													<PlannerAvatar
 														name={getPlannerUserName($plannerUserById, taskAssigneeId(task))}
 														color={getPlannerUserColor($plannerUserById, taskAssigneeId(task))}
-														src={getPlannerUserAvatarUrl($plannerUserById, taskAssigneeId(task))}
+														src={shownUrl(getPlannerUserAvatarUrl($plannerUserById, taskAssigneeId(task)))}
 														size="xs"
 													/>
 													<span class="assignee-inline-name">{getPlannerUserName($plannerUserById, taskAssigneeId(task))}</span>
@@ -117,7 +92,6 @@
 											{/if}
 										</div>
 									</div>
-									<span class="task-check" title={$_('day_modal.mark_complete')}>&#10003;</span>
 								</button>
 							</li>
 						{/each}
@@ -130,8 +104,8 @@
 			{/if}
 
 			<button class="add-event-btn" on:click={() => { closeModal(); openAddModal(new Date($selectedDate)); }} disabled={isReadOnly} title={isReadOnly ? $_('sprint_modal.read_only_mode') : $_('day_modal.add_event_day')}>
-				+ {$_('day_modal.add_event')}
+				<Icon name="plus" size={14} />{$_('day_modal.add_event')}
 			</button>
 		</div>
-	</div>
-</div>
+	</div></div>
+</BaseModal>

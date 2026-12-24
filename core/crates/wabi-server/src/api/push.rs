@@ -5,6 +5,8 @@
 //! - GET    /vapid-public-key
 //! - POST   /subscribe     (auth, registered accounts only)
 //! - DELETE /subscribe     (auth)
+//! - POST   /device-status (auth): whether one push address is listed for the
+//!   caller's own account and still gets push; changes nothing
 //! - GET    /preferences   (auth)
 //! - PUT    /preferences   (auth)
 //! - GET    /channels      (auth) — channels with message push on
@@ -51,6 +53,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/vapid-public-key", axum::routing::get(get_vapid_public_key))
         .route("/subscribe", axum::routing::post(subscribe).delete(unsubscribe))
+        .route("/device-status", axum::routing::post(device_status))
         .route("/preferences", axum::routing::get(get_preferences).put(put_preferences))
         .route(
             "/channels",
@@ -205,6 +208,43 @@ async fn unsubscribe(
         return Err(AppError::BadRequest("endpoint or deviceId required".into()));
     }
     Ok(Json(OkResponse { ok: true }))
+}
+
+#[derive(Deserialize)]
+struct DeviceStatusBody {
+    endpoint: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct DeviceStatusResponse {
+    /// This address gets push for the caller's account now.
+    registered: bool,
+    /// The caller's account may use push at all; guests and bots may not.
+    eligible: bool,
+}
+
+/// Whether the caller's own account gets push at one address, by the rule
+/// delivery itself uses. It reads only the caller's own records, so an address
+/// listed for another account and one nobody registered get the same answer.
+/// It never writes: a cut-off record stays until the next delivery deletes it.
+/// It cannot see a refusal by the push service (other VAPID keys, or an
+/// expired address before the service answers "gone").
+async fn device_status(
+    auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<DeviceStatusBody>,
+) -> Result<Json<DeviceStatusResponse>> {
+    let endpoint = body.endpoint.trim();
+    if endpoint.is_empty() || endpoint.len() > MAX_ENDPOINT_LEN {
+        return Err(AppError::BadRequest("invalid push endpoint".into()));
+    }
+    if auth.is_bot || auth.is_guest {
+        return Ok(Json(DeviceStatusResponse::default()));
+    }
+    let registered = judge_subscriptions(&state, auth.user_id)
+        .await
+        .is_some_and(|(keep, _)| keep.iter().any(|record| record.endpoint == endpoint));
+    Ok(Json(DeviceStatusResponse { registered, eligible: true }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -509,6 +549,14 @@ pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &
         debug!("push: skipped user={user_id} kind={kind:?} reason=not_a_registered_account");
         return;
     }
+    // A DM the account deleted wakes nobody. Asked here, when it is sent: the
+    // delete may have come after the message.
+    if matches!(kind, PushKind::DirectMessage)
+        && !matches!(state.conversation_hidden.is_deleted(channel_id, user_id), Ok(false))
+    {
+        debug!("push: skipped user={user_id} kind={kind:?} reason=conversation_deleted");
+        return;
+    }
     let preferences = state.push_store.preferences_for(user_id).await;
     if !kind.allowed(&preferences) {
         debug!("push: skipped user={user_id} kind={kind:?} channel={channel_id} reason=preferences_off");
@@ -553,45 +601,51 @@ pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &
     send_push_to_user(state, user_id, &payload, Urgency::High, kind.ttl_secs(), Some(&topic)).await;
 }
 
-/// The devices of `user_id` that may get push now. None while the account is
-/// banned or inactive, or while ban enforcement is unavailable (those records
-/// are kept). Otherwise every device whose registering session has been
+/// Judge the devices of `user_id` without changing anything: `(keep, cut)`.
+/// None while the account is banned or inactive, or while ban enforcement is
+/// unavailable. `cut` holds every device whose registering session has been
 /// signed out (a sign-out of the account, a staff reset, a ban's sign-out or
-/// sign-everyone-out) is dropped and deleted; a device registered by a later
-/// sign-in stays.
-pub async fn deliverable_subscriptions(state: &AppState, user_id: i64) -> Vec<PushSubscriptionRecord> {
+/// sign-everyone-out); a device registered by a later sign-in is in `keep`.
+async fn judge_subscriptions(
+    state: &AppState,
+    user_id: i64,
+) -> Option<(Vec<PushSubscriptionRecord>, Vec<PushSubscriptionRecord>)> {
     if user_id <= 0 {
-        return Vec::new();
+        return None;
     }
     let Some(blacklist) = state.get_blacklist().await else {
         debug!("push: skipped user={user_id} reason=ban_enforcement_unavailable");
-        return Vec::new();
+        return None;
     };
     if blacklist.is_user_banned(user_id).await.is_some() {
         debug!("push: skipped user={user_id} reason=banned");
-        return Vec::new();
+        return None;
     }
     match state.wdb.get_user(user_id as u64).await {
         Ok(Some(user)) if user.is_active => {}
         _ => {
             debug!("push: skipped user={user_id} reason=account_unavailable");
-            return Vec::new();
+            return None;
         }
     }
     let revocations = state.revocations.read().await;
-    let (keep, cut): (Vec<_>, Vec<_>) = state
-        .push_store
-        .list_for_user(user_id)
-        .await
-        .into_iter()
-        .partition(|record| {
-            !revocations.push_session_cut_off(
-                user_id,
-                &record.session_jti,
-                record.session_iat,
-                record.updated_at_ms,
-            )
-        });
+    Some(state.push_store.list_for_user(user_id).await.into_iter().partition(|record| {
+        !revocations.push_session_cut_off(
+            user_id,
+            &record.session_jti,
+            record.session_iat,
+            record.updated_at_ms,
+        )
+    }))
+}
+
+/// The devices of `user_id` that may get push now (`judge_subscriptions`).
+/// The cut-off ones are deleted; when nothing could be judged, all records
+/// are kept and none is returned.
+pub async fn deliverable_subscriptions(state: &AppState, user_id: i64) -> Vec<PushSubscriptionRecord> {
+    let Some((keep, cut)) = judge_subscriptions(state, user_id).await else {
+        return Vec::new();
+    };
     if !cut.is_empty() {
         // Only records still stored as judged are deleted: a browser that
         // registered again meanwhile with a new sign-in keeps its push.

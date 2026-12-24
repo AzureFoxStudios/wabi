@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Icon from '../ui/Icon.svelte';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { emojis, ensureEmojisLoaded } from '$lib/emoji-store';
@@ -72,66 +74,144 @@
 }} onblur={() => close()} />
 
 <div class="reaction-emoji-select" bind:this={root} role="group" aria-label={$_('reaction_emoji.label')}>
-	<span id={`${id}-label`} class="reaction-emoji-label">{$_('reaction_emoji.label')}</span>
-	<button bind:this={trigger} type="button" class="reaction-emoji-trigger" {disabled}
+	<span id={`${id}-label`} class="w-label">{$_('reaction_emoji.label')}</span>
+	<button bind:this={trigger} type="button" class="w-field reaction-emoji-trigger" {disabled}
 		aria-labelledby={`${id}-label ${id}-value`} aria-expanded={open} aria-controls={`${id}-options`}
 		onclick={toggle} onkeydown={handleKeydown}>
-		{#if selected}<img src={selected.url} alt="" width="24" height="24" />{/if}
+		{#if selected}<img src={shownUrl(selected.url)} alt="" width="20" height="20" />{/if}
 		<span id={`${id}-value`}>{selected ? getReactionEmojiLabel(selected) : value ? $_('reaction_emoji.unavailable') : $_('reaction_emoji.choose')}</span>
-		<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+		<Icon name="chevDown" size={16} />
 	</button>
 	{#if open}
 		<div class="reaction-emoji-picker" id={`${id}-options`}>
-			<label class="reaction-emoji-search">
-				<span>{$_('reaction_emoji.search_label')}</span>
-				<input bind:this={search} type="search" placeholder={$_('reaction_emoji.search_placeholder')} bind:value={query}
-					oninput={() => limit = REACTION_EMOJI_PAGE_SIZE} onkeydown={handleKeydown} />
-			</label>
-			<label class="reaction-emoji-source">
-				<span>{$_('reaction_emoji.source_label')}</span>
-				<select bind:value={source} onchange={() => limit = REACTION_EMOJI_PAGE_SIZE} onkeydown={handleKeydown}>
+			<div class="reaction-emoji-filters">
+				<label class="w-field reaction-emoji-search">
+					<Icon name="search" size={16} />
+					<input bind:this={search} type="search" aria-label={$_('reaction_emoji.search_label')} placeholder={$_('reaction_emoji.search_placeholder')} bind:value={query}
+						oninput={() => limit = REACTION_EMOJI_PAGE_SIZE} onkeydown={handleKeydown} />
+				</label>
+				<select class="w-field reaction-emoji-source" aria-label={$_('reaction_emoji.source_label')} bind:value={source} onchange={() => limit = REACTION_EMOJI_PAGE_SIZE} onkeydown={handleKeydown}>
 					<option value="all">{$_('reaction_emoji.all')}</option><option value="bundled">{$_('reaction_emoji.builtin')}</option><option value="custom">{$_('emoji_picker.filters.custom')}</option>
 				</select>
-			</label>
-			<p class="reaction-emoji-result-count" role="status">{filtered.length === 1 ? $_('reaction_emoji.match_one', { values: { count: filtered.length } }) : $_('reaction_emoji.match_many', { values: { count: filtered.length } })}</p>
+			</div>
 			<div class="reaction-emoji-results" bind:this={results} role="group" aria-label={$_('reaction_emoji.matches_aria')}>
 				{#each visible as emoji (emoji.id)}
 					<button type="button" data-emoji-option aria-pressed={value === emoji.id} onclick={() => select(emoji.id)} onkeydown={handleKeydown}>
-						<img src={emoji.url} alt="" width="24" height="24" loading="lazy" decoding="async" />
+						<img src={shownUrl(emoji.url)} alt="" width="22" height="22" loading="lazy" decoding="async" />
 						<span>{getReactionEmojiLabel(emoji)}</span>
 					</button>
 				{:else}
-					<p class="reaction-emoji-empty">{$emojis.length ? $_('reaction_emoji.no_match') : $_('reaction_emoji.none_loaded')}</p>
+					<p>{$emojis.length ? $_('reaction_emoji.no_match') : $_('reaction_emoji.none_loaded')}</p>
 				{/each}
 				{#if limit < filtered.length}
 					<button type="button" class="reaction-emoji-more" onclick={() => limit += REACTION_EMOJI_PAGE_SIZE} onkeydown={handleKeydown}>{$_('reaction_emoji.show_more', { values: { count: filtered.length - limit } })}</button>
 				{/if}
 			</div>
-			<button type="button" class="reaction-emoji-close" onclick={() => close(true)} onkeydown={handleKeydown}>{$_('login.wizard.step_done')}</button>
+			<div class="reaction-emoji-foot">
+				<span role="status">{filtered.length === 1 ? $_('reaction_emoji.match_one', { values: { count: filtered.length } }) : $_('reaction_emoji.match_many', { values: { count: filtered.length } })}</span>
+				<button type="button" class="w-btn w-btn--sm" onclick={() => close(true)} onkeydown={handleKeydown}>{$_('login.wizard.step_done')}</button>
+			</div>
 		</div>
 	{/if}
 </div>
 
 <style>
-	.reaction-emoji-select { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-	.reaction-emoji-label, label > span { font-size: 0.8rem; font-weight: 500; color: var(--text-secondary); }
-	button, input, select { font: inherit; min-width: 0; max-width: 100%; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-app); color: var(--text-heading); }
-	button, input, select { min-height: 44px; padding: 8px 10px; }
-	button { cursor: pointer; text-align: start; transition: background-color 120ms ease-out, border-color 120ms ease-out; }
-	button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
-	button:disabled { opacity: 0.6; cursor: not-allowed; }
-	button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-	.reaction-emoji-trigger { display: flex; align-items: center; gap: 8px; width: 100%; }
-	.reaction-emoji-trigger > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-	img, svg { flex: none; object-fit: contain; }
-	.reaction-emoji-picker { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface-raised); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); }
-	label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-	.reaction-emoji-result-count { margin: 0; color: var(--text-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-	.reaction-emoji-results { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; }
-	.reaction-emoji-results > button { display: flex; align-items: center; gap: 10px; flex: none; }
-	.reaction-emoji-results > button > span { overflow-wrap: anywhere; }
-	.reaction-emoji-results > button[aria-pressed='true'] { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 12%, var(--surface-base)); }
-	.reaction-emoji-more, .reaction-emoji-close { text-align: center; justify-content: center; }
-	.reaction-emoji-empty { color: var(--text-secondary); font-size: 0.8rem; text-wrap: pretty; margin: 8px 0; }
-	@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+	.reaction-emoji-select {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
+	}
+	.reaction-emoji-trigger {
+		text-align: start;
+		cursor: pointer;
+	}
+	.reaction-emoji-trigger > span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	img {
+		flex: none;
+		object-fit: contain;
+	}
+
+	.reaction-emoji-picker {
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+	}
+	.reaction-emoji-filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		padding: 10px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.reaction-emoji-search {
+		flex: 1 1 200px;
+	}
+	.reaction-emoji-source {
+		flex: 0 1 160px;
+	}
+
+	.reaction-emoji-results {
+		max-height: 260px;
+		padding: 4px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.reaction-emoji-results > button {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		width: 100%;
+		min-height: 34px;
+		padding: 4px 8px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+		text-align: start;
+		cursor: pointer;
+	}
+	.reaction-emoji-results > button:is(:hover, [aria-pressed='true']) {
+		background: var(--w-raise);
+	}
+	.reaction-emoji-results > button:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -2px;
+	}
+	.reaction-emoji-results > button > span {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.reaction-emoji-results > .reaction-emoji-more {
+		color: var(--w-mute);
+	}
+	.reaction-emoji-results > p {
+		margin: 8px;
+		color: var(--w-mute);
+		font: var(--w-t-ui);
+		text-wrap: pretty;
+	}
+
+	.reaction-emoji-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 10px;
+		border-top: var(--w-bw) solid var(--w-line);
+		color: var(--w-faint);
+		font: var(--w-t-caption);
+	}
+
+	@media (pointer: coarse) {
+		.reaction-emoji-results > button {
+			min-height: 44px;
+		}
+	}
 </style>

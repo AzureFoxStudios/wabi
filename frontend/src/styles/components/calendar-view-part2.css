@@ -156,11 +156,6 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
-/* A task row opens the task (CalendarImpl passes the opener); the old hover ✓ is not shown
-   because pressing the row never completes it. */
-.planner .day-detail-content .task-check {
-	display: none;
-}
 .planner .day-detail-content .empty-message {
 	margin: 0;
 	color: var(--w-mute);

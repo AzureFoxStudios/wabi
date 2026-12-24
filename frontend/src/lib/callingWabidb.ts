@@ -15,7 +15,8 @@ import {
 	isMuted,
 	activeGroupCall, activeCallSessionId, activeVoiceChannel
 } from './callingStateStores';
-import { getAuthToken, getStoredDbUserId } from './authSession';
+import { getAuthToken } from './authSession';
+import { callAccountId } from './callIdentity';
 import { getServerUrl } from './serverUrl';
 import { tryRefresh } from './api/authRefresh';
 import { transportWatchdog } from './callingWatchdog';
@@ -32,6 +33,7 @@ import { joinRelayRoom } from './relayRoom';
 import { selectRelayAudio } from './peerAudioPlayback';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { noteRelayCallLive } from './callingDiagnostics';
+import { untilAborted } from './apiRequest';
 
 // WO-1/WO-2 smoke remediation: diagnostics for CallModal's Diag overlay.
 // The relay Map is double-indexed (channel key AND graph id) — dedupe by
@@ -474,8 +476,8 @@ async function doConnectWabidbCall(
 	try {
 		// Use the real authenticated user id instead of a random one so the
 		// wabidb session roster is stable across reconnects.
-		const dbUserId = getStoredDbUserId();
-		const userId: number = dbUserId ?? 0;
+		const userId = callAccountId();
+		if (userId === null) throw new Error('Sign in to join a call');
 		currentUserId = userId;
 		if (!wabidbCallState) {
 			const boundServer = serverUrl.replace(/\/+$/, '');
@@ -533,7 +535,8 @@ async function doConnectWabidbCall(
 				check();
 				try {
 					console.log(`[Wabidb] handshake ${runId} attempt ${attempt + 1}/2`);
-					await stateClient.requestConnect(10000);
+					const connecting = stateClient.requestConnect(10000);
+					await (signal ? untilAborted(connecting, signal) : connecting);
 					check();
 					console.log('[Wabidb] Connected');
 					lastError = null;

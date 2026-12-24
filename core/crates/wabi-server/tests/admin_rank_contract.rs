@@ -168,6 +168,69 @@ async fn only_the_owner_signs_out_every_account() {
     assert_ne!(me(&app, &member_token).await, StatusCode::OK, "the owner's revocation took effect");
 }
 
+/// A stolen owner session alone must not be enough to sign somebody out: the owner
+/// types the password again, as for signing an account or everybody out.
+#[tokio::test]
+async fn the_owner_types_the_password_again_to_revoke_a_session_by_jti() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _, _, member) = seed(&state).await;
+    let app = app(&state);
+    let owner_token = token(&state, owner, "owner-session", false);
+    let member_token = token(&state, member, "member-session", false);
+    let revoke = |stepup: Option<String>| {
+        let (app, bearer) = (app.clone(), owner_token.clone());
+        async move {
+            let body = Some(json!({"jti": "member-session"}));
+            request(&app, "POST", "/admin/revoke/token", &bearer, stepup.as_deref(), body).await
+        }
+    };
+
+    for (proof, stepup) in [
+        ("no password proof", None),
+        ("another account's password proof", Some(token(&state, member, "member-stepup", true))),
+        ("the owner's ordinary token", Some(token(&state, owner, "owner-other-session", false))),
+    ] {
+        let before = applied(&state);
+        let (status, body) = revoke(stepup).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{proof}: {body}");
+        assert_eq!(applied(&state), before, "{proof} wrote something");
+        assert_eq!(me(&app, &member_token).await, StatusCode::OK, "{proof} signed the member out");
+    }
+
+    let (status, body) = revoke(Some(token(&state, owner, "owner-stepup", true))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(me(&app, &member_token).await, StatusCode::UNAUTHORIZED);
+}
+
+/// `signin:<id>` names the entry an ended sign-in leaves behind. Written by hand
+/// with an early expiry, it would stand in the way of the real ending.
+#[tokio::test]
+async fn revoking_by_jti_refuses_an_id_no_token_can_have() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _, _, member) = seed(&state).await;
+    let app = app(&state);
+    let bearer = token(&state, owner, "owner-session", false);
+    let stepup = token(&state, owner, "owner-stepup", true);
+    let sign_in = "0b9a4c1e-5d0f-4a52-9a37-6f1f0d5b7c11";
+    let jti = format!("{sign_in}.7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f");
+    let member_token = token(&state, member, &jti, false);
+    let revoke = |body: Value| request(&app, "POST", "/admin/revoke/token", &bearer, Some(&stepup), Some(body));
+
+    for jti in ["".into(), "  ".into(), format!("signin:{sign_in}"), format!("signin:{jti}")] {
+        let before = applied(&state);
+        let (status, body) = revoke(json!({"jti": jti, "exp": 1})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{jti:?}: {body}");
+        assert_eq!(applied(&state), before, "{jti:?} wrote something");
+    }
+    assert_eq!(me(&app, &member_token).await, StatusCode::OK);
+
+    let (status, body) = revoke(json!({"jti": jti})).await;
+    assert_eq!((status, &body["ended"]), (StatusCode::OK, &json!("sign-in")), "{body}");
+    assert_eq!(me(&app, &member_token).await, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn only_the_owner_revokes_a_session_by_jti() {
     let dir = tempfile::tempdir().unwrap();
@@ -179,6 +242,8 @@ async fn only_the_owner_revokes_a_session_by_jti() {
     let peer_token = token(&state, admin_b, "admin-b-session", false);
     let member_token = token(&state, member, "member-session", false);
 
+    // The admin's own password proof changes nothing: this one is for the owner.
+    let admin_stepup = token(&state, admin_a, "admin-a-stepup", true);
     for (jti, victim) in [("owner-session", &owner_token), ("admin-b-session", &peer_token), ("member-session", &member_token)] {
         let before = applied(&state);
         let (status, body) = request(
@@ -186,7 +251,7 @@ async fn only_the_owner_revokes_a_session_by_jti() {
             "POST",
             "/admin/revoke/token",
             &admin_token,
-            None,
+            Some(&admin_stepup),
             Some(json!({"jti": jti})),
         )
         .await;
@@ -200,7 +265,7 @@ async fn only_the_owner_revokes_a_session_by_jti() {
         "POST",
         "/admin/revoke/token",
         &owner_token,
-        None,
+        Some(&token(&state, owner, "owner-stepup", true)),
         Some(json!({"jti": "member-session"})),
     )
     .await;

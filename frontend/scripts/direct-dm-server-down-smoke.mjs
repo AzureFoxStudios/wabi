@@ -20,9 +20,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { io } from 'socket.io-client';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -159,14 +160,33 @@ try {
 		// Evidence for a connection that never opens: what each side gathered and where it stopped.
 		await context.addInitScript(() => {
 			const Native = window.RTCPeerConnection;
-			const seen = window.__directDmRtc = { candidates: [], states: [] };
+			const seen = window.__directDmRtc = { candidates: [], states: [], channel: [] };
+			// Only the kind of each frame is kept, never its text.
+			const started = performance.now();
+			const note = (what, data) => {
+				let kind = '';
+				try { kind = typeof data === 'string' ? ` ${JSON.parse(data).t}` : ''; } catch { kind = ' not a frame'; }
+				seen.channel.push(`${Math.round(performance.now() - started)}ms ${what}${kind}`);
+			};
+			const watch = (channel) => {
+				for (const name of ['open', 'message', 'closing', 'close', 'error']) channel.addEventListener(name, (event) => note(name, event.data));
+				const send = channel.send.bind(channel);
+				channel.send = (data) => { note(`send while ${channel.readyState}`, data); send(data); };
+				note(`channel while ${channel.readyState}`);
+			};
 			window.RTCPeerConnection = class extends Native {
 				constructor(...args) {
 					super(...args);
+					this.addEventListener('datachannel', (event) => watch(event.channel));
 					this.addEventListener('icecandidate', (event) => { if (event.candidate) seen.candidates.push(`${event.candidate.type} ${event.candidate.protocol} ${event.candidate.address}`); });
 					for (const name of ['iceconnectionstatechange', 'connectionstatechange', 'icegatheringstatechange']) {
 						this.addEventListener(name, () => seen.states.push(`${name}: ${this.iceGatheringState}/${this.iceConnectionState}/${this.connectionState}`));
 					}
+				}
+				createDataChannel(...args) {
+					const channel = super.createDataChannel(...args);
+					watch(channel);
+					return channel;
 				}
 			};
 			window.RTCPeerConnection.generateCertificate = Native.generateCertificate.bind(Native);
@@ -179,7 +199,7 @@ try {
 			localStorage.setItem('notificationsEnabled', 'false');
 		}, { serverUrl: origin, login: account });
 		const page = await context.newPage();
-		page.setDefaultTimeout(30000);
+		page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(90_000);
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
 		return page;
@@ -200,7 +220,7 @@ try {
 	aliceSocket.emit('create-dm', { targetUserId: `user-${bob.user.id}` });
 	const dm = await created;
 	for (const page of [alicePage, bobPage]) {
-		await page.waitForFunction(async (id) => {
+		await waitForState(page, async (id) => {
 			const { channels } = await import('/src/lib/channelStore.ts');
 			let state;
 			channels.subscribe((value) => { state = value; })();
@@ -281,6 +301,10 @@ try {
 		assert.equal(await page.locator('.direct-dm__facts dd[data-pq]').getAttribute('data-pq'), pqLayer, `the ML-KEM layer is ${pqLayer} when the engine ${kem ? 'has' : 'lacks'} ML-KEM`);
 		assert.equal(await factValue(page, 'Route').innerText(), 'Direct (peer-to-peer)');
 	}
+	// The answering side speaks only when spoken to: what it sends first is sometimes lost.
+	const heard = (await bobPage.evaluate(() => window.__directDmRtc.channel)).map((line) => line.replace(/^\d+ms /, ''));
+	const [firstFrame, firstSend] = [heard.findIndex((line) => line.startsWith('message')), heard.findIndex((line) => line.startsWith('send'))];
+	assert.ok(firstFrame >= 0 && firstSend > firstFrame, `Bob answers Alice's first frame: ${heard.join(', ')}`);
 	assert.equal(await factValue(alicePage, 'Your device').innerText(), await factValue(bobPage, 'Their device').innerText(), 'Alice\'s fingerprint is what Bob sees');
 	assert.equal(await factValue(bobPage, 'Your device').innerText(), await factValue(alicePage, 'Their device').innerText(), 'Bob\'s fingerprint is what Alice sees');
 

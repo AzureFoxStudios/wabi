@@ -7,13 +7,24 @@
 //! - POST /api/bot/channel-access — owner-only, grants or removes one channel
 //! - GET  /api/bot/channel-access?botUserId= — owner-only, lists a bot's channels
 //! - POST /api/bot/unprompted — owner-only, allows untriggered posts in one channel
-//! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log
+//! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log, private
+//!   chats masked unless the owner's setting keeps them
+//! - /api/bot/sponsor, /sponsor/share, /sponsors, /sponsors/reset — which member
+//!   pays for a bot; see `super::bot_sponsors`
+//! - /api/bot/member-ai/… — members' own AIs; see `super::member_ai`. No route
+//!   gives anybody a new key for one of those, and a retired one gets no room
+//! - GET  /api/bot/rooms — bot keys only, the community rooms this key opens now
 //!
 //! Create, rotate and a grant (`allow: true`) also need the owner's password
 //! step-up from the last two minutes in `X-Stepup-Token` (question 11).
 //!
-//! Bot chat posts must reply (`replyTo`) to a recent message from a person in
-//! the same channel that @-mentions the bot; see `crate::bot_policy`.
+//! - GET  /api/bot/may-answer?channelId=&replyTo= — bot keys only: what
+//!   send-message would say to an answer now, with nothing taken or logged
+//!
+//! Bot chat posts must reply (`replyTo`) to a recent message in the same
+//! channel that @-mentions the bot; see `crate::bot_policy`. A registered
+//! member can write that message anywhere, another bot only in a room marked as
+//! an AI space and within the owner's limits; see `crate::bot_conversation`.
 //!
 //! A bot token is one credential per bot, but it reaches only the channels the
 //! owner granted: bots cannot join channels themselves and never count as
@@ -25,9 +36,12 @@
 use axum::{extract::State, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
+use super::ai_connect::Member;
+use super::server_center::{SafetyAction, SafetyRule};
 use crate::auth_extractor::{AuthUser, STEPUP_HEADER};
+use crate::bot_conversation::{Call, Floor, Limits, Place};
 use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -50,9 +64,16 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/channel-access",
             axum::routing::get(handle_list_channel_access).post(handle_channel_access),
         )
+        .route("/keys-after-handover", axum::routing::get(handle_keys_after_handover))
+        .route("/keys-after-handover/known", axum::routing::post(handle_keys_known))
         .route("/unprompted", axum::routing::post(handle_unprompted))
         .route("/audit", axum::routing::get(handle_audit))
+        .route("/list", axum::routing::get(handle_list_bots))
+        .route("/rooms", axum::routing::get(handle_list_own_rooms))
         .route("/send-message", axum::routing::post(handle_send_message))
+        .route("/may-answer", axum::routing::get(handle_may_answer))
+        .merge(super::bot_sponsors::routes())
+        .nest("/member-ai", super::member_ai::routes())
         .with_state(state)
 }
 
@@ -85,7 +106,7 @@ struct BotRotateResponse {
 /// The caller's X-Stepup-Token (question 11). Its owner, age and revocation
 /// are checked later, under the owner operation's revocation reader. The
 /// token is never logged.
-fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
+pub(super) fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
     headers
         .get(STEPUP_HEADER)
         .and_then(|value| value.to_str().ok())
@@ -98,8 +119,8 @@ fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
 }
 
 /// Require that the authenticated user is the server owner.
-async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+pub(super) async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(AppError::Forbidden(
             "Only the server owner can manage bots".into(),
         ));
@@ -132,21 +153,50 @@ async fn handle_create(
     // Claiming a name waits for GRANTS, as registration does. Taken before the
     // owner operation so the order matches registration: GRANTS, then the
     // instance gate and owner lock it reaches through claim_ownership.
-    let _grants_guard = super::invites::GRANTS.lock().await;
-    state
+    let grants_guard = super::invites::GRANTS.lock().await;
+    let actor = auth.user_id;
+    let made = state
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+            state.sync_name_rule().await;
             let user_id = state
                 .wdb
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
                 .await?;
-            let (bot_token, _record) = state.bot_registry.create(user_id).await?;
+            state.member_ais.forget_reused(user_id);
+            let (bot_token, _record) = first_key(&state, user_id).await?;
             Ok(Json(BotCreateResponse {
                 bot_user_id: user_id,
                 bot_token,
                 username,
             }))
         })
-        .await
+        .await;
+    drop(grants_guard);
+    if let Ok(Json(bot)) = &made {
+        state.bot_policy.record(AuditEvent::new(bot.bot_user_id, "created").actor(actor)).await;
+    }
+    made
+}
+
+/// The first key of an account that was made a moment ago to be a bot. An account
+/// whose key could not be saved is taken back: otherwise it would keep the name,
+/// and count as a person nobody can sign in as.
+pub(super) async fn first_key(state: &AppState, bot: u64) -> Result<(String, crate::bot_registry::BotRecord)> {
+    match state.bot_registry.create(bot).await {
+        Ok(made) => Ok(made),
+        Err(error) => {
+            tracing::error!(%error, bot, "the key of a new bot could not be saved");
+            take_back(state, bot).await;
+            Err(AppError::ServiceUnavailable("The bot was not made, because its key could not be saved. The server log says why (often the disk is full). Then try again".into()))
+        }
+    }
+}
+
+/// Remove a bot account that was made a moment ago and has written nothing.
+pub(super) async fn take_back(state: &AppState, bot: u64) {
+    if let Err(error) = state.wdb.delete_user(bot).await {
+        tracing::error!(%error, bot, "a bot account that was not finished could not be taken back; it keeps its name and nobody has a key for it");
+    }
 }
 
 /// POST /api/bot/rotate — invalidate a bot's current token and mint a new one.
@@ -164,6 +214,17 @@ async fn handle_rotate(
 
     let result = state
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+            // With its key the owner could write as the member's AI, and a
+            // switched-off one would be on again.
+            match state.member_ais.of(req.bot_user_id) {
+                Ok(None) => {}
+                Ok(Some(_)) => return Err(AppError::Conflict("This AI belongs to a member: nobody gets a key for it. If it was retired or switched off, approve a new request instead".into())),
+                Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
+            }
+            // The request file is lost, but somebody signed it in as their own.
+            if super::member_ai_connect::was_signed_in_by_a_keeper(&state, req.bot_user_id).await {
+                return Err(AppError::Conflict("A member signed this AI in as their own, but bot_requests.json does not name it: put back the right copy of that file. Nobody gets a key for it".into()));
+            }
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -179,6 +240,26 @@ async fn handle_rotate(
         state.bot_policy.record(AuditEvent::new(bot_user_id, "token_rotated").actor(actor)).await;
     }
     result
+}
+
+/// GET /api/bot/keys-after-handover: for a new owner, the bots whose key the
+/// former owner may still have (`crate::owner_handover`). Empty otherwise.
+async fn handle_keys_after_handover(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    Ok(Json(json!({ "bots": crate::owner_handover::old_keys(&state, auth.user_id).await? })))
+}
+
+/// POST /api/bot/keys-after-handover/known: the owner knows, and is not told again.
+async fn handle_keys_known(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    let actor = auth.user_id;
+    state.owner_bot_operation(auth, move |state| async move {
+        state.owner_handover.known(actor).map_err(|error| match error {
+            crate::sidecar_store::SidecarError::Unreadable(_) => AppError::ServiceUnavailable(crate::owner_handover::UNREADABLE.into()),
+            crate::sidecar_store::SidecarError::NotSaved(_) => AppError::Internal("This could not be saved".into()),
+        })?;
+        Ok(Json(json!({ "known": true })))
+    }).await
 }
 
 /// POST /api/bot/disable — revoke a bot's token and disable the account.
@@ -285,6 +366,103 @@ async fn handle_list_channel_access(
     })))
 }
 
+/// The community rooms a bot can open right now, as (id, name, kind). Each room
+/// passes the same decision as the content routes (`channel_access::require_access`:
+/// channel ban, role gate, membership, human space). DMs and groups are left out
+/// without a count or a hint. Call it under the membership gate.
+async fn rooms_open_to(state: &AppState, bot: i64) -> Result<Vec<(String, String, String)>> {
+    let mut rooms = Vec::new();
+    for channel in state.wdb.list_channels(Some(bot as u64)).await? {
+        if crate::channel_access::is_conversation(channel.channel_kind) {
+            continue;
+        }
+        match crate::channel_access::require_access(state, bot, &channel.channel_id).await {
+            Ok(room) => {
+                let kind = super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage);
+                rooms.push((room.channel_id, room.name, kind));
+            }
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(rooms)
+}
+
+/// The rooms an AI connection for the whole server reaches for one member: those
+/// open to its bot that the member can open too. Nothing here is remembered.
+/// Says nothing about the bot's key or a pause; `rooms_shared_with` does.
+pub(super) async fn rooms_shared_by(state: &AppState, bot: i64, member: i64) -> Result<Vec<serde_json::Value>> {
+    let _membership = state.membership_gate.read().await;
+    let mut rooms = rooms_open_to(state, bot).await?;
+    // A fixed order: people read this list, and an AI reads it in pages.
+    rooms.sort_by_cached_key(|(id, name, _)| (name.to_lowercase(), id.clone()));
+    let mut shared = Vec::new();
+    for (id, name, kind) in rooms {
+        match crate::channel_access::require_access(state, member, &id).await {
+            Ok(_) => shared.push(json!({ "id": id, "name": name, "kind": kind })),
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(shared)
+}
+
+/// `rooms_shared_by` for a tool call: the bot's key must still be good and bots
+/// not paused, asked last as in `handle_list_own_rooms`. The member must still
+/// be allowed after the wait for the gate.
+pub(super) async fn rooms_shared_with(state: &AppState, bot: &AuthUser, member: &Member) -> Result<Vec<serde_json::Value>> {
+    let rooms = rooms_shared_by(state, bot.user_id, member.id).await?;
+    member.require_allowed(state).await?;
+    let _current = bot.admit_current(state).await?;
+    Ok(rooms)
+}
+
+/// GET /api/bot/rooms, so an AI connector can offer a choice without guessing ids.
+async fn handle_list_own_rooms(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+) -> Result<Json<serde_json::Value>> {
+    if !auth.is_bot {
+        return Err(AppError::Forbidden("Only bot accounts can use /api/bot/rooms".into()));
+    }
+    let _membership = state.membership_gate.read().await;
+    let rooms: Vec<_> = rooms_open_to(&state, auth.user_id).await?.into_iter()
+        .map(|(id, name, kind)| json!({ "id": id, "name": name, "kind": kind }))
+        .collect();
+    // Last, so a key the owner replaced meanwhile gets no list, and a rotation
+    // waits for none of the room decisions above.
+    let _current = auth.admit_current(&state).await?;
+    Ok(Json(json!({
+        "bot": { "id": auth.user_id, "username": auth.username },
+        "rooms": rooms,
+    })))
+}
+
+/// No AI account is put in a human space, nor in any room while the marks
+/// cannot be read: it would look let in and still be refused everywhere.
+pub(super) async fn refuse_human_space(state: &AppState, channel: &wabidb::domain::Channel) -> Result<()> {
+    if crate::ai_spaces::load(&state.config.data_dir).is_err() {
+        return Err(AppError::Conflict("The human space settings cannot be read, so no bot can be let in; reset or repair them first".into()));
+    }
+    if crate::ai_spaces::is_human_space(state, channel).await {
+        return Err(AppError::BadRequest("This is a human space; make it an AI space before letting a bot in".into()));
+    }
+    Ok(())
+}
+
+/// Take a bot out of a community room; false when it was not in it. A later grant
+/// starts trigger-only again. Call it under the writer of the membership gate.
+pub(super) async fn take_out(state: &Arc<AppState>, bot: u64, channel_id: &str) -> Result<bool> {
+    let member = crate::channel_access::is_member(state, bot as i64, channel_id).await?;
+    if member {
+        state.wdb.remove_channel_member(channel_id, bot).await?;
+        crate::socketio::announce_hidden_after_loss(state, vec![channel_id.to_owned()], Some(bot as i64), Default::default());
+    }
+    state.bot_policy.set_unprompted(bot, channel_id, false).await
+        .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
+    Ok(member)
+}
+
 async fn set_bot_channel_access(
     state: Arc<AppState>,
     auth: AuthUser,
@@ -321,16 +499,22 @@ async fn set_bot_channel_access(
     if projects_only && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
         return Err(AppError::BadRequest("Bot project access requires a Planning or Project channel".into()));
     }
+    // Placing an AI account in a human space would promise access it does not
+    // get. Taking one out always works.
+    if req.allow {
+        refuse_human_space(&state, &channel).await?;
+        match state.member_ais.of(req.bot_user_id) {
+            Ok(Some(ai)) if ai.retired => return Err(AppError::Conflict("This AI was retired; approve a new request instead".into())),
+            Ok(_) => {}
+            Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
+        }
+    }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
         state.wdb.add_channel_member(&req.channel_id, req.bot_user_id, wabidb::domain::MemberRole::Member).await?;
-    } else if !req.allow && member {
-        state.wdb.remove_channel_member(&req.channel_id, req.bot_user_id).await?;
-    }
-    if !req.allow {
-        // A later re-grant starts trigger-only again.
-        state.bot_policy.set_unprompted(req.bot_user_id, &req.channel_id, false).await
-            .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
+        crate::socketio::announce_new_shared_members(&state, &req.channel_id, req.bot_user_id as i64);
+    } else if !req.allow {
+        take_out(&state, req.bot_user_id, &req.channel_id).await?;
     }
     Ok(Json(json!({ "botUserId": req.bot_user_id, "channelId": req.channel_id, "allowed": req.allow })))
     };
@@ -343,6 +527,34 @@ async fn set_bot_channel_access(
         state.bot_policy.record(AuditEvent::new(bot_user_id, event).channel(&channel_id).actor(actor)).await;
     }
     result
+}
+
+/// Let the AIs connected to the whole server into a room the owner is just
+/// making. Unlike `set_bot_channel_access` this asks for no password again: the
+/// room is new and empty, and the owner let these AIs onto the server with their
+/// password. Call it only for a room made in the same request.
+pub(super) async fn let_connected_ais_in(state: &Arc<AppState>, auth: &AuthUser, channel_id: &str) -> Result<()> {
+    let membership = state.membership_gate.clone().write_owned().await;
+    let (actor, channel_id) = (auth.user_id, channel_id.to_owned());
+    state.owner_bot_operation(auth.clone(), move |state| async move {
+        let _membership = membership;
+        let channel = state.wdb.get_channel(&channel_id).await?.ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+        refuse_human_space(&state, &channel).await?;
+        let mut any = false;
+        for (connection, _) in state.ai_connections.reaching(&crate::ai_connections::Reach::WholeServer).await {
+            let bot = connection.bot_user_id;
+            if !super::ai_connect::bot_works(&state, &connection).await? {
+                continue;
+            }
+            any = true;
+            if !crate::channel_access::is_member(&state, bot as i64, &channel_id).await? {
+                state.wdb.add_channel_member(&channel_id, bot, wabidb::domain::MemberRole::Member).await?;
+                crate::socketio::announce_new_shared_members(&state, &channel_id, bot as i64);
+                state.bot_policy.record(AuditEvent::new(bot, "channel_granted").channel(&channel_id).actor(actor)).await;
+            }
+        }
+        if any { Ok(()) } else { Err(AppError::BadRequest("No AI is connected to this server yet. Connect one under Server Center > AI.".into())) }
+    }).await
 }
 
 /// POST /api/bot/unprompted — owner allows (or stops allowing) one bot to post
@@ -405,8 +617,23 @@ struct BotAuditQuery {
     limit: Option<usize>,
 }
 
+/// GET /api/bot/list — owner-only: every bot of the server by name, and whether it
+/// is switched off (its key opens nothing, but its account and its log stay).
+async fn handle_list_bots(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    let off = state.bot_registry.switched_off().await;
+    let mut bots = Vec::new();
+    for id in state.bot_registry.ids() {
+        let name = state.wdb.get_user(id).await?.map(|user| user.username);
+        bots.push(json!({ "botUserId": id, "username": name, "switchedOff": off.contains(&id) }));
+    }
+    Ok(Json(json!({ "bots": bots })))
+}
+
 /// GET /api/bot/audit?botUserId=&limit= — owner-only: the newest audit
-/// entries for one bot (default 100, at most 1000), oldest first.
+/// entries for one bot (default 100, at most 1000), oldest first. DMs and
+/// groups appear only as "a private chat", without ids, unless the owner's
+/// `bot_activity_log` setting keeps the ids; the file holds them either way.
 async fn handle_audit(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -421,7 +648,31 @@ async fn handle_audit(
         .read_audit(query.bot_user_id, query.limit.unwrap_or(100))
         .await
         .map_err(|error| AppError::Internal(format!("bot audit: {error}")))?;
-    Ok(Json(json!({ "botUserId": query.bot_user_id, "entries": entries })))
+    if state.bot_log_keeps_private_chat_ids().await {
+        return Ok(Json(json!({ "botUserId": query.bot_user_id, "entries": entries, "privateChatIds": "kept" })));
+    }
+    let strings = |entries: &[serde_json::Value], key: &str| -> std::collections::HashSet<String> {
+        entries.iter().filter_map(|entry| entry[key].as_str().map(str::to_owned)).collect()
+    };
+    let mut private_ids = std::collections::HashSet::new();
+    for id in strings(&entries, "channelId") {
+        if crate::channel_access::is_private_chat_id(&state, &id).await? {
+            private_ids.insert(id);
+        }
+    }
+    // An entry of an ordinary room can name a message of a private chat: a
+    // refused post keeps whatever the bot sent. A removed message still counts.
+    let mut private_message_ids = std::collections::HashSet::new();
+    for id in strings(&entries, "replyTo").into_iter().chain(strings(&entries, "messageId")) {
+        if let Some(message) = state.wdb.get_message_typed(&id).await? {
+            if crate::channel_access::is_private_chat_id(&state, &message.channel_id).await? {
+                private_ids.insert(message.channel_id);
+                private_message_ids.insert(id);
+            }
+        }
+    }
+    let entries = crate::bot_policy::mask_private_chats(entries, &private_ids, &private_message_ids);
+    Ok(Json(json!({ "botUserId": query.bot_user_id, "entries": entries, "privateChatIds": "masked" })))
 }
 
 /// POST /api/bot/send-message — send a message as the authenticated bot.
@@ -431,10 +682,92 @@ async fn handle_audit(
 /// over the live Socket.IO layer so connected clients receive it in real
 /// time, and fires webhook delivery (H1b).
 async fn handle_send_message(
-    state: State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Json(req): Json<BotSendMessageRequest>,
 ) -> Result<Json<BotSendMessageResponse>> {
+    post_as_bot(state, auth, req, None).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MayAnswerQuery {
+    channel_id: String,
+    reply_to: String,
+}
+
+/// GET /api/bot/may-answer — whether this bot could answer a message now.
+async fn handle_may_answer(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    axum::extract::Query(query): axum::extract::Query<MayAnswerQuery>,
+) -> Result<Json<serde_json::Value>> {
+    let reason = may_answer(&state, &auth, &query.channel_id, &query.reply_to, None).await?;
+    Ok(Json(json!({ "allowed": reason.is_none(), "reason": reason })))
+}
+
+/// Why `post_as_bot` would refuse an answer to this message now, or `None`. The
+/// same checks in the same order, but nothing is taken, counted or logged, and
+/// people's messages do not wait for it. The text of the answer is not known
+/// here, so a word filter can still stop it.
+pub(super) async fn may_answer(
+    state: &AppState,
+    auth: &AuthUser,
+    channel_id: &str,
+    reply_to: &str,
+    member: Option<Member>,
+) -> Result<Option<String>> {
+    if !auth.is_bot {
+        return Err(AppError::Forbidden("Only bot accounts can use /api/bot/may-answer".into()));
+    }
+    if !state.bot_conversations.may_check(auth.user_id as u64, crate::bot_policy::now_micros()) {
+        return Err(AppError::TooManyRequests("Too many checks; wait a minute".into()));
+    }
+    let _membership = state.membership_gate.clone().read_owned().await;
+    let answer = Answer { channel_id, reply_to: Some(reply_to), text: None };
+    match authorize_bot_post(state, auth, answer, member).await {
+        Ok(_) => Ok(None),
+        Err(
+            AppError::Forbidden(why) | AppError::Restricted { message: why, .. }
+            | AppError::BadRequest(why) | AppError::NotFound(why) | AppError::Conflict(why),
+        ) => Ok(Some(why)),
+        Err(error) => Err(error),
+    }
+}
+
+/// The private chat of an AI with the member whose sign-in it works with
+/// (`ai_private_chat`). Never true for a bot that posts with its own key.
+fn in_own_chat(bot: u64, channel_id: &str, member: Option<Member>) -> bool {
+    member.is_some_and(|member| channel_id == super::ai_private_chat::chat_id(member.id, bot as i64))
+}
+
+/// `handle_send_message`, also for an AI invite: then `member` is the person
+/// whose sign-in the AI works with. The post needs their right to write there
+/// as well, checked under the same lock, and the bot log names them.
+///
+/// It runs as its own task: a caller that hangs up while the message is being
+/// stored must not get its place in the conversation back.
+pub(super) async fn post_as_bot(
+    state: Arc<AppState>,
+    auth: AuthUser,
+    req: BotSendMessageRequest,
+    member: Option<Member>,
+) -> Result<Json<BotSendMessageResponse>> {
+    tokio::spawn(store_bot_post(state, auth, req, member))
+        .await
+        .map_err(|error| AppError::Internal(format!("bot post task failed: {error}")))?
+}
+
+async fn store_bot_post(
+    state: Arc<AppState>,
+    auth: AuthUser,
+    req: BotSendMessageRequest,
+    member: Option<Member>,
+) -> Result<Json<BotSendMessageResponse>> {
+    let by_member = |event: AuditEvent| match member {
+        Some(member) => event.actor(member.id),
+        None => event,
+    };
     if !auth.is_bot {
         return Err(AppError::Forbidden(
             "Only bot accounts can use /api/bot/send-message".into(),
@@ -453,26 +786,27 @@ async fn handle_send_message(
     // retention -> credential, so a rotation or disable never waits on a post
     // that is itself waiting for retention.
     // Reuse the same WDB write path as REST /api/messages.
-    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
+    let answer = Answer { channel_id: &req.channel_id, reply_to: req.reply_to.as_deref(), text: Some(&req.content) };
+    let Admitted { credential, retention: retention_guard, place, flag } = match authorize_bot_post(&state, &auth, answer, member).await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
             state
                 .bot_policy
-                .record(
+                .record_repeatable(by_member(
                     AuditEvent::new(sender_id, "post_refused")
                         .channel(&req.channel_id)
                         .reply_to(req.reply_to.as_deref())
                         .reason(&error.to_string()),
-                )
+                ))
                 .await;
             return Err(error);
         }
     };
-    let created_at_micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0);
+    // Held until the people in the room have been told, as a person's message
+    // does: a DM deleted at this moment is deleted after they were, not between.
+    let publication = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
+    let created_at_micros = state.wdb.now_in(&req.channel_id);
 
     let channel_force_spoiler = state
         .wdb
@@ -488,19 +822,20 @@ async fn handle_send_message(
         .wdb
         .send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[])
         .await?;
+    // Before the lock goes, so that the next post sees this one counted.
+    if let Some(place) = place {
+        place.posted(&message_id);
+    }
     drop(retention_guard);
     drop(credential);
     drop(membership);
-    state
-        .bot_policy
-        .record(
-            AuditEvent::new(sender_id, "post")
-                .channel(&req.channel_id)
-                .message(&message_id)
-                .reply_to(req.reply_to.as_deref()),
-        )
-        .await;
 
+    let posted = by_member(
+        AuditEvent::new(sender_id, "post")
+            .channel(&req.channel_id)
+            .message(&message_id)
+            .reply_to(req.reply_to.as_deref()),
+    );
     let message_view = json!({
         "id": message_id.clone(),
         "user": sender_username,
@@ -513,22 +848,41 @@ async fn handle_send_message(
         "isBot": true,
     });
 
+    // As for a person's private message: every device of the member hears it,
+    // also with the chat closed, and their phone is woken with the AI's name and
+    // no text. No webhook gets a private chat.
+    if let Some(member) = member.filter(|_| in_own_chat(sender_id, &req.channel_id, member)) {
+        if let Some(io) = state.socket_io() {
+            let _ = io.to(format!("user-{}", member.id)).emit("message", &json!({ "channelId": &req.channel_id, "message": message_view })).await;
+        }
+        drop(publication);
+        state.bot_policy.record(posted).await;
+        report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
+        super::push::spawn_notify(state.clone(), member.id, super::push::PushKind::DirectMessage, sender_username.clone(), req.channel_id.clone());
+        return Ok(Json(BotSendMessageResponse {
+            message_id,
+            channel_id: req.channel_id,
+            content: req.content,
+            username: sender_username,
+            is_bot: true,
+        }));
+    }
+
     // Broadcast to all connected socket clients in the channel.
     let msg_payload = json!({
         "channelId": &req.channel_id,
         "message": message_view,
     });
     if let Some(io) = state.socket_io() {
-        let ch = req.channel_id.clone();
-        let payload = msg_payload.clone();
-        tokio::spawn(async move {
-            let _ = io.to(ch).emit("message", &payload).await;
-        });
+        let _ = io.to(req.channel_id.clone()).emit("message", &msg_payload).await;
     }
+    drop(publication);
+    state.bot_policy.record(posted).await;
+    report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
 
     // H1b: fire webhook delivery for this message.
-    crate::bot_delivery::spawn_message_created_delivery(
-        state.wdb.clone(),
+    crate::bot_delivery::deliver_unless_human_space(
+        &state,
         req.channel_id.clone(),
         crate::bot_delivery::MessageCreatedPayload {
             channel_id: req.channel_id.clone(),
@@ -537,7 +891,8 @@ async fn handle_send_message(
             author: sender_username.clone(),
             timestamp: created_at_micros / 1000,
         },
-    );
+    )
+    .await;
 
     Ok(Json(BotSendMessageResponse {
         message_id,
@@ -546,6 +901,14 @@ async fn handle_send_message(
         username: sender_username,
         is_bot: true,
     }))
+}
+
+/// The report a flagging word filter opens for a stored bot post. Call it with
+/// every lock given back.
+async fn report_flag(state: &AppState, flag: Option<SafetyRule>, channel_id: &str, message_id: &str, bot: u64, name: &str) -> Result<()> {
+    let Some(rule) = flag else { return Ok(()) };
+    super::server_center::record_safety_flag(state, channel_id, message_id, bot as i64, name, &rule).await
+        .map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))
 }
 
 /// Ensure the Hermes service bot exists and return its token.
@@ -570,6 +933,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         .map_err(|e| AppError::Internal(format!("bcrypt error: {e}")))?;
     // Claiming a name waits for GRANTS, as registration does.
     let grants_guard = super::invites::GRANTS.lock().await;
+    state.sync_name_rule().await;
     let user_id = state
         .wdb
         .create_user(
@@ -580,7 +944,9 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         .await
         .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
     drop(grants_guard);
-    let (_token, _) = state.bot_registry.create(user_id).await?;
+    state.member_ais.forget_reused(user_id);
+    let (_token, _) = first_key(state, user_id).await?;
+    state.bot_policy.record(AuditEvent::new(user_id, "created")).await;
     tracing::info!(
         "[bot:hermes] registered hermes-bot account (id={})",
         user_id
@@ -588,103 +954,392 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
     Ok(format!("user-{}", user_id))
 }
 
+/// A member's AI does not say what the server's word filters stop the member
+/// from saying. The text is only refused: neither the member nor the bot, which
+/// works for other members too, is timed out or banned for words an AI chose. A
+/// filter that only flags is the answer: the post is stored and reported.
+/// The owner is not filtered in chat either.
+///
+/// The member's private chat with their AI counts as private: filters stay out of
+/// it unless the owner switched them on for private chats.
+async fn require_unfiltered(state: &AppState, member: i64, content: &str, private: bool) -> Result<Option<SafetyRule>> {
+    if state.is_owner(member).await
+        || super::server_center::safety_treatment(state, member, true).await == super::server_center::SafetyTreatment::Skip
+    {
+        return Ok(None);
+    }
+    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
+        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
+    match rule {
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
+            // In the words the member would get (`messages::send_message`): the
+            // name of a rule may be a note for staff.
+            Err(AppError::Forbidden(match rule.reason {
+                Some(reason) if !matches!(rule.action, SafetyAction::Delete) => reason,
+                None if !matches!(rule.action, SafetyAction::Delete) => format!("Safety rule: {}", rule.name),
+                _ => format!("Message blocked by server safety rule: {}", rule.name),
+            }))
+        }
+        flag => Ok(flag),
+    }
+}
+
+/// The word filters for a bot that posts with its own key: as for a member's
+/// message, whoever made the bot. Gives back the rule of a post that is only
+/// flagged. A timeout or ban is the bot's own; staff end the timeout like a person's.
+///
+/// Call it before the bot's credential is held: ending what the bot has open asks
+/// more than that allows. A room the server cannot read is never looked at.
+async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: i64, content: &str) -> Result<Option<SafetyRule>> {
+    let room = channel.channel_id.as_str();
+    if super::e2ee::room_blocks_server_content(&state.config.data_dir, room)
+        .map_err(|error| AppError::Internal(format!("Encryption state could not be checked; bot post refused: {error}")))?
+    {
+        return Ok(None);
+    }
+    let private = crate::channel_access::is_conversation(channel.channel_kind);
+    let Some(rule) = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
+        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?
+    else {
+        return Ok(None);
+    };
+    let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
+    let restrict = async |until: Option<u64>| {
+        let list = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
+        list.restrict_channel_by_rule(room, bot, &reason, until).await
+            .map_err(|error| AppError::Internal(format!("safety restriction could not be saved: {error}")))
+    };
+    Err(AppError::Forbidden(match rule.action {
+        SafetyAction::Flag => return Ok(Some(rule)),
+        SafetyAction::Delete => format!("Message blocked by server safety rule: {}", rule.name),
+        SafetyAction::Warn => reason,
+        SafetyAction::Timeout => {
+            let minutes = super::server_center::safety_timeout_minutes(&rule);
+            restrict(Some(chrono::Utc::now().timestamp() as u64 + minutes * 60)).await?;
+            format!("Timed out for {minutes} minute(s): {reason}")
+        }
+        SafetyAction::Ban => {
+            restrict(None).await?;
+            format!("Banned from this channel: {reason}")
+        }
+    }))
+}
+
+/// A post as `authorize_bot_post` looks at it. `text` is `None` for a bot that
+/// only asks whether it may answer.
+#[derive(Clone, Copy)]
+struct Answer<'a> {
+    channel_id: &'a str,
+    reply_to: Option<&'a str>,
+    text: Option<&'a str>,
+}
+
+/// What a post holds until it is stored. The last three are `None` for a question.
+struct Admitted<'a> {
+    credential: crate::auth_extractor::CurrentAuthorizationGuard,
+    retention: Option<tokio::sync::MutexGuard<'a, ()>>,
+    place: Option<Place<'a>>,
+    /// A word filter that lets the post through and reports it.
+    flag: Option<SafetyRule>,
+}
+
+/// The retention lock, and behind it the member's sign-in checked and the bot's key held.
+/// See `authorize_bot_post` for why neither is waited for under the lock.
+async fn lock_and_credential<'a>(
+    state: &'a AppState,
+    auth: &AuthUser,
+    member: Option<Member>,
+) -> Result<(tokio::sync::MutexGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
+    // Each turn waits for a change to end, so many are only needed while keys or
+    // sign-ins change without a pause.
+    for _ in 0..200 {
+        let retention = state.retention_policy_lock.lock().await;
+        let signed_in = match member {
+            Some(member) => member.try_require_allowed(state).await.transpose()?,
+            None => Some(()),
+        };
+        if signed_in.is_some() {
+            if let Some(credential) = auth.try_admit_current_bot(state).await.transpose()? {
+                return Ok((retention, credential));
+            }
+        }
+        drop(retention);
+        if let Some(member) = member {
+            member.require_allowed(state).await?;
+        }
+        drop(auth.admit_current(state).await?);
+    }
+    Err(AppError::ServiceUnavailable("The server is busy; try again in a moment".into()))
+}
+
 /// Every check a bot post must pass before it is stored: channel access,
 /// moderation, the current credential, encryption, retention mode, and the
 /// trigger rule. Call under the membership gate. On success the caller holds
 /// the returned credential and retention guards until the commit. Retention
 /// is taken before the credential, so a rotation or disable never waits on a
-/// post that is itself waiting for retention. Once the credential is held,
+/// post that is itself waiting for retention. Everybody else holds a sign-in or
+/// a key when they come to the retention lock. So whoever has that lock never
+/// waits for one of those: it is tried, and when somebody is changing it, the
+/// lock is let go and all of this begins again (`lock_and_credential`). Once the credential is held,
 /// nothing here may take the bot registry lock again (`admit_current`,
 /// `BotRegistry::authenticate`): that reader would wait for ever behind a
 /// rotation or disable queued on the held one. `is_bot`, and the role checks
 /// that use it, do not take that lock.
+///
+/// A question (`text: None`) meets the same checks, but takes no place and not
+/// the retention lock, which people's messages wait for.
 async fn authorize_bot_post<'a>(
     state: &'a AppState,
     auth: &AuthUser,
-    req: &BotSendMessageRequest,
-) -> Result<(
-    crate::auth_extractor::CurrentAuthorizationGuard,
-    tokio::sync::MutexGuard<'a, ()>,
-)> {
-    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist
-        .is_channel_timed_out(&req.channel_id, auth.user_id)
-        .await
-        .is_some()
-    {
-        return Err(AppError::Forbidden(
-            "Bot is timed out in this channel".into(),
-        ));
+    answer: Answer<'_>,
+    member: Option<Member>,
+) -> Result<Admitted<'a>> {
+    let channel_id = answer.channel_id;
+    let own_chat = in_own_chat(auth.user_id as u64, channel_id, member);
+    let mut flag = None;
+    // A member's own AI is asked about as a bot with its own key: its keeper is part
+    // of every check of it, and no rank of theirs lifts a word filter.
+    let person = member.filter(|member| member.keeps.is_none());
+    if let Some(member) = person {
+        crate::channel_access::require_chat_participation(state, member.id, channel_id).await?;
+        if let Some(text) = answer.text {
+            flag = require_unfiltered(state, member.id, text, own_chat).await?;
+        }
     }
+    // A member's AI is told about the bot, not about the member.
+    let about_the_bot = |error| match error {
+        AppError::Restricted { code, message, until } => {
+            AppError::Restricted { code, message: message.replacen("You are", "Bot is", 1), until }
+        }
+        other => other,
+    };
+    let channel = crate::channel_access::require_participation(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     // Answer 14: bots hold no staff rank, so they never post in an
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
-    let retention_guard = state.retention_policy_lock.lock().await;
-    let credential = auth.admit_current(state).await?;
-    crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
+    if let (None, Some(text)) = (person, answer.text) {
+        flag = apply_bot_word_filters(state, &channel, auth.user_id, text).await?;
+    }
+    // Read before the retention lock: these may read files and many messages.
+    let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
+    let ai_talk = match answer.reply_to {
+        Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message).await?,
+        _ => Err(ONLY_A_PERSON),
+    };
+    let (retention, credential) = match answer.text {
+        Some(_) => {
+            let (retention, credential) = lock_and_credential(state, auth, member).await?;
+            (Some(retention), credential)
+        }
+        None => {
+            if let Some(member) = member {
+                member.require_allowed(state).await?;
+            }
+            (None, auth.admit_current(state).await?)
+        }
+    };
+    // After the last long wait.
+    if let Some(member) = person {
+        crate::channel_access::require_unrestricted(state, member.id, channel_id).await?;
+    }
+    crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
+    crate::api::e2ee::require_bot_post_allowed(state, &credential, channel_id).await?;
     if state
         .channel_auto_delete_label
         .read()
         .await
-        .get(&req.channel_id)
+        .get(channel_id)
         .is_some_and(|label| label == "live")
     {
         return Err(AppError::BadRequest(
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));
     }
-    require_trigger(
-        state,
-        &credential,
-        auth.user_id as u64,
-        &req.channel_id,
-        channel.channel_kind,
-        req.reply_to.as_deref(),
-    )
-    .await?;
-    Ok((credential, retention_guard))
+    let bot = auth.user_id as u64;
+    let call = if own_chat {
+        Call::None
+    } else {
+        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, &ai_talk, person.map(|person| person.id as u64)).await?
+    };
+    let now = crate::bot_policy::now_micros();
+    let refuse = |why: &str| AppError::Forbidden(why.into());
+    let place = match answer.text {
+        Some(_) => Some(state.bot_conversations.take(bot, channel_id, call, now).map_err(refuse)?),
+        None => {
+            state.bot_conversations.look(bot, channel_id, call, now).map_err(refuse)?;
+            None
+        }
+    };
+    // Checked again when the message is stored; asked here so that a question
+    // gets the same answer.
+    match state.wdb.require_local_room_owner(channel_id, "send_message") {
+        Ok(()) => {}
+        Err(wabidb::error::WabiError::Validation { .. }) => {
+            return Err(AppError::Conflict("This room is assigned to another node and cannot accept a write here".into()));
+        }
+        Err(error) => return Err(AppError::Wdb(error)),
+    }
+    Ok(Admitted { credential, retention, place, flag })
 }
 
-/// A bot may post only in reply to a recent message from a person, in the
-/// same channel, that @-mentions the bot, unless the owner allowed
-/// unprompted posts for this bot in this channel. Text the bot read in one
-/// channel therefore cannot make it post anywhere a person did not call it.
-/// A DM or group never takes the exception, even one stored before the
-/// route refused it there.
-async fn require_trigger(
+const ONLY_A_PERSON: &str = "Only a person's message can trigger a bot post";
+const NOT_MARKED: &str = "Only a person's message can trigger a bot post here: AIs answer each other only in a room that is marked as an AI space";
+const SWITCHED_OFF: &str = "Only a person's message can trigger a bot post: the server owner has turned off that AIs answer each other";
+
+/// Whether the text @-mentions this bot.
+fn is_called(bot: &wabidb::domain::User, text: &str) -> bool {
+    std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref()).any(|name| crate::bot_policy::mentions(text, name))
+}
+
+/// What an answer to an AI's message is held to, or why no AI's message may be
+/// answered here.
+/// Last: whether the owner lets members' AIs call their own.
+type AiTalk = std::result::Result<(Limits, Floor, bool), &'static str>;
+
+/// Whether AIs may answer each other in this room, and what its latest messages
+/// say about whose turn it is. Reads files and up to a hundred messages with
+/// their authors, so call it before the retention lock. A message of a person
+/// needs none of that.
+async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, message: &str) -> Result<AiTalk> {
+    const READ: usize = 100;
+    let Some(call) = state.wdb.get_message_typed(message).await?.filter(|found| found.channel_id == channel.channel_id) else {
+        return Ok(Err(ONLY_A_PERSON));
+    };
+    if !state.bot_registry.is_bot(call.author_user_id).await || crate::channel_access::is_conversation(channel.channel_kind) {
+        return Ok(Err(ONLY_A_PERSON));
+    }
+    if !crate::ai_spaces::is_marked_ai_space(state, channel) {
+        return Ok(Err(NOT_MARKED));
+    }
+    // One switch for all AIs. Whose may call whose is asked in `require_trigger`.
+    let crate::state::AiTalkPolicy { on, members_call_owners, limits } = state.ai_talk_policy().await;
+    if !on {
+        return Ok(Err(SWITCHED_OFF));
+    }
+    // Reading the room is the costly part. A bot that tries again and again what
+    // is refused anyway does not cause it: the later checks say why, and with an
+    // unknown floor nothing gets past them.
+    let now = crate::bot_policy::now_micros();
+    let at = call.created_at_micros;
+    let calls = !call.is_deleted
+        && now - at <= crate::bot_policy::TRIGGER_MAX_AGE_MICROS
+        && state.wdb.get_user(bot).await?.is_some_and(|bot| is_called(&bot, &call.content));
+    let first = Call::Ai { message, at, limits, floor: &Floor::default() };
+    if !calls || !matches!(state.bot_conversations.look(bot, &channel.channel_id, first, now), Ok(()) | Err(crate::bot_conversation::WAIT_FOR_PERSON)) {
+        return Ok(Ok((limits, Floor::unknown(), members_call_owners)));
+    }
+    let posts_so_far = state.bot_conversations.posts_so_far(&channel.channel_id);
+    let messages = state.wdb.list_messages_typed(&channel.channel_id, READ as u64).await?;
+    let (mut people, mut bots) = (HashSet::new(), HashSet::new());
+    for author in messages.iter().map(|message| message.author_user_id).collect::<HashSet<_>>() {
+        if state.bot_registry.is_bot(author).await {
+            bots.insert(author);
+        } else if state.wdb.get_user(author).await?.is_some_and(|user| !crate::guest_departure::is_guest_row(&user)) {
+            people.insert(author);
+        }
+    }
+    let messages: Vec<_> = messages.iter().map(|message| (message.author_user_id, message.created_at_micros)).collect();
+    Ok(Ok((limits, crate::bot_conversation::floor(posts_so_far, &messages, READ, &people, &bots), members_call_owners)))
+}
+
+/// A bot may post only in reply to a recent message, in the same channel, that
+/// @-mentions the bot, unless the owner allowed unprompted posts for this bot in
+/// this channel. Text the bot read in one channel therefore cannot make it post
+/// anywhere it was not called. With the exception a post needs no call, but a
+/// message it names must still be one of this channel. A DM or group never takes
+/// the exception, even one stored before the route refused it there. The one
+/// private chat that takes posts without a call is that of an AI with the member
+/// it works for, which does not come here.
+///
+/// A registered member's message is a call. A guest's never is, nor is one
+/// whose author is gone or cannot write in the room any more; a bot with the exception could still answer a guest by
+/// posting without `replyTo`. Another bot's message is a call only where
+/// `ai_talk` says so.
+#[allow(clippy::too_many_arguments)]
+async fn require_trigger<'a>(
     state: &AppState,
     credential: &crate::auth_extractor::CurrentAuthorizationGuard,
     bot_user_id: u64,
-    channel_id: &str,
-    kind: wabidb::domain::ChannelKind,
-    reply_to: Option<&str>,
-) -> Result<()> {
-    if !crate::channel_access::is_conversation(kind) && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
-        return Ok(());
-    }
+    channel: &wabidb::domain::Channel,
+    reply_to: Option<&'a str>,
+    hidden_before: Option<i64>,
+    ai_talk: &'a AiTalk,
+    invited: Option<u64>,
+) -> Result<Call<'a>> {
+    let channel_id = channel.channel_id.as_str();
+    let unprompted = !crate::channel_access::is_conversation(channel.channel_kind)
+        && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await;
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));
     let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) else {
+        if unprompted {
+            return Ok(Call::None);
+        }
         return refuse("Bot posts must reply (replyTo) to a recent message that @-mentions the bot");
     };
     // Missing and other-channel triggers get the same answer, so a bot cannot
-    // probe which message IDs exist elsewhere.
+    // probe which message IDs exist elsewhere. So does one written while the
+    // room was a human space, which the bot may not read either.
     let Some(trigger) = state
         .wdb
         .get_message_typed(reply_to)
         .await?
-        .filter(|message| !message.is_deleted && message.channel_id == channel_id)
+        .filter(|message| !message.is_deleted && message.channel_id == channel_id
+            && !crate::ai_spaces::is_hidden(hidden_before, message.created_at_micros))
     else {
         return refuse("The trigger message is not in this channel");
     };
-    if trigger.author_user_id == bot_user_id || credential.is_bot_user(state, trigger.author_user_id).await {
-        return refuse("Only a person's message can trigger a bot post");
+    let by_bot = credential.is_bot_user(state, trigger.author_user_id).await;
+    let by_invite = by_bot && state.ai_connections.speaks_as(trigger.author_user_id as i64).await;
+    // Also with the exception: it is for posts that nobody called for, not for
+    // answers that somebody else's AI would pay for.
+    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot, by_invite, matches!(ai_talk, Ok((.., true))), invited);
+    if unprompted {
+        if let Some(why) = not_theirs {
+            // Where AIs do not answer each other at all, that is the reason, not a switch.
+            return refuse(match ai_talk {
+                Err(first) if why == crate::member_ai_wake::NOT_THE_OWNERS => first,
+                _ => why,
+            });
+        }
+        // Nor may a guest use up what a member pays for, or an author who is gone.
+        if !by_bot && !matches!(state.member_ais.of(bot_user_id), Ok(None)) {
+            let author = state.wdb.get_user(trigger.author_user_id).await?;
+            if author.is_none_or(|author| crate::guest_departure::is_guest_row(&author)) {
+                return refuse("A guest's message cannot call a bot");
+            }
+        }
+        // Somebody pays for this one. The server's own may still name such a message, as
+        // a moderation bot does: nobody called for that post.
+        if !matches!((state.member_ais.of(bot_user_id), state.bot_sponsors.marked(bot_user_id)), (Ok(None), Ok(None)))
+            && crate::member_ai_wake::caller_is_out(state, bot_user_id, reply_to, trigger.author_user_id, by_bot, invited, channel_id).await?
+        {
+            return refuse(crate::member_ai_wake::CALLER_IS_OUT);
+        }
+        return Ok(if by_bot { Call::UnlimitedAnswerToAi(reply_to) } else { Call::None });
     }
-    let age = crate::bot_policy::now_micros() - trigger.created_at_micros;
-    if age > crate::bot_policy::TRIGGER_MAX_AGE_MICROS {
+    if trigger.author_user_id == bot_user_id {
+        return refuse(ONLY_A_PERSON);
+    }
+    let limited = match (by_bot, ai_talk) {
+        (false, _) => None,
+        (true, Ok(limited)) => Some(limited),
+        (true, Err(why)) => return refuse(why),
+    };
+    if !by_bot {
+        match state.wdb.get_user(trigger.author_user_id).await? {
+            None => return refuse("The trigger message's author no longer exists"),
+            Some(author) if crate::guest_departure::is_guest_row(&author) => return refuse("A guest's message cannot call a bot"),
+            Some(_) => {}
+        }
+    }
+    if let Some(why) = not_theirs {
+        return refuse(why);
+    }
+    if crate::member_ai_wake::caller_is_out(state, bot_user_id, reply_to, trigger.author_user_id, by_bot, invited, channel_id).await? {
+        return refuse(crate::member_ai_wake::CALLER_IS_OUT);
+    }
+    let at = trigger.created_at_micros;
+    if crate::bot_policy::now_micros() - at > crate::bot_policy::TRIGGER_MAX_AGE_MICROS {
         return refuse("The trigger message is too old (15 minute limit)");
     }
     let bot = state
@@ -692,34 +1347,32 @@ async fn require_trigger(
         .get_user(bot_user_id)
         .await?
         .ok_or_else(|| AppError::Forbidden("Bot account is unavailable".into()))?;
-    let mentioned = crate::bot_policy::mentions(&trigger.content, &bot.username)
-        || bot
-            .handle
-            .as_deref()
-            .is_some_and(|handle| crate::bot_policy::mentions(&trigger.content, handle));
-    if !mentioned {
+    if !is_called(&bot, &trigger.content) {
         return refuse("The trigger message does not @-mention this bot");
     }
-    Ok(())
+    Ok(match limited {
+        None => Call::Person { message: reply_to, at },
+        Some((limits, floor, _)) => Call::Ai { message: reply_to, at, limits: *limits, floor },
+    })
 }
 
 #[derive(Debug, Deserialize)]
-struct BotSendMessageRequest {
+pub(super) struct BotSendMessageRequest {
     channel_id: String,
     content: String,
     message_type: Option<String>,
     #[serde(default)]
     is_spoiler: bool,
-    /// The message this post answers: a recent message from a person in the
-    /// same channel that @-mentions the bot.
+    /// The message this post answers: a recent message in the same channel
+    /// that @-mentions the bot.
     #[serde(default, alias = "replyTo")]
     reply_to: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BotSendMessageResponse {
-    message_id: String,
+pub(super) struct BotSendMessageResponse {
+    pub(super) message_id: String,
     channel_id: String,
     content: String,
     username: String,

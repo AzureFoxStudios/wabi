@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';
@@ -154,7 +156,8 @@
 	$: activeMapLayer =
 		stageMapLayers.find((layer) => layer.id === selectedLayerId) || stageMapLayers[0] || null;
 	$: mapImageUrl = resolvePlaceAssetUrl(activeMapLayer?.imageUrl || stagePlace?.mapImageUrl);
-	$: modelUrl = resolvePlaceAssetUrl(stagePlace?.modelUrl);
+	// Plain: the viewer remembers a model by it, and signs it when it loads.
+	$: modelUrl = resolvePlaceAssetUrl(stagePlace?.modelUrl) && plainUploadUrl(resolvePlaceAssetUrl(stagePlace?.modelUrl)!);
 	$: surfaceHasCustom = Boolean(mapImageUrl);
 	$: surfaceHasOsm = Boolean(embedUrl);
 	$: allStagePois = stagePlace?.pois || [];
@@ -318,9 +321,8 @@
 		setEditorSnapshot();
 	}
 
-	function maybeDiscardDraft(): boolean {
-		if (!editorDirty) return true;
-		return window.confirm($_('map.confirm_discard'));
+	async function maybeDiscardDraft(): Promise<boolean> {
+		return !editorDirty || (await confirmAction({ ...splitQuestion($_('map.confirm_discard')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true }));
 	}
 
 	async function hydrateWorkspace(): Promise<void> {
@@ -353,7 +355,7 @@
 		}
 	}
 	async function selectPlace(place: PlaceRecord): Promise<void> {
-		if (!maybeDiscardDraft()) return;
+		if (!(await maybeDiscardDraft())) return;
 		loadError = '';
 		try {
 			if (preview) previewPlace = place; else await focusMapPlace(place.id);
@@ -528,8 +530,8 @@
 		updateDraftField('mapRotation', String(viewRotation));
 	}
 
-	function beginNewPlace(): void {
-		if (!maybeDiscardDraft()) return;
+	async function beginNewPlace(): Promise<void> {
+		if (!(await maybeDiscardDraft())) return;
 		editorMode = 'new';
 		placeDraft = createEmptyPlaceDraft();
 		selectedDraftLayerIndex = -1;
@@ -539,9 +541,9 @@
 		setEditorSnapshot();
 	}
 
-	function beginEditingCurrentPlace(): void {
+	async function beginEditingCurrentPlace(): Promise<void> {
 		if (!activePlace) return;
-		if (!maybeDiscardDraft()) return;
+		if (!(await maybeDiscardDraft())) return;
 		editorMode = 'edit';
 		seedEditorFromPlace(activePlace);
 	}
@@ -580,8 +582,8 @@
 		latitudeInput?.select();
 	}
 
-	function cancelEditing(): void {
-		if (!maybeDiscardDraft()) return;
+	async function cancelEditing(): Promise<void> {
+		if (!(await maybeDiscardDraft())) return;
 		editorMode = 'view';
 		seedEditorFromPlace(activePlace);
 	}
@@ -609,14 +611,13 @@
 	}
 
 	async function deleteCurrentPlaceRecord(): Promise<void> {
-		if (!canManagePlaces || deleteBusy || !activePlace) return;
-		if (!window.confirm($_('map.confirm_delete', { values: { name: activePlace.name } }))) {
-			return;
-		}
+		const place = activePlace;
+		if (!canManagePlaces || deleteBusy || !place) return;
+		if (!(await confirmAction({ ...splitQuestion($_('map.confirm_delete', { values: { name: place.name } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true })) || deleteBusy) return;
 		deleteBusy = true;
 		loadError = '';
 		try {
-			await deletePlace(activePlace.id);
+			await deletePlace(place.id);
 			editorMode = 'view';
 			await loadPlaceRegistry(true);
 			const nextFocus = await ensureMapFocus(null);
@@ -666,10 +667,10 @@
 		syncPrimaryLayerFields();
 	}
 
-	function removeDraftMapLayer(index: number): void {
+	async function removeDraftMapLayer(index: number): Promise<void> {
 		const target = placeDraft.mapLayers[index];
 		if (!target) return;
-		if (!window.confirm($_('map.confirm_remove_layer', { values: { name: target.name || `#${index + 1}` } }))) return;
+		if (!(await confirmAction({ ...splitQuestion($_('map.confirm_remove_layer', { values: { name: target.name || `#${index + 1}` } })), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
 		const removedLayerId = normalizeKey(target.id || target.name || target.floor || '');
 		const nextLayers = placeDraft.mapLayers.slice();
 		nextLayers.splice(index, 1);
@@ -728,10 +729,10 @@
 		nextPois[index] = { ...nextPois[index], [field]: value };
 		placeDraft = { ...placeDraft, pois: nextPois };
 	}
-	function removeDraftPoi(index: number): void {
+	async function removeDraftPoi(index: number): Promise<void> {
 		const target = placeDraft.pois[index];
 		if (!target) return;
-		if (!window.confirm($_('map.confirm_remove_poi', { values: { name: target.name || `#${index + 1}` } }))) return;
+		if (!(await confirmAction({ ...splitQuestion($_('map.confirm_remove_poi', { values: { name: target.name || `#${index + 1}` } })), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
 		const nextPois = placeDraft.pois.slice();
 		nextPois.splice(index, 1);
 		placeDraft = { ...placeDraft, pois: nextPois };
@@ -844,7 +845,7 @@
 
 <div class="map-workspace {variant}" class:map-first={editorMode === 'view' && !isCompactLayout}>
 	{#if !isCompactLayout}
-	<button class="places-toggle" type="button" aria-expanded={placesOpen} on:click={() => placesOpen = !placesOpen}>{$_('map.places')} {visiblePlaces.length ? `(${visiblePlaces.length})` : ''}</button>
+	<button class="w-btn places-toggle" type="button" aria-expanded={placesOpen} on:click={() => placesOpen = !placesOpen}>{$_('map.places')} {visiblePlaces.length ? `(${visiblePlaces.length})` : ''}</button>
 	<div class="places-flyout" class:places-open={placesOpen || editorMode !== 'view'}>
 	<MapPlaceSidebar
 		{variant}
@@ -868,12 +869,11 @@
 	<div class="map-stage">
 		{#if isCompactLayout}
 			<MapCompactToolbar
-				{searchQuery}
+				bind:searchQuery
 				{compactPlaceSuggestions}
 				{activePlace}
 				{editorMode}
 				{normalizedQuery}
-				on:searchChange={(event) => (searchQuery = event.detail)}
 				on:selectPlace={(event) => void selectPlace(event.detail)}
 			/>
 		{/if}
@@ -923,9 +923,9 @@
 							</label>
 						{/if}
 						{#if surfaceHasCustom && surfaceHasOsm}
-							<div class="surface-toggle" role="tablist" aria-label={$_('map.surface_selector')}>
-								<button type="button" class:active={surfaceMode === 'custom'} on:click={() => (surfaceMode = 'custom')}>{$_('emoji_picker.filters.custom')}</button>
-								<button type="button" class:active={surfaceMode === 'osm'} on:click={() => (surfaceMode = 'osm')}>{$_('map.surface_osm')}</button>
+							<div class="w-seg" role="group" aria-label={$_('map.surface_selector')}>
+								<button type="button" aria-pressed={surfaceMode === 'custom'} on:click={() => (surfaceMode = 'custom')}>{$_('emoji_picker.filters.custom')}</button>
+								<button type="button" aria-pressed={surfaceMode === 'osm'} on:click={() => (surfaceMode = 'osm')}>{$_('map.surface_osm')}</button>
 							</div>
 						{/if}
 					</div>
@@ -980,9 +980,9 @@
 
 							{#if editorMode === 'view'}
 								<div class="editor-actions">
-									<button class="ghost-button" type="button" on:click={beginNewPlace}>{$_('map.new_place')}</button>
-									<button class="ghost-button" type="button" on:click={beginEditingCurrentPlace} disabled={!activePlace}>{$_('map.edit_current')}</button>
-									<button class="ghost-button danger" type="button" on:click={() => void deleteCurrentPlaceRecord()} disabled={!activePlace || deleteBusy}>
+									<button class="w-btn w-btn--sm" type="button" on:click={beginNewPlace}>{$_('map.new_place')}</button>
+									<button class="w-btn w-btn--sm" type="button" on:click={beginEditingCurrentPlace} disabled={!activePlace}>{$_('map.edit_current')}</button>
+									<button class="w-btn w-btn--danger w-btn--sm" type="button" on:click={() => void deleteCurrentPlaceRecord()} disabled={!activePlace || deleteBusy}>
 										{deleteBusy ? $_('map.deleting') : $_('admin.actions.delete')}
 									</button>
 								</div>
@@ -1022,7 +1022,7 @@
 								<div class="detail-card nested-card poi-editor-card">
 									<div class="editor-header">
 										<h4>{$_('map.map_layers')}</h4>
-										<button class="ghost-button" type="button" on:click={addDraftMapLayer}>{$_('map.add_layer')}</button>
+										<button class="w-btn w-btn--sm" type="button" on:click={addDraftMapLayer}>{$_('map.add_layer')}</button>
 									</div>
 									<input bind:this={mapUploadInput} class="hidden-input" type="file" accept="image/*" on:change={handleMapUploadChange} />
 									{#if placeDraft.mapLayers.length === 0}
@@ -1036,8 +1036,8 @@
 														<small>{layer.floor || (layer.imageUrl ? $_('map.custom_art_ready') : $_('map.no_image'))}</small>
 													</button>
 													<div class="poi-editor-actions">
-														<button class="ghost-button" type="button" on:click={() => duplicateDraftMapLayer(index)}>{$_('map.duplicate')}</button>
-														<button class="ghost-button danger" type="button" on:click={() => removeDraftMapLayer(index)}>{$_('profile_settings.remove')}</button>
+														<button class="w-btn w-btn--sm" type="button" on:click={() => duplicateDraftMapLayer(index)}>{$_('map.duplicate')}</button>
+														<button class="w-btn w-btn--danger w-btn--sm" type="button" on:click={() => removeDraftMapLayer(index)}>{$_('profile_settings.remove')}</button>
 													</div>
 												</div>
 											{/each}
@@ -1054,9 +1054,9 @@
 										</div>
 
 										<div class="upload-row">
-											<button class="ghost-button" type="button" on:click={triggerMapUploadPicker} disabled={uploadBusy}>{uploadBusy ? $_('message_content.uploading_ellipsis') : $_('map.upload_layer_art')}</button>
-											<button class="ghost-button" type="button" on:click={clearMapImage} disabled={!selectedDraftLayer.imageUrl}>{$_('map.clear_layer_art')}</button>
-											<button class="ghost-button" type="button" on:click={syncDraftRotationToView}>{$_('map.use_view_angle')}</button>
+											<button class="w-btn w-btn--sm" type="button" on:click={triggerMapUploadPicker} disabled={uploadBusy}>{uploadBusy ? $_('message_content.uploading_ellipsis') : $_('map.upload_layer_art')}</button>
+											<button class="w-btn w-btn--sm" type="button" on:click={clearMapImage} disabled={!selectedDraftLayer.imageUrl}>{$_('map.clear_layer_art')}</button>
+											<button class="w-btn w-btn--sm" type="button" on:click={syncDraftRotationToView}>{$_('map.use_view_angle')}</button>
 										</div>
 									{/if}
 								</div>
@@ -1064,7 +1064,7 @@
 								<div class="detail-card nested-card poi-editor-card">
 									<div class="editor-header">
 										<h4>{$_('map.poi_editor')}</h4>
-										<button class="ghost-button" type="button" on:click={addDraftPoi}>{$_('map.add_poi')}</button>
+										<button class="w-btn w-btn--sm" type="button" on:click={addDraftPoi}>{$_('map.add_poi')}</button>
 									</div>
 									{#if placeDraft.pois.length === 0}
 										<p class="state-message">{$_('map.no_pois')}</p>
@@ -1077,9 +1077,9 @@
 														<small>{poi.layerId || $_('map.all_layers')} | {poi.x && poi.y ? `${poi.x}, ${poi.y}` : $_('map.unplaced')}</small>
 													</button>
 													<div class="poi-editor-actions">
-														<button class="ghost-button" type="button" on:click={() => startPoiPlacement(index)} disabled={!selectedDraftLayer || !selectedDraftLayer.imageUrl}>{$_('message_content.place_label')}</button>
-														<button class="ghost-button" type="button" on:click={() => duplicateDraftPoi(index)}>{$_('map.duplicate')}</button>
-														<button class="ghost-button danger" type="button" on:click={() => removeDraftPoi(index)}>{$_('profile_settings.remove')}</button>
+														<button class="w-btn w-btn--sm" type="button" on:click={() => startPoiPlacement(index)} disabled={!selectedDraftLayer || !selectedDraftLayer.imageUrl}>{$_('message_content.place_label')}</button>
+														<button class="w-btn w-btn--sm" type="button" on:click={() => duplicateDraftPoi(index)}>{$_('map.duplicate')}</button>
+														<button class="w-btn w-btn--danger w-btn--sm" type="button" on:click={() => removeDraftPoi(index)}>{$_('profile_settings.remove')}</button>
 													</div>
 												</div>
 											{/each}
@@ -1104,10 +1104,10 @@
 								</div>
 
 								<div class="editor-actions final-actions">
-									<button class="ghost-button" type="button" on:click={cancelEditing}>{$_('common.cancel')}</button>
-									<button class="ghost-button" type="button" on:click={() => void saveCurrentPlace()} disabled={!canSaveDraft}>{saveBusy ? $_('donation_config.saving') : $_('map.save_place')}</button>
+									<button class="w-btn w-btn--sm" type="button" on:click={cancelEditing}>{$_('common.cancel')}</button>
+									<button class="w-btn w-btn--sm" type="button" on:click={() => void saveCurrentPlace()} disabled={!canSaveDraft}>{saveBusy ? $_('donation_config.saving') : $_('map.save_place')}</button>
 										{#if editorMode === 'edit' && activePlace}
-											<button class="ghost-button danger" type="button" on:click={() => void deleteCurrentPlaceRecord()} disabled={deleteBusy}>{deleteBusy ? $_('map.deleting') : $_('admin.actions.delete')}</button>
+											<button class="w-btn w-btn--danger w-btn--sm" type="button" on:click={() => void deleteCurrentPlaceRecord()} disabled={deleteBusy}>{deleteBusy ? $_('map.deleting') : $_('admin.actions.delete')}</button>
 										{/if}
 									</div>
 								{/if}
@@ -1122,12 +1122,46 @@
 </div>
 
 <style>
- .map-workspace.map-first { display: flex; position: relative; background: var(--bg-primary); }
- .map-first .map-stage { flex: 1; padding: 0; }
- .places-toggle { display: none; }
- .map-first .places-toggle { display: block; position: absolute; top: 16px; left: 16px; z-index: 6; min-height: 40px; padding: 8px 16px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-primary); color: var(--text-heading); box-shadow: 0 4px 20px #0003; cursor: pointer; }
- .map-first .places-flyout { display: none; position: absolute; top: 64px; left: 16px; bottom: 16px; width: min(320px, calc(100% - 80px)); overflow: auto; z-index: 6; border-radius: 12px; box-shadow: 0 8px 30px #0004; background: var(--bg-primary); }
- .map-first .places-flyout.places-open { display: block; }
- .map-first :global(.map-sidebar) { background: var(--bg-primary); }
- .map-first :global(.stage-header) { padding-left: 130px; padding-right: 64px; }
+	/* The street map is the home: places slide over it from their button. */
+	.map-workspace.map-first {
+		position: relative;
+		display: flex;
+	}
+	.map-first .map-stage {
+		flex: 1;
+	}
+	.places-toggle {
+		display: none;
+	}
+	.map-first .places-toggle {
+		position: absolute;
+		inset-block-start: 12px;
+		inset-inline-start: 12px;
+		z-index: 7;
+		display: inline-flex;
+		background: var(--w-bg);
+	}
+	.map-first .places-flyout {
+		position: absolute;
+		inset-block: 52px 12px;
+		inset-inline-start: 12px;
+		z-index: 6;
+		display: none;
+		width: min(320px, calc(100% - 80px));
+		overflow: auto;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-lg);
+		background: var(--w-bg);
+		box-shadow: var(--w-shadow);
+	}
+	.map-first .places-flyout.places-open {
+		display: block;
+	}
+	.map-first :global(.map-sidebar) {
+		border: 0;
+	}
+	/* The places button floats over the first corner; the header starts clear of it. */
+	.map-first :global(.place-header) {
+		padding-inline-start: 140px;
+	}
 </style>

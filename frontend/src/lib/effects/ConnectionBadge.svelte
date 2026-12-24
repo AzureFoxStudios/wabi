@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
+	import { _ } from '$lib/i18n';
 	import { connectionState, type ConnectionState } from '$lib/socketConnectionState';
 	import { callCornerClearance } from '$lib/callShell';
 
@@ -34,19 +35,18 @@
 		recompute();
 	}
 
-	const labels: Record<Exclude<BadgeStatus, 'idle'>, string> = {
-		online: 'Online',
-		offline: 'Offline',
-		connecting: 'Connecting…',
-		reconnecting: 'Reconnecting…',
-		unreachable: 'Server unreachable'
-	};
+	$: labels = {
+		offline: $_('connection_badge.offline'),
+		connecting: $_('connection_badge.connecting'),
+		reconnecting: $_('connection_badge.reconnecting'),
+		unreachable: $_('connection_badge.unreachable')
+	} satisfies Record<Exclude<BadgeStatus, 'idle' | 'online'>, string>;
 
-	// The badge's corner is shared with the call foot and the call dock (phones, and a stage that
-	// reaches the window edge): while one of them is there, "Online" steps aside (nothing to say)
-	// and any other state rises above them, so it never paints over Leave.
+	// Connected is the normal state and your own name already shows it, so only trouble is said here.
+	$: trouble = status === 'idle' || status === 'online' ? null : status;
+	// The corner is shared with the call foot and the call dock (phones, and a stage that reaches
+	// the window edge): the badge rises above them, so it never paints over Leave.
 	$: callBarRise = $callCornerClearance;
-	$: yieldToCall = callBarRise > 0 && status === 'online';
 
 	onMount(() => {
 		if (!browser) return;
@@ -71,127 +71,49 @@
 	});
 </script>
 
-{#if status !== 'idle'}
-	<div
-		class="badge"
-		class:badge--online={status === 'online'}
-		class:badge--offline={status === 'offline'}
-		class:badge--connecting={status === 'connecting' || status === 'reconnecting'}
-		class:badge--unreachable={status === 'unreachable'}
-		class:badge--yield={yieldToCall}
-		style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}
-		aria-live="polite"
-		role="status"
-	>
-		<span class="badge__dot" aria-hidden="true"></span>
-		<span class="badge__label">
-			{status === 'online'
-				? labels.online
-				: status === 'offline'
-					? labels.offline
-					: status === 'connecting'
-						? labels.connecting
-						: status === 'reconnecting'
-							? labels.reconnecting
-							: labels.unreachable}
-		</span>
-	</div>
-{/if}
+<!-- Always here, so a screen reader hears the change and not a new region. -->
+<div class="badge-region" role="status" aria-live="polite" data-connection={status} style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}>
+	{#if trouble}
+		<span class="badge" data-status={trouble}><span class="badge__dot" aria-hidden="true"></span>{labels[trouble]}</span>
+	{/if}
+</div>
 
 <style>
-	.badge {
+	.badge-region {
 		position: fixed;
-		bottom: 10px;
-		right: 10px;
-		z-index: 100;
+		/* Clear of the footer band and the rail, and above what is docked there: it is only drawn in trouble. */
+		right: calc(var(--w-rail-w, 44px) + 10px);
+		bottom: calc(var(--w-foot, 80px) + 10px);
+		z-index: var(--z-lightbox, 2000);
+		pointer-events: none;
+	}
+	/* On a phone: above the message box, which stands on the navigation. */
+	@media (max-width: 768px) {
+		.badge-region {
+			right: 10px;
+			bottom: calc(var(--mobile-nav-height, 56px) + var(--w-foot, 80px) + env(safe-area-inset-bottom, 0px) + 10px);
+		}
+	}
+	.badge {
 		display: flex;
 		align-items: center;
-		gap: 5px;
-		padding: 3px 9px;
-		border-radius: 9999px;
-		font-size: 10px;
-		font-weight: 500;
-		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-		letter-spacing: 0.3px;
-		pointer-events: none;
+		gap: 8px;
+		height: 24px;
+		padding: 0 10px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--w-rs);
+		background: var(--w-bg2);
+		color: var(--w-text);
+		font: var(--w-t-caption);
 		user-select: none;
-		backdrop-filter: blur(8px);
-		-webkit-backdrop-filter: blur(8px);
-		transition: opacity 200ms ease;
 	}
-
-	.badge--online {
-		background: rgba(34, 197, 94, 0.08);
-		border: 1px solid rgba(34, 197, 94, 0.12);
-		color: rgba(34, 197, 94, 0.5);
-		opacity: 0.35;
-	}
-
-	.badge--offline {
-		background: rgba(250, 204, 21, 0.1);
-		border: 1px solid rgba(250, 204, 21, 0.2);
-		color: rgba(250, 204, 21, 0.8);
-		opacity: 0.7;
-	}
-
-	.badge--connecting {
-		background: rgba(96, 165, 250, 0.1);
-		border: 1px solid rgba(96, 165, 250, 0.22);
-		color: rgba(147, 197, 253, 0.9);
-		opacity: 0.75;
-	}
-
-	.badge--unreachable {
-		background: rgba(248, 113, 113, 0.1);
-		border: 1px solid rgba(248, 113, 113, 0.22);
-		color: rgba(252, 165, 165, 0.9);
-		opacity: 0.8;
-	}
-
-	/* A call bar holds the corner: the healthy state is not drawn (and not read twice). */
-	.badge--yield {
-		visibility: hidden;
-	}
-
 	.badge__dot {
-		width: 5px;
-		height: 5px;
+		width: 6px;
+		height: 6px;
 		border-radius: 50%;
-		flex-shrink: 0;
+		background: var(--w-warn);
 	}
-
-	.badge--online .badge__dot {
-		background: rgba(34, 197, 94, 0.6);
-		box-shadow: 0 0 3px rgba(34, 197, 94, 0.3);
-	}
-
-	.badge--offline .badge__dot {
-		background: rgba(250, 204, 21, 0.9);
-		box-shadow: 0 0 4px rgba(250, 204, 21, 0.4);
-	}
-
-	.badge--connecting .badge__dot {
-		background: rgba(96, 165, 250, 0.95);
-		box-shadow: 0 0 4px rgba(96, 165, 250, 0.45);
-		animation: pulse 1.2s ease-in-out infinite;
-	}
-
-	.badge--unreachable .badge__dot {
-		background: rgba(248, 113, 113, 0.95);
-		box-shadow: 0 0 4px rgba(248, 113, 113, 0.4);
-	}
-
-	.badge__label {
-		line-height: 1;
-	}
-
-	@keyframes pulse {
-		0%,
-		100% {
-			opacity: 0.45;
-		}
-		50% {
-			opacity: 1;
-		}
+	.badge[data-status='unreachable'] .badge__dot {
+		background: var(--w-danger);
 	}
 </style>

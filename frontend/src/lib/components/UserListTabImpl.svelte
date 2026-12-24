@@ -5,14 +5,18 @@
 </script>
 
 <script lang="ts">
+	import { askText } from '$lib/ask';
+	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './UserListTabImpl.css';
 	import { get, type Readable } from 'svelte/store';
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { users, serverMembers, currentUser, currentChannel, channels, createDM, joinChannel, socket, roleDefinitions, voiceChannelMembers, typingUsers } from '$lib/socket';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
+	import { dmRefusalKey } from '$lib/guestAccount';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { layoutStore } from '$lib/layoutStore';
 	import { activeRightTab, activeWorkspace, centerDmChannelId, centerPanelView, rightPanelMode, selectedDmChannelId } from '$lib/layoutStoreStates';
 	import type { Channel, User } from '$lib/socket';
@@ -60,6 +64,7 @@
 		setLocalNicknameForUser
 	} from '$lib/localNicknames';
 	import {
+		peopleScopeNoteKey,
 		buildRolePriority,
 		buildRoleLabelMap,
 		getRoleLabel,
@@ -141,7 +146,6 @@
 	let showProfile = false;
 	let listRoot: HTMLElement | null = null;
 	let friendActionBusy = false;
-	const dispatch = createEventDispatcher<{ openSettings: void }>();
 	let friendSearchQuery = '';
 	let peopleShow: PeopleShow = 'all';
 	let peopleGrouping: PeopleGrouping = 'place';
@@ -206,13 +210,16 @@
 		return first ? first.toLocaleUpperCase() : '?';
 	}
 
-	function promptSetContextLocalNickname(): void {
-		if (!contextMenuUser) return;
-		const currentNickname = getLocalNicknameForUser(contextMenuUser);
-		const draft = window.prompt($_('ulist.prompt_nickname', { values: { max: MAX_LOCAL_NICKNAME_LENGTH } }), currentNickname || contextMenuUser.username);
-		if (draft === null) return;
-		setLocalNicknameForUser(contextMenuUser, draft);
+	async function promptSetContextLocalNickname(): Promise<void> {
+		const target = contextMenuUser;
+		if (!target) return;
 		closeContextMenu();
+		const draft = await askText({
+			title: $_('ulist.prompt_nickname'), label: $_('ask.name'),
+			value: getLocalNicknameForUser(target) || target.username, maxLength: MAX_LOCAL_NICKNAME_LENGTH, allowEmpty: true,
+			confirm: $_('common.save'), cancel: $_('common.cancel')
+		});
+		if (draft !== null) setLocalNicknameForUser(target, draft);
 	}
 
 	function clearContextLocalNickname(): void {
@@ -221,6 +228,7 @@
 		closeContextMenu();
 	}
 
+	$: scopeNoteKey = peopleScopeNoteKey($currentUser);
 	$: rememberPeople($users);
 	$: rememberPeople($serverMembers);
 
@@ -229,7 +237,7 @@
 	$: voiceRooms = $channels
 		.filter((channel) => channel.type === 'voice')
 		.map((channel): PeopleVoiceRoom => ({ id: channel.id, name: channel.name, members: $voiceChannelMembers[channel.id] || [] }));
-	$: peopleCount = buildPeopleEntries({ online: onlinePeople, members: $serverMembers, self: $currentUser, rooms: [] }).length;
+	$: peopleCount = buildPeopleEntries({ online: onlinePeople, members: listedMembers($serverMembers), self: $currentUser, rooms: [] }).length;
 	// The frame's title row shows how many people the community has (row A: "People 8").
 	$: setPanelFrameCount('users', peopleCount);
 	livePeopleLists += 1;
@@ -242,7 +250,7 @@
 	// of them changes (helpers called from the template would not track stores read inside them).
 	$: peopleGroups = buildPeopleGroups({
 		online: onlinePeople,
-		members: $serverMembers,
+		members: listedMembers($serverMembers),
 		self: $currentUser,
 		rooms: voiceRooms,
 		show: isEnhanced ? peopleShow : 'all',
@@ -426,7 +434,7 @@
 		friendActionBusy = true;
 		try {
 			if (relation.kind === 'friend') {
-				if (!window.confirm($_('ulist.confirm_remove_friend', { values: { name: target.username } }))) return;
+				if (!(await confirmAction({ ...splitQuestion($_('ulist.confirm_remove_friend', { values: { name: target.username } })), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true }))) return;
 				await removeFriendship(target.dbUserId!);
 				showToast($_('ulist.toast_removed', { values: { name: target.username } }), 'info');
 			} else if (relation.kind === 'incoming') {
@@ -467,13 +475,15 @@
 			createDm: createDM
 		});
 		if (result.ok === false) {
-			showToast(result.error, 'error');
+			const refusal = dmRefusalKey(result.error);
+			showToast(refusal ? $_(refusal) : result.error, 'error');
 			return;
 		}
 
-		layoutStore.openCenterDm(result.channelId, user);
-		if ($layoutStore.isMobile) layoutStore.closeRightPanel();
-		joinChannel(result.channelId);
+		// The shell brings the chat in front of whatever workspace is on the stage.
+		window.dispatchEvent(new CustomEvent('wabi:navigate', {
+			detail: { view: 'dm', channelId: result.channelId, otherUser: user, preserveRightPanel: !$layoutStore.isMobile }
+		}));
 	}
 
 	function handleContextRequestPayment(): void {
@@ -527,8 +537,8 @@
 	async function handleBanContextUser() {
 		const target = contextMenuUser;
 		if (!target?.dbUserId) return;
-		if (!window.confirm($_('ulist.confirm_ban', { values: { name: target.username } }))) return;
 		closeContextMenu();
+		if (!(await confirmAction({ ...splitQuestion($_('ulist.confirm_ban', { values: { name: target.username } })), confirm: $_('ask.ban'), cancel: $_('common.cancel'), danger: true }))) return;
 		try {
 			const { banUser } = await import('$lib/presenceStore');
 			await banUser(target.dbUserId);
@@ -651,6 +661,7 @@
 	{/if}
 
 	<div class="people-body">
+		{#if scopeNoteKey}<p class="people-scope">{$_(scopeNoteKey)}</p>{/if}
 		{#each groupViews as group (group.id)}
 			<div class="people-group" role="group" aria-labelledby={group.headingId}>
 				{#if group.kind === 'offline' && !offlineForced}
@@ -777,6 +788,5 @@
 		anchorElement={profileAnchor}
 		isOwnProfile={Boolean(profileUser && isCurrentUserEntry(profileUser, $currentUser))}
 		on:close={closeProfile}
-		on:openFullProfile={() => dispatch('openSettings')}
 	/>
 </div>

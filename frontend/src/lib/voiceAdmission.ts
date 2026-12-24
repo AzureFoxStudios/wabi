@@ -1,6 +1,8 @@
 import type { Socket } from 'socket.io-client';
-import { isMuted } from './callingStateStores';
-import { rememberVoiceAdmission } from './voiceAdmissionState';
+import { get } from 'svelte/store';
+import { isDeafened, isMuted } from './callingStateStores';
+import { VoiceTimeoutError } from './voiceTimeout';
+import { isMutedByRoom, rememberVoiceAdmission, setMutedByRoom } from './voiceAdmissionState';
 
 type AdmissionSocket = Pick<Socket, 'id' | 'connected' | 'on' | 'off' | 'emit'>;
 export type VoiceAdmissionReply = {
@@ -13,6 +15,7 @@ export type VoiceAdmissionReply = {
   mutedOnEntry?: boolean;
   serverMuted?: boolean;
   serverDeafened?: boolean;
+  [reason: string]: unknown;
 };
 type Reply = VoiceAdmissionReply;
 let nextRequest = 0;
@@ -26,14 +29,27 @@ export async function requestVoiceAdmission(
   ensureMembership: (channelId: string) => Promise<unknown>,
   signal?: AbortSignal,
   timeoutMs = 10_000,
+  /** True when this device was already in a call: moved, or joining again after a dropped connection. */
+  staying = false,
 ): Promise<VoiceAdmissionReply> {
+  // The person's own mute and deafen go with the request, so the server never
+  // takes them for unmuted in between. A mute the last room caused stays behind,
+  // and so does one left over from an earlier call. Read again at each step: a
+  // press of the button while the server is being asked must never be undone.
+  const keeps = staying || listeningOnly;
+  const start = get(isMuted);
+  const own = () => ({
+    muted: (keeps || get(isMuted) !== start) && get(isMuted) && !isMutedByRoom(),
+    deafened: get(isDeafened)
+  });
+  let sent = own();
   const reply = await requestAdmission(
     socket,
     channelId,
     listeningOnly ? 'voice-channel-subscribe' : 'voice-channel-join',
     'voice-channel-admitted',
     'voice-channel-error',
-    {},
+    () => (sent = own()),
     ensureMembership,
     signal,
     timeoutMs,
@@ -43,9 +59,13 @@ export async function requestVoiceAdmission(
   // security boundary and separately enforces publish/subscribe permissions.
   // A muted-on-entry user may self-unmute; a server-muted/listen-only user may
   // click controls but the transport grant remains fail-closed.
-  if (!listeningOnly && (admission.mutedOnEntry || admission.serverMuted || admission.listeningOnly)) {
-    isMuted.set(true);
+  const now = own();
+  if (!listeningOnly) {
+    const byRoom = admission.mutedOnEntry || admission.listeningOnly;
+    setMutedByRoom(!now.muted && !admission.serverMuted && byRoom);
+    isMuted.set(now.muted || admission.serverMuted || byRoom);
   }
+  if (now.muted !== sent.muted || now.deafened !== sent.deafened) socket.emit('voice-self-state', now);
   return reply;
 }
 
@@ -77,7 +97,7 @@ export function requestGroupCallReadmission(
 
 async function requestAdmission(
   socket: AdmissionSocket, channelId: string, event: string, successEvent: string, errorEvent: string,
-  data: Record<string, unknown>, ensureMembership: (channelId: string) => Promise<unknown>,
+  data: Record<string, unknown> | (() => Record<string, unknown>), ensureMembership: (channelId: string) => Promise<unknown>,
   signal: AbortSignal | undefined, timeoutMs: number,
 ): Promise<Reply> {
   signal?.throwIfAborted();
@@ -104,7 +124,13 @@ async function requestAdmission(
       if (matches(reply)) finish(socket.connected && socket.id === socketId
         ? undefined : new Error('Connection changed during voice admission'), reply);
     };
-    const denied = (reply: Reply) => { if (matches(reply)) finish(new Error(reply.error || reply.message || 'Voice admission denied')); };
+    const denied = (reply: Reply) => {
+      if (!matches(reply)) return;
+      const text = reply.error || reply.message || 'Voice admission denied';
+      finish(reply.code === 'timed_out'
+        ? new VoiceTimeoutError(text, typeof reply.until === 'string' ? reply.until : null)
+        : new Error(text));
+    };
     const disconnected = () => finish(new Error('Disconnected during voice admission'));
     const aborted = () => finish(new DOMException('Voice admission cancelled', 'AbortError'));
     const timer = setTimeout(() => finish(new Error('Voice admission timed out')), timeoutMs);
@@ -112,7 +138,7 @@ async function requestAdmission(
     socket.on(errorEvent, denied);
     socket.on('disconnect', disconnected);
     signal?.addEventListener('abort', aborted, { once: true });
-    try { socket.emit(event, { ...data, channelId, requestId }); }
+    try { socket.emit(event, { ...(typeof data === 'function' ? data() : data), channelId, requestId }); }
     catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
   });
 }

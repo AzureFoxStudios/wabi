@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { onDestroy } from 'svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
 	import { _ } from '$lib/i18n';
 	import type { AttachmentEncryptionMeta } from '../../../../../packages/wabi-protocol/src';
@@ -31,7 +34,7 @@
 	onDestroy(() => {
 		disposed = true;
 		generation += 1;
-		if (objectUrl) URL.revokeObjectURL(objectUrl);
+		if (objectUrl) revokeLocalFileUrl(objectUrl);
 	});
 
 	// Key on primitive fields only: message updates (edits, reactions) replace
@@ -46,14 +49,15 @@
 	async function load(key: string): Promise<void> {
 		const myGeneration = ++generation;
 		try {
-			// Same access model as a plain <img> tag would get.
-			const response = await fetch(url);
+			// `url` is the plain address, so a new link never decrypts again.
+			const response = await fetchUpload(url);
 			if (!response.ok) throw new Error(`fetch failed with ${response.status}`);
 			const plain = await decryptAttachmentBlob(channelId, await response.blob(), encryption);
 			if (disposed || myGeneration !== generation) return;
 			loadedKey = key;
 			failed = false;
-			objectUrl = URL.createObjectURL(plain);
+			if (objectUrl) revokeLocalFileUrl(objectUrl);
+			objectUrl = localFileUrl(plain);
 		} catch (error) {
 			if (disposed || myGeneration !== generation) return;
 			loadedKey = key; // Cache the failure so we never spin on retries.
@@ -82,59 +86,36 @@
 	/>
 {:else if failed}
 	<div class="e2ee-fallback" role="status">
-		<span aria-hidden="true">🔒</span>
+		<Icon name="lock" />
 		<span>{label || alt || $_('messages.encrypted')}</span>
 		<small>{$_('messages.encrypted')} · {$_('messages.errors.decrypt_failed')}</small>
 	</div>
 {:else}
-	<div class="e2ee-loading" aria-hidden="true"><span></span></div>
+	<div class="e2ee-loading w-skel" aria-hidden="true"></div>
 {/if}
 
 <style>
 	.e2ee-loading,
 	.e2ee-fallback {
-		position: relative;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 0.35rem;
 		width: 100%;
-		min-height: 90px;
-		border-radius: var(--radius-md, 8px);
-		overflow: hidden;
-		background: var(--surface-app, #0f0c29);
-		border: 1px solid var(--border-subtle, transparent);
+		min-height: 96px;
+		border-radius: var(--radius-md);
 	}
-
 	.e2ee-fallback {
-		padding: 1rem;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 4px;
+		box-sizing: border-box;
+		padding: 16px;
+		border: var(--w-bw) solid var(--w-line);
+		background: var(--w-sink);
+		color: var(--w-mute);
+		font: var(--w-t-small);
 		text-align: center;
-		font-size: 0.85rem;
-		color: var(--text-secondary, #b3b3ff);
 		overflow-wrap: anywhere;
 	}
-
 	.e2ee-fallback small {
-		font-size: 0.72rem;
-		color: var(--text-muted, #9999ff);
-		opacity: 0.8;
-	}
-
-	.e2ee-loading span {
-		position: absolute;
-		inset: 0;
-		background: linear-gradient(90deg, transparent, rgba(123, 104, 238, 0.1), transparent);
-		transform: translateX(-100%);
-		animation: e2ee-shimmer 1.5s infinite;
-	}
-
-	@keyframes e2ee-shimmer {
-		from {
-			transform: translateX(-100%);
-		}
-		to {
-			transform: translateX(100%);
-		}
+		font: var(--w-t-caption);
 	}
 </style>

@@ -51,18 +51,27 @@ describe('prism import convention', () => {
 		return acc;
 	}
 
-	test('no prismjs imports outside lib/prism.ts', () => {
+	test('no prismjs imports outside lib/prism.ts and its list of grammars', () => {
 		const srcRoot = join(import.meta.dir, '..');
 		const offenders: string[] = [];
 		for (const file of collectSourceFiles(srcRoot)) {
 			const rel = file.slice(srcRoot.length + 1);
-			if (rel === 'lib/prism.ts' || rel === 'lib/prism.test.ts') continue;
+			if (rel === 'lib/prism.ts' || rel === 'lib/prismGrammars.ts' || rel === 'lib/prism.test.ts') continue;
 			const content = readFileSync(file, 'utf8');
 			if (/prismjs\/components/.test(content) || /from\s+['"]prismjs['"]/.test(content)) {
 				offenders.push(rel);
 			}
 		}
 		expect(offenders).toEqual([]);
+	});
+
+	test('the grammars are one download, and only prism.ts asks for it, after the pin', () => {
+		const srcRoot = join(import.meta.dir, '..');
+		const askers = collectSourceFiles(srcRoot).filter((file) => /prismGrammars['"]/.test(readFileSync(file, 'utf8')) && !file.endsWith('prism.test.ts'));
+		expect(askers.map((file) => file.slice(srcRoot.length + 1))).toEqual(['lib/prism.ts']);
+		const source = readFileSync(join(srcRoot, 'lib/prism.ts'), 'utf8');
+		expect(source.match(/import\(/g)?.length).toBe(1);
+		expect(source).not.toMatch(/from\s+['"]\.\/prismGrammars/);
 	});
 });
 

@@ -45,13 +45,13 @@
             const target = get(channels).find(channel => channel.id === channelId && channel.type === 'text');
             if (!target) throw new Error('Choose an available text channel.');
             const { captureGroupAccess } = await import('$lib/groupAccess');
-            const { switchChannel } = await import('$lib/channelStore');
+            const { openChannel } = await import('$lib/channelNavigation');
             check();
             const allowed = captureGroupAccess(target.id), scope = session.scope;
             await session.flush(); check();
             if (!allowed()) throw new Error('Channel access changed.');
             stageComposerHandoff(target.id, reference, () => scope.isCurrent() && allowed());
-            dialogOpen = false; switchChannel(target.id); mobileTabQueue.setActiveChannel(target.id);
+            dialogOpen = false; openChannel(target.id); mobileTabQueue.setActiveChannel(target.id);
             say('The reference is in the chat composer, not sent. Review it before sending.');
         } catch (e) { if (alive) error = e instanceof Error ? e.message : String(e); }
         finally { if (alive) busy = false; }

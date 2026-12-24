@@ -149,33 +149,42 @@ export function channelNoun(type: string | null | undefined): ChannelNoun {
 	return 'channel';
 }
 
+/** Every room below this one, at any depth. A loop in the parents ends the count, not the app. */
+export function roomsBelow(channels: Iterable<{ id: string; parentId?: string | null }>, id: string): number {
+	const all = [...channels];
+	const seen = new Set([id]);
+	for (const parent of seen) for (const room of all) if (room.parentId === parent) seen.add(room.id);
+	return seen.size - 1;
+}
+
+type Translate = (key: string, options?: { values: Record<string, string | number> }) => string;
+
 /**
- * The delete confirm (spec §7.13): a question naming the kind, one consequence sentence, and a
- * verb + object button. A folder with channels offers to keep them at the top level.
+ * The delete confirm (spec §7.13): a question naming the kind, what happens and what stays, and a
+ * verb + object button. A folder with channels offers to keep them at the top level; a voice room
+ * never does, because the rooms inside it are deleted with it.
+ *
+ * `inside`: for a folder the channels directly in it, which are the ones it can keep; for any other
+ * room every room below it (`roomsBelow`).
  */
 export function deleteConfirmCopy(
 	noun: ChannelNoun,
 	name: string,
-	childCount: number
+	inside: number,
+	t: Translate
 ): { title: string; message: string; confirm: string; secondary: string | null } {
-	if (noun === 'folder') {
-		const children = Number.isFinite(childCount) ? Math.max(0, Math.floor(childCount)) : 0;
-		if (children > 0) {
-			return {
-				title: 'Delete this folder?',
-				message: `“${name}” holds ${children} channel${children === 1 ? '' : 's'}. You can keep them at the top level or delete them with the folder.`,
-				confirm: 'Delete folder and channels',
-				secondary: 'Delete folder, keep channels'
-			};
-		}
-		return { title: 'Delete this folder?', message: `“${name}” is removed for everyone. This can’t be undone.`, confirm: 'Delete folder', secondary: null };
-	}
-	const subject = noun === 'channel' ? `#${name}` : `“${name}”`;
+	const count = Number.isFinite(inside) ? Math.max(0, Math.floor(inside)) : 0;
+	const kind = noun === 'voice room' ? 'voice' : noun;
+	const values = { name: noun === 'channel' ? `#${name}` : `“${name}”`, count };
+	const keeps = noun === 'folder' && count > 0;
+	const what = noun === 'folder' ? (keeps ? 'folder_holds' : 'folder_empty') : count > 0 ? 'gone_with_rooms' : 'gone';
+	const message = t(`delete_room.${what}`, { values });
 	return {
-		title: `Delete this ${noun}?`,
-		message: `${subject} and its messages are removed for everyone. This can’t be undone.`,
-		confirm: `Delete ${noun}`,
-		secondary: null
+		title: t(`delete_room.title_${kind}`),
+		// Private groups have rules of their own for what is left behind.
+		message: noun === 'group' ? message : `${message} ${t('delete_room.stays')}`,
+		confirm: t(keeps ? 'delete_room.confirm_folder_all' : `delete_room.confirm_${kind}`),
+		secondary: keeps ? t('delete_room.confirm_folder_keep') : null
 	};
 }
 

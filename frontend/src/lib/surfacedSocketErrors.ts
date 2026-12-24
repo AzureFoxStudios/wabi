@@ -19,7 +19,13 @@ export const SURFACED_SOCKET_ERRORS = [
 	'forum-error',
 	'incident-error',
 	'voice-channel-kick-error',
+	'voice-mute-error',
+	'voice-unmute-error',
+	'voice-deafen-error',
+	'voice-undeafen-error',
 	'move-user-to-voice-channel-error',
 	'breakout-rooms-error',
-	'delete-emoji-error'
+	'delete-emoji-error',
+	// Only when thousands of events wait. A message and a saved board also get their own answer.
+	'rate-limited'
 ] as const;

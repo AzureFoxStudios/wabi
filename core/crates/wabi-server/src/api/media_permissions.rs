@@ -11,18 +11,60 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) fn livekit_device_identity(user_id: i64, socket_id: &str) -> String {
-    let mut hasher = DefaultHasher::new();
-    socket_id.hash(&mut hasher);
-    format!("user:{user_id}:device:{:016x}", hasher.finish())
-}
+use sha2::{Digest, Sha256};
 use wabidb::engine::wabi_store::WabiStore;
 
 use crate::{
-    api::media_node_catalog,
     jobs::{JobKind, SubmitJobRequest},
     state::AppState,
 };
+
+/// Names one sign-in inside a LiveKit identity without giving away its id: a
+/// one-way hash, 16 hex characters as the Media Node expects. "none" for a token
+/// older than sign-in ids; the node takes that for no tag.
+pub fn livekit_sign_in_tag(sign_in: Option<&str>) -> String {
+    let Some(sign_in) = sign_in else {
+        return "none".into();
+    };
+    let digest = Sha256::digest(format!("wabi-livekit-sign-in:{sign_in}"));
+    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Matches every device of one account. The last colon keeps user 4 away from 42.
+pub fn livekit_account_prefix(user_id: i64) -> String {
+    format!("user:{user_id}:")
+}
+
+/// Matches every device of one sign-in.
+pub fn livekit_sign_in_prefix(user_id: i64, sign_in: Option<&str>) -> String {
+    format!("{}signin:{}:", livekit_account_prefix(user_id), livekit_sign_in_tag(sign_in))
+}
+
+/// The name one device joins a LiveKit room with: its account, the sign-in it
+/// came from, and the socket. The sign-in stays the same when the connection to
+/// Wabi drops and comes back, so a sign-out still finds the device.
+pub fn livekit_device_identity(user_id: i64, sign_in: Option<&str>, socket_id: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    socket_id.hash(&mut hasher);
+    format!("{}device:{:016x}", livekit_sign_in_prefix(user_id, sign_in), hasher.finish())
+}
+
+/// Queue a permission refresh in this room and in the voice rooms under it, where
+/// a staff mute or deafen of this room also holds.
+pub async fn refresh_participant_permissions(
+    state: &Arc<AppState>,
+    channel_id: &str,
+    user_id: i64,
+) -> Result<(), String> {
+    // The room itself first: a problem below must not keep it from its update.
+    let mut outcome = refresh_room_permissions(state, channel_id, user_id).await;
+    let below = state.wdb.voice_descendants(channel_id).await
+        .map_err(|error| format!("Rooms under this one could not be read: {error}"))?;
+    for room in below {
+        outcome = outcome.and(refresh_room_permissions(state, &room, user_id).await);
+    }
+    outcome
+}
 
 /// Queue a permission refresh for the current broker's account identity.
 ///
@@ -30,7 +72,7 @@ use crate::{
 /// The caller serializes the durable moderation change and this queue write
 /// with voice admission; this helper must not reacquire that membership gate.
 /// A queued UpdateParticipant job is best effort, not a revocation receipt.
-pub async fn refresh_participant_permissions(
+pub(crate) async fn refresh_room_permissions(
     state: &Arc<AppState>,
     channel_id: &str,
     user_id: i64,
@@ -44,7 +86,7 @@ pub async fn refresh_participant_permissions(
     let Some(node_id) = room.assigned_node_id.clone() else {
         return Ok(());
     };
-    let Some(record) = media_node_catalog::global(&state.config.data_dir)
+    let Some(record) = state.media_nodes
         .get(&node_id)
         .await
     else {
@@ -56,11 +98,10 @@ pub async fn refresh_participant_permissions(
 
     let server_muted = state.wdb.is_user_muted(channel_id, user_id as u64).await;
     let server_deafened = state.wdb.is_user_deafened(channel_id, user_id as u64).await;
-    // A channel timeout stops speaking in voice for as long as it lasts.
-    let timed_out = match state.get_blacklist().await {
-        Some(blacklist) => Some(blacklist.is_channel_timed_out(channel_id, user_id).await.is_some()),
-        None => None,
-    };
+    // Somebody who is timed out is not in the call at all; should a device
+    // still be there, it neither speaks nor hears.
+    let timed_out = crate::channel_access::active_timeout(state, channel_id, user_id).await
+        .ok().map(|timeout| timeout.is_some());
 
     // A corrupt read must not reuse a formerly permissive cached grant.
     // Queue a deny-all update for the current account identity, then report
@@ -82,28 +123,24 @@ pub async fn refresh_participant_permissions(
         .map(|io| {
             io.sockets()
                 .into_iter()
-                .filter(|socket| {
-                    socket
-                        .extensions
-                        .get::<crate::socketio::SioIdentity>()
-                        .is_some_and(|identity| identity.user_id == user_id)
+                .filter_map(|socket| {
+                    let identity = socket.extensions.get::<crate::socketio::SioIdentity>()?;
+                    (identity.user_id == user_id)
+                        .then(|| (socket.id.to_string(), identity.sign_in.clone()))
                 })
-                .map(|socket| socket.id.to_string())
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<std::collections::HashMap<_, _>>()
         })
         .unwrap_or_default();
     let devices =
         crate::api::voice_policy::account_admissions(&state.config.data_dir, channel_id, user_id)
             .into_iter()
-            .filter(|device| live_devices.contains(&device.socket_id))
+            .filter_map(|device| {
+                let sign_in = live_devices.get(&device.socket_id)?;
+                let identity = livekit_device_identity(user_id, sign_in.as_deref(), &device.socket_id);
+                Some((identity, device.listening_only))
+            })
             .collect::<Vec<_>>();
-    let identities =
-        std::iter::once((format!("user:{user_id}"), false)).chain(devices.iter().map(|device| {
-            (
-                livekit_device_identity(user_id, &device.socket_id),
-                device.listening_only,
-            )
-        }));
+    let identities = std::iter::once((format!("user:{user_id}"), false)).chain(devices);
     for (identity, listening_only) in identities {
         let device_publish = can_publish && !listening_only;
         let payload = serde_json::json!({
@@ -116,7 +153,7 @@ pub async fn refresh_participant_permissions(
             "identity": identity,
             "grants": {
                 "canPublish": device_publish,
-                "canSubscribe": !unavailable && !server_deafened,
+                "canSubscribe": !unavailable && !server_deafened && !timed_out,
                 "canPublishData": !unavailable,
                 "canPublishSources": if device_publish { sources.clone() } else { serde_json::json!([]) },
             }
@@ -143,16 +180,16 @@ mod tests {
     #[test]
     fn device_identity_is_stable_and_separates_tabs() {
         assert_eq!(
-            livekit_device_identity(7, "a"),
-            livekit_device_identity(7, "a")
+            livekit_device_identity(7, None, "a"),
+            livekit_device_identity(7, None, "a")
         );
         assert_ne!(
-            livekit_device_identity(7, "a"),
-            livekit_device_identity(7, "b")
+            livekit_device_identity(7, None, "a"),
+            livekit_device_identity(7, None, "b")
         );
         assert_ne!(
-            livekit_device_identity(7, "a"),
-            livekit_device_identity(8, "a")
+            livekit_device_identity(7, None, "a"),
+            livekit_device_identity(8, None, "a")
         );
     }
 }

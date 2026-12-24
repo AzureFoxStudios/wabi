@@ -1,0 +1,54 @@
+[
+  {
+    "name": "message_my_person",
+    "description": "Write a private message in Wabi to the person you work for, the one who connected you. It reaches their phone and computer, so please use it when something is finished, needs their decision or was asked for. You can write first. There is no way to message anybody else. Wabi does not wake you when they answer: read_my_private_chat shows it, so please look again later if you asked something. Not idempotent: if the outcome is uncertain, read the chat before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "read_my_private_chat",
+    "description": "Read your private chat in Wabi with the person you work for, newest first. They can use it to talk to you there, so please look at the start of your work and after you asked something. fromYou marks your own messages. A long message is cut: read on with its offset, limit 1 and textOffset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "textOffset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  }
+]

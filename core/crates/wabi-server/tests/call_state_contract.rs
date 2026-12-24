@@ -935,3 +935,90 @@ async fn private_call_routes_refuse_the_owner_and_admins_outside_the_chat() {
         }
     }
 }
+
+/// Nobody finds out through a call which account numbers there are.
+#[tokio::test]
+async fn call_answers_do_not_tell_which_accounts_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (host, peer, outsider, channel) = seed(&state).await;
+    let gone = state.wdb.create_user("gone", None, "registered").await.unwrap();
+    state.wdb.delete_user(gone).await.unwrap();
+    let app = build_app_router(state.clone());
+    let nobody = 987_654;
+    let me = token(&state, host, 3600, "access");
+    let id = format!("channel:{channel}");
+    post_ok(&app, "/api/calls/sessions", &me, create(&id, &channel)).await;
+    joined(&app, &state, &id, host).await;
+    // In the chat but not in the call, outside it, switched off, and no account at all.
+    let mut answers = vec![];
+    for target in [peer, outsider, gone, nobody] {
+        answers.push(http(&app, Method::POST, &format!("/api/calls/sessions/{id}/signals"), &me,
+            json!({"signal_type": "offer", "target_user_id": target, "payload": "x"})).await);
+    }
+    assert!(answers.iter().all(|answer| *answer == answers[0]), "{answers:?}");
+    assert_eq!(answers[0].0, StatusCode::FORBIDDEN);
+
+    let pair = |other: u64| {
+        let mut pair = [format!("user-{host}"), format!("user-{other}")];
+        pair.sort();
+        format!("dm:{}:{}", pair[0], pair[1])
+    };
+    let direct = |other: u64| create(&pair(other), "hint");
+    let refused = http(&app, Method::POST, "/api/calls/sessions", &me, direct(nobody)).await;
+    // 401 means "sign in again" to the app; this is about somebody else.
+    assert_eq!(refused.0, StatusCode::NOT_FOUND);
+    assert_eq!(http(&app, Method::POST, "/api/calls/sessions", &me, direct(gone)).await, refused);
+
+    // A guest learns no more about somebody it cannot see than about nobody.
+    let guest = state.wdb.create_user("Guest_1", None, "").await.unwrap();
+    state.wdb.add_channel_member(&channel, guest, MemberRole::Member).await.unwrap();
+    let visitor = token(&state, guest, 3600, "access");
+    let as_guest = |other: u64| {
+        let mut pair = [format!("user-{guest}"), format!("user-{other}")];
+        pair.sort();
+        create(&format!("dm:{}:{}", pair[0], pair[1]), "hint")
+    };
+    assert_eq!(http(&app, Method::POST, "/api/calls/sessions", &visitor, as_guest(outsider)).await, refused);
+    assert_eq!(http(&app, Method::POST, "/api/calls/sessions", &visitor, as_guest(nobody)).await, refused);
+    post_ok(&app, "/api/calls/sessions", &visitor, as_guest(peer)).await;
+    // The call it was asked into is there already.
+    post_ok(&app, "/api/calls/sessions", &token(&state, outsider, 3600, "access"), as_guest(outsider)).await;
+    post_ok(&app, "/api/calls/sessions", &visitor, as_guest(outsider)).await;
+}
+
+/// A request whose last byte never comes must not keep the membership gate:
+/// a ban waits for it, and everybody else waits behind the ban.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_request_that_never_ends_does_not_hold_up_a_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (host, _, _, _) = seed(&state).await;
+    let app = build_app_router(state.clone());
+    let bearer = format!("Bearer {}", token(&state, host, 3600, "access"));
+    for path in ["/api/calls/sessions", "/api/calls/sessions/any/join", "/api/calls/sessions/any/signals"] {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let asked = started.clone();
+        // `{` arrives, then nothing. The second time the server asks for more, it is reading the body.
+        let body = Body::from_stream(futures::stream::unfold(0, move |step| {
+            let asked = asked.clone();
+            async move {
+                if step == 0 { return Some((Ok::<_, std::io::Error>("{"), 1)); }
+                asked.notify_one();
+                std::future::pending().await
+            }
+        }));
+        let mut request = Request::post(path)
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+        request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 3001))));
+        let slow = tokio::spawn(app.clone().oneshot(request));
+        tokio::time::timeout(Duration::from_secs(5), started.notified()).await.expect("the body was not read");
+        let ban = tokio::time::timeout(Duration::from_secs(3), state.membership_gate.write()).await;
+        assert!(ban.is_ok(), "{path}: an unfinished request kept the membership gate");
+        drop(ban);
+        slow.abort();
+    }
+}

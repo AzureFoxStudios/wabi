@@ -6,9 +6,10 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openWorkspace, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-notebook-ui-');
@@ -45,7 +46,7 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	await page.addInitScript(({ backend, account }) => {
@@ -57,7 +58,7 @@ try {
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	await page.evaluate(async () => {
 		const { layoutStore } = await import('/src/lib/layoutStore.ts');
 		layoutStore.closeRightPanel();
@@ -67,47 +68,59 @@ try {
 	await openWorkspace(page, { view: 'notes', label: 'Notes' });
 	await page.locator('.chat-surface .notes-workspace').waitFor();
 	const center = page.locator('.chat-surface .notes-workspace');
-	await center.getByRole('button', { name: 'New note', exact: true }).first().click();
+	// New note and the save state sit in the stage header above the workspace.
+	const header = page.locator('.stage-bar');
+	const saved = () => header.getByRole('status').filter({ hasText: /^Saved / }).waitFor();
+	const noteAction = async name => {
+		await center.getByRole('button', { name: 'Note actions', exact: true }).click();
+		await page.getByRole('menuitem', { name, exact: true }).click();
+	};
+	await header.getByRole('button', { name: 'New note', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value.startsWith('Untitled note'));
 	await center.getByRole('textbox', { name: 'Note title', exact: true }).fill('Arrival');
 	await center.getByRole('textbox', { name: 'Note text', exact: true }).fill('A calm place to begin.\n\nSee [[Next steps|what comes next]].');
-	await center.getByRole('status').filter({ hasText: 'Saved on this device' }).waitFor();
+	await saved();
 	await center.getByRole('button', { name: 'Create Next steps', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Next steps');
 	await center.getByRole('textbox', { name: 'Note text', exact: true }).fill('Invite a few people. Keep the experience clear.');
-	await center.getByRole('status').filter({ hasText: 'Saved on this device' }).waitFor();
-	await center.locator('.note-links').getByRole('button', { name: 'Arrival', exact: true }).click();
+	await saved();
+	await center.locator('.note-links-row').getByRole('button', { name: 'Arrival', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
-	await center.locator('.note-links').getByRole('button', { name: 'Next steps', exact: true }).click();
+	await center.locator('.note-links-row').getByRole('button', { name: 'Next steps', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Next steps');
 	await center.getByRole('textbox', { name: 'Note title', exact: true }).fill('First pilot');
-	await center.getByRole('status').filter({ hasText: 'Saved on this device' }).waitFor();
-	await center.locator('.note-links').getByRole('button', { name: 'Arrival', exact: true }).click();
+	await saved();
+	await center.locator('.note-links-row').getByRole('button', { name: 'Arrival', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
 	assert.ok((await center.getByRole('textbox', { name: 'Note text', exact: true }).innerText()).includes('[[First pilot|what comes next]]'));
 	const editorBox = await center.getByRole('textbox', { name: 'Note text', exact: true }).boundingBox();
 	assert.ok(editorBox.height > 300, 'editor uses available center height');
 	await page.screenshot({ path: `${scratch}/notebook-desktop.png` });
 	const archivePromise = page.waitForEvent('download');
-	await center.getByRole('button', { name: 'Export Markdown archive', exact: true }).click();
+	await center.getByRole('button', { name: 'Notes settings', exact: true }).click();
+	const settings = page.getByRole('dialog', { name: 'Notes settings' });
+	await settings.getByRole('button', { name: 'Export Markdown archive', exact: true }).click();
 	const archive = await archivePromise;
 	assert.equal(archive.suggestedFilename(), 'wabi-notebook-markdown.tar');
 	await archive.saveAs(`${scratch}/notebook.tar`);
+	await page.keyboard.press('Escape');
+	await settings.waitFor({ state: 'hidden' });
 	// Accept completion through the actual editor keyboard path.
 	const textEditor = center.getByRole('textbox', { name: 'Note text', exact: true });
 	await textEditor.press('Control+End');
 	await textEditor.press('Enter');
 	await textEditor.pressSequentially('[[Fir');
 	await page.getByRole('option').filter({ hasText: 'First pilot' }).waitFor();
+	await page.waitForTimeout(150); // CodeMirror ignores Enter in the first 75 ms, so a list that pops up under a typed Enter is not taken
 	await textEditor.press('Enter');
 	assert.ok((await textEditor.innerText()).includes('[[First pilot]]'));
-	await center.getByRole('status').filter({ hasText: 'Saved on this device' }).waitFor();
-	await center.getByRole('button', { name: 'Read note', exact: true }).click();
+	await saved();
+	await center.getByRole('button', { name: 'Read', exact: true }).click();
 	await page.screenshot({ path: `${scratch}/notebook-reading.png` });
 	await center.getByRole('article', { name: 'Note reading view' }).getByRole('link', { name: 'what comes next', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'First pilot');
-	await center.getByRole('button', { name: 'Edit note', exact: true }).click();
-	await center.locator('.note-links').getByRole('button', { name: 'Arrival', exact: true }).click();
+	await center.getByRole('button', { name: 'Write', exact: true }).click();
+	await center.locator('.note-links-row').getByRole('button', { name: 'Arrival', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
 	const sanitized = await page.evaluate(async () => {
 		const { renderNote } = await import('/src/lib/notes/render.ts');
@@ -116,8 +129,14 @@ try {
 		return { dangerous: element.querySelectorAll('img,script,[onerror],a[href^="javascript:"]').length, links: element.querySelectorAll('a[href^="#wabi-note-"]').length, literal: element.querySelector('code')?.textContent };
 	});
 	assert.deepEqual(sanitized, { dangerous: 0, links: 1, literal: '[[literal]]' });
-	await center.getByText('Note actions', { exact: true }).click();
-	await center.getByRole('button', { name: 'Open a copy in Reader', exact: true }).click();
+	// The one image a note may show is its own drawing, inline; anything else would fetch from a host.
+	assert.deepEqual(await page.evaluate(async () => {
+		const { renderNote } = await import('/src/lib/notes/render.ts');
+		const element = document.createElement('div');
+		element.innerHTML = renderNote('![Handwritten note](data:image/png;base64,iVBORw0KGgo=)\n\n![remote](https://images.example/pixel.png)\n\n<img src="https://images.example/pixel.png">');
+		return [...element.querySelectorAll('img')].map(image => image.getAttribute('src'));
+	}), ['data:image/png;base64,iVBORw0KGgo=']);
+	await noteAction('Open a copy in Reader');
 	await page.getByRole('button', { name: 'Return to note', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
 
@@ -140,13 +159,12 @@ try {
 		return { sourceId: source.id, targetId: replacement.id };
 	});
 	await center.getByRole('button', { name: 'Reconnect to Reused destination', exact: true }).click();
-	await center.locator('.note-links').getByRole('button', { name: 'Reused destination', exact: true }).click();
+	await center.locator('.note-links-row').getByRole('button', { name: 'Reused destination', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Reused destination');
 	assert.equal(await textEditor.innerText(), 'Replacement');
-	await center.locator('.note-row').filter({ has: page.locator('strong', { hasText: /^Arrival$/ }) }).click();
+	await center.locator('.note-row').filter({ has: page.locator('.note-row-title').getByText('Arrival', { exact: true }) }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
-	await center.getByText('Note actions', { exact: true }).click();
-	await center.getByRole('button', { name: 'Move to Trash', exact: true }).click();
+	await noteAction('Move to Trash');
 	await center.getByRole('button', { name: 'Restore note', exact: true }).click();
 	await center.getByRole('button', { name: 'Restore note', exact: true }).waitFor({ state: 'hidden' });
 	await center.getByRole('searchbox', { name: 'Search notes', exact: true }).fill('pilot');
@@ -164,8 +182,7 @@ try {
 		};
 	});
 	await center.getByRole('textbox', { name: 'Note text', exact: true }).fill('[[First pilot|what comes next]]\nA delayed save must keep its original note identity.');
-	await center.getByText('Note actions', { exact: true }).click();
-	await center.getByRole('button', { name: 'Move to Trash', exact: true }).click();
+	await noteAction('Move to Trash');
 	await page.waitForFunction(() => typeof window.releaseNotebookSave === 'function');
 	await center.locator('.note-row').filter({ hasText: 'First pilot' }).filter({ hasNotText: 'Arrival' }).first().click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'First pilot');
@@ -178,13 +195,15 @@ try {
 	});
 	assert.deepEqual(trashStates, [null, null], 'changing selection cancels pending trash instead of redirecting it');
 	// Both editors point at exactly the same persistent scratchpad record.
-	const scratchpad = page.getByRole('textbox', { name: 'Scratchpad text', exact: true }).first();
+	const tray = page.getByRole('region', { name: 'Scratchpad tray', exact: true });
+	await tray.getByRole('button', { name: 'Expand Scratchpad', exact: true }).click();
+	const scratchpad = tray.getByRole('textbox', { name: 'Scratchpad text', exact: true });
 	await scratchpad.fill('Keep this thought beside the main workspace.');
-	await page.locator('.quick-scratchpad .scratchpad-footer').getByRole('status').filter({ hasText: 'Saved on this device' }).waitFor();
-	await page.getByRole('button', { name: 'Full', exact: true }).first().click();
+	await tray.getByText('Saved on this device', { exact: true }).waitFor();
+	await tray.getByRole('button', { name: 'Open in Notes', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface [aria-label="Note text"]')?.textContent === 'Keep this thought beside the main workspace.');
 	await center.getByRole('textbox', { name: 'Note text', exact: true }).fill('The full editor and scratchpad share this note.');
-	await center.getByRole('status').filter({ hasText: 'Saved on this device' }).waitFor();
+	await saved();
 	await page.waitForFunction(() => document.querySelector('textarea[aria-label="Scratchpad text"]')?.value === 'The full editor and scratchpad share this note.');
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.waitForFunction(() => document.documentElement.dataset.shell === 'mobile');

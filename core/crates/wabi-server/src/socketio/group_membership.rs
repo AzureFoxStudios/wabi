@@ -51,6 +51,14 @@ async fn require_group_user(state: &SioState, id: u64) -> GroupResult<()> {
     }
 }
 
+/// Only its keeper brings a member's AI into a group (`crate::member_ai`).
+async fn require_keeper_for_private_chat(state: &SioState, actor: u64, id: u64) -> GroupResult<()> {
+    match crate::member_ai::private_chat_refusal(&state.app, actor, id).await {
+        Some(refusal) => Err(("INVALID_MEMBER", refusal)),
+        None => Ok(()),
+    }
+}
+
 fn group_revision(state: &SioState, id: &str) -> GroupResult<u64> {
     wabidb::projections::channel_members::ChannelMembersProjection::revision(
         &state.app.wdb.engine().projection_state(),
@@ -157,6 +165,7 @@ async fn create_group_admitted(
     for value in requested {
         let uid = group_user_id(Some(value))?;
         require_group_user(state, uid).await?;
+        require_keeper_for_private_chat(state, actor, uid).await?;
         if !members.contains(&uid) {
             members.push(uid);
         }
@@ -218,6 +227,9 @@ async fn create_group_admitted(
         .collect();
     let payload = json!({"channelId":id, "channel":channel});
     group_emit_accounts(io, &current, "group-channel-added", &payload);
+    for member in &current {
+        announce_new_shared_members(&state.app, &id, *member as i64);
+    }
     let _ = socket.emit("group-created", &payload);
     Ok(
         json!({"ok":true, "channelId":id, "membershipRevision":channel["membershipRevision"], "channel":channel}),
@@ -294,6 +306,7 @@ async fn change_group_admitted(
     };
     let (add, remove) = if operation == "add" {
         require_group_user(state, target).await?;
+        require_keeper_for_private_chat(state, actor, target).await?;
         if members.iter().any(|m| m.user_id == target) {
             return Err(("ALREADY_MEMBER", "User is already a member"));
         }
@@ -314,10 +327,12 @@ async fn change_group_admitted(
         members.retain(|m| m.user_id != target);
     }
     let next_owner = if remove == Some(owner) {
-        members
-            .iter()
-            .min_by_key(|m| (m.joined_at_micros, m.user_id))
-            .map_or(0, |m| m.user_id)
+        // A person if one is left: an AI that owned a group could let nobody in or out.
+        let mut order = Vec::with_capacity(members.len());
+        for m in &members {
+            order.push((state.app.is_bot_user(m.user_id).await, m.joined_at_micros, m.user_id));
+        }
+        order.into_iter().min().map_or(0, |(_, _, id)| id)
     } else {
         owner
     };
@@ -330,6 +345,10 @@ async fn change_group_admitted(
     if members.is_empty() {
         if let Err(error) = crate::api::conversation_notes::remove_channel_notes(&state.app.config.data_dir, id) {
             tracing::warn!("[sio] group deletion: shared note cleanup failed for {}: {}", id, error);
+        }
+        // Group ids are never used again, so what stays behind opens nothing.
+        if let Err(error) = state.app.conversation_bots.forget(id) {
+            tracing::warn!("[sio] group deletion: bot switch cleanup failed for {}: {}", id, error);
         }
     }
     let channel = announce_group_membership(state, io, id, add, remove, revision, operation).await?;
@@ -373,6 +392,10 @@ async fn announce_group_membership(
     group_emit_accounts(io, &recipients, "group-membership-updated", &payload);
     if let Some(added) = added {
         group_emit_accounts(io, &HashSet::from([added]), "group-channel-added", &payload);
+        announce_new_shared_members(&state.app, id, added as i64);
+    }
+    if let Some(removed) = removed {
+        announce_hidden_after_loss(&state.app, vec![id.to_string()], Some(removed as i64), HashSet::from([(removed as i64, id.to_string())]));
     }
     Ok(channel)
 }
@@ -400,6 +423,8 @@ pub(crate) async fn delete_user_announcing_groups(
         Vec::new()
     });
     state.app.wdb.delete_user(user_id).await?;
+    // The banner went with the account; so does this copy of it.
+    state.app.profile_media_cache.write().await.remove(&user_id);
     for id in channels {
         match state.app.wdb.get_channel(&id).await {
             Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::GroupDm => {}

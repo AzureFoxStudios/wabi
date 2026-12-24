@@ -1,0 +1,26 @@
+import { describe, expect, test } from 'bun:test';
+import en from './locales/en.json';
+import es from './locales/es.json';
+import th from './locales/th.json';
+import { DOOR_SECTIONS, doorPart } from './door/sections';
+import { listLanguagePacks } from './packs';
+
+describe('the text that comes with the sign-in page', () => {
+	test('every part exists in every language, and nothing else is taken', () => {
+		for (const catalog of [en, es, th]) expect(Object.keys(doorPart(catalog)).sort()).toEqual([...DOOR_SECTIONS].sort());
+	});
+
+	test('it stays a small part of the whole', () => {
+		for (const catalog of [en, es, th]) {
+			// Settings is the largest of them; a new large part belongs behind the sign-in page.
+			expect(JSON.stringify(doorPart(catalog)).length).toBeLessThan(JSON.stringify(catalog).length / 3);
+		}
+	});
+
+	test('a language of our own has both forms and is known to be complete', () => {
+		for (const pack of listLanguagePacks()) {
+			expect(pack.complete).toBe(true);
+			expect(pack.loadDoor).toBeFunction();
+		}
+	});
+});

@@ -117,6 +117,7 @@
 <style>
 	.confirm-dialog__body {
 		margin: 0;
+		overflow-wrap: anywhere;
 		color: var(--w-mute);
 		font: var(--w-t-ui);
 		text-wrap: pretty;

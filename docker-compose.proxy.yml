@@ -1,0 +1,83 @@
+# Wabi behind its own Caddy, with your domain and HTTPS. Opt-in:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile proxy up -d
+#
+# First set WABI_PROXY_DOMAIN in .env. Point the domain at this machine, and let
+# ports 80 and 443 (TCP, and UDP 443 if you can) reach it.
+#
+# While you use this set-up, ALWAYS name both files. Plain `docker compose up -d`
+# goes back to docker-compose.yml alone, which opens Wabi's own port on every
+# network interface and leaves Caddy with nothing behind it. These two lines in
+# .env make the plain command right as well (on Windows, write ; instead of :):
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml
+#   COMPOSE_PROFILES=proxy
+#
+# scripts/launch.sh does all this for you with WABI_FRONT_DOOR=proxy in .env.
+#
+# Needs Docker Compose 2.24.4 or newer. An older one may not know `!override`
+# below and may leave the port open; with such a version also set
+# WABI_PORT_OUT=127.0.0.1:3001 in .env. To check, run `docker compose ps`:
+# wabi-server must show 127.0.0.1:3001 and nothing else.
+#
+# Do not combine this file with docker-compose.tunnel-edge.yml.
+services:
+  # Also prepares Caddy's two folders, because Caddy runs as UID 1000 too.
+  wabi-storage-init:
+    command: ["chown 1000:1000 /data /app/uploads /app/plugins /caddy-data /caddy-config"]
+    volumes:
+      - ./data/caddy:/caddy-data:Z
+      - ./data/caddy-config:/caddy-config:Z
+
+  wabi-server:
+    # Open on this machine only; visitors come in through Caddy.
+    ports: !override
+      - "127.0.0.1:${WABI_PROXY_LOCAL_PORT:-3001}:3000"
+    networks:
+      default: {}
+      wabi-edge:
+        # Fixed, so the server can never be given Caddy's address.
+        ipv4_address: ${WABI_EDGE_PREFIX:-10.213.47}.3
+    environment:
+      # The server believes a forwarded visitor address only from Caddy. A
+      # WABI_TRUSTED_PROXIES in .env wins over this; remove an old one.
+      - WABI_TRUSTED_PROXIES=${WABI_TRUSTED_PROXIES:-${WABI_EDGE_PREFIX:-10.213.47}.2/32}
+
+  caddy-proxy:
+    image: docker.io/library/caddy:2
+    container_name: wabi-proxy-caddy
+    profiles:
+      - proxy
+    user: "1000:1000"
+    # Lets Caddy use ports 80 and 443 inside its container without extra rights.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - WABI_PROXY_DOMAIN=${WABI_PROXY_DOMAIN:?Set WABI_PROXY_DOMAIN in .env to your domain}
+    volumes:
+      - ./Caddyfile.proxy:/etc/caddy/Caddyfile:ro,z
+      # Holds the private key of your certificate. Keep it between updates.
+      - ./data/caddy:/data:Z
+      - ./data/caddy-config:/config:Z
+    networks:
+      # The only network it is on, so the server always sees this one address.
+      wabi-edge:
+        ipv4_address: ${WABI_EDGE_PREFIX:-10.213.47}.2
+    depends_on:
+      wabi-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  # Named because podman-compose does not add it by itself.
+  default: {}
+  wabi-edge:
+    ipam:
+      config:
+        # If Docker says this overlaps another network, set WABI_EDGE_PREFIX in
+        # .env to the first three numbers of a private range you do not use.
+        - subnet: ${WABI_EDGE_PREFIX:-10.213.47}.0/29

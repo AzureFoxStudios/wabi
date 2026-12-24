@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { measureTogether } from './measureTogether';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
 	import { _, currentLocale } from '$lib/i18n';
@@ -83,7 +85,6 @@
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 	export let onHandleMarkdownContentClick: (event: MouseEvent) => void;
 	export let LinkPreviewComponent: any;
 	export let ensureLinkPreviewLoaded: () => void;
@@ -164,7 +165,7 @@
 		const observer = new ResizeObserver(measure);
 		const body = node.firstElementChild;
 		if (body) observer.observe(body);
-		measure();
+		measureTogether(() => { if (node.isConnected) measure(); });
 		return { destroy: () => observer.disconnect() };
 	}
 
@@ -364,10 +365,10 @@
 		<div class="gif-message-block">
 			{#if contentOnDevice && !isWabiServerMediaUrl(message.gifUrl)}
 				<RemoteMediaGate url={message.gifUrl}>
-					<img src={message.gifUrl} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+					<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 				</RemoteMediaGate>
 			{:else}
-				<img src={message.gifUrl} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+				<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 			{/if}
 				{#if messageText}
 					<!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -397,7 +398,6 @@
 					{onOpenAlbumPreview}
 					{onEnlargeImage}
 					{onEnlargeVideo}
-					{onOpenModelInDedicatedTab}
 					{onOpenBlendImportSettings}
 					{onDownloadAttachment}
 					{onImageContextMenu}
@@ -418,7 +418,6 @@
 			{onOpenAlbumPreview}
 			{onEnlargeImage}
 			{onEnlargeVideo}
-			{onOpenModelInDedicatedTab}
 			{onOpenBlendImportSettings}
 			{onDownloadAttachment}
 			{onImageContextMenu}
@@ -435,10 +434,10 @@
 	{:else if message.type === 'emoji' && message.emojiUrl}
 		{#if contentOnDevice && !isWabiServerMediaUrl(message.emojiUrl)}
 			<RemoteMediaGate url={message.emojiUrl}>
-				<img src={message.emojiUrl} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 			</RemoteMediaGate>
 		{:else}
-			<img src={message.emojiUrl} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}
 	{:else if isLongReaderMessage && !showTranslation}
 	<!-- A translated long message shows as clamped plain text below; the Reader renders markdown. -->
@@ -488,7 +487,6 @@
 			{displayEnhancementSettingsStore}
 			{LinkPreviewComponent}
 			{ensureLinkPreviewLoaded}
-			{onOpenModelInDedicatedTab}
 		/>
 	{/if}
 
@@ -516,6 +514,6 @@
 	.message-opening .w-skel:nth-of-type(3) {
 		width: 52%;
 	}
-		.chat-citation-list { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1); }
+		.chat-citation-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 	</style>
 </div>

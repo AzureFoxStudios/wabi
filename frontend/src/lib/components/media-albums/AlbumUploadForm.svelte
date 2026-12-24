@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import Icon from '../ui/Icon.svelte';
 	import { formatBytes } from './mediaAlbumHelpers';
 
 	export let draftUploadFile: File | null = null;
@@ -34,18 +35,20 @@
 	>
 		<button
 			type="button"
-			class="album-upload-trigger"
+			class="w-ibtn"
 			on:click|stopPropagation={() => onTriggerPicker('draft')}
 			title={$_('aup.choose_file')}
 			aria-label={$_('aup.choose_file')}
 		>
-			+
+			<Icon name="upload" size={18} />
 		</button>
 		<div class="upload-local-copy">
 			<strong>{$_('aup.add_to_album')}</strong>
 			<span>{draftUploadFile ? draftUploadFile.name : $_('aup.pick_file')}</span>
 		</div>
 		<button
+			type="button"
+			class="w-btn"
 			on:click|stopPropagation={() => onUpload()}
 			disabled={isUploadingAlbumFile || !draftUploadFile}
 		>
@@ -59,6 +62,7 @@
 		</div>
 	{/if}
 	<input
+		class="w-field"
 		type="text"
 		bind:value={draftUploadCaption}
 		placeholder={$_('aup.caption_ph')}

@@ -173,7 +173,8 @@ describe('developer instruments stay out of member builds (§9.4)', () => {
 
 describe('phones: the dock is the only action bar while a call is open (§8.12)', () => {
 	test('the legacy voice strip steps aside while the call is open, with no diagnostics grid or ASCII chevrons', () => {
-		expect(mainLayout).toContain("{#if $layoutStore.isMobile && $callMode === 'channel' && $activeVoiceChannel && !$channelCallPanelOpen}");
+		expect(mainLayout).toContain("$: voiceStripShown = $layoutStore.isMobile && $callMode === 'channel' && Boolean($activeVoiceChannel) && !$channelCallPanelOpen;");
+		expect(mainLayout).toContain('{#if voiceStripShown && $activeVoiceChannel}');
 		const strip = mainLayout.slice(mainLayout.indexOf('<div class="voice-channel-strip"'), mainLayout.indexOf('<div class="voice-channel-actions">'));
 		for (const word of ['Ping', 'Jitter', 'Inbound Loss', 'Transport', 'voice-debug-grid', 'status-chevron', "'v' : '>'", 'aria-expanded']) {
 			expect(strip, word).not.toContain(word);
@@ -226,15 +227,15 @@ describe('the connection badge keeps clear of the call foot and the dock', () =>
 		expect(get(callCornerClearance)).toBe(0);
 	});
 
-	test('the foot and the dock publish themselves; the badge yields when Online and rises otherwise', () => {
+	test('the foot and the dock publish themselves; the badge says nothing when Online and rises otherwise', () => {
 		expect(openingTag(callModal, '<div\n\t\tclass="docked-bar"')).toContain('use:cornerBar');
 		expect(openingTag(callControls, '<div class="call-dock call-controls"')).toContain('use:cornerBar');
 		expect(badge).toContain("import { callCornerClearance } from '$lib/callShell';");
-		expect(badge).toContain("$: yieldToCall = callBarRise > 0 && status === 'online';");
-		expect(badge).toContain('class:badge--yield={yieldToCall}');
+		expect(badge).toContain("$: trouble = status === 'idle' || status === 'online' ? null : status;");
+		expect(badge).toMatch(/\{#if trouble\}\s*<span class="badge"/);
+		expect(badge.match(/class="badge"/g)).toHaveLength(1);
 		expect(badge).toContain('style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}');
-		expect(block(badge, '.badge--yield {')).toContain('visibility: hidden;');
-		// Lifted by the foot's 60px, the 18px badge ends above the foot (and its Leave) with 8px to spare.
+		// Lifted by the foot's 60px, the badge ends above the foot (and its Leave) with 8px to spare.
 		const rise = cornerClearance(box(0, 784, 390, 60), phone);
 		expect(phone.height - (rise + 8)).toBeLessThanOrEqual(784 - 8);
 	});
@@ -264,6 +265,7 @@ describe('the dock More menu (kit)', () => {
 		const compiled = compileTo('ContextMenu.svelte', './components/context-menu/ContextMenu.svelte', [
 			[/from ['"]\$lib\/components\/ui\/icons['"]/g, icons],
 			[/from ['"]\$lib\/actions\/portal['"]/g, fileUrl('./actions/portal.ts')],
+			[/from ['"]\$lib\/pageTop['"]/g, fileUrl('./pageTop.ts')],
 			[/from ['"]\$lib\/components\/ui\/Icon\.svelte['"]/g, icon]
 		]);
 		({ anchorGap } = await import(compiled));
@@ -359,5 +361,18 @@ describe('the recording note follows the state', () => {
 		expect(callModal).toContain('$: recordingPresenceCopy = recordingNoteWords(');
 		expect(callModal).toContain('$callRecordingState.elapsedMs,');
 		expect(callModal.split('Recording is starting').length - 1).toBe(0);
+	});
+});
+
+describe('the call foot beside a panel the app opened', () => {
+	test('its buttons keep clear of the Calls panel that peeks when a call starts', () => {
+		expect(mainLayout).toContain('$: peekCover = dockPeeking && !stageScrim ? dock.width : 0;');
+		const stage = openingTag(mainLayout, '<div class="chat-stack"');
+		expect(stage).toContain("style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}");
+		expect(stage).toContain("style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}");
+		const css = readFileSync(join(import.meta.dir, '../styles/components/call-modal-part1.css'), 'utf8');
+		const foot = block(css, '.docked-bar {');
+		expect(foot).toContain('var(--w-cover-right, 0px)');
+		expect(foot).toContain('var(--w-cover-left, 0px)');
 	});
 });

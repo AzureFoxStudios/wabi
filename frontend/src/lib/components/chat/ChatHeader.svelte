@@ -33,6 +33,7 @@
 -->
 <script module lang="ts">
 	import { writable, type Readable } from 'svelte/store';
+	import type { StageAiNotice } from './composerPrivacy';
 
 	/** The masthead search; Chat.svelte filters the stream by `query`. */
 	export type ChatSearchState = { query: string; expanded: boolean };
@@ -76,6 +77,10 @@
 	/** `/api/privacy/channels/:id` for the room in the masthead (null while loading or on failure). */
 	export const stagePrivacySummary: Readable<ChannelPrivacySummary | null> = { subscribe: privacySummaryStore.subscribe };
 
+	const aiNoticeStore = writable<StageAiNotice>(null);
+	/** "Human space" / "AI space" for the room in the masthead; the composer says it where the chip has no room. */
+	export const stageAiNotice: Readable<StageAiNotice> = { subscribe: aiNoticeStore.subscribe };
+
 	const KIND_WORDS: Record<string, string> = {
 		text: 'Text channel',
 		public: 'Text channel',
@@ -104,6 +109,8 @@
 		retentionTitle
 	} from '$lib/privacy/privacyState';
 	import { composerColophons } from './composerPrivacy';
+	import { roomAiListOf, refreshRoomAis } from '$lib/roomAiPlace';
+	import RoomAiList from './RoomAiList.svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { getLoreBinding, parseLoreChannelId, type LoreChannelBinding } from '$lib/api/lore';
 	import { getAuthToken } from '$lib/authSession';
@@ -122,10 +129,13 @@
 		userLookup,
 		type Message
 	} from '$lib/socket';
+	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
 	import { callMode, isInCall, outgoingCall } from '$lib/callingStateStores';
 	import { startCall } from '$lib/calling';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { watchComposerRoomStatus, type RoomStatusSocket } from './composerRoomStatus';
@@ -135,6 +145,9 @@
 	import PeopleFacepile from './PeopleFacepile.svelte';
 	import { portal } from '$lib/actions/portal';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+	import { channelGlyph } from '$lib/channelGlyph';
+	import { channelPins, pinnedIn } from '$lib/channelPins';
+	import { showMessage } from '$lib/messagePagination';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -142,6 +155,8 @@
 	import PrivacyPopover from '$lib/components/PrivacyPopover.svelte';
 	import GroupAvatar from '$lib/components/GroupAvatar.svelte';
 	import type { WorkspaceViewKey } from './types';
+	import { canCarryMark, loadRoomAiSpace, roomAiNotice, type RoomAiSpace } from '$lib/aiSpaceChoice';
+	import { watchAiSpaces } from '$lib/aiSpaceEvents';
 
 	let {
 		channelId = '',
@@ -165,7 +180,7 @@
 	// Prefer the live peer identity for DMs: the stored channel name can be stale or blank.
 	const name = $derived(isDM && peer?.username ? peer.username : channel?.name || channelId);
 	const topic = $derived(conversation ? '' : channel?.description?.trim() || '');
-	const glyph = $derived(kind === 'wiki' ? 'book' : kind === 'forum' ? 'forum' : kind === 'gallery' ? 'image' : null);
+	const glyph = $derived(channelGlyph(kind));
 
 	// ---------------------------------------------------------------- privacy summary (fail closed)
 	let privacySummary = $state<ChannelPrivacySummary | null>(null);
@@ -198,7 +213,8 @@
 	}
 
 	function requestPrivacySummary(force = false): void {
-		if (!channelId) {
+		// Before the list of rooms arrives there is only the stand-in, which the server does not know.
+		if (!channelId || (channelId === NO_ROOM_YET && !channel)) {
 			privacyRequestKey = '';
 			privacySummary = null;
 			return;
@@ -302,7 +318,7 @@
 	const colophonCarriesRetention = $derived(($composerColophons[channelId] ?? 0) > 0);
 	const retention = $derived(
 		!conversation && view === 'messages' && !RETENTION_ELSEWHERE.has(kind) && !colophonCarriesRetention && retentionChipVisible(privacySummary)
-			? { label: retentionLabel(privacySummary), title: retentionTitle(privacySummary) }
+			? { label: retentionLabel(privacySummary, $_), title: retentionTitle(privacySummary, $_) }
 			: null
 	);
 	// At most two chips in the row (one beside retention); the rest are named in one "+N" tag so
@@ -319,6 +335,8 @@
 	);
 
 	// ---------------------------------------------------------------- DM calls
+	// The server lets a guest ring nobody.
+	const mayRing = $derived(!isGuestAccount($currentUser));
 	const callActive = $derived(($isInCall && $callMode === 'direct') || Boolean($outgoingCall));
 	const callPending = $derived(Boolean($outgoingCall) && !$isInCall && $callMode === 'direct');
 
@@ -420,7 +438,7 @@
 			channelMessages = list || [];
 		});
 	});
-	const pinned = $derived(channelMessages.filter((message) => message.isPinned));
+	const pinned = $derived(pinnedIn(channelMessages, $channelPins[channelId ?? '']));
 	const pinnedLabel = $derived($_('stage.pinned'));
 
 	function excerpt(text: string | undefined): string {
@@ -437,11 +455,62 @@
 		const target = document.getElementById(`message-${messageId}`);
 		closePop(false);
 		const still = document.documentElement.dataset.motion === 'reduce' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		// Further back than the rows on screen: load it.
+		if (!target && channelId) { showMessage(channelId, messageId); return; }
 		target?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
 	}
 
-	// ---------------------------------------------------------------- popovers (About, Pinned)
-	type PopKind = 'about' | 'pinned';
+	// ---------------------------------------------------------------- human space or AI space
+	// What the server says about this room; nothing is shown until it has said so.
+	let roomAi = $state<RoomAiSpace | null>(null);
+	let roomAiFailed = $state(false);
+	let roomAiRequest = 0;
+	const roomAiShown = $derived(Boolean(channel) && canCarryMark(kind));
+	const aiNotice = $derived(roomAi ? roomAiNotice($_, roomAi) : null);
+	$effect(() => {
+		const notice = aiNotice && channelId ? { channelId, words: aiNotice.short, onScreen: !phone } : null;
+		aiNoticeStore.set(notice);
+		return () => aiNoticeStore.update((shown) => (shown === notice ? null : shown));
+	});
+	const aiPopBody = $derived(roomAiFailed ? $_('ai_space.load_failed') : (aiNotice?.body ?? ''));
+
+	async function loadRoomAi(id: string, server: string): Promise<void> {
+		const ticket = ++roomAiRequest;
+		const token = getAuthToken(server);
+		if (!token) return;
+		try {
+			const answer = await loadRoomAiSpace({ server, token }, id);
+			if (ticket !== roomAiRequest) return;
+			roomAi = answer;
+			roomAiFailed = false;
+			// Whose they are. A room without AI accounts needs no second question.
+			if ((answer.state === 'ready' || answer.state === 'unreadable') && (answer.bots.length || $roomAiListOf(id))) void refreshRoomAis(id);
+		} catch {
+			if (ticket !== roomAiRequest) return;
+			roomAi = null;
+			roomAiFailed = true;
+		}
+	}
+
+	$effect(() => {
+		const id = channelId;
+		const server = $activeServerUrl;
+		void $currentUser?.dbUserId;
+		const wanted = roomAiShown;
+		untrack(() => {
+			roomAiRequest += 1;
+			roomAi = null;
+			roomAiFailed = false;
+		});
+		if (!id || !server || !wanted) return;
+		return watchAiSpaces((changed) => {
+			if (changed === null || changed === id) void loadRoomAi(id, server);
+		});
+	});
+
+	// ---------------------------------------------------------------- popovers (About, Pinned, AI accounts)
+	type PopKind = 'about' | 'pinned' | 'ai';
+	let aiButton = $state<HTMLButtonElement | null>(null);
 	let pop = $state<PopKind | null>(null);
 	let popAnchor = $state<HTMLElement | null>(null);
 	let popElement = $state<HTMLDivElement | null>(null);
@@ -456,6 +525,8 @@
 			closePop(true);
 			return;
 		}
+		// Which bots are in the room can have changed since the room was opened.
+		if (kind === 'ai') void loadRoomAi(channelId, $activeServerUrl);
 		pop = kind;
 		popAnchor = anchor;
 		await tick();
@@ -539,10 +610,10 @@
 		const items: MenuEntry[] = [];
 		if (conversation && phone && privacy) {
 			// The phone bar has no room for the seal chip: the state is the first row (§9.2 words).
-			const words = privacyWords(privacy, { conversation: true });
-			const short = privacyWords(privacy, { surface: 'phone', conversation: true });
+			const words = privacyWords(privacy, { conversation: true, t: $_ });
+			const short = privacyWords(privacy, { surface: 'phone', conversation: true, t: $_ });
 			items.push({ id: 'privacy', label: words.word, icon: words.glyph, seal: true, keepCase: true, hint: short.sentence || undefined, onSelect: () => void tick().then(openPrivacy) });
-			if (isDM && peer) {
+			if (isDM && peer && mayRing) {
 				const user = peer.username;
 				items.push({ id: 'voice-call', label: $_('chat.dm.voice_call_title', { values: { user } }), icon: 'phone', keepCase: true, disabled: callActive, hint: callWord, onSelect: () => void startDmCall(false) });
 				items.push({ id: 'video-call', label: $_('chat.dm.video_call_title', { values: { user } }), icon: 'video', keepCase: true, disabled: callActive, hint: callWord, onSelect: () => void startDmCall(true) });
@@ -552,6 +623,7 @@
 		if (!conversation) {
 			items.push({ id: 'about', label: $_('stage.about_channel'), icon: 'info', onSelect: () => void tick().then(() => openPop('about', shown(topicButton) ?? moreTrigger())) });
 			if (searchable) items.push({ id: 'pinned', label: pinnedLabel, icon: 'pin', hint: pinned.length ? String(pinned.length) : undefined, onSelect: () => void tick().then(() => openPop('pinned', shown(pinnedButton) ?? moreTrigger())) });
+			if (aiNotice || roomAiFailed) items.push({ id: 'ai_space', label: aiNotice?.short ?? $_('ai_space.col'), icon: 'users', onSelect: () => void tick().then(() => openPop('ai', shown(aiButton) ?? moreTrigger())) });
 			items.push({ id: 'bookmark', label: isBookmarked ? $_('chat_header.remove_bookmark') : $_('chat_header.bookmark'), icon: 'star', onSelect: () => void (isBookmarked ? unpinChannel(channelId) : pinChannel(channelId)) });
 		}
 		items.push({
@@ -569,7 +641,7 @@
 	});
 	const kindWord = $derived(KIND_WORDS[kind] ?? $_('chat_header.channel_word'));
 	// About states how long messages are kept too, so the phone bar (no chip room) can reach it.
-	const keptFact = $derived(!conversation && !RETENTION_ELSEWHERE.has(kind) ? retentionFact(privacySummary) : null);
+	const keptFact = $derived(!conversation && !RETENTION_ELSEWHERE.has(kind) ? retentionFact(privacySummary, $_) : null);
 </script>
 
 {#snippet searchControl()}
@@ -685,7 +757,7 @@
 			<span class="w-tag stage-a__call" role="status" aria-live="polite"><span class="w-dot w-dot--online"></span>{callWord}</span>
 		{/if}
 		{@render searchControl()}
-		{#if isDM && peer && !phone}
+		{#if isDM && peer && mayRing && !phone}
 			<Tooltip text={$_('chat.dm.voice_call_title', { values: { user: peer.username } })} placement="bottom">
 				<button type="button" class="w-ibtn" aria-label={$_('chat.dm.voice_call_title', { values: { user: peer.username } })} disabled={callActive} onclick={() => void startDmCall(false)}>
 					<Icon name="phone" />
@@ -715,6 +787,17 @@
 				title={topic}
 				onclick={() => void openPop('about', topicButton)}
 			>{topic}</button>
+		{/if}
+		{#if aiNotice && !phone}
+			<button
+				bind:this={aiButton}
+				type="button"
+				class="w-tag stage-a__chip stage-a__ai"
+				aria-haspopup="dialog"
+				aria-expanded={pop === 'ai'}
+				aria-controls={pop === 'ai' ? popId : undefined}
+				onclick={() => void openPop('ai', aiButton)}
+			>{aiNotice.short}</button>
 		{/if}
 		{#if retention || shownChips.length}
 			<span class="stage-a__chips">
@@ -788,6 +871,12 @@
 					<dd>{keptFact}</dd>
 				{/if}
 			</dl>
+		{:else if pop === 'ai'}
+			<p class="w-pop__title" id={`${popId}-title`}>{aiNotice?.short ?? $_('ai_space.col')}</p>
+			<p class="w-pop__body">{aiPopBody}</p>
+			{#if aiNotice?.bots.length}
+				<RoomAiList bots={aiNotice.bots} shutOut={aiNotice.shutOut} list={$roomAiListOf(channelId)} />
+			{/if}
 		{:else}
 			<p class="w-pop__title" id={`${popId}-title`}><Icon name="pin" size={16} />{pinnedLabel}{#if pinned.length}<span class="w-count">{pinned.length}</span>{/if}</p>
 			{#if pinned.length}
@@ -798,9 +887,11 @@
 								<span class="stage-pop__meta"><span class="stage-pop__who">{message.user}</span><span class="w-count">{timeOf(message.timestamp)}</span></span>
 								<span class="stage-pop__text">{excerpt(message.text)}</span>
 							</button>
-							<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} onclick={() => void togglePinMessage(channelId, message.id)}>
-								<Icon name="x" />
-							</button>
+							{#if $canPinIn(channelId, message)}
+								<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} onclick={() => void togglePinMessage(channelId, message.id)}>
+									<Icon name="x" />
+								</button>
+							{/if}
 						</li>
 					{/each}
 				</ul>

@@ -141,10 +141,12 @@ async fn poll(
         else {
             continue;
         };
-        let history = state
+        let mut history = state
             .wdb
             .list_messages_typed(&requested.channel_id, HISTORY_WINDOW)
             .await?;
+        let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
+        history.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
         let (cursor_reset, selected) = select_delta(
             history,
             requested.after_message_id.as_deref(),
@@ -162,6 +164,7 @@ async fn poll(
                 .as_ref()
                 .map(|user| user.username.clone())
                 .unwrap_or_else(|| "Member".into());
+            let message_type = crate::message_content::message_type(&message).to_string();
             let text = if message.is_spoiler {
                 "Spoiler message".to_string()
             } else if crate::api::e2ee::is_ciphertext(&message.content) {
@@ -173,7 +176,7 @@ async fn poll(
                 "id": message.message_id, "user": username,
                 "userId": format!("user-{}", message.author_user_id),
                 "text": text, "timestamp": message.created_at_micros / 1000,
-                "type": message.message_type,
+                "type": message_type,
             }));
         }
         channels.push(ChannelResult {
@@ -215,6 +218,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: Vec::new(),
+            extras: Default::default(),
         }
     }
 

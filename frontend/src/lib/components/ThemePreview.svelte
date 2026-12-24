@@ -1,253 +1,131 @@
+<!-- A small window drawn with a draft theme's own roles, so it shows what saving would do. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import type { Theme } from '$lib/theme/themes';
+	import type { PanelColors } from '../../types/theme';
+	import { panelRoles } from '$lib/theme/panelColors';
+	import { characterFor, deriveRoles } from '$lib/theme/roles';
+	import type { Theme } from '$lib/theme/themeTypes';
 
-	export let theme: Theme;
+	let { theme, panels = null }: { theme: Theme; panels?: PanelColors | null } = $props();
 
-	// Create inline styles for the preview
-	let previewStyles = '';
-
-	$: {
-		const styles: string[] = [];
-
-		// Apply colors
-		Object.entries(theme.colors).forEach(([key, value]) => {
-			const cssVarName = `--${key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()}`;
-			styles.push(`${cssVarName}: ${value}`);
-		});
-
-		// Apply gradients
-		Object.entries(theme.gradients).forEach(([key, value]) => {
-			const cssVarName = `--gradient-${key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()}`;
-			styles.push(`${cssVarName}: ${value}`);
-		});
-
-		previewStyles = styles.join('; ');
-	}
+	const css = (roles: Record<string, string> | null) => Object.entries(roles ?? {}).map(([name, value]) => `${name}:${value}`).join(';');
+	const panel = (key: 'leftSidebar' | 'center' | 'rightPanel') => {
+		const chosen = panels?.enabled ? panels[key] : undefined;
+		const roles = chosen ? panelRoles(chosen, theme) : null;
+		return roles ? `${css(roles)};background:${chosen!.bg}` : '';
+	};
 </script>
 
-<div class="preview-wrapper" style={previewStyles}>
-	<div class="preview-container">
-		<div class="preview-header">
-			<h3>{theme.name}</h3>
-			<p>{theme.description}</p>
-		</div>
-
-		<!-- Mock Chat Message -->
-		<div class="preview-chat">
-			<div class="chat-message">
-				<div class="message-bubble">
-					<span class="message-author">{$_('theme_preview.user')}</span>
-					<p>{$_('theme_preview.sample_other')}</p>
-				</div>
-			</div>
-
-			<div class="chat-message own">
-				<div class="message-bubble">
-					<span class="message-author">{$_('theme_preview.you')}</span>
-					<p>{$_('theme_preview.sample_own')}</p>
-				</div>
-			</div>
-		</div>
-
-		<!-- Color Swatches -->
-		<div class="swatches">
-			<div class="swatch">
-				<div class="swatch-color" style="--swatch-color: {theme.colors.bgPrimary}"></div>
-				<span>{$_('theme_preview.background')}</span>
-			</div>
-			<div class="swatch">
-				<div class="swatch-color" style="--swatch-color: {theme.colors.textPrimary}"></div>
-				<span>{$_('theme_preview.text')}</span>
-			</div>
-			<div class="swatch">
-				<div class="swatch-color" style="--swatch-color: {theme.colors.accentHex}"></div>
-				<span>{$_('theme_preview.accent')}</span>
-			</div>
-			<div class="swatch">
-				<div class="swatch-color" style="--swatch-color: {theme.colors.statusOnline}"></div>
-				<span>{$_('theme_preview.online')}</span>
-			</div>
-		</div>
-
-		<!-- UI Elements -->
-		<div class="ui-elements">
-			<button class="preview-button">{$_('theme_preview.button')}</button>
-			<input type="text" class="preview-input" placeholder={$_('theme_preview.input_placeholder')} />
-			<div class="preview-badge success">✓ {$_('theme_preview.success')}</div>
-			<div class="preview-badge danger">✗ {$_('theme_preview.danger')}</div>
-		</div>
+<div class="preview" style={css(deriveRoles(theme))} data-char={characterFor(theme)} role="img" aria-label={$_('theme_preview.label')}>
+	<div class="side" style={panel('leftSidebar')}>
+		<b>Wabi</b>
+		<span># {$_('theme_preview.channel')}</span>
+		<span class="on"><i>#</i> {$_('theme_preview.channel_open')}</span>
 	</div>
+	<div class="page" style={panel('center')}>
+		<b class="title">{$_('theme_preview.channel_open')}</b>
+		<p><strong>{$_('theme_preview.user')}</strong><small>12:34</small><br />{$_('theme_preview.sample')} <u>{$_('theme_preview.link')}</u></p>
+		<div class="well">{$_('theme_preview.input_placeholder')}<em>{$_('theme_preview.button')}</em></div>
+	</div>
+	<div class="companion" style={panel('rightPanel')}><span class="line"></span><span class="line"></span></div>
 </div>
 
 <style>
-	.preview-wrapper {
-		padding: var(--space-6);
-		background: var(--surface-base);
-		border-radius: var(--radius-md);
-		border: 1px solid rgba(var(--accent-rgb), 0.2);
+	.preview {
+		display: grid;
+		grid-template-columns: 84px minmax(0, 1fr) 44px;
+		min-height: 168px;
 		overflow: hidden;
-	}
-
-	.preview-container {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-6);
-	}
-
-	.preview-header {
-		text-align: center;
-		border-bottom: 1px solid rgba(var(--accent-rgb), 0.1);
-		padding-bottom: var(--space-4);
-	}
-
-	.preview-header h3 {
-		margin: 0 0 var(--space-1) 0;
-		color: var(--text-heading);
-		font-size: var(--font-size-lg);
-	}
-
-	.preview-header p {
-		margin: 0;
-		color: var(--text-secondary);
-		font-size: var(--font-size-sm);
-	}
-
-	.preview-chat {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-		min-height: 120px;
-	}
-
-	.chat-message {
-		display: flex;
-		justify-content: flex-start;
-		margin-bottom: var(--space-2);
-	}
-
-	.chat-message.own {
-		justify-content: flex-end;
-	}
-
-	.message-bubble {
-		max-width: 70%;
-		padding: var(--space-3) var(--space-4);
-		background: var(--ui-bg-lighter);
+		border: var(--w-bw) solid var(--w-line-strong);
 		border-radius: var(--radius-md);
-		border: 1px solid rgba(var(--accent-rgb), 0.1);
+		background: var(--w-bg);
+		color: var(--w-text);
+		font: var(--w-t-caption);
 	}
-
-	.chat-message.own .message-bubble {
-		background: var(--accent-primary-color);
-		color: white;
-		border-color: transparent;
-	}
-
-	.message-author {
-		display: block;
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-semibold);
-		margin-bottom: var(--space-1);
-		opacity: 0.7;
-	}
-
-	.message-bubble p {
-		margin: 0;
-		font-size: var(--font-size-base);
-		line-height: 1.4;
-	}
-
-	.swatches {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: var(--space-4);
-		padding: var(--space-4);
-		background: rgba(var(--accent-rgb), 0.05);
-		border-radius: var(--radius-md);
-	}
-
-	.swatch {
+	.side,
+	.companion {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: 6px;
+		padding: 10px 8px;
+		background: var(--w-bg2);
+		color: var(--w-mute);
+	}
+	.side {
+		border-right: var(--w-bw) solid var(--w-line);
+	}
+	.companion {
+		border-left: var(--w-bw) solid var(--w-line);
+	}
+	.side span {
+		overflow: hidden;
+		padding: 2px 4px;
+		border-radius: var(--radius-sm);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.side .on {
+		background: var(--w-raise);
+		color: var(--w-text);
+	}
+	.side i {
+		color: var(--w-accent);
+		font-style: normal;
+	}
+	b {
+		color: var(--w-text);
+		font-family: var(--w-serif);
+		font-weight: 600;
+	}
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 10px 12px;
+		background: var(--w-bg);
+		color: var(--w-text);
+	}
+	.title {
+		padding-bottom: 8px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		font-size: 14px;
+	}
+	p {
+		margin: 0;
+		line-height: 1.5;
+	}
+	small {
+		margin-left: 6px;
+		color: var(--w-faint);
+		font: var(--w-t-micro);
+	}
+	u {
+		color: var(--w-accent);
+		text-underline-offset: 2px;
+	}
+	.well {
+		display: flex;
 		align-items: center;
-		text-align: center;
-	}
-
-	.swatch-color {
-		width: 48px;
-		height: 48px;
+		justify-content: space-between;
+		margin-top: auto;
+		padding: 4px 4px 4px 8px;
+		border: var(--w-bw) solid var(--w-line-strong);
 		border-radius: var(--radius-sm);
-		border: 1px solid rgba(var(--accent-rgb), 0.2);
-		box-shadow: var(--shadow-sm);
+		background: var(--w-sink);
+		color: var(--w-mute);
 	}
-
-	.swatch span {
-		font-size: var(--font-size-xs);
-		color: var(--text-secondary);
-		font-weight: var(--font-weight-medium);
-	}
-
-	.ui-elements {
-		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: var(--space-3);
-		padding: var(--space-4);
-		background: rgba(var(--accent-rgb), 0.05);
-		border-radius: var(--radius-md);
-	}
-
-	.preview-button {
-		padding: 0.6rem 1rem;
-		background: var(--accent-primary-color);
-		color: white;
-		border: none;
+	em {
+		padding: 2px 8px;
 		border-radius: var(--radius-sm);
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-medium);
-		cursor: pointer;
-		transition: all var(--duration-fast);
+		background: var(--w-text);
+		color: var(--w-bg);
+		font-style: normal;
 	}
-
-	.preview-button:hover {
-		transform: translateY(-1px);
-		box-shadow: var(--shadow-sm);
+	.line {
+		height: 2px;
+		background: var(--w-line-strong);
 	}
-
-	.preview-input {
-		padding: 0.6rem 0.8rem;
-		background: var(--ui-bg-lighter);
-		color: var(--text-heading);
-		border: 1px solid rgba(var(--accent-rgb), 0.2);
-		border-radius: var(--radius-sm);
-		font-size: var(--font-size-sm);
-		transition: all var(--duration-fast);
+	.line + .line {
+		width: 60%;
 	}
-
-	.preview-input:focus {
-		outline: none;
-		border-color: var(--accent-primary-color);
-		box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.1);
-	}
-
-	.preview-badge {
-		padding: 0.4rem 0.8rem;
-		border-radius: var(--radius-sm);
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-semibold);
-		text-align: center;
-	}
-
-	.preview-badge.success {
-		background: rgba(var(--color-success-rgb, 16, 185, 129), 0.2);
-		color: var(--color-success);
-	}
-
-	.preview-badge.danger {
-		background: var(--accent-danger-soft, rgba(var(--color-danger-rgb, 239, 68, 68), 0.2));
-		color: var(--color-danger);
-	}
-
-	.swatch-color { background-color: var(--swatch-color); }
 </style>

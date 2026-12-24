@@ -18,6 +18,8 @@ export interface MessageMenuInput {
 	isOwn: boolean;
 	canEdit: boolean;
 	canDelete: boolean;
+	/** False where this person cannot write (an Announcement channel): no Reply, no Quick mention. */
+	canRespond?: boolean;
 	hasFile: boolean;
 	canCopyText: boolean;
 	isPinned: boolean;
@@ -35,6 +37,8 @@ export interface MessageMenuInput {
 	onQuickMention?: Action;
 	onTranslate?: Action;
 	onForward?: Action;
+	/** Present only where there is a share sheet (share/shareOut.ts). */
+	onShareOut?: Action;
 	onCopyText: Action;
 	onCopyQuote?: Action;
 	onCopyMessageLink?: Action;
@@ -50,18 +54,22 @@ export interface MessageMenuInput {
 	/** Staff only, on a message in a shared room: link emoji on it to roles. */
 	onRoleReactions?: Action;
 	onEdit: Action;
-	onPin: Action;
+	/** Absent when the server would refuse this person's pin (messagePermissions.ts). */
+	onPin?: Action;
 	onTogglePersonalPin?: Action;
 	onReport?: Action;
+	/** Present only while the server would let this person take this AI out of the room (aiRoomRemoval.ts). */
+	onRemoveAi?: Action;
 	onDelete: Action;
 }
 
 export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 	const { t } = input;
 
-	const respond: MenuEntry[] = [{ id: 'reply', label: t('context_menu.reply'), icon: 'reply', onSelect: input.onReply }];
+	const canRespond = input.canRespond ?? true;
+	const respond: MenuEntry[] = canRespond ? [{ id: 'reply', label: t('context_menu.reply'), icon: 'reply', onSelect: input.onReply }] : [];
 	if (input.onAddReaction) respond.push({ id: 'react', label: t('context_menu.add_reaction'), icon: 'smilePlus', onSelect: input.onAddReaction });
-	if (input.quickMentionEnabled && input.onQuickMention && !input.isOwn) {
+	if (canRespond && input.quickMentionEnabled && input.onQuickMention && !input.isOwn) {
 		respond.push({ id: 'quick-mention', label: t('context_menu.quick_mention'), icon: 'at', onSelect: input.onQuickMention });
 	}
 	if (input.translatorEnabled && input.onTranslate && input.canCopyText) {
@@ -77,6 +85,7 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 				: { id: 'forward', label: t('context_menu.forward'), icon: 'forward', onSelect: input.onForward }
 		);
 	}
+	if (input.onShareOut && (input.canCopyText || input.hasFile)) share.push({ id: 'share-out', label: t('phone_share.to_another_app'), icon: 'share', onSelect: input.onShareOut });
 	share.push({ id: 'copy', label: t('context_menu.copy_text'), icon: 'copy', disabled: !input.canCopyText, onSelect: input.onCopyText });
 	if (input.onCopyQuote) share.push({ id: 'copy-quote', label: t('context_menu.copy_quote'), icon: 'quote', onSelect: input.onCopyQuote });
 	if (input.onCopyMessageLink) share.push({ id: 'copy-link', label: t('context_menu.copy_message_link'), icon: 'link', onSelect: input.onCopyMessageLink });
@@ -101,12 +110,14 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 
 	const edit: MenuEntry[] = [];
 	if (input.canEdit) edit.push({ id: 'edit', label: t('context_menu.edit_message'), icon: 'pencil', onSelect: input.onEdit });
-	edit.push({
-		id: 'pin',
-		label: input.isPinned ? t('context_menu.unpin_message') : t('context_menu.pin_message'),
-		icon: 'pin',
-		onSelect: input.onPin
-	});
+	if (input.onPin) {
+		edit.push({
+			id: 'pin',
+			label: input.isPinned ? t('context_menu.unpin_message') : t('context_menu.pin_message'),
+			icon: 'pin',
+			onSelect: input.onPin
+		});
+	}
 	if (input.onRoleReactions) {
 		edit.push({ id: 'role-reactions', label: t('context_menu.role_reactions'), icon: 'smilePlus', onSelect: input.onRoleReactions });
 	}
@@ -121,6 +132,7 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 
 	const moderate: MenuEntry[] = [];
 	if (input.onReport && !input.isOwn) moderate.push({ id: 'report', label: 'Report message', icon: 'flag', seal: true, onSelect: input.onReport });
+	if (input.onRemoveAi) moderate.push({ id: 'remove-ai', label: t('room_ai.remove'), icon: 'logout', seal: true, onSelect: input.onRemoveAi });
 
 	const list: MenuEntry[] = [];
 	[respond, share, edit, moderate].forEach((group, index) => {

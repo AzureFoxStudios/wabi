@@ -1,6 +1,6 @@
-import { test, expect } from 'bun:test';
+import { describe, test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { canOfferUploadRevoke, removeWithPrivateChatConfirm, serviceRoleServicesLocked } from './adminRankAffordances';
+import { canOfferUploadRevoke, removeWithPrivateChatConfirm, rolesOfferedTo, serviceRoleServicesLocked } from './adminRankAffordances';
 
 const owner = { dbUserId: 1, highestRole: 'owner' };
 const admin = { dbUserId: 4, highestRole: 'admin' };
@@ -41,7 +41,7 @@ function fakeSend(answers: Answer[]) {
 }
 function fakeAsk(answer: boolean) {
 	const asked: string[] = [];
-	return { asked, ask: (name: string) => { asked.push(name); return answer; } };
+	return { asked, ask: async (name: string) => { asked.push(name); return answer; } };
 }
 
 test('a private chat removal is resent once with the chat id after the owner accepts', async () => {
@@ -99,4 +99,24 @@ test('the storage center asks by chat name and every locale has the question', (
 		expect(text(lang)).toContain('{name}');
 		expect(text(lang)).not.toBe(en);
 	}
+});
+
+describe('controls the server refuses for a bot', () => {
+	const roles = ['member', 'mod', 'admin'];
+	test('a bot is offered no moderator or admin role; a person is', () => {
+		expect(rolesOfferedTo({ isBot: true }, roles)).toEqual(['member']);
+		expect(rolesOfferedTo({ isBot: false }, roles)).toEqual(roles);
+		expect(rolesOfferedTo({}, roles)).toEqual(roles);
+		// Named roles below staff stay available to a bot, as the server allows.
+		expect(rolesOfferedTo({ isBot: true }, ['developer', 'artist', 'Moderator', 'Admin'])).toEqual(['developer', 'artist']);
+	});
+
+	test('the People list and the profile card use it, and neither resets a bot’s password', () => {
+		const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+		const list = read('./components/admin/AdminUserList.svelte');
+		expect(list).toContain('{@const offeredRoles = rolesOfferedTo(user, manageableUserRoleOptions)}');
+		expect(list).toContain('{#each offeredRoles as roleName (roleName)}');
+		expect(read('./components/UserPopoutImpl.svelte')).toContain('rolesOfferedTo(liveUser ?? user, ');
+		expect(read('./components/AdminWorkspace.svelte')).toMatch(/function canResetTargetPassword[\s\S]{0,400}?latest\.isBot === true\) return false;/);
+	});
 });

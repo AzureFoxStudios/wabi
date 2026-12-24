@@ -237,11 +237,11 @@ Admin handlers use admin_auth for shared account-access authentication, revocati
 and the owner/admin check; admin_auth_stepup additionally requires X-Stepup-Token.
 Do not introduce a signature-only JWT decoder: refresh, pre-auth, scoped Lore
 and step-up tokens are not account access credentials. Payments handlers share
-this account boundary. Revoke-user, revoke-all, transfer-ownership, recovery-code
-and password-reset operations require step-up; revoke-token is owner-only without
-step-up. The web admin reset dialog and the terminal client ask for the acting
-admin's own password and send `X-Stepup-Token` (December 2026 branch, not merged).
-On the same branch, the owner's bot routes need the owner's own step-up, at most
+this account boundary. Revoke-user, revoke-all, revoke-token, transfer-ownership,
+recovery-code and password-reset operations require step-up; revoke-token is also
+owner-only. The web admin reset dialog and the terminal client ask for the acting
+admin's own password and send `X-Stepup-Token` (since December 2026).
+Since the same change, the owner's bot routes need the owner's own step-up, at most
 120 seconds old and not revoked (`owner_bot_operation_stepped_up` in
 `auth_credentials.rs`): `/api/bot/create`, `/api/bot/rotate`, and
 `/api/bot/channel-access` or `/api/bot/project-access` with `allow: true`.
@@ -260,8 +260,9 @@ revoke the target's credentials. `POST /admin/revoke/user`
 is step-up gated too, and only the owner may revoke another administrator's
 sessions; `revoke/token` and `revoke/all` are owner-only.
 The UI offers a permanent reset with confirmation, never a temporary/force-change
-promise. The old clear-login-lockout endpoint is a no-op, not a usable recovery
-action, and is no longer presented in Settings. Revocation file durability is
+promise. `POST /admin/users/clear-login-lockout` forgets the wrong passwords counted
+for an account (`login_guard.rs`), under the rank rule of the reset and never one's own;
+the terminal client offers it, Settings does not. Revocation file durability is
 separate from the WabiDB password write; do not infer atomicity across them.
 
 ### Administrative policy and health contracts (2026-09-08)

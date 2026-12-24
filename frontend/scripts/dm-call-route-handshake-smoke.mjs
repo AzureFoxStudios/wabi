@@ -23,9 +23,10 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -101,11 +102,11 @@ async function openAccount(account, app) {
 		}
 	}, { serverUrl: origin, login: account });
 	const page = await context.newPage();
-	page.setDefaultTimeout(30000);
+	page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(90_000);
 	await page.goto(app, { waitUntil: 'domcontentloaded' });
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => (await import('/src/lib/socketConnection.ts')).getSocket()?.connected === true);
-	await page.waitForFunction(async () => (await import('/src/lib/groupAccess.ts')).groupMembership.ready());
+	await waitForState(page, async () => (await import('/src/lib/socketConnection.ts')).getSocket()?.connected === true);
+	await waitForState(page, async () => (await import('/src/lib/groupAccess.ts')).groupMembership.ready());
 	return page;
 }
 

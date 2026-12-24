@@ -54,6 +54,37 @@ Keep the platform-specific Android/iOS configuration files. Mobile build and dev
 
 The same static frontend is installable as a PWA from an HTTPS Wabi server. A successful service-worker install caches the shell and every built immutable application asset, including code for screens the user has not opened yet. On this build that is roughly 8 MiB of one-time cache storage. The shell and those screens can reopen without reaching the server; live server data and calls still require connectivity. A failed asset download leaves the previous complete worker active rather than claiming offline readiness with a partial cache. `frontend/scripts/pwa-production-smoke.mjs` verifies the full asset cache, an offline reload, and offline fetching of an unvisited code chunk in Chromium. The release workflow runs that check after the static build.
 
+## What a page may do in the desktop app
+
+- **Native commands answer to Wabi's own page only.** One gate (`src-tauri/src/own_page.rs`) stands in front of every command in `src-tauri/src/lib.rs`. The window `main` gets all of them while it shows the bundled app (`tauri://localhost`, on Windows and Android `http(s)://tauri.localhost`; in debug builds also `http://localhost:5173`). A pop-out window (`detached-…`) on Wabi's page gets `open_external_url` and `get_platform`. Everything else is refused, also to a frame of another site inside Wabi's page: on Windows a frame is given the means to call, so the gate reads the origin the webview writes into the call. The content policy (`csp` in `tauri.conf.json`) lets no outside frame load today; the gate does not rely on that. A command's own check stays as a second lock. Plugin commands go through Tauri's permission files in `src-tauri/capabilities/` instead.
+- **A new command needs nothing extra for the main window.** To let a pop-out use one, add it to `POP_OUT_COMMANDS`. `workspace_export_file` has a check of its own that would accept a pop-out, but the gate does not let one reach it. A pop-out hands its file to the main window instead, which opens the save window (`saveFor` in `panelWindows.ts`).
+- **Links to other sites open in the person's own browser** (`frontend/src/lib/outsideLinks.ts`), with or without a target, by middle click and by `window.open`. `open_external_url` takes `http`, `https`, `mailto` and `tel` and nothing else; a mail link is put together anew from the address, the subject and the text, and a phone link holds a number. The shell plugin is not used: its page script would take the clicks for itself.
+- **A file of a community is not handed over while its address is a key** (`frontend/src/lib/openUpload.ts`). It opens in Wabi's own viewer, or is saved through the system's save window. A file without a viewer opens in the browser only if its server serves plain addresses. New code opens a file through `openUpload`, never through `open_external_url`.
+- **Only a new page in `main` ends a native call.** A pop-out that opens does not.
+- **The content policy lets no frame and no program of another site in.** Where the web version shows a YouTube, Spotify or Sketchfab player or a page in Glance, the desktop app shows a note with a button that opens the browser (`frontend/src/lib/desktopEmbeds.ts`). STEP, IGES and 3MF models open in the app since their engine is a part of it; that was tried in Chromium under rules as strict as these, not in the packaged app. It also refuses `fetch` of a `blob:` address, so code that reads a file it made itself takes the address from `fileLinks/localFiles.ts`. What allowing an address would open up is in [the dead ends of 23 December](../plans/2026-12-23-desktop-dead-ends.md).
+- **A command the app does not have fails quietly.** `frontend/src/lib/nativeCommands.test.ts` compares every call by name with the list in `src-tauri/src/lib.rs`.
+
+`scripts/desktop-own-pages-smoke.mjs` and `scripts/desktop-dead-ends-smoke.mjs` check this in a real Linux window; the first lines of the older one say how to build and run them. Windows and macOS have not been tried. They differ in the address of the app (Windows) and in what opens the browser (`ShellExecute` on Windows, `open` on macOS). To check there:
+
+1. Open the privacy page and click **Source code**: the browser opens, Wabi stays where it is.
+2. Click a link in a message, once with the left and once with the middle button: one browser tab each time.
+3. Close the browser completely, click a link again, and use Wabi while the browser starts: Wabi does not freeze.
+4. Look at a YouTube link in a message and open a link with Alt+click (Glance): each shows a note, and its button opens the browser.
+5. Join a call, change the microphone in the settings, sign out and in again with "remember me": native functions still answer.
+6. Click a mail link and a phone link: the mail and phone programs open. Without such a program nothing may happen.
+7. Switch "Files open from a plain link" off in Admin › Storage and click a link to a PDF of the community: the save window opens, and the browser does not.
+8. Save something with a save button (a theme, a note, a picture in a message): the system's save window opens on every system. Drop a file on a room, and drag a room to another place in the list: both work. Drop a file on the title bar and on an empty part of the settings: Wabi stays. On a Mac also save something above 32 MB; that is expected to do nothing.
+
+### Private access, on each system
+
+The door on the computer answers the app alone (`src-tauri/src/tailcat_proxy.rs`, `frontend/src/lib/tunnelDoor.ts`; why and how: [the page about it](../plans/2026-12-23-desktop-tunnel-gate.md)). `scripts/desktop-tunnel-door-smoke.mjs` tries it on Linux with a real Tailcat; its first lines say how. New code asks the server with `fetch` or an ordinary element and the plain address, and never writes the key itself. Native code adds `TailcatState::key_header`. With a server that offers private access:
+
+1. Connect, sign in, send a message from another device: it appears without a refresh. Look at pictures, play a video, open a file, upload one, open the whiteboard, make a call.
+2. In a terminal: `curl http://127.0.0.1:<port>/readyz`, with the port that the card shows while the switch is on. Switch off: 403 with the name of the switch. On: the server's answer. Off again: 403 at once.
+3. Right-click a picture and copy it, and copy a message with a picture into another program: no `_wabi-tunnel` in the text.
+4. Disconnect and connect again: still signed in.
+5. Quit Wabi while connected and open it: the usual address is back.
+
 ## Desktop resource measurements
 
 Treat 180 MiB as an exploratory visible-idle **client** target, measured as the proportional memory (PSS) of the Tauri process and its WebKit children. Record the locally hosted Authority separately, then also report their combined total. `scripts/desktop-shell-native-smoke.mjs` records visible and minimized CPU/PSS when `WABI_IDLE_BENCHMARK_SECONDS=15` is set. Compare release builds on the same machine at the entry screen, in a normal community, during a call, and with a 3D model open. Record GPU usage with the target OS's profiler; process RSS totals double-count shared pages and are not a useful 180 MiB test.

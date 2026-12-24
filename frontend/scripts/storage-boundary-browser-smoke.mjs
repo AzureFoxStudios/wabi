@@ -5,9 +5,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import { resizeWindow } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
@@ -34,7 +35,7 @@ const server = await createServer({
 });
 let browser;
 try {
-  await server.listen(); browser = await chromium.launch({ headless: false });
+  await server.listen(); browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
   for (const native of [false, true]) {
     const context = await browser.newContext({ viewport: { width: 1100, height: 900 } });
     const page = await context.newPage();
@@ -92,7 +93,7 @@ try {
     assert.equal(await page.evaluate(() => window.__storageBoundary.messageStoreAccess()), 0);
     assert.deepEqual(await page.evaluate(() => window.__storageBoundary.nativeCommands()), []);
     if (!native) await page.screenshot({ path: '/tmp/wabi-group-storage-desktop.png', fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
+    await resizeWindow(page, { width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
     if (!native) await page.screenshot({ path: '/tmp/wabi-group-storage-mobile.png', fullPage: true });
     const { before, after } = await page.evaluate(() => window.__storageBoundary.close());

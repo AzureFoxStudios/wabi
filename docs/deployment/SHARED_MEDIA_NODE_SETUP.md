@@ -1,7 +1,7 @@
 # Shared Wabi Media Node Setup
 
 **Status:** early implementation / operator testing  
-**Updated:** 2026-10-01
+**Updated:** 2026-12-22
 
 A shared Wabi Media Node lets one publicly reachable SFU serve several completely
 independent Wabi Authorities. This is infrastructure sharing, not federation.
@@ -58,6 +58,27 @@ cp wabi.media-node.example.json wabi.media-node.json
 Set the public SFU endpoint, region/capacity hints, and the Authorities you want
 to serve. Every Authority entry needs its own one-time pairing token the first
 time it joins.
+
+### Make the pairing code
+
+No screen makes the code. It takes one signed-in request to that Wabi server, by its owner, or by an
+admin while the owner allows it (see "Who may add a call helper machine" in
+[NETWORKING.md](../NETWORKING.md); that choice is on the audit branch only).
+Use an access token of that account, and do not share the answer: whoever has the code can pair a
+machine with it.
+
+```bash
+curl -X POST https://chat.example.org/api/nodes/pairing-tokens \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"label": "call helper", "capabilities": ["media_relay"], "ttlSeconds": 900}'
+```
+
+`ttlSeconds` is how long the code works: 30 seconds to 24 hours, 15 minutes when left out. The code
+works once. A code made before the server recorded who made it is refused for a call helper while the
+setting is "the owner alone": make a new one.
+
+To remove a machine, any admin sends `POST /api/nodes/{id}/revoke` in the same way, with an empty
+body. The id is in Admin › Infrastructure, under the machine's diagnostics.
 
 Validate the file without making network requests:
 
@@ -126,11 +147,316 @@ For every configured Authority it independently:
 7. mints short-lived LiveKit join tokens locally when the Authority requests
    `mint_token`;
 8. applies exact-room participant-permission updates for admitted moderation;
-9. reports the result using that Authority's own node credential.
+9. takes people out of a room after a ban, a kick or a sign-out (section 4c);
+10. reports the result using that Authority's own node credential.
+
+Before steps 6 to 9 the controller checks that the room belongs to the community
+that pairing serves; see section 4a.
 
 After a successful first pairing, remove the consumed `pairingToken` from the
 config. The persisted pairing is sufficient on later starts. Pairing tokens are
 not copied into the controller's persisted state.
+
+## 4a. Community binding
+
+Status: experimental. The first version of this check is in `main` since 22 December 2026. The repairs of 22
+December are on the branch `claude/bold-pasteur-gfch5s` only: the rule for the form of a
+`roomId`, the refusal of a community that another pairing holds, and
+`--clear-community`. Not tried on a real shared node or against a real LiveKit server.
+
+Every `mint_token` and `update_participant_permissions` job, and every
+`activate_room` job that names a room, must carry `tenantNamespace` (the Wabi
+server's community id), `roomId` and `externalRoomName`. The controller rebuilds
+the room name the way the Wabi server does, `wabi-<tenantNamespace>-<roomId>`,
+and refuses the job when the names differ. It also refuses a `roomId` that does
+not have the form `room-<id>`, or that holds `room-` a second time.
+
+An older stored room that has neither a `tenantNamespace` nor an
+`externalRoomName` is still acknowledged by `activate_room`. A token or grant job
+without them is refused, as before. The Wabi server fills both in the next time
+that channel's room is asked for.
+
+The first job of a pairing whose room passes this check saves its
+`tenantNamespace` in that Authority's entry in
+`data/wabi-media-node/pairings.json`, even if that job then fails for another
+reason. After that:
+
+- a job of that pairing that names a different community id is refused;
+- a pairing that has no saved id and names one that another entry in
+  `pairings.json` already holds is refused and stays without one. The node log
+  names the addresses of both Wabi servers.
+
+This is trust on first use, not proof of ownership. A paired server that names
+another community's id before that community's own first job is saved with it.
+The rightful server is then the one refused, until the node operator clears the
+wrong entry (below).
+
+If `pairings.json` cannot be written, the controller keeps the id in memory, says
+so in its log and tries again with the next job. If it restarts before a save
+works, the first job decides again.
+
+The controller can also take people out of LiveKit rooms when that Wabi server
+asks; see section 4c.
+
+### Clear a saved community
+
+Do not edit `pairings.json` by hand. It holds every pairing's node secret, and a
+stray comma or a changed file owner stops the controller for every community.
+
+LiveKit keeps running during these steps. While the controller is stopped no
+community gets join tokens or grant changes from this node, so do the steps one
+right after the other.
+
+1. Stop the controller:
+
+   ```bash
+   docker compose --profile media-node stop wabi-media-node
+   ```
+
+2. Clear the entry. Use that Wabi server's address as it is written in
+   `wabi.media-node.json`:
+
+   ```bash
+   docker compose --profile media-node run --rm --no-deps wabi-media-node \
+     python3 /app/wabi-media-node.py --state-dir /data \
+     --clear-community https://chat.example.org
+   ```
+
+3. Start the controller:
+
+   ```bash
+   docker compose --profile media-node start wabi-media-node
+   ```
+
+Without Compose: stop the `python3 scripts/wabi-media-node.py` process. Then run
+`python3 scripts/wabi-media-node.py --clear-community https://chat.example.org`
+as the same user, from the same folder and with the same `--state-dir`, and start
+the controller again.
+
+Clear an entry only while the controller is stopped. A running controller does
+not notice the change and can write over it.
+
+The next job of that pairing decides its community again. It still cannot take an
+id that another entry holds.
+
+### When a Wabi server is refused as "bound to another community"
+
+A Wabi server keeps its community id in `media_rooms.json` in its data directory.
+The server makes a new id if that file is lost or cannot be read, or if a backup
+from before its first media room is restored. The node then refuses every job of
+that pairing. People on that server cannot join a LiveKit call through this node;
+other communities are not affected.
+
+The node log shows `this pairing is bound to another community`. The Wabi
+server's log shows it too, in a `media token job failed` line, when the last of
+its three tries ends within the 15 seconds it waits.
+
+Ask that server's owner whether this happened. If it did, clear its entry with
+the three steps above. If nothing happened to that server, find out why it names
+another community before you clear anything.
+
+### When the log says another pairing already holds the community
+
+The node cannot tell which of the two servers is the right one. Find out which
+case it is:
+
+1. **The same Wabi server under two addresses**, for example after its address
+   changed. Remove the old address from `wabi.media-node.json` and clear the OLD
+   address with the three steps above. Serve one Wabi server under one address.
+2. **One server was started from a copy of the other's data directory.** Both
+   then have the same id and the same rooms. The copy needs its own: its owner
+   stops that Wabi server, moves `media_rooms.json` out of its data directory and
+   starts it again. It makes a new id with its next media room. If the copy was
+   the one saved here first, clear its entry as well.
+3. **Two different servers.** One of them asked for a community that is not its
+   own, and it may be the one that was saved, not the one that was refused. Ask
+   both owners. A server's own id is `tenant_namespace` in its
+   `media_rooms.json`; it is made at random, so two servers do not get the same
+   one by chance.
+
+In the third case:
+
+- If the refused server is the wrong one, clear nothing.
+- If the saved server is the wrong one: stop the controller, take the wrong
+  server's address out of `wabi.media-node.json`, clear the wrong server's entry,
+  and start the controller. Wait until the log says that the rightful server's
+  community is saved; its next join does that. Only then decide whether to put
+  the other address back.
+
+At start the controller logs one line for any two entries that are already saved
+with the same community. It keeps serving both until you clear one.
+
+## 4b. Pair a Wabi server again
+
+Status: on the branch `claude/bold-pasteur-gfch5s` only since 22 December 2026, not in
+`main` yet, and not tried against a real Wabi server, Docker or Podman.
+
+The controller uses a saved pairing for as long as it has one. A new
+`pairingToken` in the config is then not used, and the node log says so at start.
+When the Wabi server no longer accepts the saved pairing, the node log shows
+`pairing rejected/revoked` and that server gets no join tokens or grant changes
+from this node. Other communities are not affected. This happens when:
+
+- the Wabi server was reset, or was restored from a backup made before it was
+  paired with this node;
+- an admin of that server revoked this node.
+
+Ask that server's owner which one it was. If they revoked the node on purpose,
+take the server out of `wabi.media-node.json` and stop here.
+
+To pair again:
+
+1. Let the owner of that Wabi server, or an admin if the owner allows it, make a
+   new `MediaRelay` pairing token (see "Make the pairing code" in section 1). It
+   works once and for 15 minutes, unless a longer time was asked for (at most 24
+   hours).
+2. Write it into that server's entry in `wabi.media-node.json` as `pairingToken`.
+   Keep the address as it was.
+3. Stop the controller:
+
+   ```bash
+   docker compose --profile media-node stop wabi-media-node
+   ```
+
+4. Remove the saved pairing:
+
+   ```bash
+   docker compose --profile media-node run --rm --no-deps wabi-media-node \
+     python3 /app/wabi-media-node.py --state-dir /data \
+     --forget-pairing https://chat.example.org
+   ```
+
+5. Start the controller, and check that its log says `paired as node`:
+
+   ```bash
+   docker compose --profile media-node start wabi-media-node
+   ```
+
+6. Take the used `pairingToken` out of the config.
+
+Without Compose, use the option as section 4a shows for `--clear-community`.
+
+`--forget-pairing` removes that one entry from `pairings.json`: its node secret
+and its saved community. The other entries stay as they are. No copy is kept,
+because it would hold every pairing's node secret, so a removed pairing cannot be
+brought back; a new token is always needed.
+
+The Wabi server sees a new node. If it still has its old media rooms, as after a
+revocation, each of them stays placed on the old node, and people in that channel
+cannot join a LiveKit call. The server's owner closes each such room
+(`GET /api/media/rooms` lists them, `POST /api/media/rooms/{id}/close` closes
+one). The next join makes a new room and places it again. The rooms of a direct or
+group chat are private to its members: either person can close the room of a
+direct chat, and only the group's owner that of a group. This paragraph was read
+in the server's code, not tried.
+
+On the audit branch only, not live: the room record of a direct or group chat
+also closes by itself after about 5 minutes without anybody in that chat's call.
+The Media Node is not told. Community voice rooms never close this way.
+
+## 4c. Who has to leave a LiveKit call
+
+Status: experimental, on the branch `claude/bold-pasteur-gfch5s` only since 22
+December 2026: not in `main`, not on a live server. LiveKit itself stays off in a normal
+build. It was not tried against a real LiveKit server: the tests run the real
+Wabi server and this program against a small stand-in that answers LiveKit's
+requests.
+
+**Update both programs.** The Wabi server asks and the Media Node carries it out.
+An older Media Node refuses the request and removes nobody. The Wabi server then
+tries twice more and writes a warning in its log: "a LiveKit removal was not carried
+out; the person may still be in a LiveKit call".
+
+### After a sign-out or a server ban (`remove_participants`)
+
+A LiveKit call runs between a person's device and the Media Node, so ending their
+connection to Wabi does not end it. The Wabi server therefore sends an experimental
+LiveKit removal job when it ends a sign-in:
+
+- **One sign-in ends** (a sign-out that reaches the server, the owner ending one
+  session by its id, or a refresh token that was used twice): the devices of that
+  sign-in are asked to leave.
+- **A whole account is signed out** (a server ban, a password reset by staff, "sign
+  out this account", handing over the ownership, closing guest access for each
+  guest, or a guest account that ends with its last connection): all its devices are asked to leave.
+- **A person changes their own password:** their other devices are asked to leave,
+  and the one they used stays.
+- **Everyone is signed out**, also when an owner recovers the server: everybody is
+  asked to leave.
+
+The job covers all rooms of that Wabi server on this node. Two sign-outs do not send
+one: "Sign out" in the web and desktop app, which does not tell the Wabi server yet,
+and one that ends a token from before sign-ins had an id, whether the person or the
+owner does it.
+
+### After a voice kick (`remove_room_participants`, mode `kick`)
+
+A voice kick asks this experimental LiveKit node to remove that person's devices
+from that one room. A kick is not a ban: the person may join again through Wabi
+straight away, and then stays. A device that comes back without asking Wabi is
+removed again.
+
+### After a channel ban (modes `ban` and `release`)
+
+A channel ban on a voice room, placed from a report or by a word filter, asks this
+experimental LiveKit node to remove the person from the room and from its breakout
+rooms, and to keep removing them for one hour. When staff lift the ban, the node
+forgets it, except in rooms where another ban still holds. A direct or group chat
+call never uses LiveKit.
+
+### How long it holds
+
+- The node looks again every 10 to 30 seconds. Somebody who comes back without Wabi
+  can hear and speak until the next look, and is then removed again.
+- It keeps looking for one hour. After a sign-out or a ban it goes on for 12 minutes
+  after a device last came back.
+- A join token works for 60 seconds. The Wabi server remembers for a day which
+  devices it gave one to, and names them in the job. So a device whose connection
+  had just dropped, or that had not used its token yet, is covered too.
+- Both lists are only in memory. After a restart of the Wabi server it can name no
+  devices; the node still finds them by their account, except in the call of a room
+  that Wabi has closed or moved since. After a restart of the Media
+  Node nobody is looked for any more, and a device with a token that still works can
+  reconnect without showing in Wabi's room list.
+- Join tokens go before waiting removals, so joining a call does not get slower. After
+  four in a row the node gets one other job, so removals are never held back for good.
+  Bans go before single sign-outs. When many people are signed out at once, up to
+  eight share one job, and this node gets at most 256 of these jobs at a time.
+- The node watches at most 1024 devices, sign-ins and accounts in one room. Over that
+  it forgets single devices first, then single sign-ins, and accounts last.
+- While the node is offline the jobs wait. Somebody Wabi has let back in since then
+  is left alone.
+
+### When the Wabi server's log says the person may still be in a call
+
+The ban, kick or sign-out itself has worked. Only the LiveKit call may go on:
+
+1. If the line says `unsupported media operation`, update the Media Node program.
+2. If it says that a Media Node was revoked, or if the node is not running, that
+   LiveKit server gets no more requests from Wabi. Restart the LiveKit container to
+   end every call on it.
+3. If a removal could not be saved, check that the Wabi server's disk is not full.
+
+A join token is refused when the browser tab and its live connection belong to
+different sign-ins of one account. That can happen to a second tab after signing out
+and in again in the first one. Reload that tab.
+
+Not covered: a password changed from a sign-in made before the server knew sign-in
+ids (nobody is asked to leave, and the log says so), a voice room that is deleted, a
+role change that hides a room, somebody who leaves the room in Wabi with an altered
+app, and the sign-out of everybody after a backup is restored. Somebody who was in a
+call before the Wabi server was updated has an older device name; a ban or an
+account-wide sign-out finds it, the sign-out of one sign-in does not.
+
+A timeout (on the branch `claude/bold-pasteur-gfch5s` only) takes the person
+out of all voice rooms with the same request as a voice kick. The Media Node watches a
+kick for one hour, so Wabi asks again every 30 minutes while the timeout lasts, and once
+when the Wabi server starts. Nothing has to be undone when the timeout ends: the next
+join token is given as usual.
+
+Never tried on a real LiveKit server: whether a removed person really disappears from
+the call and how fast, whether LiveKit's lists and join times look as expected, and
+what happens when the clocks of the two machines differ.
 
 ## 5. Trust boundary
 
@@ -198,9 +524,10 @@ The Authority's LiveKit token endpoint currently verifies:
 - current per-channel server mute/deafen state;
 - no current channel timeout: a timeout removes the publish grant, also for a
   member already in the call (rechecked after the mint job and on permission
-  refresh; fixed on branch `claude/bold-pasteur-gfch5s`, not merged);
+  refresh; fixed in December 2026). On the branch `claude/bold-pasteur-gfch5s` only,
+  a timed-out person gets no token at all and is taken out of the call;
 - the token name is always the caller's account name; a `displayName` in the
-  request is ignored (same branch).
+  request is ignored (same change).
 
 Server mute removes publish permission from the token; server deafen removes
 subscribe permission. Listen-only admission already removes publish
@@ -208,7 +535,7 @@ permission. Muted-on-entry, stage speaking policy and stronger binding to the
 exact admitted voice session/device remain to be completed before this is
 called the final voice permission model.
 
-On the same branch (not merged, not deployed), the Media Node's address is no
+Since the same change (in `main` since 22 December 2026), the Media Node's address is no
 longer given to every caller. `GET /api/media/runtime` still tells anyone
 whether LiveKit is configured, but it fills `media.livekit.url` only for a
 signed-in caller that is not a bot. An anonymous `curl` therefore shows
@@ -248,7 +575,16 @@ Socket.IO device (`socketId`) and mints a matching per-device identity.
 Moderation queues updates for those devices and legacy `user:n` identities.
 Voice entry defaults and unique-account capacity are Authority decisions in
 `voice_policies.json`; malformed stored policies refuse admission on load.
-Entry-policy edits affect subsequent admissions. The broker remains off by
+Entry-policy edits affect subsequent admissions. A listen-only room lets the
+owner and admins speak unless the room says otherwise (only the owner, or the
+owner, admins and moderators); a room made listen-only before that setting lets
+only the owner speak. The choice is in `voice_listen_only_speakers.json`. A
+staff mute still applies, and a timed-out person cannot join at all (branch
+`claude/bold-pasteur-gfch5s` only). If
+either file is malformed, every voice room refuses joins and the settings screen
+cannot repair it: see [Voice room rules](BACKUP_AND_RECOVERY.md#voice-room-rules).
+A staff mute or deafen also queues a permission update for each room under the
+one it was put in. The broker remains off by
 default behind `experimental-livekit-broker`, and queued updates/old-token
 reconnects retain the revocation limits above. Durable mute/deafen enforcement
 has not been relaxed. See the [integration and pending acceptance

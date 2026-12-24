@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 export async function runComposerSettingsChecks(page) {
-  async function choose(label) {
-    await page.locator('.workspace-trigger').click();
-    await page.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: label, exact: true }).click();
-    await page.waitForFunction(label => document.querySelector('.workspace-current')?.textContent === label, label);
-  }
-  await choose('Messages');
-  const composer = page.locator('.chat-container textarea[rows="1"]');
+  const choose = name => openWorkspace(page, WORKSPACES[name]);
+  await choose('chat');
+  const composer = page.locator('.chat-container .composer__input');
   await composer.fill('Unsent draft survives workspace navigation');
-  await page.locator('.chat-container input[type="file"].hidden').setInputFiles({ name: 'draft-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('Local disposable draft') });
+  await page.locator('.chat-container .composer input[type="file"]:not([data-media-input])').setInputFiles({ name: 'draft-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('Local disposable draft') });
   await page.locator('.staged-file__name').filter({ hasText: 'draft-fixture.txt' }).waitFor();
-  for (const label of ['Planner', 'Notes', 'Files', 'Project', 'Whiteboard', 'Calls']) {
-    await choose(label); await choose('Messages');
+  for (const label of ['planner', 'notes', 'files', 'project', 'whiteboard', 'calls']) {
+    await choose(label); await choose('chat');
     assert.equal(await composer.inputValue(), 'Unsent draft survives workspace navigation', `${label}: draft preserved`);
     assert.equal(await page.locator('.staged-file__name').textContent(), 'draft-fixture.txt', `${label}: selected File preserved`);
   }
@@ -39,11 +36,11 @@ export async function runComposerSettingsChecks(page) {
     } finally { window.fetch = fetchOriginal; }
   });
   assert.deepEqual(uploadFence, { rejected: true, requests: 1 }, 'retired upload cannot send a chunk or publish completion');
-  const settingsOpener = page.getByTitle('User Settings', { exact: true }).filter({ visible: true });
+  const settingsOpener = page.getByRole('button', { name: 'Settings', exact: true });
   await settingsOpener.click();
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   await settings.waitFor();
-  assert.ok(await settings.evaluate(node => node === document.activeElement), 'Settings takes initial focus');
+  assert.ok(await settings.evaluate(node => node.contains(document.activeElement)), 'Settings takes initial focus');
   await page.keyboard.press('Escape');
   await settings.waitFor({ state: 'hidden' });
   assert.ok(await settingsOpener.evaluate(node => node === document.activeElement), 'Settings restores opener focus');
@@ -52,25 +49,31 @@ export async function runComposerSettingsChecks(page) {
   assert.ok(await settings.evaluate(node => node.contains(document.activeElement)), 'Settings traps reverse Tab');
   await page.keyboard.press('Tab');
   assert.ok(await settings.evaluate(node => node.contains(document.activeElement)), 'Settings traps forward Tab');
-  for (const tab of await settings.locator('.settings-tab:not(.logout-tab)').all()) {
+  const nav = settings.getByRole('tablist');
+  for (const tab of await nav.getByRole('tab').all()) {
     await tab.click();
+    assert.equal(await tab.getAttribute('aria-selected'), 'true');
     assert.ok(await settings.locator('.settings-content').isVisible(), 'settings tab reachable');
-    const unnamed = await settings.locator('.settings-content button.toggle-btn').evaluateAll(nodes => nodes.filter(node =>
-      !node.textContent.trim() && !node.getAttribute('aria-label') && !node.getAttribute('aria-labelledby') && !node.getAttribute('title')).length);
-    assert.equal(unnamed, 0, `${await tab.textContent()}: no unnamed switches`);
+    const unnamed = await settings.locator('.settings-content [role="switch"], .settings-content button').evaluateAll(nodes => nodes.filter(node => {
+      const labelled = (node.getAttribute('aria-labelledby') ?? '').split(' ').some(id => id && document.getElementById(id)?.textContent.trim());
+      return !labelled && !node.textContent.trim() && !node.getAttribute('aria-label') && !node.labels?.length && !node.getAttribute('title');
+    }).map(node => node.outerHTML.slice(0, 160)));
+    assert.deepEqual(unnamed, [], `${await tab.textContent()}: no unnamed switches or buttons`);
   }
-  await settings.getByRole('button', { name: 'Audio and Video', exact: true }).click();
-  const summary = settings.locator('.audio-settings details > summary').first();
-  await summary.focus();
+  await nav.getByRole('tab', { name: 'Audio & video', exact: true }).click();
+  const disclosure = settings.locator('.w-disclosure').first();
+  await disclosure.focus();
   await page.keyboard.press('Enter');
+  const body = settings.locator(`[id="${await disclosure.getAttribute('aria-controls')}"]`);
+  await body.waitFor();
   await page.keyboard.press('Tab');
-  assert.ok(await summary.evaluate(node => node.parentElement.contains(document.activeElement) && document.activeElement !== node), 'Tab proceeds into native details instead of restarting modal focus');
-  await settings.getByRole('button', { name: 'Admin', exact: true }).click();
-  await settings.locator('.admin-open-dashboard-btn').click();
+  assert.ok(await body.evaluate(node => node.contains(document.activeElement)), 'Tab proceeds into the opened section instead of restarting modal focus');
+  await nav.getByRole('tab', { name: 'Admin', exact: true }).click();
+  await settings.locator('.admin-destination').first().click();
   await page.locator('.admin-center-stage').waitFor();
   await page.locator('.admin-back-btn').click();
   await page.locator('.admin-center-stage').waitFor({ state: 'hidden' });
   assert.equal(await settings.count(), 0, 'Dashboard Back returns to app, not hidden Settings');
-  assert.ok(await page.locator('.workspace-trigger').evaluate(node => node === document.activeElement));
+  assert.ok(await page.locator('.stage-bar .w-folio [role="tab"][data-view="messages"]').evaluate(node => node === document.activeElement), 'Back returns the keyboard to the workspace bar');
   console.log('PASS: workspace text/file drafts, Settings focus/escape/tab containment, all Settings entries, Admin Back');
 }

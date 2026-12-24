@@ -2,8 +2,10 @@
 	import { listedRoles, roleHolders, rolesHeldBy } from '$lib/serverRoles';
 	import { createEventDispatcher } from 'svelte';
 	import { showToast } from '$lib/toast';
+	import { dmRefusalKey } from '$lib/guestAccount';
+	import { handleLabel, knownHandle, loadHandle, userHandles } from '$lib/userHandles';
 	async function copyHandle() {
-		try { await navigator.clipboard.writeText(`@${liveUser?.handle || liveUser?.username}`); showToast($_('upop.handle_copied'), 'info', 1200); }
+		try { await navigator.clipboard.writeText(handleLabel(liveUser, $userHandles)); showToast($_('upop.handle_copied'), 'info', 1200); }
 		catch { showToast($_('upop.handle_copy_failed'), 'error', 3000); }
 	}
 	import {
@@ -32,9 +34,11 @@
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import UserPopoutActions from './UserPopoutActions.svelte';
+	import MemberTimeoutCard from './MemberTimeoutCard.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { confirmAction } from '$lib/confirm';
 	import { inkFor } from '$lib/theme/identity';
+	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import { roleBadgeLabel } from '$lib/badges';
 	import { resolveUserDisplayColor } from '$lib/accessibility';
 	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
@@ -54,6 +58,7 @@
 	} from '$lib/userNotes';
 	import { notebookOwner } from '$lib/notes/scope';
 	import type { NotebookOwner } from '$lib/notes/types';
+	import { pageTop } from '$lib/pageTop';
 	import {
 		MAX_LOCAL_NICKNAME_LENGTH,
 		clearLocalNicknameForUser,
@@ -149,6 +154,7 @@
 		(user && sameProfileIdentity($currentUser, user) ? $currentUser : null) ||
 		(user && $users.find((candidate) => sameProfileIdentity(candidate, user))) ||
 		(user && $serverMembers.find((candidate) => sameProfileIdentity(candidate, user))) || user || null;
+	$: if (isOpen && liveUser) void loadHandle(liveUser);
 	$: popoutStatus = liveUser?.status || user?.status || 'offline';
 	$: presence = presenceOf(popoutStatus);
 	$: presenceWord = $_(presenceLabelKey(presence));
@@ -345,12 +351,7 @@
 		}
 
 		// Vertical positioning - try to align with anchor, but keep in viewport
-		if (top + popoutHeight > window.innerHeight - padding) {
-			top = Math.max(padding, window.innerHeight - popoutHeight - padding);
-		}
-		if (top < padding) {
-			top = padding;
-		}
+		top = Math.max(pageTop() + padding, Math.min(top, window.innerHeight - popoutHeight - padding));
 
 		position = { top, left };
 	}
@@ -412,6 +413,7 @@
 		if (retired || !isOpen || account !== profileIdentity(get(currentUser)) || server !== get(activeServerUrl) || identity !== profileIdentity(user)) return;
 		if (result.ok === false) {
 			console.warn('[DM] Could not open conversation:', result.error);
+			showToast($_(dmRefusalKey(result.error) ?? 'dm_hub.pending_failed'), 'error', 5000);
 			closePopout();
 			return;
 		}
@@ -512,7 +514,8 @@
 	// Live role list for the moderation buttons: lore roles from the catalog
 	// plus mod. Kept compact — the member list shows the full set.
 	$: popoutAssignableRoles = canManageRoles
-		? selectAssignableRoles($roleDefinitions).filter((role) => $currentUser?.highestRole === 'owner' || role.roleName !== 'admin')
+		? selectAssignableRoles($roleDefinitions).filter((role) => ($currentUser?.highestRole === 'owner' || role.roleName !== 'admin')
+			&& rolesOfferedTo(liveUser ?? user, [role.roleName]).length > 0)
 		: [];
 	$: popoutRoles = popoutAssignableRoles.slice(0, 6);
 	$: hiddenRoleCount = Math.max(0, popoutAssignableRoles.length - popoutRoles.length);
@@ -667,7 +670,11 @@
 						<ProfileName username={popoutDisplayName} font={liveUser?.usernameFont} color={identityColor} />
 					</h3>
 					<p class="pop-meta">
-						<button type="button" class="pop-handle" title={$_('upop.copy_handle')} on:click={copyHandle}>@{liveUser?.handle || liveUser?.username}</button>
+						{#if knownHandle(liveUser, $userHandles)}
+							<button type="button" class="pop-handle" title={$_('upop.copy_handle')} on:click={copyHandle}>{handleLabel(liveUser, $userHandles)}</button>
+						{:else}
+							<span>{liveUser?.username ?? ''}</span>
+						{/if}
 						{#if roleWord}<span class="w-role" title={getUserTopRoleLabel(liveUser ?? user)}>{roleWord}</span>{/if}
 					</p>
 					<p class="pop-presence">
@@ -730,6 +737,7 @@
 				onSetLocalNickname={promptSetLocalNickname}
 				onClearLocalNickname={clearLocalNickname}
 			/>
+			{#if !isOwnProfile}<MemberTimeoutCard user={liveUser ?? user} />{/if}
 
 			{#if nicknameEditing}
 				<div class="pop-line">

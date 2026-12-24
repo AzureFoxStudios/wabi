@@ -1,4 +1,6 @@
-import { writable } from 'svelte/store';
+import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
+import { onAuthSessionCleared } from '$lib/authSession';
+import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 
 export const MODEL_VIEWPORT_ADDON_ID = 'model-viewport';
@@ -25,6 +27,14 @@ export interface ModelViewportHistoryEntry {
 const modelViewportSelection = writable<ModelViewportSelection | null>(null);
 const modelViewportHistory = writable<ModelViewportHistoryEntry[]>([]);
 const MAX_MODEL_HISTORY = 12;
+
+// What somebody looked at is not for the next person on this device.
+onAuthSessionCleared(() => {
+	const seen = [...get(modelViewportHistory), get(modelViewportSelection)];
+	modelViewportSelection.set(null);
+	modelViewportHistory.set([]);
+	for (const entry of seen) if (entry?.source === 'local-temp') revokeLocalFileUrl(entry.src);
+});
 
 function makeModelId(): string {
 	return `model-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -60,7 +70,7 @@ export function openModelViewportSurface(): void {
 }
 
 export function openTemporaryModelViewport(file: File, options: Pick<ModelViewportOpenOptions, 'activate'> = {}): void {
-	const objectUrl = URL.createObjectURL(file);
+	const objectUrl = localFileUrl(file);
 	openModelViewportWithSource(objectUrl, file.name || 'Local model', 'local-temp', options.activate !== false);
 }
 

@@ -34,7 +34,7 @@ const CODEMIRROR_MODULES = [
 	'@codemirror/view',
 	'@codemirror/state',
 	'@codemirror/commands',
-	'@codemirror/theme-one-dark',
+	'@codemirror/language',
 	'@codemirror/lang-javascript',
 	'@codemirror/lang-css',
 	'@codemirror/lang-html',

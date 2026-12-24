@@ -51,14 +51,14 @@ describe('Files: row A belongs to the masthead', () => {
 
 	test('a read-only mirror is the only scope tag, and it hides Upload', () => {
 		expect(files).toContain("label: 'Mirror of {host}'");
-		expect(rawFiles).toContain('canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror)');
+		expect(rawFiles).toContain('canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && loreControls($myLoreAccess, $currentUser, { mirror: isMirror }).canStage)');
 	});
 });
 
 describe('Files: one folder at a time, one scope control', () => {
 	test('Upload and drag-and-drop write to the folder being looked at, never a guessed one', () => {
 		expect(rawFiles).toContain('session.startUploads(channelId, currentFolder, fileList, { readOnly: isMirror })');
-		expect(rawFiles).toContain('let canDrop = $derived(!isMirror && !scopeAll);');
+		expect(rawFiles).toContain('let canDrop = $derived(canUpload);');
 	});
 
 	test('"All spaces" is an option of the space picker, not a second checkbox', () => {

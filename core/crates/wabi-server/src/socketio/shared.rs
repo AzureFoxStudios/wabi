@@ -46,8 +46,41 @@ pub async fn connected_user_count() -> u64 {
 
 /// Remove an account from a channel's realtime room immediately after a
 /// persisted channel ban. Future joins still go through require_access.
+///
+/// The person is told about the room, and about its breakouts only as far as
+/// they could open them until now. The ban is already saved, so that is worked
+/// out along the way, leaving the new ban out.
 pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
-    evict_channel_user_rooms(io, state, channel_id, user_id).await;
+    evict_account(io, state, channel_id, user_id, None).await;
+}
+
+/// `evict_channel_user` after a role change: told only about rooms that are
+/// seen in `before`. Leaving and cleaning up is the same for every room.
+pub async fn evict_channel_user_seen(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, before: &RoomsSeen) {
+    evict_account(io, state, channel_id, user_id, Some(before)).await;
+}
+
+async fn evict_account(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, before: Option<&RoomsSeen>) {
+    let mut unsure = false;
+    // Whether a room was open until now; `under` is the room it was reached
+    // through, and whether that one was.
+    let was_open = async |room: &str, under: Option<(&str, bool)>, unsure: &mut bool| {
+        let answer = match (before, under) {
+            (Some(before), _) => return before.tell_lost(user_id, room),
+            (None, Some((_, false))) => return false,
+            (None, Some((parent, true))) => crate::channel_access::breakout_link_was_open(state, user_id, parent, room).await,
+            (None, None) => crate::channel_access::was_open_before_ban(state, user_id, room).await,
+        };
+        answer.unwrap_or_else(|error| {
+            warn!("[sio] rooms of user {user_id} unreadable; it is asked to refresh: {error}");
+            *unsure = true;
+            false
+        })
+    };
+    let root_was_open = was_open(channel_id, None, &mut unsure).await;
+    let mut had = HashSet::from([(user_id, channel_id.to_string())]);
+    if !root_was_open { had.clear(); }
+    evict_channel_user_rooms(io, state, channel_id, user_id, root_was_open).await;
     // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
     // so a parent ban must also revoke their receive rooms. Fail closed for
     // this account when the children cannot be listed. Voice parents can form
@@ -58,15 +91,15 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             for device in io.sockets() {
                 if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
                     let _ = device.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
-                    let _ = device.disconnect();
+                    cut_off(device);
                 }
             }
             return;
         }
     };
     let mut evicted = HashSet::from([channel_id.to_string()]);
-    let mut pending = vec![channel_id.to_string()];
-    while let Some(parent) = pending.pop() {
+    let mut pending = vec![(channel_id.to_string(), root_was_open)];
+    while let Some((parent, parent_was_open)) = pending.pop() {
         for child in channels.iter().filter(|child|
             child.channel_kind == wabidb::domain::ChannelKind::Voice
                 && child.parent_id.as_deref() == Some(parent.as_str())) {
@@ -75,15 +108,67 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             }
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
                 evicted.insert(child.channel_id.clone());
-                evict_channel_user_rooms(io, state, &child.channel_id, user_id).await;
-                pending.push(child.channel_id.clone());
+                let child_was_open = was_open(&child.channel_id, Some((&parent, parent_was_open)), &mut unsure).await;
+                if child_was_open { had.insert((user_id, child.channel_id.clone())); }
+                evict_channel_user_rooms(io, state, &child.channel_id, user_id, child_was_open).await;
+                pending.push((child.channel_id.clone(), child_was_open));
             }
+        }
+    }
+    if unsure {
+        for device in io.sockets() {
+            if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { emit_bare_refresh(&device); }
+        }
+    }
+    announce_hidden_after_loss(state, evicted.into_iter().collect(), Some(user_id), had);
+}
+
+/// A room became a human space: an AI account's devices leave it. The people
+/// in it, and a game they play, are not touched. It is told only when it saw
+/// the room; `None` when the caller tells every account to refresh.
+pub async fn evict_ai_account(io: &SocketIo, state: &AppState, channel_id: &str, bot: i64, before: Option<&RoomsSeen>) {
+    if !io.sockets().iter().any(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == bot)) { return; }
+    close_channel_for_user(io, state, channel_id, bot, false, before.is_some_and(|before| before.tell_lost(bot, channel_id))).await;
+}
+
+/// Everything this person still receives and may no longer open: a former
+/// admin was let into rooms without joining them. Rooms that stay in the room
+/// list are not announced as lost; the person can join them.
+async fn leave_rooms_without_access(io: &SocketIo, state: &AppState, user_id: i64) {
+    let mut rooms: HashSet<String> = HashSet::new();
+    for device in io.sockets() {
+        if !device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { continue; }
+        for room in device.rooms() {
+            rooms.insert(match room.strip_prefix("wb:") {
+                Some(board) => board_to_channel_id(board).to_string(),
+                None => room.strip_prefix("wabidb-call-channel:").or(room.strip_prefix("game:")).unwrap_or(&room).to_string(),
+            });
+        }
+    }
+    let roster = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    if let Some(roster) = roster {
+        let stable = format!("user-{user_id}");
+        rooms.extend(roster.read().await.iter().filter(|(_, people)| people.iter().any(|p| p.stable_id == stable)).map(|(id, _)| id.clone()));
+    }
+    for room in rooms {
+        // Not every live room is a channel: `user-…` and the device's own are not.
+        if matches!(state.wdb.get_channel(&room).await, Ok(None)) { continue; }
+        if crate::channel_access::require_access(state, user_id, &room).await.is_err() {
+            close_channel_for_user(io, state, &room, user_id, false, false).await;
         }
     }
 }
 
-/// Remove an account's sockets from one channel's realtime rooms.
-async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
+/// Remove an account's sockets from one channel's realtime rooms. The devices
+/// are told only when the person could see the room (`announce`).
+async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, announce: bool) {
+    close_channel_for_user(io, state, channel_id, user_id, true, announce).await;
+}
+
+/// `evict_channel_user_rooms`; `end_games` is false when nobody was thrown out,
+/// as when the person deleted a DM themself: the others play on.
+async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, end_games: bool, announce: bool) {
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
@@ -98,8 +183,8 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
             evict_channel_whiteboards(&device, channel_id);
-            evict_channel_games(channel_id);
-            let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+            if end_games { evict_channel_games(state, channel_id); }
+            if announce { let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id })); }
         }
     }
     // A banned account leaves a group call in progress as group removal does:
@@ -131,25 +216,45 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
 }
 
 /// Remove only viewers who fail the newly saved role gate. Members whose role
-/// still permits access keep their voice session and media room intact.
-pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
+/// still permits access keep their voice session and media room intact. Only
+/// those who saw the room before the save (`before`) are told that it is gone;
+/// the caller makes the unsure ones refresh.
+pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str, before: &RoomsSeen) {
+    // Members who are not connected lose the room too, so this does not wait
+    // for the devices below. It runs on its own.
+    let had = connected_guests(io).into_iter()
+        .filter(|guest| before.sight(*guest, channel_id) == Sight::Seen).map(|guest| (guest, channel_id.to_string())).collect();
+    announce_hidden_after_loss(state, vec![channel_id.to_string()], None, had);
+    // The same save may have opened the room to people it was closed to.
+    announce_room_shared_again(state, channel_id);
     let media_room = format!("wabidb-call-channel:{channel_id}");
     let game_room = format!("game:{channel_id}");
     let mut denied: HashSet<String> = HashSet::new();
+    let mut answers: HashMap<i64, (bool, bool)> = HashMap::new();
     for device in io.sockets() {
-        let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
-        if matches!(crate::channel_access::channel_role_allows(state, identity.user_id, channel_id).await, Ok(true)) {
-            continue;
-        }
+        let Some(user_id) = device.extensions.get::<SioIdentity>().map(|identity| identity.user_id) else { continue; };
+        // Asked once for each person, not for each device.
+        let (allows, tell) = match answers.get(&user_id) {
+            Some(answer) => *answer,
+            None => {
+                let allows = matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true));
+                let answer = (allows, !allows && before.tell_lost(user_id, channel_id));
+                answers.insert(user_id, answer);
+                answer
+            }
+        };
+        if allows { continue; }
         let _ = device.leave(channel_id.to_string());
         let _ = device.leave(media_room.clone());
         let _ = device.leave(game_room.clone());
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
         evict_channel_whiteboards(&device, channel_id);
-            evict_channel_games(channel_id);
+            evict_channel_games(state, channel_id);
         denied.insert(device.id.to_string());
-        let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+        if tell {
+            let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+        }
     }
     if denied.is_empty() { return; }
     let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| denied.contains(&p.socket_id)).await;
@@ -180,6 +285,125 @@ async fn evict_voice_roster_slots(
     removed
 }
 
+/// Take a timed-out person out of every community voice room and breakout room,
+/// on every device: the live list, the built-in relay, LiveKit, browser-to-
+/// browser shares and the stored call list. DM and group calls are not touched.
+/// Call it after the timeout was saved. Nobody is put back when it ends.
+///
+/// The caller must hold no publication gate, no roster lock and not the
+/// retention lock (saving a board takes a gate and then that lock).
+pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
+    // Joining, the relay and the LiveKit token ask about the timeout while they
+    // hold their channel's gate. Once every gate was free, whoever got past
+    // that question before the timeout is on the list below, and nobody else
+    // gets on it.
+    for gate in &state.channel_publication_gates {
+        drop(gate.lock().await);
+    }
+    let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
+    // Lifted while waiting: leave them alone. Unreadable: they are refused
+    // everywhere, so they go.
+    let timeout = match crate::channel_access::community_timeout(state, user_id).await {
+        Ok(None) => return,
+        Ok(Some(timeout)) => Some(timeout),
+        Err(error) => { warn!("[sio] timeout of user {user_id} could not be read: {error}"); None }
+    };
+    let stable = format!("user-{user_id}");
+    let data_dir = &state.config.data_dir;
+    let io = state.socket_io();
+    let devices: Vec<SocketRef> = io.iter().flat_map(|io| io.sockets())
+        .filter(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id))
+        .collect();
+
+    // All rooms in one step: a move by staff changes two rooms under this lock.
+    let mut left: Vec<(String, Vec<VoiceParticipant>)> = Vec::new();
+    let roster = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    if let Some(roster) = roster {
+        for (channel_id, members) in roster.write().await.iter_mut() {
+            let gone: Vec<VoiceParticipant> = members.iter().filter(|p| p.stable_id == stable).cloned().collect();
+            if gone.is_empty() { continue; }
+            members.retain(|p| p.stable_id != stable);
+            left.push((channel_id.clone(), gone));
+        }
+    }
+    // A staff mute can have taken a device off the list and left its admission.
+    let mut places: HashSet<(String, String)> = crate::api::voice_policy::remove_account_admissions(data_dir, user_id).into_iter().collect();
+    places.extend(left.iter().flat_map(|(channel, gone)| gone.iter().map(|p| (channel.clone(), p.socket_id.clone()))));
+
+    for device in &devices {
+        let socket_id = device.id.to_string();
+        // Relay rooms the lists did not name, if they belong to a voice room.
+        for room in device.rooms() {
+            let Some(channel) = room.strip_prefix("wabidb-call-channel:") else { continue };
+            if places.contains(&(channel.to_string(), socket_id.clone())) { continue; }
+            if matches!(state.wdb.get_channel(channel).await, Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice) {
+                places.insert((channel.to_string(), socket_id.clone()));
+            }
+        }
+        for (channel, _) in places.iter().filter(|(_, socket)| *socket == socket_id) {
+            advance_voice_intent(device, channel, false);
+            advance_voice_intent(device, channel, true);
+            device.leave(format!("wabidb-call-channel:{channel}"));
+            // Without `userId`: an app from before this would say that a
+            // moderator removed them.
+            let _ = device.emit("voice-self-kicked", &json!({
+                "channelId": channel,
+                "reason": "timeout",
+                "until": timeout.as_ref().and_then(|timeout| timeout.until_rfc3339()),
+            }));
+        }
+    }
+    for (channel, socket_id) in &places {
+        crate::api::voice_self_state::remove(channel, socket_id);
+        wabidb_header_cache_forget_session_socket(&format!("channel:{channel}"), socket_id);
+    }
+
+    crate::api::livekit_removal::timed_out(state, user_id, cutoff_at_ms).await;
+    if let Err(error) = crate::api::calls::leave_voice_calls(state, user_id).await {
+        warn!("[sio] user {user_id} is timed out, but the stored call list could not be updated: {error}");
+    }
+    let Some(io) = io else { return };
+    for (channel, gone) in &left {
+        announce_voice_roster_evictions(&io, state, channel, gone).await;
+        stop_shares_of(&io, state, channel, &stable).await;
+    }
+}
+
+/// `remove_timed_out_from_voice` on its own, for a caller that holds locks it
+/// must not hold: a safety rule places a timeout under the retention lock. The
+/// relay refuses the person from the moment the timeout is saved.
+pub fn spawn_timed_out_removal(state: &Arc<AppState>, user_id: i64) {
+    let app = state.clone();
+    state.instance_operations.spawn(async move { remove_timed_out_from_voice(&app, user_id).await });
+}
+
+/// `evict_channel_user` on its own, for the same reason.
+pub fn spawn_channel_eviction(state: &Arc<AppState>, channel_id: &str, user_id: i64) {
+    let Some(io) = state.socket_io() else { return };
+    let (app, channel_id) = (state.clone(), channel_id.to_string());
+    state.instance_operations.spawn(async move { evict_channel_user(&io, &app, &channel_id, user_id).await });
+}
+
+/// Tell the others in this voice room that `target` no longer shares a screen.
+/// The server is not in the path of a browser-to-browser share; their apps
+/// close it. Only people who can open the room are told.
+async fn stop_shares_of(io: &SocketIo, state: &AppState, channel_id: &str, target: &str) {
+    let roster = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    let Some(roster) = roster else { return };
+    let others: Vec<(String, i64)> = roster.read().await.get(channel_id).into_iter().flatten()
+        .filter(|p| p.stable_id != target)
+        .filter_map(|p| Some((p.socket_id.clone(), p.stable_id.strip_prefix("user-")?.parse().ok()?))).collect();
+    let mut told = Vec::new();
+    for (socket_id, user_id) in others {
+        if crate::channel_access::require_access(state, user_id, channel_id).await.is_ok() { told.push(socket_id); }
+    }
+    let _ = emit_to_rooms_nonempty(io, told, "screen-share-stopped", &json!({
+        "senderId": target, "userId": target, "channelId": channel_id,
+    })).await;
+}
+
 /// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
 /// and withdraw a channel recording the slot announced in the room so its REC
 /// badge does not outlive the eviction.
@@ -206,22 +430,10 @@ async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channe
     }
 }
 
-/// Whether an account may see a voice room's live roster: the rule of
-/// `discoverable_channels`. Ordinary rooms stay visible to every signed-in
-/// account; a role-gated room, or one the account is channel-banned from, is not.
-async fn voice_roster_visible(
-    state: &AppState,
-    blacklist: &crate::blacklist::BlacklistManager,
-    user_id: i64,
-    channel_id: &str,
-) -> bool {
-    blacklist.is_channel_banned(channel_id, user_id).await.is_none()
-        && matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true))
-}
-
 /// Send a voice roster event to each device whose account can see the roster
 /// of at least one of `channel_ids`. Fails closed when channel restrictions
-/// cannot be read.
+/// cannot be read. Who is in a voice room is a list of people, so a guest gets
+/// it only for a room it has joined; there it sees everybody in the call.
 pub async fn emit_voice_roster(
     io: &SocketIo,
     state: &AppState,
@@ -230,7 +442,54 @@ pub async fn emit_voice_roster(
     event: &'static str,
     payload: &Value,
 ) {
-    emit_to_channel_viewers(io, state, channel_ids, skip_socket, event, payload).await;
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, true, |_| true).await;
+}
+
+/// `emit_voice_roster` for a staff mute or deafen, lifted or placed, of
+/// `target`: a guest hears it only about itself (`staff_action_reaches`). The
+/// list of people in the room, which a guest there gets, still shows it.
+async fn emit_voice_staff_action(io: &SocketIo, state: &AppState, channel_id: &str, target: i64, event: &'static str, payload: &Value) {
+    emit_to_viewers(io, state, &[channel_id], None, event, payload, true, |device| staff_action_reaches(device, target)).await;
+}
+
+/// Tell a room about a change to one of its messages. In a DM that somebody
+/// deleted once, only the people who can see that message hear of it: an edit
+/// carries its text.
+async fn emit_about_message(
+    io: &SocketIo, state: &SioState, channel_id: &str, message_id: &str, event: &'static str, payload: &Value,
+) {
+    let written = message_written(state, channel_id, message_id).await;
+    emit_to_who_sees(io, &state.app, channel_id, written, event, payload).await;
+}
+
+/// When a message was written; 0 (before every delete) when that cannot be
+/// told. Ask before the message is deleted.
+async fn message_written(state: &SioState, channel_id: &str, message_id: &str) -> i64 {
+    crate::message_content::message_time(&state.app, channel_id, message_id).await.ok().flatten().unwrap_or(0)
+}
+
+/// Tell a room about something made at `written` (microseconds): in a DM that
+/// somebody deleted once, only the people for whom it is there.
+pub async fn emit_to_who_sees(
+    io: &SocketIo, app: &AppState, channel_id: &str, written: i64, event: &'static str, payload: &Value,
+) {
+    let marks = match app.conversation_hidden.marks(channel_id) {
+        Ok(marks) if marks.is_empty() => {
+            let _ = io.to(channel_id.to_string()).emit(event, payload).await;
+            return;
+        }
+        Ok(marks) => marks,
+        Err(error) => {
+            warn!("[sio] {event} in {channel_id} not sent: {error}");
+            return;
+        }
+    };
+    let Ok(members) = app.wdb.list_channel_members(channel_id).await else { return; };
+    let rooms = members.iter()
+        .filter(|member| marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros))
+        .map(|member| format!("user-{}", member.user_id))
+        .collect();
+    let _ = emit_to_rooms_nonempty(io, rooms, event, payload).await;
 }
 
 /// Emit `event` to the given rooms, and to nobody when the list is empty.
@@ -250,10 +509,10 @@ pub async fn emit_to_rooms_nonempty<T: serde::Serialize + ?Sized>(
 }
 
 /// Send a channel event to each device whose account can access at least one
-/// of `channel_ids` (the rule of `discoverable_channels`): ordinary rooms reach
-/// every signed-in account; a role-gated room, or one the account is
-/// channel-banned from, does not. Fails closed when channel restrictions
-/// cannot be read.
+/// of `channel_ids`, by the rule of the room list (`shown_in_room_list`):
+/// ordinary rooms reach every signed-in account; a role-gated room, one the
+/// account is channel-banned from, or a human space for an AI account, does
+/// not. Fails closed when the check does.
 pub async fn emit_to_channel_viewers(
     io: &SocketIo,
     state: &AppState,
@@ -262,18 +521,40 @@ pub async fn emit_to_channel_viewers(
     event: &'static str,
     payload: &Value,
 ) {
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, false, |_| true).await;
+}
+
+async fn emit_to_viewers(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+    guests_must_have_joined: bool,
+    admit: impl Fn(&SocketRef) -> bool,
+) {
     let Some(blacklist) = state.get_blacklist().await else { return; };
+    let mut channels = Vec::with_capacity(channel_ids.len());
+    for channel_id in channel_ids {
+        if let Ok(Some(channel)) = state.wdb.get_channel(channel_id).await { channels.push(channel); }
+    }
     let mut audience: HashMap<i64, bool> = HashMap::new();
     for device in io.sockets() {
-        if skip_socket.is_some_and(|skip| device.id.to_string() == skip) { continue; }
+        if skip_socket.is_some_and(|skip| device.id.to_string() == skip) || !admit(&device) { continue; }
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
         let user_id = identity.user_id;
         let visible = match audience.get(&user_id) {
             Some(visible) => *visible,
             None => {
                 let mut visible = false;
-                for channel_id in channel_ids {
-                    if voice_roster_visible(state, &blacklist, user_id, channel_id).await {
+                let must_have_joined = guests_must_have_joined && device.extensions.get::<GuestViewer>().is_some();
+                for channel in &channels {
+                    if must_have_joined
+                        && !matches!(crate::channel_access::is_member(state, user_id, &channel.channel_id).await, Ok(true)) {
+                        continue;
+                    }
+                    if matches!(crate::channel_access::shown_in_room_list(state, &blacklist, user_id, channel).await, Ok(true)) {
                         visible = true;
                         break;
                     }
@@ -293,9 +574,26 @@ pub fn evict_server_user(io: &SocketIo, user_id: i64) {
     for device in io.sockets() {
         if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
             let _ = device.emit("auth-revoked", &json!({ "reason": "You have been banned from this server" }));
-            let _ = device.disconnect();
+            cut_off(device);
         }
     }
+}
+
+/// End a connection. The library gives up without closing anything while the
+/// socket's outgoing queue is full, and a client that does not read keeps it
+/// full. Such a socket leaves every room at once, so it hears nothing new, and is
+/// closed as soon as the queue has a free place. One that never reads again is
+/// closed by the engine when it leaves a ping unanswered.
+pub(crate) fn cut_off(socket: SocketRef) {
+    if socket.clone().disconnect().is_ok() {
+        return;
+    }
+    socket.leave_all();
+    tokio::spawn(async move {
+        while socket.connected() && socket.clone().disconnect().is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
 }
 
 /// Revoke receive access too: an idle client must not retain private rooms
@@ -316,7 +614,7 @@ pub async fn disconnect_revoked_sockets(
     };
     for socket in denied {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "session revoked; please sign in again" }));
-        let _ = socket.disconnect();
+        cut_off(socket);
     }
 }
 
@@ -344,8 +642,10 @@ async fn authorize_socket_connect(
     Data(auth): Data<Value>,
     State(state): State<SioState>,
 ) -> Result<(), String> {
+    // "auth-failed" ends the sign-in in the app, and a guest's visit with it. While the
+    // server misses a file nobody's is over: without that word the app comes again.
     authorize_socket_identity(&socket, &auth, &state).await
-        .map_err(|reason| format!("auth-failed: {reason}"))
+        .map_err(|reason| if reason == crate::blacklist::LIST_UNKNOWN { reason.to_owned() } else { format!("auth-failed: {reason}") })
 }
 
 async fn authorize_socket_identity(
@@ -359,11 +659,22 @@ async fn authorize_socket_identity(
     if socket_token_revoked_by(&token, &state.app.config.jwt_secret, &revocations) {
         return Err("session revoked; please sign in again");
     }
-    crate::auth_extractor::ensure_active_principal(&state.app, identity.user_id)
+    // A live connection is a person's. The account of a bot is refused also with a
+    // token that is good in itself, as over HTTP.
+    crate::auth_extractor::ensure_human_principal(&state.app, identity.user_id)
         .await.map_err(|_| "account access unavailable; please sign in again")?;
     let blacklist = state.app.get_blacklist().await.ok_or("ban enforcement unavailable")?;
     if blacklist.is_user_banned(identity.user_id).await.is_some() {
-        return Err("account banned from this server");
+        return Err(if blacklist.only_the_owner_gets_in() { crate::blacklist::LIST_UNKNOWN } else { "account banned from this server" });
+    }
+    // An account that cannot be read right now is asked to try again: taking a
+    // member for a guest would cut the member's lists for this whole visit.
+    let guest = identity.is_guest || match state.app.wdb.get_user(identity.user_id as u64).await {
+        Ok(Some(user)) => user.password_hash.is_empty(),
+        _ => return Err("account access unavailable; please sign in again"),
+    };
+    if guest {
+        socket.extensions.insert(GuestViewer);
     }
     socket.extensions.insert(identity);
     socket.extensions.insert(AuthToken(token));
@@ -381,6 +692,8 @@ pub(crate) struct SioIdentity {
     pub user_id: i64,
     pub username: String,
     pub is_guest: bool,
+    /// The sign-in this socket's token belongs to; `None` for older tokens.
+    pub sign_in: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +721,8 @@ pub(crate) fn validate_token_sync(token: &str, secret: &str) -> Result<SioIdenti
         token_type: String,
         #[serde(default)]
         stepup: bool,
+        #[serde(default)]
+        jti: String,
     }
 
     let key = DecodingKey::from_secret(secret.as_bytes());
@@ -439,6 +754,7 @@ pub(crate) fn validate_token_sync(token: &str, secret: &str) -> Result<SioIdenti
         user_id,
         username: data.claims.username,
         is_guest: data.claims.is_guest,
+        sign_in: crate::state::RevocationStore::sign_in_of(&data.claims.jti).map(str::to_owned),
     })
 }
 
@@ -538,10 +854,6 @@ pub struct VoiceParticipant {
     /// / TeamSpeak-style) without transmitting. A socket can be `primary` in one
     /// channel and `listening` in several others.
     pub is_listening_only: bool,
-    /// A joined (primary) presence held as a listener only by a channel
-    /// timeout. It is still the member's primary presence for leave and
-    /// moderator moves, and speaks again once the timeout has ended.
-    pub timeout_listener: bool,
     pub profile_picture: Option<String>,
 }
 
@@ -625,10 +937,12 @@ pub struct SioState {
     pub group_call_sessions: GroupCallSessions,
     pub breakout_rooms: BreakoutRooms,
     pub roster_cache: Arc<TokioMutex<Option<RosterSnapshot>>>,
+    pub event_budgets: crate::event_budget::EventBudgets,
 }
 
 pub struct RosterSnapshot {
     pub revision: u64,
+    pub(crate) guest_media: crate::api::user::GuestMediaPolicy,
     pub built_at: Instant,
     pub members: Vec<Value>,
 }
@@ -719,6 +1033,8 @@ pub async fn reap_disconnected_guests(state: &SioState) -> usize {
 /// the creation grace window without waiting it out.
 #[doc(hidden)]
 pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> usize {
+    if crate::guest_departure::keeps_absent_guests(&state.app, now_micros).await { return 0; }
+    if state.app.get_blacklist().await.is_some_and(|list| list.excuses_absence(now_micros, GUEST_REAP_GRACE_MICROS)) { return 0; }
     let Ok(users) = state.app.wdb.list_users().await else {
         tracing::warn!("[guest-reap] list_users failed; skipping pass");
         return 0;
@@ -756,7 +1072,10 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
             None => state.app.wdb.delete_user(user.user_id).await,
         };
         match deleted {
-            Ok(()) => reaped += 1,
+            Ok(()) => {
+                state.app.livekit_removals().guest_deleted(user.user_id as i64);
+                reaped += 1;
+            }
             Err(e) => {
                 tracing::warn!("[guest-reap] delete_user {} failed: {}", user.user_id, e)
             }
@@ -766,6 +1085,22 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
         tracing::info!("[guest-reap] tombstoned {reaped} disconnected guest account(s)");
     }
     reaped
+}
+
+/// The live socket state for code that holds only `AppState`; `None` when no
+/// Socket.IO layer is installed.
+pub(crate) fn live_state(app: &AppState) -> Option<SioState> {
+    app.socket_state.read().expect("socket state handle lock poisoned").clone()?
+        .downcast_ref::<SweepState>()?.upgrade()
+}
+
+/// The open connections of an account go on under its new name, as after a rename
+/// over the live connection.
+pub(crate) async fn name_changed(app: &AppState, user_id: i64, name: &str) {
+    let Some(state) = live_state(app) else { return; };
+    for user in state.connected_users.write().await.values_mut() {
+        if user.db_user_id == Some(user_id) { user.username = name.to_owned(); }
+    }
 }
 
 /// Idle sweep scheduling must not keep an otherwise stopped Authority alive.
@@ -778,13 +1113,14 @@ struct SweepState {
     group_call_sessions: GroupCallSessions,
     breakout_rooms: BreakoutRooms,
     roster_cache: Arc<TokioMutex<Option<RosterSnapshot>>>,
+    event_budgets: crate::event_budget::EventBudgets,
 }
 impl SweepState {
     fn new(state: SioState) -> Self {
         let SioState { app, connected_users, voice_channels,
-            group_call_sessions, breakout_rooms, roster_cache } = state;
+            group_call_sessions, breakout_rooms, roster_cache, event_budgets } = state;
         Self { app: Arc::downgrade(&app), connected_users, voice_channels,
-            group_call_sessions, breakout_rooms, roster_cache }
+            group_call_sessions, breakout_rooms, roster_cache, event_budgets }
     }
     fn upgrade(&self) -> Option<SioState> {
         Some(SioState { app: self.app.upgrade()?,
@@ -792,7 +1128,8 @@ impl SweepState {
             voice_channels: self.voice_channels.clone(),
             group_call_sessions: self.group_call_sessions.clone(),
             breakout_rooms: self.breakout_rooms.clone(),
-            roster_cache: self.roster_cache.clone() })
+            roster_cache: self.roster_cache.clone(),
+            event_budgets: self.event_budgets.clone() })
     }
 }
 
@@ -858,6 +1195,7 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 // Guest reconciliation: catches disconnects on_disconnect
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;
+                close_empty_private_media_rooms(&state.app, Instant::now()).await;
             }).await;
         }
     })
@@ -934,6 +1272,7 @@ mod sweep_lifetime_tests {
             group_call_sessions: Arc::new(RwLock::new(HashMap::new())),
             breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
             roster_cache: Arc::new(TokioMutex::new(None)),
+            event_budgets: Default::default(),
         })
     }
 
@@ -1131,7 +1470,7 @@ async fn drop_unsettled_socket(socket: SocketRef) {
     )
     .await;
     if settled.is_err() && !socket.connected() {
-        let _ = socket.disconnect();
+        cut_off(socket);
     }
 }
 
@@ -1151,14 +1490,59 @@ pub(crate) async fn connect_gate_open(socket: &SocketRef) -> bool {
 /// repeated checks reuse this reader even when a denial writer is queued.
 /// It first waits for the socket's connect gate, before taking any lease or
 /// credential reader, so a held body pins nothing a denial writer needs.
-async fn scoped_socket_event<F>(
+///
+/// Before that comes the budget of the account (`event_budget`). Its ticket is taken
+/// here, while the connection is read, and not in the future: so work keeps the
+/// order in which it came.
+fn scoped_socket_event<F>(
+    event: crate::event_budget::Event,
+    operations: crate::instance_operations::InstanceOperations,
+    socket: SocketRef,
+    future: F,
+) -> impl std::future::Future<Output = ()> + Send + 'static
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let entry = enter_event(&socket, &event);
+    run_scoped_event(event, entry, operations, socket, future)
+}
+
+fn enter_event(socket: &SocketRef, event: &crate::event_budget::Event) -> crate::event_budget::Entry {
+    // SEC-1: sound and picture have a bucket for each connection. It is asked before
+    // anything else, or somebody in no call could send without any limit.
+    if event.kind == crate::event_budget::Kind::Media && !media_rate_allow(&socket.id.to_string(), event.bytes) {
+        return crate::event_budget::Entry::LeftOut;
+    }
+    let budget = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>().map(|budget| Arc::clone(&budget));
+    // Bare test fixtures have none.
+    budget.map_or(crate::event_budget::Entry::Goes(None), |budget| budget.enter(event))
+}
+
+async fn run_scoped_event<F>(
+    event: crate::event_budget::Event,
+    entry: crate::event_budget::Entry,
     operations: crate::instance_operations::InstanceOperations,
     socket: SocketRef,
     future: F,
 ) where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    use crate::event_budget::Entry;
     if !connect_gate_open(&socket).await {
+        return;
+    }
+    let _until_done = match entry {
+        Entry::LeftOut => return,
+        Entry::Refused => {
+            for (name, answer) in event.refusals() {
+                let _ = socket.emit(name, &answer);
+            }
+            return;
+        }
+        Entry::Goes(None) => None,
+        Entry::Goes(Some(ticket)) => Some(ticket.turn().await),
+    };
+    if event.kind.only_answers() && !socket.connected() {
         return;
     }
     let context = SOCKET_EVENT_CREDENTIAL
@@ -1168,6 +1552,50 @@ async fn scoped_socket_event<F>(
         SOCKET_EVENT_CREDENTIAL.scope(context, future).await
     })
     .await
+}
+
+/// An event with a second part that waits for the membership gate. The first
+/// part checks the sign-in and keeps that proof to its end; a ban holds the
+/// gate and waits for the proof. So the second part starts without it.
+fn scoped_socket_event_then<F, T, N, G>(
+    event: crate::event_budget::Event,
+    operations: crate::instance_operations::InstanceOperations,
+    socket: SocketRef,
+    first: F,
+    next: N,
+) -> impl std::future::Future<Output = ()> + Send + 'static
+where
+    F: std::future::Future<Output = Option<T>> + Send + 'static,
+    T: Send + 'static,
+    N: FnOnce(T) -> G + Send + 'static,
+    G: std::future::Future<Output = ()> + Send + 'static,
+{
+    let entry = enter_event(&socket, &event);
+    async move {
+        // Its own task: what the first part saved is finished also when the
+        // dispatcher disappears in between.
+        let _ = tokio::spawn(async move {
+            let (found, later) = tokio::sync::oneshot::channel();
+            run_scoped_event(event, entry, operations.clone(), socket, async move {
+                if let Some(value) = first.await {
+                    let _ = found.send(value);
+                }
+            })
+            .await;
+            if let Ok(value) = later.await {
+                crate::instance_operations::scoped(operations, next(value)).await;
+            }
+        })
+        .await;
+    }
+}
+
+/// The sign-ins this event already holds. Asking for them a second time would
+/// wait behind a sign-out, which waits for this event.
+pub(crate) fn held_sign_ins(app: &AppState) -> Option<Arc<tokio::sync::OwnedRwLockReadGuard<crate::state::RevocationStore>>> {
+    let context = SOCKET_EVENT_CREDENTIAL.try_with(Arc::clone).ok()?;
+    let proof = context.get()?;
+    Arc::ptr_eq(&proof.store, &app.revocations).then(|| proof.reader.clone())
 }
 
 /// Test-only stall inside the connect step: (engine sid, entered, release).
@@ -1244,8 +1672,8 @@ async fn resolve_identity_under(
 ) -> Option<SocketIdentity> {
     let sio = socket.extensions.get::<SioIdentity>().map(|x| x.clone());
 
-    let (user_id, username, is_guest) = if let Some(ref id) = sio {
-        (id.user_id, id.username.clone(), id.is_guest)
+    let (user_id, is_guest) = if let Some(ref id) = sio {
+        (id.user_id, id.is_guest)
     } else {
         // Fallback: no handshake identity (e.g. legacy connection).
         // Apply the same credential policy as a fresh handshake.
@@ -1258,7 +1686,7 @@ async fn resolve_identity_under(
             return None;
         }
         let identity = validate_token_sync(&token, &state.app.config.jwt_secret).ok()?;
-        (identity.user_id, identity.username, identity.is_guest)
+        (identity.user_id, identity.is_guest)
     };
 
     // Revoked tokens get a disconnect, not just a rejected handler.
@@ -1272,30 +1700,43 @@ async fn resolve_identity_under(
             "auth-revoked",
             &json!({ "reason": "session revoked; please sign in again" }),
         );
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     }
 
-    if crate::auth_extractor::ensure_active_principal(&state.app, user_id).await.is_err() {
+    // The name of today, not the one the sign-in was made with: after a rename
+    // somebody else may carry the old one.
+    let Ok(username) = crate::auth_extractor::current_human_name(&state.app, user_id).await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "account access unavailable; please sign in again" }));
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
+    };
+
+    // What is drawn from the list of connected people shows that name too. Only
+    // tried: whoever holds the list may be waiting for what is held here.
+    let socket_id = socket.id.to_string();
+    let renamed = state.connected_users.try_read().is_ok_and(|connected| connected.get(&socket_id).is_some_and(|user| user.username != username));
+    if renamed {
+        if let Ok(mut connected) = state.connected_users.try_write() {
+            if let Some(user) = connected.get_mut(&socket_id) { user.username = username.clone(); }
+        }
     }
 
     // Banned users are rejected at the socket-event level too (not just REST).
     let Some(blacklist) = state.app.get_blacklist().await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "Ban enforcement unavailable" }));
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     };
     if blacklist.is_user_banned(user_id).await.is_some() {
         let _ = socket.emit("ban", &json!({ "reason": "You are banned from this server" }));
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     }
 
     Some(SocketIdentity {
         user_id,
+        // The name of now. The sign-in may be older than the last rename.
         username,
         is_guest,
         jti: String::new(),
@@ -1327,7 +1768,14 @@ async fn require_socket_channel(socket: &SocketRef, state: &SioState, channel_id
 
 /// Channel IDs supplied alongside nested message IDs are not authority. Check
 /// the durable message's parent even for administrators and original authors.
-async fn message_in_channel(state: &SioState, channel_id: &str, message_id: &str) -> bool {
+/// A message that is hidden from this person (a DM they deleted once) is not
+/// in the channel for them.
+async fn message_in_channel(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> bool {
+    match (dm_cutoff(state, user_id, channel_id).await, crate::message_content::message_time(&state.app, channel_id, message_id).await) {
+        (Ok(None), _) => {}
+        (Ok(Some(cutoff)), Ok(Some(written))) if written >= cutoff => {}
+        _ => return false,
+    }
     match state.app.wdb.get_message_typed(message_id).await {
         Ok(Some(message)) => message.channel_id == channel_id && !message.is_deleted,
         Ok(None) => state.app.session_messages.read().await.get(channel_id)
@@ -1354,6 +1802,7 @@ fn socket_token_revoked_by(token: &str, secret: &str, revocations: &crate::state
         #[serde(default)]
         jti: String,
         iat: i64,
+        exp: i64,
     }
     let key = DecodingKey::from_secret(secret.as_bytes());
     let mut v = Validation::default();
@@ -1366,6 +1815,7 @@ fn socket_token_revoked_by(token: &str, secret: &str, revocations: &crate::state
             // A negative iat would wrap to u64 inside the floor comparison.
             if sub <= 0 || d.claims.iat < 0 { return true; }
             revocations.is_revoked(&d.claims.jti, sub, d.claims.iat)
+                || revocations.from_before_a_restore(sub, d.claims.iat, d.claims.exp, 0)
         }
         Err(_) => true,
     }
@@ -1800,6 +2250,7 @@ mod socket_event_admission_tests {
             group_call_sessions: Arc::new(RwLock::new(HashMap::new())),
             breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
             roster_cache: Arc::new(TokioMutex::new(None)),
+            event_budgets: Default::default(),
         };
         (directory, state, socket, io, channel, claims)
     }
@@ -1976,7 +2427,7 @@ mod socket_event_admission_tests {
         install_connect_gate(&socket);
         let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = ran.clone();
-        let mut held = Box::pin(scoped_socket_event(operations.clone(), socket.clone(), async move {
+        let mut held = Box::pin(scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), operations.clone(), socket.clone(), async move {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }));
         assert!(futures::poll!(held.as_mut()).is_pending());
@@ -1988,7 +2439,7 @@ mod socket_event_admission_tests {
         install_connect_gate(&socket);
         let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = ran.clone();
-        let mut held = Box::pin(scoped_socket_event(operations, socket.clone(), async move {
+        let mut held = Box::pin(scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), operations, socket.clone(), async move {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }));
         assert!(futures::poll!(held.as_mut()).is_pending());
@@ -2007,10 +2458,26 @@ mod socket_event_admission_tests {
         assert!(chunks.len() - 1 >= 98, "expected every handler, found {}", chunks.len() - 1);
         for chunk in &chunks[1..] {
             assert!(
-                chunk.contains("scoped_socket_event(") || chunk.contains("connect_gate_open("),
+                ["scoped_socket_event(Event::new(", "scoped_socket_event_then(Event::new("].iter().any(|call| chunk.contains(call)) || chunk.contains("connect_gate_open("),
                 "handler body does not wait for the connect gate: {}",
                 chunk.lines().next().unwrap_or_default()
             );
+        }
+        // Only the sound and picture of calls go past the budget of the account, and only
+        // what the next one replaces may be left out.
+        let of = |kind: &str| -> Vec<&str> { chunks[1..].iter().filter(|chunk| chunk.contains(&format!("Kind::{kind},"))).filter_map(|chunk| chunk.split('"').nth(1)).collect() };
+        assert_eq!(of("Media"), ["wabidb-media"]);
+        assert_eq!(of("Live"), ["typing", "whiteboard:patch", "whiteboard:cursor"]);
+        assert_eq!(of("Message"), ["message"]);
+        // One place waits for the gate and takes the turn, before the event runs.
+        let shared = include_str!("shared.rs");
+        let body = |name: &str| shared.split(&format!("fn {name}<")).nth(1).unwrap().split("\n}\n").next().unwrap();
+        let run = body("run_scoped_event");
+        let place = |what: &str| run.find(what).unwrap_or_else(|| panic!("no {what} in {run}"));
+        assert!(place("connect_gate_open(&socket)") < place("ticket.turn()") && place("ticket.turn()") < place("instance_operations::scoped("), "{run}");
+        for name in ["scoped_socket_event", "scoped_socket_event_then"] {
+            let body = body(name);
+            assert!(body.find("enter_event(&socket, &event)").unwrap() < body.find("run_scoped_event(event, entry,").unwrap(), "{body}");
         }
     }
 
@@ -2034,6 +2501,62 @@ mod socket_event_admission_tests {
             !io.sockets().iter().any(|admitted| admitted.id == socket.id),
             "the re-check left a revoked socket in the namespace"
         );
+    }
+
+    /// Somebody who stops reading keeps the outgoing queue full, and the
+    /// library then refuses to disconnect. Ending the sign-in must still end
+    /// the connection, whatever ends it.
+    #[tokio::test]
+    async fn a_client_that_does_not_read_is_still_cut_off_when_its_sign_in_ends() {
+        for road in ["sweep", "ban", "event"] {
+            let (_directory, app_state, app, token, _, claims) = fixture_app().await;
+            let open = transport(&app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+            let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+            let path = format!("/socket.io/?EIO=4&transport=polling&sid={}", handshake["sid"].as_str().unwrap());
+            transport(&app, Method::POST, &path, format!("40{}", json!({"token": token}))).await;
+            let io = app_state.socket_io().unwrap();
+            let socket = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Some(socket) = io.sockets().into_iter().find(|socket| socket.connected()) {
+                        return socket;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(connect_gate_open(&socket).await);
+            let state = live_state(&app_state).unwrap();
+            socket.join("a-private-room");
+            let mut waiting = 0;
+            while socket.emit("news", &json!({ "n": waiting })).is_ok() {
+                waiting += 1;
+                assert!(waiting < 10_000, "the queue never filled");
+            }
+            crate::auth_credentials::publish_operation(
+                &mut *app_state.revocations.write().await,
+                wabidb::projections::auth_revocations::Operation::Token {
+                    jti: claims.jti.clone(),
+                    expires_at: claims.exp as u64,
+                },
+            );
+            match road {
+                "sweep" => disconnect_revoked_sockets(&io, &app_state.config.jwt_secret, &app_state.revocations).await,
+                "ban" => evict_server_user(&io, claims.sub.parse().unwrap()),
+                _ => assert!(resolve_identity(&socket, &state).await.is_none()),
+            }
+            let heard = io.to("a-private-room").sockets().len();
+            // The person reads again, so that there is room in the queue.
+            transport(&app, Method::GET, &path, String::new()).await;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while io.sockets().iter().any(|admitted| admitted.id == socket.id) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{road}: the connection of an ended sign-in stayed open"));
+            assert_eq!(heard, 0, "{road}: the connection still heard its rooms");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2090,6 +2613,21 @@ mod socket_event_admission_tests {
         })
         .await
         .expect("connect handler did not re-check: revoked socket stayed in the namespace");
+    }
+
+    #[tokio::test]
+    async fn an_event_asks_about_another_sign_in_behind_a_queued_sign_out() {
+        let (_directory, state, socket, _io, _channel, _) = fixture().await;
+        let app = state.app.clone();
+        SOCKET_EVENT_CREDENTIAL.scope(Arc::new(tokio::sync::OnceCell::new()), async {
+            let user = resolve_sio_identity(&socket).unwrap().user_id;
+            let _held = socket_credential_reader(&app).await.unwrap();
+            let mut sign_out = Box::pin(app.revocations.clone().write_owned());
+            assert!(futures::poll!(sign_out.as_mut()).is_pending());
+            tokio::time::timeout(Duration::from_secs(3), app.is_token_revoked("ai-session", user, chrono::Utc::now().timestamp()))
+                .await
+                .expect("the event waits for a sign-out that waits for the event");
+        }).await;
     }
 
     #[tokio::test]
@@ -2155,7 +2693,7 @@ mod socket_event_admission_tests {
         .unwrap();
         assert!(validate_token_sync(&token, &app.config.jwt_secret).is_err());
         socket.extensions.insert(AuthToken(token));
-        scoped_socket_event(app.instance_operations.clone(), socket.clone(), async move {
+        scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), app.instance_operations.clone(), socket.clone(), async move {
             let _membership = state.app.membership_gate.clone().read_owned().await;
             assert!(resolve_identity(&socket, &state).await.is_some());
             // The temporary identity above has already dropped; the callback
@@ -2188,7 +2726,7 @@ mod socket_event_admission_tests {
         let (release, release_rx) = tokio::sync::oneshot::channel();
         let message_channel = channel.clone();
         let caller = tokio::spawn(async move {
-            scoped_socket_event(operations, socket.clone(), async move {
+            scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), operations, socket.clone(), async move {
                 let _membership = state.app.membership_gate.clone().read_owned().await;
                 assert!(resolve_identity(&socket, &state).await.is_some());
                 started.send(()).unwrap();
@@ -2291,18 +2829,32 @@ fn highest_role(db_id: Option<i64>, owner_id: Option<i64>) -> &'static str {
 async fn effective_user_role(state: &SioState, db_id: Option<i64>, is_registered: bool) -> &'static str {
     let Some(user_id) = db_id.filter(|id| *id > 0) else { return "guest"; };
     if !is_registered { return "guest"; }
-    if state.app.is_owner(user_id).await { return "owner"; }
-    if state.app.is_admin(user_id).await { return "admin"; }
+    server_role_of(&state.app, user_id).await
+}
+
+async fn server_role_of(app: &AppState, user_id: i64) -> &'static str {
+    if app.is_owner(user_id).await { return "owner"; }
+    if app.is_admin(user_id).await { return "admin"; }
     // Exact stored-role match (not rank-based `has_role`, where every
     // unknown role ranks 0): developer outranks moderator, artist sits
     // below it. Single-role store, so at most one arm fires.
-    match state.app.wdb.get_user_role("default-workspace", user_id as u64).await {
+    match app.wdb.get_user_role("default-workspace", user_id as u64).await {
         Ok(Some(stored)) if stored.eq_ignore_ascii_case("developer") => return "developer",
         Ok(Some(stored)) if stored.eq_ignore_ascii_case("artist") => return "artist",
         _ => {}
     }
-    if state.app.has_role(user_id, "Moderator").await { return "mod"; }
+    if app.has_role(user_id, "Moderator").await { return "mod"; }
     "member"
+}
+
+/// After the server changed hands: the open apps of both people, and the lists of the
+/// others, show who the owner is now. Ask with no lock held.
+pub(crate) async fn publish_new_owner(app: &AppState, io: &SocketIo, former: i64, owner: i64) {
+    for user_id in [former, owner] {
+        let role = server_role_of(app, user_id).await;
+        emit_staff_action(io, user_id, "user-role-updated", &json!({ "dbUserId": user_id, "highestRole": role, "roles": [role] }));
+    }
+    emit_staff_action(io, owner, "channel-access-policy-updated", &json!({ "roleChangedUserId": owner }));
 }
 
 /// Used for serverMembers snapshot — all registered users, status unset (offline by default).
@@ -2327,6 +2879,12 @@ fn row_to_user_view(row: &HashMap<String, Value>, owner_id: Option<i64>) -> Valu
 
 #[allow(dead_code)]
 async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, state: &SioState) -> Value {
+    connected_user_to_view_with(user, state, None).await
+}
+
+/// `guest_media` is what guests may show, if the caller read it already; it is
+/// read here for a guest otherwise.
+async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, guest_media: Option<&crate::api::user::GuestMediaPolicy>) -> Value {
     let (profile_picture, username_font, bio, status_message, is_registered) = if let Some(db_id) = user.db_user_id {
         if db_id > 0 {
             if let Ok(Some(db_user)) = state.app.wdb.get_user(db_id as u64).await {
@@ -2385,7 +2943,7 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
     // Same masking as set-presence: Invisible reads as offline, with no status.
     let invisible = user.presence == UserPresence::Invisible;
     let status_message = if invisible { None } else { status_message };
-    json!({
+    let mut view = json!({
         "id":          user.stable_id,
         "username":    user.username,
         "color":       user.color,
@@ -2406,7 +2964,14 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         "badges":      badges,
         "isRegistered": is_registered,
         "isBot": is_bot,
-    })
+    });
+    if is_registered != Some(true) {
+        match guest_media {
+            Some(policy) => policy.apply_to_view(&mut view),
+            None => state.app.guest_media_policy().await.apply_to_view(&mut view),
+        }
+    }
+    view
 }
 
 #[allow(dead_code)]
@@ -2540,7 +3105,6 @@ mod tests {
                 is_deafened: false,
                 transmit_mode: "primary".to_string(),
                 is_listening_only: false,
-                timeout_listener: false,
                 profile_picture: None,
             }],
         );

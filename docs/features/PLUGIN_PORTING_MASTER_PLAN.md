@@ -58,7 +58,7 @@ Grade each candidate before implementation so effort stays focused on high-value
 |---|---|---|---|---|---|---|---|
 | ZipPreview | P0 | A+ | 88 | Core | Done | Complete | Inline text/image previews, sorting/icons, settings controls, fixture smoke checks, and desktop production build verification are complete |
 | VideoCompressor | P0 | B+ | 79 | Core | Done | Complete | Runtime-aware presets, sampled-metadata estimates, verification metadata, and opt-in metrics/observability are complete with production build verification |
-| ImageFolder | P0 | B+ | 81 | Core | Done | Complete | Albums CRUD, role-aware limits, mobile polish, drag-drop reorder, featured pinning, and per-scope view preferences are complete |
+| ImageFolder | P0 | B+ | 81 | Core | Done | Complete | Albums CRUD, role-aware limits, mobile polish, drag-drop reorder and per-scope view preferences are complete; featured pinning is not offered, the server cannot store it |
 | MoreQuickReacts | P1 | C+ | 67 | Core | Done | Complete | Quick-strip UX, custom emoji controls, local usage counters, and mobile long-press quick actions are complete |
 | GifCaptioner | P2 | C | 57 | Addon | Done | Complete | Caption flow, limits, dedicated caption input, and style presets are complete; overlay rendering evaluated and intentionally out of core scope |
 | UnicodeEmojis | P3 | D | 48 | Addon | Done | Complete | Source toggles, local counters, compose previews, prefs import/export, and compatibility smoke coverage are complete |
@@ -231,10 +231,10 @@ The following entries from `PLUGIN_GRADING_ROUND1.md` (docs-history branch) are 
   - small-screen item/meta/pagination layout tuning
 - Implemented in `frontend` + `backend` (2026-02-27 phase-3 closure pass):
   - manual drag-drop reorder mode for album items with persisted server-side order
-  - per-scope featured album pin/unpin support (`/api/albums/:id/featured`)
+  - per-scope featured album pin/unpin: not offered, `/api/albums/:id/featured` answers 501
   - per-scope persisted view preferences (`sort mode`, `view mode`) for albums tab
 - Completion notes:
-  - album CRUD, moderation guards, limits, featured pinning, and reorder persistence are complete in frontend/backend integration.
+  - album CRUD, moderation guards, limits and reorder persistence are complete in frontend/backend integration.
 
 ### MoreQuickReacts Progress Update (2026-02-26)
 - Implemented in `frontend`:

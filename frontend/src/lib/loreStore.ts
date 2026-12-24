@@ -1,5 +1,5 @@
 import { writable, get } from 'svelte/store';
-import { getAuthToken } from '$lib/authSession';
+import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { currentChannel, getSocket } from '$lib/socket';
 import {
 	getLoreRepo,
@@ -38,6 +38,12 @@ export interface LoreLiveChange {
 	cursor?: number;
 }
 export const loreLiveChange = writable<LoreLiveChange | null>(null);
+
+// The next person on this device may not see the project at all.
+onAuthSessionCleared(() => {
+	for (const store of [loreRepo, loreFileDiff, loreError, loreLiveChange]) store.set(null);
+	for (const store of [loreFiles, loreRevisions, loreBranches, loreFileHistory]) store.set([]);
+});
 
 /**
  * Subscribe to live lore file changes (W6e). The server emits

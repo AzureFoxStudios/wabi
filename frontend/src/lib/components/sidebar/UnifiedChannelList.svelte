@@ -1,8 +1,11 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
+	import VoiceStaffMenu from './VoiceStaffMenu.svelte';
+	import VoiceRestrictionLine from '$lib/components/VoiceRestrictionLine.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
-	import type { IconName } from '$lib/components/ui/icons';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import { onMount } from 'svelte';
 	import { slide, fly } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -72,6 +75,7 @@
 	export let onOpenVoiceChannelWhiteboard: (channelId: string, event?: Event) => void;
 	export let canDragVoiceMember: (memberUserId: string) => boolean = () => false;
 	export let canKickVoiceMember: (memberUserId: string) => boolean = () => false;
+	export let canMuteVoiceMember: (memberUserId: string) => boolean = () => false;
 	export let onVoiceMemberDragStart: (event: DragEvent, channelId: string, memberUserId: string) => void = () => {};
 	export let onVoiceMemberDragEnd: () => void = () => {};
 	export let onKickVoiceMember: (channelId: string, memberUserId: string) => void = () => {};
@@ -116,22 +120,6 @@
 
 	function isNsfwTaggedChannel(channel: Channel): boolean {
 		return isLikelyNsfwChannel(channel.name, channel.description);
-	}
-
-	/** Leading glyph per kind (spec §6): text channels typeset '#', every other kind an icon. */
-	function channelGlyph(ch: Channel): IconName | null {
-		switch (channelType(ch)) {
-			case 'voice': return 'voice';
-			case 'gallery': return 'image';
-			case 'forum': return 'forum';
-			case 'wiki': return 'book';
-			case 'lore': return 'box';
-			case 'planning': return 'columns';
-			case 'group': return 'users';
-			// Welcome (the arrival page) is not a text channel: it gets its own glyph, not '#'.
-			case 'reception': return 'home';
-			default: return null;
-		}
 	}
 
 	/**
@@ -406,7 +394,7 @@
 				out:fly={memberOut}
 			>
 				{#if person.picture}
-					<img class="voice-member-avatar" src={person.picture} alt="" />
+					<img class="voice-member-avatar" src={shownUrl(person.picture)} alt="" />
 				{:else}
 					<span class="voice-member-avatar voice-avatar-fallback" style={person.inkStyle} aria-hidden="true">{person.initial}</span>
 				{/if}
@@ -431,6 +419,7 @@
 							title={$_('ucl.remove_from_voice', { values: { name: person.name } })}
 							aria-label={$_('ucl.remove_from_voice', { values: { name: person.name } })}
 						><Icon name="logout" size={14} /></button>
+						<VoiceStaffMenu channelId={room.id} userId={person.userId} name={person.name} canMute={canMuteVoiceMember(person.userId)} />
 					{/if}
 				</span>
 				<span class="voice-member-state" title={person.state.label}>
@@ -438,6 +427,7 @@
 					<span class="sr-only">{person.state.label}</span>
 				</span>
 			</div>
+			{#if person.self}<div class="voice-member-why"><VoiceRestrictionLine channelId={room.id} /></div>{/if}
 		{/each}
 	</div>
 	{#if roster.hidden > 0 || roster.collapsible}
@@ -452,7 +442,7 @@
 
 {#each channels as channel (channel.id)}
 	{@const isVoice = isVoiceLike(channel)}
-	{@const glyph = channelGlyph(channel)}
+	{@const glyph = channelGlyph(channelType(channel))}
 	{@const row = isVoice ? voiceRowsById.get(channel.id) : undefined}
 	{@const channelIsConnected = isVoice && (row?.isConnected ?? false)}
 	{@const isSelected = !isVoice && selectedChannelId === channel.id}
@@ -510,7 +500,7 @@
 				<span class="row-trail">
 					{#if isLiveRetention(channel.autoDeleteAfter)}
 						<!-- Retention words (§9.2), shortened: "Live" alone would read as a live voice room. -->
-						<span class="row-tag" title={retentionLabel('live') ?? undefined} aria-hidden="true">{$_('shared_notes.not_saved')}</span>
+						<span class="row-tag" title={retentionLabel('live', $_) ?? undefined} aria-hidden="true">{$_('shared_notes.not_saved')}</span>
 					{/if}
 					{#if nsfwTagsOn && isNsfwTaggedChannel(channel)}
 						<span class="row-tag">{$_('ucl.nsfw')}</span>
@@ -534,7 +524,7 @@
 						<span class="w-count" title={getVoiceOccupancyTitle(channel, occupancy)} aria-hidden="true">{formatVoiceOccupancy(channel, occupancy)}</span>
 					{/if}
 				</span>
-				{#if isLiveRetention(channel.autoDeleteAfter)}<span class="sr-only">, {retentionLabel('live')}</span>{/if}
+				{#if isLiveRetention(channel.autoDeleteAfter)}<span class="sr-only">, {retentionLabel('live', $_)}</span>{/if}
 				{#if bookmarked}<span class="sr-only">, {$_('ucl.bookmarked')}</span>{/if}
 				{#if whiteboardLive}<span class="sr-only">, {$_('ucl.whiteboard_in_use')}</span>{/if}
 				{#if unread > 0}<span class="sr-only">, {unreadLabel(unread)}</span>{/if}

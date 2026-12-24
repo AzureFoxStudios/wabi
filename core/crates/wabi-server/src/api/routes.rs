@@ -7,8 +7,8 @@ use std::sync::Arc;
 use crate::state::AppState;
 
 use super::{
-    addons, admin, albums, auth, blobs, bots, cad, calls, channels, conversation_notes, e2ee,
-    community, emoji, field, following, forum, friends, gallery, incidents, jobs, lan, media, messages, nodes,
+    addons, admin, albums, auth, blobs, bots, cad, calls, channels, conversation_bots, conversation_notes, e2ee,
+    community, emoji, field, file_offers, following, forum, friends, gallery, incidents, jobs, lan, media, messages, nodes,
     operator, payments, places, preview, privacy, project_tasks, public, push, server_center, standby, steam, sync,
     upload, user, voice_policy, wiki,
 };
@@ -54,6 +54,10 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/conversation-notes",
             conversation_notes::routes(state.clone()),
         )
+        // May bots change notes, whiteboards and albums in this DM or group
+        .nest("/conversation-bot-workspace", conversation_bots::routes(state.clone()))
+        // Who may send this person direct file offers
+        .nest("/file-offers", file_offers::routes(state.clone()))
         // Message routes
         .nest("/messages", messages::routes(state.clone()))
         // Upload routes
@@ -156,6 +160,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .nest("/lan", lan::routes(state.clone()))
         // Media/TURN routes
         .nest("/media-turn", media_routes(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth_extractor::signed_in_body_middleware))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
 }
 

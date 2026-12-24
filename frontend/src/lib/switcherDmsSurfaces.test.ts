@@ -57,7 +57,7 @@ describe('switcher and rail stylesheets are on roles', () => {
 		const panel = read('../lib/components/ServerSwitcherPanel.svelte');
 		expect(panel).toContain('switcherPanelGeometry($layoutStore.channelSidebarWidth, $desktopServerRailWidth)');
 		expect(panel).not.toMatch(/MIN_OVERLAY_WIDTH|\b320\b/);
-		expect(read('../lib/components/ServerRail.svelte')).toContain('desktopServerRailWidth.set(mobile ? 0 : renderedWidth)');
+		expect(read('../lib/components/ServerRail.svelte')).toContain('desktopServerRailWidth.set(renderedWidth)');
 	});
 
 	test('the switcher head ends on the shared 96px masthead rule; the one-account line sits under it', () => {
@@ -83,14 +83,29 @@ describe('switcher and rail stylesheets are on roles', () => {
 		expect(read('../lib/components/ServerRail.svelte')).not.toContain('server-unread-badge');
 	});
 
-	test('rail tiles have no names, so an icon-less server shows its initial stamp, never a shared ensō', () => {
+	test('a rail tile carries its server\'s name; an icon-less server shows its initial in its own colour, never a shared ensō', () => {
 		const rail = templateOf(read('../lib/components/ServerRail.svelte'));
 		expect(rail).not.toContain('server-avatar-enso');
 		expect(rail).not.toContain('rail-enso');
-		expect(rail).toMatch(/\{:else\}\s*<span class="server-avatar-fallback" aria-hidden="true">\{avatarText\(item\.server\)\}<\/span>/);
+		expect(rail).toContain('<span class="server-name" aria-hidden="true">{name}</span>');
+		expect(rail).toContain('style={$inkFor(serverTint(server))}>{avatarText(server)}</span>');
 		const css = withoutComments(read('../styles/components/server-rail.css'));
 		expect(css).not.toContain('wabi-logo-small');
 		expect(css).toMatch(/\.server-avatar-fallback\s*\{[^}]*var\(--w-serif\)/);
+	});
+
+	// Regression: the folder's list was drawn inside the rail's scroller, which cut it off at the rail's edge.
+	test('a rail folder opens the app menu, never a box inside the scrolling list', () => {
+		const rail = templateOf(read('../lib/components/ServerRail.svelte'));
+		const list = rail.slice(rail.indexOf('<div class="rail-list">'), rail.indexOf('<div class="rail-foot">'));
+		expect(list).not.toMatch(/popout|w-pop|<ContextMenu/);
+		expect(rail.slice(rail.indexOf('</aside>'))).toContain('<ContextMenu');
+		expect(withoutComments(read('../styles/components/server-rail.css'))).not.toContain('popout');
+	});
+
+	test('the frame reserves exactly the width the rail draws', () => {
+		const width = withoutComments(read('../styles/components/server-rail.css')).match(/\.server-rail\s*\{[^}]*\bwidth: (\d+)px/)?.[1];
+		expect(read('../lib/components/MainLayout.svelte')).toContain(`const SERVER_RAIL_WIDTH = ${width};`);
 	});
 
 	test('the rail does not repeat the sidebar: no second ensō button, and Admin dashboard is not a gear', () => {
@@ -209,7 +224,7 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 			expect(template).not.toContain('dm-tool-encryption-status');
 			expect(template).not.toContain('Encrypted · experimental');
 			expect(template).not.toContain('New messages encrypted');
-			expect(source).toContain('dmSendGate(e2eeStatus, missingDeviceLabel)');
+			expect(source).toContain('dmSendGate(e2eeStatus, missingDeviceLabel, aiWords)');
 			expect(template).toContain('sendGate.title');
 		});
 
@@ -231,7 +246,7 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 
 	test('a call that did not start says its cause; any direct or group call blocks a new one', () => {
 		const source = read('../lib/components/DmConversationView.svelte');
-		expect(source).toContain('showToast(dmCallStartError(error, withVideo), \'error\')');
+		expect(source).toContain('showToast(refused ? $_(refused) : dmCallStartError(error, withVideo), \'error\')');
 		expect(source).not.toContain('Check microphone permissions');
 		expect(source).toContain("$: callBlocked = callActive || Boolean($incomingCall) || ($isInCall && $callMode === 'group');");
 		expect(templateOf(source)).not.toMatch(/disabled=\{callActive\}/);

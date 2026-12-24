@@ -20,7 +20,7 @@ import KaTeX_Size2_Regular from 'katex/dist/fonts/KaTeX_Size2-Regular.woff2?url'
 import KaTeX_Size3_Regular from 'katex/dist/fonts/KaTeX_Size3-Regular.woff2?url';
 import KaTeX_Size4_Regular from 'katex/dist/fonts/KaTeX_Size4-Regular.woff2?url';
 import KaTeX_Typewriter_Regular from 'katex/dist/fonts/KaTeX_Typewriter-Regular.woff2?url';
-import { boardStore } from './boardStore';
+import { pictureLoaded } from './pictureEpoch';
 
 // ---------------------------------------------------------------------------
 // KaTeX → canvas bridge for whiteboard math elements.
@@ -147,7 +147,11 @@ function renderHtml(latex: string): { html: string; hasError: boolean } {
 function measureHtml(html: string, fontSize: number): { width: number; height: number } | null {
 	const host = getMeasureHost();
 	host.style.fontSize = `${fontSize}px`;
-	host.innerHTML = html;
+	// Through a template: the desktop's content policy drops style attributes parsed straight into the
+	// page, and KaTeX places every part of a formula with them.
+	const parsed = document.createElement('template');
+	parsed.innerHTML = html;
+	host.replaceChildren(parsed.content.cloneNode(true));
 	const rect = host.getBoundingClientRect();
 	if (rect.width > 0 && rect.height > 0) {
 		return {
@@ -230,7 +234,7 @@ function getImage(latex: string, fontSize: number, color: string): HTMLImageElem
 	// The <img> decodes asynchronously (even for data: URLs); re-request a
 	// canvas render once it's ready so the first frame never sticks on the
 	// monospace fallback.
-	img.onload = () => boardStore.bumpVersion();
+	img.onload = pictureLoaded;
 	img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 	imageCache.set(key, img);
 	trimCache(imageCache);

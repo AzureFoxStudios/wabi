@@ -46,13 +46,15 @@ pub struct PrivateChatRemoval {
 /// `channel_access::private_chat_hidden_from`, cached per chat id for one list.
 /// Server rank gives no reach: this calls no rank helper. Read errors pass up,
 /// never reveal. This hides rows from the app and API only; whoever runs the
-/// machine can read the registry and the uploads folder.
+/// machine can read the registry and the uploads folder. `made_micros` is when
+/// the file was stored.
 pub async fn storage_row_hidden_from(
     state: &AppState,
     caller: i64,
     caller_is_owner: bool,
     channel_id: Option<&str>,
     uploader_is_caller: bool,
+    made_micros: i64,
     cache: &mut HashMap<String, bool>,
 ) -> crate::error::Result<bool> {
     let Some(channel_id) = channel_id else {
@@ -61,12 +63,26 @@ pub async fn storage_row_hidden_from(
     if caller_is_owner || uploader_is_caller {
         return Ok(false);
     }
-    if let Some(hidden) = cache.get(channel_id) {
-        return Ok(*hidden);
-    }
-    let hidden = crate::channel_access::private_chat_hidden_from(state, caller, channel_id).await?;
-    cache.insert(channel_id.to_owned(), hidden);
-    Ok(hidden)
+    let hidden = match cache.get(channel_id) {
+        Some(hidden) => *hidden,
+        None => {
+            let hidden = crate::channel_access::private_chat_hidden_from(state, caller, channel_id).await?;
+            cache.insert(channel_id.to_owned(), hidden);
+            hidden
+        }
+    };
+    // In a DM the caller deleted once, a file from before that is hidden too.
+    let mark = state.conversation_hidden.mark(channel_id, caller).map_err(crate::channel_access::marks_unreadable)?;
+    Ok(hidden || mark.is_some_and(|mark| made_micros < mark.hidden_before_micros))
+}
+
+/// True for the empty registry row of a file that went with an erased DM. File
+/// lists leave it out: it would tell staff that both people deleted their chat.
+pub async fn went_with_its_dm(state: &AppState, file: &UploadMeta) -> crate::error::Result<bool> {
+    let Some(channel_id) = file.channel_id.as_deref().filter(|id| id.starts_with("dm-")) else { return Ok(false) };
+    Ok(state.upload_registry.is_revoked(&file.filename).await
+        && !Path::new(&state.config.uploads_dir).join(&file.filename).is_file()
+        && state.wdb.get_channel(channel_id).await?.is_none())
 }
 
 fn unavailable(message: &str) -> Response {

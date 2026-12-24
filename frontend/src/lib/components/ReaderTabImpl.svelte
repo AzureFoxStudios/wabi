@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
@@ -392,6 +393,8 @@
 		if (!file) return;
 		error = '';
 		if (file.size > 20 * 1024 * 1024) { error = $_('rti.too_large'); return; }
+		// The Reader is for text. A PDF, an e-book or a picture would be a page of signs.
+		if (new Uint8Array(await file.slice(0, 4096).arrayBuffer()).includes(0) || /\.(pdf|epub|docx?|odt|zip)$/i.test(file.name)) { error = $_('rti.not_text', { values: { name: file.name } }); return; }
 		busy = true;
 		try { rememberPosition(); await openTemporaryReaderFile(file); }
 		catch { error = $_('rti.read_failed'); }
@@ -463,13 +466,14 @@
 	data-reader-theme={theme} aria-label="Reader"
 	style={`--reader-font-size:${$readerPreferences.fontSize}px;--reader-line-height:${$readerPreferences.lineHeight};--reader-measure:${$readerPreferences.contentWidth === 'narrow' ? '54ch' : $readerPreferences.contentWidth === 'wide' ? '78ch' : '66ch'};`}
 	class:reader-sans={$readerPreferences.fontFamily === 'sans'}>
+	<!-- Home has its own Open actions, and the stage bar already says Reader. -->
+	{#if $readerSelection}
 	<header class="reader-toolbar">
 		<div class="reader-breadcrumb">
 			<button type="button" class="reader-home-button" onclick={returnHome} title={$_('rti.reader_home')}><ReaderIcon name="book" /><span>{$_('places.reader')}</span></button>
-			{#if $readerSelection}<span class="reader-breadcrumb-slash" aria-hidden="true">/</span><span class="reader-filename" title={$readerSelection.title}>{$readerSelection.title}</span>{/if}
+			<span class="reader-breadcrumb-slash" aria-hidden="true">/</span><span class="reader-filename" title={$readerSelection.title}>{$readerSelection.title}</span>
 		</div>
 		<div class="reader-toolbar-actions">
-			{#if $readerSelection}
 				{#if !isImageMode}<button type="button" class="reader-search-trigger" onclick={openSearch} aria-label={$_('rti.search_doc_aria')} title={$_('rti.search_doc_title')}><ReaderIcon name="search" /><span>{$_('rti.search_doc_btn')}</span></button>{/if}
 				<button type="button" class="reader-tool" aria-label={$_('rti.reading_settings')} title={$_('rti.reading_settings')} aria-expanded={settingsOpen} onclick={() => { settingsOpen = !settingsOpen; }}><span class="reader-type-icon">Aa</span></button>
 				<button type="button" class="reader-tool" aria-label={$_('rti.cycle_theme')} title={$_('rti.cycle_theme_title')} onclick={() => { const themes: ReaderTheme[] = ['paper', 'sepia', 'night']; void changePreferences({ theme: themes[(themes.indexOf(theme) + 1) % themes.length] }); }}><ReaderIcon name="theme" /></button>
@@ -477,10 +481,10 @@
 				<button type="button" class="reader-tool" class:active={!!currentBookmark} aria-pressed={!!currentBookmark} aria-label={currentBookmark ? $_('rti.remove_bookmark_here') : $_('rti.bookmark_here')} title={$_('rti.bookmark_here')} onclick={toggleBookmark}><ReaderIcon name="bookmark" /></button>
 				<button type="button" class="reader-tool" aria-label={focusMode ? $_('rti.exit_focus_aria') : $_('rti.enter_focus_aria')} title={$_('rti.focus_title')} aria-pressed={focusMode} onclick={() => { lastAnchor = currentAnchor(); focusMode = !focusMode; }}><ReaderIcon name="focus" /></button>
 				<button type="button" class="reader-tool" aria-label={$_('rti.sidebar_toggle')} title={$_('rti.sidebar_title')} aria-expanded={sidebarOpen} onclick={() => { lastAnchor = currentAnchor(); sidebarOpen = !sidebarOpen; }}><ReaderIcon name="contents" /></button>
-			{/if}
 			<button type="button" class="reader-open-button" onclick={() => fileInput?.click()} disabled={busy}><ReaderIcon name="file" /><span>{$_('common.open')}</span></button>
 		</div>
 	</header>
+	{/if}
 
 	{#if focusMode}<button type="button" class="reader-exit-focus" onclick={() => { focusMode = false; }}><ReaderIcon name="close" size={15} />{$_('rti.exit_focus')}<span>{$_('rti.esc')}</span></button>{/if}
 
@@ -593,7 +597,7 @@
 		</footer>
 	{:else}
 		<div class="reader-home">
-			<div class="reader-home-intro"><span class="reader-eyebrow">{$_('rti.home_eyebrow')}</span><h1>{$_('rti.home_title_1')}<br />{$_('rti.home_title_2')}</h1><p>{$_('rti.home_desc_1')}<br />{$_('rti.home_desc_2')}</p></div>
+			<div class="reader-home-intro"><span class="reader-eyebrow">{$_('rti.home_eyebrow')}</span><h1>{$_('rti.home_title_1')} {$_('rti.home_title_2')}</h1><p>{$_('rti.home_desc_1')} {$_('rti.home_desc_2')}</p></div>
 			<div class="reader-home-actions">
 				<button type="button" class="reader-import-option reader-import-primary" onclick={() => fileInput?.click()} disabled={busy}><ReaderIcon name="file" size={28} /><span><strong>{busy ? $_('lore_viewer.opening') : $_('rti.open_file')}</strong><small>{$_('rti.open_file_desc')}</small></span></button>
 				<button type="button" class="reader-import-option" onclick={() => openPaste('text')}><ReaderIcon name="paste" size={28} /><span><strong>{$_('rti.paste_text')}</strong><small>{$_('rti.paste_desc')}</small></span></button>
@@ -614,7 +618,7 @@
 	{#if importPanelOpen}<ReaderImportSheet bind:importTitle bind:importContent bind:importFormat onClose={closeImport} onSubmit={submitImport} />{/if}
 	{#if lightboxIndex !== null && images[lightboxIndex]}
 		<dialog bind:this={lightbox} class="reader-lightbox" aria-label={$_('rti.image_viewer')} oncancel={() => { lightboxIndex = null; }} onclick={(e) => { if (e.target === lightbox) lightboxIndex = null; }}>
-			<div class="reader-lightbox-image"><img src={images[lightboxIndex].url} alt={images[lightboxIndex].alt} /></div>
+			<div class="reader-lightbox-image"><img src={shownUrl(images[lightboxIndex].url)} alt={images[lightboxIndex].alt} /></div>
 			<div class="reader-lightbox-toolbar"><button type="button" class="reader-secondary-button" disabled={lightboxIndex === 0} onclick={() => { lightboxIndex = Math.max(0, (lightboxIndex || 0) - 1); }}>{$_('messages.viewer.previous')}</button><span>{lightboxIndex + 1} / {images.length}</span><button type="button" class="reader-secondary-button" disabled={lightboxIndex === images.length - 1} onclick={() => { lightboxIndex = Math.min(images.length - 1, (lightboxIndex || 0) + 1); }}>{$_('login.wizard.next')}</button><button type="button" class="reader-secondary-button" onclick={() => { lightboxIndex = null; }}>{$_('common.close')}</button></div>
 		</dialog>
 	{/if}

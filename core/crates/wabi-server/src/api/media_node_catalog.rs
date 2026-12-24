@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 use tokio::sync::RwLock;
 
+use crate::error::AppError;
 use crate::nodes::{HelperNode, NodeCapability, NodeReachability, NodeStatus};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -89,36 +90,38 @@ struct CatalogData {
 #[derive(Clone, Debug)]
 pub struct MediaNodeCatalog {
     path: PathBuf,
+    /// The file could not be read at the start: it is never written then.
+    damaged: bool,
     inner: Arc<RwLock<CatalogData>>,
 }
 
-static GLOBAL_CATALOG: OnceLock<MediaNodeCatalog> = OnceLock::new();
-
-pub fn global(data_dir: &str) -> &'static MediaNodeCatalog {
-    GLOBAL_CATALOG.get_or_init(|| {
-        MediaNodeCatalog::new_persistent(PathBuf::from(data_dir).join("media_nodes.json"))
-    })
-}
-
 impl MediaNodeCatalog {
-    pub fn new_persistent(path: impl Into<PathBuf>) -> Self {
+    /// The list of the server that keeps its data in `data_dir`.
+    pub fn open(data_dir: &str) -> Self {
+        Self::new_persistent(PathBuf::from(data_dir).join("media_nodes.json"))
+    }
+
+    fn new_persistent(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let data = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<CatalogData>(&raw).ok())
-            .unwrap_or_default();
+        let (data, damaged): (CatalogData, _) = crate::sidecar_store::read_list(
+            &path, "What helper machines for calls say about themselves is kept in memory only.");
         Self {
             path,
+            damaged: damaged.is_some(),
             inner: Arc::new(RwLock::new(data)),
         }
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        self.damaged
     }
 
     pub async fn upsert(
         &self,
         node_id: &str,
         advertisement: MediaNodeAdvertisement,
-    ) -> Result<MediaNodeAdvertisementRecord, String> {
-        let advertisement = validate_advertisement(advertisement)?;
+    ) -> Result<MediaNodeAdvertisementRecord, AppError> {
+        let advertisement = validate_advertisement(advertisement).map_err(AppError::BadRequest)?;
         let record = MediaNodeAdvertisementRecord {
             node_id: node_id.to_string(),
             advertisement,
@@ -127,7 +130,7 @@ impl MediaNodeCatalog {
         let mut data = self.inner.write().await;
         data.advertisements
             .insert(node_id.to_string(), record.clone());
-        self.persist_locked(&data).await?;
+        self.persist_locked(&data).await.map_err(AppError::Internal)?;
         Ok(record)
     }
 
@@ -227,6 +230,9 @@ impl MediaNodeCatalog {
     }
 
     async fn persist_locked(&self, data: &CatalogData) -> Result<(), String> {
+        if self.damaged {
+            return Ok(());
+        }
         if let Some(parent) = self.path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -234,7 +240,7 @@ impl MediaNodeCatalog {
         }
         let bytes = serde_json::to_vec_pretty(data)
             .map_err(|e| format!("serialize media-node catalog: {e}"))?;
-        tokio::fs::write(&self.path, bytes)
+        crate::sidecar_store::write_whole_async(&self.path, bytes)
             .await
             .map_err(|e| format!("persist media-node catalog: {e}"))
     }
@@ -342,6 +348,7 @@ mod tests {
             revoked_at: None,
             lan_reachable_at: None,
             standby: StandbySnapshotMetadata::default(),
+            paired_by: None,
         }
     }
 
@@ -377,6 +384,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_damaged_list_is_not_written_over_and_helpers_still_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("media_nodes.json");
+        std::fs::write(&path, "half a fi").unwrap();
+        let catalog = MediaNodeCatalog::open(dir.path().to_str().unwrap());
+        catalog.upsert("sf", ad("us-west", "wss://sf.example.test")).await.unwrap();
+        let nodes = [node("sf", NodeReachability::PublicReachable, 5.0)];
+        assert_eq!(catalog.select(&nodes, 2, None).await.unwrap().node_id, "sf");
+        assert!(catalog.remove("sf").await.unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"half a fi");
+    }
+
+    #[tokio::test]
     async fn selection_prefers_matching_region_when_capacity_allows() {
         let path = std::env::temp_dir().join(format!("wabi-media-select-{}.json", Uuid::new_v4()));
         let catalog = MediaNodeCatalog::new_persistent(&path);
@@ -407,5 +427,20 @@ mod tests {
         let selected = catalog.select(&nodes, 10, Some("singapore")).await.unwrap();
         assert_eq!(selected.node_id, "roomy");
         let _ = tokio::fs::remove_file(path).await;
+    }
+
+    /// Whoever has the old file open still reads all of it: the new one was put in
+    /// its place, not written over it (`tests/settings_files_contract.rs`).
+    #[tokio::test]
+    async fn the_file_is_replaced_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("media_nodes.json");
+        let old = " ".repeat(4096) + "{}";
+        std::fs::write(&path, &old).unwrap();
+        let before = std::fs::File::open(&path).unwrap();
+        let catalog = MediaNodeCatalog::new_persistent(&path);
+        catalog.upsert("one", serde_json::from_str(r#"{"provider": "livekit"}"#).unwrap()).await.unwrap();
+        assert_eq!(std::io::read_to_string(before).unwrap(), old);
+        assert_eq!(MediaNodeCatalog::new_persistent(&path).list().await.len(), 1);
     }
 }

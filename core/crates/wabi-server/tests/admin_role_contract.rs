@@ -1277,6 +1277,7 @@ async fn non_admin_cannot_list_or_change_lore_roles_or_the_default_policy() {
             ("lore-roles-upsert", json!({"requestId":"r2","id":"forged","name":"Forged","capabilities":["lore.admin"]})),
             ("lore-roles-delete", json!({"requestId":"r3","id":"forged"})),
             ("lore-roles-list", json!({"requestId":"r4"})),
+            ("lore-roles-set-guest-files", json!({"requestId":"r5","allowed":true})),
         ] {
             let request = payload["requestId"].clone();
             actor.emit(event, payload).await;
@@ -1295,6 +1296,15 @@ async fn non_admin_cannot_list_or_change_lore_roles_or_the_default_policy() {
     observer.emit("lore-roles-set-default", json!({"requestId":"owner","policy":"open"})).await;
     assert_eq!(observer.event("lore-roles-updated").await["defaultPolicy"], "open");
     assert_eq!(state.lore_roles.snapshot()["defaultPolicy"], "open");
+    // And whether guests may change Lore files, with a plain yes or no only.
+    for allowed in [json!("true"), json!(null), json!(1)] {
+        observer.emit("lore-roles-set-guest-files", json!({"requestId":"bad","allowed":allowed})).await;
+        assert_eq!(observer.event("lore-roles-error").await["error"], "allowed must be true or false");
+        assert!(!state.lore_roles.guest_file_changes_allowed());
+    }
+    observer.emit("lore-roles-set-guest-files", json!({"requestId":"yes","allowed":true})).await;
+    assert_eq!(observer.event("lore-roles-updated").await["guestFileChanges"], true);
+    assert!(state.lore_roles.guest_file_changes_allowed());
 }
 
 /// Removing a server role is an admin power: a member, a guest or a

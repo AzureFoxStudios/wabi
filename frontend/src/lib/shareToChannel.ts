@@ -19,12 +19,13 @@ interface ShareEntity {
 	displayText?: string | null;
 }
 
-export function buildSharePayload(record: ObjectRefRecord): { text: string; entities: ShareEntity[] } {
+/** The message a share sends: the sender's own words, if any, then the reference it links to. */
+export function buildSharePayload(record: ObjectRefRecord, note = ''): { text: string; entities: ShareEntity[] } {
 	const title = typeof record?.title === 'string' ? record.title : '';
 	const slug = record.slug || slugify(title || record.id);
 	const token = `^${KIND_NS[record.kind]}/${slug} `;
-	const text = `check this ${token}`;
-	const start = text.indexOf(token);
+	const text = note.trim() ? `${note.trim()} ${token}` : token;
+	const start = text.length - token.length;
 	return {
 		text,
 		entities: [

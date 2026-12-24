@@ -68,6 +68,8 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	let textEditExistingId: string | null = null;
 	let textEditIsCode = false;
 	let textEditFontSize = 16;
+	/** The ink of the text: the paper under it is light in every theme. */
+	let textEditColor = '#111111';
 	let textEditFontFamily = 'sans-serif';
 	let pasteCount = 0;
 	let resizeObserver: ResizeObserver;
@@ -422,7 +424,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			const state = get(boardStore);
 			const targetLayer = resolveImportLayer(nextImport);
 			const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
-			boardStore.addElement(imageEl);
+			boardStore.placeImport(imageEl);
 			preloadImage(uploaded.fileUrl);
 		} catch (error) { const message = error instanceof Error ? error.message : 'Failed to import image'; setImportError(`Failed to import ${nextImport.file.name}: ${message}`); }
 		finally { dequeueWhiteboardImport(channelId, nextImport.id); importBusy = false; void maybeProcessPendingImports(); }
@@ -484,6 +486,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 		textEditing = true; textEditX = screen.x; textEditY = screen.y; textEditValue = '';
 		textEditPlacement = placement; textEditExistingId = null; textEditIsCode = false;
 		textEditFontSize = placement.style.fontSize || 16;
+		textEditColor = placement.style.strokeColor || '#111111';
 		textEditFontFamily = placement.style.fontFamily || 'sans-serif';
 		requestAnimationFrame(() => { if (textOverlay) textOverlay.focus(); });
 	});
@@ -514,6 +517,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			if (el.type === 'text') {
 				textEditValue = el.text;
 				textEditFontSize = el.fontSize || 16;
+				textEditColor = el.strokeColor || '#111111';
 				textEditFontFamily = el.fontFamily || 'sans-serif';
 			} else {
 				textEditValue = el.code;
@@ -614,7 +618,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			});
 			el.x = centerX - el.width / 2;
 			el.y = centerY - el.height / 2;
-			boardStore.addElement(el);
+			boardStore.placeImport(el);
 		} else {
 			const style = state.style;
 			const el = buildTextElement({
@@ -625,7 +629,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			});
 			el.x = centerX - el.width / 2;
 			el.y = centerY - el.height / 2;
-			boardStore.addElement(el);
+			boardStore.placeImport(el);
 		}
 	}
 
@@ -705,7 +709,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:wheel|preventDefault={handleWheel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
 
 	{#if textEditing}
-		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
+		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;{textEditIsCode ? '' : ` color: ${textEditColor};`}" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
 	{/if}
 
 	{#if importPreviewCards.length > 0 || importError || isDragHover}

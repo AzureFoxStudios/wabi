@@ -51,20 +51,56 @@ Authenticated clients obtain expiring credentials from
 `GET /api/media/turn-credentials`. Runtime endpoint changes need no frontend
 rebuild. Browser cache and pending requests belong to the selected
 server/account/session/relay. Non-TLS runtime TURN also supplies self-hosted
-STUN. Google STUN remains opt-in.
+STUN. No set-up script or Dockerfile turns Google STUN on; see
+[With no STUN or TURN](#with-no-stun-or-turn).
 
 Never put the HMAC secret in `VITE_*` values. Explicit legacy
 `VITE_TURN_USERNAME`/`VITE_TURN_PASSWORD` compatibility remains, but these values
-are public in compiled assets and are not the recommended deployment path.
-`VITE_TURN_SERVER` and `VITE_TURN_PORT`, which `launch.sh` and
-`setup-forWindows.ps1` write, are compiled into the public app files too. So
-anyone who can load the app can read the relay's host and port from them,
-whatever sign-in rule `GET /api/media/runtime` applies (that route names the
-relay only to signed-in members and guests). A server that hands out runtime
-credentials does not need them: the client prefers the runtime relay.
+are public in compiled assets and are not the recommended deployment path. See
+[Values compiled into the app are public](#values-compiled-into-the-app-are-public).
 
-The relay password's lifetime is set by the server (24 hours today), not by a
-`.env` line.
+The relay password's lifetime is set by the server, not by a `.env` line. It is two
+hours; see [How long a relay password lasts](#how-long-a-relay-password-lasts).
+
+## Values compiled into the app are public
+
+Every `VITE_` value is copied into the web app's files when the app is built.
+Anyone who can load the page can download those files without signing in, and the
+desktop installers hold them too. The names the app reads are
+`VITE_TURN_SERVER`, `VITE_TURN_PORT`, `VITE_USE_TURNS`, `VITE_TURN_USERNAME`,
+`VITE_TURN_PASSWORD`, `VITE_ENABLE_GOOGLE_STUN`, `VITE_GIPHY_API_KEY`,
+`VITE_SOCKET_URL`, `VITE_WABI_SERVER_URL`, `VITE_WABI_MAP_STYLE_URL`,
+`VITE_VIDEO_COMPRESSION_CLIENT_METRICS`, `VITE_WABI_SHOWCASE`,
+`VITE_WABI_LOCAL_MOCK` and `VITE_ALLOW_REMOTE_DEV`.
+
+**Which builds read `frontend/.env`.** A server built with docker compose does not:
+`.dockerignore` keeps the file out of the image. Builds made outside Docker in the
+same folder do: `bun run build` followed by `cargo build --release -p wabi-server`,
+and the desktop app. `scripts/local-dev.sh` makes such a build too, but its
+container runs the image built from source unless you mount that program in by hand.
+
+**If you ran an earlier version of a set-up script.** Before 22 December 2026 the
+setup scripts wrote `VITE_TURN_SERVER` and `VITE_TURN_PORT` into `frontend/.env`.
+
+- Windows: run `setup-forWindows.ps1` again. It removes those lines and
+  `VITE_USE_TURNS`, keeps your sign-in and relay keys, and saves a dated copy of
+  the old file. When the file also has a `VITE_TURN_USERNAME` or
+  `VITE_TURN_PASSWORD`, or a name instead of an IP address in `VITE_TURN_SERVER`,
+  somebody put a relay or STUN server into the app on purpose: then it leaves the lines in `frontend/.env` and says so.
+- `launch.sh`: delete those lines and `VITE_USE_TURNS` by hand. The script names
+  them on each run and changes nothing. Do not run `launch.sh --reconfigure` just
+  for this: it makes new sign-in and relay secrets, which signs everyone out.
+- Then build again whatever you built outside Docker. Desktop apps you already
+  handed out keep the old address until people install a new one.
+
+**Without these values** the app asks the server for the relay's address after
+sign-in, with `GET /api/media/turn-credentials`. It gets one only when the server's
+relay is on (`WABI_TURN_ENABLED` and `WABI_TURN_URI`). The app uses that address
+even when another one was compiled in.
+
+This keeps the address from people who are not signed in. It does not make it a
+secret: every signed-in member and guest who asks for relay passwords gets it, and
+so does anyone with an old build and whoever runs the machine.
 
 ## Installs made by the setup scripts
 
@@ -105,51 +141,74 @@ What `launch.sh` does on later runs (an ordinary run; the last item covers
   `WABI_TURN_ENABLED=true` with a missing or empty `WABI_TURN_URI`, a
   `WABI_TURN_URI` the server cannot parse (see the URI rules above), or an
   empty secret. When it stops it has written no relay line. For a line it
-  cannot be sure of (a trailing comment, `export`, a `$`, a backslash, or a
-  character other than plain printable ASCII at either end of the value, inside
-  quotes or before a comment, such as a no-break space) it warns,
-  writes no relay switch or address, and lets the server decide when it starts.
+  cannot be sure of (a trailing comment, text after a closing quote, `export`, a
+  `$`, a backslash, a line with the same name inside another key's quoted value,
+  or a character other than plain printable ASCII at either end of the value,
+  inside quotes or before a comment, such as a no-break space) it warns, writes
+  no relay switch or address, and lets the server decide when it starts.
   Its stop and warning messages name the line and the reason, never the value,
   because a relay address may hold a login and a password.
 - Before the relay step, `launch.sh` reads `.env` with bash. A line bash cannot
   run (spaces around `=`, `KEY: value`, an unquoted space inside a value, or
-  `${VAR}` naming a variable that is not set) stops it there, and bash's error
-  may show part of that line. Write such lines as `KEY=value`, quoting a value
-  that has spaces.
+  `${VAR}` naming a variable that is not set) stops it there. The script names
+  the line number and does not show the line, because it may hold a secret.
+  Write such lines as `KEY=value`, quoting a value that has spaces.
 - When a `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`, the warning
-  comes on a run that starts coturn. The "coturn would refuse the server's
-  relay passwords" warning, with "set on, but calls cannot use it until those
-  two secrets match", is given only when `WABI_TURN_URI` names this machine.
-  When it names a host name, the script says coturn would refuse them if that
-  name is this machine, and that another relay must use `WABI_TURN_SECRET`.
-  When it names another IP address, the script says that relay is not the
-  coturn this run started and must use the server's secret. With no
-  `WABI_TURN_ENABLED` line and a differing secret, the relay stays off and the
-  script says why. It never changes `WABI_TURN_SECRET` on an ordinary run; it
-  adds `TURN_HMAC_KEY` only when that line is missing or a placeholder (a
-  placeholder followed by a comment counts). On a run that starts coturn, a
-  `TURN_HMAC_KEY` line with a trailing comment may reach coturn and the server
-  as two different keys, so the script does not switch the relay on from it and
-  never calls that key shared; it warns instead.
+  comes on a run that starts coturn. The "coturn would refuse the server's relay
+  passwords" warning, with "set on, but calls cannot use it until those two
+  secrets match", is given only when `WABI_TURN_URI` names this machine. When it
+  names a host name, the script says coturn would refuse them if that name is
+  this machine, and that another relay must use `WABI_TURN_SECRET`. When it
+  names another public IP address of the same kind (IPv4 or IPv6), the script
+  says that relay is not the coturn this run started and must use the server's
+  secret. A private, tailnet or loopback address, an address of the other kind,
+  or an IPv6 address in the same /64 gets the wording for a host name, because
+  `.env` does not say whether it is this machine. With no `WABI_TURN_ENABLED`
+  line and a differing secret, the relay stays off and the script says why. It
+  never changes `WABI_TURN_SECRET` on an ordinary run; it adds `TURN_HMAC_KEY`
+  only when that line is missing or a placeholder (a placeholder followed by a
+  comment counts). On a run that starts coturn, a `TURN_HMAC_KEY` line with a
+  trailing comment may reach coturn and the server as two different keys, so the
+  script does not switch the relay on from it and never calls that key shared;
+  it warns instead.
 - The exception: `launch.sh --reconfigure`, or a run when `.env` or
-  `frontend/.env` is missing or empty, writes `.env` again from scratch and
-  keeps no copy. This happens before the relay step, with or without coturn.
+  `frontend/.env` is missing or empty, writes `.env` again from scratch. Since
+  22 December 2026 it first saves the old file as `.env.bak-<UTC time>` (and
+  `frontend/.env` in the same way) and prints the name; earlier versions keep
+  no copy. This happens before the relay step, with or without coturn.
   It drops the relay lines you wrote (`WABI_TURN_ENABLED`, `WABI_TURN_URI`,
   `WABI_TURN_SECRET` and `LAUNCH_CALL_RELAY_SWITCH`), generates a new
   `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
-  Copy `.env` first.
+  The front door lines, `WABIDB_ROOT_KEY`, `WABI_JWT_KEY` and a `WABI_PORT_OUT` that
+  names an address are carried over; with such a `WABI_PORT_OUT` also the three
+  `WABI_TURN_*` lines, when `WABI_TURN_SECRET` is one of them. The copy holds your keys: delete it when you no longer need it.
+  Copy `.env` first yourself if you run an earlier version.
 
 `scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the
 `wabi-server` service, and by default it starts or updates coturn only when
-`.env` switches the server's call relay on for this machine's coturn: the relay
-is on, the server signs with the same secret coturn reads, and the relay address
-is not another machine's. When that is not so, it says so at start, names the
-reason, and prints the command that stops a coturn left over from an earlier run
-(`docker compose --profile turn stop coturn`). When it cannot be sure — a relay
-line Compose may read more than one way, or a `TURN_HMAC_KEY` set in the shell
-it runs in that differs from the `.env` line — it keeps the older behaviour and
-starts coturn, saying why. `--turn-profile` starts coturn regardless, with a
-warning when the relay will not use it; `--no-turn-profile` never starts it.
+`.env` switches the server's call relay on for this machine's coturn, or may do
+so: the relay is on, the server signs with the secret coturn reads, and the
+relay address is not a public address other than `TURN_EXTERNAL_IP`. When that
+is not so, it says so at start and names the reason. It never stops a coturn
+itself; when it leaves coturn out because the relay will not use it, it prints
+the command that stops one left over from an earlier run
+(`docker compose -f docker-compose.yml --profile turn stop coturn`). It reads
+only `.env` and the relay names set in the shell it runs in, not relay lines
+another compose file sets.
+
+When it cannot be sure, it starts coturn and says why. That covers a relay line
+Compose may read more than one way or fill in from the shell, a `TURN_HMAC_KEY`
+in the shell that is not certainly the secret the server signs with, a
+`TURN_EXTERNAL_IP` in the shell that is not the relay's address when `.env` does
+not also put the relay on another machine, and a relay address other than
+`TURN_EXTERNAL_IP` that is private, on a tailnet, of the other IP family or in
+the same IPv6 /64.
+
+`--turn-profile` starts coturn even when the relay will not use it, with a
+warning; `--no-turn-profile` never starts it. With an empty `TURN_HMAC_KEY`, in
+`.env` or in the shell, it starts no coturn either way, because coturn exits at
+once without a secret. On Podman it leaves out `--remove-orphans`; this has not
+been run on a real Podman.
 
 Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
 so on those installs neither coturn nor the server's relay worked. Running the
@@ -157,43 +216,120 @@ new `launch.sh` once with coturn (no `--no-turn-profile`, and `CALLS` not `off`
 or `external_turn`) adds `TURN_HMAC_KEY`; after that you can delete the old
 `TURN_SHARED_SECRET` line.
 
-What `setup-forWindows.ps1` does on later runs: it keeps every line of `.env`
-it does not own, exactly as written and in place (comments, your own keys,
-`WABIDB_ROOT_KEY`, `WABI_JWT_KEY`). It changes only the values that follow
-this run's answers (`FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
-`TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE`, `VITE_TURN_SERVER`
-and its own relay lines), adds any other default key that is missing, and never
-resets one you changed. It keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`. It
-makes a new one, and says so, only when the key is missing, a public example
-value or placeholder, or one the server or the bundled relay refuses; a new
-`JWT_SECRET` means everyone signs in again, and none is written when
-`WABI_JWT_KEY` is set or the server has its own key in
-`data/wabi-server/jwt_secret`. A key name on more than one line is never
-changed. A sign-in key line it cannot be sure Compose reads the same way (a
-`$`, a backslash inside quotes, an unclosed quote, or no `=`) is neither
-checked nor changed, and the script says so. It stops before writing anything
-when `WABI_JWT_KEY`, or a
-`JWT_SECRET` on more than one line, is one the server refuses, or when the
-server has data and no sign-in key in `.env` or in
-`data/wabi-server/jwt_secret`, and says how to put a key back. A value that
-follows the answers replaces one you edited by hand, such as a longer
-`ALLOWED_ORIGINS`. Before it changes `.env`, `frontend/.env` or `Caddyfile` it
-saves the old file as
-`<file>.bak-<UTC time>` and prints which keys changed; the copies hold your
-secrets, so delete them when you no longer need them. It keeps any
-`WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
-yourself, exactly as written, and lists the kept lines at the end. This has been
-run under PowerShell 7 on Linux only, never on Windows or under Windows
-PowerShell 5.1. It records the values it wrote itself in
-`SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
-with `-DisableTurn` or without a public address turns off only the switch the
-script turned on. Like `launch.sh`, it stops before writing anything when a kept
-relay line would stop the server, and it leaves the relay off when a
-`WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. It also keeps
-the relay off when `-PublicIp` is not written as a plain IP address (for example
-`8.8.8`, a single number, or an IPv6 address with a `%` zone). Unlike
-`launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote by hand;
-a malformed one kept with the relay on stops the server.
+What `setup-forWindows.ps1` does on later runs. This has been run under
+PowerShell 7 on Linux only, never on Windows or under Windows PowerShell 5.1.
+
+- **Your lines.** It keeps every line of `.env` it does not own, exactly as
+  written and in place: comments, your own keys, `WABIDB_ROOT_KEY`,
+  `WABI_JWT_KEY`, line ends, and text that is not UTF-8. It adds a default key
+  only when it is missing, and never resets one you changed. A `.env` saved as
+  UTF-16, which Compose cannot read, is saved as UTF-8, and the script says so.
+- **Your answers.** `FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
+  `TURN_EXTERNAL_IP`, `TURN_REALM` and `ENABLE_TURN_PROFILE` follow this run's
+  answers. They replace a value you edited by hand, such as a
+  longer `ALLOWED_ORIGINS`; a note behind the value stays. The `Caddyfile`
+  follows them too, and is replaced as a whole.
+- **No answer.** Enter at the question about a domain or the public address, or
+  `-NonInteractive` without `-Domain` or `-PublicIp`, keeps what `.env` has: the
+  site address, the public address, a relay that is on, and your `Caddyfile`. The
+  script says what it kept. To go back to an address without a domain, use
+  `-Domain no`. Without `-PublicIp` it first looks the public address up on the
+  internet. With `-NonInteractive` the address it finds counts as an answer;
+  otherwise it asks whether to use it, and Enter means yes. Enter at the TURN
+  question means yes too.
+- **Where the server answers.** Without a domain the address is
+  `http://localhost:` and the port that `docker-compose.yml` publishes:
+  `WABI_PORT_OUT` in `.env`, or 3001. The `Caddyfile` sends everything to that
+  port, apart from the media gateway's own host name.
+- **Keys.** It keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`. It makes a new
+  one, and says so, only when the key is missing, a public example value or
+  placeholder, or one the server or the bundled relay refuses. A new `JWT_SECRET`
+  means everyone signs in again, and none is written when `WABI_JWT_KEY` is set
+  or the server has its own key in `data/wabi-server/jwt_secret`. When you set
+  `WABI_TURN_URI` yourself, or switched the relay on yourself, it only warns
+  about a `TURN_HMAC_KEY` that the bundled relay refuses or that looks like a
+  placeholder, because a relay on another machine may use it. It stops before
+  writing anything when `WABI_JWT_KEY`, or a `JWT_SECRET` on more than one line,
+  is one the server refuses, or when the server has data and no sign-in key in
+  `.env` or in `data/wabi-server/jwt_secret`, and says how to put a key back.
+- **Copies.** Before it changes `.env`, `frontend/.env` or `Caddyfile` it saves
+  the old file as `<file>.bak-<UTC time>` and prints which keys changed. The
+  copies hold your secrets, so delete them when you no longer need them. When it
+  cannot write one of the files (read-only, open in another program, or no room
+  on the disk), it puts all of them back as they were and stops. If a file cannot
+  be put back either, it names the copy to use. If it cannot delete a copy it made
+  before it stopped, it names that one too.
+- **The call relay.** It keeps any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
+  `WABI_TURN_SECRET` line you set yourself, exactly as written, and lists the
+  kept lines at the end. Any change you make to its own `WABI_TURN_ENABLED` line
+  (capitals, quotes, a space, a note) makes that line yours. It records the values it wrote itself in
+  `SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
+  with `-DisableTurn`, or with an address other devices cannot reach, turns off
+  only the switch the script turned on. It keeps the relay off, or switches off
+  the one it switched on, when a `WABI_TURN_SECRET` you set is empty, or differs
+  from `TURN_HMAC_KEY` beside the address the script wrote. A relay it switched on, whose `WABI_TURN_URI` you then
+  changed to another address, may have a secret of its own: it stays on, with a
+  note when the secret differs. The script never tells you to delete that secret. It does not switch the relay on when
+  `TURN_HMAC_KEY` is on several lines and the last one is empty, a public
+  example, a placeholder or one the bundled relay refuses. It stops before
+  writing anything when a `WABI_TURN_ENABLED` you set is neither `true` nor
+  `false`, or is `true` beside an empty address, an empty key or an address the
+  server refuses.
+- **The relay's address.** When the relay will be on, it checks a `WABI_TURN_URI`
+  you wrote by the server's own rule (see the URI rules above), without showing a
+  refused one. Beside a switch of yours it stops, because that server would not
+  start. Beside its own switch it leaves the relay off and says why: correct the
+  address, then set `WABI_TURN_ENABLED=true` yourself. It does not check an address
+  while the relay is off, because the server does not read it then.
+- **The start command** has `--profile turn` when you chose the relay and its
+  address is usable, and also when a relay that is on may be this PC's own. When
+  it leaves that part out although `WABI_TURN_ENABLED` is on, it says so.
+- **New keys, when you want them.** For a new relay key, delete the
+  `TURN_HMAC_KEY` line and run the script again. For a new sign-in key, replace the
+  value of `JWT_SECRET` by hand with a random one of at least 32 characters;
+  everyone then signs in again. This PowerShell line prints one:
+  `$b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
+
+What it leaves to you:
+
+- It never changes a key name that is on more than one line, a value that runs
+  over several lines, or a line without `=` (`NAME: value`, or only the name). It
+  names the key and adds no line over it. Write such a value as `NAME=value` on
+  one line if the script should keep it up to date.
+- It cannot be sure how Compose reads a value with a `$`, a backslash inside
+  quotes or a quote that is never closed. A sign-in key like that is neither
+  checked nor changed, and the script says so. When it cannot be sure of
+  `WABI_TURN_ENABLED`, `WABI_TURN_URI`, `WABI_TURN_SECRET` or `TURN_HMAC_KEY`,
+  for these reasons or the ones in the item above, it changes no relay line. The
+  same goes for a `TURN_EXTERNAL_IP` that has no `=` or runs over several lines,
+  and for any one it cannot read in a run without an answer. It also does so when
+  coturn would get another address from a second `TURN_EXTERNAL_IP` line, or a
+  `TURN_REALM` it refuses from a line the script leaves alone. A relay that is on
+  stays on, one that is off stays off, and it names the line so that you can
+  rewrite it; the server decides when it starts. `-DisableTurn` still switches
+  off the relay the script switched on, as long as it can read
+  `WABI_TURN_ENABLED`. With Podman, a line that Podman and Docker read
+  differently counts as such a line too, for example one with a tab before a `#`
+  comment.
+- Put a key that has a `$` of its own in single quotes. Otherwise Compose
+  replaces the `$` and what follows, usually with nothing.
+- It keeps the relay off when `-PublicIp` is not written as a plain IP address (for
+  example `8.8.8`, a single number, or an IPv6 address with a `%` zone), and at
+  `::5` and other IPv6 addresses that start with a zero byte, which no device on the
+  internet has. IPv6 in capitals or with leading zeros is fine.
+- When the script switched the relay on, and you then pointed `WABI_TURN_URI` at
+  a relay on another machine, the switch still counts as the script's. A later
+  run with `-DisableTurn`, or with no at the TURN question, switches that relay off. To prevent it, delete the
+  `SETUP_WINDOWS_CALL_RELAY_SWITCH` line: the switch then counts as yours.
+- The one exception to "your line stays": a `WABI_TURN_ENABLED=false` that the
+  script wrote itself, and nobody changed, is switched on by a later run that keeps
+  the TURN profile at a public address. The script says so when it happens. Deleting
+  the `SETUP_WINDOWS_CALL_RELAY_SWITCH` line prevents that too.
+- Whether the relay should be switched on at all by a script that does not start
+  coturn itself is owner question N3, still open. If the owner decides otherwise,
+  this section changes.
+- If you used the script from commit `b5edc54` of the audit branch, delete the
+  `WABI_TURN_ENABLED` and `WABI_TURN_URI` lines once before you run it again.
 
 UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
 outside. A Cloudflare tunnel does not carry them.
@@ -212,9 +348,43 @@ On a `launch.sh` install, also delete the `LAUNCH_CALL_RELAY_SWITCH` line, or
 keep running it without coturn (`--no-turn-profile`, or `CALLS=off` in
 `wabi.config`); otherwise, when
 that line says `paused`, the next run that starts coturn switches the relay back
-on. On Windows, a `WABI_TURN_ENABLED=false` you write by hand is kept by later
-runs; re-running the script with `-DisableTurn`, or answering no to the TURN
-prompt, also turns the relay off.
+on. On Windows, running the script with `-DisableTurn`, or answering no to the TURN
+prompt, turns off only the switch the script turned on itself. A relay you switched
+on by hand stays on until you change the line. If you write exactly
+`WABI_TURN_ENABLED=false` over the script's own `true`, it counts as yours while the
+`SETUP_WINDOWS_CALL_RELAY_SWITCH` line still says `true`. Where that line says
+`false`, delete it, or a later run that keeps the TURN profile switches the relay
+back on.
+
+## With no STUN or TURN
+
+STUN tells a device its own public address, which two devices need to reach each
+other directly. With the call relay off, no `VITE_TURN_SERVER` and Google STUN off,
+two people behind two home routers usually cannot connect directly:
+
+- A 1:1 call on Automatic moves to the server after about 8 seconds, with a notice.
+- A call set to direct only stops, with a notice.
+- A direct DM fails, with a message.
+- A direct file send ends as failed.
+
+Group calls and voice channels go through the server and do not need STUN.
+
+What to do about it, the best first:
+
+1. Run the call relay. `scripts/launch.sh` starts coturn and switches the relay on
+   when the address is public. It gives STUN as well.
+2. Build the app with `VITE_TURN_SERVER` naming your relay: that gives STUN without
+   relay passwords. The address is then public.
+3. Google's STUN servers, for an app you build on your own machine:
+   `VITE_ENABLE_GOOGLE_STUN=true` in `frontend/.env`, then build again. Google then
+   gets the network address of everybody who calls. The Docker image ignores `.env`
+   files, so there it stays off.
+
+Since 22 December 2026 new set-ups write `VITE_ENABLE_GOOGLE_STUN=false`; before,
+the scripts wrote `true`. A value already in `frontend/.env` is not changed, and
+both scripts say so when it is `true`.
+
+The server's log says once at each start when it hands out no relay passwords.
 
 ## Where the relay may send traffic
 
@@ -342,8 +512,50 @@ Application HTTPS and TURN TLS are independent listeners.
 Review coturn resource limits and peer address policy before broad public
 exposure. Issued credentials are bearer credentials: Wabi account revocation
 prevents new issuance but does not invalidate an already-issued coturn
-credential. The existing 24-hour lifetime remains because active peers do not
-yet rotate their ICE credentials in place.
+credential.
+
+## How long a relay password lasts
+
+On the audit branch only (23 December 2026), not in `main` yet; before, it was 24
+hours. A password opens new relay connections for **two hours** after the server gave it
+out. Nobody can take it back earlier, so a person you ban can still use the relay for
+up to two hours, and longer over a connection that is open by then.
+
+**A call that is under way goes on.** coturn looks at the time only when a connection is
+opened. An open connection can be renewed, and can reach new addresses, after its
+password ran out. This was tried with coturn 4.6.1 (the Ubuntu package) and Chromium,
+over UDP and TCP, for 11 minutes with passwords that ran out after 30 seconds: long
+enough for the browser to renew its connection. **It was not tried** with the version in
+the bundled image, with TLS, with other browsers, or with a relay that is not coturn. If
+you use one of those, run the proof below or hold one long call first.
+
+**A new connection gets a new password.** The app asks for one before each call, screen
+share and direct file transfer when the one it has is about to run out. It never
+restarts a connection on another network with an old password. When a direct call loses
+its network, with any password, it goes on through the app's own relay on the Automatic
+route, or ends when only direct connections are allowed. Voice rooms do not use coturn.
+
+**Whose clock counts:**
+
+| Clock | What it does |
+|---|---|
+| The Wabi server's | writes the end time into the password |
+| The relay's | compares that end time with its own. On the same machine they are one clock |
+| The person's computer | nothing: the app counts two hours from the answer |
+
+If the relay is on another machine, keep both clocks right (NTP). A relay whose clock is
+ahead shortens the two hours by that much, and one that is more than two hours ahead
+refuses every password. One that is behind accepts them longer. A time zone does not matter.
+
+A **desktop app from before this change** still compares the end time with its own
+computer's clock. If that clock is more than two hours ahead, the app no longer uses the
+relay; before, that took 24 hours. If it is behind, the app may offer a password that
+ran out. On the Automatic route such a call goes through the app's own relay instead.
+Updating the app or setting the clock ends it. The web app always comes with the server.
+
+A password handed out before the update stays good until its own 24 hours are over. To
+end all of them at once, change `TURN_HMAC_KEY` and recreate Wabi and coturn; calls that
+use the relay may drop then.
 
 Bot accounts receive no relay credentials: all three credential routes
 (`POST /api/auth/turn-credentials`, `GET /api/media/turn-credentials`,
@@ -367,6 +579,25 @@ members and guests still receive them.
    relay, so it does not prove TURN.
 4. Repeat with two real devices/networks where available. Test TLS separately.
    Never paste the HMAC secret into diagnostic pages or publish credentials.
+
+### Prove that a long call outlives its password
+
+Both scripts start a relay of their own on this computer, with the repository's
+`turnserver.conf.template`, a made-up secret and a few lines that keep everything on
+this computer. They do not touch an installed relay. They need the program `turnserver`
+(Ubuntu and Debian: `apt-get install coturn`; `TURNSERVER` can name another one).
+
+```bash
+node scripts/turn-credential-lifetime-proof.mjs                    # about a minute
+node frontend/scripts/turn-relay-lifetime-browser-proof.mjs        # 11 minutes, Chromium
+node frontend/scripts/turn-relay-lifetime-browser-proof.mjs --transport tcp
+```
+
+The first speaks to the relay directly: it renews the connection, the permission and the
+channel, and asks for new ones, after the password ran out; then it shows that the same
+password opens nothing new. The second does it with two real browser pages that may only
+use the relay. They print the coturn version and end with `PROVED` (exit code 0) or
+`FAILED` (1). Without coturn they say `SKIPPED, NOT PASSED` and end with 77.
 
 The [Trickle ICE sample](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/)
 helps inspect candidate gathering, not bidirectional media.

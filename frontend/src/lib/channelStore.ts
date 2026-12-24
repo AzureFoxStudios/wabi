@@ -10,6 +10,7 @@ import { socket, connected } from './socketConnection';
 import { getSocket } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
+import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
@@ -20,13 +21,21 @@ import { captureGroupAccess, groupMembership } from './groupAccess';
 
 export const channels = writable<Channel[]>([]);
 export const pinnedChannels = writable<Channel[]>([]);
-export const currentChannel = writable<string>('general');
+/** Stands in for the open room until the server's list arrives; a real room has it as its id only on old servers. */
+export const NO_ROOM_YET = 'general';
+export const currentChannel = writable<string>(NO_ROOM_YET);
 
 function lastChannelStorageKey(): string {
 	return accountPreferenceKey('last-channel', getServerUrl(), getStoredDbUserId() || getStoredUsername() || 'guest');
 }
 const hydratedVoicePolicies = new Set<string>();
-onAuthSessionCleared(() => hydratedVoicePolicies.clear());
+/** Voice rooms whose rules the server refused: not joined. Asked again once they are. */
+const refusedVoicePolicies = new Set<string>();
+function forgetVoicePolicies(): void {
+	hydratedVoicePolicies.clear();
+	refusedVoicePolicies.clear();
+}
+onAuthSessionCleared(forgetVoicePolicies);
 
 export function readLastChannel(): string | null {
 	if (typeof localStorage === 'undefined') return null;
@@ -66,7 +75,7 @@ export async function fetchVoicePolicy(channelId: string): Promise<void> {
 	const token = getAuthToken();
 	if (!token) return;
 	const key = voicePolicyKey(channelId);
-	if (hydratedVoicePolicies.has(key)) return;
+	if (hydratedVoicePolicies.has(key) || refusedVoicePolicies.has(channelId)) return;
 	hydratedVoicePolicies.add(key);
 	try {
 		const response = await fetch(`${serverUrl}/api/voice-policy/${encodeURIComponent(channelId)}`, {
@@ -74,6 +83,11 @@ export async function fetchVoicePolicy(channelId: string): Promise<void> {
 			credentials: 'include',
 			headers: { Authorization: `Bearer ${token}` }
 		});
+		if (response.status === 403 && key === voicePolicyKey(channelId)) {
+			hydratedVoicePolicies.delete(key);
+			refusedVoicePolicies.add(channelId);
+			return;
+		}
 		if (!response.ok) throw new Error(`voice policy fetch failed (${response.status})`);
 		const payload = await response.json() as { voiceSettings?: Channel['voiceSettings'] };
 		if (key !== voicePolicyKey(channelId) || token !== getAuthToken()) { hydratedVoicePolicies.delete(key); return; }
@@ -91,10 +105,21 @@ export async function fetchVoicePolicy(channelId: string): Promise<void> {
 /** Voice policy is Authority-owned and restart-safe. Hydrate it independently
  * of legacy channel rows until the policy moves into WabiDB proper. */
 channels.subscribe((list) => {
+	// A room that was taken away and came back is asked about again.
+	for (const id of refusedVoicePolicies) if (!list.some((channel) => channel.id === id)) refusedVoicePolicies.delete(id);
 	for (const channel of list) {
-		if (channel.type === 'voice') void fetchVoicePolicy(channel.id);
+		// The server tells its rules only to those who have joined.
+		if (channel.type === 'voice' && channel.joined !== false) void fetchVoicePolicy(channel.id);
 	}
 });
+
+/** Let into a voice room: from here on the server tells its rules. */
+const onVoiceAdmitted = (payload: { channelId?: string }) => {
+	const id = payload?.channelId;
+	if (!id || policyContext !== voicePolicyKey('')) return;
+	refusedVoicePolicies.delete(id);
+	channels.update((list) => list.map((channel) => channel.id === id && channel.type === 'voice' ? { ...channel, joined: true } : channel));
+};
 
 /** SocketManager already carries the general channel-updated surface, but voice
  * policy currently lives outside the WabiDB channel row. Converge its dedicated
@@ -111,10 +136,12 @@ const onVoicePolicyBroadcast = (payload: { channelId?: string; voiceSettings?: C
 socket.subscribe((next) => {
 	if (policySocket === next) return;
 	policySocket?.off('channel-updated', onVoicePolicyBroadcast);
+	policySocket?.off('voice-channel-admitted', onVoiceAdmitted);
 	policySocket = next;
 	policyContext = voicePolicyKey("");
-	hydratedVoicePolicies.clear();
+	forgetVoicePolicies();
 	policySocket?.on('channel-updated', onVoicePolicyBroadcast);
+	policySocket?.on('voice-channel-admitted', onVoiceAdmitted);
 });
 
 export function joinChannel(channelId: string): void {
@@ -152,7 +179,7 @@ export function switchChannel(channelId: string): void {
 	joinChannel(channelId);
 }
 
-export type CreateableChannelType = 'text' | 'voice' | 'forum' | 'gallery' | 'wiki' | 'stage' | 'lore' | 'planning' | 'reception' | 'category';
+export type CreateableChannelType = 'text' | 'announcement' | 'voice' | 'forum' | 'gallery' | 'wiki' | 'stage' | 'lore' | 'planning' | 'reception' | 'category';
 
 export async function createChannel(
 	channelName: string,
@@ -160,10 +187,14 @@ export async function createChannel(
 	channelType: CreateableChannelType = 'text',
 	forceSpoiler?: boolean,
 	assetStorage?: boolean,
-	parentId?: string | null
+	parentId?: string | null,
+	/** Let AI in. `refused` hears why when the channel was made without it. */
+	ai?: { refused: (why: string) => void },
+	/** Who may open it. `ignored` hears that an older server made it open to everybody. */
+	access?: NewRoomAccess & { ignored: () => void }
 ): Promise<string | null> {
 	try {
-		const created = await createChannelApi(channelName, channelType, description, forceSpoiler, assetStorage ?? channelType === 'lore', parentId);
+		const created = await createChannelApi(channelName, channelType, description, forceSpoiler, assetStorage ?? channelType === 'lore', parentId, Boolean(ai), access);
 		if (created?.id) {
 			const nestedParent = created.parent_id || (parentId && parentId.trim() ? parentId.trim() : undefined) || undefined;
 			const next: Channel = {
@@ -178,6 +209,8 @@ export async function createChannel(
 				? list.map((c) => (c.id === next.id ? { ...c, ...next } : c))
 				: [...list, next]);
 			_updatePinnedChannels();
+			if (created.ai_refused) ai?.refused(created.ai_refused);
+			if ((access?.minRole && created.min_role !== access.minRole) || (access?.aiSpace && created.ai_space !== access.aiSpace)) access.ignored();
 			return created.id;
 		}
 		return null;

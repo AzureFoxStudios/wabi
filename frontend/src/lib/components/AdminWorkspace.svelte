@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
 	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
+	import { showToast } from '$lib/toast';
 	import { socket as socketState } from '$lib/socketConnectionState';
 	import { createAdminBadgeMutation, type AdminBadgeMutationState } from '$lib/adminBadgeMutation';
 	import { createAdminRoleCatalog, type AdminRoleDefinition } from '$lib/adminRoleCatalog';
@@ -46,7 +48,20 @@
 	} from '$lib/api';
 	import AdminHeader from './admin/AdminHeader.svelte';
 	import RoleNamesPanel from './admin/RoleNamesPanel.svelte';
+	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
+	import ChannelDeletionRow from './admin/ChannelDeletionRow.svelte';
+	import AccountNamesPanel from './admin/AccountNamesPanel.svelte';
+	import RecoveryCodesPanel from './admin/RecoveryCodesPanel.svelte';
+	import BotLogPanel from './admin/BotLogPanel.svelte';
+	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
+	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
+	import AiTalkRow from './admin/AiTalkRow.svelte';
+	import ServerAiPanel from './admin/ServerAiPanel.svelte';
+	import BotsPausedRow from './admin/BotsPausedRow.svelte';
+	import MemberAiRequestsPanel from './admin/MemberAiRequestsPanel.svelte';
+	import MemberAiPlacementRow from './admin/MemberAiPlacementRow.svelte';
+	import BotSurfaceLimitsRow from './admin/BotSurfaceLimitsRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
@@ -55,10 +70,10 @@
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
-	import TailcatPanel from './admin/TailcatPanel.svelte';
+	import AdminStaffResets from './admin/AdminStaffResets.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
 
-	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
+	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
 	let disposed = false;
@@ -104,7 +119,7 @@
 		const trimmed = assetUrl.trim();
 		if (!trimmed) return null;
 		try {
-			return new URL(trimmed, getServerUrl()).toString();
+			return signUploadUrl(new URL(trimmed, getServerUrl()).toString());
 		} catch {
 			return trimmed;
 		}
@@ -112,6 +127,7 @@
 
 	let searchQuery = $state('');
 	let passwordResetTarget: User | null = $state(null);
+	let passwordResets = $state(0);
 	let messagePendingUserId: string | null = $state(null);
 	let messageActionError = $state('');
 	const userMessaging = createAdminUserMessaging({
@@ -290,10 +306,12 @@
 		return peerAdminsAllowed($currentUser.highestRole, 'admin', $staffPeerActions.adminsOnAdmins);
 	}
 
-	// The server refuses a non-owner resetting another administrator's password.
+	// The server refuses a non-owner resetting another administrator's password, and anyone
+	// resetting a bot's (it has a token, managed in the bot settings).
 	function canResetTargetPassword(user: User): boolean {
 		if (!canManageTargetUser(user)) return false;
 		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
+		if (latest.isBot === true) return false;
 		return $currentUser?.highestRole === 'owner' || !userHasRole(latest, 'admin');
 	}
 
@@ -339,6 +357,8 @@
 		} catch (error) {
 			if (!isCurrent()) return;
 			roleActionError = roleChangeErrorText(error, 'Could not change this member’s role.');
+			// The line for it stands above a long list; the person looks at the row they changed.
+			showToast(roleActionError, 'error');
 		} finally {
 			if (!isCurrent()) return;
 			roleBusyUserIds = roleBusyUserIds.filter((id) => id !== userId);
@@ -875,6 +895,8 @@
 	{#if messageActionError}<p role="alert">{messageActionError}</p>{/if}
 	{#if paymentPolicyError}<p role="alert">{paymentPolicyError} <button type="button" onclick={refreshUserPaymentBlocks} disabled={paymentPolicyLoading}>Retry payment restrictions</button></p>{/if}
 	{#if paymentPolicySaveStatus}<p role="status">{paymentPolicySaveStatus}</p>{/if}
+	<RecoveryCodesPanel />
+	{#if canManageRoles}<AccountNamesPanel />{/if}
 	<AdminUserList
 		{badgeMutationState}
 		badgeControlsOnline={$connected}
@@ -901,6 +923,7 @@
 		onUserRoleChange={setUserRoleLevel}
 		onTogglePaymentBlock={toggleUserPaymentBlock}
 	/>
+	<AdminStaffResets revision={passwordResets} />
 {:else if section === 'roles'}
 	{#if canManageRoles}
 		<RoleNamesPanel
@@ -913,10 +936,24 @@
 	{/if}
 {:else if section === 'channels'}
 	{#if canManageRoles}
+		<ChannelDeletionRow />
 		<ChannelAccessPanel
 			{customChannels}
 			onOpenChannel={openAdminChannel}
 		/>
+	{/if}
+{:else if section === 'ai'}
+	{#if canManageRoles}
+		<BotKeysAfterHandover />
+		<ServerAiPanel />
+		<BotsPausedRow />
+		<MemberAiRequestsPanel />
+		<MemberAiPlacementRow />
+		<AiSpacesServerRow />
+		<AiTalkRow />
+		<BotSurfaceLimitsRow />
+		<BotRoomsPanel />
+		<BotLogPanel />
 	{/if}
 {:else if section === 'gates'}
 	{#if canManageRoles}
@@ -968,8 +1005,6 @@
 			onRefresh={refreshCompressionPanel}
 			onResetMetrics={resetCompressionPanelMetrics}
 		/>
-
-		<TailcatPanel canManageAdmin={canManageRoles} />
 	{/if}
 	{:else if section === 'branding'}
 	{#if canManageRoles}
@@ -994,5 +1029,5 @@
 {/if}
 
 {#if passwordResetTarget && canResetTargetPassword(passwordResetTarget)}
-	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => passwordResetTarget = null} />
+	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => { passwordResetTarget = null; passwordResets += 1; }} />
 {/if}

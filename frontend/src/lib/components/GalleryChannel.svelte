@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy } from 'svelte';
 	import { currentChannel, channels, serverMembers, users } from '$lib/socket';
 	import {
@@ -28,10 +31,15 @@
 		guessGalleryMediaKind,
 	} from '$lib/galleryFilter';
 	import { _ } from '$lib/i18n';
+	import { inkFor } from '$lib/theme/identity';
+	import EmptyState from './ui/EmptyState.svelte';
+	import Icon from './ui/Icon.svelte';
+	import LoadLine from './ui/LoadLine.svelte';
+	import Notice from './ui/Notice.svelte';
+	import Segmented from './ui/Segmented.svelte';
 	import GalleryLightbox from './GalleryLightbox.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { openShareModal } from '$lib/shareStore';
-	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -43,7 +51,6 @@
 	export let previewWorkId: string | undefined = undefined;
 	$: effectiveChannel = channelId || $currentChannel;
 
-	$: activeChannel = $channels.find((ch) => ch.id === effectiveChannel) || null;
 	$: allItems = $galleryItemsStore;
 	$: allCreators = $galleryCreatorsStore;
 	$: isLoading = $galleryLoadingStore;
@@ -57,7 +64,6 @@
 	let lightboxIndex = 0;
 	let lightboxItems: GalleryItem[] = [];
 	let recentItems: GalleryItem[] = [];
-	let olderItems: GalleryItem[] = [];
 	let loadedChannelId: string | null = null;
 
 	let uploadInputElement: HTMLInputElement | null = null;
@@ -141,11 +147,46 @@
 		uploaderId: activeCreatorFilter?.dbUserId ?? null,
 	});
 
-	$: ({ recent: recentItems, older: olderItems } = splitGallerySections(
-		filteredItems,
-		GALLERY_RECENT_COUNT
-	));
+	$: recentItems = splitGallerySections(filteredItems, GALLERY_RECENT_COUNT).recent;
+	// The strip is a shortcut to the newest works; when it would show every work there is, it only
+	// repeats the list under it.
+	$: showRecent = !activeCreatorFilter && filteredItems.length > GALLERY_RECENT_COUNT;
 	$: mainItems = orderGalleryByUploader(filteredItems);
+	$: groups = groupByUploader(mainItems);
+
+	type WorkGroup = { uploaderId: number; name: string; works: { item: GalleryItem; index: number }[] };
+	/** Runs of one person's works; `index` is the place in `items`, which the viewer steps through. */
+	function groupByUploader(items: GalleryItem[]): WorkGroup[] {
+		const out: WorkGroup[] = [];
+		items.forEach((item, index) => {
+			let group = out.at(-1);
+			if (!group || group.uploaderId !== item.uploadedBy) out.push((group = { uploaderId: item.uploadedBy, name: item.creator?.username || $_('gallery.unavailable_uploader'), works: [] }));
+			group.works.push({ item, index });
+		});
+		return out;
+	}
+	const worksLabel = (count: number) => $_(count === 1 ? 'gallery.work_one' : 'gallery.work_other', { values: { count } });
+
+	/**
+	 * Works are shown whole, in rows of one height, so each needs its shape. It is known once the
+	 * picture arrives; until then a common photo shape holds the place.
+	 */
+	let shapes: Record<string, number> = {};
+	function noteShape(id: string, width: number, height: number) {
+		if (!width || !height) return;
+		// Very long strips and scrolls are held to a shape that still leaves room for the next one.
+		shapes[id] = Math.min(2.6, Math.max(0.5, width / height));
+	}
+	const shapeOf = (item: GalleryItem, known: Record<string, number>) => known[item.id] ?? (kindOf(item) === 'document' ? 0.8 : kindOf(item) === 'model' ? 1 : 1.4);
+	const kindOf = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName);
+	const creatorOf = (item: GalleryItem): GalleryCreator | null => item.creator?.dbUserId ? {
+		dbUserId: item.creator.dbUserId,
+		username: item.creator.username,
+		profilePicture: item.creator.profilePicture,
+		color: item.creator.color || item.creator.roleColor,
+		workCount: allCreators.find((c) => c.dbUserId === item.creator?.dbUserId)?.workCount || 0,
+		latestUpload: item.uploadedAt
+	} : null;
 	$: viewState = galleryViewState(allItems.length, filteredItems.length);
 	$: filtersActive =
 		searchQuery.trim() !== '' || activeTypeFilter !== 'all' || activeCreatorFilter !== null;
@@ -236,10 +277,6 @@
 		applyVideoState(state);
 	}
 
-	function setTypeFilter(type: GalleryMediaTypeFilter) {
-		activeTypeFilter = type;
-	}
-
 	function toggleCreatorFilter(creator: GalleryCreator) {
 		if (activeCreatorFilter?.dbUserId === creator.dbUserId) {
 			activeCreatorFilter = null;
@@ -252,24 +289,29 @@
 		activeCreatorFilter = null;
 	}
 
-	$: hasDocuments = allItems.some((item) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'document');
-	$: hasModels = allItems.some((item) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model');
+	$: typeOptions = [
+		{ value: 'all' as const, label: $_('gallery.filter_all') },
+		{ value: 'image' as const, label: $_('gallery.filter_images') },
+		{ value: 'video' as const, label: $_('gallery.filter_video') },
+		...(allItems.some((item) => kindOf(item) === 'document') ? [{ value: 'document' as const, label: $_('gallery.filter_documents') }] : []),
+		...(allItems.some((item) => kindOf(item) === 'model') ? [{ value: 'model' as const, label: '3D' }] : [])
+	] satisfies { value: GalleryMediaTypeFilter; label: string }[];
 
 	/** Photos and video open in the lightbox; models and documents hand off to the viewer that owns them. */
 	function openLightbox(index: number, items: GalleryItem[]) {
 		const picked = items[index];
 		const kind = picked ? guessGalleryMediaKind(picked.attachmentMime, picked.attachmentName) : 'image';
 		// Relative /uploads paths must resolve against the Wabi server, not the page origin (desktop shell, multi-server).
-		const resolvedUrl = picked ? mediaUrl(picked.attachmentUrl) : '';
+		const resolvedUrl = picked ? plainUploadUrl(mediaUrl(picked.attachmentUrl)) : '';
 		if (picked && kind === 'model') {
 			try { openModelAssetAt({ src: resolvedUrl, fileName: picked.attachmentName, source: 'chat' }, { kind: 'workspace' }); } catch { /* the viewer reports its own errors */ }
 			return;
 		}
 		if (picked && kind === 'document') {
 			if (/\.(md|txt)$/i.test(picked.attachmentName)) {
-				void fetch(resolvedUrl).then((response) => response.text()).then((text) => openReaderDocument(picked.attachmentName, text, /\.md$/i.test(picked.attachmentName) ? 'markdown' : 'text', 'generated')).catch(() => window.open(resolvedUrl, '_blank', 'noopener'));
+				void fetchUpload(resolvedUrl).then((response) => response.text()).then((text) => openReaderDocument(picked.attachmentName, text, /\.md$/i.test(picked.attachmentName) ? 'markdown' : 'text', 'generated')).catch(() => window.open(resolvedUrl, '_blank', 'noopener'));
 			} else {
-				window.open(resolvedUrl, '_blank', 'noopener');
+				void signedUploadUrl(resolvedUrl).then((url) => window.open(url, '_blank', 'noopener'));
 			}
 			return;
 		}
@@ -354,8 +396,8 @@
 			if (result.uploaded > 0) {
 				uploadNoticeText =
 					result.errors.length > 0
-						? `Uploaded ${result.uploaded} of ${files.length} files`
-						: `Uploaded ${result.uploaded} file${result.uploaded === 1 ? '' : 's'}`;
+						? $_('gallery.uploaded_some', { values: { count: result.uploaded, total: files.length } })
+						: $_(result.uploaded === 1 ? 'gallery.uploaded_one' : 'gallery.uploaded_other', { values: { count: result.uploaded } });
 			}
 			if (result.errors.length > 0) {
 				uploadErrorList = result.errors;
@@ -383,336 +425,146 @@
 
 <svelte:window on:paste={handlePaste} />
 
+{#snippet cover(item: GalleryItem)}
+	{@const kind = kindOf(item)}
+	{#if kind === 'video'}
+		<video
+			src={shownUrl(item.attachmentUrl)}
+			muted
+			preload="metadata"
+			playsinline
+			loop
+			data-item-id={item.id}
+			use:videoRef={item.id}
+			on:loadedmetadata={(event) => noteShape(item.id, event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+			on:mouseenter={() => setVideoHover(item.id, true)}
+			on:mouseleave={() => setVideoHover(item.id, false)}
+		><track kind="captions" /></video>
+		<span class="work__kind"><Icon name="play" size={14} /></span>
+	{:else if kind === 'document' || kind === 'model'}
+		<span class="sheet" class:sheet--model={kind === 'model'}>
+			<span class="sheet__type"><Icon name={kind === 'model' ? 'box' : 'file'} size={16} />{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
+			<strong>{item.attachmentName.replace(/\.[^.]+$/, '')}</strong>
+			<span class="sheet__opens">{$_(kind === 'model' ? 'gallery.opens_model' : 'gallery.opens_document')}</span>
+		</span>
+	{:else}
+		<img src={shownUrl(item.attachmentUrl)} alt={item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
+	{/if}
+{/snippet}
+
+{#snippet work(item: GalleryItem, index: number, items: GalleryItem[], hook: string, named: boolean)}
+	{@const creator = named ? creatorOf(item) : null}
+	<li class="work" style="--shape: {shapeOf(item, shapes)}">
+		<button
+			type="button"
+			class="work__open {hook}"
+			aria-label={$_('gallery.open_work', { values: { name: item.attachmentName } })}
+			on:click={() => openLightbox(index, items)}
+			on:contextmenu|stopPropagation={(event) => { event.preventDefault(); shareGalleryItem(item); }}
+		>{@render cover(item)}</button>
+		<div class="work__line">
+			{#if creator}
+				<button type="button" class="work__by" on:click={() => toggleCreatorFilter(creator)}>{creator.username}</button>
+			{:else}
+				<span class="work__name" title={item.attachmentName}>{item.caption || item.attachmentName}</span>
+			{/if}
+			<time>{formatGalleryTime(item.uploadedAt)}</time>
+		</div>
+	</li>
+{/snippet}
+
 <div
 	class="gallery-channel"
-	class:drop-active={isDragOver}
 	role="group"
 	on:dragenter={handleDragEnter}
 	on:dragover={handleDragOver}
 	on:dragleave={handleDragLeave}
 	on:drop={handleDrop}
 >
-	<header class="gallery-header">
-		<div class="gallery-header-left">
-			<span class="gallery-hash">#</span>
-			<span class="gallery-title">{activeChannel?.name || 'gallery'}</span>
-			{#if creatorHeader}
-				<span class="gallery-creator-badge">
-					<div class="gallery-creator-badge-avatar" style="background: {creatorHeader.color || 'var(--accent-primary-color)'};">
-						{getCreatorInitial(creatorHeader.username)}
-					</div>
-					{creatorHeader.username}
-				</span>
-			{/if}
-		</div>
-		<div class="gallery-header-actions">
-			<input
-				class="gallery-upload-input"
-				type="file"
-				accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl"
-				multiple
-				bind:this={uploadInputElement}
-				on:change={handleUploadInputChange}
-			/>
-			<button
-				class="gallery-upload-btn"
-				class:busy={isUploading}
-				disabled={isUploading || !effectiveChannel}
-				on:click={triggerUploadPicker}
-				aria-label={$_('gallery_upload')}
-				title={$_('gallery_upload')}
-			>
-				{#if isUploading}
-					<span class="gallery-upload-spinner"></span>
-				{:else}
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-						<path d="M12 5v14M5 12h14"/>
-					</svg>
-				{/if}
-			</button>
-			<input
-				type="text"
-				class="gallery-search"
-				placeholder={$_('gallery.search_placeholder')}
-				bind:value={searchQuery}
-			/>
-		</div>
-	</header>
-
-	{#if uploadNoticeText}
-		<div class="gallery-upload-notice" role="status">{uploadNoticeText}</div>
-	{/if}
-	{#if uploadErrorList.length > 0}
-		<div class="gallery-upload-error" role="alert">
-			{#each uploadErrorList.slice(0, 3) as uploadError}
-				<div>{uploadError}</div>
-			{/each}
-			{#if uploadErrorList.length > 3}
-				<div>…and {uploadErrorList.length - 3} more</div>
-			{/if}
-		</div>
-	{/if}
-	{#if warning}
-		<div class="gallery-warning" role="status">
-			<span>{warning}</span>
-			<button on:click={() => effectiveChannel && loadGallery(effectiveChannel)}>{$_('common.retry')}</button>
-		</div>
-	{/if}
-
-	{#if isDragOver}
-		<div class="gallery-dropzone" aria-hidden="true">
-			<div class="gallery-dropzone-inner">
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-					<path d="M12 16V7"/>
-					<path d="M8 11l4-4 4 4"/>
-					<path d="M5 19h14"/>
-				</svg>
-				<span>{$_('gallery_drop_hint')}</span>
+	<LoadLine active={isLoading || isUploading} label={$_('gallery.loading')} class="gallery-load" />
+	<input
+		class="sr-only"
+		type="file"
+		accept="image/*,video/*,application/pdf,.pdf,.md,.txt,.glb,.gltf,.obj,.stl"
+		multiple
+		tabindex="-1"
+		aria-hidden="true"
+		bind:this={uploadInputElement}
+		on:change={handleUploadInputChange}
+	/>
+	<!-- An empty gallery has nothing to search or filter, and its own Upload button. -->
+	{#if isLoading || error || viewState !== 'empty'}
+	<div class="gallery-tools">
+		<label class="w-field w-field--chrome gallery-search"><Icon name="search" /><input type="search" placeholder={$_('gallery.search_placeholder')} aria-label={$_('gallery.search_placeholder')} bind:value={searchQuery} /></label>
+		<Segmented mode="pressed" label={$_('gallery.filter_label')} options={typeOptions} bind:value={activeTypeFilter} />
+		{#if allCreators.length > 1}
+			<div class="gallery-people">
+				{#each allCreators as creator (creator.dbUserId)}
+					<button type="button" class="creator-chip" aria-pressed={activeCreatorFilter?.dbUserId === creator.dbUserId} title={creator.username} on:click={() => toggleCreatorFilter(creator)}>
+						<span class="stamp" style={$inkFor(creator.color)} aria-hidden="true">{getCreatorInitial(creator.username)}</span>{creator.username}
+					</button>
+				{/each}
 			</div>
-		</div>
+		{/if}
+		<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
+	</div>
 	{/if}
 
 	<div class="gallery-content">
+		{#if uploadNoticeText}<p class="gallery-uploaded" role="status"><Icon name="check" size={16} />{uploadNoticeText}</p>{/if}
+		{#if uploadErrorList.length > 0}
+			<Notice title={$_('gallery.upload_failed')} ondismiss={() => (uploadErrorList = [])} dismissLabel={$_('common.close')}>
+				{#each uploadErrorList.slice(0, 3) as uploadError}<span class="gallery-fault">{uploadError}</span>{/each}
+				{#if uploadErrorList.length > 3}<span class="gallery-fault">{$_('gallery.more_errors', { values: { count: uploadErrorList.length - 3 } })}</span>{/if}
+			</Notice>
+		{/if}
+		{#if warning}<Notice class="gallery-warning" tone="warn" title={warning} onretry={() => effectiveChannel && loadGallery(effectiveChannel)} retryLabel={$_('common.retry')} />{/if}
+
 		{#if isLoading}
-			<div class="gallery-loading">
-				<div class="loading-spinner"></div>
-				<span>{$_('gallery.loading')}</span>
+			<div class="gallery-loading works" aria-hidden="true">
+				{#each [1.4, 0.8, 1.5, 1, 1.4, 0.7, 1.6, 1.2] as shape}<span class="work w-skel" style="--shape: {shape}"></span>{/each}
 			</div>
 		{:else if error}
-			<div class="gallery-error">
-				<span>{error}</span>
-				<button on:click={() => effectiveChannel && loadGallery(effectiveChannel)}>{$_('common.retry')}</button>
-			</div>
+			<Notice class="gallery-error" title={error} onretry={() => effectiveChannel && loadGallery(effectiveChannel)} retryLabel={$_('common.retry')} />
 		{:else if viewState === 'empty'}
-			<div class="gallery-empty">
-				<div class="empty-icon">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-						<rect x="3" y="3" width="18" height="18" rx="2"/>
-						<circle cx="8.5" cy="8.5" r="1.5"/>
-						<path d="M21 15l-5-5L5 21"/>
-					</svg>
-				</div>
-				<h3>{$_('gallery.empty_title')}</h3>
-				<p>{$_('gallery.empty_text')}</p>
-			</div>
+			<EmptyState icon="image" title={$_('gallery.empty_title')} text={$_('gallery.empty_text')} action={$_('gallery.upload')} onaction={triggerUploadPicker} />
 		{:else}
-			{#if !activeCreatorFilter && recentItems.length > 0}
-				<section class="recent-section">
-					<div class="section-header">
-						<h2>{$_('gallery.recently_uploaded')}</h2>
-						<span class="section-count">{recentItems.length} new</span>
-					</div>
-					<div class="recent-scroll">
-						{#each recentItems as item, idx (item.id)}
-							<div
-								class="recent-card"
-								role="button"
-								tabindex="0"
-								aria-label="Open {item.attachmentName}"
-								on:click={() => openLightbox(idx, recentItems)}
-								on:keydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										openLightbox(idx, recentItems);
-									}
-								}}
-								on:contextmenu|stopPropagation={(e) => { e.preventDefault(); shareGalleryItem(recentItems[idx]); }}
-							>
-								<div class="recent-card-cover">
-									{#if guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video'}
-										<video
-											src={item.attachmentUrl}
-											muted
-											preload="metadata"
-											class="recent-media"
-											playsinline
-											loop
-											data-item-id={item.id}
-											use:videoRef={item.id}
-											on:mouseenter={() => setVideoHover(item.id, true)}
-											on:mouseleave={() => setVideoHover(item.id, false)}
-										>
-											<track kind="captions" />
-										</video>
-									{:else if guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'document' || guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model'}
-										<div class="doc-cover" class:model={guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model'}>
-											<span class="doc-ext">{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
-											<strong class="doc-title">{item.attachmentName.replace(/\.[^.]+$/, '')}</strong>
-											<span class="doc-kind">{guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model' ? '3D model · opens in the viewer' : 'Document · opens in a new tab'}</span>
-										</div>
-									{:else}
-										<img src={item.attachmentUrl} alt={item.attachmentName} class="recent-media" loading="lazy" decoding="async" />
-									{/if}
-									<div class="recent-gloss"></div>
-									<div class="recent-card-info">
-										<span class="recent-card-title">{item.attachmentName}</span>
-										<div class="recent-card-meta">
-											{#if item.creator}
-												<button
-													class="recent-card-creator"
-													on:click|stopPropagation={() => item.creator && toggleCreatorFilter({
-														dbUserId: item.creator!.dbUserId!,
-														username: item.creator!.username,
-														profilePicture: item.creator!.profilePicture,
-														color: item.creator!.color || item.creator!.roleColor,
-														workCount: allCreators.find(c => c.dbUserId === item.creator!.dbUserId)?.workCount || 0,
-														latestUpload: item!.uploadedAt,
-													})}
-												>
-													{item.creator.username}
-												</button>
-											{/if}
-											<span class="recent-card-time">{formatGalleryTime(item.uploadedAt)}</span>
-										</div>
-									</div>
-								</div>
-							</div>
-						{/each}
-					</div>
-				</section>
+			{#if activeCreatorFilter && creatorHeader}
+				<header class="gallery-person">
+					{#if creatorHeader.bannerUrl}<img class="gallery-person__banner" src={shownUrl(creatorHeader.bannerUrl)} alt="" />{/if}
+					<span class="stamp stamp--lg" style={$inkFor(creatorHeader.color)} aria-hidden="true">{getCreatorInitial(creatorHeader.username)}</span>
+					<div><h2>{creatorHeader.username}</h2><p>{worksLabel(creatorHeader.workCount)}</p></div>
+					<button type="button" class="w-btn" on:click={clearCreatorFilter}>{$_('gallery.show_all')}</button>
+				</header>
 			{/if}
 
-			{#if activeCreatorFilter && creatorHeader}
-				<div class="creator-banner">
-					{#if creatorHeader.bannerUrl}
-						<img class="creator-banner-image" src={creatorHeader.bannerUrl} alt="" />
-					{/if}
-					<div class="creator-banner-overlay"></div>
-					<div class="creator-banner-content">
-						<div class="creator-banner-avatar" style="background: {creatorHeader.color || 'var(--accent-primary-color)'};">
-							{getCreatorInitial(creatorHeader.username)}
-						</div>
-						<div class="creator-banner-info">
-							<h2>{creatorHeader.username}</h2>
-							<span class="creator-banner-stats">{creatorHeader.workCount} works in this gallery</span>
-						</div>
-						<button class="creator-banner-clear" on:click={clearCreatorFilter}>
-							Show all
-						</button>
-					</div>
-				</div>
+			{#if showRecent}
+				<section class="gallery-recent" aria-labelledby="gallery-recent-title">
+					<h2 class="w-kicker" id="gallery-recent-title">{$_('gallery.recently_uploaded')}</h2>
+					<ul class="strip">
+						{#each recentItems as item, index (item.id)}{@render work(item, index, recentItems, 'recent-card', true)}{/each}
+					</ul>
+				</section>
 			{/if}
 
 			{#if filteredItems.length > 0}
-				<section class="gallery-section">
-					{#if !activeCreatorFilter}
-						<div class="section-header">
-							<h2>{filtersActive ? 'Matching works' : 'All Works'}</h2>
-							<span class="section-count">{filteredItems.length} total</span>
-						</div>
-					{/if}
-					<div class="gallery-grid">
-						{#each mainItems as item, idx (item.id)}
-{#if idx === 0 || mainItems[idx - 1].uploadedBy !== item.uploadedBy}
-<h3 class="uploader-heading">{item.creator?.username || 'Unavailable uploader'} <small>{mainItems.filter(work => work.uploadedBy === item.uploadedBy).length} works</small></h3>
-{/if}
-							<div
-								class="gallery-card"
-								role="button"
-								tabindex="0"
-								aria-label="Open {item.attachmentName}"
-								on:click={() => openLightbox(idx, mainItems)}
-								on:keydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										openLightbox(idx, mainItems);
-									}
-								}}
-								on:contextmenu|stopPropagation={(e) => { e.preventDefault(); shareGalleryItem(mainItems[idx]); }}
-							>
-								<div class="card-cover">
-									{#if guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video'}
-										<video
-											src={item.attachmentUrl}
-											muted
-											preload="metadata"
-											class="card-media"
-											playsinline
-											loop
-											data-item-id={item.id}
-											use:videoRef={item.id}
-											on:mouseenter={() => setVideoHover(item.id, true)}
-											on:mouseleave={() => setVideoHover(item.id, false)}
-										>
-											<track kind="captions" />
-										</video>
-									{:else if guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'document' || guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model'}
-										<div class="doc-cover" class:model={guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model'}>
-											<span class="doc-ext">{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
-											<strong class="doc-title">{item.attachmentName.replace(/\.[^.]+$/, '')}</strong>
-											<span class="doc-kind">{guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model' ? '3D model · opens in the viewer' : 'Document · opens in a new tab'}</span>
-										</div>
-									{:else}
-										<img src={item.attachmentUrl} alt={item.attachmentName} class="card-media" loading="lazy" decoding="async" />
-									{/if}
-									<div class="card-gloss"></div>
-									<div class="card-overlay">
-										{#if item.creator}
-											<div
-												class="card-avatar"
-												style="background: {item.creator.color || item.creator.roleColor || 'var(--accent-primary-color)'};"
-											>
-												{getCreatorInitial(item.creator.username)}
-											</div>
-											<button
-												class="card-creator-name"
-												on:click|stopPropagation={() => item.creator && toggleCreatorFilter({
-													dbUserId: item.creator!.dbUserId!,
-													username: item.creator!.username,
-													profilePicture: item.creator!.profilePicture,
-													color: item.creator!.color || item.creator!.roleColor,
-													workCount: allCreators.find(c => c.dbUserId === item.creator!.dbUserId)?.workCount || 0,
-													latestUpload: item!.uploadedAt,
-												})}
-											>
-												{item.creator.username}
-											</button>
-										{:else}
-											<div class="card-avatar">?</div>
-											<span class="card-creator-name">{$_('gallery.unknown_creator')}</span>
-										{/if}
-										<span class="card-time">{formatGalleryTime(item.uploadedAt)}</span>
-									</div>
-								</div>
-							</div>
-						{/each}
-					</div>
-				</section>
+				{#each groups as group (group.uploaderId)}
+					<section class="gallery-group">
+						{#if !activeCreatorFilter && (groups.length > 1 || group.works[0].item.creator)}<h3 class="uploader-heading">{group.name} <small>{worksLabel(group.works.length)}</small></h3>{/if}
+						<ul class="works">
+							{#each group.works as entry (entry.item.id)}{@render work(entry.item, entry.index, mainItems, 'gallery-card', false)}{/each}
+						</ul>
+					</section>
+				{/each}
 			{:else}
-				<div class="gallery-empty">
-					<h3>{$_('gallery.no_match_title')}</h3>
-					<p>{$_('gallery.no_match_text')}</p>
-					<button class="creator-banner-clear" on:click={clearFilters}>{$_('gallery.clear_filters')}</button>
-				</div>
+				<EmptyState icon="search" title={$_('gallery.no_match_title')} text={$_('gallery.no_match_text')}>
+					{#snippet actions()}<button type="button" class="w-btn" on:click={clearFilters}>{$_('gallery.clear_filters')}</button>{/snippet}
+				</EmptyState>
 			{/if}
 		{/if}
 	</div>
 
-	<footer class="filter-bar">
-		<div class="filter-bar-left">
-			<button class="filter-btn" class:active={activeTypeFilter === 'all'} on:click={() => setTypeFilter('all')}>{$_('gallery.filter_all')}</button>
-			<button class="filter-btn" class:active={activeTypeFilter === 'image'} on:click={() => setTypeFilter('image')}>{$_('gallery.filter_images')}</button>
-			<button class="filter-btn" class:active={activeTypeFilter === 'video'} on:click={() => setTypeFilter('video')}>{$_('gallery.filter_video')}</button>
-			{#if hasDocuments}<button class="filter-btn" class:active={activeTypeFilter === 'document'} on:click={() => setTypeFilter('document')}>{$_('gallery.filter_documents')}</button>{/if}
-			{#if hasModels}<button class="filter-btn" class:active={activeTypeFilter === 'model'} on:click={() => setTypeFilter('model')}>3D</button>{/if}
-			<div class="filter-divider"></div>
-			<div class="filter-creators">
-				{#each allCreators as creator}
-					<button
-						class="creator-chip"
-						class:active={activeCreatorFilter?.dbUserId === creator.dbUserId}
-						on:click={() => toggleCreatorFilter(creator)}
-						title={creator.username}
-					>
-						<div class="creator-chip-avatar" style="background: {creator.color || 'var(--accent-primary-color)'};">
-							{getCreatorInitial(creator.username)}
-						</div>
-						<span class="creator-chip-name">{creator.username}</span>
-					</button>
-				{/each}
-			</div>
-		</div>
-	</footer>
+	{#if isDragOver}<div class="gallery-drop" aria-hidden="true"><span><Icon name="upload" size={20} />{$_('gallery_drop_hint')}</span></div>{/if}
 
 	<GalleryLightbox
 		bind:visible={lightboxVisible}
@@ -726,6 +578,75 @@
 </div>
 
 <style>
- .uploader-heading { grid-column: 1 / -1; margin: 1rem 0 .25rem; font-size: 1rem; }
- .uploader-heading small { margin-left: .6rem; font-weight: 400; color: var(--w-mute); }
+	.gallery-channel { position: relative; display: flex; flex: 1; flex-direction: column; box-sizing: border-box; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--w-bg); color: var(--w-text); }
+	.gallery-channel > :global(.gallery-load) { position: absolute; z-index: 1; inset: 0 0 auto; }
+
+	.gallery-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; box-sizing: border-box; min-height: 52px; padding: 10px var(--w-gutter); }
+	.gallery-search { flex: 0 1 220px; }
+	/* The people take a line of their own under the tools, so Upload never leaves the first one. */
+	.gallery-people { order: 1; display: flex; flex: 1 0 100%; margin-inline-start: -6px; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+	.gallery-people::-webkit-scrollbar { display: none; }
+	.gallery-upload { margin-inline-start: auto; }
+	.creator-chip { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: var(--radius-md); background: none; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
+	.creator-chip:is(:hover, [aria-pressed='true']) { background: var(--w-raise); color: var(--w-text); }
+	.creator-chip:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.stamp { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(10px * var(--w-fs)) / 1 var(--w-serif); }
+	.stamp--lg { width: 40px; height: 40px; font-size: calc(17px * var(--w-fs)); }
+
+	.gallery-content { flex: 1; min-height: 0; overflow-y: auto; padding: 8px var(--w-gutter) 40px; }
+	.gallery-content > :global(.w-notice) { margin-bottom: 16px; }
+	.gallery-uploaded { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--w-mute); font: var(--w-t-small); }
+	.gallery-uploaded > :global(svg) { color: var(--w-ok); }
+	.gallery-fault { display: block; }
+
+	.gallery-person { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.gallery-person__banner { flex: 1 0 100%; width: 100%; height: 140px; border-radius: var(--radius-md); object-fit: cover; }
+	.gallery-person h2 { margin: 0; font: var(--w-t-title); }
+	.gallery-person p { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+	.gallery-person button { margin-inline-start: auto; }
+
+	.gallery-recent { margin-bottom: 28px; padding-bottom: 20px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.gallery-recent h2 { margin: 0 0 12px; }
+	.gallery-group + .gallery-group { margin-top: 32px; }
+	.uploader-heading { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; font: var(--w-t-heading); }
+	.uploader-heading small { color: var(--w-faint); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
+
+	/* Works hang whole, in rows of one height: a work's width follows its shape. */
+	.works, .strip { --row: 230px; display: flex; gap: 16px 12px; margin: 0; padding: 0; list-style: none; }
+	.works { flex-wrap: wrap; }
+	/* Takes up what the last row leaves, so its works keep their size. */
+	.works::after { content: ''; flex: 1000 1 0; }
+	.work { flex: var(--shape) 1 calc(var(--shape) * var(--row)); min-width: 0; max-width: 100%; }
+	span.work { aspect-ratio: var(--shape); height: auto; border-radius: var(--radius-sm); }
+	.strip { overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
+	.strip .work { flex: none; width: calc(var(--shape) * 180px); scroll-snap-align: start; }
+
+	.work__open { position: relative; display: block; width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: var(--w-sink); aspect-ratio: var(--shape); cursor: pointer; }
+	.work__open :is(img, video) { display: block; width: 100%; height: 100%; object-fit: cover; }
+	.work__open::after { content: ''; position: absolute; inset: 0; border: var(--w-bw) solid var(--w-line); border-radius: inherit; pointer-events: none; transition: border-color var(--w-dur-1) var(--w-ease); }
+	.work__open:hover::after { border-color: var(--w-text); }
+	.work__open:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.work__kind { position: absolute; inset-block-end: 8px; inset-inline-start: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--w-bg); color: var(--w-text); }
+	.work__line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
+	.work__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.work__by { min-width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+	.work__by:hover { color: var(--w-text); text-decoration: underline; text-underline-offset: 3px; }
+	.work__by:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.work__line time { flex: none; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; }
+
+	/* A document or a model has no picture: its cover is a plain title page. */
+	.sheet { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; height: 100%; padding: 14px; overflow: hidden; background: var(--w-lift); color: var(--w-text); text-align: start; }
+	.sheet--model { background: linear-gradient(var(--w-line) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--w-line) 1px, transparent 1px) 0 0 / 24px 24px, var(--w-lift); }
+	.sheet__type { display: flex; align-items: center; gap: 6px; color: var(--w-mute); font: var(--w-t-mono); }
+	.sheet strong { display: -webkit-box; margin-top: 10px; overflow: hidden; font: var(--w-t-heading); -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }
+	.sheet__opens { margin-top: auto; color: var(--w-mute); font: var(--w-t-small); }
+
+	.gallery-drop { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--w-bg) 88%, transparent); outline: 2px dashed var(--w-accent); outline-offset: -12px; pointer-events: none; }
+	.gallery-drop span { display: flex; align-items: center; gap: 10px; font: var(--w-t-heading); }
+
+	@container stage (max-width: 599.98px) {
+		.works { --row: 170px; }
+		.gallery-search { flex: 1 1 140px; }
+		.gallery-tools > :global(.w-seg) { order: 1; }
+	}
 </style>

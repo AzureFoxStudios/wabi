@@ -44,6 +44,8 @@ function compileComponent(file: string): string {
 		.js.code.replace(/(from|import) ['"](svelte(?:\/[^'"]*)?)['"]/g, (_match, keyword, specifier) => `${keyword} ${JSON.stringify(import.meta.resolve(specifier))}`)
 		.replace(/from ['"]\.\/icons['"]/g, `from ${JSON.stringify(fileUrl('./icons.ts'))}`)
 		.replace(/from ['"]\$lib\/actions\/portal['"]/g, `from ${JSON.stringify(fileUrl('../../actions/portal.ts'))}`)
+		.replace(/from ['"]\$lib\/pageTop['"]/g, `from ${JSON.stringify(fileUrl('../../pageTop.ts'))}`)
+		.replace(/from ['"]\.\/(\w+)['"]/g, (_match, name) => `from ${JSON.stringify(fileUrl(`./${name}.ts`))}`)
 		.replace(/from ['"]\.\/(\w+)\.svelte['"]/g, (_match, name) => `from ${JSON.stringify(compileComponent(`${name}.svelte`))}`);
 	const path = join(directory, file.replace(/\.svelte$/, '.mjs'));
 	writeFileSync(path, code);

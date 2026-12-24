@@ -6,6 +6,9 @@
 //! token that has already expired (up to 31 days) can still end its own
 //! sign-in. Older tokens without a sign-in id keep today's rule: a currently
 //! valid one revokes only itself.
+//!
+//! The owner's tool that signs out one session by its id does the same
+//! (owner's tenth reply, S2), after the owner typed the password again.
 use std::{path::Path, sync::Arc, time::Duration};
 
 use axum::{
@@ -19,6 +22,7 @@ use wabi_server::{
     api::routes::create_api_router,
     auth_extractor::JwtClaims,
     config::{LoreAddonConfig, ServerConfig, ServerRole},
+    push_store::PushSubscriptionRecord,
     state::AppState,
 };
 use wabidb::engine::wabi_store::WabiStore;
@@ -584,4 +588,196 @@ async fn signing_out_closes_the_sign_ins_call_state_connections_only() {
         .unwrap();
     let still: Value = serde_json::from_str(ws_next(&mut ws_b, Duration::from_secs(3)).await.unwrap().to_text().unwrap()).unwrap();
     assert_eq!(still["type"], "authenticated", "{still}");
+}
+
+// ── The owner signs out one session by its id ──────────────────────────────
+
+/// The first account, as the server's owner.
+async fn owner(state: &AppState) -> u64 {
+    let uid = member(state, "owner").await;
+    state.wdb.claim_owner(uid).await.unwrap();
+    *state.owner_user_id.write().await = Some(uid as i64);
+    uid
+}
+
+/// A password proof, as the app gets it when somebody types the password again.
+async fn password_proof(app: &Router, bearer: &str) -> String {
+    let (status, body) = call(app, Method::POST, "/auth/stepup", Some(bearer), Some(json!({"password": "pw"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["stepupToken"].as_str().unwrap().into()
+}
+
+/// Sign out the session `jti`, as the account of `bearer` with a password proof.
+async fn revoke_by_id(app: &Router, bearer: &str, jti: &str) -> (StatusCode, Value) {
+    let proof = password_proof(app, bearer).await;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/revoke/token")
+        .header("authorization", format!("Bearer {bearer}"))
+        .header("x-stepup-token", proof)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"jti": jti}).to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn push_device(state: &AppState, uid: u64, name: &str, jti: &str) {
+    let now = chrono::Utc::now();
+    let record = PushSubscriptionRecord {
+        user_id: uid as i64,
+        device_id: name.into(),
+        endpoint: format!("https://push.invalid/{name}"),
+        p256dh: "p256dh".into(),
+        auth: "auth".into(),
+        platform: "test".into(),
+        user_agent: None,
+        updated_at_ms: now.timestamp_millis(),
+        session_jti: jti.into(),
+        session_iat: now.timestamp(),
+    };
+    state.push_store.upsert(record, 10).await.unwrap();
+}
+
+async fn push_devices(state: &AppState, uid: u64) -> Vec<String> {
+    let records = state.push_store.list_for_user(uid as i64).await;
+    let mut names: Vec<String> = records.into_iter().map(|record| record.device_id).collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn revoking_one_token_ends_its_whole_sign_in_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    owner(&state).await;
+    let uid = member(&state, "member").await;
+    let app = app(&state);
+    let owner = login(&app, "owner").await;
+    let first = login(&app, "member").await;
+    let other = login(&app, "member").await;
+    // The device has renewed its tokens since: the owner only knows the older id.
+    let (status, renewed) = refresh(&app, &first.refresh).await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    let renewed = Pair {
+        access: renewed["accessToken"].as_str().unwrap().into(),
+        refresh: renewed["refreshToken"].as_str().unwrap().into(),
+    };
+    let mut tab = SocketClient::connect(&app, &renewed.access).await;
+    let other_tab = SocketClient::connect(&app, &other.access).await;
+    for (name, access) in [("first", &first.access), ("renewed", &renewed.access), ("other", &other.access)] {
+        push_device(&state, uid, name, &claims_of(access).jti).await;
+    }
+    assert_eq!(push_devices(&state, uid).await, ["first", "other", "renewed"]);
+
+    let id = claims_of(&first.access).jti;
+    let (status, body) = revoke_by_id(&app, &owner.access, &id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success": true, "jti": id, "ended": "sign-in"}));
+
+    // Never `first.refresh` here: using it a second time would end the sign-in by itself.
+    assert_eq!(refresh(&app, &renewed.refresh).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &renewed.access).await, StatusCode::UNAUTHORIZED);
+    assert!(!socket_open(&state, &tab.socket_id));
+    tab.event("auth-revoked").await;
+    assert_eq!(push_devices(&state, uid).await, ["other"]);
+
+    assert_eq!(me(&app, &other.access).await, StatusCode::OK);
+    assert!(socket_open(&state, &other_tab.socket_id));
+    assert_eq!(refresh(&app, &other.refresh).await.0, StatusCode::OK);
+    assert_eq!(login_status(&app, "member").await, StatusCode::OK, "the person may sign in again");
+}
+
+async fn login_status(app: &Router, name: &str) -> StatusCode {
+    call(app, Method::POST, "/auth/login", None, Some(json!({"username": name, "password": "pw"}))).await.0
+}
+
+#[tokio::test]
+async fn a_token_from_before_sign_in_ids_is_revoked_alone_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    owner(&state).await;
+    let uid = member(&state, "member").await;
+    let app = app(&state);
+    let owner = login(&app, "owner").await;
+    let mut old = claims_of(&login(&app, "member").await.access);
+    old.jti = uuid::Uuid::new_v4().to_string();
+    let mut sibling = old.clone();
+    sibling.jti = uuid::Uuid::new_v4().to_string();
+    push_device(&state, uid, "old", &old.jti).await;
+    push_device(&state, uid, "sibling", &sibling.jti).await;
+
+    let (status, body) = revoke_by_id(&app, &owner.access, &old.jti).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success": true, "jti": old.jti, "ended": "token"}));
+    assert_eq!(me(&app, &sign(&old)).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &sign(&sibling)).await, StatusCode::OK);
+    assert_eq!(push_devices(&state, uid).await, ["sibling"]);
+}
+
+#[tokio::test]
+async fn the_owner_cannot_lock_themself_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    owner(&state).await;
+    let app = app(&state);
+    let here = login(&app, "owner").await;
+    let elsewhere = login(&app, "owner").await;
+    let (status, body) = revoke_by_id(&app, &here.access, &claims_of(&here.access).jti).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(me(&app, &here.access).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&app, &elsewhere.access).await, StatusCode::OK);
+    assert_eq!(me(&app, &login(&app, "owner").await.access).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_admin_who_is_not_the_owner_ends_no_sign_in_by_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = owner(&state).await;
+    let admin = member(&state, "admin").await;
+    member(&state, "member").await;
+    let role = json!({"userId": admin, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": owner});
+    state.wdb.ingest_event("rbac", "assign_role", &role).await.unwrap();
+    let app = app(&state);
+    let admin = login(&app, "admin").await;
+    let target = login(&app, "member").await;
+    let before = seq(&state);
+    let (status, body) = revoke_by_id(&app, &admin.access, &claims_of(&target.access).jti).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(seq(&state), before, "a refused sign-out writes nothing");
+    assert_eq!(me(&app, &target.access).await, StatusCode::OK);
+    assert_eq!(refresh(&app, &target.refresh).await.0, StatusCode::OK);
+}
+
+/// Apart from the test above: the real listener brings its own Socket.IO server.
+#[tokio::test]
+async fn revoking_one_token_closes_its_sign_ins_call_state_connections_only() {
+    use tokio_tungstenite::tungstenite::{protocol::frame::coding::CloseCode, Message};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    owner(&state).await;
+    member(&state, "member").await;
+    let app = app(&state);
+    let (_server, url) = listen(state.clone()).await;
+    let owner = login(&app, "owner").await;
+    let first = login(&app, "member").await;
+    let other = login(&app, "member").await;
+    let (status, renewed) = refresh(&app, &first.refresh).await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    let mut call_state = call_state_socket(&url, renewed["accessToken"].as_str().unwrap()).await;
+    let mut other_call_state = call_state_socket(&url, &other.access).await;
+
+    let (status, body) = revoke_by_id(&app, &owner.access, &claims_of(&first.access).jti).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let told = ws_next(&mut call_state, Duration::from_secs(2)).await.expect("the call-state connection is told");
+    let told: Value = serde_json::from_str(told.to_text().unwrap()).unwrap();
+    assert_eq!(told["type"], "authentication_error", "{told}");
+    match ws_next(&mut call_state, Duration::from_secs(2)).await {
+        Some(Message::Close(Some(frame))) => assert_eq!(frame.code, CloseCode::Library(4401)),
+        answer => panic!("expected close 4401, got {answer:?}"),
+    }
+    assert!(ws_next(&mut other_call_state, Duration::from_millis(2500)).await.is_none(), "another sign-in stays");
 }

@@ -4,6 +4,7 @@
 	import { getServerUrl } from '$lib/serverUrl';
 	import { brandConfig, applyBranding } from '$lib/branding';
 	import { updateProfile } from '$lib/socket';
+	import { styleSheet } from '$lib/styleNonce';
 
 	export let canManageBranding = false;
 
@@ -105,15 +106,7 @@
 		}
 	}
 
-	$: if (typeof document !== 'undefined') {
-		let styleEl = document.getElementById('wabi-brand-custom-css');
-		if (!styleEl) {
-			styleEl = document.createElement('style');
-			styleEl.id = 'wabi-brand-custom-css';
-			document.head.appendChild(styleEl);
-		}
-		styleEl.textContent = customCss;
-	}
+	$: if (typeof document !== 'undefined') styleSheet('wabi-brand-custom-css').textContent = customCss;
 </script>
 
 {#if canManageBranding}

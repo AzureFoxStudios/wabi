@@ -333,14 +333,20 @@ async function channelOpened(session: Session): Promise<void> {
 				session.kem = await directKemKeyPair();
 				await sendRaw(session, { t: 'kem-pk', pk: toBase64Url(session.kem.publicKey) });
 			}
-		} else {
-			await sendFrame(session, { t: 'hello' });
-			session.sentHello = true;
-			maybeOpen(session);
+		} else if (session.role === 'offer') {
+			await sayHello(session);
 		}
+		// The answering side only ever replies. Its channel is open first, and a frame it sends
+		// before the other side listens is sometimes lost without an error (seen in Chromium).
 	} catch (error) {
 		fail(session, problemOf(error));
 	}
+}
+
+async function sayHello(session: Session): Promise<void> {
+	await sendFrame(session, { t: 'hello' });
+	session.sentHello = true;
+	maybeOpen(session);
 }
 
 function maybeOpen(session: Session): void {
@@ -374,9 +380,7 @@ async function receive(session: Session, data: unknown): Promise<void> {
 			throw new Error('Unexpected frame before the layer was set up');
 		}
 		// The first sealed frame each way confirms both sides hold the same keys.
-		await sendFrame(session, { t: 'hello' });
-		session.sentHello = true;
-		maybeOpen(session);
+		await sayHello(session);
 		return;
 	}
 	if (frame.t !== 'sealed') throw new Error('Unsealed frame after the layer was set up');
@@ -385,11 +389,12 @@ async function receive(session: Session, data: unknown): Promise<void> {
 	return receiveInner(session, inner);
 }
 
-function receiveInner(session: Session, frame: { t: string; id?: unknown; text?: unknown }): void {
+async function receiveInner(session: Session, frame: { t: string; id?: unknown; text?: unknown }): Promise<void> {
 	if (frame.t === 'hello') {
 		if (session.peerHello) throw new Error('Second hello');
 		session.peerHello = true;
-		maybeOpen(session);
+		if (!session.pq && session.role === 'answer') await sayHello(session);
+		else maybeOpen(session);
 		return;
 	}
 	if (frame.t === 'msg') {

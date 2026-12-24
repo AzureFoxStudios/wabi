@@ -1,0 +1,120 @@
+/**
+ * Shared project cards: the card as the server sends it, the draft the card editor works on, and
+ * the fields a save sends back. Pure, so the round trip is tested without a browser.
+ */
+import type { Todo, TodoStatus } from './types';
+
+export type CardPriority = Todo['priority'];
+export type ChecklistItem = { id: string; title: string; done: boolean };
+export type CardDecision = { question: string; fallback: string; deadlineMillis: number | null };
+
+export type ProjectCard = {
+	taskId: string;
+	channelId: string;
+	title: string;
+	description: string;
+	status: TodoStatus;
+	priority: CardPriority;
+	dueDateMillis: number | null;
+	assigneeUserId: number | null;
+	createdByUserId: number;
+	updatedByUserId: number;
+	notes: string;
+	checklist: ChecklistItem[];
+	relatedTaskIds: string[];
+	humanEstimateMinutes: number | null;
+	createdAtMicros: number;
+	updatedAtMicros: number;
+	revision: number;
+	isArchived: boolean;
+	blockedReason?: string | null;
+	decision?: CardDecision | null;
+};
+
+export type ProjectMember = { id: number; name: string; isBot: boolean };
+
+/** What the editor's fields hold: dates and hours as the inputs write them, "" for no assignee. */
+export interface CardDraft {
+	title: string;
+	description: string;
+	status: TodoStatus;
+	priority: CardPriority;
+	dueDate: string;
+	assigneeUserId: string;
+	estimateHours: number | null;
+	blockedReason: string;
+	needsDecision: boolean;
+	decisionQuestion: string;
+	decisionFallback: string;
+	decisionDeadline: string;
+	checklist: ChecklistItem[];
+	notes: string;
+	relatedTaskIds: string[];
+}
+
+const dayInput = (millis: number | null | undefined): string => (millis == null ? '' : new Date(millis).toISOString().slice(0, 10));
+const dayMillis = (day: string): number | null => (day ? new Date(`${day}T12:00:00`).getTime() : null);
+
+/** The draft for a card, or for a new card in `status`. */
+export function cardDraft(card: ProjectCard | null, status: TodoStatus = 'todo'): CardDraft {
+	return {
+		title: card?.title ?? '',
+		description: card?.description ?? '',
+		status: card?.status ?? status,
+		priority: card?.priority ?? 'medium',
+		dueDate: dayInput(card?.dueDateMillis),
+		assigneeUserId: card?.assigneeUserId == null ? '' : String(card.assigneeUserId),
+		estimateHours: card?.humanEstimateMinutes == null ? null : card.humanEstimateMinutes / 60,
+		blockedReason: card?.blockedReason ?? '',
+		needsDecision: Boolean(card?.decision),
+		decisionQuestion: card?.decision?.question ?? '',
+		decisionFallback: card?.decision?.fallback ?? '',
+		decisionDeadline: dayInput(card?.decision?.deadlineMillis),
+		checklist: (card?.checklist ?? []).map((item) => ({ ...item })),
+		notes: card?.notes ?? '',
+		relatedTaskIds: [...(card?.relatedTaskIds ?? [])]
+	};
+}
+
+/** The fields a save sends. `status` overrides the draft's (archiving keeps every other edit). */
+export function cardFields(draft: CardDraft, status: TodoStatus = draft.status) {
+	const question = draft.decisionQuestion.trim();
+	return {
+		title: draft.title.trim(),
+		description: draft.description,
+		status,
+		priority: draft.priority,
+		dueDateMillis: dayMillis(draft.dueDate),
+		assigneeUserId: draft.assigneeUserId ? Number(draft.assigneeUserId) : null,
+		notes: draft.notes,
+		checklist: draft.checklist,
+		relatedTaskIds: draft.relatedTaskIds,
+		humanEstimateMinutes: draft.estimateHours == null ? null : Math.round(draft.estimateHours * 60),
+		blockedReason: draft.blockedReason.trim() || null,
+		decision:
+			draft.needsDecision && question
+				? { question, fallback: draft.decisionFallback.trim(), deadlineMillis: dayMillis(draft.decisionDeadline) }
+				: null
+	};
+}
+
+/** Whether a draft holds anything the opened card does not. */
+export function draftChanged(draft: CardDraft, opened: CardDraft): boolean {
+	return JSON.stringify(draft) !== JSON.stringify(opened);
+}
+
+/**
+ * Somebody saved the card while it was open here. What only they changed is taken over, what only this
+ * person changed stays, and where both changed the same field this person's text stays and `both` names
+ * the field, so that saving never takes away something nobody has seen.
+ */
+export function mergeCardDraft(opened: CardDraft, draft: CardDraft, theirs: CardDraft): { draft: CardDraft; both: (keyof CardDraft)[] } {
+	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+	const merged = { ...draft } as Record<keyof CardDraft, unknown>, both: (keyof CardDraft)[] = [];
+	for (const key of Object.keys(theirs) as (keyof CardDraft)[]) {
+		if (same(theirs[key], opened[key]) || same(theirs[key], draft[key])) continue;
+		if (same(draft[key], opened[key])) merged[key] = theirs[key];
+		else both.push(key);
+	}
+	return { draft: merged as unknown as CardDraft, both };
+}

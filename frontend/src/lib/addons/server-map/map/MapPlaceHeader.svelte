@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
 	import { formatMapPlaceMeta } from '../mapWorkspaceHelpers';
@@ -63,29 +64,29 @@
 		</div>
 		<div class="place-actions">
 			{#if canManagePlaces && !surfaceHasCustom}
-				<button class="ghost-button" type="button" on:click={() => dispatch('startQuickMapUpload')} disabled={uploadBusy}>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('startQuickMapUpload')} disabled={uploadBusy}>
 					{uploadBusy ? $_('message_content.uploading_ellipsis') : $_('mp.upload_custom')}
 				</button>
 			{/if}
 			{#if canManagePlaces && !surfaceHasOsm}
-				<button class="ghost-button" type="button" on:click={() => dispatch('startQuickOsmSetup')}>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('startQuickOsmSetup')}>
 					{$_('mp.add_osm')}
 				</button>
 			{/if}
 			{#if surfaceHasCustom && surfaceHasOsm}
-				<div class="surface-toggle" role="tablist" aria-label={$_('mp.surface_label')}>
-					<button type="button" class:active={surfaceMode === 'custom'} on:click={() => dispatch('changeSurfaceMode', 'custom')}>{$_('emoji_picker.filters.custom')}</button>
-					<button type="button" class:active={surfaceMode === 'osm'} on:click={() => dispatch('changeSurfaceMode', 'osm')}>OSM</button>
+				<div class="w-seg" role="group" aria-label={$_('mp.surface_label')}>
+					<button type="button" aria-pressed={surfaceMode === 'custom'} on:click={() => dispatch('changeSurfaceMode', 'custom')}>{$_('emoji_picker.filters.custom')}</button>
+					<button type="button" aria-pressed={surfaceMode === 'osm'} on:click={() => dispatch('changeSurfaceMode', 'osm')}>OSM</button>
 				</div>
 			{/if}
 			{#if externalUrl}
-				<a class="ghost-button" href={externalUrl} target="_blank" rel="noreferrer noopener">{$_('mp.open_external')}</a>
+				<a class="w-btn w-btn--sm" href={externalUrl} target="_blank" rel="noreferrer noopener">{$_('mp.open_external')}</a>
 			{/if}
 			{#if modelUrl}
 				{#if modelViewerAvailable}
-					<button class="ghost-button" type="button" on:click={() => dispatch('openPlaceModelViewport')}>{$_('mp.open_3d')}</button>
+					<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('openPlaceModelViewport')}>{$_('mp.open_3d')}</button>
 				{/if}
-				<a class="ghost-button" href={modelUrl} target="_blank" rel="noreferrer noopener">{$_('mp.open_model')}</a>
+				<a class="w-btn w-btn--sm" href={shownUrl(modelUrl)} target="_blank" rel="noreferrer noopener">{$_('mp.open_model')}</a>
 			{/if}
 		</div>
 	</div>
@@ -150,9 +151,9 @@
 				</label>
 			{/if}
 			{#if surfaceHasCustom && surfaceHasOsm}
-				<div class="surface-toggle" role="tablist" aria-label={$_('mp.surface_label')}>
-					<button type="button" class:active={surfaceMode === 'custom'} on:click={() => dispatch('changeSurfaceMode', 'custom')}>{$_('emoji_picker.filters.custom')}</button>
-					<button type="button" class:active={surfaceMode === 'osm'} on:click={() => dispatch('changeSurfaceMode', 'osm')}>OSM</button>
+				<div class="w-seg" role="group" aria-label={$_('mp.surface_label')}>
+					<button type="button" aria-pressed={surfaceMode === 'custom'} on:click={() => dispatch('changeSurfaceMode', 'custom')}>{$_('emoji_picker.filters.custom')}</button>
+					<button type="button" aria-pressed={surfaceMode === 'osm'} on:click={() => dispatch('changeSurfaceMode', 'osm')}>OSM</button>
 				</div>
 			{/if}
 		</div>

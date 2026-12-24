@@ -10,12 +10,13 @@ export interface AssignableRoleEntry {
 
 /**
  * Lore roles = catalog roles that come from the Lore role store, i.e. every
- * role except the moderation (`mod`) and guest shells. The server sends a
- * `capabilities` list for each of them and never for the two shells. The list
+ * role except the moderation (`mod`) and guest shells. The server sends the
+ * owner and admins a `capabilities` list for each of them, never for the two
+ * shells; everyone else gets the same roles without any such list. The list
  * may be empty: read access comes from channel membership, so a read-only
  * role has no capability and must still be assignable. The client role store
  * strips unknown fields, so when no entry carries `capabilities` (store not
- * yet refreshed) fall back to the same split on role names.
+ * yet refreshed, or the viewer is not an admin) fall back to the same split on role names.
  */
 export function selectLoreRoles(
 	defs: Array<{ roleName: string; displayName: string; priority: number; capabilities?: string[] }> | null | undefined

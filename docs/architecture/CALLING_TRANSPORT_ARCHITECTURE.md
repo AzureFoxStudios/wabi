@@ -155,7 +155,7 @@ keep P2P where their chain allows it; neither has moderator-enforced
 mute/deafen/listen-only. Screen-share signalling (`webrtc-*`) in voice channels
 is still relayed for webviews without WebCodecs; see the open item below. A
 server-muted member cannot start sending in a voice room (owner decision Q20,
-2026-12-10; on branch `claude/bold-pasteur-gfch5s`, not merged): the relay
+2026-12-10; in `main` since 22 December 2026): the relay
 drops every source from her, LiveKit grants her no source, and
 `start-screen-share` (`screen-share-error`) and `webrtc-offer` are refused for
 her in a voice room (contract test
@@ -168,7 +168,7 @@ attaches no sink to a `screen-share-outbound` connection, so nobody hears or
 sees them. A review judged this not a problem; send-only transceivers on the
 sharer's side would stop it and are not built.
 
-`community_voice_never_relays_p2p_call_signaling` failed on that branch
+`community_voice_never_relays_p2p_call_signaling` failed for a while
 after Q20 (full run at `8787575`), because its server-muted sender used a
 `webrtc-offer` as the marker that earlier emits were handled. Since `5735d8c`
 (test only) her marker is a `webrtc-answer` to another member's share, which
@@ -268,6 +268,43 @@ Not built: a server-first plan with a direct fallback still uses the earlier
 one-sided handling when the relay fails (the caller falls to an offer; a callee
 whose relay fails waits for one). Group calls are not negotiated.
 
+## Changing a running call (2026-12-23)
+
+A direct connection (1:1 calls and the P2P side of group calls) is changed in
+place; it is not built anew when a camera goes on or off. The rules are in
+`frontend/src/lib/callNegotiation.ts`:
+
+- Only the side that made the connection makes SDP offers. The side that
+  answered asks for one. So two offers never cross and none is rolled back:
+  Chromium stops showing the picture of a lane after a rollback.
+- Each `call-offer` and `call-answer-sdp` description carries
+  `keepsConnection: true` and `camera: true|false`. A *word* is a `call-offer`
+  whose description has an empty `sdp` and `word: { wantsOffer, newPath }`; it
+  tells about the camera and may ask for an offer. The server passes
+  descriptions on unread; its consent check is the same for all of them.
+- The lane of the camera stays open after the first use. Most changes are only
+  a word.
+- An app that does not send `keepsConnection` is an older one and never gets a
+  word. If it answered the call, it gets a real offer for each change, for which
+  it builds its connection anew. If it placed the call, it takes no offers and
+  sees a camera switched on by the other side only after its own next change.
+- Everything about one peer runs in turn (`PeerQueue`) and ends when the
+  connection closes (`whileOpen`): a browser never answers what was asked of a
+  closed connection.
+- After 1.5 seconds without a path the placing side makes an offer with an ICE
+  restart, the other side asks for one a second later. A plan with a server
+  fallback still moves to the relay after five seconds.
+- Each direction of a screen share has its own connection.
+- Known limit: offers are addressed to an account, not a device. In a group call
+  set to direct-only, two devices of one account cannot both take part.
+
+On the relay a camera or screen that stops sends one `wabidb-media` envelope
+with `ended: true` and no payload. Older receivers pass it over and keep the
+last picture.
+
+When one device answers or declines, the Authority sends `call-cancelled` to
+the account's other devices only. A group call refused as `busy` does not.
+
 ## Microphone and screen sound
 
 `audioCapture.ts` owns the shared microphone and optional browser DSP graph.
@@ -315,9 +352,16 @@ contract.
 Open item: P2P screen share in a voice channel (webviews without WebCodecs) can
 carry screen audio directly between browsers, where relay deafen and
 listen-only publish rules do not apply. A server-muted sender's
-`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20);
-deafen, timeout and listen-only on that path remain open, and a share
-connected before the mute is not yet ended by it.
+`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20). On the
+branch `claude/bold-pasteur-gfch5s` only: the same goes for somebody who is timed out
+or only listens there, no share is set up towards somebody staff deafened, and a
+mute sends `screen-share-stopped` to the other people in the room and in the
+rooms under it, so a share connected before the mute ends. That last part relies
+on the viewers' apps closing the connection; a modified app could ignore it. A
+share that already runs towards somebody who is deafened later is not ended.
+On the branch `claude/bold-pasteur-gfch5s` only: a timed-out person is taken out of the
+voice room altogether, their share gets the same `screen-share-stopped`, and they
+cannot join, watch or signal there until the timeout ends.
 
 ## Group media ownership and signaling scope (2026-09-08)
 

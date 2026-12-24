@@ -412,20 +412,71 @@ fn replace_signing_key(tree: &Path) -> Result<()> {
 /// Lore connect tokens (`wabi-sync` logins), which are not signed with it.
 const SIGN_OUT_MARKER: &str = "signed-out-on-restore";
 
-fn write_sign_out_marker(tree: &Path) -> Result<()> {
-    let path = tree.join(SIGN_OUT_MARKER);
+/// The marker's line with the time of the restore, as `wabi-server` reads it
+/// (`RESTORE_SIGN_OUT_TIME_PREFIX`): every sign-in up to that time ends, also when
+/// the server's clock is behind. `scripts/tests/test_sign_out_marker_format.py`
+/// fails when the two drift apart.
+const SIGN_OUT_TIME_PREFIX: &str = "not-before-unix-seconds: ";
+/// 2020 to 2100, as in `wabi-server`: a time outside comes from a clock that is
+/// plainly wrong, and the server ignores it.
+const PLAUSIBLE_TIMES: std::ops::RangeInclusive<u64> = 1_577_836_800..=4_102_444_800;
+
+/// Write the marker into a restore's private staging copy. A snapshot can carry a
+/// marker that was never applied (its later time stays), or a folder or link under
+/// that name, which is replaced. Never call this on a live data folder.
+fn write_sign_out_marker(staging: &Path) -> Result<()> {
+    let path = staging.join(SIGN_OUT_MARKER);
+    let mut earlier = None;
     match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
-        Ok(_) => return Err("The restored community holds an unexpected sign-out marker".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&path),
+        Ok(metadata) => {
+            if metadata.is_file() {
+                earlier = marker_time(&path);
+            }
+            fs::remove_file(&path)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
     }
-    write_private(&path, b"sign everyone out at the next start\n")?;
+    .map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_secs())
+        .ok()
+        .filter(|time| PLAUSIBLE_TIMES.contains(time));
+    let mut text = String::from("sign everyone out at the next start\n");
+    if let Some(time) = now.max(earlier) {
+        text.push_str(&format!("{SIGN_OUT_TIME_PREFIX}{time}\n"));
+    }
+    write_private(&path, text.as_bytes())?;
+    // It holds no secret, and the server must be able to read it.
     #[cfg(unix)]
-    fs::File::open(tree)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|e| e.to_string())?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+        fs::File::open(staging)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+/// The latest plausible time a marker names; `None` when it names none or cannot
+/// be read.
+fn marker_time(path: &Path) -> Option<u64> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix(SIGN_OUT_TIME_PREFIX))
+        .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter_map(|text| text.parse().ok())
+        .filter(|time| PLAUSIBLE_TIMES.contains(time))
+        .max()
 }
 
 /// Cut off push for every device registered before the restore (owner's
@@ -470,6 +521,33 @@ pub fn install_restore(
     staging: &Path,
     original: &Path,
 ) -> Result<bool> {
+    install_restore_with(snapshot, data, staging, original, |_| {})
+}
+
+/// What a restored copy gets before it may replace the live data (owner's
+/// answers 12 and 42): everyone is signed out, and no device registered before
+/// the restore gets notifications. Each failure says which step it was and why.
+fn sign_out_restored_copy(staging: &Path) -> Result<()> {
+    write_sign_out_marker(staging).map_err(|e| {
+        format!("Could not leave the sign-out marker for the restored community: {e}; nothing was replaced")
+    })?;
+    replace_signing_key(staging).map_err(|e| {
+        format!("Could not write a new sign-in key for the restored community: {e}; nothing was replaced")
+    })?;
+    drop_push_devices(staging).map_err(|e| {
+        format!("Could not turn off notifications for devices signed in before the restore: {e}; nothing was replaced")
+    })
+}
+
+/// `copied` runs on the private copy before it is changed; tests use it to
+/// make one step fail.
+fn install_restore_with(
+    snapshot: &Path,
+    data: &Path,
+    staging: &Path,
+    original: &Path,
+    copied: impl FnOnce(&Path),
+) -> Result<bool> {
     if original.exists() {
         return Err("The restore preservation folder already exists".into());
     }
@@ -480,21 +558,11 @@ pub fn install_restore(
         None
     };
     restore_copy(snapshot, staging)?;
-    // Owner's answer 42: a restore signs everyone out. The snapshot and the
-    // preserved before-restore copy keep their own keys.
-    if write_sign_out_marker(staging).is_err() || replace_signing_key(staging).is_err() {
+    copied(staging);
+    // The snapshot and the preserved before-restore copy keep their own keys.
+    if let Err(error) = sign_out_restored_copy(staging) {
         let _ = fs::remove_dir_all(staging);
-        return Err(
-            "Could not write a new sign-in key for the restored community; nothing was replaced"
-                .into(),
-        );
-    }
-    if drop_push_devices(staging).is_err() {
-        let _ = fs::remove_dir_all(staging);
-        return Err(
-            "Could not turn off notifications for devices signed in before the restore; nothing was replaced"
-                .into(),
-        );
+        return Err(error);
     }
     // Hold the replacement's own inode before publishing it at the live path.
     let mut staged_lease = SnapshotLease::acquire(staging)?;
@@ -777,6 +845,9 @@ mod tests {
             assert!(data.join("jwt_secret").is_file());
             assert!(original.join("jwt_secret").is_file());
             assert!(!failed.exists());
+            // Dropping it is not enough: a program another test is just starting
+            // can hold a copy of this handle, and with it the lock, for a moment.
+            writer.unlock().unwrap();
         }
         rollback_restore(&data, &original, &failed, true).unwrap();
         assert!(data.join("wabidb/.lock").is_file());
@@ -906,6 +977,49 @@ mod tests {
         assert!(failed.join("jwt_secret").is_file());
         assert!(data.join("wabidb/.lock").is_file());
     }
+    /// Each step that signs the restored copy out can fail. The message names
+    /// that step and the cause, and the live data and the snapshot stay whole.
+    #[test]
+    fn a_restore_step_that_fails_is_named_and_changes_nothing() {
+        let folder_with_file = |path: PathBuf| {
+            private_dir(&path).unwrap();
+            write_private(&path.join("inside"), b"x").unwrap();
+        };
+        type Break<'a> = Box<dyn Fn(&Path) + 'a>;
+        let cases: [(&str, Break); 3] = [
+            // The copy is gone, so nothing can be written into it.
+            ("the sign-out marker", Box::new(|staging| fs::remove_dir_all(staging).unwrap())),
+            ("a new sign-in key", Box::new(|staging| {
+                fs::remove_file(staging.join("jwt_secret")).unwrap();
+                folder_with_file(staging.join("jwt_secret"));
+            })),
+            ("turn off notifications", Box::new(|staging| folder_with_file(staging.join("web_push.json")))),
+        ];
+        for (step, break_it) in cases {
+            let t = Temporary::new();
+            let data = t.data();
+            write_private(&data.join("keep"), b"live").unwrap();
+            let backup = t.0.join("1");
+            snapshot(&data, &backup).unwrap();
+            let manifest = fs::read(backup.join("manifest.json")).unwrap();
+            let (staging, original) = (t.0.join("staging"), t.0.join("original"));
+            let error =
+                install_restore_with(&backup, &data, &staging, &original, |copy| break_it(copy)).unwrap_err();
+            for named in ["the sign-out marker", "a new sign-in key", "turn off notifications"] {
+                assert_eq!(error.contains(named), named == step, "{step}: {error}");
+            }
+            // "<sentence>: <cause>; nothing was replaced"
+            let cause = error.strip_suffix("; nothing was replaced").and_then(|text| text.split_once(": ")).unwrap().1;
+            assert!(!cause.trim().is_empty(), "{error}");
+            assert!(!staging.exists(), "{step}: the copy is left behind");
+            assert!(!original.exists());
+            assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"jwt-identity");
+            assert_eq!(fs::read(data.join("keep")).unwrap(), b"live");
+            assert!(!data.join(SIGN_OUT_MARKER).exists());
+            validate(&backup).unwrap();
+            assert_eq!(fs::read(backup.join("manifest.json")).unwrap(), manifest);
+        }
+    }
     #[test]
     fn install_restore_writes_a_new_signing_key_and_keeps_the_snapshot() {
         let t = Temporary::new();
@@ -959,6 +1073,61 @@ mod tests {
         assert_ne!(second_key, key);
         assert_ne!(second_key, b"jwt-identity");
         assert_eq!(second_key.len(), 64);
+    }
+    fn unix_now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+    /// A restore always ends with the two lines the server reads, whatever the
+    /// snapshot held under the marker's name.
+    #[test]
+    fn install_restore_writes_a_timed_marker_over_anything_in_its_place() {
+        let line = "sign everyone out at the next start\n";
+        let later = unix_now() + 86_400;
+        for (case, old) in [
+            ("nothing", None),
+            ("folder", None),
+            ("one line", Some(line.to_string())),
+            ("other lines", Some(format!("{line}clock-behind-starts: 2\nnot-before-unix-seconds: 1700000000\n"))),
+            ("a later time", Some(format!("{line}not-before-unix-seconds: {later}\n"))),
+            ("a wild time", Some(format!("{line}not-before-unix-seconds: 99999999999\n"))),
+        ] {
+            let t = Temporary::new();
+            let data = t.data();
+            let marker = data.join("signed-out-on-restore");
+            if case == "folder" {
+                fs::create_dir(&marker).unwrap();
+                fs::write(marker.join("inner"), "x").unwrap();
+            } else if let Some(text) = old {
+                fs::write(&marker, text).unwrap();
+            }
+            let backup = t.0.join("1");
+            snapshot(&data, &backup).unwrap();
+            let before = unix_now();
+            install_restore(&backup, &data, &t.0.join("staging"), &t.0.join("original")).unwrap();
+            let metadata = fs::symlink_metadata(&marker).unwrap();
+            assert!(metadata.is_file(), "{case}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(metadata.permissions().mode() & 0o777, 0o644, "{case}");
+            }
+            let text = fs::read_to_string(&marker).unwrap();
+            let time = text
+                .strip_prefix(line)
+                .and_then(|rest| rest.strip_prefix("not-before-unix-seconds: "))
+                .and_then(|rest| rest.strip_suffix('\n'))
+                .unwrap_or_else(|| panic!("{case}: {text:?}"))
+                .parse::<u64>()
+                .unwrap();
+            if case == "a later time" {
+                assert_eq!(time, later);
+            } else {
+                assert!((before..=unix_now()).contains(&time), "{case}: {time}");
+            }
+        }
     }
     #[test]
     fn install_restore_drops_push_devices_but_keeps_vapid_keys() {

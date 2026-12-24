@@ -1,3 +1,4 @@
+import { signUploadUrl } from './fileLinks/uploadLinkStore';
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
@@ -27,6 +28,16 @@ export interface ForumPost {
 	tags: string[];
 	votes_up: number;
 	votes_down: number;
+	/** The caller's own vote, as the server has it. */
+	my_vote?: 'up' | 'down';
+	/** An older server: it adds every vote and does not say which one is yours. */
+	vote_final?: boolean;
+	/** The part of the score that came from AI accounts. */
+	ai_votes: number;
+	/** AI accounts voted, and this human space does not count them. */
+	ai_votes_left_out: boolean;
+	/** The part of the score from before the server recorded who voted. */
+	unattributed_votes: number;
 	is_solution: boolean;
 	category?: string;
 	attachments?: ForumAttachment[];
@@ -62,8 +73,20 @@ export function createForumWorkspace() {
 
 	let generation = 0;
 	let disposed = false;
+	// Votes given in this view. An answer that was asked for before a vote may arrive after it, and an
+	// older server never says which vote is the viewer's.
+	const votes = new Map<string, { post: ForumPost; at: number }>();
+	let voteCount = 0;
+	function withVotes(post: ForumPost, askedAt: number): ForumPost {
+		const vote = votes.get(post.post_id);
+		if (!vote) return post;
+		const { my_vote, votes_up, votes_down, ai_votes, ai_votes_left_out, unattributed_votes } = vote.post;
+		if (vote.at > askedAt) return { ...post, my_vote, votes_up, votes_down, ai_votes, ai_votes_left_out, unattributed_votes };
+		return post.vote_final ? { ...post, my_vote } : post;
+	}
 	function clear() {
 	 generation += 1;
+	 votes.clear();
 	 forumThreads.set([]); forumPostsByThread.set(new Map());
 	 forumSelectedThreadId.set(null); forumChannelId.set(null);
 	 forumLoading.set(false); forumError.set(null);
@@ -140,7 +163,7 @@ export function createForumWorkspace() {
 		if (/^(https?:|data:|blob:)/i.test(url)) return url;
 		const base = getServerUrl().replace(/\/+$/, '');
 		const path = url.startsWith('/') ? url : `/${url}`;
-		return `${base}${path}`;
+		return signUploadUrl(`${base}${path}`);
 	}
 
 	function formatForumFileSize(bytes?: number): string {
@@ -167,18 +190,25 @@ export function createForumWorkspace() {
 			tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
 			votes_up: Number(t.votes_up ?? 0),
 			votes_down: Number(t.votes_down ?? 0),
+			my_vote: t.my_vote === 'up' || t.my_vote === 'down' ? t.my_vote : undefined,
+			vote_final: !('my_vote' in t) || undefined,
+			ai_votes: Number(t.ai_votes_up ?? 0) + Number(t.ai_votes_down ?? 0),
+			ai_votes_left_out: Boolean(t.ai_votes_left_out),
+			unattributed_votes: Number(t.unattributed_up ?? 0) + Number(t.unattributed_down ?? 0),
 			is_solution: Boolean(t.is_solution),
 			category: t.category != null ? String(t.category) : undefined,
 			attachments: extractForumAttachments(body),
 		};
 	}
 
-	async function loadThreads(channelId: string): Promise<void> {
+	/** `quiet`: looking again while the list is shown. It says nothing, and a failure leaves what is there. */
+	async function loadThreads(channelId: string, quiet = false): Promise<void> {
 		if (disposed) return;
 	 groupMembership.realm();
 	 const changed = get(forumChannelId) !== channelId;
+	 if (quiet && changed) return;
 	 if (changed) clear();
-	 else generation += 1;
+	 else if (!quiet) generation += 1;
 	 const token = getAuthToken();
 		if (!token || !channelId) {
 			forumThreads.set([]);
@@ -189,8 +219,11 @@ export function createForumWorkspace() {
 
 		forumChannelId.set(channelId);
 	 const isCurrent = capture(channelId);
-		forumLoading.set(true);
-		forumError.set(null);
+		if (!quiet) {
+			forumLoading.set(true);
+			forumError.set(null);
+		}
+		const askedAt = voteCount;
 
 		try {
 			const res = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/threads`, {
@@ -200,21 +233,22 @@ export function createForumWorkspace() {
 			const data = await res.json();
 	 if (!isCurrent()) return;
 			const threads: ForumPost[] = (data.threads || []).map((t: Record<string, unknown>) =>
-				mapForumPost(t)
+				withVotes(mapForumPost(t), askedAt)
 			);
 			forumThreads.set(threads);
 		} catch (err) {
-	 if (!isCurrent()) return;
+	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load forum threads');
 			forumThreads.set([]);
 		} finally {
-			if (isCurrent()) forumLoading.set(false);
+			if (isCurrent() && !quiet) forumLoading.set(false);
 		}
 	}
 
-	async function loadPosts(channelId: string, threadId: string): Promise<void> {
+	async function loadPosts(channelId: string, threadId: string, quiet = false): Promise<void> {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return;
+		const askedAt = voteCount;
 		try {
 			const res = await fetchChannel(channelId,
 				`${apiBase()}/${encodeURIComponent(channelId)}/threads/${encodeURIComponent(threadId)}/posts`,
@@ -224,7 +258,7 @@ export function createForumWorkspace() {
 			const data = await res.json();
 	 if (!isCurrent()) return;
 			const posts: ForumPost[] = (data.posts || []).map((p: Record<string, unknown>) =>
-				mapForumPost(p)
+				withVotes(mapForumPost(p), askedAt)
 			);
 			forumPostsByThread.update((map) => {
 				const next = new Map(map);
@@ -232,7 +266,7 @@ export function createForumWorkspace() {
 				return next;
 			});
 		} catch (err) {
-	 if (!isCurrent()) return;
+	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load posts');
 		}
 	}
@@ -331,6 +365,8 @@ export function createForumWorkspace() {
 			if (!res.ok) throw new Error(await refusalReason(res, `Failed to vote: ${res.statusText}`));
 			const post: ForumPost = mapForumPost(await res.json());
 	 if (!isCurrent()) return null;
+			if (post.vote_final) post.my_vote = direction;
+			votes.set(postId, { post, at: ++voteCount });
 			updatePostInStore(threadId, post);
 			return post;
 		} catch (err) {
@@ -441,7 +477,8 @@ export function createForumWorkspace() {
 		return ok && targets.length > 0;
 	}
 
-	function updatePostInStore(threadId: string, updated: ForumPost): void {
+	function updatePostInStore(threadId: string, answered: ForumPost): void {
+		const updated = withVotes(answered, voteCount);
 		forumPostsByThread.update((map) => {
 			const next = new Map(map);
 			const existing = next.get(threadId) || [];

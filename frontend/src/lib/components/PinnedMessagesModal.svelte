@@ -7,15 +7,26 @@
 <script lang="ts">
 	import type { User } from '$lib/socket';
 	import { users, channels, channelMessages, togglePinMessage } from '$lib/socket';
+	import { canPinIn } from '$lib/messagePinAccess';
 	import { inkFor } from '$lib/theme/identity';
+	import { channelPins, loadPins, pinnedIn } from '$lib/channelPins';
+	import { openMessage } from '$lib/messageLinks';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
+	import { isRun, rowsAt } from '$lib/historyRuns';
+	import { showMessage } from '$lib/messagePagination';
 	import { _ } from '$lib/i18n';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 
 	export let isOpen = false;
 	export let channelId = '';
+	/** The view it was opened from (historyView.ts): the message is shown there. Else where the room opens. */
+	export let historyKey = '';
+	/** What a private chat is called here; a room has its name. */
+	export let name = '';
 
-	$: pinnedMessages = ($channelMessages[channelId] || []).filter((m) => m.isPinned);
+	$: pinnedMessages = pinnedIn(rowsAt($channelMessages, historyKey || channelId) || [], $channelPins[channelId]);
+	$: if (isOpen && channelId) loadPins(channelId);
 	$: channelName = $channels.find((c) => c.id === channelId)?.name || channelId;
 
 	function closeModal() {
@@ -30,16 +41,10 @@
 		closeModal();
 		// Wait for the dialog to close (focus returns to the opener) before scrolling.
 		setTimeout(() => {
-			const messageElement = document.getElementById(`message-${messageId}`)
-				|| Array.from(document.querySelectorAll<HTMLElement>('[data-message-id]'))
-					.find((element) => element.dataset.messageId === messageId);
-			if (messageElement) {
-				messageElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-				messageElement.classList.add('highlighted');
-				setTimeout(() => {
-					messageElement.classList.remove('highlighted');
-				}, 2000);
-			}
+			if (isRun(historyKey)) showMessage(historyKey, messageId);
+			// A live chat has no pages: what there is of it is on screen.
+			else if (historyKey) [...document.querySelectorAll<HTMLElement>('.dm-conversation [data-message-id], .dm-message-view [data-message-id]')].find((row) => row.dataset.messageId === messageId)?.scrollIntoView({ block: 'center' });
+			else openMessage(channelId, messageId);
 		}, 100);
 	}
 
@@ -57,7 +62,7 @@
 	}
 </script>
 
-<BaseModal {isOpen} onClose={closeModal} size="md" padded title={$_('pinned.summary.title')} note="#{channelName}" panelClass="pins">
+<BaseModal {isOpen} onClose={closeModal} size="md" padded title={$_('pinned.summary.title')} note={name || `#${channelName}`} panelClass="pins">
 	{#if pinnedMessages.length === 0}
 		<div class="w-empty pins-empty">
 			<Icon name="pin" size={28} />
@@ -65,14 +70,16 @@
 			<p class="w-empty__text">{$_('pinned.modal.hint')}</p>
 		</div>
 	{:else}
-		<ul class="pins-list" aria-label={$_('pinned.modal.title', { values: { channel: channelName } })}>
+		<ul class="pins-list" aria-label={$_('pinned.modal.title', { values: { channel: name || channelName } })}>
 			{#each pinnedMessages as message (message.id)}
 				<li class="pins-item" style={$inkFor(getUserByUsername(message.user)?.color)}>
 					<p class="pins-head">
 						<span class="pins-author">{message.user}</span>
 						<time class="pins-time" datetime={new Date(message.timestamp).toISOString()}>{formatTime(message.timestamp)}</time>
 					</p>
-					{#if message.text?.trim()}
+					{#if isE2eeEnvelopeText(message.text)}
+						<p class="pins-text pins-text--empty">{$_('messages.opening_encrypted')}</p>
+					{:else if message.text?.trim()}
 						<p class="pins-text">{message.text}</p>
 					{:else}
 						<p class="pins-text pins-text--empty">An attachment</p>
@@ -81,9 +88,11 @@
 						<button type="button" class="w-btn w-btn--sm" title={$_('pinned.actions.jump_title')} on:click={() => jumpToMessage(message.id)}>
 							<Icon name="arrowUpRight" size={14} />{$_('pinned.actions.jump')}
 						</button>
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="{$_('pinned.actions.unpin_title')} from {message.user}" on:click={() => handleUnpin(message.id)}>
-							<Icon name="pin" size={14} />{$_('pinned.actions.unpin')}
-						</button>
+						{#if $canPinIn(channelId, message)}
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="{$_('pinned.actions.unpin_title')} from {message.user}" on:click={() => handleUnpin(message.id)}>
+								<Icon name="pin" size={14} />{$_('pinned.actions.unpin')}
+							</button>
+						{/if}
 					</div>
 				</li>
 			{/each}

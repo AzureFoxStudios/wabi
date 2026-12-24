@@ -5,10 +5,11 @@
  * for smooth migration. Once all components use semantic tokens, legacy layer
  * can be removed.
  */
+import { shownUrl } from '../fileLinks/uploadLinkStore';
 
 import type { Theme } from './themes';
 import { applyRoles } from './roles';
-import type { BackgroundImage, CustomTheme } from '../../types/theme';
+import type { BackgroundImage, CustomTheme, ThemePreferences } from '../../types/theme';
 import { applyAccessibilitySettings, getStoredAccessibilitySettings } from '../accessibility';
 
 /**
@@ -34,7 +35,7 @@ export function resolveThemeBackground(
 export function applyBackgroundImageVars(backgroundImage?: BackgroundImage): void {
 	const root = document.documentElement;
 	if (backgroundImage) {
-		root.style.setProperty('--background-image-url', `url('${backgroundImage.url}')`);
+		root.style.setProperty('--background-image-url', `url('${shownUrl(backgroundImage.url)}')`);
 		root.style.setProperty('--background-image-opacity', String(backgroundImage.opacity ?? 0.3));
 		root.style.setProperty('--background-image-blur', `${backgroundImage.blur ?? 0}px`);
 		root.style.setProperty('--background-image-size', backgroundImage.size ?? 'cover');
@@ -144,13 +145,19 @@ const SEMANTIC_MAP: Record<string, string> = {
  * Apply a theme to the document root.
  * Sets legacy, color-namespace, and semantic tokens.
  */
-export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage, uniformFontSettings?: {
-	enabled: boolean;
-	family: string;
-	size: string;
-	weight: string;
-	style: string;
-}): void {
+/** The page colours app.html boots with, and the last one set here: anything else is the operator's brand. */
+const ownBarColors = new Set(['#101315', '#faf9f6']);
+
+/** The phone's browser bar and the installed app's title bar follow the page, unless the operator branded them. */
+export function paintBrowserBar(page: string): void {
+	const meta = document.querySelector?.('meta[data-wabi-theme-color]');
+	const current = meta?.getAttribute('content')?.toLowerCase();
+	if (!meta || !page || !current || !ownBarColors.has(current)) return;
+	ownBarColors.add(page.toLowerCase());
+	meta.setAttribute('content', page);
+}
+
+export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage): void {
 	const root = document.documentElement;
 
 	// === 1. Apply core color variables (legacy --bg-primary etc.) ===
@@ -183,22 +190,6 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage, unif
 
 	// === 5. Apply background image variables ===
 	applyBackgroundImageVars(backgroundImage);
-
-	// === 6. Apply uniform font settings ===
-	if (uniformFontSettings?.enabled) {
-		root.style.setProperty(
-			'--uniform-font-family',
-			uniformFontSettings.family === 'inherit' ? 'inherit' : `${uniformFontSettings.family}, var(--w-sans)`
-		);
-		root.style.setProperty('--uniform-font-size', uniformFontSettings.size);
-		root.style.setProperty('--uniform-font-weight', uniformFontSettings.weight);
-		root.style.setProperty('--uniform-font-style', uniformFontSettings.style);
-	} else {
-		root.style.setProperty('--uniform-font-family', 'inherit');
-		root.style.setProperty('--uniform-font-size', 'inherit');
-		root.style.setProperty('--uniform-font-weight', 'inherit');
-		root.style.setProperty('--uniform-font-style', 'inherit');
-	}
 
 	// === 7. Ambient effect CSS variables ===
 	const ambient = theme.ambient;
@@ -242,7 +233,7 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage, unif
 	);
 
 	// === 8b. Design roles (--w-*) + character (data-char) ===
-	applyRoles(theme, root);
+	paintBrowserBar(applyRoles(theme, root)['--w-bg']);
 
 	// === 9. Data attribute + accessibility ===
 	root.setAttribute('data-theme', theme.id);
@@ -256,7 +247,7 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage, unif
  * Also carries the theme-agnostic `background_image` when present so a
  * top-level background paints instantly on boot (any theme).
  */
-export function loadThemeFromLocalStorage(): { theme_id: string; custom_theme?: any; background_image?: BackgroundImage | null } | null {
+export function loadThemeFromLocalStorage(): (ThemePreferences & { background_image?: BackgroundImage | null }) | null {
 	try {
 		const saved = localStorage.getItem('wabi-theme');
 		if (!saved) return null;
@@ -272,10 +263,12 @@ export function loadThemeFromLocalStorage(): { theme_id: string; custom_theme?: 
  * Save theme to localStorage (fallback for guests).
  * Optional third arg persists the theme-agnostic background alongside the
  * theme snapshot. Backward compatible — old two-arg callers still work.
+ * `record` carries the rest of the theme record (name font, moving background).
  */
-export function saveThemeToLocalStorage(themeId: string, customTheme?: any, backgroundImage?: BackgroundImage | null): void {
+export function saveThemeToLocalStorage(themeId: string, customTheme?: any, backgroundImage?: BackgroundImage | null, record: Partial<ThemePreferences> = {}): void {
 	try {
 		localStorage.setItem('wabi-theme', JSON.stringify({
+			...record,
 			theme_id: themeId,
 			custom_theme: customTheme || null,
 			...(backgroundImage !== undefined ? { background_image: backgroundImage } : {})

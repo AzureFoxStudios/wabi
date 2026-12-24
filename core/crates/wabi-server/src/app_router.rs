@@ -31,33 +31,52 @@ use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use wabidb::engine::wabi_store::WabiStore;
 
+/// The request log names the path only. The query can hold a key: that of a
+/// signed file link, for one.
+fn request_span(request: &Request) -> tracing::Span {
+    tracing::debug_span!(
+        "request",
+        method = %request.method(),
+        path = %crate::upload_links::log_uri(request.uri()),
+        version = ?request.version(),
+    )
+}
+
 /// Serve a file from the uploads directory.
 async fn serve_upload(
-    _auth: OptionalAuthUser,
+    auth: OptionalAuthUser,
     axum::extract::Path(filename): axum::extract::Path<String>,
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    upload_response(filename, state, Method::GET, headers).await
+    upload_response(filename, auth, uri, state, Method::GET, headers).await
 }
 
 async fn head_upload(
-    _auth: OptionalAuthUser,
+    auth: OptionalAuthUser,
     axum::extract::Path(filename): axum::extract::Path<String>,
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    upload_response(filename, state, Method::HEAD, headers).await
+    upload_response(filename, auth, uri, state, Method::HEAD, headers).await
 }
 
 async fn upload_response(
     filename: String,
+    auth: OptionalAuthUser,
+    uri: Uri,
     state: Arc<AppState>,
     method: Method,
     request_headers: HeaderMap,
 ) -> Response {
     if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid filename").into_response();
+    }
+    // First of all, so that a stranger learns nothing about the file.
+    if let Err(refusal) = crate::upload_links::admit(&state, auth.0.as_ref(), &filename, uri.query(), method == Method::GET).await {
+        return refusal;
     }
     // Denial wins even when final bytes have already been removed.
     if state.upload_registry.is_revoked(&filename).await {
@@ -221,6 +240,16 @@ fn upload_byte_range(value: &str, total: u64) -> Option<(u64, u64)> {
 #[exclude = "*.gitkeep"]
 struct StaticAssets;
 
+/// Whether this is a read of an emoji or sticker file that is really in this build.
+/// The picker shows dozens of them at once.
+pub(crate) fn is_embedded_emoji_file(method: &Method, uri: &Uri) -> bool {
+    let path = uri.path().trim_start_matches('/');
+    (method == Method::GET || method == Method::HEAD)
+        && (path.starts_with("openmoji/") || path.starts_with("stickers/"))
+        && !path.contains("..")
+        && StaticAssets::get(path).is_some()
+}
+
 /// Serve only build-versioned public assets at an Anchor. The Authority owns
 /// index.html and its injected community branding; a missing asset must be
 /// fetched from the Authority so differing binary builds remain usable.
@@ -268,8 +297,25 @@ pub(crate) fn embedded_immutable_sample_path() -> Option<String> {
 
 #[cfg(test)]
 mod embedded_immutable_tests {
-    use super::embedded_immutable_asset;
-    use axum::http::{Method, Uri};
+    use super::{embedded_immutable_asset, takes_brotli};
+    use axum::http::{header, HeaderMap, Method, Uri};
+
+    #[test]
+    fn brotli_goes_only_to_a_browser_that_takes_it() {
+        for (sent, takes) in [
+            ("gzip, deflate, br, zstd", true),
+            ("BR;q=0.5", true),
+            ("br;q=0", false),
+            ("br; q=0.000, gzip", false),
+            ("gzip, brotli-like", false),
+            ("identity", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, sent.parse().unwrap());
+            assert_eq!(takes_brotli(&headers), takes, "{sent}");
+        }
+        assert!(!takes_brotli(&HeaderMap::new()));
+    }
 
     #[test]
     fn only_exact_public_immutable_paths_are_local() {
@@ -354,6 +400,10 @@ fn build_cors_layer() -> CorsLayer {
             // app's tauri://localhost page) has the request refused before it is sent. Chat
             // uploads send each chunk with x-upload-token; Lore saves send If-Match.
             axum::http::header::HeaderName::from_static(UPLOAD_TOKEN_HEADER),
+            axum::http::header::HeaderName::from_static(crate::device_proof::DEVICE_PROOF_HEADER),
+            // The proof of a password typed again. Without it the desktop app cannot save any
+            // setting that asks for the owner's password.
+            axum::http::header::HeaderName::from_static(crate::auth_extractor::STEPUP_HEADER),
             axum::http::header::IF_MATCH,
             axum::http::header::IF_NONE_MATCH,
         ])
@@ -425,12 +475,12 @@ mod cors_tests {
             .uri("/api/upload/resumable/chunk?uploadId=x&offset=0")
             .header("origin", "tauri://localhost")
             .header("access-control-request-method", "PUT")
-            .header("access-control-request-headers", "authorization,x-upload-token,if-match")
+            .header("access-control-request-headers", "authorization,x-upload-token,if-match,x-stepup-token")
             .body(axum::body::Body::empty())
             .unwrap();
         let response = service.ready().await.unwrap().call(request).await.unwrap();
         let allowed = response.headers().get("access-control-allow-headers").unwrap().to_str().unwrap().to_ascii_lowercase();
-        for header in ["authorization", "x-upload-token", "if-match", "if-none-match", "range"] {
+        for header in ["authorization", "x-upload-token", "if-match", "if-none-match", "range", "x-stepup-token"] {
             assert!(allowed.split(',').any(|h| h.trim() == header), "{header} missing from {allowed}");
         }
         assert_eq!(response.headers().get("access-control-allow-origin").unwrap(), "tauri://localhost");
@@ -523,6 +573,7 @@ fn ai_app_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/mcp/{id}/revoke", post(ai::revoke))
         .layer(axum::middleware::map_response(ai::no_store))
         .layer(axum::extract::DefaultBodyLimit::max(ai::MAX_BODY))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::body_steps_aside))
         .with_state(state)
 }
 
@@ -572,11 +623,20 @@ async fn readiness_check(
             Json(serde_json::json!({ "status": "ok", "engine": "ready" })),
         )
             .into_response(),
-        Err(e) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({ "status": "degraded", "engine": "not_ready", "reason": format!("{e}") })),
-        )
-            .into_response(),
+        // Anybody may ask this: the text of the error names files and stays in
+        // the log and at the operator door (`/api/operator/status`).
+        Err(error) => {
+            static SAID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+            let now = chrono::Utc::now().timestamp();
+            if now - SAID.swap(now, std::sync::atomic::Ordering::Relaxed) >= 60 {
+                tracing::error!(%error, "the server is not ready: its database cannot be read");
+            }
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "status": "degraded", "engine": "not_ready" })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -607,6 +667,7 @@ impl MetricsAccess {
                  Unset it, or use WABI_METRICS_TOKEN, if this server is reachable from the internet."
             );
         }
+        crate::secret_compare::warn_if_short("WABI_METRICS_TOKEN", scrape_token.as_deref().unwrap_or(""));
         Self { public, scrape_token }
     }
 
@@ -619,15 +680,7 @@ impl MetricsAccess {
         else {
             return false;
         };
-        // Constant-time compare (same pattern as the sync token guard).
-        if expected.len() != provided.len() {
-            return false;
-        }
-        expected
-            .bytes()
-            .zip(provided.bytes())
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            == 0
+        crate::secret_compare::same_secret(expected, provided)
     }
 }
 
@@ -817,10 +870,69 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
     body
 }
 
+/// Where the build puts files whose name changes with their content.
+const BUILD_FILES: &str = "_app/immutable/";
+
+fn embedded_bytes(file: rust_embed::EmbeddedFile) -> Bytes {
+    match file.data {
+        std::borrow::Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+        std::borrow::Cow::Owned(bytes) => Bytes::from(bytes),
+    }
+}
+
+/// Whether the browser takes Brotli: named, and not refused with `q=0`.
+fn takes_brotli(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|entry| {
+            let mut parts = entry.split(';').map(str::trim);
+            parts.next().is_some_and(|name| name.eq_ignore_ascii_case("br"))
+                && !parts.any(|part| {
+                    part.to_ascii_lowercase()
+                        .strip_prefix("q=")
+                        .is_some_and(|quality| quality.trim().parse::<f32>().is_ok_and(|quality| quality <= 0.0))
+                })
+        })
+}
+
+/// The build compresses its own files once, as small as Brotli can (`frontend/scripts/build.mjs`).
+/// The compression layer does it anew for each request, quickly and so a sixth larger; it still
+/// serves browsers without Brotli and builds without these files.
+fn compressed_build_file(path: &str, headers: &HeaderMap) -> Option<Bytes> {
+    if !path.starts_with(BUILD_FILES) || !takes_brotli(headers) {
+        return None;
+    }
+    StaticAssets::get(&format!("{path}.br")).map(embedded_bytes)
+}
+
+/// Build files are the same for everybody and only the app itself asks for them, so their answers
+/// do not depend on the asking site. With `Vary: Origin` a browser could not use its own copy again:
+/// it sends `Origin` for scripts and not for the offline copy.
+async fn build_files_are_the_same_for_all(request: Request, next: axum::middleware::Next) -> Response {
+    let build_file = request.uri().path().trim_start_matches('/').starts_with(BUILD_FILES);
+    let mut response = next.run(request).await;
+    if build_file && response.status() == StatusCode::OK {
+        let headers = response.headers_mut();
+        for name in [
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        ] {
+            headers.remove(name);
+        }
+        headers.insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
+    }
+    response
+}
+
 /// Serve static assets with SPA fallback
 async fn serve_static(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
     uri: axum::extract::OriginalUri,
+    request_headers: HeaderMap,
 ) -> axum::response::Response {
     let path = uri.0.path().trim_start_matches('/');
     let path = if path.is_empty() || path == "/" {
@@ -846,13 +958,27 @@ async fn serve_static(
         "public, max-age=31536000, immutable"
     };
 
-    match StaticAssets::get(path) {
+    // `NAME.br` is another form of NAME, not a file of its own (see `compressed_build_file`).
+    let asked_for = StaticAssets::get(path).filter(|_| !(path.starts_with(BUILD_FILES) && path.ends_with(".br")));
+    match asked_for {
         Some(content) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            let body: Vec<u8> = if path == "index.html" {
-                composed_index_html(&state).await
+            if let Some(small) = compressed_build_file(path, &request_headers) {
+                return (
+                    [
+                        (CONTENT_TYPE, mime.as_ref()),
+                        (CACHE_CONTROL, cache),
+                        (header::CONTENT_ENCODING, "br"),
+                        (header::VARY, "accept-encoding"),
+                    ],
+                    small,
+                )
+                    .into_response();
+            }
+            let body = if path == "index.html" {
+                Bytes::from(composed_index_html(&state).await)
             } else {
-                content.data.to_vec()
+                embedded_bytes(content)
             };
             let mut response = (
                 [(CONTENT_TYPE, mime.as_ref()), (CACHE_CONTROL, cache)],
@@ -913,23 +1039,6 @@ async fn serve_static(
             response
         }
     }
-}
-
-async fn ip_deny_middleware(
-    State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    request: Request,
-    next: axum::middleware::Next,
-) -> Response {
-    let client_ip = crate::rate_limit::trusted_client_ip(&headers, peer);
-    let Some(blacklist) = state.get_blacklist().await else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "Admission policy unavailable").into_response();
-    };
-    if blacklist.is_ip_banned(&client_ip).await.is_some() {
-        return (StatusCode::FORBIDDEN, "This address is blocked by this server's operator").into_response();
-    }
-    next.run(request).await
 }
 
 /// The main listener answers 403 to every `/api/operator` path, whatever the
@@ -1043,14 +1152,88 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
     crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies()
 }
 
+/// New live connections of one address. Far more than people need who all come
+/// back at once behind one address after a restart: their apps try again.
+/// The second is for all people behind a proxy that `WABI_TRUSTED_PROXIES` does not name.
+fn live_connection_limit() -> (crate::rate_limit::RateLimitState, crate::rate_limit::RateLimitState) {
+    let limit = |a_second, at_once| crate::rate_limit::RateLimitState::new(a_second, at_once).with_trusted_proxies();
+    (limit(20, 200), limit(200, 2000))
+}
+
 /// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).
-fn api_timeout_layer() -> TimeoutLayer {
-    TimeoutLayer::new(Duration::from_secs(
+pub(crate) fn api_time_limit() -> Duration {
+    Duration::from_secs(
         std::env::var("WABI_HTTP_TIMEOUT_SECS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30),
-    ))
+    )
+}
+
+fn api_timeout_layer() -> TimeoutLayer {
+    TimeoutLayer::new(api_time_limit())
+}
+
+/// The time one `/api` request has. It moves on while a file arrives
+/// (`signed_in_body_middleware`): a large file on a slow line is no request
+/// that hangs. Everything else keeps the time it began with.
+#[derive(Clone)]
+pub(crate) struct TimeLimit {
+    pub(crate) step: Duration,
+    ends: Arc<std::sync::Mutex<tokio::time::Instant>>,
+    over: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl TimeLimit {
+    /// An upload has to bring this much in every `step`.
+    pub(crate) const PACE: usize = 256 * 1024;
+
+    pub(crate) fn start(step: Duration) -> Self {
+        Self { step, ends: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now() + step)), over: Arc::default() }
+    }
+    pub(crate) fn ends(&self) -> tokio::time::Instant {
+        *self.ends.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// At least this long from now.
+    pub(crate) fn give(&self, time: Duration) {
+        let mut ends = self.ends.lock().unwrap_or_else(|e| e.into_inner());
+        *ends = (*ends).max(tokio::time::Instant::now() + time);
+    }
+    /// The body was ended because the time is over. That is what the answer says then, also
+    /// when the handler, which only sees a file that broke off, is first.
+    pub(crate) fn is_over(&self) {
+        self.over.store(true, std::sync::atomic::Ordering::Release);
+    }
+    async fn passed(&self) {
+        while tokio::time::Instant::now() < self.ends() {
+            tokio::time::sleep_until(self.ends()).await;
+        }
+    }
+}
+
+async fn api_time_limit_middleware(
+    State(step): State<Duration>,
+    mut request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let limit = TimeLimit::start(step);
+    request.extensions_mut().insert(limit.clone());
+    tokio::select! {
+        response = next.run(request) => if limit.over.load(std::sync::atomic::Ordering::Acquire) {
+            StatusCode::REQUEST_TIMEOUT.into_response()
+        } else {
+            response
+        },
+        () = limit.passed() => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
+/// Whether the body is a file, or a form with one.
+pub(crate) fn carries_a_file(request: &Request) -> bool {
+    let raw = request.extensions().get::<MatchedPath>()
+        .is_some_and(|path| raw_file_body_route(request.method(), path.as_str()));
+    raw || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"))
 }
 
 /// The operator door's request timeout: a fixed 30 seconds (owner's answer
@@ -1089,7 +1272,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
 
-    let rate_limit_state = rate_limit_state_from_env();
+    let rate_limit_state = rate_limit_state_from_env().with_device_proofs(&state.config.jwt_secret);
 
     Router::new()
         // Health checks (no rate limit)
@@ -1104,13 +1287,13 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
             "/metrics",
             get(metrics_handler).layer(axum::Extension(MetricsAccess::from_env())),
         )
-        // API routes — timeout + metrics scoped to /api so uploads and
-        // static SPA fallback are NOT cut by the timeout.
+        // API routes — timeout + metrics scoped to /api so downloads from
+        // /uploads and the static SPA fallback are NOT cut by the timeout.
         .nest(
             "/api",
             crate::api::routes::create_api_router(state.clone())
                 .layer(axum::middleware::from_fn(metrics_middleware))
-                .layer(api_timeout_layer()),
+                .layer(axum::middleware::from_fn_with_state(api_time_limit(), api_time_limit_middleware)),
         )
         // AI connections: 404 until the owner makes one.
         .merge(ai_app_routes(state.clone()).layer(api_timeout_layer()))
@@ -1127,6 +1310,12 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            live_connection_limit(),
+            crate::rate_limit::live_connection_middleware,
+        ))
+        // A live-connection request whose bytes do not come holds up no backup.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::live_body_steps_aside))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
@@ -1134,7 +1323,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // Owner's answer 44: break-glass and checkpoint commands are served
         // only on the local operator door, never on this listener.
         .layer(axum::middleware::from_fn(refuse_operator_paths))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), ip_deny_middleware))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::address_block::middleware))
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         // Also bound direct Body readers (including Socket.IO polling), not
         // only Axum's buffering extractors. Unknown-length bodies stay streamed
@@ -1142,10 +1331,11 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // allowed browser origins can read declared-overflow responses.
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(build_cors_layer())
+        .layer(axum::middleware::from_fn(build_files_are_the_same_for_all))
         // Compress JS/CSS/JSON/SVG responses (br preferred, gzip fallback).
         // The SPA bundle ships multi-MB chunks; this cuts them ~4-5x on the wire.
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
@@ -1176,7 +1366,7 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
         .fallback(operator_door_fallback)
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }

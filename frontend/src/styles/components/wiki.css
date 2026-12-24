@@ -846,6 +846,16 @@ button.wiki-crumb:hover {
 		border-right: 0;
 		border-bottom: var(--w-bw) solid var(--w-line);
 	}
+	/* It is the page now, not a column beside one: it keeps the page's own margins. */
+	.wiki-tree-head {
+		padding-inline: var(--wiki-gutter);
+	}
+	.wiki-channel .wiki-tree-search {
+		margin-inline: var(--wiki-gutter);
+	}
+	.wiki-tree-list {
+		padding-inline: calc(var(--wiki-gutter) - 8px);
+	}
 	.wiki-side.hidden-mobile {
 		display: none;
 	}

@@ -23,10 +23,24 @@ import {
 	planSidebarFoot,
 	FOOT_LAYOUT,
 	channelNoun,
-	deleteConfirmCopy
+	deleteConfirmCopy,
+	roomsBelow
 } from './channelSidebarHelpers';
+import { IntlMessageFormat } from 'intl-messageformat';
+import en from '$lib/i18n/locales/en.json';
+import es from '$lib/i18n/locales/es.json';
+import th from '$lib/i18n/locales/th.json';
 import type { DragAnchor, FootControl } from './channelSidebarHelpers';
 import type { Channel } from '$lib/socket';
+
+const locales = { en, es, th };
+/** What the app's `$_` gives for English. */
+const t = (key: string, options?: { values: Record<string, string | number> }): string => {
+	const [section, name] = key.split('.');
+	const words = (en as unknown as Record<string, Record<string, string>>)[section][name];
+	if (!words) throw new Error(`no words for ${key}`);
+	return String(new IntlMessageFormat(words, 'en').format(options?.values));
+};
 
 function ch(partial: Partial<Channel> & Pick<Channel, 'id' | 'name'>): Channel {
 	return {
@@ -304,21 +318,53 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(channelNoun(undefined)).toBe('channel');
 	});
 
+	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups.';
+
 	test('a voice room or group is never called a channel', () => {
-		const room = deleteConfirmCopy('voice room', 'Studio lounge', 0);
+		const room = deleteConfirmCopy('voice room', 'Studio lounge', 0, t);
 		expect(room.title).toBe('Delete this voice room?');
-		expect(room.message).toBe('“Studio lounge” and its messages are removed for everyone. This can’t be undone.');
+		expect(room.message).toBe(`“Studio lounge” and its messages are removed for everyone. This can’t be undone. ${stays}`);
 		expect(room.confirm).toBe('Delete voice room');
 		expect(`${room.title} ${room.message} ${room.confirm}`).not.toMatch(/channel|#/);
-		expect(deleteConfirmCopy('group', 'Weekend crew', 0).confirm).toBe('Delete group');
+		expect(deleteConfirmCopy('group', 'Weekend crew', 0, t).confirm).toBe('Delete group');
+		expect(deleteConfirmCopy('group', 'Weekend crew', 0, t).message).toBe('“Weekend crew” and its messages are removed for everyone. This can’t be undone.');
 	});
 
 	test('channels keep the # name; folders offer to keep their channels', () => {
-		expect(deleteConfirmCopy('channel', 'general', 0).message).toBe('#general and its messages are removed for everyone. This can’t be undone.');
-		const folder = deleteConfirmCopy('folder', 'Field projects', 2);
+		expect(deleteConfirmCopy('channel', 'general', 0, t).message).toBe(`#general and its messages are removed for everyone. This can’t be undone. ${stays}`);
+		const folder = deleteConfirmCopy('folder', 'Field projects', 2, t);
 		expect(folder.secondary).toBe('Delete folder, keep channels');
+		expect(folder.confirm).toBe('Delete folder and channels');
 		expect(folder.message).toContain('holds 2 channels');
-		expect(deleteConfirmCopy('folder', 'Empty', 0).secondary).toBeNull();
+		expect(folder.message).toContain(stays);
+		expect(deleteConfirmCopy('folder', 'Empty', 0, t).secondary).toBeNull();
+		// A voice room in a folder goes with its own rooms: all of them are counted.
+		const nested = [{ id: 'f' }, { id: 'v', parentId: 'f' }, { id: 'a', parentId: 'v' }, { id: 'b', parentId: 'v' }];
+		expect(deleteConfirmCopy('folder', 'Studio', roomsBelow(nested, 'f'), t).message).toContain('holds 3 channels and rooms');
+	});
+
+	test('a voice room says how many rooms go with it and never offers to keep them', () => {
+		const rooms = [{ id: 'v' }, { id: 't', parentId: 'v' }, { id: 'u', parentId: 't' }, { id: 'x', parentId: 'y' }, { id: 'y', parentId: 'x' }, { id: 'other', parentId: null }];
+		expect(roomsBelow(rooms, 'v')).toBe(2);
+		expect(roomsBelow(rooms, 't')).toBe(1);
+		expect(roomsBelow(rooms, 'x')).toBe(1); // a loop ends
+		expect(roomsBelow(rooms, 'other')).toBe(0);
+		const copy = deleteConfirmCopy('voice room', 'Studio', 2, t);
+		expect(copy.message).toContain('the 2 rooms inside it');
+		expect(copy.message).toContain(stays);
+		expect(copy.secondary).toBeNull();
+		expect(deleteConfirmCopy('voice room', 'Studio', 1, t).message).toContain('the 1 room inside it');
+	});
+
+	test('both places that delete a room ask with these words, in every language', () => {
+		for (const file of ['../ChannelSidebar.svelte', '../admin/ChannelAccessPanel.svelte']) {
+			expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toMatch(/deleteConfirmCopy\([\s\S]*roomsBelow\(\$channels, /);
+		}
+		for (const words of Object.values(locales)) {
+			expect(Object.keys(words.delete_room).sort()).toEqual(Object.keys(en.delete_room).sort());
+			for (const text of Object.values(words.delete_room)) expect(text).not.toMatch(/erased|permanent|private/i);
+			for (const key of ['gone_with_rooms', 'folder_holds'] as const) expect(new IntlMessageFormat(words.delete_room[key], 'en').format({ name: 'Studio', count: 3 })).toContain('3');
+		}
 	});
 });
 

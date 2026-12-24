@@ -712,6 +712,31 @@ async fn stopped_encrypted_baseline_then_verified_upload_catch_up() {
         std::fs::read(passive.join("data/conversation_notes.json")).unwrap(),
         b"later notes"
     );
+    // Each of these holds a "no". Of the private-access add-on only the list of
+    // devices is carried, not its address or a key another program keeps there.
+    let carried = [("upload_closings.json", "{}"), ("ai_spaces.json.damaged", ""), ("tailcat/keys.json", "[]")];
+    std::fs::create_dir_all(source_data.join("tailcat")).unwrap();
+    for name in ["tailcat/node.key", "tailcat/addr.txt"] {
+        std::fs::write(source_data.join(name), "stays here").unwrap();
+    }
+    for (name, text) in carried {
+        std::fs::write(source_data.join(name), text).unwrap();
+    }
+    let there = |name: &str| passive.join("data").join(name);
+    for _ in 0..150 {
+        if carried.iter().all(|(name, text)| std::fs::read_to_string(there(name)).is_ok_and(|found| found == *text)) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for (name, _) in carried {
+        assert!(there(name).is_file(), "{name}");
+        std::fs::remove_file(source_data.join(name)).unwrap();
+    }
+    assert_eq!(std::fs::read_dir(there("tailcat")).unwrap().count(), 1);
+    for _ in 0..150 {
+        if carried.iter().all(|(name, _)| !there(name).exists()) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(carried.iter().all(|(name, _)| !there(name).exists()));
     // The source holds a signing key; the sidecar lane never carried it.
     assert!(source_data.join("jwt_secret").exists());
     assert!(!passive.join("data/jwt_secret").exists());
@@ -1214,4 +1239,81 @@ async fn same_root_key_with_divergent_commit_prefix_does_not_catch_up() {
         .unwrap();
     assert_eq!(body["appliedCommitSeq"], 1);
     drop(receiver);
+}
+
+/// Album items with and without a recorded adder arrive on the second machine
+/// as they are on the first.
+#[tokio::test]
+async fn both_versions_of_an_album_item_reach_the_receiver() {
+    use wabidb::projections::album_items::{encode_record, AlbumItemRecord, AlbumItemsProjection};
+    std::env::set_var("WABI_SYNC_TOKEN", TOKEN);
+    std::env::set_var("WABIDB_EXPERIMENTAL_REPLICATION", "true");
+    let temp = tempfile::tempdir().unwrap();
+    let source_dir = temp.path().join("source-wabidb");
+    let receiver_dir = temp.path().join("receiver-wabidb");
+    std::fs::create_dir_all(&receiver_dir).unwrap();
+    private_file(&receiver_dir.join("root_key"), format!("{}\n", hex::encode(KEY)).as_bytes());
+    private_file(&receiver_dir.join("writer-fenced-v1"), b"fenced\n");
+    let token_file = temp.path().join("sync-token");
+    private_file(&token_file, format!("{TOKEN}\n").as_bytes());
+
+    let mut config = WabiDbConfig::new(source_dir.clone(), BootstrapSource::Provided(KEY));
+    config.allow_init = true;
+    let source = WabiDbEngine::open(config).await.unwrap();
+    source.get_or_create_stream_key("album_items:alb_1").await.unwrap();
+    for (kind, item_id, adder, is_deleted) in [
+        ("album_item_added", "", None, false),
+        ("album_item_added", "", Some(7), false),
+        ("album_item_added", "", Some(8), false),
+        ("album_item_removed", "item_3", Some(8), true),
+    ] {
+        let record = AlbumItemRecord {
+            item_id: item_id.into(),
+            album_id: "alb_1".into(),
+            url: "/uploads/a.png".into(),
+            name: "a.png".into(),
+            size: None,
+            mime: None,
+            caption: None,
+            sort_order: 0,
+            created_at_micros: 1,
+            is_deleted,
+            added_by_user_id: adder,
+        };
+        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
+        source
+            .run_command(CommandCommit {
+                room_owner_precondition: None,
+                caller_user_id: 1,
+                caller_device_id: "regional-device".into(),
+                command_name: "album_probe".into(),
+                idempotency_key: None,
+                events: vec![EventToWrite {
+                    stream_id: "album_items:alb_1".into(),
+                    event_type: kind.into(),
+                    stream_kind: 6,
+                    record_kind: RecordKind::Event,
+                    plaintext: encode_record(&record),
+                }],
+                essential: true,
+                response_tx,
+            })
+            .await
+            .unwrap();
+    }
+    let list = |engine: &WabiDbEngine| {
+        let mut items = AlbumItemsProjection::list_items(&engine.projection_state(), "alb_1", true).unwrap();
+        items.sort_by_key(|item| item.item_id.clone());
+        items
+    };
+    let sent = list(&source);
+    assert_eq!(sent.iter().map(|item| item.added_by_user_id).collect::<Vec<_>>(), [None, Some(7), Some(8)]);
+    let entries = wabidb::commit_index::batcher::read_all_entries(&source_dir.join("global/commit-index")).unwrap();
+    let (receiver, endpoint) = start_receiver(&receiver_dir, &token_file, "127.0.0.1:0");
+    ReqwestTransport::new(source_dir, replica_fingerprint(&KEY)).push(&endpoint, entries).await.unwrap();
+    wait_for_applied(&reqwest::Client::new(), &endpoint, 4).await;
+    drop(receiver);
+    wait_for_writer_drain(&receiver_dir).await;
+    let received = WabiDbEngine::open(WabiDbConfig::new(receiver_dir, BootstrapSource::Provided(KEY))).await.unwrap();
+    assert_eq!(list(&received), sent);
 }

@@ -2,7 +2,7 @@
 
 Independent Rust helper replacement for Project MCP and the optional API AI
 worker. It does not build the Authority, frontend, Office or media services.
-The existing live gateway has not been replaced.
+The owner's own gateway runs this helper (seen in a read-only check on 18 December 2026).
 
 ## Install
 
@@ -83,6 +83,35 @@ address. Read [the setup steps](../../docs/features/PROJECT_PLUGIN.md#connect-a-
 before you add the option to a running gateway: a gateway program from before this
 option exits when it is given the option, and every restart ends all existing sign-ins.
 
+### One connection for a whole server (off unless you add it)
+
+```sh
+  --whole-server
+```
+
+The option works for `gateway` and for `mcp`. One connection then covers every room
+its bot has been let into on one Wabi server, instead of one Project. The AI calls
+`list_rooms` and names a room in each call. Next to cards and wiki it can read chat,
+answer a message that calls the bot (or any message, in a room where the owner has
+allowed the bot to post unasked), and use forum threads.
+
+- The server owner lets the bot into each room with `POST /api/bot/channel-access`,
+  after a password step-up. The app has no screen for that yet. The connector asks for
+  the current rooms before every call, and the server still decides every request.
+- Direct messages and groups are refused, also when the bot is in one.
+- The connection file stays version 1. `channelId` may be left out; if it is there, it
+  is the default room.
+- The gateway has its own consent text and its own scopes, `rooms:read rooms:write`,
+  and prints `Whole-server mode is on: ...` at the start.
+- The instructions to the AI are guidance. The server is the lock.
+- A Wabi server without `GET /api/bot/rooms` gets one sentence that says it is too old.
+- If Wabi is behind a reverse proxy, name that proxy in the server's
+  `WABI_TRUSTED_PROXIES`, with its `/32`. Otherwise a stranger can use up the request
+  limit that this connection needs.
+
+Read [what it reaches and what it does not](../../docs/features/PROJECT_PLUGIN.md#one-connection-for-a-whole-server-off-unless-you-add-it)
+before you turn it on.
+
 The control socket parent must already exist with mode 0700. A stale or occupied
 socket is refused; it is never unlinked to admit a second owner. After its own
 normal shutdown, the helper removes only its own socket inode.
@@ -128,10 +157,14 @@ There are two ways to connect Codex, and they are different things:
   browser with a one-use code from the operator, and the gateway must run with
   `--loopback-callback http://127.0.0.1/callback`.
 
-Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total).
+Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total). With
+`--whole-server` there are 18 and 19.
 MCP protocol versions, tool descriptions, schemas, annotations, errors, scoped
 Project paths, unverified runtime labels and code-link guidance are retained.
 Package creation refuses an existing output directory and embeds no credential.
+
+No write is sent twice. One exception is outside this code: the HTTP client inside Node
+repeats a request that is answered with status 421. Wabi never sends 421.
 
 The agent commands remain `list-cards`, `list-pages`, `create-card`,
 `set-card-status`, `claim-card`, `assign-card`, `create-page`, and `ping`.
@@ -162,6 +195,36 @@ Cancellation, pause, takeover and addon disable prevent further model work or
 step submission. An uncertain step is reloaded from Authority before a possible
 failure report; it is never retried. Authority remains the final write fence.
 
+### When Wabi says the AI writes too much
+
+A card or wiki step over the room's limit is answered with 429 and changes nothing.
+The worker waits ten seconds and sends the same step again. It does not ask your AI
+again for that. When its two minutes with the request are nearly over it lets go of it without
+reporting a failure, and the request stays "running" until a project member resumes it. A server without this
+limit never sends that answer.
+
+When your bot is marked as paid for by a member, Wabi gives the worker only the
+requests that this member made or allowed. A request that is no longer allowed is
+paused on the server, and the worker does not call your AI for it again.
+
+### While the server's owner has paused all bots
+
+The server's owner can pause every bot at once. Nothing is deleted, and the bot
+key stays the same.
+
+- The connector (`mcp` and `gateway`, for one Project or a whole server) says
+  that bots are paused. It does not ask you to check the token.
+- The worker prints `{"status":"bots_paused"}` once, keeps running and asks again
+  every 30 seconds. `--once` does not wait: it stops with an error.
+- After the resume the worker takes the waiting requests by itself, oldest first
+  and one at a time in its Project. Each AI call uses the provider key set in
+  that worker program.
+- A run that was in progress when the pause began stays "running". Nothing else
+  in that Project starts until a project member resumes it, cancels it or takes
+  it over.
+- A worker that was stopped, or an older version that quit at the refusal, has
+  to be started again.
+
 ## Verification
 
 ```sh
@@ -189,12 +252,17 @@ link Authority crates.
 Replace the documented Node commands with the native commands above. Install
 and review the native systemd entrypoints on the operator's host.
 
-Do not stop or replace the deployed Node gateway as part of source integration.
+Do not stop or replace a running gateway as part of source integration.
 Live cutover needs separate authorization, a reviewed reverse-proxy/service
 change and fresh OAuth linking because gateway sessions do not survive restart.
 Preserve the existing protected connection files and public registration file.
 
 ## Local Project registration
+
+This section is about older Wabi versions. Since 22 December 2026 **Connect AI** gives an
+invite and no file; see [Connecting an AI to a Project](../../docs/features/AI_CONNECTIONS.md).
+To use this helper with a newer version, make the bot and the file by hand as in
+[Operator setup](../../docs/features/PROJECT_PLUGIN.md#operator-setup).
 
 Open Connect AI in the Project as the server owner. Pick Codex or Hermes, grant access and download the private JSON. With this version of the helper installed, copy the generated setup command into Bash on the machine running the assistant. It assumes the download is in $HOME/Downloads. Set the full file path if it is elsewhere.
 

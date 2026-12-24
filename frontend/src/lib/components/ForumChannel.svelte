@@ -4,9 +4,13 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import ForumBody from './ForumBody.svelte';
 	import { forumAuthors, canManageForumPost as canManagePostByRank } from '$lib/forumIdentity';
+	import { canVoteOnPosts } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import type { User } from '$lib/socket-types';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { isMobile } from '$lib/layoutStoreStates';
+	import { closeOnBack } from '$lib/actions/closeOnBack';
+	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
 	import { get } from 'svelte/store';
 	import { currentChannel, channels, currentUser } from '$lib/socket';
 	import { createForumWorkspace, type ForumPost } from '$lib/forumStore';
@@ -23,6 +27,7 @@
 		forumScore,
 		forumVersionNote,
 		forumVoteLabel,
+		forumVoteSourceNote,
 		forumVoteState,
 		sortForumThreads,
 		type ForumAction,
@@ -362,15 +367,14 @@
 		: [];
 	let starterActionsEl: HTMLElement | null = null;
 
-	// Votes cast from this view. The server counts every vote and does not report the viewer's own
-	// (ForumPost has no field for it), so a vote shows as pressed only where it was cast here. It
-	// cannot be switched or taken back either, so one vote locks both buttons (forumVoteState).
-	let myVotes: Record<string, 'up' | 'down'> = {};
+	// The server keeps one vote per account and says which one is the viewer's (ForumPost.my_vote).
+	$: votesOffered = canVoteOnPosts($currentUser);
 	let votingIds: Record<string, boolean> = {};
-	$: starterVote = threadStarter ? myVotes[threadStarter.post_id] : undefined;
+	$: starterVote = threadStarter?.my_vote;
 	$: starterVoting = threadStarter ? Boolean(votingIds[threadStarter.post_id]) : false;
-	$: starterUp = forumVoteState('up', starterVote, starterVoting);
-	$: starterDown = forumVoteState('down', starterVote, starterVoting);
+	$: starterVoteNote = threadStarter ? forumVoteSourceNote(threadStarter, $_) : '';
+	$: starterUp = forumVoteState('up', starterVote, starterVoting, threadStarter?.vote_final);
+	$: starterDown = forumVoteState('down', starterVote, starterVoting, threadStarter?.vote_final);
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
 	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread;
 
@@ -387,6 +391,13 @@
 		}
 	}
 
+	// Threads and replies of others appear while the room is looked at, not only after leaving it.
+	onMount(() => refreshWhileSeen(() => {
+		if (!effectiveChannel || $forumLoadingStore) return;
+		void loadThreads(effectiveChannel, true);
+		if (selectedThread) void loadPosts(effectiveChannel, selectedThread.thread_id, true);
+	}));
+
 	function retryThread() {
 		forumErrorStore.set(null);
 		if (effectiveChannel && selectedThread) loadPosts(effectiveChannel, selectedThread.thread_id);
@@ -399,7 +410,6 @@
 		loadThreads(effectiveChannel);
 		closeCategoryEditor();
 		activeCategory = null;
-		myVotes = {};
 		postNotice = null;
 		categoryNotice = null;
 	}
@@ -479,14 +489,13 @@
 	}
 
 	async function handleVote(post: ForumPost, direction: 'up' | 'down') {
-		if (!effectiveChannel || !canCurrentUserPost || votingIds[post.post_id] || myVotes[post.post_id]) return;
+		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || forumVoteState(direction, post.my_vote, Boolean(votingIds[post.post_id]), post.vote_final).locked) return;
 		const channel = effectiveChannel;
 		if (postNotice?.postId === post.post_id) postNotice = null;
 		votingIds = { ...votingIds, [post.post_id]: true };
 		try {
 			const { result, failure } = await runAction(() => votePost(channel, post.thread_id, post.post_id, direction), (done) => Boolean(done));
-			if (result) myVotes = { ...myVotes, [post.post_id]: direction };
-			else if (failure) sayAtPost(post, 'vote', failure);
+			if (!result && failure) sayAtPost(post, 'vote', failure);
 		} finally {
 			const { [post.post_id]: _done, ...rest } = votingIds;
 			votingIds = rest;
@@ -552,6 +561,7 @@
 >
 	<div class="forum-toolbar" bind:this={toolbarEl}>
 		{#if selectedThread || showNewThread}
+			{#if $isMobile}<span hidden use:closeOnBack={() => void returnToThreads()}></span>{/if}
 			<button type="button" class="w-btn w-btn--quiet forum-back" on:click={() => void returnToThreads()}>
 				<Icon name="chevLeft" size={16} />
 				{$_('forum_channel.threads')}
@@ -766,34 +776,39 @@
 									{/if}
 								{/if}
 								<div class="forum-actions" bind:this={starterActionsEl}>
-									<div class="forum-vote" role="group" aria-label={$_('forum.votes_label')} aria-busy={starterVoting}>
-										<button
-											type="button"
-											class="forum-vote-btn"
-											aria-pressed={starterUp.pressed}
-											aria-label={forumVoteLabel('up', starterScore)}
-											aria-disabled={starterUp.locked ? 'true' : undefined}
-											aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
-											disabled={!canCurrentUserPost}
-											on:click={() => threadStarter && void handleVote(threadStarter, 'up')}
-										><Icon name="chevUp" size={16} /></button>
-										<span class="forum-vote-score" aria-hidden="true">{starterScore}</span>
-										<button
-											type="button"
-											class="forum-vote-btn"
-											aria-pressed={starterDown.pressed}
-											aria-label={forumVoteLabel('down', starterScore)}
-											aria-disabled={starterDown.locked ? 'true' : undefined}
-											aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
-											disabled={!canCurrentUserPost}
-											on:click={() => threadStarter && void handleVote(threadStarter, 'down')}
-										><Icon name="chevDown" size={16} /></button>
-										{#if starterVote}<span id="forum-vote-note-{draftSurface}" hidden>{$_('forum.vote_locked')}</span>{/if}
-									</div>
+									{#if votesOffered}
+										<div class="forum-vote" role="group" aria-label={$_('forum.votes_label')} aria-busy={starterVoting}>
+											<button
+												type="button"
+												class="forum-vote-btn"
+												aria-pressed={starterUp.pressed}
+												aria-label={forumVoteLabel('up', starterScore)}
+												aria-disabled={starterUp.locked ? 'true' : undefined}
+												aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
+												disabled={!canCurrentUserPost}
+												on:click={() => threadStarter && void handleVote(threadStarter, 'up')}
+											><Icon name="chevUp" size={16} /></button>
+											<span class="forum-vote-score" aria-hidden="true">{starterScore}</span>
+											<button
+												type="button"
+												class="forum-vote-btn"
+												aria-pressed={starterDown.pressed}
+												aria-label={forumVoteLabel('down', starterScore)}
+												aria-disabled={starterDown.locked ? 'true' : undefined}
+												aria-describedby={starterVote ? `forum-vote-note-${draftSurface}` : undefined}
+												disabled={!canCurrentUserPost}
+												on:click={() => threadStarter && void handleVote(threadStarter, 'down')}
+											><Icon name="chevDown" size={16} /></button>
+											{#if starterVote && !threadStarter.vote_final}<span id="forum-vote-note-{draftSurface}" hidden>{$_('forum.vote_locked')}</span>{/if}
+										</div>
+									{:else}
+										<p class="forum-score">{$_('forum.score', { values: { count: starterScore } })}</p>
+									{/if}
 									<Menu class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} triggerLabel={$_('forum_channel.thread_actions')} align="end" items={threadMenuItems}>
 										<Icon name="more" />
 									</Menu>
 								</div>
+								{#if starterVoteNote}<p class="forum-vote-source">{starterVoteNote}</p>{/if}
 								{#if postNotice && postNotice.postId === threadStarter.post_id}
 									<div class="forum-post-notice" use:reveal>
 										<Notice title={postNotice.title} text={postNotice.text} error={postNotice.error} ondismiss={() => dismissPostNotice(starterActionsEl)} />
@@ -812,9 +827,9 @@
 										{reply}
 										{draftSurface}
 										isSolution={reply.is_solution}
-										myVote={myVotes[reply.post_id]}
 										voting={Boolean(votingIds[reply.post_id])}
 										canVote={canCurrentUserPost}
+										{votesOffered}
 										canMarkSolution={forumCanMarkSolution(canPickSolution, $currentUser?.dbUserId, reply.author_user_id)}
 										marking={markingId === reply.post_id}
 										notice={postNotice && postNotice.postId === reply.post_id ? postNotice : null}

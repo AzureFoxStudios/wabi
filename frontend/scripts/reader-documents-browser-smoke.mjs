@@ -19,14 +19,14 @@ try {
     for(const relative of [
         'src/lib/components/ReaderTab.svelte','src/lib/components/ReaderDocumentWorkbench.svelte',
         'src/lib/components/ReaderTabImpl.svelte','src/lib/components/ReaderImportSheet.svelte',
-        'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte','src/lib/components/readerTabHelpers.ts',
+        'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/ask.ts', 'src/lib/confirm.ts', 'src/lib/components/ConfirmDialog.svelte', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts','src/lib/components/readerTabHelpers.ts',
         'src/lib/components/readerDocumentTools.ts','src/lib/components/readerCode.css',
         'src/lib/readerWorkspace.ts','src/lib/readerDocuments.ts','src/lib/readerDocumentScope.ts',
-        'src/lib/readerLibrary.ts','src/lib/readerCode.ts','src/lib/prism.ts','src/lib/privacy/remoteMedia.ts',
+        'src/lib/readerLibrary.ts','src/lib/readerCode.ts','src/lib/prism.ts', 'src/lib/prismGrammars.ts','src/lib/privacy/remoteMedia.ts',
         'src/lib/workspaces/bridge.ts',
         'src/styles/components/reader-tab.css',
         // The Reader says its words through the catalog, so the fixture carries the real i18n module.
-        'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
+        'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
     ]) {
         await mkdir(path.dirname(path.join(fixture,relative)),{recursive:true});
         await copyFile(path.join(frontend,relative),path.join(fixture,relative));
@@ -38,6 +38,7 @@ try {
     await writeFile(path.join(fixture,'loreWorkspace.js'),'export const openLoreSurface=()=>{};');
     await writeFile(path.join(fixture,'serverUrl.js'),`import {writable,get} from 'svelte/store';export const activeServerUrl=writable('https://one.example');export const getServerUrl=()=>get(activeServerUrl);`);
     await writeFile(path.join(fixture,'presenceIdentity.js'),`import {writable} from 'svelte/store';export const currentUser=writable({dbUserId:7});`);
+    await writeFile(path.join(fixture,'uploadLinkStore.js'),'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
         export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};
@@ -67,8 +68,8 @@ try {
         };
     `);
     await writeFile(path.join(fixture,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#app{height:100%;width:100%;margin:0}body{background:#101221;font-family:system-ui}:root{--text-secondary:#d8dbea;--surface-base:#e7e1d2;--text-warning:#ffcc44;--font-sans:system-ui;--accent:#7774e7}</style></head><body><div id="app"></div><script type="module" src="/main.js"></script></body></html>');
-    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
-    server=await createServer({configFile:false,root:fixture,plugins:[svelte({configFile:false})],resolve:{dedupe:['svelte'],alias:[...Object.entries(overrides).map(([find,name])=>({find,replacement:path.join(fixture,name)})),{find:'$lib',replacement:path.join(fixture,'src/lib')}]},optimizeDeps:{rolldownOptions:{tsconfig:false}},server:{host:'127.0.0.1',port:0,fs:{allow:[frontend]}},logLevel:'warn'});
+    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
+    server=await createServer({configFile:false,root:fixture,plugins:[svelte({configFile:false})],resolve:{dedupe:['svelte'],alias:[...Object.entries(overrides).map(([find,name])=>({find,replacement:path.join(fixture,name)})),{find:'$lib',replacement:path.join(fixture,'src/lib')}]},cacheDir:path.join(fixture,'.vite'),optimizeDeps:{entries:['main.js','src/**/*.{ts,svelte}'],rolldownOptions:{tsconfig:false}},server:{host:'127.0.0.1',port:0,fs:{allow:[frontend]}},logLevel:'warn'});
     await server.listen();const origin=server.resolvedUrls.local[0];
     browser=await chromium.launch({headless:false,executablePath:process.env.READER_CHROMIUM_PATH,args:['--no-sandbox']});
     const context=await browser.newContext({viewport:{width:1440,height:960},colorScheme:'dark',reducedMotion:'reduce'});

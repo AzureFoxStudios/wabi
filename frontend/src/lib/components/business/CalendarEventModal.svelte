@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import BaseModal from '$lib/components/BaseModal.svelte';
 	import type { CalendarEvent } from '$lib/business/types';
 	import SignatureRow from './SignatureRow.svelte';
 
@@ -25,37 +26,9 @@
 	export let closeModal: () => void;
 </script>
 
-<div
-	class="modal-overlay"
-	role="button"
-	tabindex="0"
-	on:click={closeModal}
-	on:keydown={(event) => {
-		const tag = (event.target as HTMLElement).tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-		if (event.key === 'Enter' || event.key === ' ') {
-			event.preventDefault();
-			closeModal();
-		}
-	}}
->
-	<div
-		class="modal"
-		role="button"
-		tabindex="0"
-		on:click|stopPropagation
-		on:keydown|stopPropagation={(event) => {
-			const tag = (event.target as HTMLElement).tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-			}
-		}}
-	>
-		<div class="modal-header">
-			<h2>{editingEvent?.recurring ? $_('cal.edit_series') : editingEvent ? $_('cal.edit_event') : $_('cal.add_event')}</h2>
-			<button class="close-btn" aria-label={$_('cal.close')} on:click={closeModal}>&times;</button>
-		</div>
+<BaseModal isOpen onClose={closeModal} size="md" closeLabel={$_('cal.close')} title={editingEvent?.recurring ? $_('cal.edit_series') : editingEvent ? $_('cal.edit_event') : $_('cal.add_event')}>
+	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
+	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={handleSubmit}>
 			{#if editingEvent?.recurring}<p>{$_('cal.series_note')}</p>{/if}
 			<div class="form-group">
@@ -155,5 +128,5 @@
 				</button>
 			</div>
 		</form>
-	</div>
-</div>
+	</div></div>
+</BaseModal>

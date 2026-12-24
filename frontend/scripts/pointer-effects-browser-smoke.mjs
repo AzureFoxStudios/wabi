@@ -1,6 +1,6 @@
 // Real Svelte components, real pointer events and a headful browser. Instrument
 // drawing only to observe pixels/lifetime; no account or backend is loaded.
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';
@@ -40,10 +40,18 @@ try {
 	const alive = data => data.overlay !== 'none' && (data.glow > 0 || data.canvases.some(canvas => canvas.display !== 'none' && canvas.count > 0));
 	const patterns = await page.evaluate(() => window.__pointerSmoke.patterns);
 	check(patterns.length === 40, 'all40 built-ins are present');
-	check(await page.locator('#feeler-pattern optgroup').evaluateAll(nodes => nodes.map(node => node.label)).then(names => ['Basics', 'Little Worlds', 'Connected Worlds'].every(name => names.includes(name))), 'settings keep all three families separate');
+	const picker = page.locator('#feeler-pattern');
+	const pick = async id => {
+		await picker.click();
+		await page.getByRole('menuitemradio', { name: patterns.find(pattern => pattern.id === id).name, exact: true }).click();
+	};
 	check(!(await stats()).enabled, 'pointer effects stay off until the person turns them on');
+	check(await picker.count() === 0, 'nothing to tune is shown while effects are off');
 	await page.getByRole('switch', { name: 'Enable pointer effects' }).click();
-	for (const [key, label] of [['intensity', 'Glow strength'], ['textureOpacity', 'Texture / effect strength'], ['radius', 'Radius'], ['patternScale', 'Spacing / pattern scale'], ['idleDelayMs', 'Idle delay'], ['fadeMs', 'Fade duration'], ['trailMs', 'Trail duration'], ['trailStrength', 'Trail strength']]) {
+	await picker.click();
+	check(await page.getByRole('menu').innerText().then(text => ['Basics', 'Little Worlds', 'Connected Worlds'].every(name => text.toLowerCase().includes(name.toLowerCase()))), 'settings keep all three families separate');
+	await page.keyboard.press('Escape');
+	for (const [key, label] of [['intensity', 'Glow strength'], ['textureOpacity', 'Pattern strength'], ['radius', 'Radius'], ['patternScale', 'Pattern size'], ['idleDelayMs', 'Idle delay'], ['fadeMs', 'Fade duration'], ['trailMs', 'Trail duration'], ['trailStrength', 'Trail strength']]) {
 		const before = (await stats()).settings[key];
 		await page.getByLabel(label, { exact: true }).focus(); await page.keyboard.press('ArrowRight');
 		check((await stats()).settings[key] > before, `${label} updates saved preferences through its real keyboard control`);
@@ -52,7 +60,7 @@ try {
 	check(!(await stats()).enabled, 'the settings switch disables the production host');
 	await page.getByRole('switch', { name: 'Enable pointer effects' }).click();
 	check((await stats()).enabled, 'the settings switch enables the production host');
-	await page.locator('#feeler-pattern').selectOption('maze');
+	await pick('maze');
 	for (const [key, label] of [['fieldDensity', 'Field density'], ['settleSpeed', 'Settle speed'], ['mazeCurve', 'Maze curve'], ['response', 'Pointer response']]) {
 		const before = (await stats()).settings[key];
 		await page.getByLabel(label, { exact: true }).focus(); await page.keyboard.press('ArrowRight');
@@ -62,14 +70,14 @@ try {
 	check((await stats()).settings.seed === 4242, 'the seed control saves an explicit arrangement');
 	await page.getByRole('button', { name: 'Reshuffle', exact: true }).click();
 	check((await stats()).settings.seed !== 4242, 'Reshuffle chooses a different layout seed');
-	await page.locator('#feeler-pattern').selectOption('water');
+	await pick('water');
 	await page.getByLabel('Material detail', { exact: true }).focus(); await page.keyboard.press('ArrowRight');
 	check((await stats()).settings.materialDetail > 1, 'Material detail updates through its relevant control');
 	await page.locator('aside').evaluate(element => { element.scrollTop = 0; });
 	await apply({ enabled: true, intensity: .05, textureOpacity: .4, radius: 260, patternScale: 1.2, idleDelayMs: 300, fadeMs: 1200, trailMs: 900, trailStrength: .65, seed: 104729, fieldDensity: 1, settleSpeed: 1, mazeCurve: .7, response: .65, materialDetail: 1 });
 	for (let i = 0; i < patterns.length; i++) {
 		const pattern = patterns[i];
-		await page.locator('#feeler-pattern').selectOption(pattern.id);
+		await pick(pattern.id);
 		await page.waitForTimeout(45); await move(980 + i % 3, 680 + i % 5);
 		const data = await stats();
 		const pixels = data.canvases.filter(canvas => canvas.display !== 'none').reduce((sum, canvas) => sum + canvas.count, 0);
@@ -78,7 +86,7 @@ try {
 		await page.screenshot({ path: resolve(output, `${String(i + 1).padStart(2, '0')}-${pattern.id}.png`), clip: { x: 560, y: 420, width: 820, height: 520 } });
 		patternResults.push({ id: pattern.id, name: pattern.name, pixels, screenshot: `${String(i + 1).padStart(2, '0')}-${pattern.id}.png` });
 	}
-	await page.locator('#feeler-pattern').selectOption('creatures'); await move();
+	await pick('creatures'); await move();
 	await page.screenshot({ path: resolve(output, 'pointer-effects-settings.png') });
 	await apply({ textureOpacity: .16, intensity: .05, radius: 190, patternScale: 1, idleDelayMs: 90, fadeMs: 520, trailMs: 280, trailStrength: .5 });
 	for (const pattern of ['triangles', 'creatures', 'tabletop', 'lattice', 'climb-route', 'water', 'sand']) {
@@ -96,7 +104,7 @@ try {
 	data = await stats(); check(!alive(data) && data.frames === idleFrames, 'settings changes while idle do not create pointer activity', data);
 	await apply({ enabled: false }); await apply({ pattern: 'dots', radius: 200 }); await move(); data = await stats();
 	check(!alive(data) && data.pending === 0, 'disabled effects remain asleep during movement and settings changes', data);
-	check(await page.locator('#feeler-pattern').isDisabled(), 'effect picker is disabled while effects are off');
+	check(await picker.count() === 0, 'the effect picker goes away while effects are off');
 	await apply({ enabled: true, pattern: 'dots', idleDelayMs: 300, fadeMs: 600, trailMs: 600 }); await move();
 	await page.evaluate(() => window.dispatchEvent(new Event('blur'))); const afterBlur = await stats(); await page.waitForTimeout(80); data = await stats();
 	check(!alive(data) && data.pending === 0 && data.frames === afterBlur.frames, 'blur cancels pending frames and never resurrects the effect', data);
@@ -110,10 +118,21 @@ try {
 
 	await apply({ pattern: 'water', idleDelayMs: 90, fadeMs: 520, trailMs: 500 });
 	const beforeDemo = JSON.stringify((await stats()).settings);
-	await page.getByRole('button', { name: 'Draw a sample sweep' }).click(); await page.waitForTimeout(100);
-	check((await stats()).running && await page.getByRole('button', { name: 'Stop sample sweep' }).count() === 1, 'settings sample button starts a visible sweep with Stop state');
-	await page.getByRole('button', { name: 'Stop sample sweep' }).click(); data = await stats();
-	check(!data.running && !alive(data), 'Stop sample sweep cancels the demo and clears its tail', data);
+	// A sweep ends by itself after 1.1 s, and the same button then starts the next one. On a busy machine
+	// click() alone takes longer than that, so the mouse rests on the button and only presses it.
+	const spot = await page.getByRole('button', { name: 'Draw a sample sweep' }).boundingBox();
+	await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2);
+	await page.evaluate(() => addEventListener('click', event => { window.__pressed = event.target.closest('button')?.textContent.trim(); }, true));
+	const press = async () => { await page.mouse.down(); await page.mouse.up(); return page.evaluate(() => window.__pressed); };
+	let shown, pressed;
+	for (let attempt = 0; attempt < 8 && pressed !== 'Stop sample sweep'; attempt++) {
+		await page.keyboard.press('Escape'); await page.waitForTimeout(50);
+		check(await press() === 'Draw a sample sweep', 'the sample button is ready for a sweep'); await page.waitForTimeout(100);
+		shown = await page.evaluate(() => window.__pointerSmoke.stats().running && [...document.querySelectorAll('button')].filter(button => button.textContent.trim() === 'Stop sample sweep').length === 1);
+		pressed = await press(); data = await stats();
+	}
+	check(shown, 'settings sample button starts a visible sweep with Stop state');
+	check(pressed === 'Stop sample sweep' && !data.running && !alive(data), 'Stop sample sweep cancels the demo and clears its tail', { pressed, ...data });
 	await page.getByRole('button', { name: 'Draw a sample sweep' }).click(); await page.waitForTimeout(70); await page.mouse.move(1100, 780); await page.waitForTimeout(50); data = await stats();
 	check(!data.running && data.glowRect && Math.abs(data.glowRect.x + data.settings.radius - 1100) < 2, 'real mouse takes over sample sweep at the exact physical position', data);
 	check(data.canvases.every(canvas => canvas.display === 'none' || canvas.rect.x > 600), 'real takeover starts a new stroke without connecting to the artificial settings trail', data);

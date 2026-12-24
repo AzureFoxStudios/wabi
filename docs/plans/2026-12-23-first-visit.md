@@ -1,0 +1,113 @@
+# The first visit: fewer files, and all at once
+
+Date: 23 December 2026. On the audit branch's work, not in `main`, not live. Built by an AI agent; a second one looked for ways to break it.
+
+## In plain words
+
+Opening Wabi for the first time was slow, mostly because the browser learned about its files bit by bit and fetched hundreds of small ones. On a middling phone line the sign-in page can now be used after about 1.2 seconds instead of 2.7, and a message can be written about 2.5 seconds after opening instead of 7.3. Later visits are not slower, and behind HTTPS on a slow line they are several times faster.
+
+A bug came to light on the way and is repaired: **without a connection the web app did not start on a real server.**
+
+## The numbers
+
+| Line | Screen | Visit | Time before | Time after | Files | kB |
+|---|---|---|---|---|---|---|
+| Direct, slow | sign-in page | first | 2.72 s (2.69–2.74) | **1.23 s** (1.20–1.27) | 138 → 21 | 763 → 424 |
+| Direct, slow | sign-in page | second | 0.28 s (0.26–0.31) | **0.22 s** (0.21–0.24) | 1 → 2 | 13 → 21 |
+| Direct, slow | message field | first | 7.26 s (7.20–7.30) | **2.55 s** (2.53–2.58) | 326 → 44 | 1498 → 1036 |
+| Direct, slow | message field | second | 0.64 s (0.62–0.72) | **0.59 s** (0.53–0.63) | 20 → 22 | 29 → 30 |
+| Direct, fast | sign-in page | first | 0.49 s (0.47–0.51) | **0.28 s** (0.23–0.32) | 139 → 21 | 765 → 424 |
+| Direct, fast | sign-in page | second | 0.19 s (0.19–0.28) | **0.16 s** (0.14–0.17) | 3 → 4 | 21 → 29 |
+| Direct, fast | message field | first | 1.27 s (1.26–1.34) | **0.56 s** (0.54–0.59) | 326 → 50 | 1498 → 1096 |
+| Direct, fast | message field | second | 0.40 s (0.38–0.44) | **0.34 s** (0.33–0.38) | 16 → 23 | 27 → 34 |
+| HTTPS, slow | sign-in page | first | 1.97 s (1.96–1.98) | **1.20 s** (1.18–1.25) | 137 → 18 | 696 → 394 |
+| HTTPS, slow | sign-in page | second | 1.48 s (1.47–1.50) | **0.29 s** (0.27–0.30) | 3 → 1 | 15 → 7 |
+| HTTPS, slow | message field | first | 6.04 s (5.92–6.16) | **2.92 s** (2.88–2.98) | 328 → 62 | 1356 → 1111 |
+| HTTPS, slow | message field | second | 4.87 s (4.80–4.91) | **0.81 s** (0.73–0.85) | 23 → 29 | 17 → 41 |
+| HTTPS, fast | sign-in page | first | 0.40 s (0.38–0.45) | **0.31 s** (0.25–0.37) | 138 → 21 | 703 → 420 |
+| HTTPS, fast | sign-in page | second | 0.37 s (0.34–0.51) | **0.20 s** (0.18–0.29) | 3 → 3 | 15 → 15 |
+| HTTPS, fast | message field | first | 1.02 s (1.00–1.05) | **0.60 s** (0.53–0.66) | 328 → 56 | 1356 → 1110 |
+| HTTPS, fast | message field | second | 1.10 s (1.05–1.23) | **0.45 s** (0.42–0.59) | 21 → 25 | 17 → 41 |
+
+Middle value of the rounds, with the shortest and longest. Five rounds for the sign-in page; three or four for the message field, because the made-up sign-in ran out after fifteen minutes in both versions (the script signs in anew for each round now). Files and kB are what came over the line until then. The first screen of a second visit asks for a few more kilobytes than before in some rows; that is one picture or a few answers more or less that made it in time.
+
+On the direct slow line the old version lost what was typed once on every second visit. The new one never did.
+
+"Direct" is HTTP/1.1 straight to the server. "HTTPS" is what a reverse proxy does: HTTP/2, a real host name and the service worker (the part that keeps an offline copy). On `127.0.0.1` the app switches that part off, so a measurement there cannot see it.
+
+"Slow" is 4 megabits a second down, 1 up, 80 ms there and back. "Fast" is 100 down, 40 up, 10 ms.
+
+## How it was measured
+
+`scripts/first-visit/measure.mjs`, with a release build of each version, by turns, on one machine (4 cores) with nothing else running:
+
+```bash
+node scripts/first-visit/measure.mjs --program before=OLD_SERVER --program after=NEW_SERVER --rounds 5
+```
+
+The other work of the audit branch was merged after the measurement. With it the sign-in page needs 353 kB by the check below.
+
+- The time runs from opening the address until one can click in the field and type. The page itself notes it, in every drawn frame.
+- **Only text that stays counts.** While the rooms had not arrived, the old version showed a field that lost what was typed. The script types again then, and counts from there.
+- The made-up member has finished the welcome page. A new member lands on that page first; the message field that `scripts/update-rehearsal/first-visit.mjs` times is only a flash before it. That script and this one agree within 0.2 seconds all the same.
+- Before is `8f1f43e`, after is `f1c1ba2`. Both use `xlsx` 0.18.5 from npm in place of the pinned package, because its address could not be reached. It is not among the files counted here.
+
+## Where the time went
+
+Found with `--trace`, which prints when each file was asked for and when it was there.
+
+| Cause | Cost on the slow line | What was done |
+|---|---|---|
+| 21 code-colouring grammars, one after another, before the app was even asked for | about 1.9 s after signing in | one file, fetched beside the app |
+| nearly every shared piece of code was a file of its own: 145 files before sign-in; HTTP/1.1 fetches six at a time | most of the rest | grouped: 14 files for the sign-in page |
+| the browser learned of files step by step (page, then start, then sign-in page, then app) | one round trip each | the page names them all in its first lines; for somebody signed in, the app's too |
+| all of the English text on the sign-in page | about 0.3 s | only the parts used there; the rest comes with the app |
+| files compressed anew for every request, quickly and not well | a sixth more to load | compressed once, when built |
+| the offline copy was never found again | every file asked for on each later visit | see below |
+| the offline copy started at once and took the line from the page | hidden on `127.0.0.1` | it starts when the page is quiet, and takes over what is loaded already |
+
+So it was not only the number of files. The chain of grammars alone was a quarter of the wait for the message field.
+
+When somebody starts to type on the sign-in page, the app behind it starts to load. A visitor who only looks does not load it that way.
+
+## The start without a connection
+
+The server answers with `Vary: Origin`: "this answer depends on who asks". Browsers send `Origin` for scripts and not for the copies the service worker makes, so the worker found none of its own copies. Shown with a real server: 90 files failed and the page stayed empty. The check in the repository passed, because its small test server did not send that header. It sends it now.
+
+Repaired in both places: the worker ignores the header for build files, and the server no longer sends it for them. Build files are public and the same for everybody. Answers of the API and uploads keep their headers; a test holds that.
+
+## What guards it
+
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `ci.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
+- `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
+- A server test for the compressed files and their headers.
+
+## What the second agent proved, and what was done
+
+- One lost stylesheet opened the app without its styles, until a reload. Files of the app are asked for again twice now, styles included.
+- One lost language file left text keys on `/privacy`, `/terms` and other pages opened directly. Asked for again now.
+- A script lost once stayed lost in Chrome 151, however often it was asked for again: the browser remembers a failed import, and
+  also a failed preload, until the page is reloaded. Chrome 158 forgets a failed import. So `src/app.html` gets the app's files with plain
+  requests, which leave no such mark, and `+page.svelte` imports them only when all are there. Measured again on a slow line: the
+  same time and the same amount, and no file comes twice. Screens that are opened later still ask for a reload when their file is lost.
+- With session storage blocked, no rooms appeared. An older fault that only showed with the new order; repaired.
+
+It confirmed that an open page goes on when the server is replaced, old to new and new to old. Notes, opened for the first time in a page of the old version, says that it could not be loaded, as before.
+
+The styles of every element were compared between both versions on 19 screens at two widths: no difference.
+
+## Chosen without asking
+
+- **No message field before the rooms have arrived,** and none on a server without rooms. What was typed there was lost.
+- **The offline copy leaves out the older font formats** (woff, ttf). Every browser that can keep the copy reads the newer one.
+- **Build files are no longer given to other websites** (no CORS headers). Nothing used that.
+- The server program grows by about 4 MB for the compressed files.
+- The desktop app is not grouped; it reads from its own disk. Its build was made and its pages opened in a browser.
+
+## Not tried, not done
+
+- A real phone, Firefox, Safari, the packaged desktop app, a real proxy (nginx, Caddy, a tunnel).
+- Guest sign-in, a custom brand in the browser, sheets, documents and the whiteboard with real files, each page of Admin.
+- The sign-in page still carries the code for the live connection and calls, roughly 100 kB. Taking it out means changing how the first page, the layout and the sign-in form share it.
+- When a file never arrives and never fails, the person stays on the sign-in page without a word. Not compared with the old version.
+- With all browser storage blocked, Wabi does not start. The same before.

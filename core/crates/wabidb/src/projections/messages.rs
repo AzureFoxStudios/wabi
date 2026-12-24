@@ -7,6 +7,8 @@ use crate::projections::query::{apply_limit, MessagesFilter, QueryableProjection
 use crate::projections::read_model::{self, Table};
 use serde::{Deserialize, Serialize};
 
+pub use crate::domain::MessageExtras;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileAttachmentRecord {
     pub file_url: String,
@@ -34,6 +36,63 @@ pub struct MessageRecord {
     /// (defaults to `vec![]` during decode).
     #[serde(default)]
     pub files: Vec<FileAttachmentRecord>,
+    /// Pin, reply, GIF, emoji and marked references; version 2 of the layout.
+    #[serde(default)]
+    pub extras: MessageExtras,
+}
+
+/// Version 1 of the layout, and the last one written without a header. Never
+/// change it. Borrows when encoding, owns when decoding.
+#[derive(Serialize)]
+struct MessageRecordV1Ref<'a> {
+    message_id: &'a str,
+    channel_id: &'a str,
+    author_user_id: u64,
+    author_device_id: &'a str,
+    created_at_micros: i64,
+    encrypted_body_ref: &'a str,
+    idempotency_key: &'a Option<String>,
+    edit_history: &'a [(i64, String)],
+    edited_at_micros: Option<i64>,
+    is_deleted: bool,
+    is_spoiler: bool,
+    files: &'a [FileAttachmentRecord],
+}
+
+#[derive(Deserialize)]
+struct MessageRecordV1 {
+    message_id: String,
+    channel_id: String,
+    author_user_id: u64,
+    author_device_id: String,
+    created_at_micros: i64,
+    encrypted_body_ref: String,
+    idempotency_key: Option<String>,
+    edit_history: Vec<(i64, String)>,
+    edited_at_micros: Option<i64>,
+    is_deleted: bool,
+    is_spoiler: bool,
+    files: Vec<FileAttachmentRecord>,
+}
+
+impl From<MessageRecordV1> for MessageRecord {
+    fn from(v1: MessageRecordV1) -> Self {
+        Self {
+            message_id: v1.message_id,
+            channel_id: v1.channel_id,
+            author_user_id: v1.author_user_id,
+            author_device_id: v1.author_device_id,
+            created_at_micros: v1.created_at_micros,
+            encrypted_body_ref: v1.encrypted_body_ref,
+            idempotency_key: v1.idempotency_key,
+            edit_history: v1.edit_history,
+            edited_at_micros: v1.edited_at_micros,
+            is_deleted: v1.is_deleted,
+            is_spoiler: v1.is_spoiler,
+            files: v1.files,
+            extras: MessageExtras::default(),
+        }
+    }
 }
 
 /// Pre-`is_spoiler` schema, used as a fallback so messages written before
@@ -76,7 +135,7 @@ impl From<MessageRecord> for crate::domain::Message {
             author_display_name: None,
             author_device_id: r.author_device_id,
             content: r.encrypted_body_ref,
-            message_type: "text".to_string(),
+            message_type: r.extras.message_type(!r.files.is_empty()).to_string(),
             created_at_micros: r.created_at_micros,
             edited_at_micros: r.edited_at_micros,
             commit_seq: 0,
@@ -91,6 +150,7 @@ impl From<MessageRecord> for crate::domain::Message {
                     file_size: f.file_size,
                 })
                 .collect(),
+            extras: r.extras,
         }
     }
 }
@@ -118,6 +178,7 @@ impl From<crate::domain::Message> for MessageRecord {
                     file_size: f.file_size,
                 })
                 .collect(),
+            extras: m.extras,
         }
     }
 }
@@ -125,8 +186,30 @@ impl From<crate::domain::Message> for MessageRecord {
 /// Versioned durable layout of [`MessageRecord`]; see `format::versioned`.
 const FORMAT: RecordFormat = RecordFormat::new(*b"MESG", "messages projection");
 
+/// Version 2 is written only for a message that has something in `extras`.
+/// Every other message keeps the version-1 bytes it always had, so a replay of
+/// an older log still produces the rows an older build saved.
 pub fn encode_record(r: &MessageRecord) -> Vec<u8> {
-    versioned::encode_v1(&FORMAT, r)
+    if !r.extras.is_empty() {
+        return versioned::encode(&FORMAT, 2, r);
+    }
+    versioned::encode_v1(
+        &FORMAT,
+        &MessageRecordV1Ref {
+            message_id: &r.message_id,
+            channel_id: &r.channel_id,
+            author_user_id: r.author_user_id,
+            author_device_id: &r.author_device_id,
+            created_at_micros: r.created_at_micros,
+            encrypted_body_ref: &r.encrypted_body_ref,
+            idempotency_key: &r.idempotency_key,
+            edit_history: &r.edit_history,
+            edited_at_micros: r.edited_at_micros,
+            is_deleted: r.is_deleted,
+            is_spoiler: r.is_spoiler,
+            files: &r.files,
+        },
+    )
 }
 
 pub fn decode_record(buf: &[u8]) -> Result<MessageRecord> {
@@ -140,19 +223,20 @@ pub fn decode_record_lenient(buf: &[u8]) -> Result<MessageRecord> {
         &FORMAT,
         buf,
         |version, body| match version {
-            1 => Some(versioned::payload(&FORMAT, body)),
+            1 => Some(versioned::payload::<MessageRecordV1>(&FORMAT, body).map(MessageRecord::from)),
+            2 => Some(versioned::payload(&FORMAT, body)),
             _ => None,
         },
         decode_unversioned,
     )
 }
 
-/// Unversioned bytes: the current layout, falling back to the pre-`is_spoiler`
+/// Unversioned bytes: the version-1 layout, falling back to the pre-`is_spoiler`
 /// schema so records written before the field existed still load (with
 /// `is_spoiler` defaulting to `false`).
 fn decode_unversioned(buf: &[u8]) -> Result<MessageRecord> {
-    match postcard::from_bytes::<MessageRecord>(buf) {
-        Ok(r) => Ok(r),
+    match postcard::from_bytes::<MessageRecordV1>(buf) {
+        Ok(r) => Ok(r.into()),
         Err(_) => {
             let v0 = postcard::from_bytes::<MessageRecordV0>(buf).map_err(|e| {
                 crate::error::WabiError::Corrupt {
@@ -173,6 +257,7 @@ fn decode_unversioned(buf: &[u8]) -> Result<MessageRecord> {
                 is_deleted: v0.is_deleted,
                 is_spoiler: false,
                 files: vec![],
+                extras: Default::default(),
             })
         }
     }
@@ -465,7 +550,7 @@ impl MessagesProjection {
         let prefix = channel_prefix(channel_id);
         let upper = prefix_successor(&prefix);
 
-        let mut results_rev: Vec<MessageRecord> = Vec::with_capacity(limit);
+        let mut results_rev: Vec<MessageRecord> = Vec::new();
         let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         state.read_model().read(|conn| {
             read_model::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
@@ -537,7 +622,7 @@ impl MessagesProjection {
             target: limit.saturating_add(1),
             timestamp: None,
             bucket: std::collections::BTreeMap::new(),
-            messages: Vec::with_capacity(limit.saturating_add(1)),
+            messages: Vec::new(),
         };
         state.read_model().read(|conn| {
             read_model::scan(conn, Table::MessageVersions, &lower, Some(&upper), !after, |_key, value| {
@@ -545,6 +630,25 @@ impl MessagesProjection {
             })
         })?;
         Ok(page.finish(limit))
+    }
+
+    /// The ids of a channel's pinned messages that are not deleted. Reads every
+    /// message of the channel: no index holds pins.
+    pub fn pinned_message_ids(state: &ProjectionState, channel_id: &str) -> Result<Vec<String>> {
+        let prefix = channel_prefix(channel_id);
+        let upper = prefix_successor(&prefix);
+        let mut ids = Vec::new();
+        state.read_model().read(|conn| {
+            read_model::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
+                if let Ok(record) = decode_record(value) {
+                    if record.extras.is_pinned && !record.is_deleted {
+                        ids.push(record.message_id);
+                    }
+                }
+                Ok(true)
+            })
+        })?;
+        Ok(ids)
     }
 
     /// Select expired records before applying a batch limit. A busy channel's
@@ -594,6 +698,58 @@ impl MessagesProjection {
             })
         })?;
         Ok(records)
+    }
+
+    /// For each uploaded file in `names`: whether a message other than
+    /// `except_message_id`, in any room, still names it: as a file, or in its
+    /// text, picture or marked references. Only the latest version of a message counts and only
+    /// while it is not deleted. A row that names the file and cannot be read is
+    /// an error, which the caller must take as "in use".
+    ///
+    /// Text of an encrypted room is unreadable here. The files of an encrypted
+    /// message are named outside its envelope, so those are seen.
+    pub fn live_messages_naming_uploads(
+        state: &ProjectionState,
+        names: &crate::projections::upload_uses::Names,
+        except_message_id: &str,
+    ) -> Result<Vec<bool>> {
+        Self::live_messages_naming_uploads_outside(state, names, except_message_id, &[])
+    }
+
+    /// The same, and a message in one of `except_rooms` does not count either:
+    /// deleting a room takes it off the list and leaves its messages stored.
+    pub fn live_messages_naming_uploads_outside(
+        state: &ProjectionState,
+        names: &crate::projections::upload_uses::Names,
+        except_message_id: &str,
+        except_rooms: &[String],
+    ) -> Result<Vec<bool>> {
+        let mut used = vec![false; names.all().len()];
+        state.read_model().read(|conn| {
+            read_model::scan(conn, Table::Messages, &[], None, false, |_key, value| {
+                // Almost every row ends here, without being decoded.
+                let mut found = names.found_in(value);
+                found.retain(|&at| !used[at]);
+                if found.is_empty() {
+                    return Ok(true);
+                }
+                let record = decode_record(value)?;
+                if record.is_deleted || record.message_id == except_message_id || except_rooms.contains(&record.channel_id) {
+                    return Ok(true);
+                }
+                for at in found {
+                    let name = names.all()[at].as_str();
+                    used[at] = record.files.iter().any(|file| crate::projections::upload_uses::address_ends_in(&file.file_url, name))
+                        || std::iter::once(&record.encrypted_body_ref)
+                            .chain(&record.extras.gif_url)
+                            .chain(&record.extras.emoji_url)
+                            .chain(&record.extras.entities_json)
+                            .any(|text| text.contains(name));
+                }
+                Ok(used.contains(&false))
+            })
+        })?;
+        Ok(used)
     }
 
     /// Remove all soft-deleted messages: their latest row and every stored
@@ -909,6 +1065,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }
     }
 
@@ -935,6 +1092,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let buf = encode_record(&r);
         let decoded = decode_record(&buf).unwrap();
@@ -999,7 +1157,22 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }
+    }
+
+    // Memory set aside for the number asked for ended in "capacity overflow" here.
+    #[test]
+    fn asking_for_far_more_rows_than_exist_sets_aside_no_memory() {
+        let state = ProjectionState::new();
+        for seq in 1..=3u64 {
+            let record = base_record(&format!("msg_{seq:x}"), "ch_few", 1_000 + seq as i64);
+            MessagesProjection.apply(&make_event(seq, "message_created", &record), &state).unwrap();
+        }
+        let tail = MessagesProjection::list_messages_tail(&state, "ch_few", usize::MAX, false).unwrap();
+        assert_eq!(tail.len(), 3);
+        let page = MessagesProjection::list_messages_page(&state, "ch_few", MessagePageCursor::Latest, usize::MAX).unwrap();
+        assert_eq!((page.messages.len(), page.has_more), (3, false));
     }
 
     // t_ee2420fe acceptance: tail query returns the newest N live messages
@@ -1105,6 +1278,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
 
         let event = make_event(1, "message_created", &r);
@@ -1150,6 +1324,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let create_event = make_event(1, "message_created", &r);
         proj.apply(&create_event, &state).unwrap();
@@ -1249,6 +1424,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let event = make_event(1, "message_created", &r);
         proj.apply(&event, &state).unwrap();
@@ -1285,6 +1461,7 @@ mod tests {
                 is_deleted: false,
                 is_spoiler: false,
                 files: vec![],
+                extras: Default::default(),
             };
             proj.apply(&make_event(seq, "message_created", &r), &state)
                 .unwrap();
@@ -1608,6 +1785,7 @@ mod tests {
             is_deleted: deleted,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         }
     }
 
@@ -2072,8 +2250,88 @@ mod tests {
         println!("generation {} rows {stored}", read_model::READ_MODEL_GENERATION);
         assert_eq!(
             (read_model::READ_MODEL_GENERATION, stored.as_str()),
-            (4, "8bd61196391107fb6ace5af422a2520b1d22b618b4a0eeac30280933c9c33dca"),
+            (5, "8bd61196391107fb6ace5af422a2520b1d22b618b4a0eeac30280933c9c33dca"),
             "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
         );
+    }
+
+    #[test]
+    fn a_file_is_in_use_while_another_live_message_names_it() {
+        let state = ProjectionState::new();
+        let named = |id: &str, channel: &str, urls: &[&str], text: &str| {
+            let mut record = base_record(id, channel, 1_000);
+            record.encrypted_body_ref = text.into();
+            record.files = urls.iter().map(|url| FileAttachmentRecord {
+                file_url: (*url).into(), file_name: "a.png".into(), file_size: 1,
+            }).collect();
+            record
+        };
+        let apply = |seq: u64, kind: &str, record: &MessageRecord| {
+            MessagesProjection.apply(&make_event(seq, kind, record), &state).unwrap();
+        };
+        let uses = |name: &str, except: &str| {
+            MessagesProjection::live_messages_naming_uploads(&state, &names(name), except).unwrap()[0]
+        };
+        let mut first = named("first", "room-a", &["/uploads/a.png"], "");
+        let mut second = named("second", "room-b", &["/uploads/a.png?lk=1"], "");
+        apply(1, "message_created", &first);
+        assert!(!uses("a.png", "first"), "the excepted message is no use");
+        assert!(uses("a.png", "other"));
+        apply(2, "message_created", &second);
+        assert!(uses("a.png", "first"), "another room, and an address with a query");
+        assert!(!uses("other.png", "first"));
+        // Edited, then deleted: neither the older row nor any other counts.
+        second.encrypted_body_ref = "new words".into();
+        second.edit_history = vec![(1_000, "/uploads/a.png".into())];
+        apply(3, "message_edited", &second);
+        assert!(uses("a.png", "first"));
+        second.is_deleted = true;
+        apply(4, "message_deleted", &second);
+        assert!(!uses("a.png", "first"));
+        first.is_deleted = true;
+        apply(5, "message_deleted", &first);
+        assert!(!uses("a.png", ""));
+        // A pasted address, and a file whose name only ends the same.
+        apply(6, "message_created", &named("text", "room-b", &[], "look: https://chat.example/uploads/a.png"));
+        assert!(uses("a.png", ""));
+        apply(7, "message_created", &named("near", "room-b", &["/uploads/extra-b.png"], ""));
+        assert!(!uses("b.png", ""));
+        // The app shows an attachment with any of these addresses.
+        for (n, address) in ["https://chat.example/uploads/c1.png", "uploads/c2.png", "//uploads/c3.png?v=2", "c4.png"].iter().enumerate() {
+            apply(8 + n as u64, "message_created", &named(&format!("odd{n}"), "room-b", &[address], ""));
+            assert!(uses(&format!("c{}.png", n + 1), ""), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_message_in_a_left_out_room_is_no_use_and_one_elsewhere_is() {
+        let state = ProjectionState::new();
+        for (seq, room, name) in [(1, "room-r", "a.png"), (2, "room-s", "b.png"), (3, "room-r", "b.png")] {
+            let mut record = base_record(&format!("m{seq}"), room, 1_000);
+            record.encrypted_body_ref = format!("/uploads/{name}");
+            MessagesProjection.apply(&make_event(seq, "message_created", &record), &state).unwrap();
+        }
+        let used = |name: &str, rooms: &[&str]| {
+            let rooms: Vec<String> = rooms.iter().map(|room| room.to_string()).collect();
+            MessagesProjection::live_messages_naming_uploads_outside(&state, &names(name), "", &rooms).unwrap()[0]
+        };
+        assert!(!used("a.png", &["room-r"]));
+        assert!(used("b.png", &["room-r"]), "a second room has it too");
+        assert!(!used("b.png", &["room-r", "room-s"]));
+        assert!(used("a.png", &[]));
+    }
+
+    fn names(name: &str) -> crate::projections::upload_uses::Names {
+        crate::projections::upload_uses::Names::new(vec![name.into()]).unwrap()
+    }
+
+    #[test]
+    fn a_row_that_names_the_file_and_cannot_be_read_is_an_error() {
+        let state = ProjectionState::new();
+        state.read_model().write(|conn| {
+            read_model::put_message(conn, b"key", "room", "broken", 1, b"\xffnot a record /uploads/a.png")
+        }).unwrap();
+        assert!(MessagesProjection::live_messages_naming_uploads(&state, &names("a.png"), "").is_err());
+        assert!(!MessagesProjection::live_messages_naming_uploads(&state, &names("b.png"), "").unwrap()[0]);
     }
 }

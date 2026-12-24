@@ -1,3 +1,4 @@
+import { shownUrl } from './fileLinks/uploadLinkStore';
 import { marked } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).
@@ -71,8 +72,37 @@ const languageAliases: Record<string, string> = {
   'rs': 'rust',
 };
 
+/** Every element name of HTML, and `image`, which browsers read as `img`. A person who writes <name> or List<String> means the words. */
+const HTML_ELEMENTS = new Set(('a abbr address area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code col colgroup '
+	+ 'data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure font footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html '
+	+ 'i iframe image img input ins kbd label legend li link main map mark math menu meta meter nav noscript object ol optgroup option output p param picture pre progress '
+	+ 'q rp rt ruby s samp script search section select slot small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead '
+	+ 'time title tr track tt u ul var video wbr').split(' '));
+
+/**
+ * What looks like a tag and is none stays readable. A name is taken whole, and a tag ends before the
+ * next one begins: otherwise a message of very many `<` stops the page of everybody who sees it.
+ */
+export const unknownTagsAsText = (html: string): string => html.replace(/<\/?(?=([a-z][\w-]*))\1[^<>]*>/gi,
+	(tag, name) => (HTML_ELEMENTS.has(name.toLowerCase()) ? tag : escapeHtml(tag)));
+
+/** Set for one parse: whether this surface draws tables, or shows them as they were written. */
+let drawsTables = false;
+
 // Custom renderer for code blocks with syntax highlighting
 const renderer = {
+  /** The sanitizer drops a tag it does not know and says nothing: what is no HTML stays readable. */
+  html(token: any) {
+    return unknownTagsAsText(String(token.text));
+  },
+  /** A form field does not pass the sanitizer, and done and open tasks would look alike. */
+  checkbox(token: any) {
+    return token.checked ? '☑ ' : '☐ ';
+  },
+  /** Without this the sanitizer takes the table away and runs its cells together. */
+  table(token: any) {
+    return drawsTables ? (false as unknown as string) : `<pre><code>${escapeHtml(String(token.raw).trimEnd())}</code></pre>`;
+  },
   code(token: any) {
     const code = token.text;
     let lang = token.lang;
@@ -367,6 +397,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// First, parse markdown - use parseInline for single-line or parse for multi-line
 	let html: string;
 	try {
+		drawsTables = options.allowTables === true;
 		const result = marked.parse(text, { async: false });
 		html = typeof result === 'string' ? result : String(result);
 	} catch (e) {
@@ -379,12 +410,12 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	html = html.replace(/:([a-zA-Z0-9_+-]+):/g, (match, emoteName) => {
 		const emote = emotes.get(emoteName);
 		if (emote && isSafeUrl(emote.url)) {
-			return `<img src="${escapeHtml(emote.url)}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;
+			return `<img src="${escapeHtml(shownUrl(emote.url))}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;
 		}
 		// If not an emote, check if it's an emoji (O(1) Map lookup)
 		const emoji = emojiByName.get(emoteName);
 		if (emoji && isSafeUrl(emoji.url)) {
-			return `<img src="${escapeHtml(emoji.url)}" alt=":${escapeHtml(emoji.name)}:" class="emoji-inline" title=":${escapeHtml(emoji.name)}:">`;
+			return `<img src="${escapeHtml(shownUrl(emoji.url))}" alt=":${escapeHtml(emoji.name)}:" class="emoji-inline" title=":${escapeHtml(emoji.name)}:">`;
 		}
 		return match; // Return original if neither emote nor emoji found
 	});

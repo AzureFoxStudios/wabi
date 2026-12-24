@@ -158,6 +158,23 @@ impl UploadRegistry {
         })
     }
 
+    /// Make the private folder for bytes that are still arriving. The registry is
+    /// saved before the first of them: a server stopped in its first upload would
+    /// otherwise find files without a registry and refuse to start.
+    pub async fn prepare_staging(&self, uploads_dir: &Path) -> io::Result<PathBuf> {
+        {
+            let guard = self.inner.write().await;
+            match tokio::fs::symlink_metadata(&self.data_path).await {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => self.persist_locked(&guard).await?,
+                Err(error) => return Err(error),
+            }
+        }
+        let staging_dir = uploads_dir.join(".tmp");
+        tokio::fs::create_dir_all(&staging_dir).await?;
+        Ok(staging_dir)
+    }
+
     /// Record ownership of an uploaded file.
     ///
     /// The caller must not report a successful upload when this write fails.
@@ -224,8 +241,7 @@ impl UploadRegistry {
                 "upload filename must be one path component",
             ));
         }
-        let staging_dir = uploads_dir.join(".tmp");
-        tokio::fs::create_dir_all(&staging_dir).await?;
+        let staging_dir = self.prepare_staging(uploads_dir).await?;
         let staging_path = registry_staging_path(&staging_dir, filename);
         let result = async {
             match tokio::fs::OpenOptions::new()
@@ -337,23 +353,83 @@ impl UploadRegistry {
         engine: &WabiDbEngine,
         actor_user_id: u64,
     ) -> io::Result<bool> {
-        if !revocation_projection::valid_filename(filename) {
+        let newly_inserted = !self.is_revoked(filename).await;
+        self.revoke_all(&[filename.to_owned()], engine, actor_user_id).await?;
+        Ok(newly_inserted)
+    }
+
+    /// Several denials. With an error some of them may be saved
+    /// (`is_closed_for_good`); the denial in memory holds for all.
+    pub async fn revoke_all(&self, filenames: &[String], engine: &WabiDbEngine, actor_user_id: u64) -> io::Result<()> {
+        if !filenames.iter().all(|name| revocation_projection::valid_filename(name)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid upload filename",
             ));
         }
         let mut guard = self.inner.write().await;
-        let newly_inserted = guard.revoked.insert(filename.to_string());
-        if engine
-            .projection_state()
-            .get(revocation_projection::INDEX, filename.as_bytes())
-            .is_none()
-        {
-            commit_revocation(engine, filename, actor_user_id).await?;
+        guard.revoked.extend(filenames.iter().cloned());
+        let unsaved: Vec<&str> = filenames.iter().map(String::as_str).filter(|name| !revocation_is_saved(engine, name)).collect();
+        if !unsaved.is_empty() {
+            commit_revocations(engine, &unsaved, actor_user_id).await?;
         }
-        self.persist_locked(&guard).await?;
-        Ok(newly_inserted)
+        self.persist_locked(&guard).await
+    }
+
+    /// Whether the denial is saved in the database, not only held in memory.
+    pub fn is_closed_for_good(&self, filename: &str, engine: &WabiDbEngine) -> bool {
+        revocation_is_saved(engine, filename)
+    }
+
+    /// The files recorded as uploaded to one of `rooms` that still open.
+    pub async fn open_files_of_rooms(&self, rooms: &[String]) -> Vec<String> {
+        let guard = self.inner.read().await;
+        let mut names: Vec<String> = guard.files.values()
+            .filter(|file| file.channel_id.as_ref().is_some_and(|room| rooms.contains(room)) && !guard.revoked.contains(&file.filename))
+            .map(|file| file.filename.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Erase the bytes of a file that is closed for good. `Ok(false)`: nothing was
+    /// there. `before` runs when there is something to erase, and an error of it
+    /// keeps the bytes.
+    ///
+    /// Only the closing saved in the database counts, not the one in memory: a
+    /// start that finds a file neither closed nor on the disk refuses to go on.
+    pub async fn erase_revoked_bytes(
+        &self,
+        uploads_dir: &Path,
+        engine: &WabiDbEngine,
+        filename: &str,
+        before: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<bool> {
+        if !revocation_projection::valid_filename(filename) || !revocation_is_saved(engine, filename) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "only a closed upload is erased"));
+        }
+        // Its upload is about to put the bytes in place.
+        let staging_dir = uploads_dir.join(".tmp");
+        for staged in [Some(registry_staging_path(&staging_dir, filename)), resumable_staging_path(&staging_dir, filename)].into_iter().flatten() {
+            if tokio::fs::try_exists(&staged).await? {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "the upload has not ended"));
+            }
+        }
+        let path = uploads_dir.join(filename);
+        match tokio::fs::symlink_metadata(&path).await {
+            Ok(found) if found.is_file() => {}
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "the upload is not a regular file")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        before()?;
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        sync_upload_directory(uploads_dir).await?;
+        Ok(true)
     }
 
     /// On Authority startup, import older JSON-only denials once and merge
@@ -391,7 +467,7 @@ impl UploadRegistry {
                     "invalid legacy upload revocation",
                 ));
             }
-            commit_revocation(engine, &filename, 0).await?;
+            commit_revocations(engine, &[&filename], 0).await?;
             canonical.insert(filename);
         }
         let before = guard.revoked.len();
@@ -854,41 +930,46 @@ pub async fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(hex::encode(digest.finalize()))
 }
 
-async fn commit_revocation(
-    engine: &WabiDbEngine,
-    filename: &str,
-    actor_user_id: u64,
-) -> io::Result<()> {
-    let payload = serde_json::to_vec(&revocation_projection::RevokedUploadRecord {
-        schema_version: 1,
-        filename: filename.to_string(),
-    })
-    .map_err(io::Error::other)?;
-    revocation_projection::decode(&payload).map_err(io::Error::other)?;
+fn revocation_is_saved(engine: &WabiDbEngine, filename: &str) -> bool {
+    engine.projection_state().get(revocation_projection::INDEX, filename.as_bytes()).is_some()
+}
+
+/// One command for each file: a command writes at most one event to a stream.
+/// Sent together, so the disk is waited for once for many of them.
+async fn commit_revocations(engine: &WabiDbEngine, filenames: &[&str], actor_user_id: u64) -> io::Result<()> {
     engine
         .get_or_create_stream_key(revocation_projection::STREAM)
         .await
         .map_err(io::Error::other)?;
-    engine
-        .run_command(CommandCommit {
-            room_owner_precondition: None,
-            caller_user_id: actor_user_id,
-            caller_device_id: "primary".into(),
-            command_name: revocation_projection::EVENT.into(),
-            idempotency_key: None,
-            essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![EventToWrite {
-                stream_id: revocation_projection::STREAM.into(),
-                stream_kind: 6,
-                event_type: revocation_projection::EVENT.into(),
-                record_kind: RecordKind::Event,
-                plaintext: payload,
-            }],
+    let results = futures::future::join_all(filenames.iter().map(|filename| async move {
+        let payload = serde_json::to_vec(&revocation_projection::RevokedUploadRecord {
+            schema_version: 1,
+            filename: filename.to_string(),
         })
-        .await
         .map_err(io::Error::other)?;
-    Ok(())
+        revocation_projection::decode(&payload).map_err(io::Error::other)?;
+        engine
+            .run_command(CommandCommit {
+                room_owner_precondition: None,
+                caller_user_id: actor_user_id,
+                caller_device_id: "primary".into(),
+                command_name: revocation_projection::EVENT.into(),
+                idempotency_key: None,
+                essential: true,
+                response_tx: tokio::sync::oneshot::channel().0,
+                events: vec![EventToWrite {
+                    stream_id: revocation_projection::STREAM.into(),
+                    stream_kind: 6,
+                    event_type: revocation_projection::EVENT.into(),
+                    record_kind: RecordKind::Event,
+                    plaintext: payload,
+                }],
+            })
+            .await
+            .map_err(io::Error::other)
+    }))
+    .await;
+    results.into_iter().try_for_each(|result| result.map(|_| ()))
 }
 
 /// Sync a published upload's directory entry on Unix before acknowledging it.
@@ -1491,5 +1572,37 @@ mod tests {
         let recovered = UploadRegistry::new_persistent(&data).unwrap();
         recovered.reconcile_revocations(&engine).await.unwrap();
         assert!(recovered.is_revoked("private.png").await);
+    }
+
+    /// What erasing must never do: take the bytes of a file that is not closed in
+    /// the database, or that is on its way in. The next start would not go on.
+    #[tokio::test]
+    async fn only_a_file_closed_for_good_is_erased() {
+        let temp = tempfile::tempdir().unwrap();
+        let (data, uploads) = (temp.path().join("data"), temp.path().join("uploads"));
+        std::fs::create_dir_all(uploads.join(".tmp")).unwrap();
+        let registry = UploadRegistry::new_persistent(&data).unwrap();
+        let engine = test_engine(&data.join("wabidb")).await;
+        std::fs::write(uploads.join("a.png"), b"bytes").unwrap();
+        let erase = |name: &'static str| registry.erase_revoked_bytes(&uploads, &engine, name, || Ok(()));
+
+        assert_eq!(erase("a.png").await.unwrap_err().kind(), io::ErrorKind::InvalidInput, "open");
+        registry.inner.write().await.revoked.insert("a.png".into());
+        assert_eq!(erase("a.png").await.unwrap_err().kind(), io::ErrorKind::InvalidInput, "closed in memory only");
+        for name in ["../a.png", "", "x/a.png"] {
+            assert!(erase(name).await.is_err(), "{name}");
+        }
+        registry.revoke_all(&["a.png".into(), "b.png".into()], &engine, 7).await.unwrap();
+        let staged = registry_staging_path(&uploads.join(".tmp"), "a.png");
+        std::fs::write(&staged, b"bytes").unwrap();
+        assert_eq!(erase("a.png").await.unwrap_err().kind(), io::ErrorKind::WouldBlock, "still arriving");
+        std::fs::remove_file(&staged).unwrap();
+        let refused = registry.erase_revoked_bytes(&uploads, &engine, "a.png", || Err(io::Error::other("no log"))).await;
+        assert!(refused.is_err() && uploads.join("a.png").exists(), "no line in the log, no erase");
+        assert!(erase("a.png").await.unwrap());
+        assert!(!uploads.join("a.png").exists());
+        assert!(!erase("a.png").await.unwrap(), "a second time there is nothing");
+        std::fs::create_dir(uploads.join("b.png")).unwrap();
+        assert!(erase("b.png").await.is_err(), "not a file");
     }
 }

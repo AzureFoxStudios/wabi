@@ -20,7 +20,7 @@ function serverModule(source: string, filename: string): string {
 /** Point the remaining `$lib/name` imports at the real modules, which a temp folder cannot resolve. */
 function withLibModules(compiled: string): string {
 	return compiled.replace(
-		/from ['"]\$lib\/([a-zA-Z]+)['"]/g,
+		/from ['"]\$lib\/([a-zA-Z/]+)['"]/g,
 		(_match, name) => `from ${JSON.stringify(new URL(`../../${name}.ts`, import.meta.url).href)}`
 	);
 }
@@ -104,6 +104,18 @@ describe('quick reaction visibility', () => {
 
 describe('hover toolbar (spec §7.15)', () => {
 	const pool = ['1F44D', '2764', '1F602', '1F525'].map((id) => ({ id, name: `openmoji_${id}`, url: `/openmoji/png/${id}.png` }));
+
+	test('where a member cannot write, Reply, Quick mention and Edit go and reactions stay', async () => {
+		const utilities = { displayEnhancementSettingsStore: { messageUtilitiesEnabled: true, quickMentionEnabled: true } };
+		const own = await renderActions(pool, { ...utilities, ownMessage: true, canEdit: false, canRespond: false });
+		expect(own).not.toContain('context_menu.edit_message');
+		expect(own).not.toContain('messages.actions.reply');
+		expect(own).toContain('messages.add_reaction');
+		expect(await renderActions(pool, { ...utilities, canRespond: false })).not.toContain('context_menu.quick_mention');
+		const usual = await renderActions(pool, { ...utilities, ownMessage: true });
+		expect(usual).toContain('context_menu.edit_message');
+		expect(usual).toContain('messages.actions.reply');
+	});
 
 	test('it is the shadowless kit tool with at most three quick reactions', async () => {
 		const html = await renderActions(pool);

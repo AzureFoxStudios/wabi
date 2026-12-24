@@ -14,5 +14,4 @@
 	{anchorElement}
 	{isOwnProfile}
 	on:close
-	on:openFullProfile
 />

@@ -67,7 +67,9 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "channel_members" => show(channel_members::decode_record(value)),
         // The three secondary indexes store the message event payload itself.
         "messages" | "messages_by_channel" | "messages_by_author" | "messages_by_channel_time" => {
-            show(messages::decode_record(value))
+            // The committed description predates version 2: a message without
+            // version-2 details must read exactly as it did then.
+            show(messages::decode_record(value)).replace(&format!(", extras: {:?}", messages::MessageExtras::default()), "")
         }
         "reactions" => show(reactions::decode_reaction(value)),
         "emotes" => show(emotes::decode_record(value)),
@@ -75,10 +77,12 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "user_layouts" => show(layouts::decode_record(value)),
         "whiteboard_docs" => show(whiteboard_docs::decode_record(value)),
         "albums" => show(albums::decode_record(value)),
-        "album_items" => show(album_items::decode_record(value)),
+        // The same: an item without a recorded adder reads as it did then.
+        "album_items" => show(album_items::decode_record(value)).replace(", added_by_user_id: None", ""),
         "wiki_pages" => show(wiki::decode_record(value)),
         "wiki_revisions" => show(wiki::decode_revision_record(value)),
         "forum_posts" => show(forum::decode_record(value)),
+        "forum_votes" => show(forum::decode_voter(value)),
         "incidents" => show(incidents::decode_record(value)),
         "gallery_works" => show(gallery::decode_record(value)),
         "gallery_feedback" => show(gallery::decode_feedback_record(value)),
@@ -738,7 +742,9 @@ fn assert_raw_payload_events_applied(state: &ProjectionState) {
         .unwrap()
         .unwrap();
     let before = sample::forum_post();
-    assert_eq!((post.votes_up, post.votes_down), (before.votes_up + 1, before.votes_down + 1));
+    // Both votes are by one account (4_200_000_001), first up and then down, so
+    // the second moved the first. Before one vote per account, both counted.
+    assert_eq!((post.votes_up, post.votes_down), (before.votes_up, before.votes_down + 1));
     assert!(post.is_solution);
     assert!(!crate::projections::user_deletion::user_exists(state, 7));
     assert!(channel_members::ChannelMembersProjection::list_members(state, "ch_general")
@@ -786,4 +792,156 @@ async fn raw_event_payloads_pass_offline_inspection() {
     assert!(matches!(matches, Ok(true)), "{:?}", matches.map_err(|e| e.to_string()));
     // This build wrote a read model on the way; its rows were compared too.
     assert!(inspect_receipt(&data).await.unwrap().read_model_compared);
+}
+
+/// Old and new message layouts in one directory. An unversioned message from
+/// the committed fixture is pinned by this build (its latest record is then
+/// version 2, its older ones stay as they were) and a reply with a GIF is
+/// added. The directory must read the same from the saved files, from the log
+/// without the snapshot, from the log without the read model, and from the log
+/// alone, and offline inspection must agree each time a saved state exists.
+#[tokio::test]
+async fn message_versions_mix_in_a_directory_from_before_versioning() {
+    use messages::{MessageExtras, MessagesProjection};
+    let scratch = scratch_copy();
+    let data = scratch.path().join("data");
+    let old = sample::message();
+    let mut pinned = old.clone();
+    pinned.extras.is_pinned = true;
+    let reply = messages::MessageRecord {
+        message_id: "reply-after-upgrade".into(),
+        created_at_micros: old.created_at_micros + 1_000,
+        extras: MessageExtras {
+            reply_to: Some(old.message_id.clone()),
+            gif_url: Some("https://media.example.com/a.gif".into()),
+            ..Default::default()
+        },
+        ..old.clone()
+    };
+    let engine = reopen(&data).await;
+    for (kind, record) in [("message_edited", &pinned), ("message_created", &reply)] {
+        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
+        engine
+            .run_command(CommandCommit {
+                room_owner_precondition: None,
+                caller_user_id: 7,
+                caller_device_id: "fixture".into(),
+                command_name: "fixture_message".into(),
+                idempotency_key: None,
+                events: vec![event("ch_general", 1, kind, messages::encode_record(record))],
+                essential: true,
+                response_tx,
+            })
+            .await
+            .unwrap();
+    }
+    let live = describe_state(&engine.projection_state());
+    drop(engine);
+    drop(super::wait_for_stopped_engine(&data).await);
+
+    let snapshot = ProjectionState::snapshot_path(&data);
+    let read_model = ProjectionState::read_model_path(&data);
+    for (case, removed) in [
+        ("saved files", vec![]),
+        ("no snapshot", vec![&snapshot]),
+        ("no read model", vec![&read_model]),
+        ("log alone", vec![&snapshot, &read_model]),
+    ] {
+        for file in removed {
+            std::fs::remove_file(file).unwrap();
+        }
+        let engine = reopen(&data).await;
+        let state = engine.projection_state();
+        let read = |id: &str| MessagesProjection::get_message(&state, "ch_general", id).unwrap().unwrap();
+        assert_eq!(read(&old.message_id), pinned, "{case}");
+        assert_eq!(read(&reply.message_id), reply, "{case}");
+        let described = describe_state(&state);
+        assert_eq!(described, live, "{case}");
+        assert!(!described.contains("DECODE ERROR"), "{case}: {described}");
+        drop(engine);
+        drop(super::wait_for_stopped_engine(&data).await);
+        let receipt = inspect_receipt(&data).await.unwrap();
+        assert!(receipt.persisted_projection_matches && receipt.read_model_compared, "{case}");
+    }
+}
+
+/// Items with and without a recorded adder in one directory: the fixture's
+/// unversioned one, one added after the upgrade, and both removed later. The
+/// old one keeps its version-1 bytes and stays without an adder, the new one
+/// keeps its adder, whichever saved files are left.
+#[tokio::test]
+async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
+    use album_items::{AlbumItemsProjection, AlbumItemRecord};
+    let scratch = scratch_copy();
+    let data = scratch.path().join("data");
+    let commit = |engine: std::sync::Arc<WabiDbEngine>, kind: &'static str, record: AlbumItemRecord| async move {
+        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
+        engine
+            .run_command(CommandCommit {
+                room_owner_precondition: None,
+                caller_user_id: 7,
+                caller_device_id: "fixture".into(),
+                command_name: "fixture_album_item".into(),
+                idempotency_key: None,
+                events: vec![event("album_items:alb_1", 6, kind, album_items::encode_record(&record))],
+                essential: true,
+                response_tx,
+            })
+            .await
+            .unwrap()
+            .commit_seq
+    };
+    let list = |engine: &WabiDbEngine| {
+        let mut items = AlbumItemsProjection::list_items(&engine.projection_state(), "alb_1", true).unwrap();
+        items.sort_by_key(|item| item.item_id.clone());
+        items
+    };
+    let engine = std::sync::Arc::new(reopen(&data).await);
+    engine.get_or_create_stream_key("album_items:alb_1").await.unwrap();
+    let before = list(&engine);
+    assert_eq!(before.len(), 1, "the fixture holds one item");
+    assert_eq!(before[0].added_by_user_id, None);
+    let added = AlbumItemRecord { is_deleted: false, ..sample::album_item_with_adder() };
+    let seq = commit(engine.clone(), "album_item_added", added.clone()).await;
+    let mut new = AlbumItemRecord { item_id: format!("item_{seq:x}"), ..added };
+    assert_eq!(AlbumItemsProjection::get_item(&engine.projection_state(), "alb_1", &new.item_id).unwrap(), Some(new.clone()));
+    let mut old = before[0].clone();
+    old.caption = Some("changed after the upgrade".into());
+    commit(engine.clone(), "album_item_updated", old.clone()).await;
+    old.is_deleted = true;
+    commit(engine.clone(), "album_item_removed", old.clone()).await;
+    new.is_deleted = true;
+    commit(engine.clone(), "album_item_removed", new.clone()).await;
+    let mut want = vec![old.clone(), new.clone()];
+    want.sort_by_key(|item| item.item_id.clone());
+    assert_eq!(list(&engine), want);
+    let live = describe_state(&engine.projection_state());
+    drop(engine);
+    drop(super::wait_for_stopped_engine(&data).await);
+
+    let snapshot = ProjectionState::snapshot_path(&data);
+    let read_model = ProjectionState::read_model_path(&data);
+    for (case, removed) in [
+        ("saved files", vec![]),
+        ("no snapshot", vec![&snapshot]),
+        ("no read model", vec![&read_model]),
+        ("log alone", vec![&snapshot, &read_model]),
+    ] {
+        for file in removed {
+            std::fs::remove_file(file).unwrap();
+        }
+        let engine = reopen(&data).await;
+        assert_eq!(list(&engine), want, "{case}");
+        let state = engine.projection_state();
+        assert_eq!(describe_state(&state), live, "{case}");
+        let version = |item: &AlbumItemRecord| {
+            state.get("album_items", &album_items::encode_key("alb_1", &item.item_id)).unwrap()
+                [crate::format::versioned::HEADER_LEN - 1]
+        };
+        assert_eq!((version(&old), version(&new)), (1, 2), "{case}");
+        drop(engine);
+        drop(super::wait_for_stopped_engine(&data).await);
+        let receipt = inspect_receipt(&data).await.unwrap();
+        assert!(receipt.persisted_projection_matches && receipt.read_model_compared, "{case}");
+    }
 }

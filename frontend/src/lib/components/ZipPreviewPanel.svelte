@@ -1,4 +1,5 @@
 <script context="module" lang="ts">
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import type { ZipPreviewMetadata as ZipPreviewCacheValue } from '$lib/zip/zipPreview';
 	const CACHE_TTL_MS = 10 * 60 * 1000;
 	const CACHE_MAX_ITEMS = 120;
@@ -26,6 +27,11 @@
 	import { readZipEntryBytes, readZipPreviewMetadata, type ZipByteSource, type ZipPreviewEntry, type ZipPreviewMetadata } from '$lib/zip/zipPreview';
 	import { openHttpZipSource, ZipTooLargeError } from '$lib/zip/zipHttpSource';
 	import { setZipPreviewSortMode, zipPreviewSettingsStore, type ZipPreviewSortMode } from '$lib/zip/zipPreviewSettings';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import Select from '$lib/components/ui/Select.svelte';
+	import type { IconName } from '$lib/components/ui/icons';
 	import './ZipPreviewPanel.css';
 
 	// Only applies when a server cannot send part of a file; otherwise any size previews.
@@ -76,7 +82,15 @@
 		});
 		return sorted;
 	}
-	function getEntryIcon(entry: ZipPreviewEntry): string { if (entry.isDirectory) return 'DIR'; const ext = getPathExtension(entry.path); if (IMAGE_EXTENSIONS.has(ext)) return 'IMG'; if (TEXT_EXTENSIONS.has(ext)) return 'TXT'; if (ext === 'zip' || ext === 'rar' || ext === '7z' || ext === 'tar' || ext === 'gz') return 'ARC'; if (ext === 'pdf' || ext === 'doc' || ext === 'docx') return 'DOC'; if (ext === 'mp4' || ext === 'mov' || ext === 'webm' || ext === 'mkv') return 'VID'; if (ext === 'mp3' || ext === 'wav' || ext === 'flac' || ext === 'ogg') return 'AUD'; return 'FILE'; }
+	const KINDS: [IconName, string[]][] = [['box', ['zip', 'rar', '7z', 'tar', 'gz']], ['book', ['pdf', 'doc', 'docx']], ['video', ['mp4', 'mov', 'webm', 'mkv']], ['signal', ['mp3', 'wav', 'flac', 'ogg']]];
+	function getEntryIcon(entry: ZipPreviewEntry): IconName {
+		if (entry.isDirectory) return 'folder';
+		const ext = getPathExtension(entry.path);
+		if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+		if (TEXT_EXTENSIONS.has(ext)) return 'note';
+		return KINDS.find(([, list]) => list.includes(ext))?.[0] ?? 'file';
+	}
+	$: sortOptions = (['name_asc', 'name_desc', 'size_desc', 'size_asc'] as const).map((value) => ({ value, label: $_(`messages.zip_preview.sort.${value}`) }));
 	function cacheKey(): string { return `${fileUrl}::${fileName || 'unnamed'}::${fileSize ?? 'unknown'}`; }
 	function stopActiveRequest(): void { if (activeController) { activeController.abort(); activeController = null; } }
 	function revokeInlinePreviewImage(): void { if (!inlinePreviewImageUrl) return; try { URL.revokeObjectURL(inlinePreviewImageUrl); } catch {} inlinePreviewImageUrl = ''; }
@@ -88,7 +102,7 @@
 		stopActiveRequest();
 		const controller = new AbortController();
 		activeController = controller;
-		const opened = await openHttpZipSource(fileUrl, { knownSize: fileSize, maxWholeBytes: MAX_WHOLE_ARCHIVE_BYTES, timeoutMs: FETCH_TIMEOUT_MS, signal: controller.signal });
+		const opened = await openHttpZipSource(fileUrl, { fetchImpl: ((url: string, init?: RequestInit) => fetchUpload(url, init)) as typeof fetch, knownSize: fileSize, maxWholeBytes: MAX_WHOLE_ARCHIVE_BYTES, timeoutMs: FETCH_TIMEOUT_MS, signal: controller.signal });
 		if (activeController === controller) archive = opened;
 		return opened;
 	}
@@ -128,34 +142,49 @@
 	}
 	async function retryPreview(): Promise<void> { if (isLoading) return; errorMessage = ''; metadata = null; archive = null; resetInlinePreviewState(); await loadPreview(); }
 	async function togglePreview(): Promise<void> { isExpanded = !isExpanded; if (isExpanded) { await loadPreview(); return; } stopActiveRequest(); archive = null; isLoading = false; filterQuery = ''; resetInlinePreviewState(); }
-	function handleSortModeChange(event: Event): void { const target = event.currentTarget as HTMLSelectElement; setZipPreviewSortMode(target.value as ZipPreviewSortMode); }
 </script>
 
 {#if $zipPreviewSettingsStore.enabled}
 	<div class="zip-preview">
-		<button class="zip-preview-toggle" type="button" on:click={togglePreview} aria-expanded={isExpanded}>{isExpanded ? $_('messages.zip_preview.hide') : $_('messages.zip_preview.show')}</button>
+		<button class="w-btn w-btn--sm w-btn--quiet" type="button" on:click={togglePreview} aria-expanded={isExpanded}>
+			<Icon name={isExpanded ? 'chevDown' : 'chevRight'} />{isExpanded ? $_('messages.zip_preview.hide') : $_('messages.zip_preview.show')}
+		</button>
 		{#if isExpanded}
-			<div class="zip-preview-panel">
-				{#if isLoading}<div class="zip-status">{$_('messages.zip_preview.loading')}</div>{:else if errorMessage}<div class="zip-status zip-status-error">{errorMessage}</div><button class="zip-retry-btn" type="button" on:click={retryPreview}>{$_('messages.zip_preview.retry')}</button>{:else if metadata}
-					<div class="zip-meta"><span>{$_('messages.zip_preview.entries', { values: { count: metadata.entryCount } })}</span><span>{$_('messages.zip_preview.uncompressed', { values: { size: formatBytes(metadata.totalUncompressedSize) } })}</span><span>{$_('messages.zip_preview.compressed', { values: { size: formatBytes(metadata.totalCompressedSize) } })}</span></div>
-					{#if metadata.encryptedEntryCount > 0}<div class="zip-status zip-status-warning">{$_('messages.zip_preview.encrypted_entries', { values: { count: metadata.encryptedEntryCount } })}</div>{/if}
-					{#if metadata.entries.length === 0}<div class="zip-status">{$_('messages.zip_preview.empty')}</div>{:else}
-						<div class="zip-controls-row"><input class="zip-filter-input" type="search" bind:value={filterQuery} placeholder={$_('messages.zip_preview.filter_placeholder')} aria-label={$_('messages.zip_preview.filter_placeholder')} /><select class="zip-sort-select" value={$zipPreviewSettingsStore.sortMode} on:change={handleSortModeChange}><option value="name_asc">{$_('messages.zip_preview.sort.name_asc')}</option><option value="name_desc">{$_('messages.zip_preview.sort.name_desc')}</option><option value="size_desc">{$_('messages.zip_preview.sort.size_desc')}</option><option value="size_asc">{$_('messages.zip_preview.sort.size_asc')}</option></select></div>
-						{#if normalizedFilter.length > 0}<div class="zip-status">{$_('messages.zip_preview.filter_results', { values: { shown: sortedEntries.length, total: metadata.entries.length } })}</div>{/if}
-						{#if sortedEntries.length === 0}<div class="zip-status">{$_('messages.zip_preview.no_matches')}</div>{:else}
-							<ul class="zip-entry-list">
+			<div class="zip-panel">
+				{#if isLoading}
+					<LoadLine active label={$_('messages.zip_preview.loading')} />
+				{:else if errorMessage}
+					<Notice title={errorMessage} onretry={retryPreview} retryLabel={$_('messages.zip_preview.retry')} />
+				{:else if metadata}
+					<p class="zip-meta">{$_('messages.zip_preview.entries', { values: { count: metadata.entryCount } })} · {$_('messages.zip_preview.uncompressed', { values: { size: formatBytes(metadata.totalUncompressedSize) } })} · {$_('messages.zip_preview.compressed', { values: { size: formatBytes(metadata.totalCompressedSize) } })}</p>
+					{#if metadata.encryptedEntryCount > 0}<p class="zip-note"><Icon name="lock" />{$_('messages.zip_preview.encrypted_entries', { values: { count: metadata.encryptedEntryCount } })}</p>{/if}
+					{#if metadata.entries.length === 0}
+						<p class="zip-note">{$_('messages.zip_preview.empty')}</p>
+					{:else}
+						<div class="zip-controls">
+							<input class="w-field" type="search" bind:value={filterQuery} placeholder={$_('messages.zip_preview.filter_placeholder')} aria-label={$_('messages.zip_preview.filter_placeholder')} />
+							<Select options={sortOptions} value={$zipPreviewSettingsStore.sortMode} ariaLabel={$_('panels.sort')} onchange={(value) => setZipPreviewSortMode(value as ZipPreviewSortMode)} />
+						</div>
+						{#if normalizedFilter.length > 0 && sortedEntries.length > 0}<p class="zip-note">{$_('messages.zip_preview.filter_results', { values: { shown: sortedEntries.length, total: metadata.entries.length } })}</p>{/if}
+						{#if sortedEntries.length === 0}
+							<p class="zip-note">{$_('messages.zip_preview.no_matches')}</p>
+						{:else}
+							<ul>
 								{#each sortedEntries as entry (`${entry.path}-${entry.localHeaderOffset}`)}
-									<li class="zip-entry">
-										<div class="zip-entry-row">
-											<div class="zip-entry-main" title={entry.path}><span class="zip-entry-icon">{getEntryIcon(entry)}</span><span class="zip-entry-path">{entry.path}</span></div>
-											<div class="zip-entry-actions">
-												<div class="zip-entry-meta"><span>{formatBytes(entry.uncompressedSize)}</span><span>{describeCompression(entry.compressionMethod)}</span></div>
-												{#if isInlinePreviewable(entry)}<button type="button" class="zip-inline-btn" on:click={() => void toggleInlinePreview(entry)}>{inlinePreviewPath === entry.path ? $_('messages.zip_preview.preview.hide') : $_('messages.zip_preview.preview.show')}</button>{/if}
-											</div>
+									<li>
+										<div class="zip-row">
+											<Icon name={getEntryIcon(entry)} />
+											<span class="zip-path" title={entry.path}>{entry.path}</span>
+											{#if isInlinePreviewable(entry)}<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => void toggleInlinePreview(entry)}>{inlinePreviewPath === entry.path ? $_('messages.zip_preview.preview.hide') : $_('messages.zip_preview.preview.show')}</button>{/if}
+											{#if !entry.isDirectory}<span class="zip-size" title={describeCompression(entry.compressionMethod)}>{formatBytes(entry.uncompressedSize)}</span>{/if}
 										</div>
 										{#if inlinePreviewPath === entry.path}
-											<div class="zip-inline-preview">
-												{#if inlinePreviewLoadingPath === entry.path}<div class="zip-status">{$_('messages.zip_preview.preview.loading')}</div>{:else if inlinePreviewError}<div class="zip-status zip-status-error">{inlinePreviewError}</div>{:else if inlinePreviewKind === 'text'}<pre class="zip-inline-text">{inlinePreviewText}</pre>{:else if inlinePreviewKind === 'image' && inlinePreviewImageUrl}<img src={inlinePreviewImageUrl} alt={entry.path} class="zip-inline-image" loading="lazy" decoding="async" />{:else}<div class="zip-status">{$_('messages.zip_preview.preview.unavailable')}</div>{/if}
+											<div class="zip-inline">
+												{#if inlinePreviewLoadingPath === entry.path}<LoadLine active label={$_('messages.zip_preview.preview.loading')} />
+												{:else if inlinePreviewError}<Notice title={inlinePreviewError} />
+												{:else if inlinePreviewKind === 'text'}<pre>{inlinePreviewText}</pre>
+												{:else if inlinePreviewKind === 'image' && inlinePreviewImageUrl}<img src={inlinePreviewImageUrl} alt={entry.path} decoding="async" />
+												{:else}<p class="zip-note">{$_('messages.zip_preview.preview.unavailable')}</p>{/if}
 											</div>
 										{/if}
 									</li>
@@ -163,7 +192,7 @@
 							</ul>
 						{/if}
 					{/if}
-					{#if metadata.truncated}<div class="zip-status">{$_('messages.zip_preview.truncated', { values: { count: metadata.entries.length } })}</div>{/if}
+					{#if metadata.truncated}<p class="zip-note">{$_('messages.zip_preview.truncated', { values: { count: metadata.entries.length } })}</p>{/if}
 				{/if}
 			</div>
 		{/if}

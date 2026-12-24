@@ -6,9 +6,10 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-unread-ui-');
@@ -49,7 +50,7 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(20000);
+	page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	const seed = ({ backend, who }) => {
@@ -86,7 +87,7 @@ try {
 	// A second person, in their own browser session, writes in the other room.
 	const peerContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const peerPage = await peerContext.newPage();
-	peerPage.setDefaultTimeout(20000);
+	peerPage.setDefaultTimeout(20000); peerPage.setDefaultNavigationTimeout(90_000);
 	await peerPage.addInitScript(seed, { backend, who: peer });
 	await peerPage.goto(origin, { waitUntil: 'networkidle' });
 	await waitForAppShell(peerPage);
@@ -108,12 +109,14 @@ try {
 	await say('first while away');
 	await say('second while away');
 	await badge(there).waitFor();
+	// The badge appears with the first message; the second may still be on its way to this browser.
+	for (const until = Date.now() + 10_000; Date.now() < until && await unreadCount(there) < 2;) await page.waitForTimeout(50);
 	assert.equal(await unreadCount(there), 2, 'two messages counted while looking elsewhere');
 
 	// Open the room: both messages are there, with the divider above the first of them.
 	await page.locator(`[data-drop-anchor="channel"][data-channel-id="${there}"]`).click();
 	await page.getByText('second while away').first().waitFor();
-	await page.waitForFunction(async (id) => {
+	await waitForState(page, async (id) => {
 		const { channelUnreadCounts } = await import('/src/lib/messageStore.ts');
 		let value = 1;
 		channelUnreadCounts.subscribe(counts => { value = counts[id] || 0; })();

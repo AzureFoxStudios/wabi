@@ -1,0 +1,874 @@
+[
+ {
+  "id": "admin-1#1",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Saving server settings: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "admin_role_contract::non_admins_cannot_save_admin_policies_and_the_stored_policy_is_unchanged",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "3627f6a3",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "admin-2#3",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "Signing out one session by its id is for the owner only, and asks for the password again.",
+  "test": [
+   "admin_rank_contract::only_the_owner_revokes_a_session_by_jti",
+   "admin_rank_contract::the_owner_types_the_password_again_to_revoke_a_session_by_jti"
+  ],
+  "commit": [
+   "0c7e219",
+   "9bc9138"
+  ],
+  "document": ""
+ },
+ {
+  "id": "auth#2",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "Signing out ends the whole sign-in, the 30-day renewal key included.",
+  "test": [
+   "single_device_signout_contract::revoking_one_token_ends_its_whole_sign_in_only",
+   "single_device_signout_contract::a_pre_change_token_still_ends_a_sign_in_that_changed_its_password"
+  ],
+  "commit": [
+   "6c16dc3b"
+  ],
+  "document": ""
+ },
+ {
+  "id": "bins#1",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "The two helper programs for copies and backups: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "db_replica_process_contract::replica_missing_assets_and_sidecar_writes_refuse_a_missing_or_wrong_token",
+   "instance_inbox_contract::encrypted_whole_instance_crosses_inbox_and_restores"
+  ],
+  "commit": [
+   "d20b1d44",
+   "435b3545"
+  ],
+  "document": ""
+ },
+ {
+  "id": "blobs-sync-service-access#2",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "A file can only be labelled with a room its uploader can open, and a second uploader of the same bytes does not learn of a hidden room or who shared it there.",
+  "test": [
+   "admin_rank_contract::blob_upload_refuses_a_room_tag_the_uploader_cannot_open"
+  ],
+  "commit": [
+   "158cef1",
+   "2ae73c6"
+  ],
+  "document": ""
+ },
+ {
+  "id": "boosters#1",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "A file in a room you cannot open answers like a file that is not there.",
+  "test": [
+   "volunteer_boosters_contract::booster_file_lookup_refuses_inaccessible_and_unknown_uploads_alike"
+  ],
+  "commit": [
+   "103f170"
+  ],
+  "document": ""
+ },
+ {
+  "id": "boosters#2",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "File boosters: offers, tickets, receipts, admin view: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "volunteer_boosters_contract::booster_offers_admin_tickets_and_receipts_refuse_the_wrong_principal",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "9d85419c",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "bots#3",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Making, renewing and switching off bots: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "account_credential_contract::non_owner_admin_member_and_bot_cannot_create_rotate_or_disable_bots",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "b1df4861",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "calls#1",
+  "was": "backlog",
+  "end": "done in part, rest left",
+  "proof": "Somebody in a timeout can no longer start or join a stored call. The room's own limit of people is still not asked there: this list carries no sound or picture, so nobody gets a place in the call by being on it.",
+  "test": [
+   "voice_timeout_contract::a_timeout_ends_every_voice_presence_and_leaves_the_group_call_alone"
+  ],
+  "commit": [
+   "0264cef"
+  ],
+  "document": ""
+ },
+ {
+  "id": "channels#4",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Making, renaming and deleting rooms: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "channel_access_contract::non_admin_cannot_create_rename_or_delete_a_room",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "a9641704",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "e2ee#2",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "Somebody in a timeout or muted in a private chat can no longer change its encryption keys or choose readable mode for it. Taking back their own agreement about albums stays possible (the agent's choice).",
+  "test": [
+   "dm_encryption_contract::member_timed_out_in_the_chat_cannot_change_how_it_is_encrypted"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da"
+  ],
+  "document": ""
+ },
+ {
+  "id": "e2ee#3",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Other people's encryption devices and room keys: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "dm_encryption_contract::another_account_cannot_revoke_or_list_my_e2ee_devices",
+   "dm_encryption_contract::non_participant_cannot_enable_or_rekey_a_conversation"
+  ],
+  "commit": [
+   "bb95ad82"
+  ],
+  "document": ""
+ },
+ {
+  "id": "field#2",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Leaving a field session: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "field_pilot_contract::field_routes_require_operator_opt_in_and_consent_then_purge_reports"
+  ],
+  "commit": [
+   "435b3545"
+  ],
+  "document": ""
+ },
+ {
+  "id": "forum-incidents#2",
+  "was": "backlog",
+  "end": "left to another chat",
+  "proof": "One vote for each person in a forum: branch `claude/forum-votes`.",
+  "test": [],
+  "commit": [],
+  "document": ""
+ },
+ {
+  "id": "friends-privacy-community-lan#1",
+  "was": "backlog",
+  "end": "done in part, rest left",
+  "proof": "Guests and bots get no pass for the local network. A member still gets one without a question about the file or room it names, because no helper serves anything for such a pass; ask there before one does.",
+  "test": [
+   "lan_access_contract::lan_helper_list_and_route_are_for_registered_members_only"
+  ],
+  "commit": [
+   "c977ad1"
+  ],
+  "document": ""
+ },
+ {
+  "id": "helper-fixtures#1",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "A pass for one helper machine no longer works at another, and it is compared in a way that gives nothing away. No route behind it needs a kind of pass yet.",
+  "test": [
+   "src/helper_api.rs::a_pass_opens_only_the_helper_it_names"
+  ],
+  "commit": [
+   "ef6c596a"
+  ],
+  "document": ""
+ },
+ {
+  "id": "lore-1#2",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "Linking over a Lore repo that is already there needs the Lore admin right.",
+  "test": [
+   "lore_capability_enforcement_contract::linking_over_an_existing_repo_needs_lore_admin"
+  ],
+  "commit": [
+   "98c95ab"
+  ],
+  "document": ""
+ },
+ {
+  "id": "lore-4#4",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Lore links of a room and where a file went: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "lore_capability_enforcement_contract::outsider_cannot_read_or_change_a_channels_lore_binding",
+   "lore_capability_enforcement_contract::member_timed_out_in_the_chat_cannot_change_its_binding_but_can_read_it",
+   "lore_capability_enforcement_contract::promote_state_is_hidden_from_non_members_of_the_channel"
+  ],
+  "commit": [
+   "e0ab0c1f"
+  ],
+  "document": ""
+ },
+ {
+  "id": "media#1",
+  "was": "backlog",
+  "end": "repaired in part, rest left",
+  "proof": "Somebody in a timeout makes no call room, and none is made for more than 1000 people. It can still be made for a text room: an existing test holds that every kind of room follows the same rule, and no app asks for one.",
+  "test": [
+   "small_leftovers_contract::nobody_in_a_timeout_makes_a_call_room_and_none_is_endless"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da",
+   "d38b33a6"
+  ],
+  "document": ""
+ },
+ {
+  "id": "media#2",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Call rooms: assign, close, list: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "helper_resource_security_contract::ordinary_member_cannot_assign_close_or_list_media_rooms",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "8868bd54",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "nodes#1",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "A helper machine that is thrown out gives its call rooms back at once, and an announcement that arrives at that moment is taken out again.",
+  "test": [
+   "small_leftovers_contract::a_revoked_helper_keeps_no_room",
+   "src/api/nodes.rs::an_advertisement_entered_after_the_revocation_is_taken_out_again"
+  ],
+  "commit": [
+   "ef6c596a",
+   "0dff7172",
+   "e7413dfd"
+  ],
+  "document": ""
+ },
+ {
+  "id": "nodes#2",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "A helper machine's announcement: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "helper_resource_security_contract::media_advertisement_refuses_another_nodes_secret_a_revoked_node_and_a_node_without_media_relay"
+  ],
+  "commit": [
+   "8868bd54"
+  ],
+  "document": ""
+ },
+ {
+  "id": "payments-2#1",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "The log names the admin who lifted a payment block, not the person it was on. Old lines stay as they were.",
+  "test": [
+   "small_leftovers_contract::lifting_a_payment_block_is_recorded_under_the_admin"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da"
+  ],
+  "document": ""
+ },
+ {
+  "id": "project-runs#2",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Project assistant runs: outsiders and the wrong bot: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "project_assistant_contract::non_member_cannot_list_start_control_or_see_project_workers",
+   "project_assistant_contract::second_granted_bot_cannot_claim_another_bots_run",
+   "project_assistant_contract::second_granted_bot_cannot_step_another_bots_run"
+  ],
+  "commit": [
+   "28a7c8be"
+  ],
+  "document": ""
+ },
+ {
+  "id": "project-tasks#1",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Project cards: outsiders and people in a timeout: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "project_wiki_bot_contract::member_timed_out_in_the_project_cannot_create_claim_or_update_cards"
+  ],
+  "commit": [
+   "f52ce632"
+  ],
+  "document": ""
+ },
+ {
+  "id": "public-invites-addons#1",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Switching add-ons: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "admin_role_contract::non_admins_cannot_switch_a_compiled_in_addon",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "3627f6a3",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "public-invites-addons#2",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Invitations: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "first_boot_onboarding::non_owner_admin_cannot_list_create_or_revoke_invitations",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "43cf90b3",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "routes-inline-voice-policy#1",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Profile pictures by guests, rules of a voice room: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "channel_access_contract::guest_session_of_an_admin_account_cannot_change_voice_policy",
+   "profile_appearance_contract::guest_session_cannot_upload_profile_media_picture_or_background",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "a9641704",
+   "8dc9c9cc",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "server-center-1#2",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Reports and safety rules: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "realtime_security_contract::report_queue_is_staff_only",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "d6da2d74",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "server-center-2#1",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Server rules, raid mode, roles, bans, room gates: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "channel_access_contract::non_admin_cannot_change_raid_posture_rules_or_community_roles",
+   "channel_access_contract::ban_list_is_staff_only",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "a9641704",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "server-center-3#2",
+  "was": "backlog",
+  "end": "test added, rest left",
+  "proof": "Deleting a file's bytes for good is the owner's alone, and a test now holds that. It does not ask for the password again: that needs a new step on the Storage page and in the scripts for every single file, so it is the owner's choice.",
+  "test": [
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-dm-moderation-badges#2",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Private chats by guests, badges: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "admin_role_contract::ordinary_member_cannot_assign_or_remove_badges",
+   "channel_access_contract::ordinary_member_cannot_pin_a_message",
+   "channel_access_contract::guest_cannot_open_a_dm"
+  ],
+  "commit": [
+   "3627f6a3",
+   "0d0da0a2"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-groups#3",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Pins, and leaving a group one is not in: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "channel_access_contract::ordinary_member_cannot_pin_a_message",
+   "channel_access_contract::outsider_leave_group_with_a_valid_revision_is_unavailable"
+  ],
+  "commit": [
+   "0d0da0a2"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-media-reactions-signaling-1#1",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "When a direct call ends, is declined, taken back or cut off, both people's devices leave its media room, so nothing sent there later reaches the other. Joining the room again without a call is still possible, and reaches nobody; refusing it could cut a running call after a restart.",
+  "test": [
+   "small_leftovers_contract::an_ended_direct_call_leaves_no_device_in_its_media_room"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da",
+   "e7413dfd"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-messages#3",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Reading history, typing, clearing a room: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "channel_access_contract::only_the_owner_clears_a_channel",
+   "channel_access_contract::outsider_cannot_load_group_history_even_as_server_owner",
+   "channel_access_contract::outsider_typing_is_refused_and_never_broadcast"
+  ],
+  "commit": [
+   "cb1475b9",
+   "0d0da0a2"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-whiteboard#1",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "Somebody in a timeout sends no live pointer to a whiteboard.",
+  "test": [
+   "realtime_security_contract::timed_out_member_cursor_is_not_relayed",
+   "realtime_security_contract::unacknowledged_rules_member_cursor_is_not_relayed"
+  ],
+  "commit": [
+   "eb013de"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-wiring-handlers-1#4",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Emoji, server bans, the arrival room: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "realtime_security_contract::non_admin_cannot_delete_a_custom_emoji",
+   "realtime_security_contract::non_staff_cannot_ban_and_nothing_is_revoked_or_broadcast",
+   "realtime_security_contract::non_staff_cannot_lift_a_server_ban",
+   "realtime_security_contract::only_the_owner_toggles_reception",
+   "realtime_security_contract::nobody_can_ban_the_server_owner"
+  ],
+  "commit": [
+   "ba0c29b4"
+  ],
+  "document": ""
+ },
+ {
+  "id": "sio-wiring-handlers-2#2",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Lore roles and taking a role away: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "admin_role_contract::non_admin_cannot_list_or_change_lore_roles_or_the_default_policy",
+   "admin_role_contract::non_admin_cannot_remove_a_server_role"
+  ],
+  "commit": [
+   "3627f6a3"
+  ],
+  "document": ""
+ },
+ {
+  "id": "standby-mesh#1",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Copies sent to a standby machine: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "helper_admin_auth_contract::snapshot_receive_refuses_a_non_standby_node_and_an_envelope_for_another_node"
+  ],
+  "commit": [
+   "6d4dcaee"
+  ],
+  "document": ""
+ },
+ {
+  "id": "standby-mesh#2",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "Two dead files with an unguarded route in them are deleted. They were never part of the program.",
+  "test": [],
+  "commit": [
+   "ef6c596a"
+  ],
+  "document": "docs/architecture/SERVER_MESH_PLAN.md, section 4.2"
+ },
+ {
+  "id": "steam#1",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Connecting a Steam account: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "game_profile_contract::steam_link_complete_refuses_another_account_and_another_session"
+  ],
+  "commit": [
+   "4116d628"
+  ],
+  "document": ""
+ },
+ {
+  "id": "tailcat#3",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "The log of private access: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "tailcat_private_access_contract::audit_tail_is_admin_only_even_with_a_valid_pipe_tag",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "9cdb2dec",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "upload-and-root-routes#1",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Uploads in pieces, and pictures of the server: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "resumable_upload_contract::outsider_cannot_start_an_upload_into_a_private_conversation",
+   "resumable_upload_contract::another_account_cannot_continue_or_complete_my_upload_session",
+   "resumable_upload_contract::branding_upload_is_admin_only",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "126caf07",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "upload-and-root-routes#2",
+  "was": "backlog",
+  "end": "left",
+  "proof": "Finishing an upload checks the right to the room without holding off a removal at that very moment. Holding it would make every ban wait until a large file is read through, and all there is to gain is one file record.",
+  "test": [],
+  "commit": [],
+  "document": ""
+ },
+ {
+  "id": "user#1",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "Saving the screen layout can no longer slip in picture addresses.",
+  "test": [
+   "profile_appearance_contract::layout_save_cannot_set_profile_media_urls"
+  ],
+  "commit": [
+   "9c7bdc0"
+  ],
+  "document": ""
+ },
+ {
+  "id": "whiteboard#1",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Whiteboard pictures and fonts: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "whiteboard_policy_security_contract::non_participant_cannot_upload_whiteboard_images_or_fonts_even_as_owner",
+   "whiteboard_policy_security_contract::whiteboard_file_route_refuses_a_non_participant",
+   "whiteboard_policy_security_contract::a_board_file_cannot_be_fetched_through_another_boards_path"
+  ],
+  "commit": [
+   "3c75f27a",
+   "46e42e87"
+  ],
+  "document": ""
+ },
+ {
+  "id": "workspace#1",
+  "was": "test-gap",
+  "end": "test there",
+  "proof": "Sharing and protecting a document: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "workspace_contract::editor_grantee_cannot_change_sharing",
+   "workspace_contract::editor_grantee_cannot_change_protected_ranges"
+  ],
+  "commit": [
+   "99d2965b"
+  ],
+  "document": ""
+ },
+ {
+  "id": "workspace-present-conversion-notes#3",
+  "was": "test-gap",
+  "end": "test there, more kinds of account added",
+  "proof": "Presentations and the Office converter: the wrong account is refused, and a test fails when the protection is taken away.",
+  "test": [
+   "workspace_contract::presentation_owner_removed_from_channel_cannot_read_new_questions",
+   "workspace_contract::viewer_cannot_control_slides",
+   "workspace_contract::guest_cannot_start_a_presentation",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in",
+   "wrong_account_contract::only_registered_people_get_as_far_as_the_office_converter"
+  ],
+  "commit": [
+   "89240d91",
+   "99d2965b",
+   "569f88f8"
+  ],
+  "document": ""
+ },
+ {
+  "id": "bot-reach#5",
+  "was": "backlog",
+  "end": "repaired in part, rest left",
+  "proof": "Bots get no call relay password, no private access key and no call with somebody they may not call. Their emoji now count for the write limit. That a bot may add emoji at all stays: a bot may be used for it, and taking that away is the owner's choice.",
+  "test": [
+   "small_leftovers_contract::emoji_from_a_bot_count_for_its_write_limit"
+  ],
+  "commit": [
+   "8c51bb5",
+   "f9c7749",
+   "ef6c596a",
+   "f53461da"
+  ],
+  "document": ""
+ },
+ {
+  "id": "guest-reach#8",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "A guest who happens to get an account number from the operator's admin list is no admin. The new table also found that a guest sign-in with a staff number passed on helper machines, standby, rooms, the bot list, AI connections and the file list; it no longer does.",
+  "test": [
+   "small_leftovers_contract::a_guest_who_gets_a_configured_admins_number_is_no_admin",
+   "wrong_account_contract::no_account_below_the_rank_a_route_belongs_to_gets_in"
+  ],
+  "commit": [
+   "ef6c596a",
+   "569f88f8",
+   "f53461da"
+  ],
+  "document": ""
+ },
+ {
+  "id": "identity-fields#2",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "What somebody writes, asks or reports goes under the name they have now, also over a connection made before they changed it.",
+  "test": [
+   "small_leftovers_contract::what_somebody_writes_after_a_rename_goes_under_their_name_of_today"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da",
+   "e7413dfd"
+  ],
+  "document": ""
+ },
+ {
+  "id": "nested-ids#4",
+  "was": "backlog",
+  "end": "left",
+  "proof": "Drawing review boards cannot be reached over a second path and answer \"no access\" there. That is the safe side; opening it would give a new way in that nobody uses.",
+  "test": [],
+  "commit": [],
+  "document": ""
+ },
+ {
+  "id": "nested-ids#5",
+  "was": "backlog",
+  "end": "left",
+  "proof": "Whether a document number is taken can only be asked by somebody who already knows that long random number.",
+  "test": [],
+  "commit": [],
+  "document": ""
+ },
+ {
+  "id": "node-secrets#2",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "The list of helpers on the local network holds paired helpers only, not everything that calls itself one.",
+  "test": [
+   "small_leftovers_contract::only_paired_helpers_are_listed_on_the_local_network"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da"
+  ],
+  "document": ""
+ },
+ {
+  "id": "node-secrets#3",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "A new helper does not send its pairing code over the internet without encryption. One that is already paired goes on working and warns in its log. `WABI_HELPER_ALLOW_PUBLIC_HTTP=true` switches the refusal off (the agent's choice).",
+  "test": [
+   "src/helper_client.rs::plain_http_is_refused_to_the_internet_and_not_at_home"
+  ],
+  "commit": [
+   "ef6c596a",
+   "0dff7172",
+   "e7413dfd"
+  ],
+  "document": "docs/NETWORKING.md"
+ },
+ {
+  "id": "node-secrets#4",
+  "was": "backlog",
+  "end": "repaired in part, rest left",
+  "proof": "All shared secrets are compared in one way that shows neither content nor length. A short metrics secret is only warned about: refusing it would switch off monitoring that runs today.",
+  "test": [
+   "src/secret_compare.rs::only_the_whole_secret_matches_and_an_empty_one_never_does"
+  ],
+  "commit": [
+   "ef6c596a"
+  ],
+  "document": ""
+ },
+ {
+  "id": "node-secrets#6",
+  "was": "backlog",
+  "end": "done in part, rest left",
+  "proof": "The file with finished jobs can be read by the server's own account only. Old jobs are still not cleared out of it: the passes in it end after a minute.",
+  "test": [
+   "src/jobs/mod.rs::persisted_job_queue_is_private"
+  ],
+  "commit": [
+   "1722def",
+   "231310b"
+  ],
+  "document": ""
+ },
+ {
+  "id": "policy-bypass#3",
+  "was": "backlog",
+  "end": "left",
+  "proof": "The announcement of a Lore file cannot go to a private chat: only community rooms get that far, so the missing question is never needed.",
+  "test": [],
+  "commit": [],
+  "document": ""
+ },
+ {
+  "id": "policy-bypass#6",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "Chat in a breakout room is kept exactly as long as in its voice room, also when that is changed meanwhile, and not at all when it is Live. What becomes of messages of a deleted room belongs to branch `claude/removed-files`.",
+  "test": [
+   "small_leftovers_contract::breakout_rooms_keep_chat_as_long_as_their_voice_room",
+   "small_leftovers_contract::breakouts_of_an_old_voice_room_keep_what_it_keeps"
+  ],
+  "commit": [
+   "ef6c596a",
+   "f53461da",
+   "e7413dfd"
+  ],
+  "document": ""
+ },
+ {
+  "id": "unauthenticated#4",
+  "was": "backlog",
+  "end": "repaired",
+  "proof": "Signing in answers alike for every name (done before). With a bad invitation nobody learns any more which names exist. Where anybody may register or come as a guest, \"name taken\" has to be said.",
+  "test": [
+   "small_leftovers_contract::a_bad_invitation_does_not_tell_which_names_exist",
+   "password_guessing_contract::unknown_names_guests_bots_and_accounts_answer_and_slow_down_alike"
+  ],
+  "commit": [
+   "108947c",
+   "ef6c596a",
+   "f53461da"
+  ],
+  "document": ""
+ },
+ {
+  "id": "unauthenticated#8",
+  "was": "backlog",
+  "end": "done before",
+  "proof": "Wrong passwords are slowed down for whoever is guessing, without locking anybody out.",
+  "test": [
+   "password_guessing_contract::wrong_passwords_become_slow_with_a_plain_sentence_and_a_right_one_clears_them"
+  ],
+  "commit": [
+   "108947c"
+  ],
+  "document": "docs/plans/2026-12-22-password-guessing.md"
+ },
+ {
+  "id": "uploads-files#4",
+  "was": "backlog",
+  "end": "left",
+  "proof": "These three uploads keep the file ending. Ordinary attachments do so too, by design, and every file is served locked in (no script runs from it), so a check in three places would protect nothing.",
+  "test": [
+   "src/api/upload.rs::upload_headers_carry_nosniff_and_csp"
+  ],
+  "commit": [],
+  "document": ""
+ }
+]

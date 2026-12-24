@@ -20,7 +20,6 @@ use std::{
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 use crate::api::auth::handle_turn_credentials;
-use crate::api::media_node_catalog;
 use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::jobs::JobStatus;
 use crate::media::{MediaRoom, MediaRoomError, MediaRoomStatus};
@@ -39,6 +38,9 @@ pub struct CreateRoomRequest {
     pub max_participants: u32,
 }
 
+/// As for a stored call (`api/calls.rs`).
+const MAX_ROOM_PARTICIPANTS: u32 = 1000;
+
 fn default_max_participants() -> u32 {
     50
 }
@@ -47,6 +49,11 @@ fn default_max_participants() -> u32 {
 #[serde(rename_all = "camelCase")]
 pub struct RoomResponse {
     pub room: MediaRoom,
+    /// True when this holds in memory only, because the list of rooms could not
+    /// be saved. A call goes on all the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "notSaved")]
+    not_saved: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -155,8 +162,10 @@ async fn create_room(
             crate::channel_access::require_access(&state, auth.user_id, &req.channel_id)
                 .await
                 .map_err(|_| MediaApiError::Forbidden)?;
-            let room = ensure_media_room(&state, req.channel_id, req.max_participants).await?;
-            Ok(Json(RoomResponse { room }))
+            refuse_timed_out(&state, &req.channel_id, auth.user_id).await?;
+            let limit = req.max_participants.min(MAX_ROOM_PARTICIPANTS);
+            let room = ensure_media_room(&state, req.channel_id, limit).await?;
+            Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
 }
@@ -171,11 +180,20 @@ async fn ensure_media_room(
         .create_room(channel_id, max_participants.max(1))
         .await
         .map_err(MediaApiError::from)?;
+    // A helper revoked while a room was being given to it, or before rooms were
+    // given back at all.
+    if let Some(node_id) = room.assigned_node_id.clone() {
+        let nodes = state.node_registry.list_nodes().await;
+        if nodes.iter().any(|node| node.node_id == node_id && node.status == NodeStatus::Revoked) {
+            state.media_registry.release_node(&node_id).await;
+            room = state.media_registry.get_room(&room.room_id).await.ok_or(MediaApiError::NotFound)?;
+        }
+    }
 
     let mut assigned_now = false;
     if room.status == MediaRoomStatus::Pending {
         let nodes = state.node_registry.list_nodes().await;
-        let catalog = media_node_catalog::global(&state.config.data_dir);
+        let catalog = &state.media_nodes;
         let preferred_region = preferred_media_region();
         let advertisements = catalog.list().await;
         let selected = catalog
@@ -269,12 +287,13 @@ async fn submit_media_operation(
 
 /// A DM or group call is private: to anyone outside the chat, the owner
 /// included, its room answers like an unknown id. Server rank is not consulted.
+/// So does a human space's room to an AI account outside it.
 async fn refuse_private_room_outsider(
     state: &AppState,
     user_id: i64,
     channel_id: &str,
 ) -> Result<(), MediaApiError> {
-    match crate::channel_access::private_chat_hidden_from(state, user_id, channel_id).await {
+    match crate::channel_access::room_hidden_from(state, user_id, channel_id).await {
         Ok(false) => Ok(()),
         Ok(true) => Err(MediaApiError::NotFound),
         Err(error) => {
@@ -299,7 +318,7 @@ async fn get_room(
     crate::channel_access::require_access(&state, auth.user_id, &room.channel_id)
         .await
         .map_err(|_| MediaApiError::Forbidden)?;
-    Ok(Json(RoomResponse { room }))
+    Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
 }
 
 async fn find_by_channel(
@@ -316,7 +335,7 @@ async fn find_by_channel(
         .find_by_channel(&channel_id)
         .await
         .ok_or(MediaApiError::NotFound)?;
-    Ok(Json(RoomResponse { room }))
+    Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
 }
 
 async fn assign_room(
@@ -366,12 +385,17 @@ async fn assign_room(
                 return Err(MediaRoomError::AlreadyPlaced.into());
             }
             let nodes = state.node_registry.list_nodes().await;
-            if !nodes.iter().any(|node| {
+            let Some(node) = nodes.iter().find(|node| {
                 node.node_id == req.node_id
                     && node.status != NodeStatus::Revoked
                     && node.capabilities.contains(&NodeCapability::MediaRelay)
-            }) {
+            }) else {
                 return Err(MediaRoomError::InvalidNode.into());
+            };
+            if let Some(address) = &req.sfu_endpoint {
+                if !is_address_of(&state, node, address).await {
+                    return Err(MediaApiError::UnknownAddress);
+                }
             }
             let room = state
                 .media_registry
@@ -379,9 +403,19 @@ async fn assign_room(
                 .await
                 .map_err(MediaApiError::from)?;
             submit_media_operation(&state, &room, "activate_room", serde_json::json!({})).await?;
-            Ok(Json(RoomResponse { room }))
+            Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
+}
+
+/// Whether the helper machine itself said that it can be reached there. Everybody
+/// in the room is given the address as the place of the call, so nobody types one.
+async fn is_address_of(state: &AppState, node: &crate::nodes::HelperNode, address: &str) -> bool {
+    let plain = |address: &str| address.trim().trim_end_matches('/').to_owned();
+    let advertised = state.media_nodes.get(&node.node_id).await.and_then(|record| record.advertisement.sfu_endpoint);
+    let known = [advertised, node.endpoint.clone(), node.lan_reachable_at.clone()];
+    let address = plain(address);
+    known.iter().flatten().any(|known| plain(known) == address)
 }
 
 async fn mark_active(
@@ -408,7 +442,7 @@ async fn mark_active(
         .mark_active(&room_id, &req.node_id, req.sfu_endpoint)
         .await
         .map_err(MediaApiError::from)?;
-    Ok(Json(RoomResponse { room }))
+    Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
 }
 
 async fn close_room(
@@ -478,7 +512,7 @@ async fn close_room(
                 .close_room(&room_id)
                 .await
                 .map_err(MediaApiError::from)?;
-            Ok(Json(RoomResponse { room }))
+            Ok(Json(RoomResponse { not_saved: state.media_registry.is_unsaved(), room }))
         })
         .await
 }
@@ -533,8 +567,13 @@ async fn get_endpoint(
     }))
 }
 
-fn livekit_device_identity(user_id: i64, socket_id: &str) -> String {
-    crate::api::media_permissions::livekit_device_identity(user_id, socket_id)
+/// A timed-out person gets no way into a call of a voice room, not even to listen.
+async fn refuse_timed_out(state: &AppState, channel_id: &str, user_id: i64) -> Result<(), MediaApiError> {
+    match crate::channel_access::active_timeout(state, channel_id, user_id).await {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(MediaApiError::Forbidden),
+        Err(_) => Err(MediaApiError::Internal),
+    }
 }
 
 async fn create_livekit_token(
@@ -564,20 +603,23 @@ async fn create_livekit_token(
     if channel.channel_kind != ChannelKind::Voice {
         return Err(MediaApiError::Forbidden);
     }
+    // Under the gate, as in voice-channel-join.
+    refuse_timed_out(&state, &req.channel_id, auth.user_id).await?;
 
     // Bind HTTP media credentials to the exact live Socket.IO device that won
     // voice admission. An account's speaker tab cannot lend its permission to
     // another tab/device by merely sharing the account access token.
-    let socket_matches = state.socket_io().is_some_and(|io| {
-        io.sockets().iter().any(|socket| {
-            socket.id.to_string() == req.socket_id
-                && socket
-                    .extensions
-                    .get::<crate::socketio::SioIdentity>()
-                    .is_some_and(|identity| identity.user_id == auth.user_id)
-        })
-    });
-    if !socket_matches {
+    let device = state
+        .socket_io()
+        .and_then(|io| io.sockets().into_iter().find(|socket| socket.id.to_string() == req.socket_id))
+        .and_then(|socket| socket.extensions.get::<crate::socketio::SioIdentity>().map(|identity| identity.clone()))
+        .filter(|identity| identity.user_id == auth.user_id)
+        .ok_or(MediaApiError::Forbidden)?;
+    // The identity names the socket's sign-in. A token asked for by another
+    // sign-in of the same account would stay in the call when that one is signed
+    // out. Tokens older than sign-in ids name none and are compared with nothing.
+    let asking = crate::state::RevocationStore::sign_in_of(&auth.jti);
+    if device.sign_in.as_deref().zip(asking).is_some_and(|(socket, asking)| socket != asking) {
         return Err(MediaApiError::Forbidden);
     }
     let voice_admission = crate::api::voice_policy::admission_for(
@@ -587,6 +629,10 @@ async fn create_livekit_token(
         &req.socket_id,
     )
     .ok_or(MediaApiError::Forbidden)?;
+    // Taken while the credential and the channel gate are held, so it is clearly
+    // before or after any sign-out or kick. The Media Node takes a device with a
+    // later admission for one Wabi let back in.
+    let admitted_at_ms = chrono::Utc::now().timestamp_millis();
 
     let room =
         ensure_media_room(&state, req.channel_id.clone(), default_max_participants()).await?;
@@ -595,7 +641,7 @@ async fn create_livekit_token(
         .clone()
         .ok_or(MediaApiError::Unavailable)?;
 
-    let advertisement = media_node_catalog::global(&state.config.data_dir)
+    let advertisement = state.media_nodes
         .get(&node_id)
         .await
         .ok_or(MediaApiError::Unavailable)?;
@@ -617,15 +663,7 @@ async fn create_livekit_token(
         .is_user_deafened(&req.channel_id, auth.user_id as u64)
         .await
         .map_err(|_| MediaApiError::Internal)?;
-    // A channel timeout stops speaking, including for a device admitted before it.
-    let timed_out = state
-        .get_blacklist()
-        .await
-        .ok_or(MediaApiError::Internal)?
-        .is_channel_timed_out(&req.channel_id, auth.user_id)
-        .await
-        .is_some();
-    let can_publish = !server_muted && !timed_out && !voice_admission.listening_only;
+    let can_publish = !server_muted && !voice_admission.listening_only;
     let can_publish_microphone = can_publish;
     let can_subscribe = !server_deafened;
     let publish_sources = if !can_publish {
@@ -636,7 +674,11 @@ async fn create_livekit_token(
     // Other callers see this name on the participant's tiles, so it is always
     // the caller's own account name; `req.display_name` is ignored.
     let display_name = auth.username.chars().take(128).collect::<String>();
-    let identity = livekit_device_identity(auth.user_id, &req.socket_id);
+    let identity = crate::api::media_permissions::livekit_device_identity(
+        auth.user_id,
+        device.sign_in.as_deref(),
+        &req.socket_id,
+    );
     let stable_user_id = format!("user-{}", auth.user_id);
 
     let job = submit_media_operation(
@@ -647,6 +689,7 @@ async fn create_livekit_token(
             "identity": identity.clone(),
             "displayName": display_name,
             "ttlSeconds": 60,
+            "admittedAtMs": admitted_at_ms,
             "grants": {
                 "canPublish": can_publish,
                 "canSubscribe": can_subscribe,
@@ -707,14 +750,8 @@ async fn create_livekit_token(
                 if current_admission != voice_admission {
                     return Err(MediaApiError::Forbidden);
                 }
-                let timed_out = state
-                    .get_blacklist()
-                    .await
-                    .ok_or(MediaApiError::Internal)?
-                    .is_channel_timed_out(&req.channel_id, auth.user_id)
-                    .await
-                    .is_some();
-                if (can_publish && (muted || timed_out)) || (can_subscribe && deafened) {
+                refuse_timed_out(&state, &req.channel_id, auth.user_id).await?;
+                if (can_publish && muted) || (can_subscribe && deafened) {
                     return Err(MediaApiError::Forbidden);
                 }
                 let object = result.as_object_mut().ok_or(MediaApiError::Internal)?;
@@ -735,6 +772,9 @@ async fn create_livekit_token(
                 );
                 object.insert("serverMuted".into(), serde_json::json!(server_muted));
                 object.insert("serverDeafened".into(), serde_json::json!(server_deafened));
+                // While the guards above are held: a sign-out or a kick is either
+                // before this check or finds the device in the list.
+                crate::api::livekit_removal::remember_device(&state.config.data_dir, &identity, &room);
                 return Ok(Json(result));
             }
             JobStatus::DeadLettered | JobStatus::Failed | JobStatus::Cancelled => {
@@ -906,7 +946,7 @@ async fn media_runtime_snapshot(
 
     let nodes = state.node_registry.list_nodes().await;
     let preferred_region = preferred_media_region();
-    let selected = media_node_catalog::global(&state.config.data_dir)
+    let selected = state.media_nodes
         .select(&nodes, 1, preferred_region.as_deref())
         .await
         .filter(|selection| selection.provider == "livekit");
@@ -995,6 +1035,8 @@ pub enum MediaApiError {
     Unavailable,
     RoomCheckUnavailable,
     Internal,
+    /// The helper machine never named this address as its own.
+    UnknownAddress,
 }
 
 impl From<MediaRoomError> for MediaApiError {
@@ -1028,6 +1070,10 @@ impl IntoResponse for MediaApiError {
                 (StatusCode::INTERNAL_SERVER_ERROR, "registry io error")
             }
             MediaApiError::Forbidden => (StatusCode::FORBIDDEN, "not authorized for media action"),
+            MediaApiError::UnknownAddress => (
+                StatusCode::BAD_REQUEST,
+                "sfuEndpoint is not an address this helper machine reported; leave it out or use that one",
+            ),
             MediaApiError::Unavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "media node unavailable")
             }

@@ -1,4 +1,5 @@
-﻿<script lang="ts">
+<script lang="ts">
+  import { askText } from '$lib/ask';
 	import { _ } from '$lib/i18n';
   import { onMount } from 'svelte';
   import { getSocket } from '$lib/socket';
@@ -150,11 +151,11 @@
     window.removeEventListener('pointerup', endDrag);
   }
 
-  function addImageAsset(): void {
+  async function addImageAsset(): Promise<void> {
     if (!canEdit) return;
-    const source = window.prompt($_('aao.asset_url'));
+    const source = await askText({ title: $_('aao.asset_url'), placeholder: 'https://', confirm: $_('ask.add'), cancel: $_('common.cancel') });
     if (!source) return;
-    const name = window.prompt($_('aao.asset_name'), $_('aao.overlay_asset')) || $_('aao.overlay_asset');
+    const name = (await askText({ title: $_('aao.asset_name'), value: $_('aao.overlay_asset'), confirm: $_('ask.add'), cancel: $_('common.cancel') })) || $_('aao.overlay_asset');
 
     emitAsset('asset:add', {
       kind: 'image',
@@ -170,9 +171,9 @@
     });
   }
 
-  function saveScene(): void {
+  async function saveScene(): Promise<void> {
     if (!canEdit) return;
-    const name = window.prompt($_('aao.scene_name'), $_('chat_bg.scene'));
+    const name = await askText({ title: $_('aao.scene_name'), value: $_('chat_bg.scene'), confirm: $_('common.save'), cancel: $_('common.cancel') });
     if (!name) return;
     emitAsset('asset:scene:save', { name });
   }
@@ -221,12 +222,12 @@
 {#if enabled}
   <div class="asset-overlay">
     <div class="overlay-toolbar">
-      <button type="button" on:click={addImageAsset} disabled={!canEdit}>{$_('aao.add_asset')}</button>
-      <button type="button" on:click={saveScene} disabled={!canEdit}>{$_('aao.save_scene')}</button>
-      <button type="button" on:click={() => (showSafeZones = !showSafeZones)}>
+      <button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={addImageAsset} disabled={!canEdit}>{$_('aao.add_asset')}</button>
+      <button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={saveScene} disabled={!canEdit}>{$_('aao.save_scene')}</button>
+      <button type="button" class="w-btn w-btn--sm w-btn--quiet" aria-pressed={showSafeZones} on:click={() => (showSafeZones = !showSafeZones)}>
         {showSafeZones ? $_('aao.hide_safe') : $_('aao.show_safe')}
       </button>
-      <select on:change={loadScene} disabled={!room || room.scenes.length === 0 || !canEdit}>
+      <select class="w-field" aria-label={$_('aao.load_scene')} on:change={loadScene} disabled={!room || room.scenes.length === 0 || !canEdit}>
         <option value="">{$_('aao.load_scene')}</option>
         {#if room}
           {#each room.scenes as scene}
@@ -269,9 +270,9 @@
 
             {#if selectedAssetId === asset.id}
               <div class="asset-actions">
-                <button type="button" on:click|stopPropagation={() => toggleAssetLock(asset)}>{asset.locked ? $_('lore_channel.unlock') : $_('lore_channel.col_lock')}</button>
-                <button type="button" on:click|stopPropagation={() => toggleAssetVisibility(asset)}>{asset.visible ? $_('model_inspect.hide') : $_('panels.show')}</button>
-                <button type="button" on:click|stopPropagation={() => removeAsset(asset)}>{$_('profile_settings.remove')}</button>
+                <button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click|stopPropagation={() => toggleAssetLock(asset)}>{asset.locked ? $_('lore_channel.unlock') : $_('lore_channel.col_lock')}</button>
+                <button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click|stopPropagation={() => toggleAssetVisibility(asset)}>{asset.visible ? $_('model_inspect.hide') : $_('panels.show')}</button>
+                <button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click|stopPropagation={() => removeAsset(asset)}>{$_('profile_settings.remove')}</button>
               </div>
             {/if}
           </div>
@@ -282,100 +283,79 @@
 {/if}
 
 <style>
-  .asset-overlay {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 5;
-  }
-
-  .overlay-toolbar {
-    position: absolute;
-    top: 0.5rem;
-    left: 0.5rem;
-    display: flex;
-    gap: 0.4rem;
-    pointer-events: auto;
-    background: rgba(5, 8, 18, 0.8);
-    border: 1px solid rgba(148, 163, 184, 0.3);
-    border-radius: 8px;
-    padding: 0.35rem;
-  }
-
-  .overlay-toolbar button,
-  .overlay-toolbar select {
-    font-size: 0.72rem;
-    padding: 0.3rem 0.45rem;
-    border-radius: 6px;
-    border: 1px solid rgba(148, 163, 184, 0.35);
-    background: rgba(15, 23, 42, 0.9);
-    color: #e2e8f0;
-  }
-
+  .asset-overlay,
   .asset-layer {
     position: absolute;
     inset: 0;
     pointer-events: none;
   }
-
+  .asset-overlay {
+    z-index: 5;
+  }
+  .overlay-toolbar,
+  .asset-actions {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: var(--w-bw) solid var(--w-line-strong);
+    border-radius: var(--radius-md);
+    background: var(--w-bg2);
+    pointer-events: auto;
+  }
+  .overlay-toolbar {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    flex-wrap: wrap;
+  }
+  .overlay-toolbar select {
+    width: auto;
+    min-height: 26px;
+    padding-block: 0;
+    font: var(--w-t-small);
+  }
   .asset-item {
     position: absolute;
-    pointer-events: auto;
     border: 1px dashed transparent;
-    user-select: none;
     cursor: move;
+    pointer-events: auto;
+    user-select: none;
+    touch-action: none;
   }
-
-  .safe-zone {
-    position: absolute;
-    pointer-events: none;
-    border: 1px dashed rgba(248, 250, 252, 0.6);
-    box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.5) inset;
+  .asset-item.selected,
+  .asset-item:focus-visible {
+    border-color: var(--w-accent);
+    outline: none;
   }
-
-  .safe-zone-action {
-    inset: 5%;
-  }
-
-  .safe-zone-title {
-    inset: 10%;
-    border-color: rgba(56, 189, 248, 0.7);
-  }
-
-  .asset-item.selected {
-    border-color: rgba(56, 189, 248, 0.9);
-  }
-
   .asset-item img,
   .asset-text,
   .asset-placeholder {
+    display: grid;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    display: grid;
     place-items: center;
-    color: #f8fafc;
-    background: rgba(15, 23, 42, 0.15);
   }
-
-  .asset-actions {
+  /* Sits on the film itself, so it stays white on any theme. */
+  .asset-text,
+  .asset-placeholder {
+    color: white;
+    text-shadow: 0 1px 2px black;
+  }
+  .safe-zone {
     position: absolute;
-    top: -1.9rem;
-    left: 0;
-    display: flex;
-    gap: 0.3rem;
-    background: rgba(2, 6, 23, 0.88);
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    border-radius: 6px;
-    padding: 0.2rem;
+    inset: 5%;
+    border: 1px dashed white;
+    opacity: 0.6;
   }
-
-  .asset-actions button {
-    font-size: 0.68rem;
-    padding: 0.2rem 0.35rem;
-    border-radius: 4px;
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    background: rgba(15, 23, 42, 0.9);
-    color: #e2e8f0;
+  .safe-zone-title {
+    inset: 10%;
+    border-color: var(--w-accent);
+  }
+  .asset-actions {
+    bottom: calc(100% + 4px);
+    left: 0;
   }
 </style>

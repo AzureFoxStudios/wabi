@@ -1,16 +1,23 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { activeServerUrl } from '$lib/serverUrl';
+	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { channels, currentUser, type Channel } from '$lib/socket';
 	import { createChannel, deleteChannel, updateChannelSettings, type CreateableChannelType } from '$lib/channelStore';
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
+	import { hasChannelGate } from '../sidebar/channelSettingsModel';
+	import { channelNoun, deleteConfirmCopy, roomsBelow } from '../sidebar/channelSidebarHelpers';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
+	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
+	import { watchAiSpaces } from '$lib/aiSpaceEvents';
+	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
 
 	let { customChannels, onOpenChannel }: { customChannels?: AdminChannelEntry[]; onOpenChannel?: (channelId: string) => boolean } = $props();
 
 	let minRoles: Record<string, string> = $state({});
+	/** Read-only here: a room's own settings are the one place that changes it. */
+	let aiSpaces: ServerAiSpaces = $state({ state: 'unknown' });
 	let loading = $state(true);
 	let busy = $state('');
 	let error = $state('');
@@ -18,13 +25,16 @@
 	let editing = $state<Channel | null>(null);
 	let confirmDelete = $state<Channel | null>(null);
 	let deleting = $state(false);
+	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_));
 
 	// New channel
 	let newName = $state('');
 	let newType = $state<CreateableChannelType>('text');
+	let newRole = $state('');
 	let creating = $state(false);
+	let ais = $state.raw<string[]>([]), letAiIn = $state(false);
 
-	const TYPES: CreateableChannelType[] = ['text', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'planning'];
+	const TYPES: CreateableChannelType[] = ['text', 'announcement', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'planning'];
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
 	const isStaff = $derived(['owner', 'admin'].includes($currentUser?.highestRole || ''));
 	const ordinary = $derived(
@@ -58,6 +68,19 @@
 		catch (cause) { if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('channel_access.load_failed'); }
 		finally { if (server === $activeServerUrl) loading = false; }
 	}
+	let aiTicket = 0;
+	async function refreshAiSpaces(server = $activeServerUrl) {
+		const mine = ++aiTicket;
+		const token = getAuthToken(server);
+		if (!token) return;
+		try { const answer = await loadServerAiSpaces({ server, token }); if (mine === aiTicket && server === $activeServerUrl) aiSpaces = answer; }
+		catch { if (mine === aiTicket && server === $activeServerUrl) aiSpaces = { state: 'unknown' }; }
+	}
+	function aiWord(channelId: string): string {
+		if (aiSpaces.state === 'unreadable') return spaceWord($_, 'human');
+		const room = aiSpaces.state === 'ready' ? aiSpaces.rooms[channelId] : undefined;
+		return room ? spaceWord($_, room.effective) : '—';
+	}
 	async function setRole(channelId: string, role: string) {
 		const server = $activeServerUrl;
 		busy = channelId; error = ''; saved = '';
@@ -73,10 +96,12 @@
 		const name = newName.trim();
 		if (!name || creating) return;
 		creating = true; error = ''; saved = '';
+		let role = hasChannelGate(newType) ? newRole : '';
 		try {
-			const id = await createChannel(name, undefined, newType);
+			const id = await createChannel(name, undefined, newType, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(newType) ? { refused: (why) => (error = why) } : undefined, hasChannelGate(newType) ? { minRole: role, ignored: () => { role = ''; error = $_('cch.access_ignored'); } } : undefined);
 			if (!id) throw new Error($_('channel_access.no_create'));
-			newName = '';
+			minRoles = { ...minRoles, [id]: role };
+			newName = ''; letAiIn = false; newRole = '';
 			saved = $_('channel_access.created', { values: { name } });
 		} catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.create_failed'); }
 		finally { creating = false; }
@@ -96,6 +121,13 @@
 	function requestDelete(event: CustomEvent<{ channel: Channel }>) { editing = null; confirmDelete = event.detail.channel; }
 
 	$effect(() => { const server = $activeServerUrl; minRoles = {}; loading = true; busy = ''; saved = ''; void refresh(server); });
+	$effect(() => {
+		const server = $activeServerUrl; let current = true;
+		ais = []; letAiIn = false;
+		if (isOwner) void connectedServerAis(getServerUrl(), getAuthToken(server)).then((names) => { if (current) ais = names; });
+		return () => { current = false; };
+	});
+	$effect(() => { const server = $activeServerUrl; aiSpaces = { state: 'unknown' }; return watchAiSpaces(() => void refreshAiSpaces(server)); });
 </script>
 
 <section class="channels-center" aria-labelledby="channels-center-title">
@@ -120,6 +152,15 @@
 					{#each TYPES as type}<option value={type}>{$_(getChannelTypeLabelKey(type))}</option>{/each}
 				</select>
 			</label>
+			{#if newType === 'announcement'}<p class="cc-kind-hint">{$_('cch.hint_announcement')}</p>{/if}
+			{#if hasChannelGate(newType)}
+				<label class="cc-field cc-type"><span>{$_('channel_access.col_who')}</span>
+					<select class="w-field" bind:value={newRole} aria-label={$_('channel_access.col_who')}>
+						<option value="">{$_('channel_access.role_all')}</option><option value="member">{$_('channel_access.role_member')}</option><option value="moderator">{$_('channel_access.role_mod')}</option><option value="admin">{$_('channel_access.role_admin')}</option>
+					</select>
+				</label>
+			{/if}
+			{#if ais.length && aiCanUse(newType)}<label class="w-choice"><input class="w-check" type="checkbox" bind:checked={letAiIn} /><span>{$_('cch.ai', { values: { names: ais.map((name) => `@${name}`).join(', ') } })}</span></label>{/if}
 			<button type="submit" class="w-btn w-btn--primary" disabled={!newName.trim() || creating}>{creating ? $_('channel_access.creating') : $_('channel_access.create')}</button>
 		</form>
 	{/if}
@@ -131,13 +172,14 @@
 	{:else}
 		<div class="cc-table" role="table" aria-label={$_('channel_access.table_label')}>
 			<div class="cc-row cc-row--head" role="row">
-				<span role="columnheader">{$_('channel_access.col_room')}</span><span role="columnheader">{$_('channel_access.col_kind')}</span><span role="columnheader">{$_('channel_access.col_messages')}</span><span role="columnheader">{$_('channel_access.col_who')}</span><span role="columnheader"></span>
+				<span role="columnheader">{$_('channel_access.col_room')}</span><span role="columnheader">{$_('channel_access.col_kind')}</span><span role="columnheader">{$_('channel_access.col_messages')}</span><span role="columnheader">{$_('ai_space.col')}</span><span role="columnheader">{$_('channel_access.col_who')}</span><span role="columnheader"></span>
 			</div>
 			{#each ordinary as channel (channel.id)}
 				<div class="cc-row" role="row">
 					<span class="cc-name" role="cell"><b>#{channel.name}</b>{#if channel.description}<small>{channel.description}</small>{/if}</span>
 					<span class="w-mono cc-kind" role="cell">{$_(getChannelTypeLabelKey(channel.type as any))}</span>
 					<span class="w-mono cc-ret" role="cell">{retentionLabel(channel)}</span>
+					<span class="cc-ai" role="cell">{aiWord(channel.id)}</span>
 					<span role="cell">
 						<select class="w-field" aria-label={$_('channel_access.min_role_label', { values: { name: channel.name } })} value={minRoles[channel.id] ?? ''} onchange={(event) => void setRole(channel.id, event.currentTarget.value)} disabled={busy === channel.id || !isStaff}>
 							<option value="">{$_('channel_access.role_all')}</option><option value="member">{$_('channel_access.role_member')}</option><option value="moderator">{$_('channel_access.role_mod')}</option><option value="admin">{$_('channel_access.role_admin')}</option>
@@ -154,41 +196,42 @@
 </section>
 
 {#if editing}
-	<ChannelSettingsModal channel={editing} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
+	<ChannelSettingsModal channel={editing} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
 {/if}
 
-{#if confirmDelete}
+{#if deleteCopy}
 	<div class="cc-confirm" role="alertdialog" aria-modal="true" aria-labelledby="cc-del-title">
 		<div class="cc-confirm-card">
-			<h4 id="cc-del-title">{$_('channel_access.delete_title', { values: { name: confirmDelete.name } })}</h4>
-			<p>{$_('channel_access.delete_text')}</p>
+			<h4 id="cc-del-title">{deleteCopy.title}</h4>
+			<p>{deleteCopy.message}</p>
 			<div class="cc-confirm-actions">
 				<button type="button" class="w-btn" onclick={() => (confirmDelete = null)} disabled={deleting}>{$_('channel_access.cancel')}</button>
-				<button type="button" class="w-btn w-btn--danger" onclick={() => void confirmRemoval()} disabled={deleting}>{deleting ? $_('channel_access.deleting') : $_('channel_access.delete_channel')}</button>
+				<button type="button" class="w-btn w-btn--danger" onclick={() => void confirmRemoval()} disabled={deleting}>{deleting ? $_('channel_access.deleting') : deleteCopy.confirm}</button>
 			</div>
 		</div>
 	</div>
 {/if}
 
 <style>
-	.channels-center { padding: 20px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); margin-bottom: 18px; }
+	.channels-center { padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.cc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
 	h3 { margin: 0; font: 600 calc(22px * var(--w-fs, 1))/1.2 var(--w-serif); color: var(--w-text); }
 	.cc-head p { margin: 4px 0 0; font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-mute); }
 	.cc-count { font: 500 calc(12px * var(--w-fs, 1)) var(--w-mono); color: var(--w-faint); white-space: nowrap; }
 	.cc-note { margin: 0 0 12px; padding: 8px 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); font: 500 calc(13px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
 	.cc-error { border-color: color-mix(in srgb, var(--w-danger) 60%, transparent); color: var(--w-danger); }
-	.cc-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 12px; margin-bottom: 14px; border: var(--w-bw, 1px) dashed var(--w-line-strong); border-radius: calc(12px * var(--w-rs, 1)); }
+	.cc-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding-bottom: 20px; }
 	.cc-field { display: grid; gap: 4px; flex: 1 1 200px; font: 600 calc(11.5px * var(--w-fs, 1)) var(--w-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--w-faint); }
 	.cc-field.cc-type { flex: 0 1 180px; }
 	.cc-empty { color: var(--w-mute); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
 	.cc-table { overflow-x: auto; }
-	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 4px; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 720px; }
+	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 0; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 840px; }
 	.cc-row--head { border-top: 0; padding-top: 0; font: 600 calc(11px * var(--w-fs, 1)) var(--w-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--w-faint); }
 	.cc-name { display: grid; gap: 2px; min-width: 0; }
 	.cc-name b { font: 600 calc(14.5px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
 	.cc-name small { font: 400 calc(12.5px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.cc-kind, .cc-ret { font-size: calc(12px * var(--w-fs, 1)); color: var(--w-mute); }
+	.cc-ai { font: 400 calc(13px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
 	.cc-actions { display: flex; gap: 6px; justify-content: flex-end; }
 	.cc-confirm { position: fixed; inset: 0; z-index: 2300; display: grid; place-items: center; background: color-mix(in srgb, var(--w-sink) 78%, transparent); }
 	.cc-confirm-card { width: min(420px, 92vw); padding: 20px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg); box-shadow: var(--w-shadow); }

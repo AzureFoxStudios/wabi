@@ -5,7 +5,8 @@
  import { activeServerUrl } from '$lib/serverUrl';
  import { getAuthToken, setAuthToken } from '$lib/authSession';
  import ForumBody from '$lib/components/ForumBody.svelte';
- import ObjectShareMenu from '$lib/components/ObjectShareMenu.svelte';
+ import Menu from '$lib/components/ui/Menu.svelte';
+ import Icon from '$lib/components/ui/Icon.svelte';
  import { onMount } from 'svelte';
  import { initializeTheme } from '$lib/theme/initTheme';
  const text = '**Bold** and *italic*, [website](https://wabi.chat), @Alice and #general.\n\n```rust\nlet message = "code stays code";\n```\n\n| Feature | Status |\n| --- | --- |\n| Rich text | Ready |\n\n![Wabi](/wabi-logo-small.webp)';
@@ -38,5 +39,5 @@
  });
 </script>
 <nav>{#each ['body','forum','wiki'] as name}<button on:click={()=>view=name}>{name}</button>{/each}</nav>
-{#if ready}{#if view==='forum'}<section class="workspace"><ForumChannel channelId="review"/></section>{:else if view==='wiki'}<section class="workspace"><WikiChannel channelId="review"/></section>{:else}<main><header><h1>Forum reading check</h1><ObjectShareMenu record={{kind:'wiki_page',id:'test',slug:'test',title:'Test',channelId:'test'}} menuLabel="Page actions" extraActions={[{label:'Revision history',run:()=>{}}]}/></header><ForumBody {text}/></main>{/if}{/if}
+{#if ready}{#if view==='forum'}<section class="workspace"><ForumChannel channelId="review"/></section>{:else if view==='wiki'}<section class="workspace"><WikiChannel channelId="review"/></section>{:else}<main><header><h1>Forum reading check</h1><Menu label="Page actions" triggerLabel="Page actions" items={[{id:'history',label:'Revision history',onSelect:()=>{}}]}><Icon name="more"/></Menu></header><ForumBody {text}/></main>{/if}{/if}
 <style>.workspace{height:calc(100vh - 48px);background:var(--surface-base);color:var(--text-primary)}nav{height:48px;display:flex;gap:8px;align-items:center}nav button{padding:8px 16px;color:var(--text-primary);background:var(--surface-base);border:1px solid var(--border-default)}main{max-width:780px;margin:32px auto;padding:24px;background:var(--surface-base);color:var(--text-primary)}header{display:flex;align-items:center;justify-content:space-between}</style>

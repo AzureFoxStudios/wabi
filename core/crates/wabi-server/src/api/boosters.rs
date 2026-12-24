@@ -38,6 +38,8 @@ fn denied() -> AppError {
 
 pub struct Boosters {
     policy_path: PathBuf,
+    /// Why the file could not be read at the start.
+    damaged: std::sync::Mutex<Option<String>>,
     inner: Mutex<Data>,
     hash_slots: tokio::sync::Semaphore,
 }
@@ -98,21 +100,37 @@ impl Data {
     }
 }
 impl Boosters {
-    pub fn open(data_dir: &str) -> anyhow::Result<Self> {
+    /// The file only switches boosting on, so a damaged one means off.
+    pub fn open(data_dir: &str) -> Self {
         let policy_path = PathBuf::from(data_dir).join("volunteer_boosters.json");
-        let enabled = match std::fs::read(&policy_path) {
-            Ok(bytes) => serde_json::from_slice::<Policy>(&bytes)?.enabled,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e.into()),
+        let (enabled, damaged) = match read_policy(&policy_path) {
+            Ok(policy) => (policy.is_some_and(|policy| policy.enabled), None),
+            Err(reason) => {
+                tracing::error!(file = %policy_path.display(), %reason, "whether members may lend their connection for downloads (volunteer boosting) cannot be read, so it is OFF. Set the switch again in Admin › Infrastructure: a copy of the damaged file is kept. Or put a backup back and restart the server");
+                (false, Some(reason))
+            }
         };
-        Ok(Self {
+        Self {
             policy_path,
+            damaged: std::sync::Mutex::new(damaged),
             hash_slots: tokio::sync::Semaphore::new(4),
             inner: Mutex::new(Data {
                 enabled,
                 ..Data::default()
             }),
-        })
+        }
+    }
+
+    /// For Admin › Rules overview: as read at the start, or on the disk now.
+    pub(crate) fn is_damaged(&self) -> bool {
+        self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some() || read_policy(&self.policy_path).is_err()
+    }
+}
+fn read_policy(path: &std::path::Path) -> std::result::Result<Option<Policy>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => crate::sidecar_store::from_object(&bytes).map(Some).map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
     }
 }
 #[derive(Deserialize, Serialize)]
@@ -184,8 +202,11 @@ fn member(auth: &AuthUser) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) async fn is_on(state: &AppState) -> bool {
+    state.boosters.inner.lock().await.enabled
+}
 async fn enabled(state: &AppState) -> Result<()> {
-    if !state.boosters.inner.lock().await.enabled {
+    if !is_on(state).await {
         return Err(denied());
     }
     Ok(())
@@ -234,13 +255,17 @@ async fn policy(
             }
         }
     }
-    let tmp = state.boosters.policy_path.with_extension("json.tmp");
-    tokio::fs::write(
-        &tmp,
-        serde_json::to_vec(&req).map_err(|e| AppError::Internal(e.to_string()))?,
-    )
-    .await?;
-    tokio::fs::rename(tmp, &state.boosters.policy_path).await?;
+    let bytes = serde_json::to_vec(&req).map_err(|e| AppError::Internal(e.to_string()))?;
+    {
+        let path = &state.boosters.policy_path;
+        let write = || crate::sidecar_store::write_whole(path, &bytes);
+        let mut damaged = state.boosters.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match read_policy(path) {
+            Err(reason) => crate::sidecar_store::replacing_damaged(path, &reason, write, |error| error)?,
+            Ok(_) => write()?,
+        }
+        *damaged = None;
+    }
     data.enabled = req.enabled;
     if !req.enabled {
         data.sessions.clear();

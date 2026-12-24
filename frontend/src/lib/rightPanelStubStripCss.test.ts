@@ -9,6 +9,8 @@ const layout = readFileSync(new URL('../styles/components/main-layout-part1.css'
 const mainLayout = readFileSync(new URL('./components/MainLayout.svelte', import.meta.url), 'utf8');
 const panelCss = readFileSync(new URL('./components/RightPanel.css', import.meta.url), 'utf8');
 const panelSvelte = readFileSync(new URL('./components/RightPanel.svelte', import.meta.url), 'utf8');
+/** What the frame shares with a panel's floating window: its count and "Open in center stage". */
+const panelStage = readFileSync(new URL('./panelStage.ts', import.meta.url), 'utf8');
 const panelSkin = readFileSync(new URL('../styles/surfaces/panel.css', import.meta.url), 'utf8');
 const tokens = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8');
 /** `var(--w-rail-w)`, with or without a fallback (MainLayout's sheet may still carry one). */
@@ -371,8 +373,8 @@ describe('companion panel frame (§7.21)', () => {
 	});
 
 	test('row A holds Open in center stage, Pin (peek with room) and Unpin/Close as icon buttons', () => {
-		expect(panelSvelte).toContain("iconAction('Open in center stage', 'expand'");
-		expect(panelSvelte).toContain("iconAction('Pin beside the page', 'pin'");
+		expect(panelSvelte).toContain("iconAction($_('panels.open_in_stage'), 'expand'");
+		expect(panelSvelte).toContain("iconAction($_('panels.pin_beside'), 'pin'");
 		expect(panelSvelte).toContain("iconAction(closeLabel(panel), 'x'");
 		// The × of a peek ends the peek; an explicit Unpin takes only that panel (never closeRightPanel).
 		expect(panelSvelte).toMatch(/if \(shownAsPeek\(panel\)\) endPeek\(\);\s*else layoutStore\.unpinOne\(panel\.id\);/);
@@ -384,7 +386,9 @@ describe('companion panel frame (§7.21)', () => {
 	test('Open in center stage keeps the other pins: every route asks to keep the companion', () => {
 		const open = panelSvelte.slice(panelSvelte.indexOf('function openInStage'), panelSvelte.indexOf('function toggleSection'));
 		expect(open.length).toBeGreaterThan(0);
-		const navigations = [...open.matchAll(/view: '(dm|chat)'[^}]*\}/g)].map((match) => match[0]);
+		expect(open).toContain('if (!sendPanelToStage(panel)) return;');
+		const send = panelStage.slice(panelStage.indexOf('export function sendPanelToStage'));
+		const navigations = [...send.matchAll(/view: '(dm|chat)'[^}]*\}/g)].map((match) => match[0]);
 		expect(navigations.length).toBe(3);
 		for (const detail of navigations) expect(detail).toContain('preserveRightPanel: true');
 		expect(open).toContain('if (pinned) layoutStore.unpinOne(panel.id);');
@@ -394,7 +398,8 @@ describe('companion panel frame (§7.21)', () => {
 	// Regression (review round 1): the Wiki/Forum action used the raw stored choice, so a deleted
 	// channel kept "Open in center stage" and navigated to a dead id.
 	test('Open in center stage uses the channel the companion shows, not the stored choice', () => {
-		const stage = panelSvelte.slice(panelSvelte.indexOf('function stageChannelFor'), panelSvelte.indexOf('function canOpenInStage'));
+		const stage = panelStage.slice(panelStage.indexOf('export const stageChannelFor'), panelStage.indexOf('export const canOpenInStage'));
+		expect(panelStage.slice(panelStage.indexOf('export function sendPanelToStage'))).toContain('get(stageChannelFor)(panel)');
 		expect(stage).toContain('panelChannelShown(panel.component, $panelChannelChoice, $panelChannelPicking, $channels, $currentChannel)');
 		expect(stage).not.toMatch(/\$panelChannelChoice\.(wiki|forum)/);
 	});
@@ -416,7 +421,7 @@ describe('companion panel frame (§7.21)', () => {
 		expect(stacked.length).toBeGreaterThan(0);
 		expect(stacked).not.toContain('Unpin');
 		expect(stacked).not.toContain('unpinOne');
-		expect(stacked).toContain("iconAction('Open in center stage', 'expand', () => openInStage(panel))");
+		expect(stacked).toContain("iconAction($_('panels.open_in_stage'), 'expand', () => openInStage(panel))");
 		expect(stacked).toMatch(/\{#if index === 0 && stackShownAsPeek\}\s*(<!--[^>]*-->\s*)?\{@render iconAction\(stackCloseLabel, 'x', \(\) => endPeek\(\)\)\}/);
 		expect(panelSvelte).toContain('const stackShownAsPeek = $derived(peeking && !$dockCanPin && otherPanel === null);');
 	});

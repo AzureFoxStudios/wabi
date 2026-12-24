@@ -15,14 +15,21 @@ import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersStat
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
 import { injectNeutralBranding } from './components/loginHelpers';
 
+/** The newest request per server. An older answer may come later and be one for somebody not signed
+ *  in, without the Reference Desk: it must not replace the newer one. */
+const newestMetadataRequest = new Map<string, number>();
+
 async function refreshSavedServerMetadata(url: string): Promise<void> {
 	const normalizedUrl = normalizeServerUrl(url);
 	if (!normalizedUrl) return;
+	const request = (newestMetadataRequest.get(normalizedUrl) ?? 0) + 1;
+	newestMetadataRequest.set(normalizedUrl, request);
 	try {
 		const [frontendMetadata, launchPageConfig] = await Promise.all([
 			getPublicFrontendAppMetadata(normalizedUrl),
 			getLaunchPageConfigFrom(normalizedUrl)
 		]);
+		if (newestMetadataRequest.get(normalizedUrl) !== request) return;
 		updateEntry(normalizedUrl, (entry, entries) => {
 			if (!entry) return null;
 			return {
@@ -278,8 +285,26 @@ export function switchToSavedServer(url: string): void {
 		const remember = getConfiguredServerRememberPreference();
 		setConfiguredServerUrl(normalizedUrl, remember);
 		recordSuccessfulServerConnection({ url: normalizedUrl });
-		window.location.reload();
+		enterCommunityApp();
 	})();
+}
+
+/** Pages that are not the community app: a reload there would land back on the same page. */
+const OUTSIDE_APP = /^\/(?:host|join|personal)(?:\/|$)/;
+
+/** Load the community app for the configured server, from wherever the choice was made. */
+function enterCommunityApp(): void {
+	if (OUTSIDE_APP.test(window.location.pathname)) window.location.assign('/');
+	else window.location.reload();
+}
+
+/**
+ * Choose a server from a list of saved ones. The server you are already in needs no switch, but
+ * from a page outside the app (/host, /join) choosing it still has to take you there.
+ */
+export function openSavedServer(server: { url: string; isActive: boolean }): void {
+	if (!server.isActive) switchToSavedServer(server.url);
+	else if (browser && OUTSIDE_APP.test(window.location.pathname)) enterCommunityApp();
 }
 
 export function switchToSavedServerChannel(url: string, channelId: string): void {

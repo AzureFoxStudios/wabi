@@ -38,6 +38,56 @@
 				} catch (_) {}
 			})();
 		</script>
+		<script>
+			// Asks at once for the files this visit needs. The scripts would name them only one after
+			// another, and each step costs a round trip. scripts/build.mjs fills in the names.
+			(() => {
+				const files = /*__WABI_VISIT_FILES__*/null;
+				// The desktop app has its files on the device: nothing gets lost there.
+				if (!files || !/^https?:$/.test(location.protocol)) return;
+				let words = files.languages.en;
+				let signedIn = false;
+				try {
+					words = files.languages[localStorage.getItem('wabi_locale')] || words;
+					signedIn = [sessionStorage, localStorage].some((storage) =>
+						Object.keys(storage).some((key) => /^wabi_(persisted_)?auth_token:/.test(key) && storage.getItem(key))
+					);
+				} catch (_) {}
+				// What the page starts with itself.
+				const ask = (href) => {
+					const link = document.createElement('link');
+					const style = href.endsWith('.css');
+					link.rel = style ? 'preload' : 'modulepreload';
+					if (style) link.as = 'style';
+					link.crossOrigin = ''; // as the scripts ask for it: otherwise it is loaded twice
+					link.href = href;
+					document.head.append(link);
+				};
+				// What is loaded later. Many browsers (Chrome 151 for one) never ask again for a script whose
+				// import or preload failed, until the page is reloaded. A plain request leaves no such mark and
+				// puts the file into the browser's store, where the import finds it: so these come this way,
+				// and nothing is imported before its file is there.
+				const coming = new Map();
+				const bring = (href) => {
+					if (!coming.has(href)) {
+						const arrived = fetch(href, { priority: 'low' }).then((response) => {
+							if (!response.ok) throw new Error(`${response.status} for ${href}`);
+							return response.arrayBuffer();
+						}).then(() => {});
+						arrived.catch(() => coming.delete(href)); // who needs it asks again
+						coming.set(href, arrived);
+					}
+					return coming.get(href);
+				};
+				window.__wabiFetchText = () => Promise.all(words.app.map(bring));
+				// The sign-in page calls this when somebody starts to type there.
+				window.__wabiFetchApp = () => Promise.all([...files.app, ...words.app].map(bring));
+				if (location.pathname !== '/') return;
+				// The door first: it opens the live connection while the others are still arriving.
+				for (const href of new Set([...files.door, ...words.door])) ask(href);
+				if (signedIn) window.__wabiFetchApp().catch(() => {});
+			})();
+		</script>
 		<style>
 			/* Boot shell: Wabi Ink until the app's roles load (docs/design/DESIGN_CONTRACT.md).
 			   The app's role tokens do not exist yet, so the --boot-* names below mirror the
@@ -129,7 +179,7 @@
 
 			/* --- Stage: one mark at a time, chosen by data-boot-mark (see the script at the end):
 			   glyph  default brand, painted at once while the real ensō decodes;
-			   enso   default brand: the real ensō (contract §6: wabi-logo-small.webp as a mask in the sig color);
+			   enso   default brand: the real ensō (contract §6: wabi-mark-lg.webp as a mask in the sig color);
 			   logo   an operator logo, only once it has loaded, so no other mark ever shows through it;
 			   mono   a custom brand without a usable logo: the initial of its name, as in the server rail;
 			   plain  neutral branding, or a custom brand with neither a name nor a usable logo:
@@ -173,8 +223,8 @@
 			}
 			/* The mask is requested only for the default brand, never by a custom or neutral host. */
 			#wabi-boot-shell[data-boot-brand='wabi'] .wabi-boot-shell__enso {
-				-webkit-mask: url('/wabi-logo-small.webp') center / contain no-repeat;
-				mask: url('/wabi-logo-small.webp') center / contain no-repeat;
+				-webkit-mask: url('/wabi-mark-lg.webp') center / contain no-repeat;
+				mask: url('/wabi-mark-lg.webp') center / contain no-repeat;
 			}
 
 			.wabi-boot-shell__logo {
@@ -818,7 +868,7 @@
 						shell.dataset.bootEnso = '1';
 						updateMark();
 					};
-					enso.src = '/wabi-logo-small.webp';
+					enso.src = '/wabi-mark-lg.webp';
 				};
 
 				/**

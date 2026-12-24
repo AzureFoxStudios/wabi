@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import { resizeWindow, withTouchPointer } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
 const server = await createServer({
-  root, configFile: false, cacheDir: '/tmp/wabi-group-hub-vite-cache',
+  root, configFile: false,
   resolve: { alias: { $lib: root + 'src/lib' } },
   server: { host: '127.0.0.1', port: 0, open: false, fs: { allow: [root] } },
   plugins: [svelte({ configFile: false }), {
@@ -21,7 +22,7 @@ const server = await createServer({
         if (req.url !== '/__group_hub') return next();
         res.setHeader('Content-Type', 'text/html');
         res.setHeader('Content-Security-Policy', csp);
-        res.end('<!doctype html><title>Wabi group hub verification</title><div id="harness"></div><script type="module" src="/test/group-membership-browser-harness.ts"></script>');
+        res.end(`<!doctype html><title>Wabi group hub verification</title><div id="harness"></div><script type="module" src="${appPage}"></script><script type="module" src="/test/group-membership-browser-harness.ts"></script>`);
       });
     }
   }]
@@ -56,12 +57,14 @@ try {
   }
   await page.locator('#show-message-hub').click();
   const hub = page.getByRole('complementary', { name: 'Messages hub' });
-  await hub.getByRole('button', { name: 'Create group', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor();
-  await page.getByRole('textbox', { name: 'Group name', exact: true }).fill('Main view group');
-  await page.getByRole('button', { name: /Third offline/ }).click();
+  await hub.getByRole('button', { name: 'More ways to start a conversation', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New group', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New group' }).waitFor();
+  await page.getByRole('textbox', { name: 'Group name required', exact: true }).fill('Main view group');
+  await page.getByRole('button', { name: 'Add Third offline', exact: true }).click();
   await page.evaluate(() => window.__group.clearSent());
-  await page.getByRole('button', { name: 'Create Group (2 members)', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '2 people, you included' }).waitFor();
+  await page.getByRole('button', { name: 'Create group', exact: true }).click();
   const request = await page.evaluate(() => window.__group.sent().find(([event]) => event === 'create-group')?.[1]);
   assert.ok(request?.requestId);
   const channel = { ...await page.evaluate(() => window.__group.group('2', ['user-1', 'user-3'])),
@@ -71,7 +74,7 @@ try {
     ...request, operation: 'create', ok: true, channelId: channel.id,
     membershipRevision: channel.membershipRevision, channel
   }), { request, channel });
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'New group' }).waitFor({ state: 'hidden' });
   assert.equal((await page.evaluate(() => window.__group.state())).center, channel.id);
   assert.equal(await hub.getByRole('button', { name: 'Main view group' }).count(), 1);
 
@@ -88,7 +91,11 @@ try {
   await page.evaluate(({ channelId, requestId, rows }) => window.__group.receive('history-loaded', {
     channelId, requestId, messages: rows, hasMore: true
   }), { channelId: channel.id, requestId: firstPageRequest.requestId, rows: pageRows });
-  await conversation.getByRole('button', { name: 'Load earlier messages' }).click();
+  await conversation.getByText(pageRows.at(-1).text, { exact: true }).waitFor();
+  // Reading back: the page before is asked for when somebody scrolls up to the first message.
+  await conversation.getByText(pageRows[0].text, { exact: true }).scrollIntoViewIfNeeded();
+  await page.waitForFunction(id => window.__group.sent().some(([event, request]) =>
+    event === 'load-history' && request.channelId === id && request.beforeMessageId), channel.id);
   const olderRequest = await page.evaluate(id => window.__group.sent().filter(([event, request]) =>
     event === 'load-history' && request.channelId === id && request.beforeMessageId).at(-1)?.[1], channel.id);
   assert.equal(olderRequest?.beforeMessageId, pageRows[0].id);
@@ -99,7 +106,12 @@ try {
   await page.evaluate(({ channelId, requestId, rows }) => window.__group.receive('history-loaded', {
     channelId, requestId, messages: rows, hasMore: false
   }), { channelId: channel.id, requestId: olderRequest.requestId, rows: olderRows });
-  await page.waitForFunction(id => window.__group.state().messages[id]?.length === 75, channel.id);
+  // All 75 rows, in order: each view of a chat has rows of its own.
+  await page.waitForFunction(() => {
+    const said = [...document.querySelectorAll('[aria-label="Center group conversation"] [data-message-id]')]
+      .map(row => Number(/group-page-(\d+)/.exec(row.textContent)?.[1]));
+    return said.length === 75 && said[0] === 0 && said.at(-1) === 124 && said.every((n, at) => !at || n > said[at - 1]);
+  });
 
   await conversation.getByRole('button', { name: 'Group settings' }).click();
   await conversation.getByRole('button', { name: 'Add', exact: true }).click();
@@ -118,6 +130,7 @@ try {
   }), { request: addRequest, updated: withSecond });
   await conversation.getByRole('button', { name: 'Remove Second from group' }).waitFor();
   await conversation.getByRole('button', { name: 'Remove Second from group' }).click();
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Remove', exact: true }).click();
   const removeRequest = await page.evaluate(id => window.__group.sent().filter(([event, request]) =>
     event === 'kick-group-member' && request.channelId === id).at(-1)?.[1], channel.id);
   assert.equal(removeRequest?.targetUserId, 'user-2');
@@ -131,13 +144,14 @@ try {
 
   await page.screenshot({ path: '/tmp/wabi-group-hub-desktop.png', fullPage: true });
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  const box = await hub.getByRole('button', { name: 'Create group', exact: true }).boundingBox();
-  assert.ok(box && box.width >= 40 && box.x >= 0 && box.x + box.width <= 390);
+  await resizeWindow(page, { width: 390, height: 844 });
+  const more = hub.getByRole('button', { name: 'More ways to start a conversation', exact: true });
+  const box = await withTouchPointer(page, () => more.boundingBox()); // a phone has a coarse pointer, too
+  assert.ok(box && box.width >= 40 && box.height >= 40 && box.x >= 0 && box.x + box.width <= 390, `the control that starts a group is a touch target inside the phone: ${JSON.stringify(box)}`);
   await page.screenshot({ path: '/tmp/wabi-group-hub-mobile.png', fullPage: true });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ status: 'passed', group: channel.id,
-    checks: ['center Create group action', 'server-confirmed modal', 'center selection',
+    checks: ['center New group action', 'server-confirmed modal', 'center selection',
       'older group history cursor', 'center Add/Remove member actions', '390px group action'] }));
 } finally {
   await browser?.close();

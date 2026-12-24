@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs;
 
+use super::incoming_file::FileForm;
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::socketio::whiteboard_versions;
@@ -209,17 +210,11 @@ fn resolve_upload_path(uploads_dir: &str, file_id: &str) -> PathBuf {
     })
 }
 
-/// Check channel access for a user + optional guest session.
-async fn can_access_channel(
-    state: &AppState,
-    user_id: Option<i64>,
-    _guest_session_id: Option<&str>,
-    channel_id: &str,
-) -> bool {
-    if let Some(uid) = user_id {
-        return crate::channel_access::require_access(state, uid, channel_id).await.is_ok();
-    }
-    false
+/// Access to the board's room, and to a board that this person did not leave
+/// behind when they deleted the DM.
+async fn can_open_board(state: &AppState, user_id: i64, board_id: &str, channel_id: &str) -> bool {
+    crate::channel_access::require_access(state, user_id, channel_id).await.is_ok()
+        && !crate::api::whiteboard_policy::closed_by_delete(state, user_id, board_id)
 }
 
 // ---------------------------------------------------------------------------
@@ -288,7 +283,7 @@ async fn upload_whiteboard_image(
     State(state): State<Arc<AppState>>,
     Path(board_id): Path<String>,
     auth: AuthUser,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<MAX_IMAGE_UPLOAD_BYTES>,
 ) -> Result<impl IntoResponse> {
     // Auth check
     let user_id = auth.user_id;
@@ -316,56 +311,22 @@ async fn upload_whiteboard_image(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
-    crate::channel_access::require_participation(&state, user_id, &channel_id).await?;
+    crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
     crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
 
     // Extract file from multipart
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut file_name = "whiteboard-image.bin".to_string();
-    let mut mime_type = "application/octet-stream".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        match name.as_str() {
-            "file" | "image" => {
-                file_name = field
-                    .file_name()
-                    .unwrap_or("whiteboard-image.bin")
-                    .to_string();
-                mime_type = field
-                    .content_type()
-                    .unwrap_or("application/octet-stream")
-                    .to_string();
-                file_data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?
-                    .to_vec();
-            }
-            _ => {}
-        }
-    }
-
-    if file_data.is_empty() {
+    let Some(file) = form.file(&["file", "image"]).await? else {
         return Ok(json_error_response(
             StatusCode::BAD_REQUEST,
             "Image file is required (multipart/form-data)",
         ));
-    }
-
-    if file_data.len() > MAX_IMAGE_UPLOAD_BYTES {
-        return Ok(json_error_response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Whiteboard image exceeds server request limit",
-        ));
-    }
+    };
+    let file_data = file.bytes;
+    let file_name = file.file_name.unwrap_or_else(|| "whiteboard-image.bin".to_string());
+    let mime_type = file.content_type.unwrap_or_else(|| "application/octet-stream".to_string());
 
     // Parsing is complete. Fence final admission through publication, without
     // letting an unfinished client body hold up membership revocation.
@@ -373,12 +334,14 @@ async fn upload_whiteboard_image(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
-            let channel = crate::channel_access::require_participation(&state, user_id, &channel_id).await?;
-            // Board gate, then the encryption-policy lock (no path takes them in the other order).
+            let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
+            // The encryption-policy lock, then the board gate, as a message send does.
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
 
             // Create uploads dir if needed
             let uploads_dir = &state.config.uploads_dir;
@@ -445,7 +408,7 @@ async fn upload_whiteboard_font(
     State(state): State<Arc<AppState>>,
     Path(board_id): Path<String>,
     auth: AuthUser,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<MAX_FONT_UPLOAD_BYTES>,
 ) -> Result<impl IntoResponse> {
     let user_id = auth.user_id;
     if auth.is_guest {
@@ -469,55 +432,20 @@ async fn upload_whiteboard_font(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
-    crate::channel_access::require_participation(&state, user_id, &channel_id).await?;
+    crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
     crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut file_name = "whiteboard-font.bin".to_string();
-    let mut _mime_type = "application/octet-stream".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        match name.as_str() {
-            "file" | "font" => {
-                file_name = field
-                    .file_name()
-                    .unwrap_or("whiteboard-font.bin")
-                    .to_string();
-                _mime_type = field
-                    .content_type()
-                    .unwrap_or("application/octet-stream")
-                    .to_string();
-                file_data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?
-                    .to_vec();
-            }
-            _ => {}
-        }
-    }
-
-    if file_data.is_empty() {
+    let Some(file) = form.file(&["file", "font"]).await? else {
         return Ok(json_error_response(
             StatusCode::BAD_REQUEST,
             "Font file is required (multipart/form-data)",
         ));
-    }
-
-    if file_data.len() > MAX_FONT_UPLOAD_BYTES {
-        return Ok(json_error_response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Font exceeds server request limit",
-        ));
-    }
+    };
+    let file_data = file.bytes;
+    let file_name = file.file_name.unwrap_or_else(|| "whiteboard-font.bin".to_string());
 
     let safe_file_name = sanitize_filename(&file_name);
     // Validate extension case-insensitive
@@ -536,12 +464,14 @@ async fn upload_whiteboard_font(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
-            let channel = crate::channel_access::require_participation(&state, user_id, &channel_id).await?;
-            // Board gate, then the encryption-policy lock (no path takes them in the other order).
+            let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
+            // The encryption-policy lock, then the board gate, as a message send does.
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
 
             let uploads_dir = &state.config.uploads_dir;
             if !std::path::Path::new(uploads_dir).exists() {
@@ -633,7 +563,7 @@ async fn list_whiteboard_fonts(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
 
@@ -752,7 +682,7 @@ async fn serve_whiteboard_file(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(Response::builder()
             .status(StatusCode::FORBIDDEN)
             .body(Body::from("Access denied"))
@@ -826,13 +756,16 @@ async fn get_board_document(
         board_id.clone()
     };
 
-    if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+    if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
     }
 
     match state.wdb.get_whiteboard_doc(&board_id).await {
         Ok(Some(doc)) => match serde_json::from_str::<serde_json::Value>(&doc) {
-            Ok(v) => Ok((StatusCode::OK, Json(v)).into_response()),
+            Ok(v) => {
+                let v = crate::api::whiteboard_policy::without_private_rule(&state, &board_id, v).await;
+                Ok((StatusCode::OK, Json(v)).into_response())
+            }
             Err(_) => Ok(json_error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Stored document is not valid JSON",
@@ -899,13 +832,14 @@ async fn put_board_document(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
-            if !can_access_channel(&state, Some(user_id), None, &channel_id).await {
+            if !can_open_board(&state, user_id, &board_id, &channel_id).await {
                 return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
             }
-            let channel = crate::channel_access::require_participation(&state, user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, Some(&parsed)).await?;
 
             // Version check: in-memory map first (shared with socket snapshot),
@@ -936,8 +870,9 @@ async fn put_board_document(
                 ));
             }
 
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let new_version = client_version + 1;
-            let mut doc = parsed;
+            let mut doc = crate::api::whiteboard_policy::without_private_rule(&state, &board_id, parsed).await;
             doc["version"] = serde_json::json!(new_version);
             let serialized = serde_json::to_string(&doc).unwrap_or_default();
 

@@ -29,12 +29,15 @@ use tokio::sync::{Mutex, RwLock};
 use tower_http::limit::RequestBodyLimitLayer;
 use uuid::Uuid;
 
+use super::incoming_file::FileForm;
 use crate::auth_extractor::AuthUser;
 use crate::error::Result;
 use crate::state::AppState;
 use crate::upload_registry::UploadKind;
 
 const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+/// The server icon, banner and posters. The app itself offers 10 MB.
+const BRANDING_MAX_BYTES: usize = 25 * 1024 * 1024;
 
 /// Upload session state — stored in-memory for the lifetime of the server process.
 #[derive(Debug, Clone)]
@@ -46,6 +49,8 @@ pub struct UploadSession {
     pub mime_type: String,
     #[allow(dead_code)]
     pub channel_id: String,
+    /// The file is for an album of the room, so the room's album rule decides.
+    pub for_album: bool,
     pub uploaded_bytes: u64,
     pub upload_token: String,
     /// Absolute path to the temp file while upload is in progress
@@ -63,6 +68,23 @@ pub struct UploadState {
 }
 
 impl UploadState {
+    /// Forget the unfinished uploads of an erased DM, with their bytes.
+    pub async fn drop_channel(&self, channel_id: &str) -> std::io::Result<()> {
+        let mut sessions = self.sessions.write().await;
+        let ids: Vec<String> = sessions.values().filter(|session| session.channel_id == channel_id)
+            .map(|session| session.upload_id.clone()).collect();
+        for id in ids {
+            if let Some(session) = sessions.get(&id) {
+                match tokio::fs::remove_file(&session.temp_path).await {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+            }
+            sessions.remove(&id);
+        }
+        Ok(())
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -78,6 +100,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/resumable/complete", post(complete_upload))
         .route("/group-avatar", post(upload_group_avatar))
+        .route("/links", post(super::upload_links::sign))
         .route("/", post(upload_simple))
         .with_state(state)
 }
@@ -91,6 +114,9 @@ struct InitUploadRequest {
     file_size: u64,
     mime_type: String,
     channel_id: String,
+    /// The file will become an album item of `channel_id`.
+    #[serde(default)]
+    for_album: bool,
 }
 
 /// Init upload response
@@ -177,10 +203,15 @@ async fn init_upload(
         return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
     if !req.channel_id.is_empty() {
-        let channel = crate::channel_access::require_participation(&state, auth.user_id, &req.channel_id).await?;
+        let channel = super::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &req.channel_id, "file_upload").await?;
         // Before any session, temp file or log line exists: a conversation that
         // is encrypted or pending accepts only client-encrypted opaque files.
-        drop(crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &req.file_name, &req.mime_type).await?);
+        // An album file is readable by design and follows the album rule instead.
+        if req.for_album {
+            drop(crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?);
+        } else {
+            drop(crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &req.file_name, &req.mime_type).await?);
+        }
     }
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
 
@@ -216,6 +247,9 @@ async fn init_upload(
         tracing::info!("Upload session {} not found, starting fresh", upload_id);
     }
 
+    // Counted once for each new file, not for its parts or when it goes on.
+    crate::bot_surface_limits::admit_write(&state, &auth, &req.channel_id).await?;
+
     // Create new upload session
     let upload_id = Uuid::new_v4().to_string();
     let upload_token = Uuid::new_v4().to_string();
@@ -229,8 +263,7 @@ async fn init_upload(
     let extension = extension_for_mime(&req.mime_type, &fallback_ext);
 
     // Create temp directory and temp file
-    let tmp_dir = uploads_dir.join(".tmp");
-    tokio::fs::create_dir_all(&tmp_dir).await?;
+    let tmp_dir = state.upload_registry.prepare_staging(&uploads_dir).await?;
     let temp_path = tmp_dir.join(&upload_id);
     let mut file = File::create(&temp_path).await?;
     file.write_all(&[]).await?;
@@ -242,6 +275,7 @@ async fn init_upload(
         file_size: req.file_size,
         mime_type: req.mime_type.clone(),
         channel_id: req.channel_id.clone(),
+        for_album: req.for_album,
         uploaded_bytes: 0,
         upload_token: upload_token.clone(),
         temp_path: temp_path.clone(),
@@ -338,8 +372,22 @@ async fn upload_chunk(
     if session.upload_token != upload_token {
         return Err(anyhow::anyhow!("Invalid upload token").into());
     }
+    // The upload token alone gets this far, so the pause is asked here: a
+    // paused bot cannot go on with an upload it opened earlier. Asked again
+    // under the gate, which another chunk may hold for a while.
+    // A ban of whoever began it ends it too; a sign-in that merely ran out does not.
+    let stopped_uploader = || async {
+        let uploader = session.uploader_id.unwrap_or(0);
+        let bans = state.get_blacklist().await.ok_or_else(|| crate::error::AppError::Internal("Ban enforcement unavailable".into()))?;
+        if bans.is_user_banned(uploader).await.is_some() {
+            return Err(crate::error::AppError::Unauthorized("Credential is no longer valid".into()));
+        }
+        state.refuse_paused_bot_account(uploader).await
+    };
+    stopped_uploader().await?;
 
     let _gate = session.write_gate.lock().await;
+    stopped_uploader().await?;
     let uploaded_so_far = state
         .upload_state
         .sessions
@@ -432,6 +480,7 @@ async fn complete_upload(
         s
     };
     let _gate = session.write_gate.lock().await;
+    auth.refuse_paused_bot(&state).await?;
     let session = {
         let sessions = state.upload_state.sessions.read().await;
         sessions
@@ -444,14 +493,19 @@ async fn complete_upload(
             .clone()
     };
     if !session.channel_id.is_empty() {
-        let channel = crate::channel_access::require_participation(&state, auth.user_id, &session.channel_id)
+        // Also asked again whether bots may still work in this DM or group.
+        let channel = super::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &session.channel_id, "file_upload")
             .await?;
         // The room may have become encrypted since init: re-check before the
         // name is recorded or the bytes are published.
-        drop(
-            crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &session.file_name, &session.mime_type)
-                .await?,
-        );
+        if session.for_album {
+            drop(crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?);
+        } else {
+            drop(
+                crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &session.file_name, &session.mime_type)
+                    .await?,
+            );
+        }
     }
     if session.uploaded_bytes != session.file_size {
         return Err(anyhow::anyhow!("Upload is incomplete").into());
@@ -599,7 +653,7 @@ pub struct SimpleUploadResponse {
 async fn upload_simple(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<BRANDING_MAX_BYTES>,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot use this upload".into()));
@@ -612,28 +666,11 @@ async fn upload_simple(
         ));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "branding".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "file" {
-            filename = field.file_name().unwrap_or("branding").to_string();
-            file_data = field
-                .bytes()
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?
-                .to_vec();
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No file data provided").into());
-    }
+    let file = form
+        .file(&["file"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No file data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "branding".to_string()));
 
     // The body wait can outlast a revocation, a ban or a demotion. Recheck
     // the credential and the admin role after it, and hold both proofs
@@ -705,38 +742,17 @@ const BACKGROUND_MAX_BYTES: usize = 25 * 1024 * 1024;
 pub async fn upload_background_image(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<BACKGROUND_MAX_BYTES>,
 ) -> Result<Json<BackgroundImageResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload backgrounds".into()));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "background.png".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "backgroundImage" {
-            filename = field.file_name().unwrap_or("background").to_string();
-            file_data = field
-                .bytes()
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?
-                .to_vec();
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No file data provided").into());
-    }
-
-    if file_data.len() > BACKGROUND_MAX_BYTES {
-        return Err(anyhow::anyhow!("File is too large. Maximum size is 25MB.").into());
-    }
+    let file = form
+        .file(&["backgroundImage"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No file data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "background".to_string()));
 
     // Sniff the actual content instead of trusting the client MIME string:
     // magic-byte check keeps a mislabeled script from landing as a "video".
@@ -755,6 +771,9 @@ pub async fn upload_background_image(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    // The body may have taken longer than the pause.
+    auth.refuse_paused_bot(&state).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -833,42 +852,17 @@ fn profile_media_extension(data: &[u8]) -> std::result::Result<String, String> {
 pub async fn upload_profile_media(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<PROFILE_MEDIA_MAX_BYTES>,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload media".into()));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "media".to_string();
-
-    while let Some(mut field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "file" {
-            filename = field.file_name().unwrap_or("media").to_string();
-            file_data.clear();
-            while let Some(chunk) = field
-                .chunk()
-                .await
-                .map_err(|error| anyhow::anyhow!(error))?
-            {
-                if file_data.len().saturating_add(chunk.len()) > PROFILE_MEDIA_MAX_BYTES {
-                    return Err(crate::error::AppError::BadRequest(
-                        "Profile image is too large. Maximum size is 10 MiB.".into(),
-                    ));
-                }
-                file_data.extend_from_slice(&chunk);
-            }
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No file data provided").into());
-    }
+    let file = form
+        .file(&["file"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No file data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "media".to_string()));
 
     let ext = profile_media_extension(&file_data).map_err(crate::error::AppError::BadRequest)?;
 
@@ -878,6 +872,9 @@ pub async fn upload_profile_media(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    // The body may have taken longer than the pause.
+    auth.refuse_paused_bot(&state).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -915,7 +912,7 @@ pub struct ProfilePictureResponse {
 pub async fn upload_profile_picture(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<PROFILE_MEDIA_MAX_BYTES>,
 ) -> Result<Json<ProfilePictureResponse>> {
     // WS-3e: guests cannot upload profile pictures.
     if auth.is_guest {
@@ -924,31 +921,11 @@ pub async fn upload_profile_picture(
         ));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "profile-picture.png".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "profilePicture" {
-            filename = field
-                .file_name()
-                .unwrap_or("profile-picture.png")
-                .to_string();
-            file_data = field
-                .bytes()
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?
-                .to_vec();
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No profile picture data provided").into());
-    }
+    let file = form
+        .file(&["profilePicture"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No profile picture data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "profile-picture.png".to_string()));
 
     let ext = std::path::Path::new(&filename)
         .extension()
@@ -960,6 +937,9 @@ pub async fn upload_profile_picture(
     let final_name = format!("{}{}", Uuid::new_v4(), ext);
     let final_path = uploads_dir.join(&final_name);
 
+    // The body may have taken longer than the pause.
+    auth.refuse_paused_bot(&state).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
     state
         .upload_registry
         .publish_bytes(

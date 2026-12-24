@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use wabidb::engine::wabi_store::WabiStore;
 
+pub(crate) const CLOSED_BY_DELETE: &str = "This board is from before you deleted the chat";
+
 /// A bounded set of per-Authority locks orders every channel's board policy read,
 /// version check, durable write and publication. Hash collisions only serialize
 /// independent boards; untrusted board IDs cannot grow a lock registry.
@@ -108,6 +110,21 @@ pub(crate) fn effective_policy(document: &Value) -> Result<Value> {
     }))
 }
 
+/// A private chat's board is everybody's in it, whatever rule it carries: server
+/// rank gives no power in a DM or group (rank rule 6).
+pub(crate) async fn in_private_chat(state: &AppState, board_id: &str) -> Result<bool> {
+    Ok(state.wdb.get_channel(&channel_id(board_id)).await?
+        .is_some_and(|channel| crate::channel_access::is_conversation(channel.channel_kind)))
+}
+
+/// A stored board as it is handed out: that of a private chat carries no rule.
+pub(crate) async fn without_private_rule(state: &AppState, board_id: &str, mut document: Value) -> Value {
+    if document.get("policy").is_some() && matches!(in_private_chat(state, board_id).await, Ok(true)) {
+        document["policy"] = json!({ "access": "open", "writeAccess": "anyone", "drawRole": "participants" });
+    }
+    document
+}
+
 pub(crate) fn role_can_draw(role: &str, rank: u8) -> bool {
     match role {
         "participants" => rank >= 1,
@@ -185,6 +202,36 @@ fn selected_role_can_draw(current_role: &str, allowed_roles: &[Value]) -> bool {
         .any(|allowed| allowed.as_str() == Some(current_role.as_str()))
 }
 
+/// A board that existed when this person deleted the DM stays closed for them.
+/// It is one drawing: what is old in it and what is new cannot be told apart.
+/// Closed too when the marks cannot be read.
+pub(crate) fn closed_by_delete(state: &AppState, user_id: i64, board_id: &str) -> bool {
+    !matches!(
+        state.conversation_hidden.mark(&channel_id(board_id), user_id),
+        Ok(mark) if mark.as_ref().is_none_or(|mark| !mark.closed_boards.contains(board_id))
+    )
+}
+
+/// The boards of one DM that hold something: a saved document, or an uploaded
+/// picture or font. The two spellings of the chat's own board count as one.
+pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> std::collections::BTreeSet<String> {
+    let own = [format!("channel:{channel}"), channel.to_string()];
+    let documents = state.wdb.engine().projection_state();
+    let stored = |id: &String| documents.get("whiteboard_docs", id.as_bytes()).is_some();
+    let uploads = state.upload_registry.by_channel(channel).await.iter()
+        .any(|file| file.kind == crate::upload_registry::UploadKind::Whiteboard);
+    let mut boards = std::collections::BTreeSet::new();
+    if uploads || own.iter().any(stored) {
+        boards.extend(own);
+    }
+    documents.prefix_scan("whiteboard_docs", format!("cad-review:{channel}:").as_bytes(), |key, _| {
+        if let Ok(id) = std::str::from_utf8(key) {
+            boards.insert(id.to_owned());
+        }
+    });
+    boards
+}
+
 /// Accepted writes retain this board's write gate through the whole operation;
 /// early upload preflight checks are repeated behind that gate after parsing.
 pub(crate) async fn require_write(
@@ -193,11 +240,31 @@ pub(crate) async fn require_write(
     board_id: &str,
     incoming: Option<&Value>,
 ) -> Result<()> {
+    if closed_by_delete(state, user_id, board_id) {
+        return Err(AppError::Forbidden(CLOSED_BY_DELETE.into()));
+    }
+    if user_id > 0 && state.is_bot_user(user_id as u64).await {
+        let channel = state.wdb.get_channel(&channel_id(board_id)).await?
+            .ok_or_else(|| AppError::Internal("The board's room could not be read".into()))?;
+        crate::api::conversation_bots::admit_write(state, user_id, &channel, "board_write").await?;
+    }
     let current = match state.wdb.get_whiteboard_doc(board_id).await? {
         Some(raw) => serde_json::from_str::<Value>(&raw)
             .map_err(|_| AppError::Internal("Stored board policy is invalid".into()))?,
         None => json!({}),
     };
+    if in_private_chat(state, board_id).await? {
+        if let Some(next) = incoming {
+            let policy = effective_policy(next)?;
+            let unchanged = effective_policy(&current).is_ok_and(|stored| stored == policy);
+            if !unchanged && policy != effective_policy(&json!({}))? {
+                return Err(AppError::Forbidden(
+                    "Everybody in a private chat may draw on its board. That cannot be changed".into(),
+                ));
+            }
+        }
+        return Ok(());
+    }
     if !can_draw(state, user_id, &current).await {
         return Err(AppError::Forbidden(
             "This board is read-only for your role".into(),

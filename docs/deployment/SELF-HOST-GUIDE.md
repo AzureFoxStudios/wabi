@@ -4,7 +4,7 @@ Wabi runs one community on one Authority server. Your accounts, channels,
 retained messages and uploads belong to that server. You can join other Wabi
 servers from the same app; their accounts and data remain separate.
 
-## Desktop hosting candidate
+## Desktop hosting
 
 The current source includes a desktop hosting flow. This is a **release
 candidate implementation**, not a claim that existing downloads contain it or
@@ -70,15 +70,28 @@ key. It is **not yet an automatic first-time invitation path**: a new guest
 cannot open today's LAN invitation from anywhere just because Tailcat is
 installed. Browser-only remote invitations need a reachable HTTPS endpoint.
 
-On the `claude/bold-pasteur-gfch5s` branch (not merged, not released), guest
-accounts (joining without a password) are off until the owner or an admin turns
+Since December 2026 (in `main` since 22 December 2026), guest
+accounts (joining without a password) are off until the owner turns
 them on in Settings › Admin › Who can join, and a server that never saved this
 setting stops admitting new guests after the update; a guest then gets 403
 "Guest access is disabled on this server". A server whose saved setting already
 says guests are allowed keeps admitting them (older setup screens ticked that
-box by default), so check the switch after updating. On the same branch, closing
+box by default), so check the switch after updating. Since the same change, closing
 guest access also signs out guests already inside, so a server that never saved
 the setting signs out every guest at its first start after the update.
+
+On the audit branch only (23 December 2026), not in `main` yet:
+
+- Admins can switch guests off but not on, unless the owner turns on "Admins can
+  turn guest access on" in the same place. It is off by default. In the version in
+  `main` an admin can do both. After that update an admin who switches guests off
+  cannot switch them back on without the owner.
+- The owner of a new server is taken to **First-time set-up** right after the first
+  sign-in: six short parts about admins, moderators, guests, bots, the rules for
+  members and roles. Everything can be skipped, and what is not saved stays as it
+  is. It opens by itself until it is finished or skipped. Later it is under
+  Settings › Admin › Rules overview, "Review set-up choices". A server that was
+  set up before the update is not interrupted by it.
 
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity
@@ -148,8 +161,16 @@ again with the password they had when the snapshot was taken. These come back
 as they were in the snapshot: bans, role and password changes, bot keys revoked
 since (they work again), invites revoked since and recovery codes used since.
 Repeat those changes after restoring: ban again, revoke the bot keys again and
-give out new recovery codes. Notifications stop on every device registered
-before the restore; each person turns them on again after signing in.
+give out new recovery codes. No device gets notifications until
+its person signs in again on it. The restore also empties the server's list of
+web-push devices in `web_push.json`, keeping its server (VAPID) keys and each
+member's notification settings. Alerts while the app is closed (background web
+push) usually come back by themselves when the person signs in again on a
+browser or installed app that still allows notifications and where they had not
+switched them off. Otherwise they turn Notifications off and on again in
+Settings › Notifications; if that does not help either, they tell the server's
+owner. Notifications inside the open app and the desktop app's own
+notifications return with the new sign-in.
 Keep the saved `host.json` with a full hosting-folder backup: it records the
 community identity, local port and data location. Restoring on a different
 machine currently needs an operator migration; see

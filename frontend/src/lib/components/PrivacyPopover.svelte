@@ -47,11 +47,11 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { portal } from '$lib/actions/portal';
+	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { pageTop } from '$lib/pageTop';
 	import {
-		PRIVACY_EXPLANATION,
 		PRIVACY_LINK_HREF,
-		PRIVACY_LINK_LABEL,
 		privacyFacts,
 		privacyPopoverBody,
 		privacyWords,
@@ -95,9 +95,9 @@
 	const titleId = `privacy-pop-title-${uid}`;
 	const bodyId = `privacy-pop-body-${uid}`;
 
-	const words = $derived(privacyWords(privacy, { conversation }));
-	const body = $derived(privacyPopoverBody(privacy, { conversation }));
-	const facts = $derived(privacyFacts(privacy, { conversation, room, retention }));
+	const words = $derived(privacyWords(privacy, { conversation, t: $_ }));
+	const body = $derived(privacyPopoverBody(privacy, { conversation, t: $_ }));
+	const facts = $derived(privacyFacts(privacy, { conversation, room, retention, t: $_ }));
 
 	let pop = $state<HTMLDivElement | null>(null);
 	let position = $state<{ x: number; y: number; side: 'top' | 'bottom'; maxHeight: number | null }>({
@@ -133,15 +133,16 @@
 		if (!pop) return;
 		const vw = window.innerWidth;
 		const vh = window.innerHeight;
+		const ceiling = pageTop() + MARGIN;
 		const width = pop.offsetWidth;
 		// The natural height, also while a max-height is limiting it: content + padding + border.
 		const height = pop.scrollHeight + (pop.offsetHeight - pop.clientHeight);
 		if (!anchor) {
 			// No anchor to sit beside: centre it rather than leave it unplaced (and invisible).
-			const shown = Math.min(height, vh - 2 * MARGIN);
+			const shown = Math.min(height, vh - MARGIN - ceiling);
 			position = {
 				x: Math.round(Math.max(MARGIN, (vw - width) / 2)),
-				y: Math.round(Math.max(MARGIN, (vh - shown) / 2)),
+				y: Math.round(Math.max(ceiling, (vh - shown) / 2)),
 				side: placement,
 				maxHeight: height > shown ? shown : null
 			};
@@ -149,7 +150,7 @@
 			return;
 		}
 		const a = anchor.getBoundingClientRect();
-		const roomAbove = a.top - GAP - MARGIN;
+		const roomAbove = a.top - GAP - ceiling;
 		const roomBelow = vh - MARGIN - a.bottom - GAP;
 		const fitsAbove = height <= roomAbove;
 		const fitsBelow = height <= roomBelow;
@@ -167,7 +168,7 @@
 		const x = Math.min(Math.max(a.left, MARGIN), Math.max(MARGIN, vw - MARGIN - width));
 		position = {
 			x: Math.round(x),
-			y: Math.round(Math.min(Math.max(y, MARGIN), Math.max(MARGIN, vh - MARGIN - shown))),
+			y: Math.round(Math.min(Math.max(y, ceiling), Math.max(ceiling, vh - MARGIN - shown))),
 			side,
 			maxHeight
 		};
@@ -290,9 +291,9 @@
 		     link under the rule, as a footnote. -->
 		<div class="w-pop__foot privacy-pop__foot">
 			{#if conversation}
-				<p class="privacy-pop__about">{PRIVACY_EXPLANATION}</p>
+				<p class="privacy-pop__about">{$_('privacy.explanation')}</p>
 			{/if}
-			<a href={PRIVACY_LINK_HREF} onclick={() => close(false)}>{PRIVACY_LINK_LABEL}</a>
+			<a href={PRIVACY_LINK_HREF} onclick={() => close(false)}>{$_('privacy.link')}</a>
 		</div>
 	</div>
 {/if}

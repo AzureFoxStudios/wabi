@@ -18,14 +18,15 @@
 	 */
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
 	import { _ } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
 	import { wikiDrafts, type WikiDraft } from '$lib/wikiDraftState';
 	import { captureGroupAccess, groupMembership } from '$lib/groupAccess';
 	import { onAuthSessionCleared } from '$lib/authSession';
-	import { currentChannel } from '$lib/socket';
-	import { createWikiWorkspace, type WikiPage, type WikiRevision } from '$lib/wikiStore';
+	import { channels, currentChannel } from '$lib/socket';
+	import { createWikiWorkspace, type WikiPage, type WikiRefusal, type WikiRevision } from '$lib/wikiStore';
 	import { uploadFileResumable } from './chat/uploadResumable';
 	import WikiPageTree from './WikiPageTree.svelte';
 	import WikiRevisionDrawer from './WikiRevisionDrawer.svelte';
@@ -47,7 +48,7 @@
 	import { forumShareItems } from '$lib/forumMenus';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
-	import { formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages, wikiRevisionCaption } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -68,7 +69,7 @@
 	const wikiWorkspace = createWikiWorkspace();
 	// Names what goes here (§7.3); the Insert menu and the bubble carry the how.
 	const WRITING_PLACEHOLDER = 'Write the page…';
-	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, formatWikiTime } = wikiWorkspace;
+	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, formatWikiTime } = wikiWorkspace;
 
 	export let channelId: string | undefined = undefined;
 	export let draftSurface = 'center';
@@ -430,11 +431,15 @@
 		}
 	}
 
+	// Not while a page is written here: the page underneath must stay the one the writing began with,
+	// or a save would take away somebody else's change without a word.
+	onMount(() => refreshWhileSeen(() => { if (effectiveChannel && !isLoading && !editMode && !viewRevision) void loadWiki(effectiveChannel, true); }));
+
 	async function handleSaveEdit() {
 		if (!effectiveChannel || !selectedPage || saveState === 'saving') return;
 		if (!editTitle.trim()) {
 			saveState = 'failed';
-			saveProblem = 'Give the page a title to save it.';
+			saveProblem = $_('wiki.needs_title');
 			return;
 		}
 		saveProblem = '';
@@ -447,11 +452,12 @@
 		const title = editTitle;
 		const body = editBody;
 		saveState = 'saving';
+		let refusal: WikiRefusal | null = null;
 		const result = await updateWikiPage(effectiveChannel, selectedPage.pageId, {
 			expectedUpdatedAtMicros: selectedPage.updatedAtMicros,
 			title,
 			body,
-		});
+		}, (value) => { refusal = value; });
 		if (mounted && owner === draftOwner) owner?.save(snapshot());
 		if (result) transaction.settle(draft => ({ ...draft,
 			editSavedTitle: title, editSavedBody: body,
@@ -461,7 +467,14 @@
 		if (!mounted || !owner?.current() || effectiveChannel !== savingChannel || selectedPageId !== savingPage) return;
 		previewing = false;
 		saveState = result ? 'saved' : 'failed';
-		if (result) void loadWiki(effectiveChannel);
+		if (!result) {
+			// The reason stands beside the text being written, not over the page once writing has ended.
+			wikiErrorStore.set(null);
+			const { status, reason } = (refusal ?? { status: 0, reason: '' }) as WikiRefusal;
+			saveProblem = status === 409 ? $_('wiki.changed_while_writing') : reason ? $_('wiki.not_saved_because', { values: { reason } }) : '';
+		}
+		// After a conflict the newer page is fetched too, so that saving again can succeed.
+		if (result || (refusal as WikiRefusal | null)?.status === 409) void loadWiki(effectiveChannel);
 	}
 
 	function handleHistory() {
@@ -553,19 +566,69 @@
 		creatingPage = true;
 		createError = '';
 		const creatingChannel = effectiveChannel;
+		let refusal: WikiRefusal | null = null;
 		const result = await createWikiPage(effectiveChannel, {
 			title: newPageTitle.trim(),
 			body: newPageBody,
 			parentPageId: newPageParentId || undefined,
-		});
+		}, (value) => { refusal = value; });
 		if (mounted && owner === draftOwner) owner?.save(snapshot());
 		if (result) transaction.settle(draft => ({ ...draft, showNewPage: false,
 			newPageTitle: '', newPageBody: '', newPageParentId: null, selectedPageId: result.pageId }));
 		transaction.finish();
 		if (!mounted || !owner?.current() || effectiveChannel !== creatingChannel) return;
 		creatingPage = false;
-		if (!result) createError = 'Page could not be created. Your draft is still here.';
+		if (!result) {
+			const reason = (refusal as WikiRefusal | null)?.reason;
+			createError = reason ? $_('wiki.not_saved_because', { values: { reason } }) : $_('wiki.not_created');
+			wikiErrorStore.set(null);
+		}
 		if (result) void loadWiki(effectiveChannel);
+	}
+
+	let deletingPage = false;
+	$: canDeletePage = canWrite && !!selectedPage && canDeleteWikiPage(
+		$presenceCurrentUser,
+		selectedPage,
+		$forumAuthors.get(selectedPage.authorUserId)?.highestRole,
+		$channels.find((channel) => channel.id === effectiveChannel)?.type
+	);
+
+	async function handleDeletePage() {
+		const page = selectedPage;
+		const channel = effectiveChannel;
+		if (!page || !channel || deletingPage || draftOwner?.isSending()) return;
+		const owner = draftOwner;
+		const children = wikiChildPages(allPages, page.pageId).length;
+		const confirmed = await confirmAction({
+			title: $_('wiki.delete_title', { values: { title: page.title } }),
+			body: $_(editIsDirty ? 'wiki.delete_body_unsaved' : 'wiki.delete_body') + (children === 1 ? ` ${$_('wiki.delete_children_one')}` : children ? ` ${$_('wiki.delete_children_many', { values: { count: children } })}` : ''),
+			confirm: $_('wiki.delete_page'),
+			danger: true
+		});
+		// The answer is for the page that was shown when it was asked.
+		if (!confirmed || !mounted || owner !== draftOwner || effectiveChannel !== channel || selectedPageId !== page.pageId || draftOwner?.isSending()) return;
+		deletingPage = true;
+		copyError = '';
+		const result = await deleteWikiPage(channel, page);
+		deletingPage = false;
+		if (!mounted || owner !== draftOwner || effectiveChannel !== channel) return;
+		if (result.ok) {
+			if (selectedPageId === page.pageId) {
+				// Nothing is left to keep: the draft of a deleted page must not ask about itself.
+				editMode = false;
+				await tick();
+				goToOverview();
+			}
+			void loadWiki(channel);
+			return;
+		}
+		const { reason, detail } = result as Extract<typeof result, { ok: false }>;
+		console.warn('[wiki] page delete failed', reason, detail);
+		copyError = reason === 'changed' ? $_('wiki.delete_changed')
+			: reason === 'refused' && detail ? detail
+			: $_('wiki.delete_failed');
+		if (reason === 'changed') void loadWiki(channel);
 	}
 
 	$: shareRecord = selectedPage ? {
@@ -584,7 +647,11 @@
 		{ id: 'citation', label: 'Copy page citation', icon: 'quote', onSelect: () => void copyWikiCitation() },
 		{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } },
 		{ id: 'share-sep', type: 'separator' },
-		...forumShareItems(shareRecord)
+		...forumShareItems(shareRecord),
+		...(canDeletePage ? [
+			{ id: 'delete-sep', type: 'separator' },
+			{ id: 'delete', label: $_('wiki.delete_page'), icon: 'trash', danger: true, disabled: deletingPage || saveState === 'saving', onSelect: () => void handleDeletePage() }
+		] satisfies MenuEntry[] : [])
 	] satisfies MenuEntry[] : [];
 
 	$: insertItems = [
@@ -649,12 +716,12 @@
 	$: if (editMode && editIsDirty && (saveState === 'idle' || saveState === 'saved')) saveState = 'dirty';
 	$: if (editMode && !editIsDirty && saveState === 'dirty') saveState = 'idle';
 	$: newPageDirty = showNewPage && Boolean(newPageTitle.trim() || newPageBody.trim());
-	$: editStatus = saveState === 'saving' ? 'Saving…'
-		: saveState === 'failed' ? (saveProblem || 'Save failed — your draft is still here')
-		: editIsDirty ? 'Unsaved changes'
-		: saveState === 'saved' ? 'Saved'
-		: 'No changes yet';
-	$: newPageStatus = creatingPage ? 'Creating…' : createError || (newPageDirty ? 'Unsaved draft' : 'New draft');
+	$: editStatus = saveState === 'saving' ? $_('wiki.status_saving')
+		: saveState === 'failed' ? (saveProblem || $_('wiki.status_failed'))
+		: editIsDirty ? $_('wiki.status_unsaved')
+		: saveState === 'saved' ? $_('wiki.status_saved')
+		: $_('wiki.status_unchanged');
+	$: newPageStatus = creatingPage ? $_('wiki.status_creating') : createError || (newPageDirty ? $_('wiki.status_unsaved_draft') : $_('wiki.status_new_draft'));
 
 	// ---- ON THIS PAGE: headings come from the rendered page, so the outline always matches it ----
 	$: sideShown = treeColumnShown(wikiWidth, inPanel);
@@ -707,6 +774,13 @@
 		target.focus({ preventScroll: true });
 		currentOutlineId = id;
 	}
+
+	// Kept with every change, not only when this view goes: when the side panel is laid out again, the new
+	// view opens before this one is destroyed, and a save from here then no longer counts.
+	function keepDraft(..._changed: unknown[]) {
+		if (mounted) draftOwner?.save(snapshot());
+	}
+	$: keepDraft(selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, showNewPage, newPageTitle, newPageBody, newPageParentId);
 
 	onDestroy(() => {
 		draftOwner?.save(snapshot());
@@ -941,7 +1015,7 @@
 							{#if viewRevision}
 								<div class="wiki-revision-banner" role="status">
 									<Icon name="history" size={16} />
-									<span class="wiki-revision-words">Viewing the version from {formatWikiTime(viewRevision.createdAtMicros)}</span>
+									<span class="wiki-revision-words">{wikiRevisionCaption(viewRevision, () => undefined, formatWikiTime, $_).banner}</span>
 									<button type="button" class="w-btn w-btn--sm" on:click={() => viewRevision && handleRestoreRevision(viewRevision)}>{$_('wiki.restore_version')}</button>
 									<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={handleDismissRevision}>{$_('wiki.back_to_current')}</button>
 								</div>

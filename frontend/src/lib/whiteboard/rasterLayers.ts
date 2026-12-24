@@ -1,3 +1,4 @@
+import { fetchUpload } from '../fileLinks/fetchSigned';
 import { get } from 'svelte/store';
 import { boardStore } from './boardStore';
 import { uploadWhiteboardImage } from './imageImports';
@@ -249,7 +250,7 @@ export function hydrateRasterLayer(layerId: string, assetUrl: string): Promise<v
 		const sessionId = token ? null : getGuestSessionId();
 		if (token) headers.Authorization = `Bearer ${token}`;
 		if (!token && sessionId) headers['X-Session-Id'] = sessionId;
-		const response = await fetch(new URL(assetUrl, getServerUrl()), { headers });
+		const response = await fetchUpload(new URL(assetUrl, getServerUrl()).href, { headers });
 		if (!response.ok) throw new Error(`Raster layer asset load failed (${response.status})`);
 		const blob = await response.blob();
 		const objectUrl = URL.createObjectURL(blob);

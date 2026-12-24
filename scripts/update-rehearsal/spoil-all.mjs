@@ -1,0 +1,89 @@
+// Proves that the rehearsal would notice a loss: spoils a copy in every way
+// spoil.mjs knows, opens it with the new version, and wants the comparison to
+// say so each time. Needs data from an earlier `rehearse.mjs --keep FOLDER`.
+//
+//   node scripts/update-rehearsal/spoil-all.mjs --old OLD --new NEW --keep FOLDER [--spoil one,two]
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { announced, announcedFiles, announcedRows } from './announced.mjs';
+import { differences, grouped, named } from './compare.mjs';
+import { notAsPutIn } from './expect.mjs';
+import { moveTo } from './fill.mjs';
+import { useNewVersion } from './use-new.mjs';
+import { argument, copyHome, killAll, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
+import { rehearseOwner } from './owner.mjs';
+import { SPOILERS, SPOILERS_AFTER, SPOILERS_OWNER } from './spoil.mjs';
+import { settle, filesDifferences, rowsFromTheLog, rowsWrittenBy, storedDifferences, storedRows } from './stored.mjs';
+import { look } from './view.mjs';
+import { load } from './world.mjs';
+
+const [older, newer] = await twoPrograms('Usage: node scripts/update-rehearsal/spoil-all.mjs --old OLD --new NEW --keep FOLDER');
+assert.ok(argument('--keep'), 'needs --keep FOLDER with the data of an earlier rehearsal');
+const base = join(argument('--keep'), 'base-full'), root = await workFolder('wabi-spoiled-'), world = await load(base);
+const viewers = ['owner', 'moderator', 'member_01', 'member_03', 'member_25', 'nobody'];
+const picture = async (program, name, spoil) => {
+	const home = await copyHome(base, join(root, name));
+	const what = await spoil?.(home, world);
+	const server = await start(program, home);
+	const seen = await look(moveTo(world, server), server, { viewers });
+	await stop(server);
+	const written = await rowsWrittenBy(program, home);
+	const rows = storedDifferences(await storedRows(base), written), files = await filesDifferences(base, home);
+	const log = storedDifferences(written, await rowsFromTheLog(program, home));
+	await throwAway(home);
+	return { what, seen, rows, files, log };
+};
+const before = await picture(older, 'before');
+const compare = after => {
+	const screens = grouped(named(differences(before.seen, after.seen), world).filter(entry => !announced.update.some(rule => rule.applies(entry, world)))).map(group => `${group.door} ${group.where}`);
+	const meant = announcedRows.update(world);
+	const told = (rows, rules) => Object.entries(rows).flatMap(([table, sorts]) => Object.entries(sorts).filter(([how, list]) => list.length && list.length !== rules[`${table} ${how}`]?.count).map(([how, list]) => `${list.length} ${table} ${how}`));
+	return { screens: [...screens, ...notAsPutIn(world, after.seen, 'voters')], rows: told(after.rows, meant), files: after.files.filter(line => !announcedFiles.update.some(({ line: known }) => known.test(line))), log: told(after.log, {}) };
+};
+const clean = compare(await picture(newer, 'clean'));
+assert.deepEqual(clean, { screens: [], rows: [], files: [], log: [] }, 'without damage nothing may be reported');
+console.log('without damage: nothing is reported');
+const wanted = argument('--spoil')?.split(',');
+let unseen = 0;
+function tell(name, told) {
+	const noticed = told.refused || told.screens.length || told.rows.length || told.files.length || told.log.length;
+	if (!noticed) unseen++;
+	console.log(`${noticed ? 'noticed    ' : 'NOT NOTICED'} ${name} (${told.what}): ${told.refused ? `the server or the reader refuses: ${told.refused}` : `on screens: ${told.screens.slice(0, 3).join('; ') || 'nothing'}; in the database: ${told.rows.join(', ') || 'nothing'}; beside it: ${told.files.slice(0, 2).join('; ') || 'nothing'}; from the log: ${told.log.slice(0, 2).join(', ') || 'nothing'}`}`);
+}
+const refused = (what, error) => ({ what, screens: [], rows: [], files: [], log: [], refused: error.message.slice(0, 160) });
+// One at a time: every copy keeps the address of the first. To be quicker, start this program several times, each with a network of its own (README.md).
+for (const name of Object.keys(SPOILERS).filter(name => !wanted || wanted.includes(name))) {
+	try { const after = await picture(newer, name, SPOILERS[name]); tell(name, { ...compare(after), what: after.what }); } catch (error) { tell(name, refused(name, error)); }
+}
+
+// What only the new version stores: used, stopped, damaged, and started again.
+const later = Object.keys(SPOILERS_AFTER).filter(name => !wanted || wanted.includes(name));
+if (later.length) {
+	const used = await copyHome(base, join(root, 'used'));
+	const server = await start(newer, used), since = await useNewVersion(moveTo(world, server), server);
+	await stop(server); await settle(newer, used);
+	const again = async (name, spoil) => {
+		const home = await copyHome(used, join(root, `later-${name}`));
+		const what = await spoil?.(home, since, base);
+		const files = await filesDifferences(used, home), rows = storedDifferences(await storedRows(used), await rowsWrittenBy(newer, home));
+		const server_ = await start(newer, home), seen = await look(moveTo(since, server_), server_, { viewers });
+		await stop(server_); await throwAway(home);
+		return { what, seen, files, rows };
+	};
+	const whole = await again('whole');
+	const against = after => ({ screens: [...grouped(named(differences(whole.seen, after.seen), since).filter(entry => !announced.bySelf.some(rule => rule.applies(entry, since)))).map(group => `${group.door} ${group.where}`), ...notAsPutIn(since, after.seen, 'voters')], files: after.files, rows: Object.entries(after.rows).flatMap(([table, sorts]) => Object.entries(sorts).filter(([, list]) => list.length).map(([how, list]) => `${list.length} ${table} ${how}`)), log: [] });
+	assert.deepEqual(against(whole), { screens: [], files: [], rows: [], log: [] }, 'without damage nothing may be reported');
+	for (const name of later) {
+		try { const after = await again(name, SPOILERS_AFTER[name]); tell(name, { ...against(after), what: after.what }); } catch (error) { tell(name, refused(name, error)); }
+	}
+}
+for (const name of Object.keys(SPOILERS_OWNER).filter(name => !wanted || wanted.includes(name))) {
+	const folder = join(root, `owner-${name}`), report = { findings: [] };
+	let what = name;
+	await mkdir(folder);
+	try { await rehearseOwner({ root: folder, older, newer, report, say: () => {}, spoil: async (home, made) => (what = await SPOILERS_OWNER[name](home, made)) }); tell(name, { what, screens: report.findings.map(({ line }) => line), rows: [], files: [], log: [] }); } catch (error) { tell(name, refused(what, error)); }
+	killAll(); // A check that failed leaves its server running.
+}
+if (unseen) { console.error(`${unseen} kinds of damage were not noticed`); process.exitCode = 1; }
+await throwAway(root);

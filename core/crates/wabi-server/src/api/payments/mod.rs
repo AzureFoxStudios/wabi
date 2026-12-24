@@ -227,7 +227,7 @@ async fn evaluate_payment_access_with_owner(
             roles.push("owner".into());
         }
         if owner
-            || state.config.admin_user_ids.contains(&user_id)
+            || state.is_configured_admin(user_id).await
             || role.as_deref() == Some("Admin")
         {
             roles.push("admin".into());

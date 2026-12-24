@@ -1,7 +1,7 @@
 // Real browser identity/session checks; isolated storage, no live accounts.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 
 let vite, browser;
@@ -86,6 +86,20 @@ try {
 	assert.match(guest.id, /:guest:[a-f0-9]{64}$/);
 	assert.notEqual(guest.id, guest.next);
 	assert.equal(guest.retired, true);
+	// A guest signs in with a token and no stored account; their Notes open for this visit only.
+	const visit = await a.evaluate(async () => {
+		window.account('https://visit.test');
+		const member = await window.scope.captureNotebookOwner();
+		window.auth.clearAuthSession('https://visit.test');
+		window.auth.setAuthToken('guest-token-fixture', 'https://visit.test');
+		window.auth.setTemporaryGuestSession(true, 'https://visit.test');
+		window.presence.currentUser.set({ id: 'visit', dbUserId: 41, isRegistered: false });
+		const guest = await window.scope.captureNotebookOwner();
+		return { member: member.scopeId, guest: guest.scopeId, current: guest.isCurrent() };
+	});
+	assert.match(visit.guest, /:guest:[a-f0-9]{64}$/);
+	assert.notEqual(visit.guest, visit.member);
+	assert.equal(visit.current, true);
 	const offline = await a.evaluate(async () => {
 		window.server.activeServerUrl.set('https://offline.test');
 		window.presence.currentUser.set(null);

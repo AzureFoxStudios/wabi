@@ -213,6 +213,7 @@ export function normalizePanelDock(value: unknown, preset: WorkspacePreset | str
 		orientation,
 		stacks,
 		overflowThreshold: clampSize(Number(raw.overflowThreshold || DEFAULT_PANEL_OVERFLOW_THRESHOLD), 3, 8),
+		...(Array.isArray(raw.docked) ? { docked: uniqueValidPanelIds(raw.docked, []) } : {}),
 		updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now()
 	};
 }

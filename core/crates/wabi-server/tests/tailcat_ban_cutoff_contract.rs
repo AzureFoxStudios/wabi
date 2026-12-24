@@ -14,6 +14,8 @@
 
 #[path = "fixtures/fake_program.rs"]
 mod fake_program;
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -294,7 +296,7 @@ async fn banned_and_switched_off_devices_leave_the_listener_and_return_on_unban(
     lines.push_str(&format!("user|{owner}|hand-written|0\n"));
     std::fs::write(&state.config.blacklist_file, lines).unwrap();
     blacklist.reload().await.unwrap();
-    assert!(blacklist.is_user_banned(owner).await.is_some());
+    assert!(blacklist.active_user_ban_ids().await.contains(&owner), "the line is there");
     blacklist.add_user(a, "server ban", None).await.unwrap();
     // A channel ban and a timeout do not cut private access.
     blacklist.restrict_channel("p1-channel", c, "channel ban", None).await.unwrap();
@@ -441,4 +443,495 @@ async fn switching_the_owner_off_keeps_the_owners_devices_on_the_listener() {
     state.tailcat.set_enabled(false, owner).await.unwrap();
     state.tailcat.shutdown().await;
     std::env::remove_var("WABI_TAILCAT_BINARY");
+}
+
+// ── A ban or its lift reaches the running listener by itself ────────────────
+//
+// Failure texts below never print a key: they say who is on the list.
+
+/// Which of the fixture keys (hex characters) the last listener start allowed.
+fn on_list(log: &Path) -> String {
+    let args = last_spawn_args(log);
+    "123456789".chars().filter(|hex| args.contains(&nodekey(*hex))).collect()
+}
+
+async fn wait_for_list(log: &Path, expected: &str, what: &str) {
+    for _ in 0..80 {
+        if on_list(log) == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{what}: expected {expected}, the listener has {}", on_list(log));
+}
+
+async fn wait_for_requests(state: &AppState, expected: u64, what: &str) {
+    for _ in 0..80 {
+        if state.tailcat.recheck_requests() >= expected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Settle, so one request too many is seen as well.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(state.tailcat.recheck_requests(), expected, "{what}");
+}
+
+fn full_app(state: &Arc<AppState>) -> axum::Router {
+    wabi_server::api::routes::create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()))
+}
+
+async fn http(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: String,
+) -> (StatusCode, String) {
+    let mut request = Request::builder().method(method).uri(path);
+    request = match token {
+        Some(token) => request
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json"),
+        None => request.header("content-type", "text/plain;charset=UTF-8"),
+    };
+    let response = tokio::time::timeout(
+        Duration::from_secs(15),
+        app.clone().oneshot(request.body(Body::from(body)).unwrap()),
+    )
+    .await
+    .expect("request timed out")
+    .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A polling Socket.IO client: connect, send an event, wait for an answer.
+struct Client {
+    app: axum::Router,
+    path: String,
+    events: Vec<serde_json::Value>,
+}
+
+impl Client {
+    async fn connect(app: &axum::Router, token: &str) -> Self {
+        let (_, open) = http(app, "GET", "/socket.io/?EIO=4&transport=polling", None, String::new()).await;
+        let open: serde_json::Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let mut client = Client {
+            app: app.clone(),
+            path: format!("/socket.io/?EIO=4&transport=polling&sid={}", open["sid"].as_str().unwrap()),
+            events: vec![],
+        };
+        client.post(format!("40{}", serde_json::json!({ "token": token }))).await;
+        let answer = socket_connect::within_connect_deadline(async {
+            loop {
+                let batch = client.poll().await;
+                let read = socket_connect::read_connect_batch(&batch, &mut client.events);
+                for _ in 0..read.pings {
+                    client.post("3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+        })
+        .await;
+        assert!(answer.starts_with("40"), "connect refused");
+        client
+    }
+    async fn post(&self, body: String) {
+        assert_eq!(http(&self.app, "POST", &self.path, None, body).await.0, StatusCode::OK);
+    }
+    async fn poll(&self) -> String {
+        http(&self.app, "GET", &self.path, None, String::new()).await.1
+    }
+    async fn emit(&self, name: &str, payload: serde_json::Value) {
+        self.post(format!("42{}", serde_json::json!([name, payload]))).await;
+    }
+    async fn event(&mut self, name: &str) -> serde_json::Value {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let Some(at) = self.events.iter().position(|event| event[0] == name) {
+                    return self.events.remove(at)[1].clone();
+                }
+                for packet in self.poll().await.split('\u{1e}') {
+                    if let Some(event) = packet.strip_prefix("42") {
+                        self.events.push(serde_json::from_str(event).unwrap());
+                    } else if packet == "2" {
+                        self.post("3".into()).await;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {name} event"))
+    }
+    async fn ban(&mut self, target: i64) {
+        self.emit("admin-ban-user", serde_json::json!({"requestId": "b", "targetUserId": target})).await;
+        self.event("admin-ban-success").await;
+    }
+    async fn unban(&mut self, target: i64) {
+        self.emit("admin-unban-user", serde_json::json!({"requestId": "u", "targetUserId": target})).await;
+        self.event("admin-unban-success").await;
+    }
+}
+
+struct Running {
+    _env: tokio::sync::MutexGuard<'static, ()>,
+    tmp: tempfile::TempDir,
+    log: PathBuf,
+    data_dir: PathBuf,
+    f: Fixture,
+}
+
+/// The listener runs with keys 1 (owner), 2 and 3 (member A, two devices) and
+/// 4 (member C). Member B has no key; `viewer` is an admin with key 5.
+async fn running() -> Running {
+    let env = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("spawn-args.log");
+    std::env::set_var("WABI_TAILCAT_BINARY", write_mock_binary(tmp.path(), &log));
+    let data_dir = tmp.path().join("data");
+    let f = open(&data_dir).await;
+    f.state.wdb.claim_owner(f.owner as u64).await.unwrap();
+    write_keys(
+        &data_dir,
+        &[
+            record("owner-key", f.owner, '1', true),
+            record("a-key", f.a, '2', true),
+            record("a-key-2", f.a, '3', true),
+            record("c-key", f.c, '4', true),
+            record("viewer-key", f.viewer, '5', true),
+        ],
+    );
+    f.state.tailcat.set_enabled(true, f.owner).await.unwrap();
+    wait_for_list(&log, "12345", "the listener starts with everybody").await;
+    wait_for(&f.state, |s| s.running, "listener running").await;
+    Running { _env: env, tmp, log, data_dir, f }
+}
+
+impl Running {
+    fn token(&self, user_id: i64) -> String {
+        let now = chrono::Utc::now().timestamp();
+        jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &serde_json::json!({
+                "sub": user_id.to_string(), "username": "tester", "is_guest": false,
+                "exp": now + 3600, "iat": now, "jti": uuid::Uuid::new_v4().to_string(),
+                "token_type": "access",
+            }),
+            &jsonwebtoken::EncodingKey::from_secret(self.f.state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap()
+    }
+    async fn stop(self) {
+        self.f.state.tailcat.shutdown().await;
+        std::env::remove_var("WABI_TAILCAT_BINARY");
+        drop(self.tmp);
+    }
+}
+
+#[tokio::test]
+async fn socket_ban_and_unban_ask_for_recheck_and_move_the_device() {
+    let r = running().await;
+    let (state, owner, a, b) = (r.f.state.clone(), r.f.owner, r.f.a, r.f.b);
+    let app = full_app(&state);
+    let mut client = Client::connect(&app, &r.token(owner)).await;
+    let keys_before = std::fs::read(r.data_dir.join("tailcat/keys.json")).unwrap();
+    let start = state.tailcat.recheck_requests();
+
+    client.ban(a).await;
+    wait_for_list(&r.log, "145", "both devices of the banned member leave").await;
+    wait_for_requests(&state, start + 1, "one re-check for the ban").await;
+    assert!(state.tailcat.address_for(a).await.is_none());
+
+    client.unban(a).await;
+    wait_for_list(&r.log, "12345", "both devices come back without registering").await;
+    wait_for_requests(&state, start + 2, "one re-check for the lift").await;
+
+    // Somebody without a device: asked, but the listener is left alone.
+    let starts = spawn_count(&r.log);
+    client.ban(b).await;
+    wait_for_requests(&state, start + 3, "one re-check for the ban").await;
+    assert_eq!(spawn_count(&r.log), starts, "the listener restarted for nothing");
+
+    // An admin who is banned leaves like anybody else.
+    client.ban(r.f.viewer).await;
+    wait_for_list(&r.log, "1234", "the banned admin's device leaves").await;
+
+    // A device blocked while its holder is banned stays out after the lift; a
+    // forgotten one too.
+    client.ban(a).await;
+    wait_for_list(&r.log, "14", "the member is banned again").await;
+    assert_eq!(std::fs::read(r.data_dir.join("tailcat/keys.json")).unwrap(), keys_before);
+    state.tailcat.set_key_allowed("a-key", false, owner).await.unwrap();
+    state.tailcat.revoke_key("viewer-key", owner).await.unwrap();
+    client.unban(a).await;
+    client.unban(r.f.viewer).await;
+    wait_for_list(&r.log, "134", "only the device nobody blocked or forgot").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(on_list(&r.log), "134");
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn a_quick_ban_and_lift_end_in_the_last_state() {
+    let r = running().await;
+    let app = full_app(&r.f.state);
+    let mut client = Client::connect(&app, &r.token(r.f.owner)).await;
+    for _ in 0..3 {
+        client.ban(r.f.a).await;
+        client.unban(r.f.a).await;
+    }
+    wait_for_requests(&r.f.state, 6, "each ban and lift asks").await;
+    wait_for_list(&r.log, "12345", "ends lifted").await;
+    client.unban(r.f.a).await;
+    client.ban(r.f.a).await;
+    wait_for_list(&r.log, "145", "ends banned").await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(on_list(&r.log), "145");
+    r.stop().await;
+}
+
+/// The ban lands at different moments of a listener restart started by
+/// somebody else's change; the member never stays on the list.
+#[tokio::test]
+async fn a_ban_while_the_listener_restarts_still_cuts_the_device_off() {
+    let r = running().await;
+    let app = full_app(&r.f.state);
+    let mut client = Client::connect(&app, &r.token(r.f.owner)).await;
+    for wait_ms in [0, 2, 5, 10, 20, 40] {
+        r.f.state.tailcat.set_key_allowed("c-key", true, r.f.owner).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+        client.ban(r.f.a).await;
+        wait_for_list(&r.log, "145", &format!("ban {wait_ms} ms into a restart")).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(on_list(&r.log), "145");
+        client.unban(r.f.a).await;
+        wait_for_list(&r.log, "12345", "lifted").await;
+    }
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn report_server_ban_asks_for_recheck_but_channel_ban_does_not() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let r = running().await;
+    let state = r.f.state.clone();
+    let app = full_app(&state);
+    let bearer = r.token(r.f.owner);
+    let room = state.wdb.create_channel("reported", ChannelKind::Text, r.f.owner as u64, false).await.unwrap();
+    let mut reports = Vec::new();
+    for member in [r.f.a, r.f.b] {
+        state.wdb.add_channel_member(&room, member as u64, MemberRole::Member).await.unwrap();
+        let message = state.wdb.send_message(&room, member as u64, "reported words", false, &[]).await.unwrap();
+        let (status, body) = http(&app, "POST", "/server-center/reports", Some(&bearer),
+            serde_json::json!({"channelId": room, "messageId": message, "reason": "spam"}).to_string()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        reports.push(body["report"]["id"].as_str().unwrap().to_string());
+    }
+    let act = |report: String, kind: &'static str| {
+        let (app, bearer) = (app.clone(), bearer.clone());
+        async move {
+            http(&app, "POST", &format!("/server-center/reports/{report}/action"), Some(&bearer),
+                serde_json::json!({"kind": kind, "reason": "test", "minutes": 10}).to_string()).await
+        }
+    };
+    let start = state.tailcat.recheck_requests();
+    let starts = spawn_count(&r.log);
+    for (report, kind) in [(0, "channel_ban"), (0, "channel_timeout"), (0, "lift_channel_ban"),
+        (0, "lift_channel_timeout"), (1, "server_ban")] {
+        let (status, body) = act(reports[report].clone(), kind).await;
+        assert_eq!(status, StatusCode::OK, "{kind}: {body}");
+    }
+    // B's server ban is the fixed point: exactly one request in all.
+    wait_for_requests(&state, start + 1, "only the server ban asks").await;
+    assert_eq!(spawn_count(&r.log), starts, "a channel ban or timeout restarted the listener");
+
+    assert_eq!(act(reports[0].clone(), "server_ban").await.0, StatusCode::OK);
+    wait_for_list(&r.log, "145", "both devices leave").await;
+    assert_eq!(act(reports[0].clone(), "lift_server_ban").await.0, StatusCode::OK);
+    wait_for_list(&r.log, "12345", "both devices come back").await;
+
+    // The sign-out after the ban cannot be saved: the answer is an error, the
+    // ban stands and the devices leave.
+    state.wdb.engine().fence_local_writer().await.unwrap();
+    assert_eq!(act(reports[0].clone(), "server_ban").await.0, StatusCode::SERVICE_UNAVAILABLE);
+    wait_for_list(&r.log, "145", "devices leave although the sign-out failed").await;
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn ban_with_failed_signout_still_cuts_off_the_device() {
+    let r = running().await;
+    let app = full_app(&r.f.state);
+    let mut client = Client::connect(&app, &r.token(r.f.owner)).await;
+    r.f.state.wdb.engine().fence_local_writer().await.unwrap();
+    client.emit("admin-ban-user", serde_json::json!({"requestId": "b", "targetUserId": r.f.a})).await;
+    let refused = client.event("admin-ban-error").await;
+    assert_eq!(refused["error"], "Session revocation could not be saved");
+    wait_for_list(&r.log, "145", "devices leave although the sign-out failed").await;
+    r.stop().await;
+}
+
+/// Real failed reads: the owner's row and a member's row do not decode. The
+/// owner's devices stay on, the member's are left off, and a lifted ban whose
+/// account cannot be read yet is tried again by itself.
+#[tokio::test]
+async fn an_unreadable_row_cuts_off_the_member_but_never_the_owner() {
+    let r = running().await;
+    let state = r.f.state.clone();
+    state.tailcat.set_owner_recheck_delay_for_tests(Duration::from_millis(100));
+    let app = full_app(&state);
+    let mut client = Client::connect(&app, &r.token(r.f.owner)).await;
+    client.ban(r.f.c).await;
+    wait_for_list(&r.log, "1235", "C is banned").await;
+    // C is lifted with a row nobody can read: the list does not change now.
+    client.unban(r.f.c).await;
+    wait_for_list(&r.log, "12345", "C is back").await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    blacklist.add_user(r.f.c, "test", None).await.unwrap();
+    state.tailcat.recheck_key_owners().await;
+    wait_for_list(&r.log, "1235", "C is banned again").await;
+
+    let projection = state.wdb.engine().projection_state();
+    let row = |id: i64| (id as u64).to_be_bytes().to_vec();
+    let good_c = projection.get("users", &row(r.f.c)).unwrap();
+    let damage = |id: i64| {
+        projection.insert("users", row(id), b"not a user record".to_vec(), state.wdb.engine().barrier().current())
+    };
+    damage(r.f.c);
+    blacklist.remove_user(r.f.c).await.unwrap();
+    state.tailcat.recheck_key_owners().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(on_list(&r.log), "1235", "an account that cannot be read is left off");
+    projection.insert("users", row(r.f.c), good_c.to_vec(), state.wdb.engine().barrier().current());
+    wait_for_list(&r.log, "12345", "C comes back by itself once the row reads").await;
+
+    damage(r.f.owner);
+    damage(r.f.a);
+    state.tailcat.recheck_key_owners().await;
+    wait_for_list(&r.log, "145", "the owner stays, A is left off").await;
+    assert_eq!(state.tailcat.key_owner_access(r.f.owner).await, "member");
+    assert_eq!(state.tailcat.key_owner_access(r.f.a).await, "unknown");
+    r.stop().await;
+}
+
+/// keys.json cannot be read while somebody is banned: the owner's device stays,
+/// nobody else's does, and everybody comes back once the file reads again.
+#[tokio::test]
+async fn an_unreadable_key_file_never_cuts_the_owner_off() {
+    let r = running().await;
+    let state = r.f.state.clone();
+    state.tailcat.set_owner_recheck_delay_for_tests(Duration::from_millis(100));
+    let app = full_app(&state);
+    let mut client = Client::connect(&app, &r.token(r.f.owner)).await;
+    let path = r.data_dir.join("tailcat/keys.json");
+    let good = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "{ damaged").unwrap();
+    client.ban(r.f.a).await;
+    wait_for_list(&r.log, "1", "only the owner stays").await;
+    let snap = wait_for(&state, |s| s.running, "still running").await;
+    assert!(snap.last_error.is_some_and(|e| e.starts_with("The saved device keys could not be read")));
+    std::fs::write(&path, &good).unwrap();
+    wait_for_list(&r.log, "145", "everybody but the banned member comes back").await;
+    r.stop().await;
+}
+
+/// The owner is exempt from the ban rule, so the exemption moves with the
+/// ownership: a banned member who becomes the owner gets their devices back.
+#[tokio::test]
+async fn devices_follow_a_change_of_owner() {
+    let r = running().await;
+    let app = full_app(&r.f.state);
+    let mut client = Client::connect(&app, &r.token(r.f.owner)).await;
+    client.ban(r.f.a).await;
+    wait_for_list(&r.log, "145", "A is banned").await;
+    assert!(r.f.state.set_owner_durably(r.f.a, None).await.unwrap());
+    wait_for_list(&r.log, "12345", "the new owner's devices are on").await;
+    r.stop().await;
+}
+
+/// While keys.json is damaged: the owner can still connect from the app, a
+/// member is told it is not known, the admin view says so and brings the
+/// listener in line, and a key change says why it is refused.
+#[tokio::test]
+async fn a_damaged_key_file_is_said_plainly_and_the_owner_can_still_connect() {
+    let r = running().await;
+    let app = full_app(&r.f.state);
+    let get = |path: &'static str, who: i64| {
+        let (app, token) = (app.clone(), r.token(who));
+        async move {
+            let (status, body) = http(&app, "GET", path, Some(&token), String::new()).await;
+            (status, serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default())
+        }
+    };
+    wait_for(&r.f.state, |s| s.address.is_some(), "address").await;
+    std::fs::write(r.data_dir.join("tailcat/keys.json"), "{ damaged").unwrap();
+    let (status, body) = get("/addons/tailcat/status", r.f.viewer).await;
+    assert_eq!((status, &body["keysUnreadable"]), (StatusCode::OK, &serde_json::json!(true)));
+    wait_for_list(&r.log, "1", "looking at it brings the listener in line").await;
+    wait_for(&r.f.state, |s| s.address.is_some(), "address again").await;
+    let (status, body) = get("/addons/tailcat/connect", r.f.owner).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["registered"] == true && body["address"].is_string(), "the owner can connect");
+    assert_eq!(get("/addons/tailcat/connect", r.f.c).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, body) = http(&app, "DELETE", "/addons/tailcat/keys/c-key", Some(&r.token(r.f.viewer)), String::new()).await;
+    assert!(status == StatusCode::BAD_REQUEST && body.contains("could not be read"));
+    r.stop().await;
+}
+
+/// An account that breaks while its device is on the listener: showing it as
+/// unknown also takes it off.
+#[tokio::test]
+async fn an_account_shown_as_unknown_is_off_the_listener() {
+    let r = running().await;
+    let state = r.f.state.clone();
+    state.wdb.engine().projection_state().insert("users", (r.f.c as u64).to_be_bytes().to_vec(),
+        b"not a user record".to_vec(), state.wdb.engine().barrier().current());
+    assert_eq!(access_of(&owner_access(&state, r.f.viewer).await, "c-key"), "unknown");
+    wait_for_list(&r.log, "1235", "the unknown account's device leaves").await;
+    r.stop().await;
+}
+
+/// While the server waits for a missing settings file only the owner comes in. When the
+/// owner says that it goes on without it, the devices of the others come back at once.
+#[tokio::test]
+async fn devices_come_back_when_the_owner_goes_on_without_a_missing_file() {
+    let _env = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let args_log = tmp.path().join("spawn-args.log");
+    let mock = write_mock_binary(tmp.path(), &args_log);
+    std::env::set_var("WABI_TAILCAT_BINARY", &mock);
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(data_dir.join("seen_files.json"), r#"{"seen":["server_center.json"],"waiting":{"server_center.json":false}}"#).unwrap();
+    let Fixture { state, owner, a, .. } = open(&data_dir).await;
+    write_keys(&data_dir, &[record("owner-key", owner, '1', true), record("a-key", a, '2', true)]);
+    // As at every start of a server with accounts.
+    assert!(state.seen_files.is_waiting());
+    state.get_blacklist().await.unwrap().hold(true);
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    wait_for(&state, |s| s.running && spawn_count(&args_log) > 0, "listener running").await;
+    assert!(!last_spawn_args(&args_log).contains(&nodekey('2')), "only the owner while it waits");
+
+    let before = spawn_count(&args_log);
+    let now = chrono::Utc::now().timestamp();
+    let proof = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &serde_json::json!({
+        "sub": owner.to_string(), "username": "tester", "is_guest": false, "exp": now + 600, "iat": now, "jti": "proof", "stepup": true, "token_type": "access",
+    }), &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+    let answer = app.oneshot(Request::post("/admin/server-rules/start-again")
+        .header("authorization", format!("Bearer {}", mint_token(&state.config.jwt_secret, &owner.to_string())))
+        .header("x-stepup-token", proof).header("content-type", "application/json")
+        .body(Body::from(r#"{"file":"server_center.json"}"#)).unwrap()).await.unwrap();
+    let status = answer.status();
+    let told = axum::body::to_bytes(answer.into_body(), 1 << 16).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&told));
+    let args = wait_for_spawn_after(&args_log, before, "the wait is over").await;
+    assert!(args.contains(&nodekey('1')) && args.contains(&nodekey('2')), "{args}");
 }

@@ -1,27 +1,15 @@
 <script lang="ts">
-	import { createEventDispatcher, tick } from 'svelte';
+	import { createEventDispatcher, tick, type ComponentType } from 'svelte';
+	import { _ } from '$lib/i18n';
 	import type { WorkspacePanelManifest } from '$lib/workspacePanels';
 	import type { Channel } from '$lib/socket-types';
 	import UserListTab from './UserListTab.svelte';
-	import ProfilePanel from './ProfilePanel.svelte';
-	import CallsPanel from './CallsPanel.svelte';
-	import MediaAlbumsTab from './MediaAlbumsTab.svelte';
-	import KeepNotesView from './KeepNotesView.svelte';
-	import MapWorkspace from '$lib/addons/server-map/MapAddonWorkspace.svelte';
 	import AddonFallbackPanel from './AddonFallbackPanel.svelte';
-	import ModelViewportTab from './ModelViewportTab.svelte';
-	import ReaderTab from './ReaderTab.svelte';
-	import FfxivReferencePanel from './FfxivReferencePanel.svelte';
-	import TransferCenter from './TransferCenter.svelte';
-	import DMTab from './DMTab.svelte';
-	import AdminTab from './AdminTab.svelte';
-	import LoreCodePanel from './lore/LoreCodePanel.svelte';
-	import WhiteboardLayerPanel from './WhiteboardLayerPanel.svelte';
-	import TaskPanel from './business/TaskPanel.svelte';
-	import WikiChannel from './WikiChannel.svelte';
-	import ForumChannel from './ForumChannel.svelte';
 	import Icon from './ui/Icon.svelte';
-	import GameSyncPanel from '$lib/game-sync/GameSyncPanel.svelte';
+	import LoadLine from './ui/LoadLine.svelte';
+	import Notice from './ui/Notice.svelte';
+	import { hostPanel } from '$lib/windowing/panelLeave';
+	import { arrivedPanel, loadPanel, panelLoaders, panelProps } from '$lib/panelLoaders';
 	import { channels, currentChannel } from '$lib/socket';
 	import { channelIdOfPanel } from '$lib/channelDockPanels';
 	import {
@@ -33,6 +21,28 @@
 	} from '$lib/workspacePanels';
 
 	export let panel: WorkspacePanelManifest;
+	hostPanel(() => panel.id);
+
+	// The panel's own code arrives when it is first shown (see panelLoaders). `view` is always the
+	// component of `viewKind`, so a slow download never lands in a panel that has moved on.
+	let view: ComponentType | null = null;
+	let viewKind = '';
+	let failed = false;
+	$: if (panel.component !== viewKind) void show(panel.component);
+
+	async function show(kind: string): Promise<void> {
+		viewKind = kind;
+		failed = false;
+		view = arrivedPanel(kind) as ComponentType | null;
+		if (view || !(kind in panelLoaders)) return;
+		try {
+			const loaded = (await loadPanel(kind)) as ComponentType;
+			if (viewKind === kind) view = loaded;
+		} catch (error) {
+			console.error(`[panel] ${kind} could not be loaded`, error);
+			if (viewKind === kind) failed = true;
+		}
+	}
 
 	// Wiki and Forum companions (§8.4): with one channel of the kind, open it directly; with
 	// several, a picker of 40px rows with the real kind glyphs. The choice lives in a store so the
@@ -69,35 +79,45 @@
 	}>();
 </script>
 
+{#snippet waiting()}
+	<!-- Nothing yet: the frame is already drawn, so a quick download shows no placeholder at all. -->
+	{#if failed}
+		<div class="panel-failed">
+			<Notice title={$_('panel_host.failed')} text={$_('panel_host.failed_hint')} onretry={() => void show(panel.component)} />
+		</div>
+	{:else}
+		<div class="panel-waiting"><LoadLine label={$_('panel_host.loading', { values: { panel: panel.label } })} /></div>
+	{/if}
+{/snippet}
+
 {#snippet channelCompanion(kind: 'wiki' | 'forum', ofKind: Channel[], openId: string | null, open: Channel | null)}
 	{@const glyph = kind === 'wiki' ? 'book' : 'forum'}
-	{@const noun = kind === 'wiki' ? 'wiki' : 'forum'}
 	{#if openId}
 		<!-- Row B of the frame: what this companion is reading, and the way back to the list. -->
 		<div class="w-panel__b panel-channel-bar">
 			<span class="panel-channel-name">
 				<Icon name={glyph} size={16} />
-				<span class="panel-channel-label">{open?.name ?? noun}</span>
+				<span class="panel-channel-label">{open?.name ?? panel.label}</span>
 			</span>
 			{#if ofKind.length > 1}
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm panel-channel-back" on:click={() => void backToPicker(kind)}>
 					<Icon name="chevLeft" size={14} />
-					{kind === 'wiki' ? 'All wikis' : 'All forums'}
+					{$_(`panel_host.${kind}_all`)}
 				</button>
 			{/if}
 		</div>
 		<div class="right-panel-embedded">
-			{#if kind === 'wiki'}
-				<WikiChannel channelId={openId} draftSurface="panel" />
+			{#if view}
+				<svelte:component this={view} channelId={openId} draftSurface="panel" />
 			{:else}
-				<ForumChannel channelId={openId} draftSurface="panel" />
+				{@render waiting()}
 			{/if}
 		</div>
 	{:else if ofKind.length > 0}
 		<div class="w-panel__b panel-channel-bar">
-			<span class="panel-channel-hint">Choose a {noun} to read beside the page.</span>
+			<span class="panel-channel-hint">{$_(`panel_host.${kind}_choose`)}</span>
 		</div>
-		<ul class="channel-picker" aria-label={kind === 'wiki' ? 'Wiki channels' : 'Forum channels'}>
+		<ul class="channel-picker" aria-label={$_(`panel_host.${kind}_list`)}>
 			{#each ofKind as ch (ch.id)}
 				<li>
 					<button type="button" class="channel-picker-item" on:click={() => void pickChannel(kind, ch.id)}>
@@ -109,50 +129,18 @@
 		</ul>
 	{:else}
 		<div class="w-panel__b panel-channel-bar">
-			<span class="panel-channel-hint">Read a {noun} channel beside the page.</span>
+			<span class="panel-channel-hint">{$_(`panel_host.${kind}_about`)}</span>
 		</div>
 		<div class="channel-picker-empty">
 			<Icon name={glyph} size={28} />
-			<p class="channel-picker-empty-title">No {noun} channels yet</p>
-			<p class="channel-picker-empty-text">
-				{kind === 'wiki'
-					? 'A wiki channel shows up here once someone in this community creates one.'
-					: 'A forum channel shows up here once someone in this community creates one.'}
-			</p>
+			<p class="channel-picker-empty-title">{$_(`panel_host.${kind}_none`)}</p>
+			<p class="channel-picker-empty-text">{$_(`panel_host.${kind}_none_hint`)}</p>
 		</div>
 	{/if}
 {/snippet}
 
 {#if panel.component === 'users'}
-	<UserListTab on:openSettings={() => dispatch('openSettings', undefined)} />
-{:else if panel.component === 'profile'}
-	<ProfilePanel />
-{:else if panel.component === 'calls'}
-	<CallsPanel />
-{:else if panel.component === 'dms'}
-	<DMTab />
-{:else if panel.component === 'notes'}
-	<KeepNotesView compact />
-{:else if panel.component === 'whiteboard-layers'}
-	<WhiteboardLayerPanel />
-{:else if panel.component === 'map'}
-	<MapWorkspace variant="compact" />
-{:else if panel.component === 'media'}
-	<MediaAlbumsTab variant="compact" />
-{:else if panel.component === 'admin'}
-	<AdminTab />
-{:else if panel.component === 'model-viewport'}
-	<ModelViewportTab />
-{:else if panel.component === 'reader'}
-	<ReaderTab />
-{:else if panel.component === 'ffxiv-reference'}
-	<FfxivReferencePanel />
-{:else if panel.component === 'transfers'}
-	<TransferCenter />
-{:else if panel.component === 'code'}
-	<LoreCodePanel />
-{:else if panel.component === 'planner-tasks'}
-	<TaskPanel compact />
+	<UserListTab />
 {:else if panel.component === 'wiki'}
 	<div class="channel-companion" bind:this={companionEl}>
 		{@render channelCompanion('wiki', wikiChannels, wikiPanelChannelId, wikiPanelChannel)}
@@ -161,25 +149,33 @@
 	<div class="channel-companion" bind:this={companionEl}>
 		{@render channelCompanion('forum', forumChannels, forumPanelChannelId, forumPanelChannel)}
 	</div>
-{:else if panel.component === 'game-sync'}
-	<GameSyncPanel />
 {:else if panel.component === 'channel-chat'}
 	<!-- A docked channel: the same Chat as center stage, told which channel it shows. -->
 	{@const dockedChannelId = channelIdOfPanel(panel.id)}
 	{#if dockedChannelId}
 		<div class="channel-dock">
-			{#await import('./Chat.svelte') then module}
+			{#if view}
 				{#key dockedChannelId}
-					<svelte:component this={module.default} channelId={dockedChannelId} surface="companion" on:openSettings={(event) => dispatch('openSettings', event.detail)} />
+					<svelte:component this={view} channelId={dockedChannelId} surface="companion" on:openSettings={(event) => dispatch('openSettings', event.detail)} />
 				{/key}
-			{/await}
+			{:else}
+				{@render waiting()}
+			{/if}
 		</div>
+	{/if}
+{:else if panel.component in panelLoaders}
+	{#if view}
+		<svelte:component this={view} {...panelProps(panel.component)} />
+	{:else}
+		{@render waiting()}
 	{/if}
 {:else}
 	<AddonFallbackPanel {panel} />
 {/if}
 
 <style>
+	.panel-waiting { position: relative; height: 2px; }
+	.panel-failed { padding: 16px var(--w-gutter, 16px); }
 	.channel-companion { display: flex; flex-direction: column; min-height: 0; }
 	.channel-dock { display: flex; flex-direction: column; flex: 1 1 auto; height: 100%; min-height: 0; overflow: hidden; }
 	.right-panel-embedded { flex: 1; min-height: 0; overflow: auto; }

@@ -1,6 +1,6 @@
 # Account recovery state and recovery copies
 
-**Status:** Main Wabi working-tree candidate, not deployed. Ordered code state
+**Status:** in `main`. Ordered code state
 and compound code-based ownership recovery are one component of complete
 instance recovery. They do not authorize standby promotion.
 
@@ -28,7 +28,7 @@ guard ahead of the revocation and owner guards, the same order as recovery. If
 the transfer then fails, the owner keeps ownership without codes and issues new
 ones. Replay reaches the same state, so after a restart those codes stay spent.
 Operator reset does not spend codes, so a former owner replaced by a reset keeps
-live codes until the next transfer.
+live codes until the next transfer or until the new owner makes codes.
 
 Code-based recovery writes its consumed digest, restored owner and advancing
 global session cutoff in **one event and commit**. It requires the bound
@@ -36,8 +36,11 @@ account to exist and the cutoff to exceed every stored account cutoff and the
 previous global cutoff, so an old current-session exemption does not survive
 recovery. Validation or writer fencing refuses the operation without publishing
 any of those changes. A successful API response follows durable commit and
-complete application. Recovery reasserts ownership and revokes sessions; it
-does not change the account password.
+complete application. Recovery reasserts ownership and revokes sessions. When the
+request brings `newPassword`, the established account event with the new hash joins the
+same command, so neither is ever written without the other; the sequencer admits that one
+extra event and nothing else. Without it the account password stays as it is. An older
+binary replays both events, because neither has a new format.
 
 Replay validates and applies the same compound transition. The commit watermark
 advances only after all affected rows have applied; ordinary projection reads
@@ -74,8 +77,10 @@ Retain it with stopped whole-instance archives while old binaries remain in use.
 event.** Downgrading requires a matching stopped backup or explicit migration,
 rather than running an old binary against the migrated live tree.
 
-New issuance appends to existing unused codes, preserving the previous behavior.
-It does not silently invalidate earlier recovery sets. The issuance API requires
+New issuance ends every unused code, also those an earlier owner still holds, in the same
+command. (Until 23 December 2026 it added to them, so a lost sheet could never be made
+worthless.) An import of more unused codes than one command takes is ended in further
+commands after the new ones are stored. The issuance API requires
 owner access and step-up authentication. Consumed digests are retained
 indefinitely for reuse prevention; startup loads only unused codes into the
 Authority's code map. Large-set storage, import memory and latency costs remain

@@ -43,7 +43,7 @@
 		renameLocalSavedServer,
 		savedServerRailItems,
 		setUseNeutralBranding,
-		switchToSavedServer,
+		openSavedServer,
 		type SavedServerRailItem,
 		type SavedServerView
 	} from '$lib/savedServers';
@@ -190,9 +190,7 @@
 
 	function handleServerRowSelect(server: SavedServerView): void {
 		if (shouldSuppressMobileTap()) return;
-		if (!server.isActive) {
-			switchToSavedServer(server.url);
-		}
+		openSavedServer(server);
 		dispatch('close');
 	}
 

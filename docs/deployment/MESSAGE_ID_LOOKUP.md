@@ -1,4 +1,4 @@
-# Message ID lookup — current worktree candidate
+# Message ID lookup
 
 The Authority adapter resolves a message ID through an SQL index on the
 `messages` table of the SQLite read model (`projections/read-model.sqlite3`),

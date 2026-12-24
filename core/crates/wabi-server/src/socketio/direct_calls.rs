@@ -85,7 +85,16 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
     let rejoining = data.get("rejoin").and_then(Value::as_bool) == Some(true);
     let group_intent = data.get("channelId").and_then(Value::as_str)
         .map(|id| advance_voice_intent(&socket, id, false));
-    if resolve_identity(&socket, &state).await.is_none() { return; }
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
+    // Owner's answer, Guests question 3: a guest never rings anybody. A guest
+    // may answer a call and may join a group call that is already running.
+    let is_guest = identity.is_guest;
+    let guest_refusal = |target: &str| {
+        let _ = socket.emit("call-error", &json!({
+            "code": "guest_cannot_call", "message": "Guests cannot call people",
+            "channelId": data.get("channelId"), "targetUserId": target, "requestId": data.get("requestId"),
+        }));
+    };
     let my_stable_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
     let my_username = {
         let connected = state.connected_users.read().await;
@@ -184,9 +193,14 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             return;
         }
 
-        let (invitees, existing_connected, is_video, ch_name) = {
+        let (invitees, existing_connected, is_video, ch_name, rang, initiator) = {
             let mut sessions = state.group_call_sessions.write().await;
             if !voice_intent_current(&socket, &channel_id, false, intent) { return; }
+            if is_guest && sessions.get(&channel_id).is_none_or(|call| call.connected_participants.is_empty()) {
+                drop(sessions);
+                guest_refusal(&channel_id);
+                return;
+            }
             let session = sessions
                 .entry(channel_id.clone())
                 .or_insert_with(|| GroupCallSession {
@@ -212,15 +226,18 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             // Existing peers must negotiate with this newly consenting member.
             let existing_connected: Vec<String> = session.connected_participants.iter()
                 .filter(|id| *id != &my_stable_id).cloned().collect();
-            session.invited_participants.remove(&my_stable_id);
+            let rang = session.invited_participants.remove(&my_stable_id);
             {
                 session.connected_participants.join(&my_stable_id, &socket.id.to_string());
+                // A call that drops and comes back between two minute passes
+                // keeps its media room.
+                state.app.media_registry.note_call_entered(&channel_id);
                 if session.connected_participants.len() > 1 {
                     session.has_ever_established = true;
                 }
             }
 
-            let invitees: Vec<String> = if rejoining { Vec::new() } else { channel_members
+            let invitees: Vec<String> = if rejoining || is_guest { Vec::new() } else { channel_members
                     .iter()
                     .filter(|id| {
                         *id != &my_stable_id
@@ -260,8 +277,11 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 existing_connected,
                 session.is_video_call,
                 session.channel_name.clone(),
+                rang,
+                session.initiator_stable_id.clone(),
             )
         };
+        if rang { stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await; }
 
         // Consent exists before capture or relay admission. A local emit (or
         // somebody else's roster notification) is not an acknowledgement.
@@ -303,6 +323,10 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         .and_then(|v| v.as_str())
         .map(String::from)
     {
+        if is_guest {
+            guest_refusal(&target_id);
+            return;
+        }
         // A presence choice (including Invisible) is never call admission.
         // The stable room can receive an invite even when roster presence is
         // hidden; an offline member simply receives no live packet and the
@@ -323,7 +347,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             .and_then(|id| id.parse::<u64>().ok())
             .filter(|id| *id > 0);
         let target_exists = if let Some(user_id) = target_user_id {
-            state.app.wdb.get_user(user_id).await.ok().flatten().is_some()
+            state.app.wdb.get_user(user_id).await.ok().flatten().is_some_and(|user| user.is_active)
         } else { false };
         if !target_exists {
             let _ = socket.emit("call-error", &json!({
@@ -338,6 +362,10 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         // SEC-3: a ring is not signalling consent. Only the callee's answer
         // links the pair; until then nothing but the ring reaches the callee.
         dm_ring_remember(&my_stable_id, &target_id);
+        socket.extensions.insert(Ringing(target_id.clone()));
+        // The same for a DM stored under its standard id. One stored under
+        // another id is still covered by the minute pass.
+        state.app.media_registry.note_call_entered(&dm_chat_id(&my_stable_id, &target_id));
 
         let _ = socket.emit("call-ringing", &json!({
             "targetUserId": target_id,
@@ -361,6 +389,18 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         }
         let _ = io.to(target_id).emit("call-incoming", &invite).await;
     }
+}
+
+/// Whom this device rang last.
+#[derive(Clone)]
+struct Ringing(String);
+
+/// One device of this account took or declined the call: the account's other devices stop ringing.
+/// The device that acted is left out, so its own call is never taken for a cancelled one.
+async fn stop_ringing_elsewhere(socket: &SocketRef, stable_id: &str, caller_id: &str, channel_id: Option<&str>) {
+    let mut stopped = json!({ "userId": caller_id });
+    if let Some(channel_id) = channel_id { stopped["channelId"] = json!(channel_id); }
+    let _ = socket.to(stable_id.to_string()).emit("call-cancelled", &stopped).await;
 }
 
 #[allow(dead_code)]
@@ -391,7 +431,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             wabidb::domain::ChannelKind::GroupDm, "call-error", data.get("requestId")).await.is_none() { return; }
         // Group call answer. Current membership authorizes joining an existing
         // group call even without a ringing invite (the UI offers Join call).
-        let (existing_connected, ch_name) = {
+        let (existing_connected, ch_name, rang, initiator) = {
             let mut sessions = state.group_call_sessions.write().await;
             if !voice_intent_current(&socket, &channel_id, false, intent) { return; }
             let session = match sessions.get_mut(&channel_id) {
@@ -411,7 +451,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                 }
             };
 
-            session.invited_participants.remove(&my_stable_id);
+            let rang = session.invited_participants.remove(&my_stable_id);
             {
                 session.connected_participants.join(&my_stable_id, &socket.id.to_string());
                 if session.connected_participants.len() > 1 {
@@ -425,8 +465,9 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                 .filter(|id| *id != &my_stable_id)
                 .cloned()
                 .collect();
-            (existing, session.channel_name.clone())
+            (existing, session.channel_name.clone(), rang, session.initiator_stable_id.clone())
         };
+        if rang { stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await; }
 
         let _ = socket.emit("group-call-admitted", &json!({
             "channelId": channel_id, "requestId": data.get("requestId"),
@@ -471,6 +512,10 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             );
             return;
         }
+        stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await;
+        for device in io.within(caller_id.clone()).sockets() {
+            device.extensions.remove::<Ringing>();
+        }
 
         let mut accepted = json!({
             "userId": my_stable_id,
@@ -496,7 +541,7 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         .map(String::from)
     {
         // Group call reject
-        let (recipients, username) = {
+        let (recipients, username, initiator, over) = {
             let mut sessions = state.group_call_sessions.write().await;
             let session = match sessions.get_mut(&channel_id) {
                 Some(s) => s,
@@ -508,6 +553,7 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
             }
 
             let recipients: Vec<String> = session.connected_participants.iter().cloned().collect();
+            let initiator = session.initiator_stable_id.clone();
 
             let should_cleanup = session.connected_participants.is_empty()
                 || (session.connected_participants.len() == 1
@@ -517,8 +563,13 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
                 sessions.remove(&channel_id);
             }
 
-            (recipients, my_stable_id.clone())
+            (recipients, my_stable_id.clone(), initiator, should_cleanup)
         };
+        // A device that is busy with another call refuses for itself; the phone in the pocket rings on,
+        // unless that ended the call.
+        if over || data.get("reason").and_then(Value::as_str) != Some("busy") {
+            stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await;
+        }
 
         let display_name = {
             let connected = state.connected_users.read().await;
@@ -551,8 +602,22 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         // DM call reject
         // SEC-3: the call is over — drop the ring and the signaling consent link.
         let rang = dm_ring_forget(&caller_id, &my_stable_id);
-        if !rang && !dm_link_exists(&my_stable_id, &caller_id) { return; }
+        let linked = dm_link_exists(&my_stable_id, &caller_id);
+        if !rang && !linked { return; }
+        // These two are on a call already, and another device of the caller rang. The app
+        // answers "busy" by itself: only that device hears it, and the call goes on.
+        if rang && linked && data.get("reason").and_then(Value::as_str) == Some("busy") {
+            for device in io.within(caller_id).sockets() {
+                if device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == my_stable_id) {
+                    device.extensions.remove::<Ringing>();
+                    let _ = device.emit("call-rejected", &json!({ "userId": my_stable_id, "reason": "busy" }));
+                }
+            }
+            return;
+        }
         dm_link_forget(&my_stable_id, &caller_id);
+        empty_dm_media_room(&io, &my_stable_id, &caller_id);
+        if rang { stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await; }
         let _ = io
             .to(caller_id)
             .emit(
@@ -622,6 +687,7 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
         let rang = dm_ring_forget(&my_stable_id, &target_id);
         if !rang && !dm_link_exists(&my_stable_id, &target_id) { return; }
         dm_link_forget(&my_stable_id, &target_id);
+        empty_dm_media_room(&io, &my_stable_id, &target_id);
         let _ = io
             .to(target_id)
             .emit(
@@ -631,6 +697,17 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
                 }),
             )
             .await;
+    }
+}
+
+/// The call of these two is over: every device leaves its media room, not only
+/// the one that ended it. The other side's would go on receiving from whoever
+/// joins the room again without a call.
+fn empty_dm_media_room(io: &SocketIo, one: &str, other: &str) {
+    let room = format!("wabidb-call-{}", dm_media_room_key(one, other));
+    for device in io.within(room.clone()).sockets() {
+        device.leave(room.clone());
+        info!("[sio] Socket {} left wabiDB media room {} (call over)", device.id, room);
     }
 }
 
@@ -667,12 +744,7 @@ async fn on_call_end(socket: SocketRef, data: Value, state: SioState, io: Socket
         // so a lingering room means a still-emitting client keeps streaming
         // its mic to the "ended" call.
         for participant_id in &authorized_peers {
-            let room = format!("wabidb-call-{}", dm_media_room_key(&my_stable_id, participant_id));
-            let _ = socket.leave(room.clone());
-            info!(
-                "[sio] Socket {} left wabiDB media room {} (call ended)",
-                socket.id, room
-            );
+            empty_dm_media_room(&io, &my_stable_id, participant_id);
         }
         for participant_id in authorized_peers {
             let _ = io

@@ -98,6 +98,7 @@ File trailer (32 bytes): highest commit sequence, file CRC32C, reserved. Written
 
 Reading the index at startup:
 - A tail of all zero bytes, or a partial final entry in a file that was never sealed, is tolerated: the entries before it are used and the offset is logged (tests: `commit_index::batcher::tests::zero_filled_tail_keeps_entries_and_engine_opens`, `commit_index::batcher::tests::partial_final_entry_in_unsealed_file_keeps_prior_entries_and_engine_opens`, `commit_index::batcher::tests::partial_final_entry_survives_a_second_restart_after_new_commits`).
+- A gap left by a flush that the power cut short is tolerated too, but only among entries that the header does not count as flushed earlier; see `STORAGE_FORMAT.md` §3.5 (tests: `commit_index::batcher::tests::gap_in_the_unfinished_last_flush_keeps_earlier_flushes_and_engine_opens`, `commit_index::batcher::tests::gap_in_an_earlier_flush_refuses_to_open`).
 - Anything else (a bad CRC or damaged entry with valid bytes after it, or damage inside a sealed file) refuses startup with an error naming the file and offset; the file is not repaired or truncated (tests: `commit_index::batcher::tests::corrupt_middle_entry_in_sealed_file_refuses_to_open`, `commit_index::batcher::tests::bad_crc_in_current_file_refuses_to_open`).
 - A new `.widx` file is followed by a directory fsync (test: `commit_index::batcher::tests::new_widx_file_fsyncs_its_directory_on_creation`).
 

@@ -1,11 +1,6 @@
 import { get } from 'svelte/store';
-import {
-	Room,
-	RoomEvent,
-	Track,
-	type RemoteParticipant,
-	type RemoteTrackPublication
-} from 'livekit-client';
+import type { RemoteParticipant, RemoteTrackPublication, Room, Track } from 'livekit-client';
+import { TRACK_SOURCE } from './callingTrackSources';
 import {
 	activeCalls,
 	screenShares,
@@ -117,7 +112,7 @@ function requireDeps(): LivekitDeps {
 	return deps;
 }
 
-/** Media identities are per device (`user:<id>:device:<opaque>`), while Wabi's
+/** Media identities are per device (`user:<id>:signin:<tag>:device:<opaque>`), while Wabi's
  * social/roster identity is account-stable (`user-<id>`). Collapse the media
  * suffix at this boundary so two devices do not evict each other in LiveKit. */
 function normalizeLivekitIdentity(identity: string): string {
@@ -192,8 +187,8 @@ function forgetPublication(identity: string, publication: RemoteTrackPublication
 function hasScreenPublication(identity: string): boolean {
 	const publications = livekitRemotePublications.get(identity);
 	return Boolean(
-		publications?.has(Track.Source.ScreenShare) ||
-		publications?.has(Track.Source.ScreenShareAudio)
+		publications?.has(TRACK_SOURCE.ScreenShare) ||
+		publications?.has(TRACK_SOURCE.ScreenShareAudio)
 	);
 }
 
@@ -277,13 +272,13 @@ function upsertLivekitTrack(
 ): void {
 	requireDeps().voiceParticipantLabels.set(normalizeLivekitIdentity(identity), username);
 	const current = participantMedia(identity, username);
-	if (source === Track.Source.Camera) {
+	if (source === TRACK_SOURCE.Camera) {
 		current.videoTrack = track;
-	} else if (source === Track.Source.Microphone) {
+	} else if (source === TRACK_SOURCE.Microphone) {
 		current.audioTrack = track;
-	} else if (source === Track.Source.ScreenShare) {
+	} else if (source === TRACK_SOURCE.ScreenShare) {
 		current.screenVideoTrack = track;
-	} else if (source === Track.Source.ScreenShareAudio) {
+	} else if (source === TRACK_SOURCE.ScreenShareAudio) {
 		current.screenAudioTrack = track;
 	}
 	livekitParticipantMedia.set(identity, current);
@@ -293,13 +288,13 @@ function upsertLivekitTrack(
 function removeLivekitTrack(identity: string, source: Track.Source): void {
 	const current = livekitParticipantMedia.get(identity);
 	if (!current) return;
-	if (source === Track.Source.Camera) {
+	if (source === TRACK_SOURCE.Camera) {
 		current.videoTrack = null;
-	} else if (source === Track.Source.Microphone) {
+	} else if (source === TRACK_SOURCE.Microphone) {
 		current.audioTrack = null;
-	} else if (source === Track.Source.ScreenShare) {
+	} else if (source === TRACK_SOURCE.ScreenShare) {
 		current.screenVideoTrack = null;
-	} else if (source === Track.Source.ScreenShareAudio) {
+	} else if (source === TRACK_SOURCE.ScreenShareAudio) {
 		current.screenAudioTrack = null;
 	}
 	if (
@@ -330,10 +325,10 @@ function shouldSubscribeCamera(identity: string): boolean {
 }
 
 function wantsPublication(identity: string, publication: RemoteTrackPublication): boolean {
-	if (publication.source === Track.Source.Microphone) return !get(isDeafened);
-	if (publication.source === Track.Source.Camera) return shouldSubscribeCamera(identity);
-	if (publication.source === Track.Source.ScreenShare) return livekitViewedScreens.has(identity);
-	if (publication.source === Track.Source.ScreenShareAudio) {
+	if (publication.source === TRACK_SOURCE.Microphone) return !get(isDeafened);
+	if (publication.source === TRACK_SOURCE.Camera) return shouldSubscribeCamera(identity);
+	if (publication.source === TRACK_SOURCE.ScreenShare) return livekitViewedScreens.has(identity);
+	if (publication.source === TRACK_SOURCE.ScreenShareAudio) {
 		return livekitViewedScreens.has(identity) && !get(isDeafened);
 	}
 	return false;
@@ -379,7 +374,7 @@ export function setLivekitCameraInterest(userId: string, interested: boolean): v
 	for (const identity of identitiesForStableUserId(userId)) {
 		if (interested) livekitExplicitCameraInterest.add(identity);
 		else livekitExplicitCameraInterest.delete(identity);
-		const publication = livekitRemotePublications.get(identity)?.get(Track.Source.Camera);
+		const publication = livekitRemotePublications.get(identity)?.get(TRACK_SOURCE.Camera);
 		if (publication) applyPublicationPolicy(identity, publication);
 	}
 }
@@ -388,7 +383,7 @@ export function setLivekitCameraInterest(userId: string, interested: boolean): v
 export function viewLivekitScreenShare(userId: string): void {
 	for (const identity of identitiesForStableUserId(userId)) {
 		livekitViewedScreens.add(identity);
-		for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+		for (const source of [TRACK_SOURCE.ScreenShare, TRACK_SOURCE.ScreenShareAudio]) {
 			const publication = livekitRemotePublications.get(identity)?.get(source);
 			if (publication) applyPublicationPolicy(identity, publication);
 		}
@@ -404,7 +399,7 @@ export function hideLivekitScreenShare(userId: string): void {
 			media.screenVideoTrack = null;
 			media.screenAudioTrack = null;
 		}
-		for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+		for (const source of [TRACK_SOURCE.ScreenShare, TRACK_SOURCE.ScreenShareAudio]) {
 			const publication = livekitRemotePublications.get(identity)?.get(source);
 			if (publication) applyPublicationPolicy(identity, publication);
 		}
@@ -502,7 +497,11 @@ export async function connectLivekitSfu(
 			throw new DOMException('LiveKit call superseded', 'AbortError');
 		}
 	};
-	const tokenResponse = await createLivekitAccessToken(channelId, localDisplayName);
+	// The library is large and only a call needs it, so it downloads here, beside the token.
+	const [tokenResponse, { Room, RoomEvent }] = await Promise.all([
+		createLivekitAccessToken(channelId, localDisplayName),
+		import('livekit-client')
+	]);
 	const tokenCanPublish = tokenResponse.canPublish ?? livekitTokenAllowsPublishing(tokenResponse.token);
 	const tokenCanPublishMicrophone = tokenResponse.canPublishMicrophone ?? tokenCanPublish;
 	if (tokenResponse.mutedOnEntry || tokenResponse.serverMuted) isMuted.set(true);

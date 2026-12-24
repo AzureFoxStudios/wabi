@@ -14,6 +14,17 @@ pub enum VoiceEntryMode {
     ListenOnly,
 }
 
+/// Who may still speak while a voice room is listen-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", ts(export))]
+pub enum VoiceListenOnlySpeakers {
+    Owner,
+    Admins,
+    Moderators,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +38,8 @@ pub struct VoiceChannelSettings {
     pub force_solo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_mode: Option<VoiceEntryMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_only_speakers: Option<VoiceListenOnlySpeakers>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

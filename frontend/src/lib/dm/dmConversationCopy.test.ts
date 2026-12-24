@@ -226,3 +226,22 @@ describe('conversationMatches', () => {
 		expect(conversationMatches('nora', ['Theo', null, undefined])).toBe(false);
 	});
 });
+
+describe('the delete dialog says who loses what', () => {
+	const words = (name: string) => (require(`../i18n/locales/${name}.json`) as { dm: Record<string, string> }).dm;
+
+	test('a DM is removed for this person; the other keeps it', () => {
+		const body = words('en').delete_body;
+		expect(body).toContain('removed for you');
+		expect(body).toContain('The other person keeps it');
+		expect(body).not.toMatch(/both of you|erased|private|secure/i);
+		expect(words('en').delete_body_bot).toContain('a bot keeps no copy');
+	});
+
+	test('in every language', () => {
+		for (const key of ['delete_body', 'delete_body_bot']) {
+			for (const name of ['es', 'th']) expect(words(name)[key]).not.toBe(words('en')[key]);
+			expect(words('es')[key] && words('th')[key]).toBeTruthy();
+		}
+	});
+});

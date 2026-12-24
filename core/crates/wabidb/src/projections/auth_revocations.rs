@@ -319,6 +319,41 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState, now: u
     Ok(())
 }
 
+/// A `user_updated` event that may join a credential command: it changes the
+/// stored password hash of an active account with a password, and nothing else.
+pub(crate) fn validate_password_only_update(
+    event: &EventToWrite,
+    user_id: i64,
+    state: &ProjectionState,
+) -> Result<()> {
+    let record = super::users::decode_record(&event.plaintext)?;
+    let current = state
+        .get("users", &super::users::encode_key(user_id as u64))
+        .map(|bytes| super::users::decode_record(&bytes))
+        .transpose()?
+        .ok_or_else(|| bad("credential account no longer exists"))?;
+    if event.stream_id != format!("user:{user_id}")
+        || record.user_id != user_id as u64
+        || !current.is_active
+        || current.password_hash.is_empty()
+        || record.password_hash.is_empty()
+        || !record.username.is_empty()
+        || !record.color.is_empty()
+        || record.handle != current.handle
+        || record.is_active != current.is_active
+        || record.is_registered != current.is_registered
+        || record.created_at_micros != current.created_at_micros
+        || record.last_seen_micros != current.last_seen_micros
+        || record.profile_picture.is_some()
+        || record.username_font.is_some()
+        || record.bio.is_some()
+        || record.status_message.is_some()
+    {
+        return Err(bad("invalid credential-only account update"));
+    }
+    Ok(())
+}
+
 /// Only the Authority's two existing-format account transactions may join a
 /// denial delta. Arbitrary mixed writes, migrations and additional operations
 /// remain forbidden. The sequencer isolates these controls and validates all
@@ -351,31 +386,8 @@ fn validate_credential_command(
     }
     match events[0].event_type.as_str() {
         "user_updated" if events.len() == 2 => {
-            let record = super::users::decode_record(&events[0].plaintext)?;
-            let current = state
-                .get("users", &super::users::encode_key(*user_id as u64))
-                .map(|bytes| super::users::decode_record(&bytes))
-                .transpose()?
-                .ok_or_else(|| bad("credential account no longer exists"))?;
-            if events[0].stream_id != format!("user:{user_id}")
-                || record.user_id != *user_id as u64
-                || !current.is_active
-                || current.password_hash.is_empty()
-                || record.password_hash.is_empty()
-                || !record.username.is_empty()
-                || !record.color.is_empty()
-                || record.handle != current.handle
-                || record.is_active != current.is_active
-                || record.is_registered != current.is_registered
-                || record.created_at_micros != current.created_at_micros
-                || record.last_seen_micros != current.last_seen_micros
-                || record.profile_picture.is_some()
-                || record.username_font.is_some()
-                || record.bio.is_some()
-                || record.status_message.is_some()
-                || exempt_jtis.len() > 1
-                || (*clear_legacy && !exempt_jtis.is_empty())
-            {
+            validate_password_only_update(&events[0], *user_id, state)?;
+            if exempt_jtis.len() > 1 || (*clear_legacy && !exempt_jtis.is_empty()) {
                 return Err(bad("invalid credential-only account update"));
             }
         }

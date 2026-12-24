@@ -299,7 +299,7 @@ Realtime layer of `/home/user/wabi/core/crates/wabi-server` (paths relative to i
 11. **Voice relocation** mutates the roster (`sio/breakout_ops.rs:114-173`) without the policy/capacity/admission path of `voice-channel-join` (`sio/voice_channels.rs:16-21,78-116`). Whether intended: UNVERIFIED.
 12. **Client-declared attributes**: whiteboard `clientClass` gates `desktop_only` (`sio/whiteboard_ops.rs:213-221`); cursor relays client username/color (`:463-475`). `apply_reaction_role` runs after the gated handler returns (`sio/wiring.rs:448-476`); its checks: UNVERIFIED.
 13. **`/ws`**: no Origin check in `websocket.rs`: UNVERIFIED elsewhere.
-14. **Doc drift** in `docs/audits/2026-11-authorization-matrix.md`: rows 424/426/447/448 say `read_owned` where code takes `write_owned` (`sio/wiring.rs:256,272,492,502`); row 391 lists uncompiled `socket.rs`. `api/lore.rs:244-248` emits to room `ch_{:x}`, which no socket code joins.
+14. **Doc drift** in `docs/audits/2026-11-authorization-matrix.md`: rows 424/426/447/448 say `read_owned` where code takes `write_owned` (`sio/wiring.rs:256,272,492,502`); row 391 lists uncompiled `socket.rs`. `emit_lore_file_changed` in `api/lore.rs` emits to the channel's own room `ch_{:x}`, which sockets enter through the access-checked `join-channel`. (Corrected 2026-12: an earlier version said no socket joins it.)
 
 ### Intentional openness
 - Sockets outlive token `exp`: comments `sio/shared.rs:862-864,973-979`, test `:1157-1165`.

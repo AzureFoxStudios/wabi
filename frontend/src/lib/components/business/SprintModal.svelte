@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import BaseModal from '$lib/components/BaseModal.svelte';
 	import type { Sprint, ItemSignature } from '$lib/business/types';
 	import SignatureRow from './SignatureRow.svelte';
 
@@ -18,37 +19,9 @@
 	export let onDeleteSprint: (sprint: Sprint) => void = () => {};
 </script>
 
-<div
-	class="modal-overlay"
-	role="button"
-	tabindex="0"
-	on:click={onClose}
-	on:keydown={(event) => {
-		const tag = (event.target as HTMLElement).tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-		if (event.key === 'Enter' || event.key === ' ') {
-			event.preventDefault();
-			onClose();
-		}
-	}}
->
-	<div
-		class="modal"
-		role="button"
-		tabindex="0"
-		on:click|stopPropagation
-		on:keydown|stopPropagation={(event) => {
-			const tag = (event.target as HTMLElement).tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-			}
-		}}
-	>
-		<div class="modal-header">
-			<h2>{editingSprint ? $_('sprint_modal.edit_sprint') : $_('sprint_modal.new_sprint')}</h2>
-			<button class="close-btn" on:click={onClose}>&times;</button>
-		</div>
+<BaseModal isOpen onClose={onClose} size="md" closeLabel={$_('common.close')} title={editingSprint ? $_('sprint_modal.edit_sprint') : $_('sprint_modal.new_sprint')}>
+	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
+	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={onSubmit}>
 			<div class="form-group">
 				<label for="sprintName">{$_('sprint_modal.name_required')}</label>
@@ -84,5 +57,5 @@
 				<button type="submit" class="submit-btn">{editingSprint ? $_('sprint_modal.save_changes') : $_('sprint_modal.create_sprint')}</button>
 			</div>
 		</form>
-	</div>
-</div>
+	</div></div>
+</BaseModal>

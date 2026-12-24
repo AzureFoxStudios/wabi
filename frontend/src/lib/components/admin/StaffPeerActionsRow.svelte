@@ -12,6 +12,7 @@
 	import { getApiBase } from '$lib/api/utils';
 	import { saveAdminPolicy } from '$lib/api/admin';
 	import { requestStepupToken } from '$lib/api/stepup';
+	import { passwordWaitOf } from '$lib/passwordWait';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import Switch from '../ui/Switch.svelte';
@@ -92,12 +93,15 @@
 		} catch (error) {
 			console.warn('[Admin] staff_peer_actions save failed:', error);
 			if (server !== $activeServerUrl) return;
-			// Nothing changed. Only a refused password keeps the form open for a retry, with the
+			// Nothing changed. Only a refused password, or the wait after too many, keeps the form open for a retry, with the
 			// switch still showing the pending "on"; any other failure closes it, so the Switch
 			// re-mounted below shows the server's value. Never the server's raw error text.
 			const e = error as { status?: unknown; stage?: unknown } | null;
+			const wait = passwordWaitOf(error);
 			if (on && e?.stage === 'stepup' && e?.status === 401) {
 				note = { text: $_('rnp.peer_wrong_password'), error: true };
+			} else if (on && wait) {
+				note = { text: wait, error: true };
 			} else {
 				confirming = false;
 				password = '';
@@ -162,7 +166,7 @@
 {/if}
 
 <style>
-	.peer-row { display: grid; gap: 8px; padding: 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
+	.peer-row { display: grid; gap: 8px; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.peer-warning, .peer-note { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
 	.peer-warning { color: var(--w-text); }
 	.peer-note.is-error { color: var(--w-danger); }

@@ -110,9 +110,46 @@ fn sql_error(error: rusqlite::Error) -> WabiError {
     if is_damage(&error) {
         SAW_DAMAGE.with(|flag| flag.set(true));
     }
-    WabiError::InternalInvariantViolated {
-        invariant: format!("projection read model: {error}"),
+    // Only these say something about the row; everything else SQLite reports
+    // is about the file or the disk.
+    let about_the_row = match &error {
+        rusqlite::Error::SqliteFailure(failure, _) => matches!(
+            failure.code,
+            rusqlite::ErrorCode::ConstraintViolation
+                | rusqlite::ErrorCode::TypeMismatch
+                | rusqlite::ErrorCode::TooBig
+        ),
+        _ => true,
+    };
+    let detail = error.to_string();
+    if about_the_row {
+        return WabiError::InternalInvariantViolated { invariant: format!("projection read model: {detail}") };
     }
+    WabiError::ReadModelStorage { detail }
+}
+
+/// What to do about a start that failed on storage. The log is not touched by
+/// a rebuild, so another start continues from it.
+pub(crate) fn explain_failed_start(error: WabiError) -> WabiError {
+    match error {
+        WabiError::ReadModelStorage { detail } => WabiError::ReadModelStorage {
+            detail: format!(
+                "{detail}. Nothing is lost: the log holds every message and was not changed. Free \
+                 disk space or repair the disk, then start again; keep about the size of \
+                 projections/read-model.sqlite3 free"
+            ),
+        },
+        other => other,
+    }
+}
+
+/// Make SQLite itself report a full disk: no page may be added, then more is
+/// written than the file has room for.
+#[cfg(test)]
+pub(crate) fn fill_disk_for_tests(conn: &Connection) -> Result<()> {
+    conn.query_row("PRAGMA max_page_count = 1", [], |_| Ok(())).map_err(sql_error)?;
+    let record = vec![0u8; 4 << 20];
+    put_version(conn, b"filler", "ch_filler", "msg_filler", &record)
 }
 
 /// A table whose rows are a byte key and a record.
@@ -906,8 +943,11 @@ impl ReadModel {
     pub(crate) fn rollback(&self) {
         let mut writer = lock(&self.writer);
         if writer.in_transaction {
-            if let Err(error) = writer.conn.execute_batch("ROLLBACK") {
-                tracing::error!("projection read model rollback failed: {error}");
+            // SQLite has already rolled back by itself after a full disk.
+            if !writer.conn.is_autocommit() {
+                if let Err(error) = writer.conn.execute_batch("ROLLBACK") {
+                    tracing::error!("projection read model rollback failed: {error}");
+                }
             }
             writer.in_transaction = false;
         }

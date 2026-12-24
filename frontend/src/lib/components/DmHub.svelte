@@ -16,6 +16,7 @@
   import { centerDmChannelId } from '$lib/layoutStoreStates';
   import { channels, channelMessages, currentUser, users, serverMembers, connected, channelUnreadCounts, createDM, joinChannel, markChannelAsRead, leaveGroup } from '$lib/socket';
   import type { Channel, User, Message } from '$lib/socket-types';
+  import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
   import { getDmDirectoryKey } from '$lib/dmUserDirectory';
   import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
   import PeoplePicker from './PeoplePicker.svelte';
@@ -30,7 +31,7 @@
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
   import { livePresenceForUser } from '$lib/dmPresentation';
 
-  import { openDetachedPanel } from '$lib/detachedPanels';
+  import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
   import { confirmAction } from '$lib/confirm';
   import { inkFor } from '$lib/theme/identity';
@@ -43,11 +44,11 @@
 
   export let friendsOpenRequest = 0;
   export let messagesOpenRequest = 0;
-  // `serverHome` is kept for MainLayout's listener; the hub no longer offers a "Server home"
-  // pseudo-tab (spec D6: Server home is reached from the community block only).
-  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' }; serverHome: void }>();
+  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' } }>();
 
   let showPeoplePicker = false;
+  /** The server lets only registered members start conversations or groups. */
+  $: viewerIsGuest = isGuestAccount($currentUser);
   let showCreateGroup = false;
   let activeTab: 'messages' | 'friends' = 'messages';
   let pendingDmUser: User | null = null;
@@ -57,6 +58,7 @@
   let batchBusy = false;
   let batchStatus = '';
   let hubQuery = '';
+  let friendQuery = '';
   let searchInput: HTMLInputElement | null = null;
 
 
@@ -264,7 +266,7 @@
     ? [
         { id: 'open-center', label: $_('dm_hub.open_center'), icon: 'expand', onSelect: () => openInCenter(contextMenuChannel!) },
         { id: 'open-side', label: $_('dm_hub.open_side'), icon: 'sidebarRight', onSelect: () => openInSidePanel(contextMenuChannel!) },
-        { id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink', onSelect: () => openDetachedPanel({ kind: 'channel-chat', channelId: contextMenuChannel!.id, channelName: conversationLabel(contextMenuChannel!) }) }
+        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel) }); } }] : [])
       ]
     : [];
 
@@ -346,10 +348,11 @@
 
     pendingDmUser = null;
     // Plain words; the server's own text goes to the log, never the screen.
-    if (!result.ok) console.warn('[DMs] Could not start a conversation:', (result as { ok: false; error: string }).error);
+    const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
+    if (serverError) console.warn('[DMs] Could not start a conversation:', serverError);
     pendingDmError = result.ok
       ? $_('dm_hub.pending_created')
-      : $_('dm_hub.pending_failed');
+      : $_(dmRefusalKey(serverError) ?? 'dm_hub.pending_failed');
     showPeoplePicker = true;
   }
 
@@ -462,6 +465,7 @@
             on:keydown={(event) => { if (event.key === 'Escape' && hubQuery) { event.preventDefault(); hubQuery = ''; } }}
           />
         </label>
+        {#if !viewerIsGuest}
         <div class="w-split dm-hub-new">
           <button
             type="button"
@@ -480,8 +484,21 @@
             <Icon name="chevDown" size={16} />
           </Menu>
         </div>
+        {/if}
       {:else}
-        <p class="dm-hub-b-note">{$_('dm_hub.people_on_server')}{#if $friendships.outgoing.length > 0}<span class="w-count">{$_('dm_hub.sent_count', { values: { count: $friendships.outgoing.length } })}</span>{/if}</p>
+        <label class="w-field w-field--chrome dm-hub-find">
+          <Icon name="search" size={16} />
+          <input
+            id="friends-search"
+            type="search"
+            bind:value={friendQuery}
+            placeholder={$_('friends.search_label')}
+            aria-label={$_('friends.search_label')}
+            autocomplete="off"
+            spellcheck="false"
+            on:keydown={(event) => { if (event.key === 'Escape' && friendQuery) { event.preventDefault(); friendQuery = ''; } }}
+          />
+        </label>
       {/if}
     </div>
   </header>
@@ -495,7 +512,7 @@
             <Icon name="x" size={16} />
           </button>
         </div>
-        <PeoplePicker on:select={async (e) => handlePersonSelected(e.detail)} on:close={() => (showPeoplePicker = false)} />
+        <PeoplePicker onselect={(person) => void handlePersonSelected(person)} onclose={() => (showPeoplePicker = false)} />
         {#if pendingDmError}
           <div class="w-notice dm-hub-notice" role="alert">
             <Icon name="alert" size={16} />
@@ -530,10 +547,12 @@
           as="p"
           icon="dm"
           title={batchMode ? $_('dm_hub.no_groups_leave') : $_('dm_hub.no_conversations')}
-          text={batchMode ? $_('dm_hub.no_groups_text') : $_('dm_hub.start_text')}
+          text={batchMode ? $_('dm_hub.no_groups_text') : viewerIsGuest ? $_('dm_hub.guest_text') : $_('dm_hub.start_text')}
         >
           {#snippet actions()}
-            <button type="button" class="w-btn" on:click={() => { if (batchMode) exitBatchMode(); else showPeoplePicker = true; }}>{batchMode ? $_('dm_hub.done') : $_('dm_hub.new_message')}</button>
+            {#if batchMode || !viewerIsGuest}
+              <button type="button" class="w-btn" on:click={() => { if (batchMode) exitBatchMode(); else showPeoplePicker = true; }}>{batchMode ? $_('dm_hub.done') : $_('dm_hub.new_message')}</button>
+            {/if}
           {/snippet}
         </EmptyState>
       {:else if shownChannels.length === 0}
@@ -600,7 +619,7 @@
       {/if}
     </div>
   {:else}
-    <FriendsPanel on:message={(event) => handlePersonSelected(event.detail)} />
+    <FriendsPanel search={friendQuery} onmessage={(person) => void handlePersonSelected(person)} />
   {/if}
 </div>
 
@@ -646,6 +665,19 @@
     height: var(--w-head-a);
     min-width: 0;
   }
+  /* As a stage of its own (the people directory) the hub keeps the stage's gutters. */
+  @container dm-hub (min-width: 600px) {
+    .dm-hub-mast {
+      padding-inline: var(--w-gutter);
+    }
+    .dm-hub-a {
+      justify-content: flex-start;
+      gap: 20px;
+    }
+    .dm-hub-find {
+      max-width: 880px;
+    }
+  }
   .dm-hub-title {
     flex: none;
     margin: 0;
@@ -690,15 +722,6 @@
   }
   .dm-hub-new {
     flex: none;
-  }
-  .dm-hub-b-note {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin: 0;
-    padding-top: 6px;
-    color: var(--w-mute);
-    font: var(--w-t-small);
   }
 
   /* ---------- new message, batch mode and quiet status lines ---------- */
@@ -887,12 +910,7 @@
     flex: none;
   }
 
-  /* Phones and coarse pointers: 44px targets, 56px rows; the masthead keeps its 96px rule. */
-  @media (pointer: coarse) {
-    .dm-hub-conversation {
-      min-height: 56px;
-    }
-  }
+  /* Phones: a two-line masthead; the masthead keeps its 96px rule. */
   @media (max-width: 768px) {
     .dm-hub-mast {
       padding: 0 16px;
@@ -917,6 +935,17 @@
     .dm-hub-mast {
       height: auto;
       min-height: var(--w-mast);
+    }
+  }
+  /* Coarse pointers: 44px targets, 56px rows. After the phone rules, which set 36px for a mouse. */
+  @media (pointer: coarse) {
+    .dm-hub-conversation {
+      min-height: 56px;
+    }
+    .dm-hub-seg > :global(button),
+    .dm-hub-find,
+    .dm-hub-new :global(.w-btn) {
+      height: 44px;
     }
   }
 

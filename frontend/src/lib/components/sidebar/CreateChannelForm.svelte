@@ -11,17 +11,30 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { CreateableChannelType } from '$lib/channelStore';
+	import { aiCanUse } from '$lib/aiConnections';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
+	import { gateOptions, hasChannelGate } from './channelSettingsModel';
 
 	export let showCreateInput: boolean;
 	export let newChannelName: string;
 	export let newChannelDescription: string;
 	export let newChannelType: CreateableChannelType;
 	export let forceSpoiler = false;
+	/** The AIs connected to the whole server; empty for anyone but the owner. */
+	export let aiNames: string[] = [];
+	export let aiAccess = false;
+	export let onAiAccessChange: (value: boolean) => void = () => {};
+	/** Lowest role that may open the room; '' is everybody. */
+	export let minRole = '';
+	export let onMinRoleChange: (value: string) => void = () => {};
+	/** Its own AI mark, for the owner; '' follows the server. */
+	export let aiSpace: 'human' | 'ai' | '' = '';
+	export let canMarkAi = false;
+	export let onAiSpaceChange: (value: 'human' | 'ai' | '') => void = () => {};
 	export let createError = '';
 	export let creatingChannel = false;
 	/** A6: Asset Storage option only when lore addon is enabled on this server. */
@@ -57,6 +70,7 @@
 
 	const KINDS: KindOption[] = [
 		{ id: 'text', label: 'cch.kind_text', hint: 'cch.hint_text', icon: null, prefix: '#', placeholder: 'cch.ph_text' },
+		{ id: 'announcement', label: 'channel_type.announcement', hint: 'cch.hint_announcement', icon: 'megaphone', prefix: null, placeholder: 'cch.ph_announcement' },
 		{ id: 'voice', label: 'cch.kind_voice', hint: 'cch.hint_voice', icon: 'voice', prefix: null, placeholder: 'cch.ph_voice' },
 		{ id: 'forum', label: 'cch.kind_forum', hint: 'cch.hint_forum', icon: 'forum', prefix: null, placeholder: 'cch.ph_forum' },
 		{ id: 'wiki', label: 'cch.kind_wiki', hint: 'cch.hint_wiki', icon: 'book', prefix: null, placeholder: 'cch.ph_wiki' },
@@ -163,6 +177,8 @@
 					</label>
 				{/each}
 			</div>
+			<!-- In full: the card has room for a few words only, and this kind changes who may write. -->
+			{#if newChannelType === 'announcement'}<p class="w-field-hint create-hint create-kind-means">{$_('cch.hint_announcement')}</p>{/if}
 		</fieldset>
 
 		{#if !isFolderType}
@@ -185,6 +201,19 @@
 			</div>
 		{/if}
 
+		{#if hasChannelGate(newChannelType)}
+			<div class="create-gap">
+				<span class="w-label">{$_('channel_access.col_who')}</span>
+				<Select options={gateOptions($_)} value={minRole} ariaLabel={$_('channel_access.col_who')} onchange={onMinRoleChange} />
+			</div>
+			{#if canMarkAi}
+				<div class="create-gap">
+					<span class="w-label">{$_('ai_space.label')}</span>
+					<Select options={[{ value: '', label: $_('cch.ai_space_follow') }, { value: 'human', label: $_('ai_space.human') }, { value: 'ai', label: $_('ai_space.ai') }]} value={aiSpace} ariaLabel={$_('ai_space.label')} onchange={(value) => onAiSpaceChange(value as 'human' | 'ai' | '')} />
+				</div>
+			{/if}
+		{/if}
+
 		<label class="w-choice create-gap create-spoiler">
 			<input
 				class="w-check"
@@ -194,6 +223,18 @@
 			/>
 			<span>{$_('cch.spoiler')}</span>
 		</label>
+
+		{#if aiNames.length && aiCanUse(newChannelType)}
+			<label class="w-choice create-gap create-ai">
+				<input
+					class="w-check"
+					type="checkbox"
+					checked={aiAccess}
+					on:change={(e) => onAiAccessChange((e.currentTarget as HTMLInputElement).checked)}
+				/>
+				<span>{$_('cch.ai', { values: { names: aiNames.map((name) => `@${name}`).join(', ') } })}</span>
+			</label>
+		{/if}
 
 		{#if createError}
 			<p class="create-channel-error" role="alert"><Icon name="alert" size={14} />{createError}</p>

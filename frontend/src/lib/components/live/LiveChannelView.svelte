@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
   import { onMount, onDestroy, tick } from 'svelte';
-  import { get } from 'svelte/store';
-  import type { Channel, Message, User } from '$lib/socket';
+    import type { Channel, Message } from '$lib/socket';
   import { currentUser, sendMessage, users, userLookup } from '$lib/socket';
   import { getSocket } from '$lib/socketConnection';
   import { joinChannel } from '$lib/channelStore';
-  import { isLiveRetention } from '../../../../../shared/messageRetention.js';
-  import LiveEmptyState from './LiveEmptyState.svelte';
-  import LiveConnectionBar from './LiveConnectionBar.svelte';
-	import { mediaUrl } from '$lib/mediaUrl';
+  import { confirmAction } from '$lib/confirm';
+  import { mediaUrl } from '$lib/mediaUrl';
+  import { inkFor } from '$lib/theme/identity';
+  import ProfileMedia from '../ProfileMedia.svelte';
+  import Icon from '../ui/Icon.svelte';
 
   const DEFAULT_TTL_MS = 10 * 60 * 1000;
 
@@ -18,6 +18,7 @@
   export let afkAnnounce: boolean = true;
 
   let joined = false;
+  /** How many people the server says are here; 0 means it has not said. */
   let liveCount = 0;
   let participants = new Map<string, { status: 'active' | 'afk' | 'you' }>();
   let messages: Message[] = [];
@@ -36,12 +37,6 @@
       }
     } catch {}
     return 250;
-  }
-
-  function setLiveRenderWindow(val: number) {
-    try {
-      localStorage.setItem('wabi:liveRenderWindow', String(val));
-    } catch {}
   }
 
   $: renderWindow = getLiveRenderWindow();
@@ -64,7 +59,7 @@
   function computeRemainingTime(msg: Message): string {
     const bornAt = getBornAt(msg);
     const elapsed = now - bornAt;
-    const remaining = Math.max(0, liveTtlMs - elapsed);
+    const remaining = Math.min(liveTtlMs, Math.max(0, liveTtlMs - elapsed));
     const minutes = Math.ceil(remaining / 60000);
     if (minutes < 1) return $_('live.under_min');
     return $_('live.minutes', { values: { count: minutes } });
@@ -74,6 +69,7 @@
     if (payload.channelId !== channel.id) return;
     const msgs = Array.isArray(payload.messages) ? payload.messages : [];
     messages = msgs.slice(-renderWindow);
+    void tick().then(() => messageContainer?.scrollTo({ top: messageContainer.scrollHeight }));
   }
 
   function handleMessage(payload: { channelId?: string; message?: Message }) {
@@ -81,7 +77,15 @@
     if (payload.channelId !== channel.id) return;
     const msg = payload.message;
     if (msg.isDeleted) return;
+    append(msg);
+  }
+
+  /** New lines are followed only by someone who is already reading the newest ones. */
+  function append(msg: Message) {
+    const box = messageContainer;
+    const following = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     messages = [...messages, msg].slice(-renderWindow);
+    if (following) void tick().then(() => messageContainer?.scrollTo({ top: messageContainer.scrollHeight }));
   }
 
   function handleMessageDeleted(payload: { channelId?: string; messageId?: string }) {
@@ -139,7 +143,7 @@
       senderStableId: undefined,
       type: 'text' as any
     };
-    messages = [...messages, systemMsg].slice(-renderWindow);
+    append(systemMsg);
   }
 
   function handleJoin() {
@@ -147,7 +151,15 @@
     joinChannel(channel.id);
   }
 
-  function handleLeave() {
+  async function handleLeave() {
+    const agreed = await confirmAction({
+      title: $_('live_leave.title'),
+      body: `${$_('live_leave.scrollback')} ${$_('live_leave.rejoin')}`,
+      confirm: $_('live_leave.leave'),
+      cancel: $_('live_leave.stay')
+    });
+    if (!agreed) return;
+    showParticipants = false;
     joined = false;
     messages = [];
     participants = new Map();
@@ -206,366 +218,256 @@
 </script>
 
 {#if !joined}
-  <LiveEmptyState {channel} {liveCount} onJoin={handleJoin} />
+  <div class="live-door">
+    <h2>{channel.name}</h2>
+    {#if channel.topic || channel.description}<p class="live-topic">{channel.topic || channel.description}</p>{/if}
+    <p>{$_('live.promise')}</p>
+    <div class="live-door__act">
+      <button type="button" class="w-btn w-btn--primary" on:click={handleJoin}>{$_('live.join')}</button>
+      {#if liveCount > 0}<span class="live-now">{liveCount === 1 ? $_('live.now_one') : $_('live.now_many', { values: { count: liveCount } })}</span>{/if}
+    </div>
+  </div>
 {:else}
-  <div class="live-channel-view">
-    <div class="live-header">
-      <div class="live-header-content">
-        <h2 class="live-title">{$_('live.welcome', { values: { name: channel.name } })}</h2>
-        <p class="live-subtitle">{$_('live.subtitle')}</p>
-      </div>
-      <div class="live-header-actions">
-        <button
-          class="participants-toggle"
-          class:active={showParticipants}
-          on:click={() => (showParticipants = !showParticipants)}
-          title={$_('live.participants')}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="btn-icon">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-            <circle cx="9" cy="7" r="4"></circle>
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-          </svg>
-          <span class="participant-count">{liveCount}</span>
+  <div class="live-room">
+    <div class="live-bar">
+      <span class="live-state"><i class="w-dot w-dot--online" aria-hidden="true"></i>{$_('live.connected')}</span>
+      <span class="live-note">{$_('live.promise')}</span>
+      {#if participantEntries.length > 0}
+        <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-expanded={showParticipants} on:click={() => (showParticipants = !showParticipants)}>
+          <Icon name="users" size={16} />{$_('live.participants')}{#if liveCount > 0}<span class="w-count">{liveCount}</span>{/if}
         </button>
-      </div>
+      {:else if liveCount > 0}
+        <span class="live-now">{liveCount === 1 ? $_('live.now_one') : $_('live.now_many', { values: { count: liveCount } })}</span>
+      {/if}
+      <button type="button" class="w-btn w-btn--sm" on:click={() => void handleLeave()}>{$_('live_leave.leave')}</button>
     </div>
 
     <div class="live-body">
-      <div class="live-messages" bind:this={messageContainer}>
+      <div class="live-lines" bind:this={messageContainer} role="log" aria-label={channel.name}>
         {#each messages as msg (msg.id)}
-          {@const ageClass = computeAgeClass(msg)}
-          {@const remaining = computeRemainingTime(msg)}
-          {@const isSystem = !msg.userId}
-          <div
-            class="live-msg live-msg-age-{ageClass}"
-            class:live-msg-system={isSystem}
-            data-message-id={msg.id}
-            title={isSystem ? '' : $_('live.fades_in', { values: { time: remaining } })}
-          >
-            {#if !isSystem}
-              <div class="live-msg-avatar">
-                {#if msg.userId && $userLookup?.[msg.userId]?.profilePicture}
-                  <img src={mediaUrl($userLookup[msg.userId].profilePicture)} alt="" class="live-avatar-img" />
-                {:else}
-                  <div class="live-avatar-placeholder" style="background-color: {msg.color || '#98D8C8'}">
-                    {msg.user?.charAt(0)?.toUpperCase() || '?'}
-                  </div>
-                {/if}
+          {#if msg.userId}
+            {@const author = $userLookup?.[msg.userId]}
+            {@const remaining = computeRemainingTime(msg)}
+            <div class="live-line" data-age={computeAgeClass(msg)} data-message-id={msg.id} title={$_('live.fades_in', { values: { time: remaining } })}>
+              <span class="live-stamp" style={$inkFor(author?.color || msg.color)}>
+                {#if author?.profilePicture}<ProfileMedia src={mediaUrl(author.profilePicture)} decorative />{:else}{msg.user?.charAt(0)?.toUpperCase() || '?'}{/if}
+              </span>
+              <div class="live-said">
+                <strong style={$inkFor(author?.color || msg.color)}>{msg.user || $_('gallery.unknown_creator')}</strong>
+                <p>{msg.text}</p>
               </div>
-              <div class="live-msg-content">
-                <div class="live-msg-meta">
-                  <span class="live-msg-user" style="color: {msg.color}">{msg.user || $_('gallery.unknown_creator')}</span>
-                </div>
-                <div class="live-msg-text">{msg.text}</div>
-              </div>
-              <div class="live-msg-remaining" title={$_('live.time_remaining')}>{remaining}</div>
-            {:else}
-              <div class="live-system-line">{msg.text}</div>
-            {/if}
-          </div>
+              <span class="live-left" aria-hidden="true">{remaining}</span>
+            </div>
+          {:else}
+            <p class="live-aside" data-message-id={msg.id}>{msg.text}</p>
+          {/if}
         {/each}
       </div>
 
-      {#if showParticipants}
-        <div class="participants-panel">
-          <h3 class="participants-title">{$_('live.participants')}</h3>
-          <div class="participants-list">
-            {#each participantEntries as [uid, p]}
-              <div class="participant-row" class:afk={p.status === 'afk'} class:is-you={p.status === 'you'}>
-                <div class="participant-avatar">
-                  {#if $userLookup?.[uid]?.profilePicture}
-                    <img src={mediaUrl($userLookup[uid].profilePicture)} alt="" class="p-avatar-img" />
-                  {:else}
-                    <div class="p-avatar-placeholder" style="background-color: {$userLookup?.[uid]?.color || '#98D8C8'}">
-                      {(getUserDisplayName(uid)).charAt(0).toUpperCase()}
-                    </div>
-                  {/if}
-                </div>
-                <span class="participant-name">{getUserDisplayName(uid)}</span>
-                {#if p.status === 'afk'}
-                  <span class="afk-chip">
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="chip-icon"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"></path></svg>
-                    {$_('live.afk_chip')}
-                  </span>
-                {/if}
-                {#if p.status === 'you'}
-                  <span class="you-chip">{$_('admin.you')}</span>
-                {/if}
-              </div>
+      {#if showParticipants && participantEntries.length > 0}
+        <aside class="live-people" aria-label={$_('live.participants')}>
+          <h3 class="w-kicker">{$_('live.participants')}</h3>
+          <ul>
+            {#each participantEntries as [uid, p] (uid)}
+              <li class:is-afk={p.status === 'afk'}>
+                <span class="live-stamp is-small" style={$inkFor($userLookup?.[uid]?.color)}>
+                  {#if $userLookup?.[uid]?.profilePicture}<ProfileMedia src={mediaUrl($userLookup[uid].profilePicture)} decorative />{:else}{getUserDisplayName(uid).charAt(0).toUpperCase()}{/if}
+                </span>
+                <span class="live-name">{getUserDisplayName(uid)}</span>
+                {#if p.status === 'afk'}<span class="w-tag">{$_('live.afk_chip')}</span>{:else if p.status === 'you'}<span class="w-tag">{$_('admin.you')}</span>{/if}
+              </li>
             {/each}
-          </div>
-        </div>
+          </ul>
+        </aside>
       {/if}
     </div>
 
-    <div class="live-composer">
-      <div class="composer-input-wrap">
-        <input
-          type="text"
-          class="composer-input"
-          placeholder={$_('live.send_placeholder')}
-          bind:value={textInput}
-          on:keydown={handleKeydown}
-        />
-        <button
-          class="composer-send-btn"
-          on:click={handleSend}
-          disabled={!textInput.trim()}
-          aria-label={$_('camera.send')}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="send-icon">
-            <line x1="22" y1="2" x2="11" y2="13"></line>
-            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <LiveConnectionBar
-      channelName={channel.name}
-      onLeave={handleLeave}
-    />
+    <form class="live-foot" on:submit|preventDefault={handleSend}>
+      <input class="w-field" type="text" placeholder={$_('live.send_placeholder')} aria-label={$_('live.send_placeholder')} bind:value={textInput} on:keydown={handleKeydown} />
+      <button type="submit" class="w-ibtn" disabled={!textInput.trim()} aria-label={$_('camera.send')} title={$_('camera.send')}><Icon name="send" /></button>
+    </form>
   </div>
 {/if}
 
 <style>
-  .live-channel-view {
-    display: flex;
-    flex-direction: column;
+  /* The door: the room's name, what it promises and the one thing to do. */
+  .live-door {
+    display: grid;
+    align-content: center;
+    gap: 12px;
+    box-sizing: border-box;
+    max-width: 560px;
     height: 100%;
-    position: relative;
+    margin-inline: auto;
+    padding: 32px var(--w-gutter);
   }
-
-  .live-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border-subtle, #3f4147);
-    flex-shrink: 0;
-  }
-
-  .live-header-content {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .live-title {
+  .live-door h2 {
     margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--text-primary, #f2f3f5);
+    font: var(--w-t-display);
+    overflow-wrap: anywhere;
+  }
+  .live-door p {
+    margin: 0;
+    color: var(--w-mute);
+    font: var(--w-t-read);
+  }
+  .live-door .live-topic {
+    color: var(--w-text);
+  }
+  .live-door__act {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    margin-top: 12px;
+  }
+  .live-now {
+    color: var(--w-faint);
+    font: var(--w-t-mono);
+    font-variant-numeric: tabular-nums;
   }
 
-  .live-subtitle {
-    margin: 2px 0 0;
-    font-size: 12px;
-    color: var(--text-muted, #8e9297);
-    font-style: italic;
+  .live-room {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100%;
   }
-
-  .participants-toggle {
+  .live-bar {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text-muted, #8e9297);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: color 0.15s, background 0.15s;
+    gap: 12px;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 6px var(--w-gutter);
+    border-bottom: var(--w-bw) solid var(--w-line);
   }
-
-  .participants-toggle:hover,
-  .participants-toggle.active {
-    color: var(--accent-primary-color, #5b8dee);
-    background: rgba(91, 141, 238, 0.1);
-  }
-
-  .participant-count {
-    font-size: 13px;
-  }
-
-  .btn-icon {
-    width: 16px;
-    height: 16px;
-  }
-
-  .live-body {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-  }
-
-  .live-messages {
-    flex: 1;
-    overflow-y: auto;
-    padding: 8px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .live-msg {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 6px 8px;
-    border-radius: 6px;
-    transition: opacity 0.3s;
-  }
-
-  .live-msg-age-1 { opacity: 1; }
-  .live-msg-age-2 { opacity: 0.75; }
-  .live-msg-age-3 { opacity: 0.5; }
-  .live-msg-age-4 { opacity: 0.3; }
-
-  .live-msg-removing {
-    opacity: 0 !important;
-    transform: translateX(-20px);
-    transition: opacity 0.3s, transform 0.3s;
-  }
-
-  .live-msg-avatar {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    overflow: hidden;
-    flex-shrink: 0;
-  }
-
-  .live-avatar-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .live-avatar-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 600;
-    color: #fff;
-    font-size: 12px;
-  }
-
-  .live-msg-content {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .live-msg-meta {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    margin-bottom: 2px;
-  }
-
-  .live-msg-user {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-primary, #f2f3f5);
-  }
-
-  .live-msg-text {
-    font-size: 14px;
-    color: var(--text-primary, #f2f3f5);
-    word-wrap: break-word;
-    overflow-wrap: break-word;
-  }
-
-  .live-msg-remaining {
-    font-size: 10px;
-    color: var(--text-muted, #8e9297);
-    flex-shrink: 0;
-    align-self: center;
-    opacity: 0.6;
-  }
-
-  .live-msg-system {
-    justify-content: center;
-    padding: 4px 8px;
-  }
-
-  .live-system-line {
-    font-size: 12px;
-    font-style: italic;
-    color: var(--text-muted, #8e9297);
-    text-align: center;
-    width: 100%;
-  }
-
-  .participants-panel {
-    width: 220px;
-    flex-shrink: 0;
-    border-left: 1px solid var(--border-subtle, #3f4147);
-    padding: 12px;
-    overflow-y: auto;
-    background: var(--surface-base, #1e1f22);
-  }
-
-  .participants-title {
-    margin: 0 0 12px;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    color: var(--text-muted, #8e9297);
-  }
-
-  .participants-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .participant-row {
-    display: flex;
+  .live-state {
+    display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 8px;
-    padding: 6px 8px;
-    border-radius: 6px;
-    font-size: 14px;
-    color: var(--text-primary, #f2f3f5);
+    font: var(--w-t-label-sm);
   }
-
-  .participant-row.is-you {
-    background: rgba(91, 141, 238, 0.08);
+  .live-note {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--w-mute);
+    font: var(--w-t-small);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-
-  .participant-avatar {
+  .live-body {
+    display: flex;
+    min-height: 0;
+  }
+  .live-lines {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    padding: 12px var(--w-gutter);
+    overflow-y: auto;
+  }
+  /* Short rooms sit on the composer, like every other stream. */
+  .live-lines > :first-child {
+    margin-top: auto;
+  }
+  .live-line {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    padding-block: 6px;
+    transition: opacity var(--w-dur-1) var(--w-ease);
+  }
+  .live-line[data-age='2'] {
+    opacity: 0.82;
+  }
+  .live-line[data-age='3'] {
+    opacity: 0.66;
+  }
+  .live-line[data-age='4'] {
+    opacity: 0.5;
+  }
+  .live-line:hover {
+    opacity: 1;
+  }
+  .live-lines :global(.live-msg-removing) {
+    opacity: 0;
+  }
+  .live-stamp {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    overflow: hidden;
+    border-radius: var(--w-avr);
+    background: var(--disc, var(--w-raise));
+    color: var(--on, var(--w-text));
+    font: 600 calc(14px * var(--w-fs)) / 1 var(--w-serif);
+    user-select: none;
+  }
+  .live-stamp.is-small {
     width: 24px;
     height: 24px;
-    border-radius: 50%;
-    overflow: hidden;
-    flex-shrink: 0;
+    font-size: calc(12px * var(--w-fs));
   }
-
-  .p-avatar-img {
+  .live-stamp :global(:is(img, canvas, video)) {
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
-
-  .p-avatar-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 600;
-    color: #fff;
-    font-size: 10px;
+  .live-said strong {
+    color: var(--ink, var(--w-text));
+    font: var(--w-t-label);
+  }
+  .live-said p {
+    margin: 0;
+    font: var(--w-t-chat);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .live-left {
+    padding-top: 3px;
+    color: var(--w-faint);
+    font: var(--w-t-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .live-aside {
+    margin: 0;
+    padding: 6px 0 6px 44px;
+    color: var(--w-mute);
+    font: var(--w-t-small);
   }
 
-  .participant-name {
+  .live-people {
+    flex: none;
+    box-sizing: border-box;
+    width: 232px;
+    padding: 16px;
+    overflow-y: auto;
+    border-left: var(--w-bw) solid var(--w-line);
+  }
+  .live-people h3 {
+    margin: 0 0 8px;
+  }
+  .live-people ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .live-people li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    font: var(--w-t-ui);
+  }
+  .live-people li.is-afk .live-name {
+    color: var(--w-mute);
+  }
+  .live-name {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -573,93 +475,29 @@
     white-space: nowrap;
   }
 
-  .afk-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(250, 166, 26, 0.15);
-    color: #faa61a;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-    flex-shrink: 0;
-  }
-
-  .chip-icon {
-    width: 10px;
-    height: 10px;
-  }
-
-  .you-chip {
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(91, 141, 238, 0.15);
-    color: var(--accent-primary-color, #5b8dee);
-    font-size: 10px;
-    font-weight: 700;
-    flex-shrink: 0;
-  }
-
-  .live-composer {
-    flex-shrink: 0;
-    padding: 8px 16px;
-    background: var(--surface-base, #1e1f22);
-    border-top: 1px solid var(--border-subtle, #3f4147);
-  }
-
-  .composer-input-wrap {
+  .live-foot {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: var(--surface-highlight, #2b2d31);
-    border-radius: 8px;
-    padding: 0 12px;
+    box-sizing: border-box;
+    min-height: var(--w-foot);
+    padding: 12px var(--w-gutter);
+    border-top: var(--w-bw) solid var(--w-line);
   }
-
-  .composer-input {
+  .live-foot .w-field {
     flex: 1;
-    border: none;
-    background: transparent;
-    padding: 10px 0;
-    font-size: 14px;
-    color: var(--text-primary, #f2f3f5);
-    outline: none;
-    font-family: inherit;
+    min-width: 0;
   }
 
-  .composer-input::placeholder {
-    color: var(--text-muted, #8e9297);
-  }
-
-  .composer-send-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border: none;
-    border-radius: 6px;
-    background: var(--accent-primary-color, #5b8dee);
-    color: #fff;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s;
-  }
-
-  .composer-send-btn:hover:not(:disabled) {
-    background: var(--accent-primary-hover, #4a7bd5);
-  }
-
-  .composer-send-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-
-  .send-icon {
-    width: 14px;
-    height: 14px;
+  @media (max-width: 640px) {
+    .live-note {
+      display: none;
+    }
+    .live-state {
+      flex: 1;
+    }
+    .live-people {
+      width: 180px;
+    }
   }
 </style>

@@ -8,13 +8,17 @@
 
 pub mod locks;
 pub mod checkpoint;
+pub mod core_projections;
 pub(crate) mod incomplete_log;
+pub mod key_check;
 pub mod node_identity;
 pub mod offline_inspect;
 pub(crate) mod quarantine;
 pub mod replay;
 pub mod wabi_store;
 
+#[cfg(test)]
+mod core_projections_tests;
 #[cfg(test)]
 mod process_lock_tests;
 
@@ -24,13 +28,14 @@ use crate::crypto::bootstrap::{load_bootstrap_key, BootstrapSource};
 use crate::crypto::stream_key_registry::StreamKeyRegistry;
 use crate::engine::locks::{spawn_projection_dispatcher_with_lock, ProjectionState, SequencerPermit};
 use crate::projections::read_model::FileState;
+use crate::projections::read_model::explain_failed_start;
 use crate::error::{ErrorCategory, Result, WabiError};
 use crate::projections::barrier::LinearizabilityBarrier;
 use crate::projections::handler::DispatchTable;
 use crate::replication::{new_noop_transport, SyncTransport};
 use crate::sequencer::run_command::{run_command as submit_command_inner, CommitSequencer};
 use crate::sequencer::types::{CommandCommit, CommandOutcome};
-use crate::storage::fsync::fsync_dir;
+use crate::storage::fsync::{create_dir_durable, fsync_dir};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -73,6 +78,21 @@ pub struct WabiDbConfig {
     /// boot wallclock or filesystem timestamps; this field is ignored.
     #[doc(hidden)]
     pub test_boot_wallclock_override: Option<std::time::SystemTime>,
+
+    /// Open data whose stored records the root key does not open. Only for an
+    /// operator whose original key is lost for good: what the saved projections
+    /// hold stays readable, but nothing can be rebuilt from the old log. Without
+    /// it such an open is refused with [`WabiError::WrongRootKey`]; see
+    /// [`key_check`].
+    pub accept_unmatched_root_key: bool,
+
+    /// Account numbers that files outside the engine name. An account is
+    /// numbered by the commit that made it, so when only the database is put
+    /// back from a backup, such a number must not go to somebody else: commits
+    /// continue above the highest. One that lies further than
+    /// [`PLAUSIBLE_AHEAD`] above the newest entry is a typing error, or somebody's
+    /// invention, and is not followed.
+    pub numbers_in_use: Vec<u64>,
 }
 
 impl WabiDbConfig {
@@ -86,6 +106,8 @@ impl WabiDbConfig {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         }
     }
 
@@ -99,6 +121,8 @@ impl WabiDbConfig {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         }
     }
 
@@ -112,9 +136,14 @@ impl WabiDbConfig {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         }
     }
 }
+
+/// See [`WabiDbConfig::numbers_in_use`].
+pub const PLAUSIBLE_AHEAD: u64 = 10_000_000;
 
 /// The main WabiDB engine. Holds all runtime components: sequencer,
 /// projection state, dispatcher, subscription engine, and lock-file tracking.
@@ -151,6 +180,8 @@ pub struct WabiDbEngine {
     /// applied in memory; a restart must replay before receiving more data.
     replication_ingest: Arc<tokio::sync::Mutex<()>>,
     replication_poisoned: AtomicBool,
+    /// The commit `write_last_snapshot` covered, plus one; 0 when it did not run.
+    last_snapshot: std::sync::atomic::AtomicU64,
     /// Join handle for the background sync worker.
     _sync_handle: Option<tokio::task::JoinHandle<()>>,
     /// Held across each complete local commit window; an operator fence takes
@@ -159,6 +190,8 @@ pub struct WabiDbEngine {
     /// Set only after the writer-fenced marker has been observed at startup
     /// or its file and parent directory have synced successfully.
     durable_writer_fence: AtomicBool,
+    /// Why the sequencer stopped, when it did.
+    halted: Arc<std::sync::Mutex<Option<String>>>,
     /// The domain modules this engine was opened with (`crate::domain_modules`).
     domain_modules: Vec<crate::domain_modules::DomainModule>,
 }
@@ -196,6 +229,7 @@ impl WabiDbEngine {
     /// - `WabiError::AlreadyRunning` if the data dir is locked by another instance.
     /// - `WabiError::KeychainUnavailable` if OS keychain is requested (stub).
     /// - `WabiError::Validation` if the bootstrap source is invalid.
+    /// - `WabiError::WrongRootKey` if the key is not the key of this data.
     pub async fn open(config: WabiDbConfig) -> Result<Self> {
         Self::open_with_node_id(config, node_identity::DEFAULT_NODE_ID.into()).await
     }
@@ -280,6 +314,36 @@ impl WabiDbEngine {
         // 3. Load the bootstrap key
         let bootstrap_key = load_bootstrap_key(&config.bootstrap_source)?;
 
+        // 3.1 Is it the key of this data? Asked before anything is written
+        // (the lock file aside). See `key_check` for what counts as an answer.
+        let index_entries = crate::commit_index::batcher::read_all_entries(
+            &data_dir.join("global").join("commit-index"),
+        )?;
+        match key_check::check(data_dir, &bootstrap_key, &index_entries).await {
+            key_check::KeyVerdict::OpensNone { tried } if config.accept_unmatched_root_key => {
+                tracing::warn!(
+                    "the root key opens none of the {tried} stored entries tried. This start was \
+                     allowed although it is not the key of this data: older entries can never be \
+                     read back from the log again"
+                );
+            }
+            key_check::KeyVerdict::OpensNone { tried } => {
+                tracing::error!("the root key opens none of the {tried} stored entries tried; nothing was changed");
+                return Err(WabiError::WrongRootKey {
+                    explanation: "the root key is not the key of this data; nothing was changed".into(),
+                });
+            }
+            key_check::KeyVerdict::Opens { not_opened } if !not_opened.is_empty() => {
+                tracing::warn!(
+                    "the root key does not open every stored entry (not opened, among those tried: \
+                     commits {not_opened:?}). This data was written with more than one key. The \
+                     server runs, but its data cannot be rebuilt from the log: keep every key that \
+                     was ever used, and keep backups of the whole data directory"
+                );
+            }
+            key_check::KeyVerdict::Opens { .. } | key_check::KeyVerdict::Undecided => {}
+        }
+
         // 4. Storage manifest: create if not present
         let manifest_path = data_dir.join("storage-manifest.json");
         let now = SystemTime::now()
@@ -336,9 +400,6 @@ impl WabiDbEngine {
         // only while the log still reaches both saved projections: see
         // `plan_startup`. Nothing is deleted before that is decided, and a
         // rebuild writes nothing to the snapshot file before replay succeeds.
-        let index_entries = crate::commit_index::batcher::read_all_entries(
-            &data_dir.join("global").join("commit-index"),
-        )?;
         let index_high_seq = index_entries.iter().map(|e| e.commit_seq).max().unwrap_or(0);
         let index_first_seq = index_entries.iter().map(|e| e.commit_seq).min();
         drop(index_entries);
@@ -447,29 +508,35 @@ impl WabiDbEngine {
             }
             _ => None,
         };
-        let read_model = Arc::new(match &model_file {
+        let opened = match &model_file {
             FileState::Unusable { reason, .. } => {
                 tracing::warn!(
                     "projection read model is replaced and rebuilt from the log: {reason}"
                 );
-                crate::projections::read_model::ReadModel::recreate(data_dir)?
+                crate::projections::read_model::ReadModel::recreate(data_dir)
             }
-            _ => crate::projections::read_model::ReadModel::open(data_dir)?,
-        });
+            _ => crate::projections::read_model::ReadModel::open(data_dir),
+        };
+        let read_model = Arc::new(opened.map_err(explain_failed_start)?);
         // A rebuild rebuilds only what lives in the read model. The other
         // projections load from the snapshot exactly as without a rebuild
         // (open-time repairs included); replay feeds the read model the commits
         // the snapshot covers.
-        if rebuild && saved.is_some() {
+        let rebuild_started = (rebuild && index_high_seq > 0).then(|| {
             tracing::warn!(
-                "projection read model covers commit {model_claimed_seq}, the snapshot \
-                 covers {saved_watermark}; rebuilding the read model from the log"
+                "rebuilding the projection read model from the log (it covers commit \
+                 {model_claimed_seq}, the snapshot {saved_watermark}, the log {index_high_seq}); \
+                 the server does not answer until this is done"
             );
-        }
-        let state = match saved {
-            Some(loaded) => loaded.state,
-            None => ProjectionState::new(),
+            std::time::Instant::now()
+        });
+        let (state, saved_marks) = match saved {
+            Some(loaded) => (loaded.state, loaded.core_marks),
+            None => (ProjectionState::new(), Default::default()),
         };
+        // Core projections an older build counted another way: decided on the
+        // saved rows, recounted after replay (below).
+        let core_upgrade = core_projections::begin(&state, saved_marks, saved_watermark);
         if let Some(below) = incomplete_below {
             state.set_incomplete_log_below(below);
         }
@@ -516,7 +583,7 @@ impl WabiDbEngine {
         // read model is one transaction: committed only when the whole log
         // replayed, rolled back otherwise.
         // Returns the highest commit_seq observed on disk (orphans included).
-        read_model.begin_startup(rebuild)?;
+        read_model.begin_startup(rebuild).map_err(explain_failed_start)?;
         let replayed = replay::replay_projections_rebuilding(
             data_dir,
             &key_registry,
@@ -533,13 +600,20 @@ impl WabiDbEngine {
             Ok(high) => high,
             Err(error) => {
                 read_model.rollback();
-                return Err(error);
+                return Err(explain_failed_start(error));
             }
         };
         if let Err(error) = read_model.commit_startup(barrier.current()) {
             read_model.rollback();
-            return Err(error);
+            return Err(explain_failed_start(error));
         }
+        if let Some(started) = rebuild_started {
+            tracing::warn!(
+                "the projection read model is rebuilt ({:.1} s)",
+                started.elapsed().as_secs_f64()
+            );
+        }
+        core_upgrade.finish(&projection_state, data_dir, &bootstrap_key, incomplete_below).await;
         // Every registered module's indexes now match the log. Save a
         // rebuild at once, so that it is not repeated at every start until
         // the next checkpoint.
@@ -557,9 +631,7 @@ impl WabiDbEngine {
 
         // 8. Create commit-index batcher
         let commit_index_dir = data_dir.join("global").join("commit-index");
-        tokio::fs::create_dir_all(&commit_index_dir)
-            .await
-            .map_err(WabiError::Io)?;
+        create_dir_durable(data_dir, &commit_index_dir).await?;
         let (batcher, batcher_fut) = new_batcher(commit_index_dir, None, None);
         let replication_batcher = Some(batcher.clone());
 
@@ -578,6 +650,21 @@ impl WabiDbEngine {
             .max(saved_watermark)
             .max(model_claimed_seq)
             .max(manifest_high_seq);
+        let newest_entry = recovered_high_seq;
+        let recovered_high_seq = config
+            .numbers_in_use
+            .iter()
+            .copied()
+            .filter(|number| *number <= newest_entry.saturating_add(PLAUSIBLE_AHEAD))
+            .fold(newest_entry, u64::max)
+            .min(crate::projections::read_model::MAX_COMMIT_SEQ.max(newest_entry));
+        if recovered_high_seq > newest_entry {
+            tracing::warn!(
+                "files beside the database name account {recovered_high_seq}, but the newest entry of \
+                 the database is {newest_entry}: it seems that only the database was put back from a \
+                 backup. New accounts get higher numbers than that"
+            );
+        }
         if recovered_high_seq > 0 {
             tracing::info!(
                 "sequencer continuing above commit_seq {recovered_high_seq} \
@@ -631,9 +718,11 @@ impl WabiDbEngine {
         let sequencer_projection_state = Arc::clone(&projection_state);
         let sequencer_node_id = local_node_id.clone();
         let sequencer_process_lock = Arc::clone(&process_lock);
+        let halted: Arc<std::sync::Mutex<Option<String>>> = Default::default();
+        let why_halted = Arc::clone(&halted);
         let sequencer_handle = tokio::spawn(async move {
             let _process_lock = sequencer_process_lock;
-            crate::sequencer::run(
+            let ended = crate::sequencer::run(
                 permit,
                 key_registry,
                 batcher,
@@ -645,7 +734,12 @@ impl WabiDbEngine {
                 sequencer_projection_state,
                 sequencer_node_id,
             )
-            .await
+            .await;
+            if let Err(error) = &ended {
+                tracing::error!("the database stopped taking writes until the next start: {error}");
+                *why_halted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.to_string());
+            }
+            ended
         });
 
         // 11. Create CommitSequencer for public API
@@ -762,9 +856,11 @@ impl WabiDbEngine {
             replication_batcher,
             replication_ingest: Arc::new(tokio::sync::Mutex::new(())),
             replication_poisoned: AtomicBool::new(false),
+            last_snapshot: std::sync::atomic::AtomicU64::new(0),
             _sync_handle: sync_handle,
             write_fence,
             durable_writer_fence: AtomicBool::new(durable_writer_fence),
+            halted,
             domain_modules: modules,
         })
     }
@@ -820,12 +916,7 @@ impl WabiDbEngine {
             return Ok(());
         }
         // Derive a deterministic stream key from the bootstrap key via BLAKE3.
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"wabi-stream-key-v1");
-        hasher.update(stream_id.as_bytes());
-        hasher.update(&self.bootstrap_key);
-        let key_material = *hasher.finalize().as_bytes();
-        registry.create_stream(stream_id, key_material)
+        registry.create_stream(stream_id, key_check::derive_stream_key(&self.bootstrap_key, stream_id))
     }
 
     /// Submit a command to the sequencer and await its durable outcome.
@@ -1055,7 +1146,7 @@ impl WabiDbEngine {
         for ((_, _, _, data), (seg_dir, seg_path, existing_len, exists)) in
             segments.iter().zip(writes)
         {
-            tokio::fs::create_dir_all(&seg_dir).await?;
+            create_dir_durable(&self.data_dir, &seg_dir).await?;
             if existing_len == data.len() {
                 continue;
             }
@@ -1204,6 +1295,18 @@ impl WabiDbEngine {
         self.projection_state.is_healthy() && self.is_writer_running()
     }
 
+    /// Why the engine takes no more writes, as far as it is known. For the
+    /// operator: it can name files. Writing never starts again by itself. After
+    /// a write that failed half way it is not known what reached the disk; a new
+    /// start reads the files and finds out, a running engine does not.
+    pub fn halt_reason(&self) -> Option<String> {
+        if self.is_healthy() {
+            return None;
+        }
+        let known = self.halted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        Some(known.unwrap_or_else(|| "a change could not be applied, or the database file is damaged".into()))
+    }
+
     /// Whether the sequencer still accepts commands and its task is alive,
     /// and the commit-index batcher it depends on has not exited (once it
     /// has, every write fails even though the sequencer loop keeps running).
@@ -1259,9 +1362,11 @@ impl WabiDbEngine {
             replication_batcher: None,
             replication_ingest: Arc::new(tokio::sync::Mutex::new(())),
             replication_poisoned: AtomicBool::new(false),
+            last_snapshot: std::sync::atomic::AtomicU64::new(0),
             _sync_handle: None,
             write_fence: Arc::new(RwLock::new(false)),
             durable_writer_fence: AtomicBool::new(false),
+            halted: Default::default(),
             domain_modules: Vec::new(),
         }
     }
@@ -1554,12 +1659,30 @@ fn update_manifest_high_seq(data_dir: &std::path::Path, high: u64) {
     }
 }
 
+impl WabiDbEngine {
+    /// Write the snapshot the next start reads on from. For an ordinary stop:
+    /// `Drop` writes it too, but only runs when nobody holds the engine any
+    /// more, and a connection that is still open does. A commit after this is
+    /// not lost; the next start reads it from the log.
+    pub fn write_last_snapshot(&self) -> Result<()> {
+        // As in `Drop`: what a failed replicated projection left must be replayed.
+        if self.data_dir.as_os_str().is_empty() || self.replication_poisoned.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let covered = self.projection_state.applied_commit_seq();
+        self.projection_state.save_snapshot(&self.data_dir)?;
+        self.last_snapshot.store(covered + 1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
 impl Drop for WabiDbEngine {
     fn drop(&mut self) {
         // A failed replicated projection may have applied only part of a
         // committed batch. Restart must replay the prior safe snapshot.
         if !self.data_dir.as_os_str().is_empty()
             && !self.replication_poisoned.load(Ordering::SeqCst)
+            && self.last_snapshot.load(Ordering::SeqCst) != self.projection_state.applied_commit_seq() + 1
         {
             let _ = self.projection_state.save_snapshot(&self.data_dir);
         }
@@ -1778,6 +1901,9 @@ fn build_type_registry(
                 "forum_post_created",
                 "forum_post_edited",
                 "forum_post_deleted",
+                "forum_post_voted",
+                "forum_post_solution_set",
+                "forum_thread_meta_updated",
             ],
             handler: Arc::new(ForumProjection),
             index_name: "forum_posts",
@@ -1998,6 +2124,8 @@ mod stream_dir_tests;
 
 #[cfg(test)]
 mod quarantine_tests;
+#[cfg(test)]
+mod key_check_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2509,6 +2637,12 @@ mod tests {
             .ingest_replicated_commit(first_entry.clone(), vec![first])
             .await
             .unwrap();
+        for folder in ["", "streams", "streams/channel"] {
+            assert!(
+                crate::storage::fsync::call_log::count(&replica_dir.path().join(folder)) > 0,
+                "the name of a new folder in ./{folder} was not fsynced"
+            );
+        }
         assert_eq!(replica.barrier().current(), first_entry.commit_seq);
         assert_eq!(
             replica
@@ -2598,6 +2732,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         assert_eq!(engine.bootstrap_key(), &[0xABu8; 32]);
@@ -2690,6 +2826,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let err = WabiDbEngine::open(config).await.unwrap_err();
         assert!(matches!(err, WabiError::Corrupt { .. }), "got {err:?}");
@@ -2707,6 +2845,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         assert!(new_dir.exists());
@@ -2724,6 +2864,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let err = WabiDbEngine::open(config).await.unwrap_err();
         assert!(matches!(err, WabiError::KeychainUnavailable), "got {err:?}");
@@ -2740,6 +2882,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         let lock_path = dir.path().join(".lock");
@@ -2775,6 +2919,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let _engine = WabiDbEngine::open(config).await.unwrap();
         let manifest_path = dir.path().join("storage-manifest.json");
@@ -2795,6 +2941,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let _engine = WabiDbEngine::open(config.clone()).await.unwrap();
 
@@ -2817,6 +2965,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let _engine = WabiDbEngine::open(config).await.unwrap();
         let cidx_dir = dir.path().join("global").join("commit-index");
@@ -2843,6 +2993,8 @@ mod tests {
             sync_transport: None,
             // This old compatibility input no longer changes lock ownership.
             test_boot_wallclock_override: Some(std::time::SystemTime::now()),
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         // Its PID and timestamp are diagnostic only. With no OS lock owner,
         // a prior process's file is reusable without removal.
@@ -2864,6 +3016,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: Some(SystemTime::now() + Duration::from_secs(3600)),
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let err = WabiDbEngine::open(config).await.unwrap_err();
         assert!(

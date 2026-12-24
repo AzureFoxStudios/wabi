@@ -55,6 +55,7 @@
 //! advances the watermark and acknowledges the commit (test:
 //! `engine::locks::tests::dispatcher_skips_a_quarantined_commit`).
 
+use crate::engine::core_projections::CoreMarks;
 use crate::error::{ErrorCategory, Result, WabiError};
 use crate::projections::handler::{DispatchTable, DurableEvent};
 use crate::projections::read_model::{ReadModel, Table};
@@ -211,6 +212,9 @@ pub struct ProjectionState {
     /// The domain modules (id and version) whose indexes in this state are
     /// complete; written into every snapshot. See `crate::domain_modules`.
     domain_versions: RwLock<std::collections::BTreeMap<String, u32>>,
+    /// How the core projections that carry a version were counted; written into
+    /// every snapshot. See `engine::core_projections`.
+    core_projections: RwLock<CoreMarks>,
     /// Whether the users preflight refuses a new name that only looks like
     /// another account's name (question 9). In memory only, never written
     /// to a snapshot; true (strict) until something sets it.
@@ -261,6 +265,7 @@ impl ProjectionState {
             incomplete_log_below: AtomicU64::new(0),
             read_model: OnceLock::new(),
             domain_versions: RwLock::new(std::collections::BTreeMap::new()),
+            core_projections: RwLock::new(CoreMarks::new()),
             lookalike_names_refused: AtomicBool::new(true),
         }
     }
@@ -286,6 +291,27 @@ impl ProjectionState {
     pub(crate) fn drop_domain_indexes(&self, domain_id: &str) {
         let prefix = crate::domain_modules::index_prefix_of(domain_id);
         self.indexes.write().unwrap().retain(|name, _| !name.starts_with(&prefix));
+    }
+
+    /// How this state's versioned core projections were counted.
+    pub(crate) fn core_marks(&self) -> CoreMarks {
+        self.core_projections.read().unwrap().clone()
+    }
+
+    pub(crate) fn set_core_marks(&self, marks: CoreMarks) {
+        *self.core_projections.write().unwrap() = marks;
+    }
+
+    /// Replace the named indexes by those of `other`, all of them at once.
+    pub(crate) fn take_indexes_from(&self, other: &Self, names: &[&str]) {
+        let mut theirs = other.indexes.write().unwrap();
+        let mut ours = self.indexes.write().unwrap();
+        for name in names {
+            match theirs.remove(*name) {
+                Some(map) => ours.insert(name.to_string(), map),
+                None => ours.remove(*name),
+            };
+        }
     }
 
     /// Carry the incomplete-log evidence into every snapshot this state writes.
@@ -368,17 +394,19 @@ impl ProjectionState {
         max_entries: u64,
         max_record_bytes: u64,
     ) -> Result<ProjectionContentFingerprint> {
-        self.content_fingerprint_of(max_entries, max_record_bytes, true)
+        self.content_fingerprint_of(max_entries, max_record_bytes, true, &[])
     }
 
     /// [`Self::content_fingerprint`], optionally without the read model's
     /// tables. Offline inspection uses that when a directory holds no read
-    /// model it could compare.
+    /// model it could compare. The in-memory indexes in `left_out` are not
+    /// looked at either.
     pub(crate) fn content_fingerprint_of(
         &self,
         max_entries: u64,
         max_record_bytes: u64,
         with_read_model: bool,
+        left_out: &[&str],
     ) -> Result<ProjectionContentFingerprint> {
         let invalid = || WabiError::Validation {
             command: "projection_content_fingerprint".into(),
@@ -395,7 +423,10 @@ impl ProjectionState {
             });
         }
         let indexes = self.indexes.read().map_err(|_| invalid())?;
-        let mut ordered: Vec<_> = indexes.iter().filter(|(_, map)| !map.is_empty()).collect();
+        let mut ordered: Vec<_> = indexes
+            .iter()
+            .filter(|(name, map)| !map.is_empty() && !left_out.contains(&name.as_str()))
+            .collect();
         ordered.sort_by(|(left, _), (right, _)| left.cmp(right));
         let watermark = self.applied_commit_seq();
         let mut hash = blake3::Hasher::new();
@@ -509,6 +540,46 @@ impl ProjectionState {
                 f(k, v);
             }
         }
+    }
+
+    /// Every row of every in-memory index, with the index name, until `f`
+    /// returns `Ok(false)`. The indexes are taken one at a time, so a long walk
+    /// does not hold up a commit that adds an index.
+    pub(crate) fn for_each_index_row(
+        &self,
+        mut f: impl FnMut(&str, &[u8], &[u8]) -> Result<bool>,
+    ) -> Result<()> {
+        let names: Vec<String> = self.indexes.read().unwrap().keys().cloned().collect();
+        for name in names {
+            let mut after: Option<Vec<u8>> = None;
+            loop {
+                // A few rows per lock: a writer waiting for it blocks readers.
+                let mut rows = Vec::new();
+                {
+                    let indexes = self.indexes.read().unwrap();
+                    let Some(map) = indexes.get(&name) else { break };
+                    let mut bytes = 0;
+                    let from = after.as_deref().map_or(Bound::Unbounded, Bound::Excluded);
+                    let mut current = map.lower_bound(from);
+                    while let Some(entry) = current {
+                        bytes += entry.value().len();
+                        rows.push((entry.key().clone(), entry.value().clone()));
+                        if rows.len() == 256 || bytes > 1024 * 1024 {
+                            break;
+                        }
+                        current = entry.next();
+                    }
+                }
+                let Some((last, _)) = rows.last() else { break };
+                after = Some(last.clone());
+                for (key, value) in &rows {
+                    if !f(&name, key, value)? {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Iterate entries whose key starts with `prefix`, calling `f` for each.
@@ -713,6 +784,10 @@ struct SnapshotData {
     /// module rebuild its indexes the next time it is present.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     domains: std::collections::BTreeMap<String, u32>,
+    /// The counting version of core projections (`engine::core_projections`).
+    /// Missing means an older build saved this; an older build drops it.
+    #[serde(default, skip_serializing_if = "CoreMarks::is_empty")]
+    core_projections: CoreMarks,
     indexes: Vec<(String, Vec<SnapshotEntry>)>,
 }
 
@@ -730,6 +805,9 @@ pub(crate) struct LoadedSnapshot {
     /// See `SnapshotData::domains`. The loaded state starts with none
     /// declared; the engine declares the ones it finds usable.
     pub domains: std::collections::BTreeMap<String, u32>,
+    /// See `SnapshotData::core_projections`. As with `domains`, the loaded
+    /// state starts with none.
+    pub core_marks: CoreMarks,
 }
 
 impl ProjectionState {
@@ -822,6 +900,7 @@ impl ProjectionState {
             watermark,
             incomplete_log_below: (incomplete > 0).then_some(incomplete),
             domains: self.domain_versions.read().unwrap().clone(),
+            core_projections: self.core_marks(),
             indexes: snapshot_indexes,
         };
 
@@ -886,6 +965,7 @@ impl ProjectionState {
             watermark: data.watermark,
             incomplete_log_below: data.incomplete_log_below,
             domains: data.domains,
+            core_marks: data.core_projections,
         }))
     }
 
@@ -1078,8 +1158,13 @@ async fn run_dispatcher(
                     if let Some(model) = state.read_model_if_any() {
                         model.rollback();
                     }
+                    let next = if e.is_storage_fault() {
+                        "restart replays it from the log once the disk has space and works"
+                    } else {
+                        "repair required before retry"
+                    };
                     let invariant = format!(
-                        "durable commit {} projection {} failed: {e}; engine halted, repair required before retry",
+                        "durable commit {} projection {} failed: {e}; engine halted, {next}",
                         commit.commit_seq, item.event_type
                     );
                     let error = WabiError::InternalInvariantViolated { invariant };
@@ -1527,6 +1612,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let payload = encode_record(&msg);
         // Writer-stamped ids are kept as-is (only empty legacy ids fall back

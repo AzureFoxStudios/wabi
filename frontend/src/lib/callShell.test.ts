@@ -13,6 +13,7 @@ import {
 	peopleCountLabel,
 	recordingReadout,
 	recordingResultWords,
+	recordingUploadWords,
 	sessionConnectionState,
 	stampColumns,
 	visibleStamps,
@@ -285,10 +286,20 @@ describe('call shell markup (member UI)', () => {
 		expect(modal).toMatch(/attributeFilter: \['inert'\]/);
 	});
 
+	test('the tile the layout singles out is drawn large, and your own mute shows', () => {
+		// heroIds was once a constant inside the grid, so no tile was ever large.
+		const grid = readFileSync(join(import.meta.dir, 'components/CallParticipantGrid.svelte'), 'utf8');
+		expect(modal).toMatch(/heroIds=\{layoutResult\.heroIds\}/);
+		expect(grid).toMatch(/orderedTiles, heroIds,[\s\S]*\$props\(\)/);
+		expect(grid).toMatch(/tile\.isLocal \? \$isMuted : tile\.isMuted/);
+	});
+
 	test('one recording readout, plain-word results, no raw errors or paths', () => {
 		// The header shows the same readout as the minimized card; the legacy REC banner is not used.
 		expect(modal).toMatch(/class="recording-pill call-head__recording"[\s\S]{0,200}\{recordingPillText\}/);
-		expect(modal).not.toMatch(/<CallRecordingPanel[^>]*recordingPresenceCopy/);
+		expect(modal).toMatch(/recordingUploadWords\(\$callRecordingState\)/);
+		expect(recordingUploadWords({ loreUploadStatus: 'error' })).toBe("Couldn't save to Lore");
+		expect(recordingUploadWords({ loreUploadStatus: 'none' })).toBe('');
 		expect(modal).toMatch(/\$: recordingLabel = recordingResultWords\(\$callRecordingState\)/);
 		expect(modal).not.toMatch(/Saved: \$\{/);
 		expect(modal).not.toMatch(/Recording error: \$\{/);

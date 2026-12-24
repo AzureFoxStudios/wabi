@@ -1,17 +1,16 @@
 <script lang="ts">
+	import { leavePanel } from '$lib/windowing/panelLeave';
 	import { createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
+	import { _ } from '$lib/i18n';
 	import { layoutStore } from '$lib/layoutStore';
-	import { activeRightTab, selectedDmChannelId } from '$lib/layoutStoreStates';
-	import { dismissPeek, dockCanPin, dockOrder, endPeek, peekHeld } from '$lib/layoutStoreRightPanel';
-	import { channels, channelUnreadCounts, currentChannel, currentUser } from '$lib/socket';
-	import { openNotesSurface } from '$lib/notesWorkspace';
+	import { activeRightTab } from '$lib/layoutStoreStates';
+	import { dismissPeek, dockCanPin, dockOrder, endPeek, floatPanel, peekHeld } from '$lib/layoutStoreRightPanel';
+	import { currentUser } from '$lib/socket';
+	import { canOpenInStage, panelCount, sendPanelToStage } from '$lib/panelStage';
+	import { startPanelDrag } from '$lib/windowing/panelDrag';
 	import {
 		canAccessWorkspacePanel,
-		panelChannelChoice,
-		panelChannelPicking,
-		panelChannelShown,
-		panelFrameCounts,
 		workspacePanelList,
 		type WorkspacePanelManifest
 	} from '$lib/workspacePanels';
@@ -69,20 +68,6 @@
 		return list;
 	});
 
-	const dmUnread = $derived(
-		$channels
-			.filter((ch) => ch.type === 'dm' || ch.type === 'group')
-			.reduce((sum, ch) => sum + (Number($channelUnreadCounts[ch.id]) || 0), 0)
-	);
-
-	/** The count beside a title: what the panel published (People), or the DMs' unread total. */
-	function countFor(panel: WorkspacePanelManifest): string | null {
-		const published = $panelFrameCounts[panel.id];
-		if (published !== undefined) return String(published);
-		if (panel.id === 'dms' && dmUnread > 0) return `${dmUnread > 99 ? '99+' : dmUnread} unread`;
-		return null;
-	}
-
 	/** The panel on screen as a peek (its × ends the peek) rather than pinned in flow (× unpins it). */
 	function shownAsPeek(panel: WorkspacePanelManifest): boolean {
 		return peeking && (otherPanel?.id === panel.id || $layoutStore.rightPanelMode === 'peek' || !$dockCanPin);
@@ -97,13 +82,16 @@
 	});
 
 	function closeLabel(panel: WorkspacePanelManifest): string {
-		return shownAsPeek(panel) ? `Close ${panel.label}` : `Unpin ${panel.label}`;
+		// On a phone the × only closes the sheet: the saved desktop pin stays.
+		return shownAsPeek(panel) || $layoutStore.isMobile ? `Close ${panel.label}` : `Unpin ${panel.label}`;
 	}
 
 	// Unpin is explicit and takes only this panel; a peek's × only puts the peek away (§8.4).
 	function closePanel(panel: WorkspacePanelManifest): void {
-		if (shownAsPeek(panel)) endPeek();
-		else layoutStore.unpinOne(panel.id);
+		leavePanel(panel.id, () => {
+			if (shownAsPeek(panel)) endPeek();
+			else layoutStore.unpinOne(panel.id);
+		});
 	}
 
 	function pinFromPeek(panel: WorkspacePanelManifest): void {
@@ -111,38 +99,34 @@
 		layoutStore.pinPanel(panel.id);
 	}
 
-	// The channel the companion shows (what WorkspacePanelHost renders), never a stale stored choice.
-	function stageChannelFor(panel: WorkspacePanelManifest): string | null {
-		if (panel.component !== 'wiki' && panel.component !== 'forum') return null;
-		return panelChannelShown(panel.component, $panelChannelChoice, $panelChannelPicking, $channels, $currentChannel);
-	}
-
-	function canOpenInStage(panel: WorkspacePanelManifest): boolean {
-		if (!panel.opensInStage) return false;
-		if (panel.component === 'wiki' || panel.component === 'forum') return Boolean(stageChannelFor(panel));
-		return true;
-	}
-
 	// The companion moves to the page: center stage opens the same thing and this panel leaves.
 	// Only this panel: other pins (in flow or stowed) stay where they are, so every route asks
 	// MainLayout to keep the companion and the frame removes just this one.
 	function openInStage(panel: WorkspacePanelManifest): void {
 		const pinned = stackIds.includes(panel.id);
-		if (panel.component === 'notes') {
-			openNotesSurface();
-		} else if (panel.component === 'dms') {
-			const channelId = get(selectedDmChannelId);
-			const detail = channelId ? { view: 'dm', channelId, preserveRightPanel: true } : { view: 'dm', preserveRightPanel: true };
-			window.dispatchEvent(new CustomEvent('wabi:navigate', { detail }));
-		} else {
-			const channelId = stageChannelFor(panel);
-			if (!channelId) return;
-			window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'chat', channelId, preserveRightPanel: true } }));
-		}
+		if (!sendPanelToStage(panel)) return;
 		// A pin of this panel goes (stowed or in flow); a peek still on screen is put away, and a
 		// passing look at another panel over a pin returns to the pin.
 		if (pinned) layoutStore.unpinOne(panel.id);
 		if (!endPeek() && !pinned) dismissPeek();
+	}
+
+	/**
+	 * Lift the panel out into a window of its own: from the button, or by dragging its header away
+	 * from the dock. It opens where it was, stepped toward the page so it is seen to have left.
+	 */
+	function floatFromButton(panel: WorkspacePanelManifest, event: MouseEvent): void {
+		const place = placeOf(event.currentTarget as HTMLElement);
+		const step = $layoutStore.stubSide === 'left' ? 24 : -24;
+		floatPanel(panel.id, { ...place, x: place.x + step, y: place.y + 24, height: Math.min(place.height, 560) });
+	}
+	function placeOf(element: HTMLElement) {
+		const { left, top, width, height } = (element.closest('.dock-section, .w-panel__view') ?? element).getBoundingClientRect();
+		return { x: left, y: top, width, height };
+	}
+	function dragOut(panel: WorkspacePanelManifest, event: PointerEvent): void {
+		if ($layoutStore.isMobile || (event.target as Element).closest('.w-panel__acts')) return;
+		startPanelDrag(panel.id, event, placeOf(event.currentTarget as HTMLElement));
 	}
 
 	// One grid row per stacked section (RightPanel.css): an open section takes its content up to an
@@ -170,7 +154,7 @@
 	});
 </script>
 
-{#snippet iconAction(label: string, icon: 'x' | 'pin' | 'expand', onclick: () => void)}
+{#snippet iconAction(label: string, icon: 'x' | 'pin' | 'expand' | 'float', onclick: (event: MouseEvent) => void)}
 	<Tooltip text={label} placement="bottom">
 		<button type="button" class="w-ibtn w-ibtn--sm" aria-label={label} {onclick}>
 			<Icon name={icon} />
@@ -182,19 +166,23 @@
      panel's own search and filter, or its one-line description; the body follows; the Scratchpad
      tray is the footer band. Same masthead rule (y = 96) as the sidebar and the stage. -->
 {#snippet frame(panel: WorkspacePanelManifest)}
-	{@const count = countFor(panel)}
-	<header class="w-panel__a">
+	{@const count = $panelCount(panel)}
+	<!-- svelte-ignore a11y_no_static_element_interactions (a pointer shortcut for the Float button) -->
+	<header class="w-panel__a" onpointerdown={(event) => dragOut(panel, event)}>
 		<h2 class="w-panel__title" id={titleId(panel)}>
 			<span class="w-panel__name">{panel.label}</span>
 			{#if count}<span class="w-panel__count">{count}</span>{/if}
 		</h2>
 		{#if panel.locality}<span class="w-tag w-panel__tag">{panel.locality}</span>{/if}
 		<div class="w-panel__acts">
-			{#if canOpenInStage(panel)}
-				{@render iconAction('Open in center stage', 'expand', () => openInStage(panel))}
+			{#if $canOpenInStage(panel)}
+				{@render iconAction($_('panels.open_in_stage'), 'expand', () => openInStage(panel))}
+			{/if}
+			{#if !$layoutStore.isMobile}
+				{@render iconAction($_('panels.float'), 'float', (event) => floatFromButton(panel, event))}
 			{/if}
 			{#if shownAsPeek(panel) && $dockCanPin && !stackIds.includes(panel.id)}
-				{@render iconAction('Pin beside the page', 'pin', () => pinFromPeek(panel))}
+				{@render iconAction($_('panels.pin_beside'), 'pin', () => pinFromPeek(panel))}
 			{/if}
 			{@render iconAction(closeLabel(panel), 'x', () => closePanel(panel))}
 		</div>
@@ -221,9 +209,10 @@
 			<div class="dock-stack w-panel__view" hidden={view.hidden} style:grid-template-rows={stackRows}>
 				{#each stackPanels as panel, index (panel.id)}
 					{@const folded = collapsed.includes(panel.id)}
-					{@const count = countFor(panel)}
+					{@const count = $panelCount(panel)}
 					<section class="dock-section" class:collapsed={folded} aria-labelledby={titleId(panel)}>
-						<header class="w-panel__sec">
+						<!-- svelte-ignore a11y_no_static_element_interactions (a pointer shortcut for the Float button) -->
+						<header class="w-panel__sec" onpointerdown={(event) => dragOut(panel, event)}>
 							<h3 class="w-panel__sec-title" id={titleId(panel)}>
 								<button
 									type="button"
@@ -238,10 +227,13 @@
 								</button>
 							</h3>
 							<!-- No ↑ ↓ × here (§7.21): reordering and unpinning live on the rail (click, drag, its menu). -->
-							{#if canOpenInStage(panel) || (index === 0 && stackShownAsPeek)}
+							{#if $canOpenInStage(panel) || !$layoutStore.isMobile || (index === 0 && stackShownAsPeek)}
 								<div class="w-panel__acts">
-									{#if canOpenInStage(panel)}
-										{@render iconAction('Open in center stage', 'expand', () => openInStage(panel))}
+									{#if $canOpenInStage(panel)}
+										{@render iconAction($_('panels.open_in_stage'), 'expand', () => openInStage(panel))}
+									{/if}
+									{#if !$layoutStore.isMobile}
+										{@render iconAction($_('panels.float'), 'float', (event) => floatFromButton(panel, event))}
 									{/if}
 									{#if index === 0 && stackShownAsPeek}
 										<!-- Held open as a peek: Close puts the peek away and keeps every pin. -->
@@ -267,8 +259,8 @@
 		{/if}
 	{:else}
 		<div class="dock-empty">
-			<p class="dock-empty-title">No panels available</p>
-			<p class="dock-empty-text">Panels you can open appear on the rail; none are available to your account here.</p>
+			<p class="dock-empty-title">{$_('panels.none_title')}</p>
+			<p class="dock-empty-text">{$_('panels.none_text')}</p>
 		</div>
 	{/each}
 

@@ -131,6 +131,8 @@ export interface User {
   isBot?: boolean;
   isRegistered?: boolean;
   badges?: UserBadge[];
+  /** Known by name only (guestMemberVisibility.ts): names old posts, is on no list of people. */
+  nameOnly?: boolean;
 }
 
 export interface UserBadge { id: string; icon: string; label: string; }
@@ -186,6 +188,8 @@ export interface Channel extends Omit<ProtocolChannelView, ChannelOptionalProtoc
   persistMessages?: Exclude<ProtocolChannelView['persistMessages'], null>;
   pinnedBy?: Exclude<ProtocolChannelView['pinnedBy'], null>;
   voiceSettings?: VoiceChannelSettings;
+  /** Voice rooms: whether this account has joined it. Older servers do not say. */
+  joined?: boolean;
   topic?: Exclude<ProtocolChannelView['topic'], null>;
   forceSpoiler?: boolean;
   sortOrder?: number;

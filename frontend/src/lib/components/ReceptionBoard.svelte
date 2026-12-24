@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { layoutStore } from '$lib/layoutStore';
 	let { mode = 'welcome' }: { mode?: 'welcome' | 'desk' } = $props();
 	const dispatch = createEventDispatcher<{ openRoom: void }>();
-	import { switchChannel, channels, currentUser } from '$lib/socket';
+	import { channels, currentUser } from '$lib/socket';
+	import { openChannel } from '$lib/channelNavigation';
 	import { serverSettings, toggleServerMutedChannelId, getActiveServerUrl } from '$lib/serverSettings';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
 	import { currentSavedServer } from '$lib/savedServers';
@@ -14,22 +16,8 @@
 	import { channelAccessPolicyVersion } from '$lib/channelAccessPolicyVersion';
 	import { resolveServerAssetUrl } from '$lib/savedServerUtils';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import type { IconName } from '$lib/components/ui/icons';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import type { Channel } from '$lib/socket';
-
-	// Leading glyph per kind (spec §6, as UnifiedChannelList.channelGlyph): a text channel typesets
-	// '#', every other kind its own icon. Without this a voice room read as "#general" too.
-	function roomGlyph(ch: Channel): IconName | null {
-		switch ((ch.type as string | undefined) || 'text') {
-			case 'voice': return 'voice';
-			case 'gallery': return 'image';
-			case 'forum': return 'forum';
-			case 'wiki': return 'book';
-			case 'lore': return 'box';
-			case 'planning': return 'columns';
-			default: return null;
-		}
-	}
 
 	type CommunityRole = { id: string; name: string; description: string; selfAssignable?: boolean };
 	/** A role only staff give: shown when held, never offered as a choice. */
@@ -168,14 +156,14 @@
 		}
 	}
 	function openRoom(channelId: string) {
-		switchChannel(channelId);
+		openChannel(channelId);
 		dispatch('openRoom');
 	}
 </script>
 
 <div class="reception-board" class:desk={mode === 'desk'}>
 	<div class="reception-header" class:with-artwork={Boolean(displayBackground || posterBlocks.length)}>
-		{#if displayBackground}<img class="server-banner" src={displayBackground} alt="" onerror={() => { if (displayBackground === movingBackground) movingImageFailed = true; }} />{/if}
+		{#if displayBackground}<img class="server-banner" src={shownUrl(displayBackground)} alt="" onerror={() => { if (displayBackground === movingBackground) movingImageFailed = true; }} />{/if}
 		{#if movingBackground && motionAllowed}<button type="button" class="motion-button" onclick={toggleMotion} disabled={movingImageFailed}>{movingImageFailed ? $_('rb.moving_unavailable') : motionPaused ? $_('rb.play_bg') : $_('rb.pause_bg')}</button>{/if}
 		{#if serverIcon && !serverIconFailed}<img class="server-icon" src={serverIcon} alt="" onerror={() => serverIconFailed = true} />{:else}<span class="server-icon server-icon-fallback" aria-hidden="true">{serverName.charAt(0).toUpperCase()}</span>{/if}
 		<h1>{mode === 'desk' ? $_('rb.on_server', { values: { name: serverName } }) : $_('rb.welcome', { values: { name: serverName } })}</h1>
@@ -207,8 +195,8 @@
 			</section>
 			<section class="reception-section">
 				<h2>{$_('rb.your_roles')}</h2>
-				<button type="button" class="rules-button" onclick={() => editingChoices = true}>{$_('rb.manage_roles')}</button>
 				{#if myRoleIds.length}<p class="reception-hint">{roles.filter(role => myRoleIds.includes(role.id)).map(role => role.name).join(', ') || $_('rb.prev_roles_gone')}</p>{:else}<p class="reception-hint">{$_('rb.no_roles_chosen')}</p>{/if}
+				<button type="button" class="rules-button" onclick={() => editingChoices = true}>{$_('rb.manage_roles')}</button>
 			</section>
 			<section class="reception-section desk-room-section">
 				<h2>{$_('rb.rooms_sidebar')}</h2><p class="reception-hint">{$_('rb.rooms_sidebar_desc')}</p>
@@ -216,7 +204,7 @@
 				<div class="room-list">
 					{#each $channels as ch (ch.id)}
 						{#if !['dm', 'group', 'category', 'reception'].includes(ch.type)}
-							<div class="room-row" class:room-row-off={isHidden(ch.id)}><span class="room-name">{#if roomGlyph(ch)}<Icon name={roomGlyph(ch)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span><button type="button" class="room-switch" role="switch" aria-checked={!isHidden(ch.id)} aria-label={$_('rb.show_in_sidebar', { values: { name: ch.name } })} onclick={() => toggleRoom(ch.id)}><span class="switch-track" aria-hidden="true"></span><span>{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span></button></div>
+							<div class="room-row" class:room-row-off={isHidden(ch.id)}><span class="room-name">{#if channelGlyph(ch.type)}<Icon name={channelGlyph(ch.type)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span><button type="button" class="room-switch" role="switch" aria-checked={!isHidden(ch.id)} aria-label={$_('rb.show_in_sidebar', { values: { name: ch.name } })} onclick={() => toggleRoom(ch.id)}><span class="switch-track" aria-hidden="true"></span><span>{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span></button></div>
 						{/if}
 					{/each}
 				</div>
@@ -253,6 +241,7 @@
 					{#each offeredRoles as role (role.id)}
 						<div class="role-card">
 							<div><strong>{role.name}</strong>{#if role.description}<p>{role.description}</p>{/if}
+								{#if guidedRooms.some(room => room.roleId === role.id)}<p class="reception-hint">{$_('rb.role_opens')}</p>{/if}
 								{#each guidedRooms.filter(room => room.roleId === role.id) as room (room.id)}
 									<div class="guided-room"><span>#{room.name}</span>{#if room.description}<small>{room.description}</small>{/if}{#if myRoleIds.includes(role.id) && $channels.some(channel => channel.id === room.id)}<button type="button" onclick={() => openRoom(room.id)}>{$_('rb.open_room')}</button>{/if}</div>
 								{/each}
@@ -269,7 +258,7 @@
 		<section class="reception-section view-section">
 			<h2>{$_('rb.shape_view')}</h2>
 			<p class="reception-hint">{$_('rb.shape_view_desc')}</p>
-			<label class="rail-choice"><input type="checkbox" checked={$desktopServerRailPinned} onchange={event => desktopServerRailPinned.set(event.currentTarget.checked)} /><span>{$_('rb.rail')} <small>{$_('rb.rail_desc')}</small></span></label>
+			<label class="rail-choice"><input type="checkbox" class="w-check" checked={$desktopServerRailPinned} onchange={event => desktopServerRailPinned.set(event.currentTarget.checked)} /><span>{$_('rb.rail')} <small>{$_('rb.rail_desc')}</small></span></label>
 			<div class="room-list">
 				{#each $channels as ch (ch.id)}
 					{#if !['dm', 'group', 'category', 'reception'].includes(ch.type)}
@@ -280,8 +269,8 @@
 							role="switch" aria-checked={!isHidden(ch.id)} aria-label={$_('rb.show_in_sidebar', { values: { name: ch.name } })}
 							onclick={() => toggleRoom(ch.id)}
 						>
-							<span class="room-name">{#if roomGlyph(ch)}<Icon name={roomGlyph(ch)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span>
-							<span class="switch-track" class:enabled={!isHidden(ch.id)} aria-hidden="true"></span><span class="room-status">{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span>
+							<span class="room-name">{#if channelGlyph(ch.type)}<Icon name={channelGlyph(ch.type)} size={14} />{:else}<span class="room-hash" aria-hidden="true">#</span>{/if}{ch.name}{#if ch.description}<small>{ch.description}</small>{/if}</span>
+							<span class="switch-track" aria-hidden="true"></span><span class="room-status">{isHidden(ch.id) ? $_('audio_settings.off') : $_('audio_settings.on')}</span>
 						</button>
 					{/if}
 				{/each}
@@ -298,134 +287,388 @@
 </div>
 
 <style>
+	/* A page, not a set of cards: sections are ruled apart, rooms and roles are rows. */
 	.reception-board {
-		display: grid;
 		container-type: inline-size;
-		grid-template-rows: auto 1fr auto;
+		display: flex;
+		flex-direction: column;
+		gap: 40px;
+		width: 100%;
+		max-width: 960px;
 		min-height: 100%;
-		padding: 0;
-		gap: 32px;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+	}
+	:where(.reception-board) :where(h1, h2, h3, p) {
+		margin: 0;
 	}
 	.reception-header h1 {
-		margin: 0;
-		font-size: clamp(32px, 5cqi, 64px);
-		line-height: 1.1;
+		font: var(--w-t-display);
+		text-wrap: balance;
 	}
-	.reception-header.with-artwork{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;min-height:clamp(300px,45cqi,520px);padding:clamp(18px,3vw,32px);overflow:hidden;border-radius:var(--radius-lg);background:var(--surface-sunken)}
-	.reception-header.with-artwork::before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(0deg,rgba(0,0,0,.86),rgba(0,0,0,.34) 65%,rgba(0,0,0,.16))}
-	.server-banner{position:absolute;inset:0;z-index:-2;width:100%;height:100%;object-fit:cover}
-	.with-artwork :is(h1,.server-description,.reception-subtitle){color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.65)}
-	.welcome-message{white-space:pre-wrap;line-height:1.6;max-width:70ch;overflow-wrap:anywhere}.with-artwork .welcome-message{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.65)}
-	.poster-blocks{position:absolute;inset:0;z-index:1;pointer-events:none}.poster-block{position:absolute;pointer-events:auto;min-width:0;padding:8px 10px;background:color-mix(in srgb,var(--surface-base) 92%,transparent);color:var(--text-primary);border:1px solid var(--border-default);border-radius:var(--radius-md);box-shadow:0 2px 10px rgba(0,0,0,.22)}.poster-block p{margin:0;overflow-wrap:anywhere}.poster-block :is(a,button){font:inherit;color:var(--accent-primary);overflow-wrap:anywhere}.poster-block button{border:0;background:transparent;cursor:pointer}.poster-block button:disabled{opacity:.7;cursor:default}
-	@media(max-width:700px){.poster-blocks{position:relative;inset:auto;display:grid;gap:8px;width:100%;pointer-events:auto;margin-top:14px}.poster-block{position:static;width:auto!important}.reception-header.with-artwork{min-height:220px}}
-	@container(max-width:700px){.reception-body,.desk-overview{grid-template-columns:1fr}.view-section,.desk-room-section{grid-column:auto}.poster-blocks{position:relative;inset:auto;display:grid;gap:8px;width:100%;pointer-events:auto;margin-top:14px}.poster-block{position:static;width:auto!important}}
-	.motion-button{position:absolute;top:12px;right:12px;z-index:1;padding:6px 10px;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--surface-base);color:var(--text-primary);font:inherit;cursor:pointer}
-	.desk{width:100%;margin:0}
-	.desk-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;align-content:start}
-	.desk-room-section{grid-column:1/-1}
-	.rules-excerpt{white-space:pre-wrap;line-height:1.6;color:var(--text-primary);overflow-wrap:anywhere}
-	.edit-choices{grid-column:1/-1;justify-self:start;align-self:start;padding:10px 14px;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--surface-raised);color:var(--text-primary);font:inherit;cursor:pointer}
-	.desk-overview .room-row{border:1px solid var(--border-default);cursor:default}
-	.server-icon{width:56px;height:56px;border-radius:15px;object-fit:cover;margin-bottom:12px}.server-icon-fallback{display:grid;place-items:center;background:var(--accent-primary);color:var(--text-on-accent,white);font-weight:700;font-size:1.5rem}
-	.server-description{margin:8px 0 0;color:var(--text-primary)}
-	.reception-subtitle {
-		margin: 8px 0 0;
-		color: #b9bbbe;
+	.server-icon {
+		display: block;
+		width: 48px;
+		height: 48px;
+		margin-bottom: 20px;
+		border-radius: var(--radius-lg);
+		object-fit: cover;
 	}
-	.reception-body {
+	.server-icon-fallback {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-		gap: 24px;
-		align-content: start;
+		place-items: center;
+		border: var(--w-bw) solid var(--w-line-strong);
+		color: var(--w-sig);
+		font: var(--w-t-title);
 	}
-	.view-section{grid-column:1 / -1}
-	.reception-section h2 {
-		margin: 0 0 12px;
-		font-size: 16px;
+	.server-description {
+		margin-top: 12px;
+		font: var(--w-t-read);
 	}
-	.chip-row {
+	.welcome-message {
+		max-width: var(--w-measure);
+		margin-top: 12px;
+		font: var(--w-t-read);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.reception-subtitle {
+		margin-top: 8px;
+		color: var(--w-mute);
+	}
+
+	/* The community's own picture: the text on it needs its own light, whatever the theme. */
+	.reception-header.with-artwork {
+		position: relative;
+		isolation: isolate;
 		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: flex-end;
+		min-height: clamp(280px, 42cqi, 460px);
+		padding: clamp(20px, 4cqi, 36px);
+		overflow: hidden;
+		border-radius: var(--radius-lg);
+		background: var(--w-sink);
+		color: white;
 	}
-	.chip {
-		appearance: none;
-		border: 1px solid var(--w-line-strong, var(--border-default));
-		background: var(--w-bg2, var(--surface-base));
-		color: var(--text-primary);
+	.reception-header.with-artwork::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: linear-gradient(0deg, color-mix(in srgb, black 84%, transparent), color-mix(in srgb, black 20%, transparent) 70%);
+	}
+	.with-artwork .reception-subtitle {
+		color: inherit;
+	}
+	.server-banner {
+		position: absolute;
+		inset: 0;
+		z-index: -2;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.motion-button {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+		z-index: 1;
+	}
+	.poster-blocks {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		pointer-events: none;
+	}
+	.poster-block {
+		position: absolute;
+		min-width: 0;
 		padding: 8px 12px;
-		border-radius: 9999px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: var(--w-bg2);
+		color: var(--w-text);
+		overflow-wrap: anywhere;
+		pointer-events: auto;
+	}
+	.poster-block :is(a, button) {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--w-accent);
+		font: inherit;
+		text-align: start;
+		text-decoration: underline;
+		text-underline-offset: 3px;
 		cursor: pointer;
 	}
-	.chip-on {
-		background: var(--w-accent, var(--accent-primary));
-		border-color: var(--w-accent, var(--accent-primary));
-		color: var(--w-on-accent, #fff);
+	.poster-block button:disabled {
+		color: var(--w-faint);
+		text-decoration: none;
+		cursor: default;
+	}
+
+	.reception-body,
+	.desk-overview {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+		gap: 40px 48px;
+		align-content: start;
+	}
+	.view-section,
+	.desk-room-section {
+		grid-column: 1 / -1;
+	}
+	.reception-section {
+		min-width: 0;
+		padding-top: 16px;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.reception-section h2 {
+		margin-bottom: 8px;
+		font: var(--w-t-heading);
+	}
+	.reception-section h3 {
+		margin: 24px 0 4px;
+		color: var(--w-mute);
+		font: var(--w-t-kicker);
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+	}
+	.reception-hint,
+	.reception-empty {
+		max-width: var(--w-measure);
+		color: var(--w-mute);
+		text-wrap: pretty;
 	}
 	.reception-empty {
-		color: var(--w-mute, var(--text-secondary));
-		font-size: 13px;
+		margin-top: 12px;
 	}
-	.role-list{display:grid;gap:10px;margin-top:15px}
-	.role-card{display:flex;justify-content:space-between;align-items:start;gap:12px;padding:14px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-raised)}
-	.role-card p{margin:5px 0;color:var(--text-secondary);font-size:.85rem}
-	.role-given{flex:none;color:var(--text-secondary);font-size:.85rem}
-	.role-card button,.refresh-guide{flex:none;padding:8px 11px;border:1px solid var(--border-default);border-radius:9px;background:var(--surface-base);color:var(--text-primary);cursor:pointer}
-	.role-card button[aria-pressed="true"]{background:var(--accent-primary);color:var(--text-on-accent,white);border-color:transparent}
-	.role-card button:disabled{opacity:.55;cursor:not-allowed}.refresh-guide{margin-top:12px}
-	.guided-room{display:grid;gap:3px;margin-top:9px;font-size:.82rem}.guided-room small,.room-name small{display:block;color:var(--text-secondary);font-size:.76rem;font-weight:400}
-	.guided-room button{justify-self:start;margin-top:3px;border:0;background:none;color:var(--accent-primary);padding:3px 0;cursor:pointer}
-	.guide-error{color:var(--danger)}
-	.rail-choice{display:flex;align-items:center;gap:10px;margin:15px 0;padding:10px 12px;border:1px solid var(--border-default);border-radius:10px;background:var(--surface-raised);cursor:pointer}.rail-choice input{width:17px;height:17px}.rail-choice small{display:block;color:var(--text-secondary);font-size:.77rem;margin-top:3px}
+	.reception-section a {
+		color: var(--w-accent);
+		text-underline-offset: 3px;
+	}
+	.rules-excerpt {
+		max-width: var(--w-measure);
+		font: var(--w-t-read);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.guide-error {
+		color: var(--w-danger);
+	}
+
+	/* The page's one button style: a quiet outline. The way in is the primary, once, at the end. */
+	:is(.rules-button, .refresh-guide, .motion-button, .role-card > button) {
+		flex: none;
+		height: 32px;
+		padding: 0 12px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--w-text);
+		font: var(--w-t-label);
+		cursor: pointer;
+		transition: background-color var(--w-dur-1) var(--w-ease);
+	}
+	.motion-button {
+		background: var(--w-bg2);
+	}
+	:is(.rules-button, .refresh-guide) {
+		margin-top: 16px;
+		margin-right: 8px;
+	}
+	:is(.rules-button, .refresh-guide, .motion-button, .role-card > button):hover:not(:disabled) {
+		background: var(--w-raise);
+	}
+	.role-card > button[aria-pressed='true'] {
+		background: var(--w-raise);
+		color: var(--w-sig);
+	}
+	button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	:is(button, a, .rail-choice input):focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: 2px;
+	}
+
+	/* ---------- roles and rooms: rows with a hairline between ---------- */
+	.role-list,
 	.room-list {
+		margin-top: 12px;
+	}
+	.role-card {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 12px 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.role-card strong {
+		font: var(--w-t-label);
+	}
+	.role-card p,
+	.role-given {
+		margin-top: 2px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.role-given {
+		flex: none;
+	}
+	.guided-room {
 		display: grid;
-		gap: 8px;
+		gap: 2px;
+		margin-top: 8px;
+		font: var(--w-t-small);
+	}
+	.guided-room button {
+		justify-self: start;
+		padding: 2px 0;
+		border: 0;
+		background: none;
+		color: var(--w-accent);
+		font: inherit;
+		cursor: pointer;
+	}
+	.guided-room small,
+	.room-name small,
+	.rail-choice small {
+		display: block;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.rail-choice {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		margin-top: 16px;
+		cursor: pointer;
+	}
+	.rail-choice input {
+		flex: none;
+		margin: 2px 0 0;
 	}
 	.room-row {
 		display: flex;
-		justify-content: space-between;
 		align-items: center;
-		padding: 10px 12px;
-		border-radius: 8px;
-		background: var(--surface-base);
-		color: var(--text-primary);
+		gap: 12px;
+		box-sizing: border-box;
 		width: 100%;
-		text-align: left;
+		min-height: 44px;
+		padding: 6px 0;
+		border: 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		background: none;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+		text-align: start;
+	}
+	button.room-row {
 		cursor: pointer;
 	}
-	.room-row-off {
-		opacity: 0.7;
+	.room-name {
+		display: grid;
+		grid-template-columns: 16px minmax(0, 1fr);
+		column-gap: 12px;
+		align-items: center;
+		flex: 1;
+		min-width: 0;
+	}
+	.room-name small {
+		grid-column: 2;
+	}
+	.room-name > :global(svg),
+	.room-hash {
+		justify-self: center;
+		color: var(--w-mute);
+	}
+	.room-row-off .room-name {
+		color: var(--w-faint);
+	}
+	.room-status,
+	.room-switch {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 	}
 	.room-status {
-		font-size: 12px;
-		opacity: 0.8;
+		min-width: 24px;
 	}
-	.reception-footer {
+	.room-switch {
 		display: flex;
-		justify-content: flex-end;
+		align-items: center;
+		gap: 12px;
+		padding: 0;
+		border: 0;
+		background: none;
+		cursor: pointer;
+	}
+	.room-switch > span:last-child {
+		min-width: 24px;
+		text-align: start;
+	}
+	.switch-track {
+		position: relative;
+		flex: none;
+		width: 32px;
+		height: 18px;
+		border-radius: 9px;
+		background: var(--w-line-strong);
+		transition: background-color var(--w-dur-1) var(--w-ease);
+	}
+	.switch-track::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		background: var(--w-bg);
+		transition: translate var(--w-dur-1) var(--w-ease);
+	}
+	[aria-checked='true'] .switch-track {
+		background: var(--w-accent);
+	}
+	[aria-checked='true'] .switch-track::after {
+		translate: 14px 0;
+	}
+
+	.reception-footer {
+		padding-bottom: 32px;
 	}
 	.primary {
-		appearance: none;
-		border: none;
-		background: var(--w-text, var(--text-heading));
-		color: var(--w-bg, var(--surface-base));
-		padding: 12px 18px;
-		border-radius: 8px;
+		height: 40px;
+		padding: 0 20px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: var(--w-text);
+		color: var(--w-bg);
+		font: var(--w-t-label);
 		cursor: pointer;
-		font-weight: 600;
 	}
-	.rules-button{appearance:none;border:1px solid var(--w-line-strong,var(--border-default));border-radius:9px;background:transparent;color:var(--w-text,var(--text-heading));padding:10px 13px;cursor:pointer}
-	@media(max-width:720px){.reception-body,.desk-overview{grid-template-columns:1fr}.view-section,.desk-room-section{grid-column:auto}.role-card{flex-direction:column}.role-card button{align-self:flex-start}}
-	.room-name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-	/* The leading kind glyph (# for text, an icon for voice/forum/wiki/…) sits on the name's line. */
-	.room-name > :is(svg, .room-hash) { margin-right: 4px; vertical-align: -2px; color: var(--w-faint, var(--text-secondary)); }
-	.room-name > .room-hash { margin-right: 2px; vertical-align: baseline; }
-	.room-row { gap: 16px; border: 1px solid var(--border-default); }
-	.room-row-off { opacity: 1; }
-	.room-switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; flex: none; border: 0; background: transparent; color: var(--text-secondary); font: inherit; cursor: pointer; }
-	.switch-track { display: inline-block; width: 40px; height: 24px; flex: none; padding: 3px; box-sizing: border-box; border-radius: var(--radius-full); background: var(--text-muted); }
-	.switch-track::after { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--surface-app); transition: transform 150ms ease; }
-	.room-switch[aria-checked="true"] .switch-track, .switch-track.enabled { background: var(--accent-primary); }
-	.room-switch[aria-checked="true"] .switch-track::after, .switch-track.enabled::after { transform: translateX(16px); background: var(--text-on-accent, white); }
-	.room-switch:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+	@container (max-width: 700px) {
+		.reception-body,
+		.desk-overview {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 32px;
+		}
+		.poster-blocks {
+			position: static;
+			display: grid;
+			gap: 8px;
+			width: 100%;
+			margin-top: 16px;
+		}
+		.poster-block {
+			position: static;
+			width: auto !important; /* over the poster's inline place */
+		}
+	}
 </style>

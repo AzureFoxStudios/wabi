@@ -13,7 +13,7 @@ use anyhow::{bail, Context, Result};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{
@@ -38,8 +38,37 @@ pub struct BotRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BotRegistryData {
+pub(crate) struct BotRegistryData {
     bots: HashMap<u64, BotRecord>,
+}
+
+/// Which key a bot has: what the registry notes when it makes one. It tells one key of a
+/// bot from the next and says nothing about the key itself. Never compare it with a clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct KeyMade {
+    created_at_micros: i64,
+    rotated_at_micros: Option<i64>,
+}
+
+impl BotRecord {
+    fn key_made(&self) -> Option<KeyMade> {
+        (self.enabled && !self.token_hash.is_empty())
+            .then_some(KeyMade { created_at_micros: self.created_at_micros, rotated_at_micros: self.rotated_at_micros })
+    }
+
+    fn renew(&mut self, hash: String) {
+        self.token_hash = hash;
+        let now = now_micros();
+        // Two keys of a bot never look like one, whatever the clock says.
+        self.rotated_at_micros = Some(if self.rotated_at_micros == Some(now) { now + 1 } else { now });
+    }
+}
+
+impl BotRegistryData {
+    fn keys_made(&self) -> BTreeMap<u64, KeyMade> {
+        self.bots.values().filter_map(|bot| Some((bot.bot_user_id, bot.key_made()?))).collect()
+    }
 }
 
 #[derive(Clone)]
@@ -52,8 +81,32 @@ pub struct BotRegistry {
     /// its bot credential can classify accounts while a credential change
     /// waits. Never hold this lock across an await.
     bot_ids: Arc<std::sync::RwLock<HashSet<u64>>>,
+    /// Which key each bot that is switched on has. Kept like `bot_ids`, for a change of
+    /// owner: it holds the sign-ins and the owner, so it may not wait for this registry.
+    keys_made: Arc<std::sync::RwLock<BTreeMap<u64, KeyMade>>>,
     healthy: Arc<AtomicBool>,
     operations: crate::instance_operations::InstanceOperations,
+}
+
+/// What `BotRegistry::rotate_if_enabled` did.
+#[derive(PartialEq, Eq)]
+pub enum RotateIfEnabled {
+    /// The new token, returned to the caller exactly once.
+    Rotated(String),
+    /// The owner switched this bot off; nothing changed.
+    SwitchedOff,
+    Unknown,
+}
+
+/// Never prints the token: a log line or a failed test must not hold a key.
+impl std::fmt::Debug for RotateIfEnabled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Rotated(_) => "Rotated(..)",
+            Self::SwitchedOff => "SwitchedOff",
+            Self::Unknown => "Unknown",
+        })
+    }
 }
 
 /// A successful content admission retains this reader until its durable write
@@ -94,38 +147,11 @@ impl BotRegistry {
         let directory = data_dir.into();
         std::fs::create_dir_all(&directory).context("create bot registry directory")?;
         let data_path = directory.join("bots.json");
-        let data = match std::fs::symlink_metadata(&data_path) {
-            Ok(metadata) => {
-                if !metadata.is_file()
-                    || metadata.file_type().is_symlink()
-                    || metadata.len() > 64 * 1024 * 1024
-                {
-                    bail!("bot registry must be a bounded regular file");
-                }
-                let data: BotRegistryData = serde_json::from_slice(&std::fs::read(&data_path)?)
-                    .context("invalid bot registry; refusing to reset credentials")?;
-                for (id, record) in &data.bots {
-                    let valid_hash = record.token_hash.len() == 64
-                        && record
-                            .token_hash
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit());
-                    if *id == 0
-                        || *id != record.bot_user_id
-                        || (!valid_hash && (record.enabled || !record.token_hash.is_empty()))
-                    {
-                        bail!("invalid bot credential record");
-                    }
-                }
-                data
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                BotRegistryData::default()
-            }
-            Err(error) => return Err(error).context("inspect bot registry"),
-        };
+        let data = read_file(&data_path)?;
         let bot_ids: HashSet<u64> = data.bots.keys().copied().collect();
+        let keys_made = Arc::new(std::sync::RwLock::new(data.keys_made()));
         Ok(Self {
+            keys_made,
             data_path,
             inner: Arc::new(RwLock::new(data)),
             bot_ids: Arc::new(std::sync::RwLock::new(bot_ids)),
@@ -180,10 +206,28 @@ impl BotRegistry {
             let Some(record) = data.bots.get_mut(&bot_user_id) else {
                 return Ok(None);
             };
-            record.token_hash = hash;
-            record.rotated_at_micros = Some(now_micros());
+            record.renew(hash);
             record.enabled = true;
             Ok(Some(token))
+        })
+        .await
+    }
+
+    /// Replace a bot's token only while the bot is switched on, checked and
+    /// done under one lock. For keepers. Never switches a bot on; the owner's
+    /// `rotate` still does.
+    pub async fn rotate_if_enabled(&self, bot_user_id: u64) -> Result<RotateIfEnabled> {
+        let token = Self::new_token();
+        let hash = Self::hash_token(&token);
+        self.mutate(move |data| {
+            let Some(record) = data.bots.get_mut(&bot_user_id) else {
+                return Ok(RotateIfEnabled::Unknown);
+            };
+            if !record.enabled || record.token_hash.is_empty() {
+                return Ok(RotateIfEnabled::SwitchedOff);
+            }
+            record.renew(hash);
+            Ok(RotateIfEnabled::Rotated(token))
         })
         .await
     }
@@ -204,6 +248,38 @@ impl BotRegistry {
         .await
     }
 
+    /// The bots whose key is switched off. Waits for the registry: hold no bot
+    /// credential.
+    pub async fn switched_off(&self) -> HashSet<u64> {
+        self.inner.read().await.bots.values().filter(|bot| !bot.enabled).map(|bot| bot.bot_user_id).collect()
+    }
+
+    /// Whether this bot has still the key it was made with. Waits for the registry, as
+    /// `switched_off`.
+    pub(crate) async fn first_key(&self, bot_user_id: u64) -> Option<String> {
+        self.inner.read().await.bots.get(&bot_user_id).filter(|bot| bot.rotated_at_micros.is_none()).map(|bot| bot.token_hash.clone())
+    }
+
+    /// Which key each bot that is switched on has now. Never waits, as `is_bot`.
+    pub(crate) fn keys_made(&self) -> BTreeMap<u64, KeyMade> {
+        self.keys_made.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Every bot that is switched on and still has the key it had then, and the
+    /// fingerprint of that key. Waits for the registry, as `switched_off`.
+    pub(crate) async fn keys_still(&self, then: &BTreeMap<u64, KeyMade>) -> Vec<(u64, String)> {
+        self.inner.read().await.bots.values()
+            .filter(|bot| bot.key_made().is_some_and(|made| then.get(&bot.bot_user_id) == Some(&made)))
+            .map(|bot| (bot.bot_user_id, bot.token_hash.clone())).collect()
+    }
+
+    /// The same for a note that lists no keys: those made before this time, by the clock.
+    pub(crate) async fn keys_older_than(&self, micros: i64) -> Vec<(u64, String)> {
+        self.inner.read().await.bots.values()
+            .filter(|bot| bot.key_made().is_some_and(|made| made.rotated_at_micros.unwrap_or(made.created_at_micros) < micros))
+            .map(|bot| (bot.bot_user_id, bot.token_hash.clone())).collect()
+    }
+
     /// True if `bot_user_id` has a bot account (enabled or disabled). Never
     /// waits on the registry lock, so it is safe under a held
     /// `BotCredentialGuard`. A read that overlaps a create sees the list as it
@@ -213,6 +289,26 @@ impl BotRegistry {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(&bot_user_id)
+    }
+
+    /// Every bot account there is, switched on or not. Never waits on the
+    /// registry lock, as `is_bot`.
+    pub fn ids(&self) -> Vec<u64> {
+        self.bot_ids.read().unwrap_or_else(PoisonError::into_inner).iter().copied().collect()
+    }
+
+    /// Whether the owner has this bot's key switched on. Waits on the registry
+    /// lock: never call it under a held `BotCredentialGuard`.
+    pub(crate) async fn is_enabled(&self, bot_user_id: u64) -> bool {
+        self.inner.read().await.bots.get(&bot_user_id).is_some_and(|record| record.enabled)
+    }
+
+    /// The fingerprint a new connection for this bot is tied to; `None` while the bot
+    /// is switched off. Waits on the registry lock, as `is_enabled`.
+    pub(crate) async fn fingerprint(&self, bot_user_id: u64) -> Option<String> {
+        let guard = self.inner.read().await;
+        let record = guard.bots.get(&bot_user_id).filter(|record| record.enabled && !record.token_hash.is_empty())?;
+        self.healthy.load(Ordering::Acquire).then(|| record.token_hash.clone())
     }
 
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.
@@ -240,6 +336,17 @@ impl BotRegistry {
         fingerprint: &str,
     ) -> Option<BotCredentialGuard> {
         let guard = self.inner.clone().read_owned().await;
+        self.admitted(guard, user_id, fingerprint)
+    }
+
+    /// `admit_fingerprint` without waiting. The outer `None`: the registry is being
+    /// changed, or somebody waits to change it.
+    pub(crate) fn try_admit_fingerprint(&self, user_id: u64, fingerprint: &str) -> Option<Option<BotCredentialGuard>> {
+        let guard = self.inner.clone().try_read_owned().ok()?;
+        Some(self.admitted(guard, user_id, fingerprint))
+    }
+
+    fn admitted(&self, guard: tokio::sync::OwnedRwLockReadGuard<BotRegistryData>, user_id: u64, fingerprint: &str) -> Option<BotCredentialGuard> {
         if !self.healthy.load(Ordering::Acquire) || fingerprint.len() != 64 {
             return None;
         }
@@ -255,9 +362,9 @@ impl BotRegistry {
         Arc::strong_count(&self.inner)
     }
 
-    /// Test probe: true while a held bot credential (a reader) or a writer
-    /// holds the registry. Read-only; changes no admission.
-    #[doc(hidden)]
+    /// True while a held bot credential (a reader) or a writer holds the
+    /// registry. Never waits and changes no admission. A pause looks at it to
+    /// see whether an admitted bot write is still running.
     pub fn credential_write_blocked(&self) -> bool {
         self.inner.try_write().is_err()
     }
@@ -280,6 +387,8 @@ impl BotRegistry {
             *guard = candidate;
             let ids: HashSet<u64> = guard.bots.keys().copied().collect();
             *registry.bot_ids.write().unwrap_or_else(PoisonError::into_inner) = ids;
+            *registry.keys_made.write().unwrap_or_else(PoisonError::into_inner) = guard.keys_made();
+            crate::room_news::changed();
             Ok(response)
         }).await.context("bot credential publication task failed")?
     }
@@ -324,6 +433,40 @@ impl BotRegistry {
             }
         }
         result
+    }
+}
+
+/// What `bots.json` holds; nothing when there is none.
+pub(crate) fn read_file(path: &std::path::Path) -> Result<BotRegistryData> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_file()
+                || metadata.file_type().is_symlink()
+                || metadata.len() > 64 * 1024 * 1024
+            {
+                bail!("bot registry must be a bounded regular file");
+            }
+            let data: BotRegistryData = serde_json::from_slice(&std::fs::read(path)?)
+                .context("invalid bot registry; refusing to reset credentials")?;
+            for (id, record) in &data.bots {
+                let valid_hash = record.token_hash.len() == 64
+                    && record
+                        .token_hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit());
+                if *id == 0
+                    || *id != record.bot_user_id
+                    || (!valid_hash && (record.enabled || !record.token_hash.is_empty()))
+                {
+                    bail!("invalid bot credential record");
+                }
+            }
+            Ok(data)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(BotRegistryData::default())
+        }
+        Err(error) => return Err(error).context("inspect bot registry"),
     }
 }
 
@@ -445,6 +588,45 @@ mod tests {
         assert_eq!(reg.authenticate(&rotated).await, None);
         assert!(reg.rotate(999).await.unwrap().is_none());
         assert!(!reg.disable(999).await.unwrap());
+    }
+
+    /// A keeper's key renewal must never undo the owner's "off", in whichever
+    /// order the two arrive.
+    #[tokio::test]
+    async fn rotate_if_enabled_never_switches_a_bot_on() {
+        let directory = tempfile::tempdir().unwrap();
+        let reg = BotRegistry::new_persistent(directory.path()).unwrap();
+        let (old, _) = reg.create(7).await.unwrap();
+        reg.disable(7).await.unwrap();
+        assert_eq!(reg.rotate_if_enabled(7).await.unwrap(), RotateIfEnabled::SwitchedOff);
+        assert_eq!(reg.authenticate(&old).await, None);
+        assert!(!reg.is_enabled(7).await);
+
+        let (first, _) = reg.create(8).await.unwrap();
+        let RotateIfEnabled::Rotated(second) = reg.rotate_if_enabled(8).await.unwrap() else {
+            panic!("a bot that is on gets a new key");
+        };
+        assert_eq!(reg.authenticate(&second).await, Some(8));
+        assert_eq!(reg.authenticate(&first).await, None);
+        assert_eq!(reg.rotate_if_enabled(99).await.unwrap(), RotateIfEnabled::Unknown);
+        assert!(!reg.is_bot(99).await);
+
+        for id in 100..150 {
+            reg.create(id).await.unwrap();
+            let (disabled, renewed) = if id % 2 == 0 {
+                tokio::join!(reg.disable(id), reg.rotate_if_enabled(id))
+            } else {
+                let (renewed, disabled) = tokio::join!(reg.rotate_if_enabled(id), reg.disable(id));
+                (disabled, renewed)
+            };
+            assert!(disabled.unwrap());
+            if let RotateIfEnabled::Rotated(token) = renewed.unwrap() {
+                assert_eq!(reg.authenticate(&token).await, None, "round {id}");
+            }
+            assert!(!reg.is_enabled(id).await, "round {id}: switched back on");
+        }
+        let reopened = BotRegistry::new_persistent(directory.path()).unwrap();
+        assert!(!reopened.is_enabled(7).await && !reopened.is_enabled(149).await);
     }
 
     #[tokio::test]

@@ -26,13 +26,13 @@ try {
 	// fixture inherits Kit's generated tsconfig, which needs a full app sync.
 	for (const relative of [
 		'src/lib/components/ReaderTabImpl.svelte', 'src/lib/components/ReaderImportSheet.svelte',
-		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/readerDocumentScope.ts',
+		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
 		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
 		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/readerCode.ts',
-		'src/lib/prism.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css',
+		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css',
 		// The Reader says its words through the catalog, so the fixture carries the real i18n module.
-		'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
+		'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
 	]) {
 		await mkdir(path.dirname(path.join(fixture, relative)), { recursive: true });
 		await copyFile(path.join(frontend, relative), path.join(fixture, relative));
@@ -42,7 +42,8 @@ try {
 	} }));
 	await writeFile(path.join(fixture, 'environment.js'), 'export const browser = true; export const dev = true; export const building = false;');
 	await writeFile(path.join(fixture, 'serverUrl.js'), `import { writable } from 'svelte/store'; export const activeServerUrl = writable(''); export const getServerUrl = () => location.origin;`);
-	await writeFile(path.join(fixture, 'authSession.js'), 'export const getAuthToken = () => null; export const getGuestSessionId = () => null; export const getStoredDbUserId = () => null;');
+	await writeFile(path.join(fixture, 'uploadLinkStore.js'), 'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
+	await writeFile(path.join(fixture, 'authSession.js'), 'export const getAuthToken = () => null; export const getGuestSessionId = () => null; export const getStoredDbUserId = () => null; export const onAuthSessionCleared = () => () => {};');
 	await writeFile(path.join(fixture, 'tabQueue.js'), 'export const mobileTabQueue = { openAddonTab() {} };');
 	await writeFile(path.join(fixture, 'channelStore.js'), `import { writable } from 'svelte/store'; export const currentChannel = writable('general'); export const channels = writable([]);`);
 	await writeFile(path.join(fixture, 'loreWorkspace.js'), 'export const openLoreSurface = () => {};');
@@ -75,13 +76,17 @@ try {
 		resolve: { dedupe: ['svelte'], alias: [
 			{ find: '$app/environment', replacement: path.join(fixture, 'environment.js') },
 			{ find: '$lib/serverUrl', replacement: path.join(fixture, 'serverUrl.js') },
+			{ find: '$lib/fileLinks/uploadLinkStore', replacement: path.join(fixture, 'uploadLinkStore.js') },
 			{ find: '$lib/authSession', replacement: path.join(fixture, 'authSession.js') },
 			{ find: '$lib/mobileTabQueue', replacement: path.join(fixture, 'tabQueue.js') },
 			{ find: '$lib/channelStore', replacement: path.join(fixture, 'channelStore.js') },
 			{ find: '$lib/loreWorkspace', replacement: path.join(fixture, 'loreWorkspace.js') },
 			{ find: '$lib', replacement: path.join(fixture, 'src/lib') }
 		] },
-		optimizeDeps: { rolldownOptions: { tsconfig: false } },
+		// Its own cache, and every package found before the page loads: Vite otherwise reloads a page
+		// for a late one, and a neighbouring check could be rebuilding the shared cache.
+		cacheDir: path.join(fixture, '.vite'),
+		optimizeDeps: { entries: ['main.js', 'src/**/*.{ts,svelte}'], rolldownOptions: { tsconfig: false } },
 		server: { host: '127.0.0.1', port: 0, fs: { allow: [frontend] } },
 		logLevel: 'warn'
 	});

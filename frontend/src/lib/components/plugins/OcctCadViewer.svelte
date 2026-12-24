@@ -1,5 +1,10 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
+	import { loadGltfExporter, loadThree } from '$lib/threeEngine';
 	import { onDestroy, untrack } from 'svelte';
+	import PreviewState from '$lib/components/cad/PreviewState.svelte';
+	import { _ } from '$lib/i18n';
 	import ModelViewer3D from './ModelViewer3D.svelte';
 
 	let {
@@ -18,7 +23,6 @@
 		hideUi?: boolean;
 	} = $props();
 
-	const THREE_BASE = 'https://esm.sh/three@0.181.1';
 	const MAX_SOURCE_BYTES = 60 * 1024 * 1024;
 	const IMPORT_TIMEOUT_MS = 90_000;
 
@@ -61,7 +65,7 @@
 
 	function revokePreview(): void {
 		if (!previewSrc) return;
-		URL.revokeObjectURL(previewSrc);
+		revokeLocalFileUrl(previewSrc);
 		previewSrc = '';
 	}
 
@@ -85,7 +89,7 @@
 	}
 
 	async function fetchSource(source: string, signal: AbortSignal): Promise<ArrayBuffer> {
-		const response = await fetch(source, { signal });
+		const response = await fetchUpload(source, { signal });
 		if (!response.ok) throw new Error(`Could not load ${sourceLabel} (${response.status}).`);
 		const declared = Number(response.headers.get('content-length') || 0);
 		if (declared > MAX_SOURCE_BYTES) throw new Error(`${sourceLabel} is larger than Wabi's 60 MB browser import limit.`);
@@ -115,7 +119,7 @@
 				if (event.data?.id !== id) return;
 				finish(null, event.data);
 			});
-			worker.addEventListener('error', (event: ErrorEvent) => finish(new Error(event.message || 'OpenCascade worker failed.')), { once: true });
+			worker.addEventListener('error', (event: ErrorEvent) => finish(new Error(event.message || $_('model_viewer.engine_missing'))), { once: true });
 			worker.postMessage({ id, format, buffer }, [buffer]);
 		});
 	}
@@ -220,11 +224,7 @@
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 			if (!parsed.ok) throw new Error(parsed.error || `OpenCascade could not import this ${sourceLabel} file.`);
 
-			const loadModule = async (url: string): Promise<any> => import(/* @vite-ignore */ url);
-			const [THREE, { GLTFExporter }] = await Promise.all([
-				loadModule(THREE_BASE),
-				loadModule(`${THREE_BASE}/examples/jsm/exporters/GLTFExporter`)
-			]);
+			const [THREE, GLTFExporter] = await Promise.all([loadThree(), loadGltfExporter()]);
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 			root = buildScene(parsed, THREE);
 			root.name ||= sourceName;
@@ -234,7 +234,7 @@
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 			if (!(exported instanceof ArrayBuffer)) throw new Error(`${sourceLabel} import did not produce a binary glTF preview.`);
 			revokePreview();
-			previewSrc = URL.createObjectURL(new Blob([exported], { type: 'model/gltf-binary' }));
+			previewSrc = localFileUrl(new Blob([exported], { type: 'model/gltf-binary' }));
 		} catch (reason) {
 			if (requestGeneration === generation && !controller.signal.aborted) {
 				error = reason instanceof Error ? reason.message : `Could not import this ${sourceLabel} model.`;
@@ -277,37 +277,53 @@
 	});
 </script>
 
-<div class="occt-adapter" class:full-bleed={fullBleed} style={`--viewer-height:${Math.max(220, height)}px`}>
+<div class="adapter" class:full-bleed={fullBleed} style={`--viewer-height:${Math.max(220, height)}px`}>
 	{#if !started}
-		<button class="activate" type="button" onclick={start}>
-			<strong>Activate {sourceLabel} preview</strong>
-			<span>{fileName} · OpenCascade runs in a worker, then Wabi opens the result in its normal 3D workspace</span>
-		</button>
+		<PreviewState mode="start" title={$_('occt.activate', { values: { format: sourceLabel } })} detail={`${fileName} · ${$_('occt.activate_hint')}`} onstart={start} />
 	{:else if previewSrc}
 		<ModelViewer3D src={previewSrc} fileName={previewFileName} {height} {fullBleed} lazyLoad={false} bind:hideUi onRetry={retry} />
-		{#if !hideUi}<span class="source-badge" title={fileName}>{sourceLabel} source · OpenCascade WASM</span>{/if}
+		{#if !hideUi}<span class="source" title={fileName}>{sourceLabel} · OpenCascade</span>{/if}
+	{:else if error}
+		<PreviewState mode="error" title={$_('occt.unavailable', { values: { format: sourceLabel } })} detail={error} onretry={retry} />
 	{:else}
-		<div class="status" class:error={!!error} role={error ? 'alert' : 'status'}>
-			{#if error}
-				<strong>{sourceLabel} preview unavailable</strong>
-				<span>{error}</span>
-				<button type="button" onclick={retry}>Retry import</button>
-			{:else}
-				<strong>Preparing {sourceLabel} preview…</strong>
-				<span>{converting ? 'OpenCascade is tessellating CAD geometry off the UI thread.' : 'Starting importer…'}</span>
-			{/if}
-		</div>
+		<PreviewState mode="busy" title={$_('occt.preparing', { values: { format: sourceLabel } })} detail={converting ? $_('occt.reading') : $_('three_mf.starting')} />
 	{/if}
 </div>
 
 <style>
-	.occt-adapter { position:relative;min-width:0;height:var(--viewer-height);min-height:220px;background:#0f1218;color:var(--text-heading,#e7efef);overflow:hidden; }
-	.occt-adapter.full-bleed { flex:1;height:auto;min-height:0;display:flex;flex-direction:column; }
-	.occt-adapter.full-bleed > :global(*) { flex:1;min-height:0; }
-	.activate,.status { width:100%;height:100%;min-height:220px;border:0;background:radial-gradient(circle at 25% 20%,rgba(98,168,156,.16),transparent 45%),#10191d;color:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:20px;text-align:center; }
-	.activate { cursor:pointer; }.activate strong,.status strong { font-size:13px; }.activate span,.status span { color:var(--text-muted,#a9b9bc);font-size:10px;line-height:1.45;max-width:520px; }
-	.status.error { color:var(--text-danger,#e5b589); }.status.error strong { color:var(--text-heading,#e7efef); }
-	.status button { margin-top:4px;border:1px solid var(--border-subtle,#43535a);border-radius:6px;background:var(--surface-raised,#26343a);color:var(--text-heading,#e7efef);font:inherit;font-size:10px;padding:6px 10px;cursor:pointer; }
-	.source-badge { position:absolute;right:10px;bottom:10px;z-index:5;max-width:min(360px,calc(100% - 20px));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 7px;border:1px solid rgba(130,155,160,.25);border-radius:6px;background:rgba(10,17,22,.82);color:var(--text-muted,#a9b9bc);font-size:9px;pointer-events:none; }
-	button:focus-visible { outline:2px solid var(--accent-primary-color,#78c7b8);outline-offset:2px; }
+	.adapter {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		height: var(--viewer-height);
+		min-height: 220px;
+		overflow: hidden;
+	}
+	.adapter.full-bleed {
+		flex: 1;
+		height: auto;
+		min-height: 0;
+	}
+	.adapter > :global(*) {
+		flex: 1;
+		min-height: 0;
+	}
+	.adapter > .source {
+		position: absolute;
+		z-index: 5;
+		right: 12px;
+		bottom: 12px;
+		overflow: hidden;
+		max-width: min(360px, calc(100% - 24px));
+		padding: 4px 8px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-sm);
+		background: var(--w-bg2);
+		color: var(--w-mute);
+		font: var(--w-t-mono);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		pointer-events: none;
+	}
 </style>

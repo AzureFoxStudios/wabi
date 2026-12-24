@@ -21,6 +21,8 @@ import {
 	normalizeElements,
 	pushUndo,
 	type UndoEntry,
+	carryOthersChanges,
+	stepChanges,
 	type BoardDocument
 } from './boardUndo';
 import * as elemOps from './boardElements';
@@ -129,9 +131,6 @@ export function setPatchListener(fn: PatchListener | null): void {
 }
 
 function notifyPatch(type: PatchType, payload: unknown): void {
-	if (type === 'replace' || type.startsWith('layer:')) {
-		bumpVersion();
-	}
 	const listener = _patchListeners.get(_activeBoardId);
 	if (listener) listener(type, payload);
 }
@@ -178,8 +177,9 @@ function setDocument(doc: WhiteboardDocument): void {
 				zoom: Number.isFinite(doc.viewport?.zoom) ? doc.viewport!.zoom : 1
 			},
 			selection: new Set<string>(),
-			undoStack: [],
-			redoStack: [],
+			// The same board as others left it: this person's own steps can still be taken back.
+			undoStack: s.boardId === (doc.boardId || s.boardId) ? carryOthersChanges(s.undoStack, s, { elements, layers }) : [],
+			redoStack: s.boardId === (doc.boardId || s.boardId) ? carryOthersChanges(s.redoStack, s, { elements, layers }) : [],
 			isDirty: false
 		};
 	});
@@ -210,12 +210,10 @@ function setStyle(partial: Partial<BoardStyle>): void {
 
 function setCanvasBgColor(color: string | undefined): void {
 	activeStore().update((s) => ({ ...s, canvasBgColor: color, isDirty: true }));
-	bumpVersion();
 }
 
 function setWhiteboardPolicy(policy: WhiteboardPolicy): void {
 	activeStore().update((s) => ({ ...s, policy: { ...policy }, isDirty: true }));
-	bumpVersion();
 }
 
 function pushHistoryCheckpoint(): void {
@@ -224,45 +222,50 @@ function pushHistoryCheckpoint(): void {
 
 function addElement(el: BoardElement): void {
 	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch)));
-	bumpVersion();
+}
+
+/** Put a pasted or dropped element on the layer made for it. Those layers are locked from the start. */
+function placeImport(el: BoardElement): void {
+	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch, true)));
 }
 
 function updateElement(id: string, partial: Partial<BoardElement>, options: elemOps.UpdateElementOptions = {}): void {
 	activeStore().update((s) => fromState(s, elemOps.updateElement(toState(s), id, partial, options, notifyPatch)));
-	bumpVersion();
 }
 
 function updateElementsBatch(entries: Array<{ id: string; partial: Partial<BoardElement> }>, options: elemOps.UpdateElementOptions = {}): void {
 	if (entries.length === 0) return;
 	activeStore().update((s) => fromState(s, elemOps.updateElementsBatch(toState(s), entries, options, notifyPatch)));
-	bumpVersion();
 }
 
 function deleteElements(ids: string[]): void {
 	activeStore().update((s) => fromState(s, elemOps.deleteElements(toState(s), ids, notifyPatch)));
-	bumpVersion();
 }
 
 function reorderElement(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
 	activeStore().update((s) => fromState(s, elemOps.reorderElement(toState(s), id, dir, notifyPatch)));
-	bumpVersion();
 }
 
 function duplicateElements(ids: string[]): void {
 	activeStore().update((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
-	bumpVersion();
+}
+
+/** A change that came from somebody else: it stays when this person steps back. */
+function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
+	const next = fromState(s, partial);
+	return { ...next, undoStack: carryOthersChanges(s.undoStack, s, next), redoStack: carryOthersChanges(s.redoStack, s, next) };
 }
 
 function addElementSilent(el: BoardElement): void {
-	activeStore().update((s) => fromState(s, elemOps.addElementSilent(toState(s), el)));
+	activeStore().update((s) => fromOthers(s, elemOps.addElementSilent(toState(s), el)));
 }
 
 function updateElementSilent(id: string, partial: Partial<BoardElement>): void {
-	activeStore().update((s) => fromState(s, elemOps.updateElementSilent(toState(s), id, partial)));
+	activeStore().update((s) => fromOthers(s, elemOps.updateElementSilent(toState(s), id, partial)));
 }
 
 function deleteElementsSilent(ids: string[]): void {
-	activeStore().update((s) => fromState(s, elemOps.deleteElementsSilent(toState(s), ids)));
+	activeStore().update((s) => fromOthers(s, elemOps.deleteElementsSilent(toState(s), ids)));
 }
 
 function ensureLayer(layer: Partial<WhiteboardLayer> & { id?: string; name?: string }): WhiteboardLayer {
@@ -389,6 +392,15 @@ function zoomTo(zoom: number, cx: number, cy: number): void {
 	activeStore().update((s) => fromState(s, vpOps.zoomTo(toState(s), zoom, cx, cy)));
 }
 
+/** Others see a step back at once, as the single changes it is. */
+function tellStep(before: BoardElement[], after: BoardElement[]): void {
+	const { made, changed, gone } = stepChanges(before, after);
+	if (gone.length) notifyPatch('delete', { ids: gone });
+	for (const element of made) notifyPatch('create', element);
+	for (const element of changed) notifyPatch('update', { id: element.id, changes: element });
+	notifyPatch('replace', { document: null });
+}
+
 function undo(): void {
 	activeStore().update((s) => {
 		if (s.undoStack.length === 0) return s;
@@ -400,7 +412,7 @@ function undo(): void {
 			activeLayerId: s.activeLayerId,
 			estimatedBytes: 0
 		};
-		notifyPatch('replace', { document: null });
+		tellStep(s.elements, entry.elements);
 		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: stack, redoStack: [...s.redoStack, redoEntry], isDirty: true };
 	});
 }
@@ -416,7 +428,7 @@ function redo(): void {
 			activeLayerId: s.activeLayerId,
 			estimatedBytes: 0
 		};
-		notifyPatch('replace', { document: null });
+		tellStep(s.elements, entry.elements);
 		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: [...s.undoStack, undoEntry], redoStack: stack, isDirty: true };
 	});
 }
@@ -453,10 +465,15 @@ function markClean(): void {
 	activeStore().update((s) => ({ ...s, isDirty: false }));
 }
 
-function bumpVersion(): void {
-	activeStore().update((s) => ({ ...s, version: s.version + 1 }));
+/** Draw the board again when a picture it was waiting for has loaded. Nothing in it changed. */
+function repaint(): void {
+	activeStore().update((s) => ({ ...s }));
 }
 
+/**
+ * The version is the server's. A save repeats the number it last gave and is refused with any
+ * other, so nothing here may count it up.
+ */
 function setVersion(version: number): void {
 	activeStore().update((s) => ({ ...s, version }));
 }
@@ -487,6 +504,7 @@ export const boardStore = {
 	setWhiteboardPolicy,
 	pushHistoryCheckpoint,
 	addElement,
+	placeImport,
 	updateElement,
 	updateElementsBatch,
 	deleteElements,
@@ -525,6 +543,6 @@ export const boardStore = {
 	getDocument,
 	getSnapshotDocument,
 	markClean,
-	bumpVersion,
+	repaint,
 	setVersion
 };

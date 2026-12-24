@@ -28,6 +28,11 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # The test programs of the whole workspace, with debug details, no longer fit on
+    # the runner's disk: the backup inbox then rightly answers "Insufficient Storage"
+    # and its test fails. A failing test still names its file and line.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -48,9 +53,17 @@ jobs:
       - name: Reject tracked operator state
         run: python3 scripts/check-runtime-files.py
 
-      # Shared Media Node controller is intentionally Python-stdlib-only.
-      - name: Shared Media Node controller tests
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      # Shared Media Node controller is intentionally Python-stdlib-only. The tests
+      # of scripts/setup-forWindows.ps1 need PowerShell 7 and are skipped without
+      # it, so the step stops by itself when the runner has none.
+      - name: Shared Media Node controller and set-up script tests
+        run: |
+          if ! WABI_TEST_PWSH="$(command -v pwsh)"; then
+            echo "::error::pwsh (PowerShell 7) is not on this runner, so the tests of scripts/setup-forWindows.ps1 would be skipped."
+            exit 1
+          fi
+          export WABI_TEST_PWSH
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
       # --- Frontend: install from committed lockfile, then test + type-check ---
       - name: Install frontend deps
@@ -84,6 +97,11 @@ jobs:
           STATIC_BUILD=1 npm run build
           test -f build/index.html
 
+      # docs/plans/2026-12-23-first-visit.md: a page that loads much more again is noticed here.
+      - name: Size of the first visit
+        working-directory: frontend
+        run: node scripts/check-first-visit.mjs
+
       # --- Compile smoke after generating the assets required by wabi-server ---
       - name: Cargo check
         run: cargo check --workspace
@@ -100,6 +118,9 @@ jobs:
 
       - name: Disposable Authority timed retention and restart
         run: node scripts/authority-retention-smoke.mjs --binary target/debug/wabi-server
+
+      - name: A room shows the same messages after a restart
+        run: node scripts/authority-message-restart-smoke.mjs --binary target/debug/wabi-server
 
       # ------------------------------------------------------------------
       # Placeholder: future "deploy to a test box + smoke wabi.chat"
@@ -192,10 +213,17 @@ jobs:
 
       # The Lore integration tests are feature-gated (#![cfg(feature = "wabi-lore")]),
       # so `cargo test --workspace` compiles them to nothing. Run each file here.
+      # test_ci_workflow_jobs.py fails when a file with such a test is missing.
       # wabi_sync_contract.rs runs the wabi-sync client against the real router.
       - name: Lore integration tests
         run: |
-          for file in core/crates/wabi-server/tests/lore_*.rs core/crates/wabi-server/tests/wabi_sync_contract.rs; do
+          for file in core/crates/wabi-server/tests/lore_*.rs \
+            core/crates/wabi-server/tests/attack_closing_contract.rs \
+            core/crates/wabi-server/tests/ai_space_lore_contract.rs \
+            core/crates/wabi-server/tests/authz_default_deny_contract.rs \
+            core/crates/wabi-server/tests/bots_paused_contract.rs \
+            core/crates/wabi-server/tests/server_rules_contract.rs \
+            core/crates/wabi-server/tests/wabi_sync_contract.rs; do
             cargo test --locked -p wabi-server --features wabi-lore --test "$(basename "$file" .rs)"
           done
 

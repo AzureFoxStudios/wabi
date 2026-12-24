@@ -1,0 +1,145 @@
+// A walk through a group call: who rings, who comes in late, camera, screen, mute, leaving, reloading, and
+// somebody removed from the group or banned during the call.
+// Real browser pages, made-up cameras and microphones and an empty server of its own.
+//   node scripts/group-call-walk-browser-smoke.mjs
+// WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { callWalk, startCallLab, until } from './call-lab.mjs';
+
+const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
+const lab = await startCallLab(chromium, { mode });
+const { step, person, everybody, state, quiet, ringing, decline, silenced, end } = callWalk(lab, mode);
+
+try {
+	const ann = await person('team_ann'), bob = await person('team_bob'), cat = await person('team_cat'), dan = await person('team_dan');
+	const team = [ann, bob, cat];
+	const { channelId } = await ann.request('create-group', { groupName: 'Walk group', userIds: [bob.stable, cat.stable, dan.stable] }, 'group-operation-result');
+	const start = (one, video = false) => one.call('startGroupCall', channelId, 'Walk group', video, { invitees: [...new Map(everybody.map((other) => [other.stable, other.name]))].filter(([id]) => id !== one.stable).map(([stableUserId, username]) => ({ stableUserId, username })) });
+	const inCall = (one, why) => state(one, { inCall: true, mode: 'group', session: `group:${channelId}` }, why);
+	const hears = (one, others, why) => Promise.all(others.map((other) => one.hearsInGroup(other, true, why)));
+	for (const one of [...team, dan]) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => {
+		const { channels } = await import('/src/lib/channelStore.ts');
+		let list; channels.subscribe((next) => { list = next; })();
+		return list.some((channel) => channel.id === id);
+	}, channelId));
+
+	await step('the starter gives up: every phone stops ringing', async () => {
+		await start(ann);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await ann.incoming.getByRole('button', { name: 'Cancel' }).click();
+		for (const one of [bob, cat, dan]) await quiet(one, 'after the starter gave up');
+		await lab.ended(ann);
+	});
+	await step('the starter stops ringing one person', async () => {
+		await start(ann);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await ann.call('stopGroupCallRingingTarget', dan.stable);
+		await quiet(dan, 'after ann stopped ringing dan');
+		await state(bob, { incoming: ann.stable }, 'who still rings');
+		await ann.hangUp(); await lab.ended(ann);
+		for (const one of [bob, cat]) await quiet(one, 'after ann hung up');
+	});
+	await step('somebody leaves while another one is still asked for the microphone: they do not come back on screen', async () => {
+		await start(ann);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await decline(bob); await dan.answer();
+		for (const one of [ann, dan]) await inCall(one, 'after dan answered');
+		await cat.page.evaluate(() => {
+			const media = navigator.mediaDevices, ask = media.getUserMedia.bind(media);
+			media.getUserMedia = async (...wanted) => { await new Promise((allow) => { window.__allow = allow; }); media.getUserMedia = ask; return ask(...wanted); };
+		});
+		await cat.answer();
+		await until('cat is asked for the microphone', () => cat.page.evaluate(() => Boolean(window.__allow)));
+		await until('dan reaches out to cat', () => dan.page.evaluate(() => window.__peers.some((pc) => pc.signalingState === 'have-local-offer')));
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await dan.hangUp(); await lab.ended(dan);
+		await until('ann sees dan leave', async () => !(await ann.inGroup(channelId)).includes(dan.stable) || await ann.inGroup(channelId));
+		await cat.page.evaluate(() => window.__allow());
+		await inCall(cat, 'after allowing the microphone');
+		await cat.hearsInGroup(ann, true, 'after allowing the microphone'); await ann.hearsInGroup(cat, true, 'after cat came in');
+		for (const one of [ann, cat]) assert.ok(!(await one.inGroup(channelId)).includes(dan.stable), `${one.name} still shows dan`);
+		await cat.hangUp(); await ann.hangUp(); await lab.ended(ann, cat);
+	});
+	// Direct connections are addressed to a person, not a device, so with "Direct only" two devices of one
+	// person cannot both be in a group call. That was so before; it is written down, not tried.
+	if (mode !== 'p2p-only') await step('two devices of one person answer at the same moment: nobody is left behind in the call', async () => {
+		const other = await person('team_bob', { account: bob.account });
+		await start(ann);
+		for (const one of [bob, other]) await ringing(one, ann);
+		// Not with the button: on the slower device it is gone as soon as the other one has answered.
+		await Promise.all([bob, other].map((one) => one.call('answerCall', ann.stable, false, { channelId, channelName: 'Walk group' })));
+		for (const one of [bob, other]) await inCall(one, 'after answering on both devices');
+		await inCall(ann, 'after bob answered twice'); await ann.hearsInGroup(bob, true, 'after bob answered twice');
+		for (const one of [bob, other]) await one.hangUp();
+		await until('ann is alone', async () => !(await ann.inGroup(channelId)).includes(bob.stable) || await ann.inGroup(channelId));
+		await ann.hangUp(); await lab.ended(ann); await other.context.close();
+		for (const one of [cat, dan]) if ((await one.state()).incoming) await decline(one);
+	});
+	await step('a group rings everybody; one declines, two answer, three talk', async () => {
+		await start(ann);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await decline(dan); await quiet(dan, 'after declining the group call');
+		await bob.answer(); await inCall(bob, 'after answering'); await inCall(ann, 'after bob answered');
+		await cat.answer(); await inCall(cat, 'after answering');
+		for (const one of team) await hears(one, team.filter((other) => other !== one), 'three in the call');
+	});
+	await step('camera and screen reach everybody in the group', async () => {
+		await bob.camera();
+		for (const one of [ann, cat]) await one.seesInGroup(bob, 'camera', true, 'after bob switched the camera on');
+		await cat.camera();
+		for (const one of [ann, bob]) await one.seesInGroup(cat, 'camera', true, 'after cat switched the camera on too');
+		await bob.camera();
+		for (const one of [ann, cat]) await one.seesInGroup(bob, 'camera', false, 'after bob switched the camera off');
+		await ann.call('startScreenShare');
+		for (const one of [bob, cat]) await one.seesInGroup(ann, 'screen', true, 'while ann shares the screen');
+		await ann.call('stopScreenShare');
+		for (const one of [bob, cat]) await one.seesInGroup(ann, 'screen', false, 'after ann stopped sharing');
+	}, { fresh: false });
+	await step('mute in the group', async () => {
+		await bob.press('toggleMute');
+		await Promise.all([ann, cat].map((one) => one.hearsInGroup(bob, false, 'while bob is muted')));
+		await bob.press('toggleMute');
+		await Promise.all([ann, cat].map((one) => one.hearsInGroup(bob, true, 'after bob unmuted')));
+	}, { fresh: false });
+	await step('joining later: the one who declined comes in', async () => {
+		await start(dan);
+		await inCall(dan, 'after joining later');
+		await hears(dan, team, 'after joining later'); for (const one of team) await hears(one, [dan], 'after dan joined later');
+	}, { fresh: false });
+	await step('the one who started it leaves; the others go on', async () => {
+		await ann.hangUp(); await lab.ended(ann);
+		await hears(bob, [cat, dan], 'after ann left'); await hears(cat, [bob], 'after ann left');
+	}, { fresh: false });
+	await step('reloading leaves the group call; the others go on; coming back works', async () => {
+		await cat.page.reload(); await cat.ready(); await quiet(cat, 'after reloading');
+		await hears(bob, [dan], 'after cat reloaded');
+		await start(cat); await inCall(cat, 'after coming back');
+		await hears(cat, [bob, dan], 'after coming back'); await hears(bob, [cat], 'after cat came back');
+	}, { fresh: false });
+	await step('removed from the group during the call: out at once, the others go on', async () => {
+		const expectedRevision = await ann.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id), channelId);
+		await ann.request('kick-group-member', { channelId, targetUserId: cat.stable, expectedRevision }, 'group-operation-result');
+		await quiet(cat, 'after being removed');
+		await until('cat has no connection left', () => cat.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')));
+		await hears(bob, [dan], 'after cat was removed');
+		await start(cat).catch(() => undefined); // refused
+		await quiet(cat, 'after trying to come back');
+		await until('nobody shows cat in the call', async () => !(await bob.inGroup(channelId)).includes(cat.stable) || await bob.inGroup(channelId));
+	}, { fresh: false });
+	await step('banned during a group call: out at once, the others go on', async () => {
+		await ringing(ann, cat); // cat came back and that rang everybody who had left
+		await ann.answer(); await inCall(ann, 'after answering again');
+		await hears(ann, [bob, dan], 'with ann again');
+		await ann.emit('admin-ban-user', { targetUserId: dan.account.id, reason: 'walk' });
+		await until('nobody shows dan in the call', async () => !(await bob.inGroup(channelId)).includes(dan.stable) || await bob.inGroup(channelId));
+		await silenced(dan);
+		await hears(ann, [bob], 'after dan was banned'); await hears(bob, [ann], 'after dan was banned');
+	}, { fresh: false });
+	await step('the last two leave, one by closing the tab', async () => {
+		await bob.context.close();
+		await until('ann is alone', async () => (await ann.inGroup(channelId)).filter((id) => id !== ann.stable).length === 0 || await ann.inGroup(channelId));
+		await ann.hangUp(); await lab.ended(ann);
+	});
+} finally { await lab.stop(); }
+end();

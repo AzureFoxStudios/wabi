@@ -6,9 +6,10 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openWorkspace, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-planner-ui-');
@@ -45,9 +46,11 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
+	const consoleErrors = [];
+	page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
 	await page.addInitScript(({ backend, account }) => {
 		if (sessionStorage.getItem('planner-fixture-seeded')) return;
 		sessionStorage.setItem('planner-fixture-seeded', '1');
@@ -67,10 +70,10 @@ try {
 	}
 	await openPlanner();
 	const center = page.locator('.chat-surface .planner-account');
-	await center.getByRole('button', { name: 'Add calendar event', exact: true }).click();
+	await page.getByRole('button', { name: 'New event', exact: true }).click(); // in the stage header
 	await page.getByPlaceholder('Event title', { exact: true }).fill('Account A appointment');
 	await page.getByRole('button', { name: 'Create Event', exact: true }).click();
-	await page.waitForFunction(async () => !(await import('/src/lib/business/deviceStorage.ts')).capturePlannerSession().session.dirty);
+	await waitForState(page, async () => !(await import('/src/lib/business/deviceStorage.ts')).capturePlannerSession().session.dirty);
 	const original = await page.evaluate(async () => (await import('/src/lib/business/snapshot.ts')).getBusinessDataSnapshot());
 	assert.equal(original.calendarEvents.length, 1);
 	assert.equal(original.calendarEvents[0].title, 'Account A appointment');
@@ -80,7 +83,11 @@ try {
 	await center.locator('input[type=file]').setInputFiles({ name: 'own.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...original, version: '1.0', exportedAt: new Date().toISOString() })) });
 	await page.getByText(/Added 0 items/).waitFor();
 	await center.locator('input[type=file]').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
-	await page.getByText(/Missing or invalid todos/).waitFor();
+	await page.getByText('That file is not a Planner export Wabi can read. Nothing was added.').waitFor();
+	// The browser reports a console line on its own channel, so it can arrive just after the notice is seen: wait for it.
+	const namesTheCause = () => consoleErrors.some(text => text.includes('Missing or invalid todos'));
+	for (const until = Date.now() + 5000; !namesTheCause() && Date.now() < until;) await new Promise(done => setTimeout(done, 25));
+	assert.ok(namesTheCause(), 'the console names the cause');
 	assert.equal(await page.evaluate(async () => (await import('/src/lib/business/snapshot.ts')).getBusinessDataSnapshot().calendarEvents.length), 1);
 	const responseB = await fetch(`${backend}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'planner_second_account', password: 'Local-second-fixture-9825!' }) });
 	assert.equal(responseB.status, 200);
@@ -107,8 +114,8 @@ try {
 		await (await import('/src/lib/business/deviceStorage.ts')).flushBusinessStorage();
 		return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
 	});
-	await page.waitForFunction(() => document.querySelectorAll('.chat-surface button[aria-label="Edit event Weekly review"]').length >= 2);
-	await center.getByRole('button', { name: 'Edit event Weekly review', exact: true }).last().click();
+	await page.waitForFunction(() => document.querySelectorAll('.chat-surface button[aria-label^="Weekly review, "]').length >= 2);
+	await center.getByRole('button', { name: /^Weekly review, .*Edit event$/ }).last().click();
 	await page.getByRole('heading', { name: 'Edit recurring series' }).waitFor();
 	assert.equal(await page.locator('#startDate').inputValue(), seriesStart, 'occurrence edits keep the original series start');
 	await page.getByRole('button', { name: 'Close event editor', exact: true }).click();

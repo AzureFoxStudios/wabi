@@ -596,7 +596,8 @@
 		align-items: center;
 		min-height: calc(32px * var(--w-fs));
 		margin: 0;
-		padding-left: 14px;
+		/* The badge may take two lines here; the last one keeps off the tab bar. */
+		padding: 0 4px 6px 14px;
 	}
 	/* Phone keyboards have their own return key; the Shift Enter hint means nothing there. */
 	.composer .composer__hint {

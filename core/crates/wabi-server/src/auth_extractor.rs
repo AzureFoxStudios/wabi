@@ -7,6 +7,7 @@ use jsonwebtoken::{decode, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use crate::app_router::TimeLimit;
 use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
@@ -17,6 +18,259 @@ pub const STEPUP_HEADER: &str = "x-stepup-token";
 
 /// Lifetime of a step-up token, in seconds.
 pub const STEPUP_TTL_SECONDS: i64 = 600;
+
+/// Lifetimes of session tokens, in seconds. `JwtClaims::known_lifetime` works out
+/// from them when a refresh token was made: with a shorter one, refresh tokens
+/// already handed out would be refused once.
+pub(crate) const ACCESS_TTL_SECONDS: i64 = 15 * 60;
+pub(crate) const REFRESH_TTL_SECONDS: i64 = 30 * 24 * 3600;
+pub(crate) const GUEST_REFRESH_TTL_SECONDS: i64 = 24 * 3600;
+
+impl JwtClaims {
+    /// How long before its `exp` this token was certainly made. Exact for a
+    /// refresh token. 0 for access and step-up tokens, which are gone within
+    /// minutes: they stand out only when they claim to be made after they expire.
+    pub(crate) fn known_lifetime(&self) -> i64 {
+        match (self.token_type.as_str(), self.is_guest) {
+            ("refresh", true) => GUEST_REFRESH_TTL_SECONDS,
+            ("refresh", false) => REFRESH_TTL_SECONDS,
+            _ => 0,
+        }
+    }
+}
+
+/// When a step-up token was really made. Its `iat` is raised to a sign-out
+/// cutoff that lies ahead of the clock (after a restore), its `exp` never is.
+/// Never later than `iat`, so "made in the last two minutes" is never looser
+/// than counting from `iat`.
+pub(crate) fn stepup_made_at(iat: i64, exp: i64) -> i64 {
+    iat.min(exp.saturating_sub(STEPUP_TTL_SECONDS))
+}
+
+/// The one answer every valid bot key gets while bots are paused. It names both
+/// causes, so it stays true when the settings file is damaged. The connectors
+/// (`helpers/wabi-project`, `scripts/wabi-project-*.mjs`) compare it word for
+/// word: change it there too.
+pub const BOTS_PAUSED_MESSAGE: &str = "Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.";
+
+pub(crate) fn bots_paused_refusal() -> AppError {
+    AppError::Forbidden(BOTS_PAUSED_MESSAGE.into())
+}
+
+/// What stops a bot whose key is good: the pause for all bots, and for a member's
+/// AI also its own pause, its retirement and its keeper's standing
+/// (`member_ai::require_working`). Takes no lock that a held bot credential or a
+/// queued rotation could wait for.
+pub(crate) async fn refuse_stopped_bot(state: &AppState, bot: u64) -> Result<(), AppError> {
+    if state.bots_paused().await {
+        return Err(bots_paused_refusal());
+    }
+    crate::member_ai::require_working(state, bot).await
+}
+
+/// Requests now running as a bot, from sign-in to answer: on a bot key, or from
+/// the app of an AI invite (`api/ai_connect.rs`). A pause waits for
+/// them, because not every write takes the credential guard.
+#[derive(Clone, Default)]
+pub(crate) struct BotRequests(Arc<std::sync::atomic::AtomicUsize>);
+
+pub(crate) struct BotRequestLease(BotRequests);
+
+impl BotRequests {
+    pub(crate) fn enter(&self) -> BotRequestLease {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        BotRequestLease(self.clone())
+    }
+
+    pub(crate) fn running(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for BotRequestLease {
+    fn drop(&mut self) {
+        self.0 .0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Where the extractors leave a bot request's lease, so that it lasts until
+/// the handler has answered, and who signed in. Put there by `signed_in_body_middleware`.
+#[derive(Clone, Default)]
+struct RequestSlot {
+    lease: Arc<std::sync::OnceLock<BotRequestLease>>,
+    /// Who signed in, a person or a bot, before the body arrived.
+    signed_in: Arc<std::sync::OnceLock<AuthUser>>,
+    /// Why the body ended badly, so the handler never got it: the sign-in had
+    /// ended meanwhile, bots were paused, or this one was stopped.
+    refused: Arc<std::sync::Mutex<Option<AppError>>>,
+    /// The request brings a file (`FILE_SIGN_IN_SECS`).
+    file: bool,
+    /// Held from when the handler begins until it has answered, while the request changes
+    /// the server's rules (`changes_the_rules`): no change of owner comes in between.
+    rule: Arc<std::sync::Mutex<Option<tokio::sync::OwnedRwLockReadGuard<()>>>>,
+}
+
+/// Whether a request goes to one of the doors for the server's own settings. Who owns the
+/// server is asked there once, at the beginning; a save that then had to wait would land
+/// under the next owner. Not the handover itself, which waits for all of these, and not what
+/// the owner does to bots: that holds the owner itself (`owner_bot_operation`).
+fn changes_the_rules(method: &axum::http::Method, path: &str) -> bool {
+    const DOORS: &[&str] = &["/admin/", "/server-center/", "/invites", "/nodes", "/boosters", "/ai-connections", "/voice-policy", "/payments", "/addons", "/media", "/lan", "/channels"];
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    !method.is_safe() && path != "/admin/transfer-ownership" && !path.starts_with("/addons/lore/") && path != "/media/livekit/token" && DOORS.iter().any(|door| path.starts_with(door))
+}
+
+async fn hold_the_owner(state: &AppState, slot: &RequestSlot) {
+    let held = state.owner_handover.rule_saves.clone().read_owned().await;
+    *slot.rule.lock().unwrap_or_else(|e| e.into_inner()) = Some(held);
+}
+
+/// Every request with a body passes here. A sign-in is checked before the body
+/// arrives, so a slow body would carry a write past a ban, a sign-out, a new bot
+/// key or a pause on every route that does not check again. The body therefore
+/// ends well only if whoever signed in still may (`AuthUser::admit_current`) by
+/// then. A part of a long upload shows no sign-in here and is not concerned
+/// (owner's answer 46). A bot's request is counted (`BotRequests`) until its
+/// handler answers.
+///
+/// A file may take as long as it needs while it goes on arriving
+/// (`TimeLimit::PACE`); its sign-in is asked for again on the way, so a ban does
+/// not wait for its end.
+///
+/// A body that is not there when the request's time is up ends as well. The
+/// handler runs as a task of its own (`instance_operations`), which the time
+/// limit on the answer does not reach: it would wait for ever.
+///
+/// The check waits for the sign-ins, so no handler may read its body while it
+/// holds them.
+pub(crate) async fn signed_in_body_middleware(
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let file = crate::app_router::carries_a_file(&request);
+    let slot = RequestSlot { file, ..RequestSlot::default() };
+    let limit = request.extensions().get::<TimeLimit>().cloned()
+        .unwrap_or_else(|| TimeLimit::start(crate::app_router::api_time_limit()));
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(slot.clone());
+    let rule = changes_the_rules(&parts.method, parts.uri.path());
+    if axum::body::HttpBody::is_end_stream(&body) {
+        if rule { hold_the_owner(&state, &slot).await; }
+        let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
+        drop(slot.rule.lock().unwrap_or_else(|e| e.into_inner()).take());
+        return response;
+    }
+    let arriving = Arriving { rule, body: body.into_data_stream(), limit, file, wait: state.instance_operations.body_wait(), since_the_step: 0, asked: tokio::time::Instant::now(), state, slot: slot.clone() };
+    let body = axum::body::Body::from_stream(futures::stream::unfold(Some(arriving), |arriving| async move { arriving?.next().await }));
+    // That wrapped an error twice, and "too large" would not be known by it any more.
+    let body = axum::body::Body::new(http_body_util::BodyExt::map_err(body, bare_error));
+    let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
+    drop(slot.rule.lock().unwrap_or_else(|e| e.into_inner()).take());
+    let refused = slot.refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+    refused.map_or(response, IntoResponse::into_response)
+}
+
+/// How often the sign-in of a file on its way is asked for again.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long a sign-in that was good when a file began to arrive stays good for
+/// this one request. It lasts 15 minutes, which a large file outlasts on a slow
+/// line; a ban, a sign-out and a stopped bot still end it (owner's answer 46).
+const FILE_SIGN_IN_SECS: i64 = 24 * 60 * 60;
+
+/// A request body on its way in, for `signed_in_body_middleware`.
+struct Arriving {
+    /// `changes_the_rules`. Asked for when the body is there: a slow one holds up no handover.
+    rule: bool,
+    body: axum::body::BodyDataStream,
+    limit: TimeLimit,
+    file: bool,
+    wait: crate::instance_operations::BodyWait,
+    /// What a file has brought since its time was last extended.
+    since_the_step: usize,
+    /// When the sign-in was last asked for.
+    asked: tokio::time::Instant,
+    state: Arc<AppState>,
+    slot: RequestSlot,
+}
+
+impl Arriving {
+    async fn next(mut self) -> Option<(Result<axum::body::Bytes, axum::BoxError>, Option<Self>)> {
+        let next = tokio::time::timeout_at(self.limit.ends(), futures::StreamExt::next(&mut self.body));
+        // The time a checkpoint takes is not the sender's.
+        let part = match self.wait.until(next, || self.limit.give(self.limit.step * 10)).await {
+            Err(_) => {
+                self.limit.is_over();
+                return Some((Err("the request did not arrive in time".into()), None));
+            }
+            // The error itself, not one more wrapping of it: "too large" is known by it.
+            Ok(Some(Err(error))) => return Some((Err(bare_error(error)), None)),
+            Ok(Some(Ok(part))) => part,
+            Ok(None) => {
+                // To store a large file takes its time too, and "failed" for one that
+                // arrived would be wrong.
+                if self.file { self.limit.give(self.limit.step * 10); }
+                if self.rule { hold_the_owner(&self.state, &self.slot).await; }
+                return no_longer(&self.state, &self.slot).await.map(|refused| (Err(refused), None));
+            }
+        };
+        if self.file {
+            self.since_the_step += part.len();
+            if self.since_the_step >= TimeLimit::PACE {
+                self.since_the_step = 0;
+                self.limit.give(self.limit.step);
+            }
+            if self.asked.elapsed() >= ASK_AGAIN {
+                self.asked = tokio::time::Instant::now();
+                if let Some(refused) = no_longer(&self.state, &self.slot).await { return Some((Err(refused), None)); }
+            }
+        }
+        Some((Ok(part), Some(self)))
+    }
+}
+
+/// Set when whoever signed in may no longer. Nobody signed in, or not well: the
+/// handler says so itself.
+async fn no_longer(state: &AppState, slot: &RequestSlot) -> Option<axum::BoxError> {
+    let refusal = slot.signed_in.get()?.admit_current(state).await.err()?;
+    *slot.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(refusal);
+    Some("this sign-in has ended".into())
+}
+
+/// What an axum error wraps, however often.
+fn bare_error(error: axum::Error) -> axum::BoxError {
+    let mut error = error.into_inner();
+    loop {
+        match error.downcast::<axum::Error>() {
+            Ok(inner) => error = inner.into_inner(),
+            Err(bare) => return bare,
+        }
+    }
+}
+
+/// For a sign-in that another extractor checked: it has to hold until the body is
+/// there, as any other (`signed_in_body_middleware`).
+pub(crate) fn remember_sign_in(parts: &Parts, user: &AuthUser) {
+    if let Some(slot) = parts.extensions.get::<RequestSlot>() {
+        let _ = slot.signed_in.set(user.clone());
+    }
+}
+
+/// `bot_auth_user` for a request: counted before the pause is asked, so a pause
+/// either refuses this request or waits for it.
+async fn bot_request_user(
+    state: &AppState,
+    parts: &Parts,
+    token: &str,
+) -> Result<Option<AuthUser>, AppError> {
+    let lease = state.bot_requests.enter();
+    let user = bot_auth_user(state, token).await?;
+    if let (Some(user), Some(slot)) = (&user, parts.extensions.get::<RequestSlot>()) {
+        let _ = slot.lease.set(lease);
+        let _ = slot.signed_in.set(user.clone());
+    }
+    Ok(user)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
@@ -68,6 +322,19 @@ pub(crate) struct CurrentAuthorizationGuard {
 }
 
 impl CurrentAuthorizationGuard {
+    /// The second (unix) an account's credentials must not be older than: the
+    /// later of the global and its own sign-out. 0 for a bot key, which no
+    /// sign-out cutoff applies to.
+    pub(crate) fn sign_out_cutoff(&self, user_id: i64) -> u64 {
+        match &self._credential {
+            CurrentCredentialGuard::Account { _guard: guard } => {
+                let (epoch, floor) = guard.account_watermark(user_id);
+                epoch.max(floor)
+            }
+            CurrentCredentialGuard::Bot { .. } => 0,
+        }
+    }
+
     /// Use the retained registry snapshot for bot callers. Reacquiring a
     /// reader would wait behind rotation while still holding its first reader.
     pub(crate) async fn is_bot_user(&self, state: &AppState, user_id: u64) -> bool {
@@ -93,7 +360,9 @@ impl CurrentAuthorizationGuard {
         if claims.exp.saturating_add(60) < chrono::Utc::now().timestamp() {
             return Err(AppError::Unauthorized("Step-up proof expired".into()));
         }
-        if guard.is_revoked(&claims.jti, expected_user_id, claims.iat) {
+        if guard.is_revoked(&claims.jti, expected_user_id, claims.iat)
+            || guard.from_before_a_restore(expected_user_id, claims.iat, claims.exp, claims.known_lifetime())
+        {
             return Err(AppError::Unauthorized(
                 "step-up token has been revoked; re-authenticate".into(),
             ));
@@ -137,6 +406,16 @@ impl AuthUser {
         })
     }
 
+    /// For a write that takes no credential guard: refuse a bot whose request
+    /// signed in, then waited for a body or a lock while bots were paused or this
+    /// one was stopped. A person is never refused here.
+    pub(crate) async fn refuse_paused_bot(&self, state: &AppState) -> Result<(), AppError> {
+        if self.is_bot {
+            refuse_stopped_bot(state, self.user_id as u64).await?;
+        }
+        Ok(())
+    }
+
     /// Recheck the original credential after a body or membership wait. Hold
     /// the returned proof through the complete mutation, using `run` when its
     /// durable command can continue after caller cancellation.
@@ -148,15 +427,11 @@ impl AuthUser {
         if self.user_id <= 0 {
             return Err(denied());
         }
-        let credential = if self.is_bot {
-            let guard = state
-                .bot_registry
-                .admit_fingerprint(self.user_id as u64, &self.jti)
-                .await
-                .ok_or_else(denied)?;
-            ensure_active_principal(state, self.user_id).await?;
-            CurrentCredentialGuard::Bot { _guard: guard }
-        } else {
+        if self.is_bot {
+            let guard = state.bot_registry.admit_fingerprint(self.user_id as u64, &self.jti).await;
+            return self.admit_bot(state, guard).await;
+        }
+        let credential = {
             let guard = state.revocations.clone().read_owned().await;
             if self.iat < 0
                 || self.exp.saturating_add(60) < chrono::Utc::now().timestamp()
@@ -182,12 +457,37 @@ impl AuthUser {
             ensure_human_principal(state, self.user_id).await?;
             CurrentCredentialGuard::Account { _guard: guard }
         };
+        self.unless_banned(state, credential).await
+    }
+
+    /// `admit_current` for a bot, by somebody who holds a lock that others wait for while
+    /// they hold a sign-in or a key. `None`: a key is being changed, so this would wait.
+    pub(crate) async fn try_admit_current_bot(&self, state: &AppState) -> Option<Result<CurrentAuthorizationGuard, AppError>> {
+        if self.user_id <= 0 || !self.is_bot {
+            return Some(Err(AppError::Unauthorized("Credential is no longer valid".into())));
+        }
+        let guard = state.bot_registry.try_admit_fingerprint(self.user_id as u64, &self.jti)?;
+        Some(self.admit_bot(state, guard).await)
+    }
+
+    async fn admit_bot(&self, state: &AppState, guard: Option<crate::bot_registry::BotCredentialGuard>) -> Result<CurrentAuthorizationGuard, AppError> {
+        let guard = guard.ok_or_else(|| AppError::Unauthorized("Credential is no longer valid".into()))?;
+        ensure_active_principal(state, self.user_id).await?;
+        // Asked after the guard is taken: a pause saved before this line is
+        // seen here, and one saved after it waits for this guard. It reads
+        // only the settings file and memory, so it cannot hang behind a
+        // rotation queued on the guard.
+        refuse_stopped_bot(state, self.user_id as u64).await?;
+        self.unless_banned(state, CurrentCredentialGuard::Bot { _guard: guard }).await
+    }
+
+    async fn unless_banned(&self, state: &AppState, credential: CurrentCredentialGuard) -> Result<CurrentAuthorizationGuard, AppError> {
         let blacklist = state
             .get_blacklist()
             .await
             .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
         if blacklist.is_user_banned(self.user_id).await.is_some() {
-            return Err(denied());
+            return Err(blacklist.refusal("Credential is no longer valid"));
         }
         Ok(CurrentAuthorizationGuard {
             _credential: credential,
@@ -223,22 +523,22 @@ pub async fn authenticate_access_token(
         ));
     }
     let uid = claims.sub.parse::<i64>().unwrap_or(0);
-    if uid <= 0 || claims.iat < 0 || state.is_token_revoked(&claims.jti, uid, claims.iat).await {
+    if uid <= 0 || claims.iat < 0 || state.is_session_token_refused(&claims, uid).await {
         return Err(AppError::Unauthorized(
             "Invalid or revoked account token".into(),
         ));
     }
-    ensure_human_principal(state, uid).await?;
+    let username = current_human_name(state, uid).await?;
     let blacklist = state
         .get_blacklist()
         .await
         .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     if blacklist.is_user_banned(uid).await.is_some() {
-        return Err(AppError::Unauthorized(
-            "Account banned from this server".into(),
-        ));
+        return Err(blacklist.refusal("Account banned from this server"));
     }
-    AuthUser::from_claims(claims)
+    // The name in the token is the one at sign-in. After a rename somebody else
+    // may carry it, so what is published goes under the name of today.
+    Ok(AuthUser { username, ..AuthUser::from_claims(claims)? })
 }
 
 /// A valid signature cannot authenticate a deleted or inactive account.
@@ -247,11 +547,15 @@ pub(crate) async fn ensure_active_principal(
     state: &AppState,
     user_id: i64,
 ) -> Result<(), AppError> {
+    active_name(state, user_id).await.map(|_| ())
+}
+
+async fn active_name(state: &AppState, user_id: i64) -> Result<String, AppError> {
     if user_id <= 0 {
         return Err(AppError::Unauthorized("Invalid account".into()));
     }
     match state.wdb.get_user(user_id as u64).await? {
-        Some(user) if user.is_active => Ok(()),
+        Some(user) if user.is_active => Ok(user.username),
         _ => Err(AppError::Unauthorized("Account is unavailable".into())),
     }
 }
@@ -259,18 +563,30 @@ pub(crate) async fn ensure_active_principal(
 /// Bot registration is sticky across rotation/disable. It must not be
 /// bypassed by supplying a signed human JWT for the same database user ID.
 pub(crate) async fn ensure_human_principal(state: &AppState, user_id: i64) -> Result<(), AppError> {
-    ensure_active_principal(state, user_id).await?;
+    current_human_name(state, user_id).await.map(|_| ())
+}
+
+/// `ensure_human_principal`, and the name the account carries now.
+pub(crate) async fn current_human_name(state: &AppState, user_id: i64) -> Result<String, AppError> {
+    let name = active_name(state, user_id).await?;
     if state.bot_registry.is_bot(user_id as u64).await {
         return Err(AppError::Unauthorized(
             "Human account authentication required".into(),
         ));
     }
-    Ok(())
+    Ok(name)
 }
 
 /// Resolve a `Bot <opaque-token>` credential against the bot registry and
 /// build the corresponding `AuthUser`. Returns Ok(None) for unknown/disabled
-/// tokens, Err when the bot account row cannot be loaded.
+/// tokens, Err when the bot account row cannot be loaded or the bot is stopped
+/// (`refuse_stopped_bot`).
+///
+/// The one place a bot key becomes an account. The owner's `bots_paused` switch
+/// is enforced here and again in `admit_current`. Do not parse "Bot " or call
+/// `BotRegistry::authenticate` anywhere else: a new way in for a bot key must
+/// come through here, or a pause does not stop it. The pause is asked last, so
+/// an unknown, disabled or banned key is told nothing about it.
 pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<Option<AuthUser>, AppError> {
     let Some(bot_user_id) = app_state.bot_registry.authenticate(token).await else {
         return Ok(None);
@@ -280,6 +596,8 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
         .await
         .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     if blacklist.is_user_banned(bot_user_id as i64).await.is_some() {
+        // A bot that hears "wrong key" may stop for good.
+        if blacklist.only_the_owner_gets_in() { return Err(blacklist.refusal("")); }
         return Ok(None);
     }
     let username = match app_state.wdb.get_user(bot_user_id).await {
@@ -292,6 +610,14 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
             )));
         }
     };
+    app_state.member_ais.refresh();
+    match refuse_stopped_bot(app_state, bot_user_id).await {
+        Ok(()) => {}
+        // Its keeper is banned or gone: answered like a banned bot.
+        Err(AppError::Unauthorized(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    app_state.member_ai_use.note(bot_user_id);
     Ok(Some(AuthUser {
         user_id: bot_user_id as i64,
         username,
@@ -331,7 +657,7 @@ where
         // registry, never a JWT. The token only ever authenticates the bot
         // account it was minted for.
         if let Some(bot_token) = auth_header.strip_prefix("Bot ") {
-            return match bot_auth_user(&app_state, bot_token).await {
+            return match bot_request_user(&app_state, parts, bot_token).await {
                 Ok(Some(auth)) => Ok(auth),
                 Ok(None) => Err(AppError::Unauthorized("invalid bot token".into()).into_response()),
                 Err(e) => Err(e.into_response()),
@@ -344,9 +670,14 @@ where
 
         // Account authentication accepts JWTs only here. Scoped external-tool
         // credentials must opt in through api::lore_auth, never this extractor.
-        authenticate_access_token(&app_state, token)
+        let mut user = authenticate_access_token(&app_state, token)
             .await
-            .map_err(IntoResponse::into_response)
+            .map_err(IntoResponse::into_response)?;
+        if parts.extensions.get::<RequestSlot>().is_some_and(|slot| slot.file) {
+            user.exp = user.exp.max(chrono::Utc::now().timestamp() + FILE_SIGN_IN_SECS);
+        }
+        remember_sign_in(parts, &user);
+        Ok(user)
     }
 }
 
@@ -375,9 +706,16 @@ where
         let Some(token) = auth_str.strip_prefix("Bearer ") else {
             // Also accept `Bot <opaque-token>` credentials.
             if let Some(bot_token) = auth_str.strip_prefix("Bot ") {
-                return Ok(OptionalAuthUser(
-                    bot_auth_user(&app_state, bot_token).await.unwrap_or(None),
-                ));
+                return match bot_request_user(&app_state, parts, bot_token).await {
+                    Ok(user) => Ok(OptionalAuthUser(user)),
+                    // A paused bot is told so, not treated as a visitor. Every
+                    // other failure stays "not signed in".
+                    Err(AppError::Forbidden(message)) if message == BOTS_PAUSED_MESSAGE => {
+                        Err(bots_paused_refusal().into_response())
+                    }
+                    Err(error) if crate::member_ai::is_told(&error) => Err(error.into_response()),
+                    Err(_) => Ok(OptionalAuthUser(None)),
+                };
             }
             return Ok(OptionalAuthUser(None));
         };
@@ -399,7 +737,7 @@ pub async fn verify_stepup_token(
     let claims = decode_token(token, &state.config.jwt_secret).await?;
     validate_stepup_claims(&claims, expected_user_id)?;
     let sub = expected_user_id;
-    if state.is_token_revoked(&claims.jti, sub, claims.iat).await {
+    if state.is_session_token_refused(&claims, sub).await {
         return Err(AppError::Unauthorized(
             "step-up token has been revoked; re-authenticate".into(),
         ));
@@ -450,6 +788,17 @@ pub async fn extract_user_id(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_step_up_is_as_old_as_its_real_making() {
+        use super::stepup_made_at;
+        let made = 1_800_000_000;
+        assert_eq!(stepup_made_at(made, made + 600), made);
+        assert_eq!(stepup_made_at(made + 3600, made + 600), made);
+        // From a build with another lifetime: never looser than counting from iat.
+        assert_eq!(stepup_made_at(made, made + 900), made);
+        assert_eq!(stepup_made_at(made, made + 300), made - 300);
+    }
+
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header};
 
@@ -539,6 +888,35 @@ mod tests {
                 ),
                 "accepted stale {scope} proof"
             );
+        }
+    }
+
+    /// Signed in, then its keeper paused it, was banned, or the owner retired it.
+    #[tokio::test]
+    async fn held_admission_refused_after_a_member_ai_was_stopped() {
+        for stop in ["paused", "retired", "banned"] {
+            let (_directory, state) = state("member-ai-admission-fixture").await;
+            let keeper = state.wdb.create_user("keeper", None, "hash").await.unwrap();
+            let bot = state.wdb.create_user("robin", None, "hash").await.unwrap();
+            let (key, _) = state.bot_registry.create(bot).await.unwrap();
+            let Ok(Ok(request)) = state.member_ais.ask(keeper, "robin", "") else { panic!("asked") };
+            assert!(matches!(state.member_ais.decide(&request, Some(bot), None, 1), Ok(Ok(()))));
+            let auth = bot_auth_user(&state, &key).await.unwrap().unwrap();
+            drop(auth.admit_current(&state).await.unwrap());
+            match stop {
+                "paused" => assert!(matches!(state.member_ais.pause(bot, false, true), Ok(Ok(())))),
+                "retired" => assert!(matches!(state.member_ais.retire(bot), Ok(Ok(())))),
+                _ => state.get_blacklist().await.unwrap().add_user(keeper as i64, "fixture", None).await.unwrap(),
+            }
+            let why = auth.admit_current(&state).await.err().expect(stop).to_string();
+            let expected = match stop {
+                "paused" => crate::member_ai::PAUSED_BY_KEEPER,
+                "retired" => crate::member_ai::RETIRED,
+                _ => "no longer valid",
+            };
+            assert!(why.contains(expected), "{stop}: {why}");
+            assert!(auth.refuse_paused_bot(&state).await.is_err());
+            assert!(state.refuse_paused_bot_account(bot as i64).await.is_err());
         }
     }
 
@@ -658,6 +1036,111 @@ mod tests {
         assert!(human_guard.is_bot_user(&state, bot).await);
         assert!(human_guard.is_bot_user(&state, disabled).await);
         assert!(!human_guard.is_bot_user(&state, human).await);
+    }
+
+    /// A request that signed in before the pause is refused at its write.
+    #[tokio::test]
+    async fn a_bot_signed_in_before_the_pause_is_refused_at_its_write() {
+        let (directory, state) = state("pause-admission-fixture").await;
+        let bot = state.wdb.create_user("late-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        drop(auth.admit_current(&state).await.unwrap());
+        std::fs::write(directory.path().join("admin_policies.json"), r#"{"bots_paused":{"paused":true}}"#).unwrap();
+        assert!(matches!(
+            auth.admit_current(&state).await,
+            Err(AppError::Forbidden(message)) if message == BOTS_PAUSED_MESSAGE
+        ));
+        assert!(!state.bot_registry.credential_write_blocked(), "the refusal keeps no guard");
+    }
+
+    /// The pause is asked while a bot credential is held, so it must never wait
+    /// on the bot list: behind a queued rotation it would wait for ever.
+    #[tokio::test]
+    async fn asking_about_the_pause_never_waits_behind_a_queued_rotation() {
+        use std::time::Duration;
+        let (directory, state) = state("pause-queue-fixture").await;
+        let state = Arc::new(state);
+        let bot = state.wdb.create_user("held-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let admission = auth.admit_current(&state).await.unwrap();
+        let writer_state = state.clone();
+        let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                tokio::pin!(reader);
+                if futures::poll!(reader.as_mut()).is_pending() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the rotation never queued behind the held credential");
+        assert!(!tokio::time::timeout(Duration::from_secs(2), state.bots_paused()).await.unwrap());
+        std::fs::write(directory.path().join("admin_policies.json"), r#"{"bots_paused":{"paused":true}}"#).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(2), state.bots_paused()).await.unwrap());
+        drop(admission);
+        tokio::time::timeout(Duration::from_secs(5), rotation).await.unwrap().unwrap().unwrap().unwrap();
+    }
+
+    /// The owner's "paused" means no bot write is still on its way: the answer
+    /// waits for one already admitted. People's requests do not wait with it.
+    #[tokio::test]
+    async fn the_pause_answers_after_an_admitted_bot_write_has_ended() {
+        use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
+        use std::time::Duration;
+        use tower::ServiceExt;
+        let secret = "pause-settles-fixture";
+        let (_directory, state) = state(secret).await;
+        let state = Arc::new(state);
+        let owner = state.wdb.create_user("pause-owner", None, "hash").await.unwrap();
+        state.wdb.claim_owner(owner).await.unwrap();
+        *state.owner_user_id.write().await = Some(owner as i64);
+        let bot = state.wdb.create_user("writing-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let admission = auth.admit_current(&state).await.unwrap();
+        let app = crate::api::routes::create_api_router(state.clone()).with_state(state.clone());
+        let request = Request::post("/admin/policies/bots_paused")
+            .header("authorization", format!("Bearer {}", make_token(secret, &owner.to_string(), false)))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"paused":true}"#))
+            .unwrap();
+        let pause = tokio::spawn(app.oneshot(request));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !state.bots_paused().await { tokio::time::sleep(Duration::from_millis(5)).await }
+        }).await.expect("the pause was never saved");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!pause.is_finished(), "answered while a bot write was still admitted");
+        // Neither a new bot request nor a person's waits behind the pause.
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), bot_auth_user(&state, &opaque)).await.unwrap(),
+            Err(AppError::Forbidden(message)) if message == BOTS_PAUSED_MESSAGE
+        ));
+        assert!(tokio::time::timeout(Duration::from_secs(1), ensure_human_principal(&state, owner as i64)).await.unwrap().is_ok());
+        drop(admission);
+        let response = tokio::time::timeout(Duration::from_secs(5), pause).await.unwrap().unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let reply: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(reply["inFlightSettled"], true);
+        assert!(reply["config"].get("inFlightSettled").is_none(), "not stored");
+    }
+
+    #[tokio::test]
+    async fn waiting_for_bot_work_gives_up_after_its_limit_and_changes_nothing() {
+        use std::time::Duration;
+        let (_directory, state) = state("pause-bound-fixture").await;
+        let bot = state.wdb.create_user("slow-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let admission = auth.admit_current(&state).await.unwrap();
+        assert!(!state.wait_for_admitted_bot_work(Duration::from_millis(50)).await);
+        drop(admission);
+        assert!(state.wait_for_admitted_bot_work(Duration::from_millis(50)).await);
+        assert!(state.bot_registry.rotate(bot).await.unwrap().is_some());
     }
 
     /// Every role and access check asks whether an account is a bot. A bot's
@@ -810,6 +1293,181 @@ mod tests {
                 .unwrap()
                 .is_some());
             assert!(bot_auth_user(&state, &opaque).await.unwrap().is_none(), "the old key must be refused");
+        }
+    }
+
+    /// A bot's request that is still open, with the owner's rotation of that
+    /// bot's key waiting for it. The rotation holds the revocations and owner
+    /// readers while it waits for the bot list.
+    async fn rotation_waiting_for_an_open_bot_request(secret: &str) -> (
+        tempfile::TempDir,
+        Arc<AppState>,
+        [i64; 2],
+        CurrentAuthorizationGuard,
+        tokio::task::JoinHandle<Result<Option<String>, AppError>>,
+    ) {
+        let (directory, state) = state(secret).await;
+        let state = Arc::new(state);
+        let owner = state.wdb.create_user("held-owner", None, "hash").await.unwrap();
+        assert!(state.claim_ownership(owner as i64, "held-owner").await.unwrap());
+        let bot = state.wdb.create_user("held-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let bot_auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let request = bot_auth.admit_current(&state).await.unwrap();
+        let owner_auth = authenticate_access_token(&state, &make_token(secret, &owner.to_string(), false))
+            .await
+            .unwrap();
+        let rotating = state.clone();
+        let rotation = tokio::spawn(async move {
+            rotating
+                .owner_bot_operation(owner_auth, move |state| async move { Ok(state.bot_registry.rotate(bot).await?) })
+                .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                tokio::pin!(reader);
+                if futures::poll!(reader.as_mut()).is_pending() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the rotation never queued behind the held credential");
+        (directory, state, [owner as i64, bot as i64], request, rotation)
+    }
+
+    /// Every registration asks whether the server has an owner. It must not
+    /// queue for the owner record to do so: the waiting rotation holds that
+    /// record, the rotation waits for the bot's request, and the bot's request
+    /// would then wait behind the registration to ask who the owner is.
+    #[tokio::test]
+    async fn a_registration_never_blocks_a_bot_request_that_a_rotation_waits_for() {
+        use std::time::Duration;
+        let (_directory, state, [owner, bot], request, rotation) =
+            rotation_waiting_for_an_open_bot_request("registration-owner-queue").await;
+        let newcomer = state.wdb.create_user("held-newcomer", None, "hash").await.unwrap() as i64;
+        let registering = state.clone();
+        let registration = tokio::spawn(async move { registering.claim_ownership(newcomer, "held-newcomer").await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !registration.is_finished() && state.owner_user_id.try_read().is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the registration never reached the owner record");
+
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(2), state.is_owner(bot))
+                .await
+                .expect("a bot's request waited behind a registration to ask who the owner is"),
+        );
+        assert!(!rotation.is_finished(), "the rotation overtook the bot's open request");
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(5), registration)
+                .await
+                .expect("the registration waited for the bot's request")
+                .unwrap()
+                .unwrap(),
+            "a later registration claimed an owned server",
+        );
+        drop(request);
+        assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+            .await
+            .expect("the rotation never finished")
+            .unwrap()
+            .unwrap()
+            .is_some());
+        assert_eq!(*state.owner_user_id.read().await, Some(owner));
+        assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(owner as u64));
+    }
+
+    /// The operator's owner reset replaces the owner record, so it waits for
+    /// the rotation. It must wait where the bot's request cannot get stuck
+    /// behind it, and nobody may see the new owner before it is stored.
+    #[tokio::test]
+    async fn an_owner_reset_never_blocks_a_bot_request_that_a_rotation_waits_for() {
+        use std::time::Duration;
+        for change_owner in [false, true] {
+            let (_directory, state, [owner, bot], request, rotation) =
+                rotation_waiting_for_an_open_bot_request("reset-owner-queue").await;
+            let other = state.wdb.create_user("held-other", None, "hash").await.unwrap() as i64;
+            let target = if change_owner { other } else { owner };
+            let resetting = state.clone();
+            let reset = tokio::spawn(async move { resetting.set_owner_durably(target, None).await });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while state.owner_user_id.try_read().is_ok() && state.revocations.try_read().is_ok() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the reset never queued behind the rotation");
+
+            let seen = tokio::time::timeout(Duration::from_secs(2), async {
+                (state.is_owner(bot).await, state.is_owner(owner).await, state.needs_setup().await)
+            })
+            .await
+            .expect("a bot's request waited behind an owner reset to ask who the owner is");
+            assert_eq!(seen, (false, true, false), "the owner changed before the reset was stored");
+            assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(owner as u64));
+            assert!(!rotation.is_finished(), "the rotation overtook the bot's open request");
+            assert!(!reset.is_finished(), "the reset overtook the rotation");
+            drop(request);
+            assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+                .await
+                .expect("the rotation never finished")
+                .unwrap()
+                .unwrap()
+                .is_some());
+            assert!(tokio::time::timeout(Duration::from_secs(5), reset)
+                .await
+                .expect("the reset never finished")
+                .unwrap()
+                .unwrap());
+            assert_eq!(*state.owner_user_id.read().await, Some(target));
+            assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(target as u64));
+        }
+    }
+
+    /// Claims that all start before the server has an owner still give one
+    /// owner. The instance gate holds them back so they start together.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn owner_claims_that_start_together_give_exactly_one_owner() {
+        let (_directory, state) = state("together-owner-claims").await;
+        let state = Arc::new(state);
+        let mut accounts = Vec::new();
+        for index in 0..8 {
+            accounts.push(state.wdb.create_user(&format!("claimant-{index}"), None, "hash").await.unwrap() as i64);
+        }
+        for round in 0..600 {
+            *state.owner_user_id.write().await = None;
+            let paused = state.instance_operations.quiesce().await.unwrap();
+            let claims: Vec<_> = accounts
+                .iter()
+                .map(|&account| {
+                    let state = state.clone();
+                    tokio::spawn(async move { (account, state.claim_ownership(account, "claimant").await.unwrap()) })
+                })
+                .collect();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while state.instance_operations.waiting_operations() < accounts.len() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the claims never waited for the instance gate");
+            drop(paused);
+            let mut winners = Vec::new();
+            for claim in claims {
+                let (account, won) = claim.await.unwrap();
+                if won {
+                    winners.push(account);
+                }
+            }
+            assert_eq!(winners.len(), 1, "round {round}: {winners:?} all became the owner");
+            assert_eq!(*state.owner_user_id.read().await, Some(winners[0]));
+            assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(winners[0] as u64));
         }
     }
 

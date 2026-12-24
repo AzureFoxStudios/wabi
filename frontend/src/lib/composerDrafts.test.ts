@@ -52,4 +52,39 @@ describe('composer session drafts', () => {
     expect(old.current()).toBe(false);
     expect(memory.open('group').initial).toBeUndefined();
   });
+  test('an editor that opens before the one it replaces is gone takes over what is on its screen', () => {
+    const memory = new ComposerDraftMemory<{ text: string; reply: string | null; files: object[] }>(() => 'realm');
+    const file = {};
+    const screen = { text: '', reply: null as string | null, files: [] as object[] };
+    const docked = memory.open('one', () => true, 'dock');
+    docked.hold(() => ({ ...screen }));
+    screen.text = 'half a thought'; screen.reply = 'm1'; screen.files = [file];
+    const floating = memory.open('one', () => true, 'dock');
+    expect(floating.initial).toEqual({ text: 'half a thought', reply: 'm1', files: [file] });
+    expect(floating.initial?.files[0]).toBe(file);
+    // Its own end comes later and changes nothing any more.
+    screen.text = 'late'; docked.save({ ...screen }); docked.release();
+    expect(floating.read()?.text).toBe('half a thought');
+    expect(memory.open('one', () => true, 'main').initial).toBeUndefined();
+  });
+  test('nothing is taken over from an editor that gave up its draft, lost access or belongs to another account', () => {
+    let realm = 'first', allowed = true;
+    const memory = new ComposerDraftMemory<string>(() => realm);
+    const discarded = memory.open('one'); discarded.hold(() => 'typed'); discarded.clear(); discarded.release();
+    expect(memory.open('one').initial).toBeUndefined();
+    memory.open('two', () => allowed).hold(() => 'typed'); allowed = false;
+    expect(memory.open('two').initial).toBeUndefined();
+    memory.open('three').hold(() => 'typed'); realm = 'second';
+    expect(memory.open('three').initial).toBeUndefined();
+  });
+  test('a send under way keeps settling into the draft that moved', () => {
+    const memory = new ComposerDraftMemory<string>(() => 'realm');
+    const docked = memory.open('one'); docked.hold(() => 'first second'); docked.save('first second');
+    const sending = docked.beginSend()!;
+    const floating = memory.open('one');
+    expect(floating.isSending()).toBe(true);
+    sending.settle((draft) => draft.replace('first ', '')); sending.finish();
+    expect(floating.read()).toBe('second');
+    expect(floating.isSending()).toBe(false);
+  });
 });

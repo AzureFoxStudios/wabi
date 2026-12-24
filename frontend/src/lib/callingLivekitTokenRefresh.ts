@@ -32,12 +32,27 @@ function decodeJwtExp(token: string): number | null {
 	return null;
 }
 
+/**
+ * How long to wait before rejoining with a fresh token, or null for no rejoin.
+ *
+ * Wabi's join tokens live 60 seconds, which is no more than the buffer. A rejoin
+ * planned for such a token would be due at once, and its new token again: the
+ * call would drop and rejoin in a loop. The token is only needed to join, so the
+ * call keeps its connection instead. That last part is how LiveKit is
+ * understood to work; it was not tried against a real LiveKit server.
+ */
+export function nextLivekitRejoinDelayMs(expMs: number, nowMs: number, bufferMs: number): number | null {
+	const left = expMs - nowMs;
+	return left > bufferMs ? left - bufferMs : null;
+}
+
 export function scheduleLivekitTokenRefresh(channelId: string, displayName: string, token: string): void {
 	if (typeof window === 'undefined') return;
 	const exp = decodeJwtExp(token);
 	if (!exp) return;
 	cancelLivekitTokenRefresh(channelId);
-	const delay = Math.max(0, exp - Date.now() - LIVEKIT_TOKEN_REFRESH_BUFFER_MS);
+	const delay = nextLivekitRejoinDelayMs(exp, Date.now(), LIVEKIT_TOKEN_REFRESH_BUFFER_MS);
+	if (delay === null) return;
 	const timer = window.setTimeout(() => {
 		void attemptLivekitTokenRefresh(channelId, displayName);
 	}, delay);

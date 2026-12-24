@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
+import { waitForState } from './office-state-wait.mjs';
 
 /** Mounted composer → real local Socket.IO server → receipt → rendered row.
  * Only the second outbound request is malformed, to exercise a real rejection.
  * The caller owns an isolated server/account; never run against live users. */
 export async function runMessageDeliveryAppChecks(page) {
-  const composer = page.locator('.chat-container textarea[rows="1"]');
-  const button = page.locator('.chat-container .send-button');
+  const composer = page.locator('.chat-container .composer__input');
+  const button = page.locator('.chat-container .composer__send');
   const acceptedText = `Local delivery proof ${crypto.randomUUID()}`;
   const rejectedText = `Local rejection proof ${crypto.randomUUID()}`;
   await composer.fill(acceptedText);
   await button.click();
-  await page.waitForFunction(async text => {
+  await waitForState(page, async text => {
     const { channelMessages } = await import('/src/lib/messageStore.ts');
     let state; channelMessages.subscribe(value => state = value)();
     const row = Object.values(state).flat().find(message => message.text === text);

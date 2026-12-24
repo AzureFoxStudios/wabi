@@ -54,26 +54,25 @@ impl ChannelKind {
         }
     }
 
-    /// Short, subtle badge rendered before the channel name in the list.
-    pub fn badge(&self) -> &'static str {
+    /// One cell that says what kind of channel this is.
+    pub fn glyph(&self) -> &'static str {
         match self {
-            ChannelKind::Text => "#",
+            ChannelKind::Text | ChannelKind::Other => "#",
             ChannelKind::Dm => "@",
-            ChannelKind::Group => "G:",
-            ChannelKind::Voice => "mic:",
-            ChannelKind::Stage => "stg:",
-            ChannelKind::Lore => "book:",
-            ChannelKind::Whiteboard => "wb:",
-            ChannelKind::Announcement => "ann:",
-            ChannelKind::Planning => "plan:",
-            ChannelKind::Wiki => "wiki:",
-            ChannelKind::Forum => "forum:",
-            ChannelKind::Gallery => "gal:",
-            ChannelKind::Incident => "inc:",
-            ChannelKind::Reception => "desk:",
+            ChannelKind::Group => "&",
+            ChannelKind::Voice => "♪",
+            ChannelKind::Stage => "◉",
+            ChannelKind::Lore => "◇",
+            ChannelKind::Whiteboard => "~",
+            ChannelKind::Announcement => "!",
+            ChannelKind::Planning => "≡",
+            ChannelKind::Wiki => "¶",
+            ChannelKind::Forum => "»",
+            ChannelKind::Gallery => "▣",
+            ChannelKind::Incident => "▲",
+            ChannelKind::Reception => "⌂",
             // Categories are containers, not surfaces; hidden from the list.
-            ChannelKind::Category => "",
-            ChannelKind::Other => "#",
+            ChannelKind::Category => " ",
         }
     }
 
@@ -104,6 +103,7 @@ pub struct ApiClient {
     base_url: String,
     client: Client,
     token: Option<String>,
+    device_proof: Option<String>,
 }
 
 /// Lore repo state for one channel (from GET /api/addons/lore/repos/{id}).
@@ -198,6 +198,16 @@ struct LoginRequest {
 struct LoginResponse {
     token: Option<String>,
     user: Option<UserResponse>,
+    #[serde(default, rename = "deviceProof")]
+    device_proof: Option<String>,
+    /// Older servers send none.
+    #[serde(default, rename = "staffPasswordReset")]
+    staff_password_reset: Option<StaffPasswordReset>,
+}
+
+#[derive(Deserialize)]
+struct StaffPasswordReset {
+    at: i64,
 }
 
 #[derive(Deserialize)]
@@ -210,12 +220,36 @@ struct UserResponse {
     highest_role_camel: Option<String>,
 }
 
+/// `/api/user/me`: who a remembered token belongs to.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmI {
+    pub user_id: i64,
+    pub username: String,
+    #[serde(default)]
+    pub is_owner: bool,
+}
+
 #[derive(Debug)]
 pub struct LoginResult {
     pub token: String,
     pub user_id: i64,
     pub username: String,
     pub highest_role: Option<String>,
+    /// Older servers send none.
+    pub device_proof: Option<String>,
+    /// When staff reset this account's password (milliseconds), until the
+    /// member chooses one of their own.
+    pub staff_reset_at_ms: Option<i64>,
+}
+
+/// What a refusal says to a person: the server's own sentence (after too many
+/// wrong passwords it names the wait), or the raw answer when it has none.
+fn refusal_text(body: String) -> String {
+    serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|answer| answer.get("error")?.as_str().map(str::to_string))
+        .unwrap_or(body)
 }
 
 #[derive(Deserialize)]
@@ -389,7 +423,12 @@ impl ApiClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             client,
             token: None,
+            device_proof: None,
         }
+    }
+
+    pub fn set_device_proof(&mut self, proof: Option<String>) {
+        self.device_proof = proof;
     }
 
     pub fn base_url(&self) -> &str {
@@ -467,19 +506,18 @@ impl ApiClient {
 
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginResult> {
         let url = format!("{}/api/auth/login", self.base_url);
-        let resp = self
-            .client
-            .post(&url)
-            .json(&LoginRequest {
-                username: username.to_string(),
-                password: password.to_string(),
-            })
-            .send()
-            .await?;
+        let mut request = self.client.post(&url).json(&LoginRequest {
+            username: username.to_string(),
+            password: password.to_string(),
+        });
+        if let Some(proof) = &self.device_proof {
+            request = request.header("X-Wabi-Device-Proof", proof);
+        }
+        let resp = request.send().await?;
 
         if !resp.status().is_success() {
-            let error = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Login failed: {error}");
+            // The caller says "Login failed" in front of it.
+            anyhow::bail!(refusal_text(resp.text().await.unwrap_or_default()));
         }
 
         let data: LoginResponse = resp
@@ -498,7 +536,18 @@ impl ApiClient {
             user_id,
             username: uname,
             highest_role: role,
+            device_proof: data.device_proof,
+            staff_reset_at_ms: data.staff_password_reset.map(|reset| reset.at),
         })
+    }
+
+    pub async fn who_am_i(&self) -> Result<WhoAmI> {
+        let url = format!("{}/api/user/me", self.base_url);
+        let resp = self.auth(self.client.get(&url)).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("Server returned {}", resp.status());
+        }
+        resp.json().await.context("Failed to parse the current user")
     }
 
     pub async fn get_channels(&self) -> Result<Vec<Channel>> {
@@ -662,7 +711,7 @@ impl ApiClient {
         let resp = self.client.execute(self.stepup_request(password)?).await?;
         if !resp.status().is_success() {
             let t = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Step-up failed: {t}");
+            anyhow::bail!("Step-up failed: {}", refusal_text(t));
         }
         let body: serde_json::Value = resp.json().await?;
         body.get("stepupToken")
@@ -717,7 +766,7 @@ impl ApiClient {
             .await?;
         if !resp.status().is_success() {
             let t = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Clear lockout failed: {t}");
+            anyhow::bail!("Clear lockout failed: {}", refusal_text(t));
         }
         Ok(())
     }
@@ -895,6 +944,7 @@ impl ApiClient {
         let resp = self
             .auth(self.client.put(&url))
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(upload_timeout(bytes.len()))
             .body(bytes)
             .send()
             .await?;
@@ -943,6 +993,12 @@ impl ApiClient {
     }
 }
 
+/// What a file can take at the longest: the server lets it arrive as slowly as
+/// 256 KB in 30 seconds and answers within five minutes after the last byte.
+fn upload_timeout(bytes: usize) -> std::time::Duration {
+    std::time::Duration::from_secs(360 + bytes as u64 / 8_000)
+}
+
 /// Percent-encode a repo path for a URL segment: keep `/` and unreserved
 /// chars, escape everything else (spaces, `#`, `?`, non-ASCII, …).
 fn encode_repo_path(path: &str) -> String {
@@ -961,6 +1017,14 @@ fn encode_repo_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_gets_the_time_that_the_slowest_accepted_line_needs() {
+        for bytes in [0usize, 18_000_000, 2_000_000_000] {
+            let slowest = bytes as f64 / (256.0 * 1024.0) * 30.0 + 300.0;
+            assert!(upload_timeout(bytes).as_secs_f64() > slowest);
+        }
+    }
 
     #[test]
     fn logout_request_posts_bearer_to_the_logout_route() {
@@ -1013,6 +1077,40 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    /// The server names a staff reset at sign-in until the member chooses a
+    /// password of their own. Servers from before that send nothing.
+    #[test]
+    fn login_response_carries_staff_reset_notice() {
+        let parse = |extra: &str| -> Option<i64> {
+            serde_json::from_str::<LoginResponse>(&format!(
+                r#"{{"token":"T","user":{{"id":1,"username":"member"}}{extra}}}"#
+            ))
+            .expect("a login answer")
+            .staff_password_reset
+            .map(|reset| reset.at)
+        };
+        assert_eq!(parse(r#","staffPasswordReset":{"at":1766000000000}"#), Some(1_766_000_000_000));
+        assert_eq!(parse(r#","staffPasswordReset":null"#), None);
+        assert_eq!(parse(""), None);
+    }
+
+    const TOO_MANY: &str = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 30\r\nConnection: close\r\n\r\n{\"error\":\"Too many wrong passwords were tried here. Wait 30 seconds, then try again.\",\"type\":\"TooManyAttempts\",\"retryAfter\":30}";
+
+    #[tokio::test]
+    async fn too_many_wrong_passwords_show_the_servers_sentence_with_the_wait() {
+        let wait = "Too many wrong passwords were tried here. Wait 30 seconds, then try again.";
+        let api = signed_in(&one_shot_server(Some(TOO_MANY)).await);
+        assert_eq!(api.login("iris", "x").await.unwrap_err().to_string(), wait);
+        let api = signed_in(&one_shot_server(Some(TOO_MANY)).await);
+        assert_eq!(api.stepup("x").await.unwrap_err().to_string(), format!("Step-up failed: {wait}"));
+    }
+
+    #[test]
+    fn a_refusal_without_a_sentence_is_shown_as_it_came() {
+        assert_eq!(refusal_text("Bad gateway".into()), "Bad gateway");
+        assert_eq!(refusal_text("{\"code\":1}".into()), "{\"code\":1}");
     }
 
     fn signed_in(base: &str) -> ApiClient {
@@ -1128,11 +1226,18 @@ mod tests {
     }
 
     #[test]
-    fn channel_kind_badges_and_text_like() {
-        assert_eq!(ChannelKind::Text.badge(), "#");
-        assert_eq!(ChannelKind::Dm.badge(), "@");
-        assert_eq!(ChannelKind::Stage.badge(), "stg:");
-        assert_eq!(ChannelKind::Category.badge(), "");
+    fn channel_kind_glyphs_and_text_like() {
+        assert_eq!(ChannelKind::Text.glyph(), "#");
+        assert_eq!(ChannelKind::Dm.glyph(), "@");
+        for kind in [
+            ChannelKind::Stage,
+            ChannelKind::Planning,
+            ChannelKind::Reception,
+            ChannelKind::Category,
+        ] {
+            // The list lines names up behind it.
+            assert_eq!(crate::text::width(kind.glyph()), 1);
+        }
 
         for text_like in [ChannelKind::Text, ChannelKind::Dm, ChannelKind::Group] {
             assert!(text_like.is_text_like());

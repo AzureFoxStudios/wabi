@@ -75,7 +75,7 @@ export function retentionOptions(t: Translate): SelectOption[] {
 		{ value: FOREVER_VALUE, label: t('privacy.retention.forever') },
 		...MESSAGE_RETENTION_PRESETS.map((preset) => ({
 			value: preset,
-			label: retentionLabel(preset) ?? preset,
+			label: retentionLabel(preset, t) ?? preset,
 			group: t('chset_model.group_timed')
 		}))
 	];
@@ -118,6 +118,45 @@ export function canManageChannel(role: string | null | undefined): boolean {
 	return role === 'owner' || role === 'admin';
 }
 
+export type VoiceEntryMode = 'open' | 'muted' | 'listen_only';
+export type ListenOnlySpeakers = 'owner' | 'admins' | 'moderators';
+type StoredVoiceRules = { entryMode?: string | null; listenOnlySpeakers?: string | null } | null | undefined;
+
+export function effectiveEntryMode(settings: StoredVoiceRules): VoiceEntryMode {
+	const mode = settings?.entryMode;
+	return mode === 'muted' || mode === 'listen_only' ? mode : 'open';
+}
+
+/**
+ * Who speaks in a listen-only room, as the server reads it. A listen-only room with no saved
+ * choice was made before the setting existed and stays strict.
+ */
+export function effectiveListenOnlySpeakers(settings: StoredVoiceRules): ListenOnlySpeakers {
+	const chosen = settings?.listenOnlySpeakers;
+	if (chosen === 'owner' || chosen === 'admins' || chosen === 'moderators') return chosen;
+	return effectiveEntryMode(settings) === 'listen_only' ? 'owner' : 'admins';
+}
+
+/** "Only the owner" is the owner's to choose and to leave. */
+export function listenOnlySpeakerChoices(t: Translate, isOwner: boolean, current: ListenOnlySpeakers): SelectOption[] {
+	return (['owner', 'admins', 'moderators'] as const).map((value) => ({
+		value,
+		label: t(`chset_model.speakers_${value}`),
+		disabled: !isOwner && (value === 'owner' || current === 'owner')
+	}));
+}
+
+/** With "only the owner" saved, starting or ending listen-only is the owner's too. */
+export function entryModeChoices(t: Translate, isOwner: boolean, stored: StoredVoiceRules): SelectOption[] {
+	const held = !isOwner && effectiveListenOnlySpeakers(stored) === 'owner';
+	const listening = effectiveEntryMode(stored) === 'listen_only';
+	return (['open', 'muted', 'listen_only'] as const).map((value) => ({
+		value,
+		label: t(`chset_model.entry_${value}`),
+		disabled: held && (listening || value === 'listen_only')
+	}));
+}
+
 export interface ChannelDraftBaseline {
 	name: string;
 	description: string;
@@ -126,8 +165,12 @@ export interface ChannelDraftBaseline {
 	persistMessages: boolean;
 	voiceUserLimit: string;
 	voiceForceSolo: boolean;
+	voiceEntryMode: string;
+	voiceListenOnlySpeakers: string;
 	renderWindow: number;
 	gate: string | null;
+	/** Human space or AI space; null until the server has said what it is. */
+	aiSpace: string | null;
 	/** Live rooms: post a line when someone goes away or comes back. The client default is on. */
 	afkAnnounce: boolean;
 }
@@ -145,6 +188,7 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 	if (draft.liveFields.some((value) => value.trim() !== '')) return true;
 	if ((draft.name.trim() || base.name) !== base.name) return true;
 	if (draft.gate !== null && base.gate !== null && draft.gate !== base.gate) return true;
+	if (draft.aiSpace !== null && base.aiSpace !== null && draft.aiSpace !== base.aiSpace) return true;
 	return (
 		draft.description !== base.description ||
 		draft.forceSpoiler !== base.forceSpoiler ||
@@ -152,6 +196,8 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 		draft.persistMessages !== base.persistMessages ||
 		draft.voiceUserLimit.trim() !== base.voiceUserLimit ||
 		draft.voiceForceSolo !== base.voiceForceSolo ||
+		draft.voiceEntryMode !== base.voiceEntryMode ||
+		draft.voiceListenOnlySpeakers !== base.voiceListenOnlySpeakers ||
 		draft.renderWindow !== base.renderWindow ||
 		draft.afkAnnounce !== base.afkAnnounce
 	);
@@ -166,4 +212,15 @@ export function nextTab<T>(tabs: T[], current: T, key: string): T | null {
 	if (key === 'Home') return tabs[0];
 	if (key === 'End') return tabs[tabs.length - 1];
 	return null;
+}
+
+export type RetentionProblem = 'signin' | 'invalid' | 'unopened' | 'failed';
+
+/**
+ * Why the lifetime check did not answer. A person becomes a member of a community room by opening
+ * it, and until then the server refuses with "Channel access denied". Other refusals (a ban, a
+ * missing role) are not cured by opening the room, so they are not described that way.
+ */
+export function retentionProblem(status: number, serverError: unknown, isConversation: boolean): RetentionProblem {
+	return status === 403 && serverError === 'Channel access denied' && !isConversation ? 'unopened' : 'failed';
 }

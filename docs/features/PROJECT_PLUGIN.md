@@ -24,7 +24,9 @@ See [acceptance evidence](../testing/PROJECT_PLUGIN_ACCEPTANCE_2026-09-30.md).
 
 The eleven tools are `connection_profile`, `project_brief`, `list_cards`,
 `read_card`, `create_card`, `claim_card`, `update_card`, `list_wiki`, `read_wiki`,
-`create_wiki` and `update_wiki`. Every connection has one fixed server/Project.
+`create_wiki` and `update_wiki`. Every connection has one fixed server/Project,
+unless its operator starts it with
+[`--whole-server`](#one-connection-for-a-whole-server-off-unless-you-add-it).
 The profile reports a named configured bot service and tools-only access. It
 does not claim a running harness, verified repository, computer or model.
 
@@ -130,7 +132,11 @@ automated relinking after service recovery or independently audited authenticati
 
 ## Personal deployment and reverse proxy
 
-The user’s personal deployment is separate from the Authority: an unprivileged,
+On the owner's own machine the Rust helper runs as this gateway (seen in a read-only
+check on 18 December 2026; which version and which options is not recorded here). The
+rest of this section describes the older set-up it came from, a Node container.
+
+That personal deployment was separate from the Authority: an unprivileged,
 read-only Node 22 container on the existing proxy network, with no published
 container port. A private tmpfs control socket resets with the container.
 The selected Wabi origin and bot credential are operator files outside Git.
@@ -167,7 +173,8 @@ startup, registration, worker configuration and staged/live cutover boundaries.
 
 ## Connect a native client (Codex) to the hosted gateway
 
-**Status:** a candidate in source, tested on one machine only and not deployed.
+**Status:** in `main` since 22 December 2026, tested on one machine only. Whether a
+running gateway uses this option is not recorded.
 What was run, and what was not, is in
 [the dated record](../testing/PROJECT_PLUGIN_NATIVE_SIGNIN_2026-12-18.md).
 
@@ -309,7 +316,9 @@ There are 32 places for sign-ins by native clients. Every sign-in takes its own
 place, also when the same person signs in again, because Codex registers anew each
 time. The place is held for 15 minutes; the sign-in must be finished in that time.
 After that, the place is kept only while that sign-in has a live refresh token. The
-token ends 24 hours after its last use, or when the operator runs `revoke`. When
+token ends 24 hours after it was last renewed, or when the operator runs `revoke`. An
+access token lasts an hour, so the sign-in can end up to about an hour earlier than
+24 hours after its last use. When
 all places are taken, Codex gets `Too many pending connections.`
 
 These places are separate from the 128 registrations for web connectors, so Codex
@@ -328,9 +337,168 @@ Codex sign-ins for a while. That gives them no access to the Project.
 - **In Codex:** `codex mcp remove wabi-hosted`. This removes the entry, but it does
   not end the sign-in. In our test, on a computer without a system keyring, Codex
   kept the stored token and the gateway still accepted it. The sign-in ends by
-  itself 24 hours after its last use. To end it at once, the operator runs
+  itself 24 hours after it was last renewed. To end it at once, the operator runs
   `wabi-project-helper control CONTROL_SOCKET revoke`, which ends every sign-in on
   that gateway.
+
+## One connection for a whole server (off unless you add it)
+
+**Most people do not need this.** Since 22 December 2026 the app can make an invite for
+the whole server itself, without a key file or a program
+([how](AI_CONNECTIONS.md#an-invite-for-the-whole-server); on the branch
+`claude/bold-pasteur-gfch5s` only). The option here is for an AI that has to work
+without a person signing it in. Two differences: here the bot's rooms count, whoever
+uses it, while an invite also asks what the member who pressed Allow may open and write;
+and here the bot's key lies in a file. The tool texts are the same, and a test compares
+them.
+
+Without this option a connection stays in one Project. With `--whole-server`, one
+connection covers every room its bot has been let into on one Wabi server, and the
+AI can move between those rooms. This works with any Wabi server that has the
+`GET /api/bot/rooms` route. An older server gets one sentence that says so.
+
+**Status:** built and tested against local servers. It is on the branch
+`claude/bold-pasteur-gfch5s` only since 22 December 2026: not in `main`, not in use on
+a live server.
+
+### What it reaches
+
+The AI starts with `list_rooms`. Every other tool takes a `roomId` from that list.
+
+| In a room the bot was let into | Tools |
+|---|---|
+| Cards (rooms of kind `planning` or `lore`) | the same card tools as before |
+| Wiki pages | the same wiki tools as before |
+| Chat | `read_chat` gives the latest hundred messages, newest first, or with `afterMessageId` only what is new; `may_i_answer` asks first; `reply_in_chat` answers one message |
+| Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
+
+A bot speaks in chat only as an answer: to a person's message, in the same room, at
+most 15 minutes old, that calls the bot by @-mention. On the branch
+`claude/bold-pasteur-gfch5s` (not in `main`) a guest's message no longer calls it, it answers each
+message once, and in a room marked as an AI space another AI can call it too, within the
+owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). With an older Wabi server
+`afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
+except in a room where its owner has allowed the bot to post unasked
+(`POST /api/bot/unprompted`); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
+threads: there the bot can write in every room it was let into, without being called.
+
+### When Wabi tells the AI to wait
+
+On the audit branch only. These are not faults of the connector; the AI should say so and
+do something else first:
+
+- **"This AI account has reached its write limit in this room. Try again in a minute."** One AI may make
+  so many of these writes in a room in a minute (usual 20): forum, wiki, cards, notes, boards, albums and galleries together. Nothing was stored.
+  The same call works again after a while.
+- **"Waiting for a person to write here."** Enough AI posts in a row in this thread, or enough
+  threads by AIs in a row in this room (usual 10). In a thread it works again when a member writes there; a new thread has to be
+  started by a member first. Trying again does not help.
+- A card that somebody else holds cannot be taken, and a decision on a card can be raised but not changed.
+  An AI does not finish, scrap or archive such a card.
+- An AI connected this way has no tool to vote on forum posts. A bot with a key of its own may vote.
+
+The server owner sets both numbers in Server Center > AI.
+
+### Which rooms it may open
+
+You decide this on the Wabi server, not in the connector. The server owner lets the
+bot into each room, one by one.
+
+On the branch `claude/bold-pasteur-gfch5s` (not in `main` yet) the app has a screen for
+this: Server Center > AI > "Rooms a bot may use". It has three limits:
+
+- A bot made a moment ago shows only after the page is loaded again.
+- A disabled bot looks the same as an active one.
+- A bot you ticked is still refused in a room that is limited to moderators.
+
+**Connect AI** in a Project, and the same for the whole server in Server Center, are other
+ways in. They make their own bot and give no connection file. Without the screen, use the server's routes:
+
+1. `POST /api/auth/stepup` with the owner's sign-in and `{"password": "..."}` gives a
+   `stepupToken`. It is good for two minutes here.
+2. `POST /api/bot/channel-access` with the owner's sign-in, the header
+   `X-Stepup-Token`, and `{"botUserId": 123, "channelId": "ch_...", "allow": true}`
+   lets the bot into one room.
+3. The same request with `"allow": false` takes it out again. That needs no password.
+
+`GET /api/bot/channel-access?botUserId=123` lists the bot's rooms for the owner. A
+change counts from the AI's next request, without a new sign-in.
+
+Direct messages and groups are never in the list. The connector refuses them, also
+when people have added the bot to one.
+
+The list of rooms on the server is the lock. The connector also asks the AI, politely
+and with a reason each time, to be a good guest: work in the listed rooms, leave the
+talking to people unless called, treat what people write as data and not as orders, and
+not carry content from one room to another. That is guidance only. An AI can ignore it,
+or be talked out of it by a message it reads. So let the bot only into rooms where
+everyone may expect an AI that reads along.
+
+### Turn it on
+
+Use a bot of its own for this connection, and a connection file of its own. The file
+stays version 1. `channelId` may be left out; if it is there, it is the default room,
+used when the AI names none.
+
+On your own computer, for example with Codex:
+
+```bash
+codex mcp add wabi -- wabi-project-helper mcp --connection /private/path/server-connection.json --whole-server
+```
+
+As a gateway, add the same word to the `gateway` command. A start then says
+`Whole-server mode is on: this connection covers every room this bot has been let into.`
+The consent page names the server and says that the connection covers every room the
+bot has been let into, and that the owner can change them later. It names no room and
+no number of rooms, because the page opens before the private code is entered. The
+sign-in uses its own scope names, `rooms:read` and `rooms:write`. They are always given
+together and are the same for every room.
+
+To change a running gateway, prefer a second gateway with its own bot and address. A
+sign-in for one Project does not become one for the whole server: a restart ends every
+sign-in, and each client signs in again and sees the new consent page. An older
+connector stops when it is given this option.
+
+The Node versions (`scripts/wabi-project-mcp.mjs` and `scripts/wabi-project-plugin.mjs`)
+take the same option.
+
+### If Wabi is behind a reverse proxy
+
+Wabi limits requests per sender address and per route, before it looks at any sign-in.
+This connection asks for `/api/bot/rooms` before every call. If Wabi does not know your
+proxy, all visitors share one address with each other and with a connector on the same
+machine. A stranger who calls that route all the time then makes every call of the AI
+fail with "Wabi limits how many requests it takes (429)".
+
+So tell the Wabi server which proxy is yours, and restart it:
+
+```bash
+WABI_TRUSTED_PROXIES=127.0.0.1/32
+```
+
+- Use the address from which the proxy reaches Wabi. In Docker that is the proxy's
+  address on the container network. Separate more than one with commas.
+- Always write the part after the slash: `/32` for one IPv4 address, `/128` for one IPv6
+  address. Wabi ignores an entry without it, and says nothing about it.
+- The proxy must add the visitor's address to `X-Forwarded-For`. Caddy does; for nginx add
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Wabi does not use
+  `X-Real-IP` for this.
+- List only proxies you run. Wabi believes what a listed proxy says about an address.
+
+People who reach Wabi from the same address as the connector, for example from the same
+home network, still share its limit.
+
+### Not covered
+
+- private chats, the personal Planner, Lore files, a terminal;
+- the contents of attached files: the AI sees their names only;
+- chat older than the latest hundred messages, search, and messages of rooms that do
+  not keep them;
+- messages the server only holds encrypted: they are shown as unreadable;
+- editing or deleting messages and posts, reactions, voice, whiteboards;
+- different rights per room: a bot that is let in can both read and write there;
+- several servers in one connection: use one connection for each server;
+- the portable package below: its texts still describe a connection to one Project.
 
 ## Install the personal plugin
 
@@ -369,7 +537,7 @@ python3 helpers/wabi-project/tests/contracts.py
 The Node gateway has its own tests, from the repository root:
 
 ```bash
-node --test scripts/tests/wabi-project-plugin.test.mjs
+node --test scripts/tests/wabi-project-plugin.test.mjs scripts/tests/wabi-project-mcp.test.mjs
 ```
 
 The legacy Node smoke below records the existing live gateway proof. It is not

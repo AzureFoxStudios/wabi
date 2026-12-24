@@ -8,6 +8,10 @@ description: Use when running or interpreting Wabi's Rust or frontend tests, esp
 What CI runs, how to run the same locally without filling the disk, and which
 failures come from the environment rather than the code.
 
+`node scripts/check.mjs` runs the quick checks and `node scripts/check.mjs all`
+every one that needs no container or device (`docs/testing/RUN_THE_CHECKS.md`).
+The rest of this page is for a single test, a small disk and reading a failure.
+
 ## What CI runs
 
 `.github/workflows/ci.yml` (on push to `main` and every PR):
@@ -24,7 +28,9 @@ failures come from the environment rather than the code.
 `cargo test --locked --workspace`, release build, a `GET /` smoke on port 3199,
 retention and desktop-host smokes) and `frontend-checks` (`npm ci`,
 `bun test --isolate src/lib`, a `TZ=America/New_York` calendar test, static
-build, `scripts/pwa-production-smoke.mjs` under `xvfb-run`). Other workflows in
+build, `scripts/pwa-production-smoke.mjs` under `xvfb-run`). `core-browser-smokes.yml`
+runs the core browser smokes by name and every other browser check through
+`frontend/scripts/run-browser-checks.mjs`. Other workflows in
 `.github/workflows/` cover specific areas (voice, reader, Lore UI, Tauri, …).
 
 Toolchain: `rust-toolchain.toml` pins Rust 1.93; CI uses Node 22.23.4 and Bun
@@ -103,6 +109,11 @@ bun run check                 # svelte-kit sync && svelte-check
   Playwright's Chromium and runs under `xvfb-run -a`. A few scripts read other
   variables (`WABI_CHROMIUM_PATH`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`,
   `READER_CHROMIUM_PATH`): check the script header.
+  `node scripts/run-browser-checks.mjs [name …]` (from `frontend/`)
+  sets them all, gives each script its own display, runs a few at a time and
+  prints a failing script's output; `--list` shows what it runs and what it leaves out and why. It needs
+  `target/debug/wabi-server` (or `WABI_SMOKE_SERVER_BINARY`) with the static
+  frontend embedded, both built with the same `WABI_SOURCE_REVISION`.
 
 ## Rules
 

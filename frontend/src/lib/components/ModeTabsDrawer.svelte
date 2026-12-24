@@ -6,7 +6,8 @@
 	The floating toggle-and-popover mode is gone: the switcher embeds this list, the only caller.
 -->
 <script lang="ts">
-	import { channelUnreadCounts, channels, currentChannel, joinVoiceChannel, switchChannel } from '$lib/socket';
+	import { channelUnreadCounts, channels, currentChannel, joinVoiceChannel } from '$lib/socket';
+	import { openChannel } from '$lib/channelNavigation';
 	import { mobileTabQueue, type MobileQueueTab } from '$lib/mobileTabQueue';
 	import { currentSavedServer, savedServers, switchToSavedServerChannel } from '$lib/savedServers';
 	import { allServerFollowedChannels, getCurrentFollowServerUrl, unfollowChannel } from '$lib/following';
@@ -15,7 +16,7 @@
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import type { IconName } from '$lib/components/ui/icons';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import { buildChannelItem, buildFollowedServerGroups, followedServerGroupBodyId, type DrawerChannelItem } from './modeTabsDrawerHelpers';
 	import './ModeTabsDrawer.css';
 
@@ -39,14 +40,6 @@
 	];
 	$: activeSectionSubtitle = activeSection === 'recent' ? $_('shortcuts.recent_subtitle') : $_('shortcuts.followed_subtitle');
 
-	/** The channel's own glyph; a text channel is a typeset #. */
-	function glyphFor(type: string | null): IconName | null {
-		if (type === 'voice') return 'voice';
-		if (type === 'wiki') return 'book';
-		if (type === 'forum') return 'forum';
-		if (type === 'gallery') return 'image';
-		return null;
-	}
 	function badgeText(count: number): string {
 		return count > 99 ? '99+' : String(count);
 	}
@@ -54,7 +47,7 @@
 	async function selectChannel(item: DrawerChannelItem): Promise<void> {
 		if (item.serverUrl !== activeFollowServerUrl) { switchToSavedServerChannel(item.serverUrl, item.channelId); return; }
 		if (item.channelType === 'voice') { try { await joinVoiceChannel(item.channelId); } catch (error) { console.error('Failed to join voice channel from server shortcuts:', error); } return; }
-		switchChannel(item.channelId);
+		openChannel(item.channelId);
 	}
 	function removeSavedChannel(item: DrawerChannelItem): void { unfollowChannel(item.channelId, item.serverUrl); }
 	function setFollowedServerGroupCollapsed(serverUrl: string, collapsed: boolean): void { collapsedFollowedServerUrls = { ...collapsedFollowedServerUrls, [serverUrl]: collapsed }; }
@@ -71,7 +64,7 @@
 		{:else}
 			<ul class="mode-tabs__list" role="list">
 				{#each recentChannelItems as item (item.id)}
-					{@const glyph = glyphFor(item.channelType)}
+					{@const glyph = channelGlyph(item.channelType)}
 					<li class="mode-tabs__row" class:active={item.active}>
 						<button type="button" class="mode-tabs__item" aria-current={item.active ? 'page' : undefined} on:click={() => void selectChannel(item)}>
 							<span class="mode-tabs__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>
@@ -97,7 +90,7 @@
 					</summary>
 					<ul id={followedServerGroupBodyId(group.serverUrl)} class="mode-tabs__list" role="list">
 						{#each group.channels as item (item.id)}
-							{@const glyph = glyphFor(item.channelType)}
+							{@const glyph = channelGlyph(item.channelType)}
 							<li class="mode-tabs__row" class:active={item.active}>
 								<button type="button" class="mode-tabs__item" aria-current={item.active ? 'page' : undefined} on:click={() => void selectChannel(item)}>
 									<span class="mode-tabs__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>

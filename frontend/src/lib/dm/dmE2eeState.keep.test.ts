@@ -19,7 +19,7 @@ mock.module('$lib/authSession', () => ({
 	authSessionGeneration: () => 1,
 	onAuthSessionCleared: () => () => {}
 }));
-mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
+mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false, ensureFreshAccessToken: async () => true }));
 
 let statusAnswers: Array<() => Response> = [];
 const statusRequests: string[] = [];

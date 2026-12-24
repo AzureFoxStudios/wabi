@@ -116,6 +116,18 @@ export interface PeerConnectionState {
 	mediaRequestId?: string;
 	iceCandidateQueue: RTCIceCandidateInit[];
 	hasRemoteDescription: boolean;
+	// Negotiation of a running call (callNegotiation.ts).
+	answersOffer?: boolean;
+	keepsConnection?: boolean;
+	camera?: MediaStreamTrack | null;
+	saidCamera?: boolean;
+	remoteCamera?: boolean;
+	remoteCertificate?: string;
+	offerWaiting?: boolean;
+	closed?: Promise<never>;
+	close?: () => void;
+	answerTimer?: ReturnType<typeof setTimeout>;
+	recoveryTimer?: ReturnType<typeof setTimeout>;
 }
 
 export type SenderMediaKind = 'audio' | 'video';
@@ -192,4 +204,3 @@ export const LIVEKIT_TOKEN_REFRESH_BASE_RETRY_MS = 3_000;
 export const LIVEKIT_TOKEN_REFRESH_MAX_RETRY_MS = 30_000;
 export const LIVEKIT_TOKEN_REFRESH_MAX_RETRIES = 3;
 
-export type ConnectionKeyType = 'call' | 'screen';

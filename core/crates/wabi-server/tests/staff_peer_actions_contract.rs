@@ -637,6 +637,7 @@ async fn keep_strict_sites_refuse_a_peer_admin_with_switch_on() {
     let blacklist = state.get_blacklist().await.unwrap();
     let mut observer = Client::connect(&app, &token(&state, member, "m-socket", false)).await;
     observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
     observer.settle().await;
     observer.events.clear();
     let mut socket = Client::connect(&app, &a_bearer).await;
@@ -665,9 +666,9 @@ async fn keep_strict_sites_refuse_a_peer_admin_with_switch_on() {
 
     // Report case action and case status about admin B.
     let (status, body) = call(&app, http("POST", &format!("/server-center/reports/{report_id}/action"), &a_bearer, None,
-        json!({"kind": "channel_timeout", "minutes": 10, "reason": "cool off"}))).await;
+        json!({"kind": "server_ban", "reason": "x"}))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(blacklist.is_channel_timed_out(&room, admin_b as i64).await.is_none());
+    assert!(blacklist.is_user_banned(admin_b as i64).await.is_none());
     let (status, body) = call(&app, http("PUT", &format!("/server-center/reports/{report_id}/status"), &a_bearer, None,
         json!({"status": "dismissed", "resolution": "nothing here", "assignToMe": true}))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -1908,4 +1909,124 @@ async fn wiki_page_deletion_stays_strict_between_admins_with_switch_on() {
     let (status, body) = delete(b_page.clone(), token(&state, owner, "o-access", false)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(deleted(b_page).await);
+}
+
+/// With the switch on an admin times out and channel-bans another admin from a
+/// report and ends either, but not what the owner placed or what has no
+/// recorded placer. Server bans stay the owner's.
+#[tokio::test]
+async fn switch_on_admin_times_out_and_channel_bans_peer_admin_but_not_owner_placed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state);
+    let room = state.wdb.create_channel("peer room", ChannelKind::Text, owner, false).await.unwrap();
+    for id in [owner, admin_a, admin_b, member] {
+        state.wdb.add_channel_member(&room, id, MemberRole::Member).await.unwrap();
+    }
+    let moderator = state.wdb.create_user("mod", None, "registered-test-hash").await.unwrap();
+    state.wdb.add_channel_member(&room, moderator, MemberRole::Member).await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner})).await.unwrap();
+    let message = state.wdb.send_message(&room, admin_b, "admin b wrote this", false, &[]).await.unwrap();
+    let (a, o, m) = (token(&state, admin_a, "a", false), token(&state, owner, "o", false), token(&state, moderator, "m", false));
+    let (status, body) = call(&app, http("POST", "/server-center/reports", &token(&state, member, "u", false), None,
+        json!({"channelId": room, "messageId": message, "reason": "spam"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = format!("/server-center/reports/{}/action", body["report"]["id"].as_str().unwrap());
+    let act = |bearer: &str, body: Value| {
+        let (app, request) = (app.clone(), http("POST", &path, bearer, None, body));
+        async move { call(&app, request).await }
+    };
+    let (timeout, lift) = (|minutes: u32| json!({"kind": "channel_timeout", "minutes": minutes, "reason": "cool off"}), json!({"kind": "lift_channel_timeout", "reason": "over"}));
+    let (ban, unban) = (json!({"kind": "channel_ban", "reason": "x"}), json!({"kind": "lift_channel_ban", "reason": "x"}));
+    let list = state.get_blacklist().await.unwrap();
+    let b = admin_b as i64;
+    const OWNERS: &str = "Only the owner can lift or replace a restriction the owner placed on an administrator";
+    const NOBODY: &str = "This restriction has no recorded placer; only the owner can lift or replace it";
+    const STRICT: &str = "Only the owner can restrict another administrator";
+
+    // Off, and unreadable: as before.
+    for switch in [None, Some("not json")] {
+        set_switch(tmp.path(), switch);
+        let (status, body) = act(&a, timeout(10)).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(STRICT)));
+        assert!(list.is_channel_timed_out(&room, b).await.is_none());
+    }
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let (status, body) = act(&a, timeout(10)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((&body["action"]["actorUserId"], &body["action"]["outcome"]), (&json!(admin_a), &json!("applied")));
+    assert!(list.is_channel_timed_out(&room, b).await.is_some());
+    let (status, body) = act(&a, lift.clone()).await;
+    assert_eq!((status, &body["liftedCount"]), (StatusCode::OK, &json!(1)), "{body}");
+    assert!(list.is_channel_timed_out(&room, b).await.is_none());
+    assert_eq!(act(&a, ban.clone()).await.0, StatusCode::OK);
+    assert!(list.is_channel_banned(&room, b).await.is_some());
+    assert_eq!(act(&a, unban.clone()).await.0, StatusCode::OK);
+
+    // The owner's timeout and ban stay as they are.
+    assert_eq!(act(&o, timeout(60)).await.0, StatusCode::OK);
+    let placed = list.is_channel_timed_out(&room, b).await.unwrap().expires_at;
+    for body in [lift.clone(), timeout(1)] {
+        let (status, reply) = act(&a, body).await;
+        assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some(OWNERS)));
+        assert_eq!(list.is_channel_timed_out(&room, b).await.unwrap().expires_at, placed);
+    }
+    assert_eq!(act(&o, ban.clone()).await.0, StatusCode::OK);
+    for body in [unban.clone(), ban.clone()] {
+        let (status, reply) = act(&a, body).await;
+        assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some(OWNERS)));
+    }
+    assert!(list.is_channel_banned(&room, b).await.is_some());
+    assert_eq!(act(&o, unban.clone()).await.0, StatusCode::OK);
+    assert_eq!(act(&o, lift.clone()).await.0, StatusCode::OK);
+
+    // One the admin placed next to one the owner placed: all or nothing.
+    let other = state.wdb.create_channel("other room", ChannelKind::Text, owner, false).await.unwrap();
+    assert_eq!(act(&a, timeout(10)).await.0, StatusCode::OK);
+    list.restrict_channel(&other, b, "by hand", Some(chrono::Utc::now().timestamp() as u64 + 600)).await.unwrap();
+    let (status, reply) = act(&a, lift.clone()).await;
+    assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some(NOBODY)));
+    assert!(list.is_channel_timed_out(&room, b).await.is_some() && list.is_channel_timed_out(&other, b).await.is_some());
+    assert_eq!(act(&o, lift.clone()).await.1["liftedCount"], 2);
+    list.restrict_channel(&room, b, "by hand", None).await.unwrap();
+    let (status, reply) = act(&a, unban.clone()).await;
+    assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some(NOBODY)));
+    assert_eq!(act(&o, unban).await.0, StatusCode::OK);
+
+    // An owner's timeout that lands during an admin's lift survives it.
+    for _ in 0..20 {
+        assert_eq!(act(&o, timeout(60)).await.0, StatusCode::OK);
+        let (_, placed) = tokio::join!(act(&a, lift.clone()), act(&o, timeout(120)));
+        assert_eq!(placed.0, StatusCode::OK);
+        assert!(list.is_channel_timed_out(&room, b).await.is_some(), "an admin ended the owner's timeout");
+    }
+    let (status, reply) = act(&a, json!({"kind": "server_ban", "reason": "x"})).await;
+    assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some(STRICT)));
+    assert!(list.is_user_banned(b).await.is_none());
+    assert_eq!(act(&m, timeout(10)).await.0, StatusCode::FORBIDDEN);
+}
+
+/// A mute one admin gives another in a voice room also stops their writing there.
+#[tokio::test]
+async fn switch_on_peer_admin_voice_mute_also_stops_writes_in_that_channel() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let (owner, admin_a, admin_b, member) = seed(&state).await;
+    let app = app(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let room = state.wdb.create_channel("voice", ChannelKind::Voice, owner, false).await.unwrap();
+    for id in [owner, admin_a, admin_b, member] {
+        state.wdb.add_channel_member(&room, id, MemberRole::Member).await.unwrap();
+    }
+    set_switch(tmp.path(), Some(SWITCH_ON));
+    let (a, b) = (token(&state, admin_a, "a", false), token(&state, admin_b, "b", false));
+    let mut socket = Client::connect(&app, &a).await;
+    socket.emit("voice-mute", json!({"channelId": room, "targetUserId": admin_b})).await;
+    socket.settle().await;
+    assert!(state.wdb.is_user_muted(&room, admin_b).await.unwrap(), "{:?}", socket.events);
+    let page = |bearer: &str| http("POST", &format!("/wiki/{room}/pages"), bearer, None, json!({"title": "x", "body": "y"}));
+    let (status, body) = call(&app, page(&b)).await;
+    assert_eq!((status, &body["code"]), (StatusCode::FORBIDDEN, &json!("muted")), "{body}");
+    assert_eq!(call(&app, page(&a)).await.0, StatusCode::OK);
+    assert_eq!(call(&app, http("GET", &format!("/wiki/{room}/pages"), &b, None, Value::Null)).await.0, StatusCode::OK);
 }

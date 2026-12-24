@@ -51,8 +51,17 @@ computer and chooses **Resume saved work**. The Authority advances the attempt
 and transfers the selected bot/worker; accepted tool results remain recorded.
 Uncertain pending edits require review and cannot be automatically resumed.
 
+On the audit branch only: only the member who asked, or staff who strictly
+outrank them, may resume a request on a computer of **another** bot. Everybody
+else can resume it on the bot it uses now, and can pause, cancel or take it over.
+The run list says so for each person (`viewerMayMove`). A bot that is marked as
+paid for by a member is refused, as the first computer and as a backup, unless
+that member asked for the work or shared the bot with this Project
+([how](PROJECT_ASSISTANT.md#whose-ai-pays-and-how-much-it-writes)).
+
 Automatic recovery requires explicit consent on each request, chosen backup
-workers, and the same reported harness/provider/model. The composer allows one
+workers, and the same reported harness/provider/model. It never goes to a
+computer the member who asked did not choose. The composer allows one
 recovery; the API supports a bounded maximum of three and up to eight chosen
 backups. Consent explains that another provider call can incur cost. Recovery
 uses an already-running standby: it does not boot a computer, install a stack,

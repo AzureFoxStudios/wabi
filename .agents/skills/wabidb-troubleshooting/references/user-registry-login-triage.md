@@ -16,8 +16,9 @@ Probe: `curl -s -X POST https://wabi.chat/api/auth/login -H 'Content-Type: appli
 Login flow (core/crates/wabi-server/src/api/auth.rs `handle_login`):
 `get_user_by_username` (case-insensitive lowercase index) → missing ⇒ generic 401 →
 empty hash ⇒ guest-only 401 → `bcrypt::verify` → fail ⇒ generic 401 → blacklist check
-(needs `state.get_blacklist()` configured) → JWT. No login-lockout system exists
-server-side (the frontend `clear-login-lockout` call is a no-op endpoint).
+(needs `state.get_blacklist()` configured) → JWT. Since 22 December 2026 repeated wrong
+passwords are slowed down first (`login_guard.rs`, 429 `TooManyAttempts`), counted by address
+and name, never by account; `clear-login-lockout` forgets those counts.
 
 ## Existence check that settled it
 
@@ -76,7 +77,7 @@ every admin reset attempt 404'd. Implemented 2026-08-06 in `api/admin.rs`:
 - `clear_login_lockout`: honest no-op returning success (no lockout store exists).
 
 The `reset_user_password` description above is historical (2026-08-06). Now
-(December 2026 branch, not merged): `reset_user_password` needs
+(since December 2026): `reset_user_password` needs
 `Authorization: Bearer` plus the caller's own `X-Stepup-Token` from
 `POST /api/auth/stepup` (`admin_auth_stepup_user`). It refuses the owner as a
 target, and refuses another admin unless the caller is the owner (or strictly

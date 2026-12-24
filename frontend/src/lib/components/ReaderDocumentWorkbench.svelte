@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { confirmAction } from '$lib/confirm';
 	import { openWorkspace } from '$lib/workspaces/bridge';
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -7,6 +8,7 @@
 	import { LocalNotebook } from '$lib/notes/db';
 	import { parseReaderNoteSource } from '$lib/notes/readerBridge';
 	import { openNotesSurface } from '$lib/notesWorkspace';
+	import ReaderIcon from './ReaderIcon.svelte';
 	import ReaderTabImpl from './ReaderTabImpl.svelte';
 	import {
 		openReaderStableDocument,
@@ -220,6 +222,7 @@
 		const title = activeDocument.originalTitle;
 		const content = activeDocument.originalContent;
 		const id = activeDocument.documentId;
+		if (!(await confirmAction({ title: $_('rdw.discard_title'), body: $_('rdw.discard_body'), confirm: $_('common.discard'), danger: true }))) return;
 		await discardReaderDocument(id);
 		if (get(readerSelection)?.id !== current || get(readerDocuments)[id]) return;
 		activeDocumentId = null;
@@ -324,43 +327,42 @@
 				<span class="reader-document-kind">{$_('places.reader')}</span>
 				<span class="reader-document-privacy">{$_('reader_doc.source_unchanged')}</span>
 			{:else}
-				<span class="reader-document-kind">{$_('places.reader')}</span>
 				<span class="reader-document-privacy">{$_('locality.private_device')}</span>
 			{/if}
 		</div>
 
 		{#if selection && canWork}
-			<div class="reader-work-modes" role="group" aria-label={$_('reader_doc.document_mode')}>
-				<button type="button" class:active={mode === 'read'} on:click={() => enterMode('read')}>{$_('office.editor.read')}</button>
-				<button type="button" class:active={mode === 'edit'} on:click={() => enterMode('edit')}>{$_('office.editor.edit')}</button>
-				<button type="button" class:active={mode === 'suggest'} on:click={() => enterMode('suggest')}>
+			<div class="w-seg reader-work-modes" role="group" aria-label={$_('reader_doc.document_mode')}>
+				<button type="button" aria-pressed={mode === 'read'} on:click={() => enterMode('read')}>{$_('office.editor.read')}</button>
+				<button type="button" aria-pressed={mode === 'edit'} on:click={() => enterMode('edit')}>{$_('office.editor.edit')}</button>
+				<button type="button" aria-pressed={mode === 'suggest'} on:click={() => enterMode('suggest')}>
 					{$_('reader_doc.suggest')}{openSuggestionCount ? ` ${openSuggestionCount}` : ''}
 				</button>
-				<button type="button" class:active={mode === 'comment'} on:click={() => enterMode('comment')}>
+				<button type="button" aria-pressed={mode === 'comment'} on:click={() => enterMode('comment')}>
 					{$_('office.editor.comment')}{unresolvedCommentCount ? ` ${unresolvedCommentCount}` : ''}
 				</button>
 			</div>
 		{/if}
 
 		<div class="reader-document-actions">
-			{#if canReturnToNote}<button type="button" class="reader-action-emphasis" on:click={returnToNote}>{$_('reader_doc.return_to_note')}</button>{/if}
+			{#if canReturnToNote}<button type="button" class="w-btn w-btn--sm reader-action-emphasis" on:click={returnToNote}>{$_('reader_doc.return_to_note')}</button>{/if}
 			{#if activeDocument}
 				<span class="reader-local-save" class:error={saveState === 'error'}>{saveLabel(activeDocument, saveState, online)}</span>
 				{#if activeDocument.kind === 'working-copy'}
-					<button type="button" class="reader-action-emphasis" on:click={promoteCurrentDocument}>{$_('reader_doc.save_as_wabi')}</button>
+					<button type="button" class="w-btn w-btn--sm reader-action-emphasis" on:click={promoteCurrentDocument}>{$_('reader_doc.save_as_wabi')}</button>
 					{#if showingLocalDraft}
-						<button type="button" on:click={viewSourceSnapshot}>{$_('reader_doc.view_source')}</button>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={viewSourceSnapshot}>{$_('reader_doc.view_source')}</button>
 					{:else}
-						<button type="button" on:click={resumeLocalDraft}>{$_('reader_doc.resume_local')}</button>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={resumeLocalDraft}>{$_('reader_doc.resume_local')}</button>
 					{/if}
-					<button type="button" class="reader-action-danger" on:click={discardCurrentWorkingCopy}>{$_('reader_doc.discard_draft')}</button>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm reader-action-danger" on:click={discardCurrentWorkingCopy}>{$_('reader_doc.discard_draft')}</button>
 				{/if}
-				<button type="button" on:click={() => explainRemoteState('share')}>{$_('office.share.share')}</button>
-				<button type="button" on:click={() => explainRemoteState('live')}>{$_('reader_doc.collaborate')}</button>
-				<button type="button" on:click={makePresentationFromReader}>{$_('reader_doc.make_presentation')}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => explainRemoteState('share')}>{$_('office.share.share')}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => explainRemoteState('live')}>{$_('reader_doc.collaborate')}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={makePresentationFromReader}>{$_('reader_doc.make_presentation')}</button>
 			{/if}
 			<div class="reader-documents-menu-wrap">
-				<button type="button" class:active={documentsOpen} on:click={() => (documentsOpen = !documentsOpen)}>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-expanded={documentsOpen} on:click={() => (documentsOpen = !documentsOpen)}>
 					{$_('places.documents')}{localDocuments.length ? ` ${localDocuments.length}` : ''}
 				</button>
 				{#if documentsOpen}
@@ -388,16 +390,16 @@
 		</div>
 	</div>
 	{#if $readerStorageError}
-		<div class="reader-storage-notice" role="alert"><span>{$readerStorageError}</span><button type="button" on:click={() => retryReaderDocumentStorage()}>{$_('reader_doc.retry_storage')}</button><button type="button" on:click={downloadRecovery}>{$_('reader_doc.download_recovery')}</button></div>
+		<div class="reader-storage-notice" role="alert"><span>{$readerStorageError}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => retryReaderDocumentStorage()}>{$_('reader_doc.retry_storage')}</button><button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={downloadRecovery}>{$_('reader_doc.download_recovery')}</button></div>
 	{/if}
 	{#if $readerRecoveryAvailable.legacyDocuments || $readerRecoveryAvailable.localSources}
-		<div class="reader-storage-notice"><span>{$_('reader_doc.older_writing_notice')}</span><button type="button" on:click={downloadRecovery}>{$_('reader_doc.download_older')}</button></div>
+		<div class="reader-storage-notice"><span>{$_('reader_doc.older_writing_notice')}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={downloadRecovery}>{$_('reader_doc.download_older')}</button></div>
 	{/if}
 
 	{#if remoteNotice}
 		<div class="reader-remote-notice" role="status">
 			<span>{remoteNotice}</span>
-			<button type="button" aria-label={$_('common.dismiss')} on:click={() => (remoteNotice = '')}>×</button>
+			<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => (remoteNotice = '')}><ReaderIcon name="close" size={14} /></button>
 		</div>
 	{/if}
 
@@ -413,7 +415,7 @@
 				</div>
 				<label class="reader-editor-title">
 					<span>{$_('reader_doc.title_label')}</span>
-					<input bind:value={editorTitle} on:input={handleEditorChange} />
+					<input class="w-field" bind:value={editorTitle} on:input={handleEditorChange} />
 				</label>
 				<textarea
 					class:code-editor={activeDocument.format === 'code'}
@@ -426,8 +428,8 @@
 					<span>{editorText.length.toLocaleString()} {$_('reader_doc.characters')} · {saveLabel(activeDocument, saveState, online)}</span>
 					{#if mode === 'suggest' && activeSuggestionId}
 						<div class="reader-suggestion-actions">
-							<button type="button" class="reader-action-emphasis" on:click={() => applySuggestion(activeSuggestionId!)}>{$_('reader_doc.apply_suggestion')}</button>
-							<button type="button" on:click={() => discardSuggestion(activeSuggestionId!)}>{$_('reader_doc.reject')}</button>
+							<button type="button" class="w-btn w-btn--sm reader-action-emphasis" on:click={() => applySuggestion(activeSuggestionId!)}>{$_('reader_doc.apply_suggestion')}</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => discardSuggestion(activeSuggestionId!)}>{$_('reader_doc.reject')}</button>
 						</div>
 					{/if}
 				</div>
@@ -445,8 +447,8 @@
 									<span>{$_('reader_doc.revision_n', { values: { n: suggestion.baseRevision + 1 } })}</span>
 									<small>{formatUpdated(suggestion.updatedAt)}</small>
 								</button>
-								<button type="button" on:click={() => applySuggestion(suggestion.id)}>{$_('reader_doc.apply')}</button>
-								<button type="button" on:click={() => discardSuggestion(suggestion.id)}>{$_('reader_doc.reject')}</button>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => applySuggestion(suggestion.id)}>{$_('reader_doc.apply')}</button>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => discardSuggestion(suggestion.id)}>{$_('reader_doc.reject')}</button>
 							</div>
 						{/each}
 					</div>
@@ -468,8 +470,8 @@
 					<span>{$_('reader_doc.open_count', { values: { count: unresolvedCommentCount } })}</span>
 				</div>
 				<div class="reader-comment-compose">
-					<textarea bind:value={commentDraft} placeholder={$_('reader_doc.add_comment_placeholder')}></textarea>
-					<button type="button" class="reader-action-emphasis" disabled={!commentDraft.trim()} on:click={addComment}>{$_('reader_doc.add_comment')}</button>
+					<textarea class="w-field" bind:value={commentDraft} placeholder={$_('reader_doc.add_comment_placeholder')}></textarea>
+					<button type="button" class="w-btn w-btn--sm reader-action-emphasis" disabled={!commentDraft.trim()} on:click={addComment}>{$_('reader_doc.add_comment')}</button>
 				</div>
 				<div class="reader-comments-list">
 					{#if activeDocument.comments.length === 0}
@@ -479,10 +481,10 @@
 							<article class:resolved={comment.resolved}>
 								<div class="reader-comment-meta">
 									<span>{comment.resolved ? $_('reader_doc.resolved') : $_('common.open')} · {formatUpdated(comment.updatedAt)}</span>
-									<button type="button" on:click={() => removeReaderDocumentComment(activeDocument.documentId, comment.id)}>×</button>
+									<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.delete')} on:click={() => removeReaderDocumentComment(activeDocument.documentId, comment.id)}><ReaderIcon name="close" size={14} /></button>
 								</div>
 								<p>{comment.body}</p>
-								<button type="button" on:click={() => setReaderDocumentCommentResolved(activeDocument.documentId, comment.id, !comment.resolved)}>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => setReaderDocumentCommentResolved(activeDocument.documentId, comment.id, !comment.resolved)}>
 									{comment.resolved ? $_('reader_doc.reopen') : $_('reader_doc.resolve')}
 								</button>
 							</article>
@@ -499,182 +501,398 @@
 </div>
 
 <style>
-	.reader-storage-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px; color: var(--text-primary); background: var(--surface-raised); border-bottom: 1px solid var(--border-subtle); font-size: .85rem; line-height: 1.5; }
-	.reader-storage-notice span { flex: 1 1 240px; }
-	.reader-storage-notice button { min-height: 36px; padding: 6px 10px; color: inherit; background: var(--surface-base); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); cursor: pointer; }
-	.reader-storage-notice button:focus-visible { outline: 2px solid var(--accent-primary-color); }
-	@media (pointer: coarse) { .reader-storage-notice button { min-height: 44px; } }
 	.reader-workbench {
+		position: relative;
+		display: flex;
+		flex-direction: column;
 		height: 100%;
 		min-height: 0;
 		container: reader-workbench / inline-size;
-		display: flex;
-		flex-direction: column;
-		position: relative;
-		background: var(--bg-primary, #0f1020);
+		background: var(--w-bg);
+		color: var(--w-text);
+		font: var(--w-t-ui);
 	}
 
+	/* ---------- document bar ---------- */
 	.reader-document-bar {
-		min-height: 46px;
+		z-index: 20;
 		display: flex;
 		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		padding: 6px 12px 6px 20px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.reader-document-identity {
+		display: flex;
+		align-items: baseline;
 		gap: 10px;
-		padding: 6px 10px;
-		border-bottom: 1px solid color-mix(in srgb, var(--border, #303450) 82%, transparent);
-		background: color-mix(in srgb, var(--bg-secondary, #17192a) 92%, transparent);
-		z-index: 20;
+		min-width: 0;
+		white-space: nowrap;
 	}
-
-	.reader-document-bar--home .reader-document-identity { margin-right: auto; }
-	.reader-document-identity { min-width: 118px; display: flex; flex-direction: column; line-height: 1.15; }
-	.reader-document-kind { color: var(--text-primary, #f5f6fb); font-size: 12px; font-weight: 750; }
-	.reader-document-privacy { color: var(--text-muted, #9399ae); font-size: 10px; margin-top: 2px; }
-
-	.reader-work-modes {
-		display: inline-flex;
+	.reader-document-kind {
+		font: var(--w-t-label);
+	}
+	.reader-document-privacy,
+	.reader-local-save {
+		color: var(--w-faint);
+		font: var(--w-t-small);
+		white-space: nowrap;
+	}
+	.reader-local-save.error {
+		color: var(--w-danger);
+	}
+	.reader-document-actions {
+		display: flex;
 		align-items: center;
-		padding: 2px;
-		border: 1px solid var(--border, #303450);
-		border-radius: 10px;
-		background: color-mix(in srgb, var(--bg-primary, #0f1020) 70%, transparent);
+		gap: 4px;
+		min-width: 0;
+		margin-inline-start: auto;
+	}
+	.reader-local-save {
+		margin-inline-end: 4px;
+	}
+	.reader-action-danger {
+		color: var(--w-danger);
 	}
 
-	.reader-work-modes button,
-	.reader-document-actions button,
-	.reader-suggestion-actions button,
-	.reader-comment-compose button,
-	.reader-editor-foot button,
-	.reader-comment-meta button,
-	.reader-comments-list article > button {
-		border: 0;
-		border-radius: 7px;
-		background: transparent;
-		color: var(--text-secondary, #c8cbda);
-		font: inherit;
-		font-size: 11px;
-		padding: 6px 9px;
-		cursor: pointer;
+	/* ---------- documents menu ---------- */
+	.reader-documents-menu-wrap {
+		position: relative;
 	}
-
-	.reader-work-modes button:hover,
-	.reader-document-actions button:hover,
-	.reader-editor-foot button:hover,
-	.reader-comments-list article > button:hover { background: rgba(255,255,255,0.07); color: var(--text-primary, #fff); }
-	.reader-work-modes button.active,
-	.reader-document-actions button.active { background: rgba(255,255,255,0.11); color: var(--text-primary, #fff); }
-
-	.reader-document-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
-	.reader-local-save { font-size: 10px; color: var(--text-muted, #9399ae); white-space: nowrap; margin-right: 4px; }
-	.reader-local-save.error { color: var(--color-danger, #ef7b7b); }
-	button.reader-action-emphasis { background: color-mix(in srgb, var(--accent, #8f8cff) 22%, transparent); color: var(--text-primary, #fff); }
-	button.reader-action-danger { color: var(--color-danger, #ef8d8d); }
-
-	.reader-documents-menu-wrap { position: relative; }
 	.reader-documents-menu {
 		position: absolute;
-		right: 0;
-		top: calc(100% + 8px);
+		inset-inline-end: 0;
+		top: calc(100% + 6px);
+		z-index: 60;
 		width: min(360px, calc(100vw - 24px));
 		max-height: 430px;
 		overflow: auto;
-		padding: 8px;
-		border: 1px solid var(--border, #303450);
-		border-radius: 12px;
-		background: var(--bg-secondary, #17192a);
-		box-shadow: 0 18px 48px rgba(0,0,0,0.38);
-		z-index: 60;
+		padding: 6px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-lg);
+		background: var(--w-lift);
+		box-shadow: var(--w-shadow);
 	}
-	.reader-documents-menu-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 6px 9px; }
-	.reader-documents-menu-head strong { font-size: 12px; }
-	.reader-documents-menu-head span, .reader-documents-menu p { color: var(--text-muted, #9399ae); font-size: 10px; }
-	.reader-document-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px; text-align: left; }
-	.reader-document-row + .reader-document-row { border-top: 1px solid color-mix(in srgb, var(--border, #303450) 65%, transparent); }
-	.reader-document-row-main { min-width: 0; display: flex; flex-direction: column; }
-	.reader-document-row-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.reader-document-row-main small, .reader-document-row-time { color: var(--text-muted, #9399ae); font-size: 10px; }
-	.reader-document-row-time { flex-shrink: 0; }
+	.reader-documents-menu-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 6px 8px;
+	}
+	.reader-documents-menu-head strong {
+		font: var(--w-t-label);
+	}
+	.reader-documents-menu-head span,
+	.reader-documents-menu p {
+		color: var(--w-faint);
+		font: var(--w-t-small);
+	}
+	.reader-documents-menu p {
+		margin: 0;
+		padding: 4px 8px 8px;
+	}
+	.reader-document-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		width: 100%;
+		padding: 8px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--w-text);
+		text-align: start;
+		cursor: pointer;
+	}
+	.reader-document-row:hover {
+		background: var(--w-raise);
+	}
+	.reader-document-row-main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.reader-document-row-main strong {
+		overflow: hidden;
+		font: var(--w-t-label);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.reader-document-row-main small,
+	.reader-document-row-time {
+		flex-shrink: 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
 
+	/* ---------- notices ---------- */
+	.reader-storage-notice,
 	.reader-remote-notice,
 	.reader-storage-caveat {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		justify-content: center;
-		gap: 10px;
-		padding: 7px 12px;
-		background: color-mix(in srgb, var(--accent, #8f8cff) 11%, var(--bg-secondary, #17192a));
-		border-bottom: 1px solid color-mix(in srgb, var(--accent, #8f8cff) 30%, transparent);
-		color: var(--text-secondary, #c8cbda);
-		font-size: 11px;
-		z-index: 15;
+		gap: 8px;
+		padding: 8px 12px 8px 20px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		background: var(--w-bg2);
+		color: var(--w-text);
+		font: var(--w-t-small);
 	}
-	.reader-remote-notice button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 16px; }
-	.reader-storage-caveat { border-top: 1px solid var(--border, #303450); border-bottom: 0; background: color-mix(in srgb, #d29922 10%, var(--bg-secondary, #17192a)); }
+	.reader-storage-notice span,
+	.reader-remote-notice span {
+		flex: 1 1 240px;
+	}
+	.reader-storage-caveat {
+		border-top: var(--w-bw) solid var(--w-line);
+		border-bottom: 0;
+		background: color-mix(in srgb, var(--w-warn) 10%, var(--w-bg));
+	}
 
-	.reader-workbench-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
-	.reader-workbench-reader { flex: 1 1 auto; min-width: 0; min-height: 0; }
-
+	/* ---------- body: editor | page | comments ---------- */
+	.reader-workbench-body {
+		position: relative;
+		display: flex;
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+	}
+	.reader-workbench-reader {
+		flex: 1 1 auto;
+		min-width: 0;
+		min-height: 0;
+	}
 	.reader-editor-pane {
+		display: flex;
 		flex: 0 1 46%;
+		flex-direction: column;
 		min-width: 320px;
 		max-width: 720px;
 		min-height: 0;
+		border-inline-end: var(--w-bw) solid var(--w-line);
+	}
+	.reader-editor-head,
+	.reader-comments-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 12px 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.reader-editor-head > div,
+	.reader-comments-head > div {
 		display: flex;
 		flex-direction: column;
-		border-right: 1px solid var(--border, #303450);
-		background: var(--bg-primary, #0f1020);
+		gap: 2px;
 	}
-	.reader-editor-head, .reader-comments-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 9px; border-bottom: 1px solid var(--border, #303450); }
-	.reader-editor-head > div, .reader-comments-head > div { display: flex; flex-direction: column; }
-	.reader-editor-head strong, .reader-comments-head strong { font-size: 12px; }
-	.reader-editor-head small, .reader-comments-head small, .reader-editor-head > span, .reader-comments-head > span { color: var(--text-muted, #9399ae); font-size: 10px; }
-	.reader-editor-title { display: flex; flex-direction: column; gap: 5px; padding: 10px 14px 0; }
-	.reader-editor-title span { color: var(--text-muted, #9399ae); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-	.reader-editor-title input { width: 100%; box-sizing: border-box; border: 1px solid var(--border, #303450); border-radius: 8px; background: var(--bg-secondary, #17192a); color: var(--text-primary, #fff); padding: 8px 10px; font: inherit; font-weight: 700; }
-	.reader-editor-pane > textarea { flex: 1; min-height: 0; max-height: none; resize: none; margin: 10px 14px; padding: 14px; border: 1px solid var(--border, #303450); border-radius: 10px; outline: none; background: color-mix(in srgb, var(--bg-secondary, #17192a) 86%, black); color: var(--text-primary, #f5f6fb); font: 14px/1.65 ui-sans-serif, system-ui, sans-serif; tab-size: 4; }
-	.reader-editor-pane > textarea:focus, .reader-editor-title input:focus { border-color: color-mix(in srgb, var(--accent, #8f8cff) 68%, var(--border, #303450)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #8f8cff) 15%, transparent); }
-	.reader-editor-pane > textarea.code-editor { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow: auto; }
-	.reader-editor-foot { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; border-top: 1px solid var(--border, #303450); color: var(--text-muted, #9399ae); font-size: 10px; }
-	.reader-suggestion-actions { display: flex; gap: 4px; }
+	:is(.reader-editor-head, .reader-comments-head) strong {
+		font: var(--w-t-subhead);
+	}
+	:is(.reader-editor-head, .reader-comments-head) :is(small, div + span) {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	:is(.reader-editor-head, .reader-comments-head) > span {
+		color: var(--w-faint);
+		font: var(--w-t-mono);
+	}
+	.reader-editor-title {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 12px 16px 0;
+	}
+	.reader-editor-title span {
+		font: var(--w-t-label);
+	}
+	.reader-editor-pane > textarea {
+		flex: 1;
+		min-height: 0;
+		max-height: none;
+		margin: 12px 16px;
+		padding: 12px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		outline: none;
+		background: var(--w-sink);
+		color: var(--w-text);
+		font: var(--w-t-read);
+		resize: none;
+		tab-size: 4;
+	}
+	.reader-editor-pane > textarea:focus {
+		border-color: var(--w-accent);
+		box-shadow: var(--w-ring);
+	}
+	.reader-editor-pane > textarea.code-editor {
+		overflow: auto;
+		font: var(--w-t-mono);
+		white-space: pre;
+	}
+	.reader-editor-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		min-height: 40px;
+		padding: 4px 16px;
+		border-top: var(--w-bw) solid var(--w-line);
+		color: var(--w-faint);
+		font: var(--w-t-small);
+	}
+	.reader-suggestion-actions {
+		display: flex;
+		gap: 6px;
+	}
+	.reader-open-suggestions {
+		max-height: 180px;
+		overflow: auto;
+		padding: 10px 16px;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.reader-open-suggestions > strong {
+		display: block;
+		padding-bottom: 6px;
+		color: var(--w-faint);
+		font: var(--w-t-kicker);
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+	}
+	.reader-suggestion-row {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin-inline: -8px;
+		border-radius: var(--radius-sm);
+	}
+	.reader-suggestion-row.active {
+		background: var(--w-raise);
+	}
+	.reader-suggestion-copy {
+		display: flex;
+		flex: 1;
+		justify-content: space-between;
+		padding: 6px 8px;
+		border: 0;
+		background: none;
+		color: var(--w-text);
+		font: var(--w-t-small);
+		text-align: start;
+		cursor: pointer;
+	}
+	.reader-suggestion-copy small {
+		color: var(--w-mute);
+		font: inherit;
+	}
 
-	.reader-open-suggestions { max-height: 180px; overflow: auto; border-top: 1px solid var(--border, #303450); padding: 8px 10px; }
-	.reader-open-suggestions > strong { display: block; color: var(--text-muted, #9399ae); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; padding: 2px 4px 6px; }
-	.reader-suggestion-row { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
-	.reader-suggestion-row.active { background: rgba(255,255,255,.05); }
-	.reader-suggestion-copy { flex: 1; display: flex; justify-content: space-between; text-align: left; }
-	.reader-suggestion-copy small { color: var(--text-muted, #9399ae); }
-
-	.reader-comments-pane { flex: 0 0 340px; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border, #303450); background: var(--bg-primary, #0f1020); }
-	.reader-comment-compose { padding: 10px; border-bottom: 1px solid var(--border, #303450); }
-	.reader-comment-compose textarea { width: 100%; min-height: 86px; box-sizing: border-box; resize: vertical; border: 1px solid var(--border, #303450); border-radius: 9px; background: var(--bg-secondary, #17192a); color: var(--text-primary, #fff); padding: 9px; font: inherit; }
-	.reader-comment-compose button { margin-top: 7px; }
-	.reader-comments-list { flex: 1; min-height: 0; overflow: auto; padding: 9px; }
-	.reader-comments-list > p { color: var(--text-muted, #9399ae); font-size: 11px; }
-	.reader-comments-list article { margin-bottom: 8px; padding: 9px; border: 1px solid var(--border, #303450); border-radius: 9px; background: var(--bg-secondary, #17192a); }
-	.reader-comments-list article.resolved { opacity: .58; }
-	.reader-comments-list article p { margin: 7px 0; white-space: pre-wrap; font-size: 12px; line-height: 1.5; }
-	.reader-comment-meta { display: flex; justify-content: space-between; align-items: center; color: var(--text-muted, #9399ae); font-size: 9px; }
-	.reader-comment-meta button { padding: 0 4px; font-size: 15px; }
-
-	@media (max-width: 1050px) {
-		.reader-document-identity { display: none; }
-		.reader-local-save { display: none; }
-		.reader-document-bar { overflow-x: auto; }
-		.reader-document-actions { margin-left: 0; }
+	.reader-comments-pane {
+		display: flex;
+		flex: 0 0 320px;
+		flex-direction: column;
+		min-height: 0;
+		border-inline-start: var(--w-bw) solid var(--w-line);
+	}
+	.reader-comment-compose {
+		display: grid;
+		justify-items: start;
+		gap: 8px;
+		padding: 12px 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.reader-comments-list {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		padding: 0 16px;
+	}
+	.reader-comments-list > p {
+		margin: 12px 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.reader-comments-list article {
+		padding: 12px 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.reader-comments-list article.resolved > p {
+		color: var(--w-faint);
+	}
+	.reader-comments-list article p {
+		margin: 4px 0 6px;
+		white-space: pre-wrap;
+	}
+	.reader-comments-list article > .w-btn {
+		margin-inline-start: -8px;
+	}
+	.reader-comment-meta {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		color: var(--w-faint);
+		font: var(--w-t-small);
 	}
 
 	@media (max-width: 760px) {
-		.reader-document-bar { align-items: flex-start; flex-wrap: wrap; padding: 6px; }
-		.reader-work-modes { order: 1; }
-		.reader-document-actions { order: 2; margin-left: auto; }
-		.reader-document-actions > button:not(.reader-action-emphasis), .reader-action-danger { display: none; }
+		.reader-document-bar {
+			flex-wrap: wrap;
+			align-items: flex-start;
+			padding: 6px 12px;
+		}
+		.reader-work-modes {
+			order: 1;
+		}
+		.reader-document-actions {
+			order: 2;
+		}
+		.reader-document-actions > :global(.w-btn:not(.reader-action-emphasis)) {
+			display: none;
+		}
+	}
+	@media (pointer: coarse) {
+		.reader-storage-notice :global(.w-btn) {
+			min-height: 44px;
+		}
 	}
 
-	/* Editor geometry follows the space left by the shell and optional docks. */
+	/* Geometry follows the space left by the shell and optional docks. */
+	@container reader-workbench (max-width: 1050px) {
+		.has-selection .reader-document-identity,
+		.reader-local-save {
+			display: none;
+		}
+		.has-selection .reader-document-bar {
+			flex-wrap: wrap;
+			row-gap: 4px;
+			padding-inline-start: 12px;
+		}
+		.has-selection .reader-document-actions {
+			flex-wrap: wrap;
+		}
+	}
 	@container reader-workbench (max-width: 760px) {
-		.reader-workbench-body.editing { flex-direction: column; }
-		.reader-workbench-body.editing .reader-editor-pane { flex: 0 0 52%; width: 100%; max-width: none; min-width: 0; border-right: 0; border-bottom: 1px solid var(--border, #303450); }
-		.reader-workbench-body.editing .reader-workbench-reader { flex: 1 1 48%; }
-		.reader-workbench-body.commenting { flex-direction: column; }
-		.reader-workbench-body.commenting .reader-comments-pane { flex: 0 0 42%; width: 100%; border-left: 0; border-top: 1px solid var(--border, #303450); }
+		.reader-workbench-body:is(.editing, .commenting) {
+			flex-direction: column;
+		}
+		.editing .reader-editor-pane {
+			flex: 0 0 52%;
+			width: 100%;
+			min-width: 0;
+			max-width: none;
+			border-inline-end: 0;
+			border-bottom: var(--w-bw) solid var(--w-line);
+		}
+		.editing .reader-workbench-reader {
+			flex: 1 1 48%;
+		}
+		.commenting .reader-comments-pane {
+			flex: 0 0 42%;
+			width: 100%;
+			border-inline-start: 0;
+			border-top: var(--w-bw) solid var(--w-line);
+		}
 	}
 </style>

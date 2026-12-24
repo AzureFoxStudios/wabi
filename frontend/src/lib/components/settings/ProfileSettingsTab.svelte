@@ -9,6 +9,7 @@
 	 */
 	import { createEventDispatcher, onMount, tick, untrack } from 'svelte';
 	import { brandName } from '$lib/branding';
+	import { countRecoveryCodes } from '$lib/recoveryCodes';
 	import { currentUser } from '$lib/socket';
 	import { saveProfilePatch } from '$lib/profileSave';
 	import { selectPresence, getStoredPresence, type PresenceState } from '$lib/presenceControl';
@@ -44,6 +45,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
+	import { handleLabel, knownHandle, userHandles } from '$lib/userHandles';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import {
 		PROFILE_LIMITS,
@@ -300,10 +302,21 @@
 			mustChangeOwnPassword = false;
 			passwordStep = 1;
 			passwordSuccess = $_('profile_settings.password_changed');
+			void tellAboutRecoveryCodes();
 		} catch (error) {
 			passwordError = error instanceof Error ? error.message : $_('profile_settings.password_not_changed');
 		} finally {
 			changingPassword = false;
+		}
+	}
+
+	/** Codes outlast a password change on purpose. Whoever knew the old password may have made them. */
+	async function tellAboutRecoveryCodes(): Promise<void> {
+		if ($currentUser?.highestRole !== 'owner') return;
+		const server = getServerUrl(), said = passwordSuccess;
+		const left = await countRecoveryCodes({ server, token: getAuthToken(server) ?? '' });
+		if (left.view === 'ready' && left.unused > 0 && said && passwordSuccess === said && server === getServerUrl()) {
+			passwordSuccess = `${said} ${$_('recovery_codes.after_password', { values: { count: left.unused } })}`;
 		}
 	}
 
@@ -621,7 +634,7 @@
 	// ── Preview ──
 	const previewName = $derived(draft.name.trim() || $currentUser?.username || 'You');
 	const previewHandle = $derived(
-		$currentUser?.handle ? `@${$currentUser.handle}` : $currentUser?.dbUserId ? $_('profile_settings.registered_account') : $_('profile_settings.local_account')
+		knownHandle($currentUser, $userHandles) ? handleLabel($currentUser, $userHandles) : $currentUser?.dbUserId ? $_('profile_settings.registered_account') : $_('profile_settings.local_account')
 	);
 	const previewJoined = $derived(
 		$currentUser?.joinedAt
@@ -905,7 +918,7 @@
 				<div class="w-srow w-profile__password">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="profile-password-label">{$_('login.auth.password_placeholder')}</p>
-						<p class="w-srow__hint">{$_('profile_settings.no_email_recovery', { values: { community: communityName } })}</p>
+						<p class="w-srow__hint">{$_($currentUser.highestRole === 'owner' ? 'profile_settings.no_email_recovery_owner' : 'profile_settings.no_email_recovery', { values: { community: communityName } })}</p>
 						{#if mustChangeOwnPassword}
 							<p class="w-profile__warn"><span class="w-dot w-dot--warn" aria-hidden="true"></span>{$_('profile_settings.temp_password_warn')}</p>
 						{/if}

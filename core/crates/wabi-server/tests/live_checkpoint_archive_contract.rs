@@ -151,6 +151,15 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
         .send_message(&channel, user, "kept fixture message", false, &[])
         .await
         .unwrap();
+    // Version 2 of the message record beside version-1 messages.
+    assert_eq!(state.wdb.toggle_message_pin(&retained, user).await.unwrap(), Some(true));
+    // And version 2 of the album item record, one of them removed again.
+    let album = state.wdb.create_album("channel", &channel, "fixture album", user).await.unwrap();
+    let mut item = String::new();
+    for _ in 0..2 {
+        item = state.wdb.add_item(&album, "/uploads/kept.bin", "kept", None, None, None, user).await.unwrap();
+    }
+    state.wdb.delete_item(&album, &item, user).await.unwrap();
     let deleted = state
         .wdb
         .send_message(&channel, user, "deleted fixture message", false, &[])
@@ -368,6 +377,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     let history = inspected.list_messages_typed(&channel, 20).await.unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].message_id, retained);
+    assert!(history[0].extras.is_pinned, "the pin is in the restored checkpoint");
     let projection = inspected.engine().projection_state();
     use wabidb::projections::{auth_revocations as revocations, recovery_codes as codes};
     let key = b"token:fixture-denial";

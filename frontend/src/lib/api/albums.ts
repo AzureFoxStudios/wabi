@@ -1,5 +1,7 @@
 import { getApiBase, fetchWithTimeout, safeJsonParse } from './utils';
 import { fetchChannel } from './channelAccess';
+import { whenServerHasTime } from './busyServer';
+import { getStoredDbUserId } from '../authSession';
 
 export type MediaAlbumScopeType = 'channel' | 'dm';
 
@@ -26,6 +28,8 @@ export interface MediaAlbumItem {
 	caption: string | null;
 	sortOrder: number;
 	uploadedBy: number;
+	/** Who put it in the album; null for an item from before that was recorded. */
+	addedBy: number | null;
 	uploadedAt: number;
 }
 
@@ -75,7 +79,7 @@ function normalizeAlbum(raw: any): MediaAlbum {
 	};
 }
 
-function normalizeAlbumItem(raw: any): MediaAlbumItem {
+export function normalizeAlbumItem(raw: any): MediaAlbumItem {
 	return {
 		id: raw?.id,
 		albumId: raw?.albumId ?? raw?.album_id,
@@ -87,6 +91,7 @@ function normalizeAlbumItem(raw: any): MediaAlbumItem {
 		caption: raw?.caption ?? null,
 		sortOrder: Number(raw?.sortOrder ?? raw?.sort_order ?? 0),
 		uploadedBy: raw?.uploadedBy ?? raw?.uploaded_by ?? 0,
+		addedBy: raw?.addedBy ?? raw?.added_by ?? null,
 		uploadedAt: microsToMillis(raw?.uploadedAt ?? raw?.createdAt ?? raw?.created_at)
 	};
 }
@@ -184,16 +189,27 @@ export async function addMediaAlbumItem(
 		attachmentMime?: string | null;
 		messageId?: string | null;
 		caption?: string | null;
-	}
+	},
+	/** Asked before every try: Stop, or whoever asked is gone. */
+	wanted: { signal?: AbortSignal; isCurrent?: () => boolean } = {}
 ): Promise<MediaAlbumItem> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items`, {
-		method: 'POST',
-		headers: {
-			Authorization: `Bearer ${token}`,
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify(payload)
-	});
+	// This sign-in belongs to this server and account: a later try must not take it to another one.
+	const server = getApiBase();
+	const account = getStoredDbUserId(server);
+	// Many pictures at once are added one after the other, fast enough to meet the server's limit.
+	const res = await whenServerHasTime(async () => {
+		if (wanted.signal?.aborted || wanted.isCurrent?.() === false || getApiBase() !== server || getStoredDbUserId(server) !== account) {
+			throw new Error('Upload context changed');
+		}
+		return fetchWithTimeout(`${server}/api/albums/${albumId}/items`, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json'
+			},
+			body: JSON.stringify(payload)
+		});
+	}, wanted.signal);
 	if (!res.ok) {
 		const payload = await res.json().catch(() => ({} as Record<string, any>));
 		const code = typeof payload.code === 'string' ? payload.code : null;
@@ -220,26 +236,9 @@ export async function addMediaAlbumItem(
 	return normalizeAlbumItem(data.item);
 }
 
-export async function setMediaAlbumFeatured(token: string, albumId: number, featured: boolean): Promise<MediaAlbum> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/featured`, {
-		method: 'PATCH',
-		headers: {
-			Authorization: `Bearer ${token}`,
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify({ featured })
-	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to update featured album state');
-	}
-	const data = await res.json();
-	return data.album as MediaAlbum;
-}
-
 export async function reorderMediaAlbumItems(token: string, albumId: number, itemIds: number[]): Promise<MediaAlbumItem[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/reorder`, {
-		method: 'PATCH',
+		method: 'PUT',
 		headers: {
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json'
@@ -251,7 +250,7 @@ export async function reorderMediaAlbumItems(token: string, albumId: number, ite
 		throw new Error(error.error || 'Failed to reorder media album items');
 	}
 	const data = await res.json();
-	return Array.isArray(data.items) ? (data.items as MediaAlbumItem[]) : [];
+	return Array.isArray(data.items) ? data.items.map(normalizeAlbumItem) : [];
 }
 
 export async function deleteMediaAlbum(token: string, albumId: number): Promise<void> {

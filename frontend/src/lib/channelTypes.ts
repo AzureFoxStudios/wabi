@@ -20,6 +20,7 @@ export function getChannelTypeLabelKey(type: string | null | undefined): string 
 		case 'group':
 		case 'voice':
 		case 'public':
+		case 'announcement':
 		case 'forum':
 		case 'gallery':
 		case 'wiki':
@@ -66,4 +67,17 @@ export function isServerScopedChannel(channel: Channel): boolean {
 
 export function isTextLikeChannelType(type: string | null | undefined): boolean {
 	return !isRoutedChannelType(type) && type !== 'voice' && type !== 'stage';
+}
+
+/** Community rooms with a message box. */
+const holdsChat = (room: Channel): boolean => isTextLikeChannelType(room.type) && !['dm', 'group', 'category', 'reception'].includes(room.type ?? '');
+
+/**
+ * The room somebody lands in when none was chosen: a new device, or the room they were in went away.
+ * A room to talk in comes first; the first of the list can be a voice room, a folder or a private chat.
+ */
+export function landingRoom(rooms: Channel[]): string {
+	const chat = rooms.filter(holdsChat).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+	return (rooms.find((room) => room.id === 'general') ?? chat.find((room) => room.name === 'general') ?? chat[0]
+		?? rooms.find((room) => !['dm', 'group', 'category'].includes(room.type ?? '')) ?? rooms[0])?.id ?? '';
 }

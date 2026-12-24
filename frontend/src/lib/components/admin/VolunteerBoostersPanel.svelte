@@ -14,10 +14,10 @@
     onMount(() => { void refresh(); const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 5000); return () => { epoch++; clearInterval(timer); }; });
 </script>
 <section class="boosters" aria-label={$_('boosters.label')}>
-    <header><div><h3>{$_('boosters.title')}</h3><p>{$_('boosters.intro')}</p></div><button disabled={busy} onclick={refresh}>{$_('boosters.refresh')}</button></header>
+    <header><div><h3>{$_('boosters.title')}</h3><p>{$_('boosters.intro')}</p></div><button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={refresh}>{$_('boosters.refresh')}</button></header>
     {#if error}<p class="error" role="alert">{error}. {data ? $_('boosters.last_sample') : ''}</p>{/if}
     {#if data}
-        <button disabled={busy || !!error} onclick={() => change('/api/boosters/policy', 'PUT', { enabled: !data?.enabled })}>{data.enabled ? $_('boosters.disable') : $_('boosters.allow')}</button>
+        <button type="button" class="w-btn w-btn--sm" disabled={busy || !!error} onclick={() => change('/api/boosters/policy', 'PUT', { enabled: !data?.enabled })}>{data.enabled ? $_('boosters.disable') : $_('boosters.allow')}</button>
         <p>{data.enabled ? $_('boosters.opt_in_note') : $_('boosters.disabled_note')}</p>
         <dl><div><dt>{$_('boosters.available')}</dt><dd>{data.sessions.length}</dd></div><div><dt>{$_('boosters.confirmed_bytes')}</dt><dd>{mib(data.recipientConfirmedBytes)}</dd></div><div><dt>{$_('boosters.completed')}</dt><dd>{data.completedTransfers}</dd></div></dl>
         <p>{$_('boosters.updated', { values: { time: new Date(at).toLocaleTimeString() } })}</p>
@@ -26,11 +26,64 @@
                 <p>{$_('boosters.member_heartbeat', { values: { owner: s.owner, seconds: Math.max(0, Math.round((at-s.heartbeatAt)/1000)) } })}</p>
                 <p>{$_('boosters.session_stats', { values: { cached: s.cachedFiles, cachedBytes: mib(s.cachedBytes), sent: mib(s.sentBytes), verified: mib(s.verifiedBytes) } })}</p>
                 <p>{$_('boosters.limits', { values: { upload: s.uploadKiBPerSecond, cacheMiB: s.cacheMiB, sessionMiB: s.sessionMiB } })}</p>
-                <button disabled={busy} onclick={() => change(`/api/boosters/sessions/${s.id}`, 'DELETE')}>{$_('boosters.stop_session')}</button>
+                <button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => change(`/api/boosters/sessions/${s.id}`, 'DELETE')}>{$_('boosters.stop_session')}</button>
             </article>
         {:else}<p>{$_('boosters.none')}</p>{/each}
     {:else if !error}<p>{$_('boosters.loading')}</p>{/if}
 </section>
 <style>
-.boosters{padding:var(--space-5);border:1px solid var(--w-line-strong);border-radius:calc(14px * var(--w-rs, 1));background:var(--w-bg2);display:grid;gap:var(--space-3)}header{display:flex;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}h3,p,dl{margin:0}p,dt,header span{color:var(--w-mute)}dl{display:flex;gap:var(--space-5);flex-wrap:wrap}dd{margin:var(--space-2) 0;font-weight:600}article{padding:var(--space-3);border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1));display:grid;gap:var(--space-2)}button{justify-self:start;align-self:start;padding:var(--space-2) var(--space-3);background:var(--w-raise);color:var(--w-text);border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1));cursor:pointer}.error{color:var(--w-danger)}
+	.boosters {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+		padding: 20px 0;
+		border-top: var(--w-bw) solid var(--w-line-strong);
+	}
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	header > div {
+		flex: 1 1 200px;
+		min-width: 0;
+	}
+	h3,
+	p,
+	dl {
+		margin: 0;
+	}
+	h3 {
+		margin-bottom: 4px;
+	}
+	p,
+	dt,
+	header span {
+		color: var(--w-mute);
+	}
+	dl {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px 32px;
+	}
+	dd {
+		margin: 4px 0 0;
+		color: var(--w-text);
+		font-weight: 600;
+	}
+	article {
+		display: grid;
+		gap: 8px;
+		padding: 12px 0;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.boosters > .w-btn,
+	article > .w-btn {
+		justify-self: start;
+	}
+	.error {
+		color: var(--w-danger);
+	}
 </style>

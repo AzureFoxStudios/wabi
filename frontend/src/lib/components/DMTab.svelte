@@ -3,6 +3,7 @@
 	import { openGames } from '$lib/games/navigation';
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, deleteDM, leaveGroup, socket, joinChannel } from '$lib/socket';
+	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
 	import { layoutStore } from '$lib/layoutStore';
 	import { brandName } from '$lib/branding';
 	import { showToast } from '$lib/toast';
@@ -13,11 +14,12 @@
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuIcon } from '$lib/context-menu/types';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from './ui/LoadLine.svelte';
+	import Notice from './ui/Notice.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import DMMessageView from './DMMessageView.svelte';
-	import KeepNotesView from './KeepNotesView.svelte';
 	import GroupAvatar from './GroupAvatar.svelte';
 	import GroupSettingsPanel from './GroupSettingsPanel.svelte';
 	import CreateGroupModal from './CreateGroupModal.svelte';
@@ -25,6 +27,7 @@
 	import { pinnedDmIdsStore, prunePinnedDms, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
+	import { hasBotMember } from '$lib/dm/botSwitch';
 	import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
@@ -72,6 +75,8 @@
 	let conversationQuery = '';
 	let conversationFilter: ConversationFilter = 'all';
 	let showNewDM = false;
+	/** The server lets only registered members start conversations or groups. */
+	$: viewerIsGuest = isGuestAccount($currentUser);
 	let creatingDmKey: string | null = null;
 	let createDmError = '';
 	let showCreateGroup = false;
@@ -285,9 +290,11 @@
 			return;
 		}
 
+		const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
+		const refusal = dmRefusalKey(serverError);
 		createDmError = result.ok
 			? 'The conversation was created, but the server did not send it back yet. Try opening it again in a moment.'
-			: (result as { ok: false; error: string }).error;
+			: refusal ? $_(refusal) : serverError;
 		showNewDM = true;
 	}
 
@@ -310,7 +317,7 @@
 		}
 		const remove = await confirmAction({
 			title: $_('dm.delete_title'),
-			body: $_('dm.delete_body'),
+			body: $_(hasBotMember(channel.members ?? [], [...$serverMembers, ...$users]) ? 'dm.delete_body_bot' : 'dm.delete_body'),
 			confirm: $_('dm.delete_confirm'),
 			danger: true
 		});
@@ -361,16 +368,15 @@
 			});
 		} catch (error) {
 			console.warn(`[Call] group ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
-			showToast(withVideo
-				? $_('dm.call_video_failed_perm')
-				: $_('dm.call_failed_perm'), 'error');
+			showToast($_(callRefusalKey(error)
+				?? (withVideo ? 'dm.call_video_failed_perm' : 'dm.call_failed_perm')), 'error');
 		}
 	}
 
 	function buildConversationActions(channel: Channel, other: User | null): ConversationAction[] {
 		const actions: ConversationAction[] = [];
 
-		if (channel.type === 'dm' && other) {
+		if (channel.type === 'dm' && other && !viewerIsGuest) {
 			actions.push(
 				{
 					id: 'voice',
@@ -615,7 +621,14 @@
 				{#if showGroupSettings && activeGroup}
 					<GroupSettingsPanel channel={activeGroup} />
 				{:else if isKeepNotesSelected}
-					<KeepNotesView />
+					<!-- Notes bring a whole text editor with them; talking to someone does not need it. -->
+					{#await import('./KeepNotesView.svelte')}
+						<div class="dm-tab-wait"><LoadLine label={$_('panel_host.loading', { values: { panel: $_('places.notes') } })} /></div>
+					{:then module}
+						<svelte:component this={module.default} />
+					{:catch}
+						<Notice title={$_('panel_host.failed')} text={$_('panel_host.failed_hint')} />
+					{/await}
 				{:else if activeGroup}
 					<DMMessageView
 						channelId={selectedDmId}
@@ -652,9 +665,11 @@
 				>
 					<Icon name="sliders" />
 				</Menu>
-				<Menu items={newConversationItems} label={$_('dm.new_conversation')} triggerLabel={$_('dm.new_conversation')} class="w-ibtn w-ibtn--edge dm-ibtn" align="end" heading={$_('dm.new_conversation')}>
-					<Icon name="plus" />
-				</Menu>
+				{#if !viewerIsGuest}
+					<Menu items={newConversationItems} label={$_('dm.new_conversation')} triggerLabel={$_('dm.new_conversation')} class="w-ibtn w-ibtn--edge dm-ibtn" align="end" heading={$_('dm.new_conversation')}>
+						<Icon name="plus" />
+					</Menu>
+				{/if}
 			</div>
 			{#if filterApplied}
 				<div class="dm-chips">
@@ -770,8 +785,8 @@
 							as="p"
 							icon="dm"
 							title={$_('dm.empty_none_title')}
-							text={$_('dm.empty_none_text')}
-							action={$_('panels.new_message')}
+							text={viewerIsGuest ? $_('dm_hub.guest_text') : $_('dm.empty_none_text')}
+							action={viewerIsGuest ? undefined : $_('panels.new_message')}
 							onaction={() => { showNewDM = true; }}
 						/>
 					{/if}
@@ -904,6 +919,10 @@
 		translate: -50% -50%;
 	}
 
+	.dm-tab-wait {
+		position: relative;
+		height: 2px;
+	}
 	.dm-tab-messages {
 		flex: 1;
 		min-height: 0;

@@ -1,3 +1,4 @@
+import { clearUploadLinks } from '../fileLinks/uploadLinkStore';
 import type { Message } from '../socket-types';
 import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedChannelPollChannelResult, FollowedChannelPollRequest, FollowedChannelPollResponse as SharedFollowedChannelPollResponse, UserSettingsPayload, UserSettingsResponse } from '../../../../shared/userContracts';
 import { authStore } from '../authStore';
@@ -6,6 +7,8 @@ import { requestStepupToken } from './stepup';
 import { ensureFreshAccessToken, setRefreshToken } from './authRefresh';
 import { authSessionGeneration, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken } from '../authSession';
 import { getServerUrl, normalizeServerUrl } from '../serverUrl';
+import { keepDeviceProof, signInRequest } from '../deviceProof';
+import { passwordWaitText } from '../passwordWait';
 
 export type FollowedChannelPollChannelResult = SharedFollowedChannelPollChannelResult<Message>;
 export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Message>;
@@ -25,7 +28,9 @@ export async function register(username: string, password: string, handle?: stri
 	}
 
 	try {
-		return await res.json();
+		const account = await res.json();
+		keepDeviceProof(account);
+		return account;
 	} catch {
 		throw new Error('Invalid response from server during registration');
 	}
@@ -49,19 +54,22 @@ export async function login(username: string, password: string): Promise<AuthRes
 	if (import.meta.env.VITE_WABI_LOCAL_MOCK === '1') {
 		return { accessToken: 'local-preview', user: { id: 1, username, handle: 'preview_artist', color: '#98D8C8', isRegistered: true } };
 	}
-	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/login`, {
+	const server = getServerUrl();
+	const res = await signInRequest(server, (proof) => fetchWithTimeout(`${getApiBase()}/api/auth/login`, {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
+		headers: { 'Content-Type': 'application/json', ...proof },
 		body: JSON.stringify({ username, password })
-	});
+	}));
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Login failed');
+		throw new Error(passwordWaitText(res.status, error) || error.error || 'Login failed');
 	}
 
 	try {
-		return await res.json();
+		const account = await res.json();
+		keepDeviceProof(account, server);
+		return account;
 	} catch {
 		throw new Error('Invalid response from server during login');
 	}
@@ -93,8 +101,8 @@ export async function changePassword(
 ): Promise<void> {
 	const base = normalizeServerUrl(getServerUrl());
 	// Renew an expired or expiring access token first and send the stored one.
-	// Otherwise the request layer refreshes on the 401 and resends with a
-	// token this function never saw, and the pair below would be dropped.
+	// A 401 below then means the current password was wrong, and the request
+	// is not sent again: the server would count the same mistake twice.
 	if (token) await ensureFreshAccessToken(base);
 	const bearer = token ? getAuthToken(base) || token : token;
 	const generation = authSessionGeneration(base);
@@ -104,18 +112,21 @@ export async function changePassword(
 			...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
 			'Content-Type': 'application/json'
 		},
-		body: JSON.stringify({ currentPassword, newPassword })
+		body: JSON.stringify({ currentPassword, newPassword }),
+		refreshOn401: false
 	});
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to change password');
+		throw new Error(passwordWaitText(res.status, error) || error.error || 'Failed to change password');
 	}
 	// The change cuts off every older token of this account, this device's
 	// refresh token included. The server answers with a pair made after the
 	// cut; keep it only if this is still the session that made the change.
 	// An older server answers without a pair and nothing changes here.
 	const data = (await safeJsonParse(res)) as { accessToken?: unknown; refreshToken?: unknown } | null;
+	// It also made this device's older proof void.
+	keepDeviceProof(data, base);
 	if (
 		data &&
 		typeof data.accessToken === 'string' &&
@@ -129,6 +140,8 @@ export async function changePassword(
 		setRefreshToken(data.refreshToken, base);
 		persistRememberedAuthAfterRefresh(base);
 	}
+	// The links this device holds for files were ended too.
+	if (base) clearUploadLinks(base);
 	// The change signs out this account's other sessions, and push follows the
 	// session a device registered with. Re-register this device with its
 	// still-valid session so it keeps getting notifications. Best effort.

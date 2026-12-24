@@ -317,6 +317,21 @@ async fn set_room(
     recipients: &[(u64, String)],
     rekey: bool,
 ) -> (StatusCode, Value) {
+    set_room_without(app, state, actor, ch, epoch, recipients, rekey, &[]).await
+}
+
+/// `set_room` by somebody who was told that these AI accounts get no key.
+#[allow(clippy::too_many_arguments)]
+async fn set_room_without(
+    app: &Router,
+    state: &AppState,
+    actor: (u64, &str),
+    ch: &str,
+    epoch: u64,
+    recipients: &[(u64, String)],
+    rekey: bool,
+    ai_accounts: &[u64],
+) -> (StatusCode, Value) {
     let (_, status) = room_status(app, state, actor.0, ch).await;
     let revision = status["currentMembershipRevision"].as_str().unwrap_or("0").to_string();
     let envelopes: Vec<Value> =
@@ -326,7 +341,7 @@ async fn set_room(
         Method::POST,
         &format!("/e2ee/channels/{ch}/{}", if rekey { "rekey" } else { "enable" }),
         &bearer(state, actor.0),
-        json!({"senderDeviceId":actor.1,"epoch":epoch,"membershipRevision":revision,"envelopes":envelopes}),
+        json!({"senderDeviceId":actor.1,"epoch":epoch,"membershipRevision":revision,"envelopes":envelopes,"withoutAiAccountUserIds":ai_accounts}),
     )
     .await
 }
@@ -1910,8 +1925,7 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
 
     for (name, extra) in [
         ("free-text fileUrl", json!({"fileUrl":format!("https://example.invalid/{m}"),"fileName":"x"})),
-        // `files[]` entries are decoded as snake_case records (see the PR notes:
-        // camelCase entries are dropped before this check ever sees them).
+        ("free-text files[] under the app's names", json!({"files":[{"fileUrl":format!("https://example.invalid/{m}"),"fileName":"x","fileSize":1}]})),
         ("free-text files[]", json!({"files":[{"file_url":format!("/uploads/{m} meet at noon"),"file_name":"x","file_size":1}]})),
         ("another room's upload", json!({"files":[{"file_url":foreign,"file_name":"x","file_size":1}]})),
         ("path escape", json!({"files":[{"file_url":format!("/uploads/../{m}"),"file_name":"x","file_size":1}]})),
@@ -1926,7 +1940,7 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
     }
     let (event, body) = sio
         .send(json!({"channelId":room.ch,"clientMessageId":"issued","text":room.envelope(&app, &state, 0, 1).await,
-                     "files":[{"file_url":issued,"file_name":format!("{m}-original.pdf"),"file_size":12345}]}))
+                     "files":[{"fileUrl":issued,"fileName":format!("{m}-original.pdf"),"fileSize":12345}]}))
         .await;
     assert_eq!(event, "message-accepted", "{body}");
     let messages = state.wdb.list_messages_typed(&room.ch, 10).await.unwrap();
@@ -1938,6 +1952,13 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
     assert_eq!(messages[0].files[0].file_name, "encrypted.bin");
     let seen = sio.drain().await;
     assert!(!seen.contains(&m), "beside-envelope text relayed: {seen}");
+    // Readers never get the placeholders: an app would offer them for download.
+    assert!(!seen.contains("encrypted.bin"), "placeholder relayed: {seen}");
+    state.session_messages.write().await.clear();
+    sio.emit("load-history", json!({"channelId":room.ch,"limit":10,"requestId":"stored"})).await;
+    let history = sio.event("history-loaded").await;
+    assert_eq!(history["messages"][0]["encrypted"], true);
+    assert_eq!(history["messages"][0]["files"], json!([]), "{history}");
 }
 
 #[tokio::test]
@@ -2624,6 +2645,15 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let first = body["item"]["id"].as_str().unwrap().to_owned();
+    let second = state.wdb.add_item(&album_id, "/uploads/x.png", "two", None, None, None, a).await.unwrap();
+    let arrange = |uid: u64, order: [&String; 2]| {
+        let (app, auth, path) = (app.clone(), bearer(&state, uid), format!("/albums/{album_id}/items/reorder"));
+        let ids = json!({"itemIds": order});
+        async move { request(&app, Method::PUT, &path, &auth, ids).await.0 }
+    };
+    assert_eq!(arrange(b, [&second, &first]).await, StatusCode::OK, "the album is b's");
+    assert_eq!(arrange(a, [&first, &second]).await, StatusCode::FORBIDDEN);
     let (_, a_status) = room_status(&app, &state, a, &ch).await;
     assert_eq!(a_status["enabled"], true);
     assert_eq!(a_status["albumsAgreed"], true);
@@ -2637,13 +2667,300 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     .await;
     assert_ne!(status, StatusCode::OK, "album agreement must not admit plaintext messages");
 
+    // A picture for the album follows the album agreement; the same picture as
+    // a chat attachment stays refused, because messages stay encrypted.
+    let album_picture = |uid: u64, for_album: bool| {
+        let (app, auth, ch) = (app.clone(), bearer(&state, uid), ch.clone());
+        async move {
+            request(
+                &app,
+                Method::POST,
+                "/upload/resumable/init",
+                &auth,
+                json!({"fileName":"cat.png","fileSize":4,"mimeType":"image/png","channelId":ch,"forAlbum":for_album}),
+            )
+            .await
+        }
+    };
+    let (status, started) = album_picture(a, true).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(album_picture(a, false).await.0, StatusCode::FORBIDDEN);
+    let (upload_id, upload_token) = (
+        started["uploadId"].as_str().unwrap().to_string(),
+        started["uploadToken"].as_str().unwrap().to_string(),
+    );
+    let (status, body) = raw_request(
+        &app,
+        Method::PUT,
+        &format!("/upload/resumable/chunk?uploadId={upload_id}&offset=0"),
+        &bearer(&state, a),
+        &[("x-upload-token", upload_token.clone()), ("content-type", "application/octet-stream".into())],
+        b"cat!".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     // a withdraws: closed again for both.
     let (status, body) = agree(a, false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["albumsAgreed"], false);
     assert_eq!(create(b, "after-withdrawal").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(arrange(b, [&first, &second]).await, StatusCode::FORBIDDEN, "arranging stores names and captions again");
+    // The picture that was under way can no longer be published, and no new one starts.
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        "/upload/resumable/complete",
+        &bearer(&state, a),
+        json!({"uploadId":upload_id,"uploadToken":upload_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(album_picture(b, true).await.0, StatusCode::FORBIDDEN);
 
     // A non-member cannot agree for the room.
     let outsider = user(&state, "album-agree-outsider").await;
     assert_ne!(agree(outsider, true).await.0, StatusCode::OK);
+}
+
+/// Clients wrap room keys for the devices the server lists, so a device
+/// registered with a bot key would be given them without anyone deciding it.
+/// Refusing it changes nothing about a private chat people already have.
+#[tokio::test]
+async fn bot_key_cannot_register_an_encryption_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let room = encrypted_group(&app, &state, "bot-device", &["one", "two"]).await;
+    let before = room_status(&app, &state, room.users[0], &room.ch).await;
+    let sidecar = || {
+        let files = files_containing(dir.path(), &room.devices[0]);
+        assert_eq!(files.len(), 1, "one file holds the devices: {files:?}");
+        std::fs::read(&files[0]).unwrap()
+    };
+    let stored = sidecar();
+
+    let bot = user(&state, "device-bot").await;
+    let (key, _) = state.bot_registry.create(bot).await.unwrap();
+    let bundle = |device: &str| json!({"deviceId":device,"label":"contract","encryptionPublicKey":opaque_key(),"signingPublicKey":opaque_key()});
+    let (status, body) =
+        request(&app, Method::POST, "/e2ee/devices", &format!("Bot {key}"), bundle("bot-device-one")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "AI accounts cannot register encryption devices", "{body}");
+    // The same account with an account token instead of its key.
+    let (status, body) =
+        request(&app, Method::POST, "/e2ee/devices", &bearer(&state, bot), bundle("bot-device-two")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(sidecar(), stored, "a refused registration wrote something");
+
+    // The people's chat is as it was, and a person can still add a device.
+    assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await, before);
+    register_device(&app, &state, room.users[1], &device_id(room.users[1], 2)).await;
+}
+
+/// A timeout placed in the chat itself stops its key changes and readable-mode
+/// choice like it stops its messages. Taking an own agreement back stays open.
+#[tokio::test]
+async fn member_timed_out_in_the_chat_cannot_change_how_it_is_encrypted() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let room = encrypted_group(&app, &state, "restricted", &["owner", "timed"]).await;
+    let timed = room.users[1];
+    let agree = |uid: u64, agree: bool| {
+        let (app, auth, ch) = (app.clone(), bearer(&state, uid), room.ch.clone());
+        async move { request(&app, Method::POST, &format!("/e2ee/channels/{ch}/albums-agreement"), &auth, json!({"agree": agree})).await.0 }
+    };
+    assert_eq!(agree(timed, true).await, StatusCode::OK);
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    state.get_blacklist().await.unwrap().restrict_channel(&room.ch, timed as i64, "timeout", Some(until)).await.unwrap();
+
+    let all = room.recipients(&[0, 1]);
+    let (status, body) = set_room(&app, &state, room.device(1), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "rekey: {body}");
+    assert_eq!(room_status(&app, &state, timed, &room.ch).await.1["epoch"], 1);
+    assert_eq!(agree(timed, false).await, StatusCode::OK, "taking it back");
+    assert_eq!(agree(timed, true).await, StatusCode::FORBIDDEN, "agreeing");
+    let (status, body) = set_room(&app, &state, room.device(0), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::OK, "the others can: {body}");
+
+    // The same for a chat that is not encrypted yet, and for readable mode.
+    let ch = "group-restricted-pending";
+    state.wdb.create_group(ch, "pending", room.users[0], &room.users).await.unwrap();
+    state.get_blacklist().await.unwrap().restrict_channel(ch, timed as i64, "timeout", Some(until)).await.unwrap();
+    let (status, body) = set_room(&app, &state, room.device(1), ch, 1, &all, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "enable: {body}");
+    let path = format!("/e2ee/channels/{ch}/allow-server-readable");
+    let (status, body) = request(&app, Method::POST, &path, &bearer(&state, timed), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "readable mode: {body}");
+    let (status, body) = set_room(&app, &state, room.device(0), ch, 1, &all, false).await;
+    assert_eq!(status, StatusCode::OK, "the others can: {body}");
+}
+
+/// A person's account that became an AI account, with a device from before that.
+/// Returns its bot credential.
+async fn becomes_ai(state: &AppState, uid: u64) -> String {
+    format!("Bot {}", state.bot_registry.create(uid).await.unwrap().0)
+}
+
+/// The device an AI account registered before that was refused is still stored. It
+/// is not listed, no key is taken for it, and none it was given is handed out.
+#[tokio::test]
+async fn a_stored_device_of_an_ai_account_gets_no_room_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    // Encrypted while all three were people.
+    let room = encrypted_group(&app, &state, "old-ai-device", &["one", "two", "helper"]).await;
+    let ai = room.users[2];
+    let key = becomes_ai(&state, ai).await;
+
+    let (_, seen) = room_status(&app, &state, room.users[0], &room.ch).await;
+    assert!(seen["devices"].as_array().unwrap().iter().all(|device| device["userId"] != ai), "{seen}");
+    assert_eq!((&seen["aiAccountUserIds"], &seen["missingUserIds"], &seen["needsRekey"]), (&json!([ai]), &json!([]), &json!(true)), "{seen}");
+
+    // The key it holds is good for nothing new: no send before a new one.
+    let send = async |sender: usize, epoch: u64| {
+        let content = room.envelope(&app, &state, sender, epoch).await;
+        request(&app, Method::POST, "/messages", &bearer(&state, room.users[sender]), json!({"channel_id":room.ch,"content":content})).await
+    };
+    let (status, body) = send(0, 1).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains("device set changed"), "{body}");
+
+    // A client that still wraps for it is refused, and nothing changes.
+    let everyone = room.recipients(&[0, 1, 2]);
+    assert_eq!(set_room(&app, &state, room.device(0), &room.ch, 2, &everyone, true).await.0, StatusCode::BAD_REQUEST);
+    let swapped = room.recipients(&[0, 2]);
+    assert_eq!(set_room(&app, &state, room.device(0), &room.ch, 2, &swapped, true).await.0, StatusCode::CONFLICT);
+    assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await.1["epoch"], 1);
+
+    // The AI itself: not handed the key of before, and it changes no key.
+    let path = format!("/e2ee/channels/{}", room.ch);
+    let (status, own) = request(&app, Method::GET, &path, &key, Value::Null).await;
+    assert_eq!((status, &own["keyEnvelopes"]), (StatusCode::OK, &json!([])), "{own}");
+    let revision = seen["currentMembershipRevision"].clone();
+    let wraps: Vec<Value> = room.recipients(&[0, 1]).iter().map(|(uid, device)| wrapped(*uid, device, &room.devices[2])).collect();
+    let (status, body) = request(&app, Method::POST, &format!("{path}/rekey"), &key,
+        json!({"senderDeviceId":room.devices[2],"epoch":2,"membershipRevision":revision,"envelopes":wraps})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // The people go on without it.
+    let (status, body) = set_room(&app, &state, room.device(0), &room.ch, 2, &room.recipients(&[0, 1]), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for sender in [0, 1] {
+        let (status, body) = send(sender, 2).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+/// A group with an AI account in it can be encrypted. The AI stays a member and is
+/// named, gets no key, and cannot post, add files or open albums there.
+#[tokio::test]
+async fn a_group_with_an_ai_account_is_encrypted_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let (one, two, ai) = (user(&state, "enc-one").await, user(&state, "enc-two").await, user(&state, "enc-helper").await);
+    let key = becomes_ai(&state, ai).await;
+    let ch = "group-enc-ai";
+    state.wdb.create_group(ch, "enc-ai", one, &[one, two, ai]).await.unwrap();
+    let recipients = [(one, device_id(one, 1)), (two, device_id(two, 1))];
+    register_device(&app, &state, one, &recipients[0].1).await;
+
+    // A person without a device is waited for in any case.
+    let enable = async |to: &[(u64, String)], without: &[u64]| set_room_without(&app, &state, (one, &recipients[0].1), ch, 1, to, false, without).await;
+    let (_, seen) = room_status(&app, &state, one, ch).await;
+    assert_eq!((&seen["missingUserIds"], &seen["aiAccountUserIds"]), (&json!([two, ai]), &json!([ai])), "{seen}");
+    assert_eq!(enable(&recipients[..1], &[ai]).await.0, StatusCode::CONFLICT);
+    register_device(&app, &state, two, &recipients[1].1).await;
+    // An app that does not know about this goes on waiting, and does not shut the AI
+    // out behind everybody's back. Nor does one that was told of another AI.
+    assert_eq!(room_status(&app, &state, one, ch).await.1["missingUserIds"], json!([ai]));
+    for told in [&[][..], &[two], &[ai, 999]] {
+        let (status, body) = enable(&recipients, told).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{told:?} {body}");
+    }
+    assert_eq!(room_status(&app, &state, one, ch).await.1["enabled"], false);
+    let (status, body) = enable(&recipients, &[ai]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, seen) = room_status(&app, &state, two, ch).await;
+    assert_eq!((&seen["enabled"], &seen["needsRekey"], &seen["aiAccountUserIds"]), (&json!(true), &json!(false), &json!([ai])), "{seen}");
+    assert!(seen["memberUserIds"].as_array().unwrap().contains(&json!(ai)), "it stays a member: {seen}");
+    let content = envelope(ch, 1, seen["currentMembershipRevision"].as_str().unwrap(), &recipients[1].1);
+    let (status, body) = request(&app, Method::POST, "/messages", &bearer(&state, two), json!({"channel_id":ch,"content":content})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let before = stored(&state, ch).await;
+    let (status, body) = request(&app, Method::POST, "/bot/send-message", &key, json!({"channel_id":ch,"content":"hello"})).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let opaque = json!({"fileName":format!("e2ee-{}.wabi", uuid::Uuid::new_v4()),"fileSize":4,"mimeType":"application/octet-stream","channelId":ch});
+    let (status, body) = request(&app, Method::POST, "/upload/resumable/init", &key, opaque.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(request(&app, Method::POST, "/upload/resumable/init", &bearer(&state, one), opaque).await.0, StatusCode::OK);
+    assert_eq!(stored(&state, ch).await, before);
+
+    // Albums are readable for every member, so they stay closed while the AI is here,
+    // whoever agrees. The AI does not agree to anything.
+    let agree = async |who: &str| request(&app, Method::POST, &format!("/e2ee/channels/{ch}/albums-agreement"), who, json!({"agree":true})).await;
+    assert_eq!(agree(&key).await.0, StatusCode::FORBIDDEN);
+    for person in [one, two] {
+        let (status, body) = agree(&bearer(&state, person)).await;
+        assert_eq!((status, &body["albumsAgreed"]), (StatusCode::OK, &json!(false)), "{body}");
+    }
+    let album = async || request(&app, Method::POST, "/albums", &bearer(&state, one), json!({"scopeType":"dm","scopeId":ch,"name":"trip"})).await;
+    let (status, body) = album().await;
+    assert!(status == StatusCode::FORBIDDEN && body.to_string().contains("AI account"), "{body}");
+    assert_eq!(room_status(&app, &state, one, ch).await.1["albumsAgreed"], false);
+    state.wdb.remove_channel_member(ch, ai).await.unwrap();
+    let (status, made) = album().await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+
+    // An AI that comes in later does not read the albums that are there already.
+    state.wdb.add_channel_member(ch, ai, MemberRole::Member).await.unwrap();
+    let id = made["album"]["id"].as_str().unwrap();
+    for path in [format!("/albums?scopeType=dm&scopeId={ch}"), format!("/albums/{id}"), format!("/albums/{id}/items")] {
+        let (status, body) = request(&app, Method::GET, &path, &key, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} {body}");
+        assert_eq!(request(&app, Method::GET, &path, &bearer(&state, two), Value::Null).await.0, StatusCode::OK, "{path}");
+    }
+    // Nor what people wrote about a picture in one, which has an address of its own.
+    let album = state.wdb.create_album("channel", ch, "older", one).await.unwrap();
+    let item = state.wdb.add_item(&album, "/uploads/x.png", "x", None, None, None, one).await.unwrap();
+    let work = format!("album-{album}-item-{item}");
+    state.wdb.add_gallery_feedback(ch, &work, "about the picture", 1.0, 1.0, two).await.unwrap();
+    let path = format!("/gallery/{ch}/works/{work}/feedback");
+    let (status, body) = request(&app, Method::GET, &path, &bearer(&state, one), Value::Null).await;
+    assert!(status == StatusCode::OK && body.to_string().contains("about the picture"), "{body}");
+    let (status, body) = request(&app, Method::GET, &path, &key, Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// One person and an AI: encryption would leave them alone, so the chat waits for the
+/// person's own choice, as before. If the others left later, that person can go on.
+#[tokio::test]
+async fn one_person_with_an_ai_account_is_not_encrypted_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let (one, ai) = (user(&state, "alone-one").await, user(&state, "alone-helper").await);
+    becomes_ai(&state, ai).await;
+    let device = device_id(one, 1);
+    register_device(&app, &state, one, &device).await;
+    let ch = "group-alone-ai";
+    state.wdb.create_group(ch, "alone-ai", one, &[one, ai]).await.unwrap();
+    let mine = [(one, device.clone())];
+    assert_eq!(room_status(&app, &state, one, ch).await.1["missingUserIds"], json!([ai]));
+    let (status, body) = set_room_without(&app, &state, (one, &device), ch, 1, &mine, false, &[ai]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let two = user(&state, "alone-two").await;
+    let others = device_id(two, 1);
+    register_device(&app, &state, two, &others).await;
+    state.wdb.add_channel_member(ch, two, MemberRole::Member).await.unwrap();
+    assert_eq!(set_room_without(&app, &state, (one, &device), ch, 1, &[mine[0].clone(), (two, others)], false, &[ai]).await.0, StatusCode::OK);
+    state.wdb.remove_channel_member(ch, two).await.unwrap();
+    assert_eq!(room_status(&app, &state, one, ch).await.1["missingUserIds"], json!([]));
+    let (status, body) = set_room(&app, &state, (one, &device), ch, 2, &mine, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

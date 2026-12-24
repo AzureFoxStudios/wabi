@@ -1,23 +1,10 @@
 /* ==========================================================================
    ACCESSIBILITY & THEME OVERRIDES
-   Uniform font mode and ambient frost. High Contrast has no rules of its own
+   Ambient frost. High Contrast has no rules of its own
    here: it is a theme whose roles (solid --w-line = --w-line-strong, amber
    accent, vermilion seal) are drawn by every surface, so it never brings in a
    second accent colour or glass effects.
    ========================================================================== */
-
-/* --- Uniform font mode --- */
-.user-name,
-.username,
-.dm-username,
-.message-author,
-.user-info-btn .user-name,
-.conversation-name {
-	font-family: var(--uniform-font-family, inherit);
-	font-size: var(--uniform-font-size, inherit);
-	font-weight: var(--uniform-font-weight, inherit);
-	font-style: var(--uniform-font-style, inherit);
-}
 
 /* ==========================================================================
    AMBIENT FROST
@@ -41,11 +28,7 @@
 
 [data-ambient='true']:where(:not([data-char='contrast'])) .channel-sidebar,
 [data-ambient='true']:where(:not([data-char='contrast'])) .dm-panel,
-[data-ambient='true']:where(:not([data-char='contrast'])) .user-panel,
-[data-ambient='true']:where(:not([data-char='contrast'])) .right-panel-content,
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-header,
-[data-ambient='true']:where(:not([data-char='contrast'])) .panel-header,
-[data-ambient='true']:where(:not([data-char='contrast'])) .call-shell .active-call-container {
+[data-ambient='true']:where(:not([data-char='contrast'])) .user-panel {
 	/* The `background` shorthand (not background-color) also clears the component's own
 	   gradient layers, which would otherwise paint over the canvas. */
 	background: rgba(var(--surface-base-rgb), var(--surface-frost-opacity, 1)) !important;
@@ -54,20 +37,13 @@
 	backdrop-filter: blur(var(--surface-frost-blur, 0px));
 }
 
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-header,
-[data-ambient='true']:where(:not([data-char='contrast'])) .panel-header {
-	background: rgba(var(--surface-raised-rgb), var(--surface-frost-opacity, 1)) !important;
-}
-
-[data-ambient='true']:where(:not([data-char='contrast'])) .input-wrapper,
 [data-ambient='true']:where(:not([data-char='contrast'])) .input-container {
 	background: transparent !important;
 	box-shadow: none !important;
 }
 
 [data-ambient='true']:where(:not([data-char='contrast'])) .chat-container,
-[data-ambient='true']:where(:not([data-char='contrast'])) .main-content,
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-content {
+[data-ambient='true']:where(:not([data-char='contrast'])) .main-content {
 	/* Surface colour only — the background image lives on .chat-container::before
 	   (chat-core.css) so blur can apply to it; painting it here too would double it. */
 	background-color: rgba(var(--surface-base-rgb), var(--surface-frost-opacity, 1)) !important;

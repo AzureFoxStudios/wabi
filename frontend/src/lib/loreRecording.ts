@@ -16,8 +16,12 @@
  */
 
 import { fetchWithTimeout } from './api/utils';
-import { loreUrl, checkLoreHealth } from './api/lore';
+import { uploadTimeoutMs } from './apiRequest';
+import { get } from 'svelte/store';
+import { loreUrl, checkLoreHealth, fetchLoreGuestAccess } from './api/lore';
 import { getAuthToken } from './authSession';
+import { guestMayChangeLoreFiles } from './lore/guestLoreAccess';
+import { currentUser } from './presenceIdentity';
 
 export type LoreUploadOutcome =
 	| { status: 'done'; path: string }
@@ -63,6 +67,12 @@ export async function uploadRecordingToLoreServer(
 		return { status: 'unavailable' };
 	}
 
+	// A guest keeps the recording on this device unless guests may change files here.
+	const viewer = get(currentUser);
+	if (!guestMayChangeLoreFiles(viewer, false) && !(await fetchLoreGuestAccess(token))) {
+		return { status: 'unavailable' };
+	}
+
 	const file = new File([blob], fileName, { type: blob.type });
 	const params = new URLSearchParams();
 	params.set('filename', fileName);
@@ -76,7 +86,8 @@ export async function uploadRecordingToLoreServer(
 				Authorization: `Bearer ${token}`,
 				'Content-Type': 'application/octet-stream'
 			},
-			body: await file.arrayBuffer()
+			body: await file.arrayBuffer(),
+			timeoutMs: uploadTimeoutMs(file.size)
 		});
 
 		// The operator has not created the Recordings channel yet.

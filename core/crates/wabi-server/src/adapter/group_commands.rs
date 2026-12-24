@@ -29,6 +29,10 @@ impl WdbAdapter {
                 .get_or_create_stream_key(&event.stream_id)
                 .await?;
         }
+        let storing = events
+            .iter()
+            .any(|event| crate::room_news::concerns(&event.event_type))
+            .then(crate::room_news::Storing::begin);
         let outcome = self
             .engine
             .run_command(CommandCommit {
@@ -41,8 +45,9 @@ impl WdbAdapter {
                 essential: true,
                 response_tx: tokio::sync::oneshot::channel().0,
             })
-            .await?;
-        Ok(outcome.commit_seq)
+            .await;
+        drop(storing);
+        Ok(outcome?.commit_seq)
     }
 
     fn group_event(stream: String, kind: &str, payload: Vec<u8>) -> EventToWrite {

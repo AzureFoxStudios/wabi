@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage(), conf
 Object.defineProperty(globalThis, 'sessionStorage', { value: memoryStorage(), configurable: true });
 Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {}, location: { origin: 'https://tauri.localhost', hostname: 'tauri.localhost', protocol: 'https:', port: '' } }, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
-const { clearAuthSession, getAuthToken, setAuthToken, setPersistentAuthToken, setGuestSessionId, setTemporaryGuestSession, isTemporaryGuestSession } = await import('./authSession');
+const { clearAuthSession, getAuthToken, setAuthToken, setPersistentAuthToken, setGuestSessionId, setTemporaryGuestSession, isTemporaryGuestSession, setGuestStaysUntil, guestStays } = await import('./authSession');
 const { getRefreshToken, setRefreshToken, tryRefresh } = await import('./api/authRefresh');
 const { hydrateNativePersistentAuthToken } = await import('./nativeAuthPersistence');
 const scope = 'https://mobile.example';
@@ -31,6 +31,16 @@ test('bootstrap completion cannot restore credentials after logout and a guest v
 	await bootstrap; await deleted.promise;
 	expect(getAuthToken(scope)).toBeNull(); expect(getRefreshToken(scope)).toBeNull();
 	expect(isTemporaryGuestSession(scope)).toBe(true);
+});
+
+test('a guest visit outlasts a reload only until the time the server named, on that server, and ends with the session', () => {
+	expect(guestStays(scope)).toBe(false);
+	setGuestStaysUntil(2_000, scope);
+	expect([guestStays(scope, 1_999), guestStays(scope, 2_000), guestStays('https://other.example', 1_000)]).toEqual([true, false, false]);
+	setGuestStaysUntil(null, scope);
+	expect(guestStays(scope, 1_000)).toBe(false);
+	setGuestStaysUntil(2_000, scope); clearAuthSession(scope);
+	expect(guestStays(scope, 1_000)).toBe(false);
 });
 
 test('in-flight keyring write settles before logout deletion', async () => {

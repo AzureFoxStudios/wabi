@@ -11,9 +11,9 @@
 - `wabi-server`: `AppState.tailcat` manager; routes under `/api/addons/tailcat/*`
   (status / audit / enable{confirm:true} / disable / keys / connect); init in `main.rs`.
 - Guest rate limiting is now pipe-aware (per-pipe-connection keys) — `auth.rs` `handle_guest`.
-- Frontend: admin panel (Admin → Runtime → "Private access"), member card in Settings → Server
-  (registered members only: since owner's answer 13, built on the branch in `f9c7749`, `ae78dad`
-  and `92ddd7b` and not deployed, the server refuses key registration and `/connect` to guests
+- Frontend: admin panel (Admin → Infrastructure → "Private access"), member card in Settings → Privacy & security
+  (registered members only: since owner's answer 13, built in `f9c7749`, `ae78dad`
+  and `92ddd7b`, in `main` since 22 December 2026, the server refuses key registration and `/connect` to guests
   and bots with 403, and leaves keys held by guests, bots or deleted accounts off the listener;
   the card itself does not say so yet; since `e989145` keys of server-banned and switched-off
   accounts, never the owner's, are left off too, at the next listener start; since `06910fd`
@@ -55,9 +55,15 @@
   `http://127.0.0.1:<proxyPort>` and back on disconnect. The forwarder answers only requests
   addressed to its exact host and port (`127.0.0.1:<proxyPort>` or `localhost:<proxyPort>`) and
   refuses, with 403 and before dialling the server, any request carrying another web page's
-  `Origin` (`null` included). Limits: a web page can still send simple requests without an
-  `Origin` that it cannot read the answers to, until the tunnel key lands; and programs on the
-  same computer can reach the tunnel's SOCKS port directly, which this app cannot lock.
+  `Origin` (`null` included).
+  Since 23 December 2026, on the audit branch only, it also wants a key that is new for every
+  connection and that only the Wabi app has. Anything else gets 403. A switch on the person's own
+  computer (Settings → Privacy & security → Private access, "Let other programs on this computer
+  use private access") lets other programs in without the key; it is off by default, works at once,
+  and web pages stay out either way. **Someone who used `curl`, a browser, `wabi-sync` or a script
+  through this address has to turn it on after the update.** Limit in both positions: the Tailcat
+  program's own SOCKS port stays open to programs on the same computer; this app cannot lock it.
+  The server did not change. Design: `docs/plans/2026-12-23-desktop-tunnel-gate.md`.
 - ✅ Discoverability: dismissible callout on the admin overview (shows only when the tailcat
   binary is present and the feature is off).
 - ✅ Self-hosted DERP: `WABI_TAILCAT_DERPMAP_URL` env → listener `--derpmap-url`; guide at

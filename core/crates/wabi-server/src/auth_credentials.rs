@@ -57,6 +57,32 @@ pub(crate) fn publish_operation(store: &mut RevocationStore, operation: Operatio
     }
 }
 
+/// The established account event with a new password hash and nothing else
+/// changed: a blank name, color or profile field keeps what is stored.
+pub(crate) fn password_event(current: wabidb::domain::User, password_hash: String) -> EventToWrite {
+    EventToWrite {
+        stream_id: format!("user:{}", current.user_id),
+        event_type: "user_updated".into(),
+        stream_kind: 6,
+        record_kind: RecordKind::Event,
+        plaintext: encode_record(&UserRecord {
+            user_id: current.user_id,
+            username: String::new(),
+            handle: current.handle,
+            color: String::new(),
+            password_hash,
+            is_registered: current.is_registered,
+            is_active: current.is_active,
+            created_at_micros: current.created_at_micros,
+            last_seen_micros: current.last_seen_micros,
+            profile_picture: None,
+            username_font: None,
+            bio: None,
+            status_message: None,
+        }),
+    }
+}
+
 impl AppState {
     /// Retain the current owner's account proof through a complete service
     /// credential mutation. The owned worker keeps these readers if its HTTP
@@ -93,9 +119,42 @@ impl AppState {
         self.owner_bot_operation_inner(actor, Some(stepup_token), operation).await
     }
 
+    /// The same for a registered member who acts on their own AI: every check of
+    /// `owner_bot_operation` except being the owner. A `stepup_token` is checked
+    /// when there is one; the operation decides whose AI it is. The owner's lock is
+    /// not held here, so the operation may ask who the owner is.
+    pub(crate) async fn keeper_bot_operation<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        stepup_token: Option<String>,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        self.bot_operation(actor, false, stepup_token, operation).await
+    }
+
     async fn owner_bot_operation_inner<T, F, Fut>(
         self: &Arc<Self>,
         actor: AuthUser,
+        stepup_token: Option<String>,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        self.bot_operation(actor, true, stepup_token, operation).await
+    }
+
+    async fn bot_operation<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        owner_only: bool,
         stepup_token: Option<String>,
         operation: F,
     ) -> Result<T>
@@ -110,13 +169,13 @@ impl AppState {
         self.instance_operations
             .spawn(async move {
                 let guard = revocations.read_owned().await;
-                let owner = state.owner_user_id.read().await;
+                let owner = if owner_only { Some(state.owner_user_id.read().await) } else { None };
                 if actor.user_id <= 0
                     || actor.is_bot
                     || actor.is_guest
                     || actor.iat < 0
                     || actor.exp.saturating_add(60) < chrono::Utc::now().timestamp()
-                    || *owner != Some(actor.user_id)
+                    || owner.as_ref().is_some_and(|owner| **owner != Some(actor.user_id))
                     || guard.is_revoked(&actor.jti, actor.user_id, actor.iat)
                 {
                     return Err(denied());
@@ -129,6 +188,9 @@ impl AppState {
                 if blacklist.is_user_banned(actor.user_id).await.is_some() {
                     return Err(denied());
                 }
+                if !owner_only && !crate::bot_sponsor::is_member_in_good_standing(&state, actor.user_id as u64).await? {
+                    return Err(denied());
+                }
                 if let Some(token) = stepup_token {
                     let stepup = crate::auth_extractor::decode_token(&token, &secret).await?;
                     crate::auth_extractor::validate_stepup_claims(&stepup, actor.user_id)?;
@@ -137,7 +199,8 @@ impl AppState {
                             "step-up token has been revoked; re-authenticate".into(),
                         ));
                     }
-                    if chrono::Utc::now().timestamp() - stepup.iat > 120 {
+                    let made_at = crate::auth_extractor::stepup_made_at(stepup.iat, stepup.exp);
+                    if chrono::Utc::now().timestamp() - made_at > 120 {
                         return Err(AppError::Unauthorized(
                             "Confirm your password again: the step-up is older than two minutes".into(),
                         ));
@@ -171,6 +234,12 @@ impl AppState {
         let secret = self.config.jwt_secret.clone();
         self.instance_operations
             .spawn(async move {
+                // What the owner is saving is saved first, or not at all.
+                let _saves = state.owner_handover.no_rule_is_saved(crate::owner_handover::SAVES_AT_MOST).await.ok_or_else(|| {
+                    AppError::Conflict("A setting is still being saved. Try the handover again in a moment".into())
+                })?;
+                // Names and invitations come first in the lock order.
+                let grants = crate::api::invites::GRANTS.lock().await;
                 let _membership = state.membership_gate.read().await;
                 // Same order as code recovery: codes -> revocations -> owner.
                 let mut codes = state.recovery_codes.write().await;
@@ -189,8 +258,17 @@ impl AppState {
                     .get_blacklist()
                     .await
                     .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
-                if blacklist.is_user_banned(actor.user_id).await.is_some() {
-                    return Err(denied());
+                // The actor is the owner, whom no ban stops. The owner's lock is held
+                // here, so the line is read as it stands.
+                if state.seen_files.is_waiting() || blacklist.is_unknown() {
+                    return Err(AppError::Conflict(
+                        "The server misses a file that says who is banned or who may go where. See to that first, in Admin › Rules overview, then hand it over".into(),
+                    ));
+                }
+                if blacklist.user_ban_line(target).await.is_some() {
+                    return Err(AppError::BadRequest(
+                        "This account is banned from the server. Lift the ban first".into(),
+                    ));
                 }
                 let stepup = crate::auth_extractor::decode_token(&stepup_token, &secret).await?;
                 crate::auth_extractor::validate_stepup_claims(&stepup, actor.user_id)?;
@@ -235,6 +313,9 @@ impl AppState {
                         codes.remove(digest);
                     }
                 }
+                // Unused invitations and helper codes the same way, and the note
+                // about bot keys for the new owner.
+                let before = state.owner_handover.begin(&grants, actor.user_id, target).await?;
                 let operation = Operation::UserFloor {
                     user_id: actor.user_id,
                     floor: guard.next_user_floor(actor.user_id, chrono::Utc::now().timestamp()),
@@ -267,18 +348,23 @@ impl AppState {
                 .await;
                 if let Err(error) = commit {
                     state.wdb.invalidate_roster();
+                    state.owner_handover.undo(before);
                     return Err(error.into());
                 }
+                state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 *owner = Some(target);
+                crate::api::tailcat::refresh_private_access(&state.tailcat);
                 state.wdb.invalidate_roster();
                 drop(owner);
                 drop(guard);
                 drop(codes);
                 drop(_membership);
+                drop(grants);
                 if let Some(io) = io {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
+                    crate::socketio::publish_new_owner(&state, &io, actor.user_id, target).await;
                 }
                 Ok(())
             })
@@ -367,6 +453,7 @@ impl AppState {
                         }),
                 );
                 crate::auth_revocations::commit(state.wdb.engine(), false, operations).await?;
+                state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 for (jti, expires_at) in expired {
                     if guard.jtis.get(&jti) == Some(&expires_at) {
@@ -472,10 +559,10 @@ impl AppState {
                         .get_user_role("default-workspace", target as u64)
                         .await?;
                     let admin = *owner == Some(actor.user_id)
-                        || state.config.admin_user_ids.contains(&actor.user_id)
+                        || state.is_configured_admin(actor.user_id).await
                         || matches!(actor_role.as_deref(), Some("Owner" | "Admin"));
                     // Only the owner may reset another administrator.
-                    let target_admin = state.config.admin_user_ids.contains(&target)
+                    let target_admin = state.is_configured_admin(target).await
                         || target_role.as_deref() == Some("Admin");
                     if !admin
                         || actor.user_id == target
@@ -506,34 +593,14 @@ impl AppState {
                     },
                     clear_legacy: admin_reset,
                 };
-                let record = UserRecord {
-                    user_id: current.user_id,
-                    username: String::new(),
-                    handle: current.handle,
-                    color: String::new(),
-                    password_hash,
-                    is_registered: current.is_registered,
-                    is_active: current.is_active,
-                    created_at_micros: current.created_at_micros,
-                    last_seen_micros: current.last_seen_micros,
-                    profile_picture: None,
-                    username_font: None,
-                    bio: None,
-                    status_message: None,
-                };
                 crate::auth_revocations::commit_with_events(
                     state.wdb.engine(),
                     false,
                     vec![operation.clone()],
-                    vec![EventToWrite {
-                        stream_id: format!("user:{target}"),
-                        event_type: "user_updated".into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: encode_record(&record),
-                    }],
+                    vec![password_event(current, password_hash)],
                 )
                 .await?;
+                state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 // The cut this change made, read under the same write guard: a
                 // pair minted against it is refused if a later reset or
@@ -635,6 +702,44 @@ mod tests {
         })
         .unwrap();
         (directory, state, actor)
+    }
+
+    /// After a restore a confirmation's sign-in time can lie ahead of the
+    /// clock; its two minutes still count from when it was really made.
+    #[tokio::test]
+    async fn a_step_up_raised_to_a_later_sign_out_time_is_still_too_old_after_two_minutes() {
+        let (_directory, state, mut actor) = fixture().await;
+        let now = chrono::Utc::now().timestamp();
+        state.revocations.write().await.epoch = now as u64 + 3600;
+        actor.iat = now + 3600;
+        for (age, accepted) in [(200, false), (30, true)] {
+            let stepup = jsonwebtoken::encode(
+                &jsonwebtoken::Header::default(),
+                &JwtClaims {
+                    sub: actor.user_id.to_string(),
+                    username: actor.username.clone(),
+                    is_guest: false,
+                    iat: now + 3600,
+                    exp: now - age + crate::auth_extractor::STEPUP_TTL_SECONDS,
+                    jti: format!("raised-stepup-{age}"),
+                    stepup: true,
+                    token_type: "access".into(),
+                },
+                &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+            )
+            .unwrap();
+            let result = state
+                .owner_bot_operation_stepped_up(actor.clone(), stepup, |_| async { Ok(()) })
+                .await;
+            if accepted {
+                result.expect("a confirmation made 30 seconds ago");
+            } else {
+                assert!(
+                    matches!(&result, Err(AppError::Unauthorized(text)) if text.contains("older than two minutes")),
+                    "a confirmation made {age} seconds ago was accepted"
+                );
+            }
+        }
     }
 
     #[tokio::test]

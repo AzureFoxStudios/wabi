@@ -13,51 +13,7 @@
 // (no explicit imports: this file is include!()'d into socketio_impl, and all
 // of these (json, Value, SocketRef, Mutex, OnceLock) are already in scope)
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GameStatus { Waiting, Active, Finished }
-
-#[derive(Clone, Debug)]
-pub struct GoMove { pub x: u8, pub y: u8, pub pass: bool }
-
-#[derive(Clone, Debug)]
-pub struct GameSession {
-    pub channel_id: String,
-    pub game_id: String,
-    pub size: u8,
-    pub board: Vec<i8>,
-    pub ko: Option<usize>,
-    pub to_play: usize,
-    pub seats: [Option<i64>; 2],
-    pub seat_names: [Option<String>; 2],
-    pub moves: Vec<GoMove>,
-    pub consecutive_passes: u8,
-    pub status: GameStatus,
-    pub winner: Option<usize>,
-    pub reason: String,
-    /// Final counted score in points when the game ended by scoring
-    /// (two passes). `None` for resignations / unfinished games.
-    pub score: Option<GoScore>,
-    pub revision: u64,
-    pub created_at: u64,
-}
-
-/// Display-ready area score with komi already applied to white.
-#[derive(Clone, Copy, Debug)]
-struct GoScore {
-    black: f64,
-    white: f64,
-}
-
-#[derive(Clone, Debug)]
-struct Room {
-    session: Option<GameSession>,
-}
-
-static ROOMS: OnceLock<Mutex<std::collections::HashMap<String, Room>>> = OnceLock::new();
-
-fn rooms() -> &'static Mutex<std::collections::HashMap<String, Room>> {
-    ROOMS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
-}
+use crate::game_rooms::{GameSession, GameStatus, GoMove, GoScore, Room};
 
 // ---------------------------------------------------------------------------
 // Process-local state bounds (2026-11-03 backend security audit)
@@ -228,14 +184,15 @@ fn game_error(socket: &SocketRef, msg: &str) {
     let _ = socket.emit("game:error", &serde_json::json!({"error": msg}));
 }
 
-/// Creating, claiming, moving and passing are writes: a channel timeout or
-/// unacknowledged server rules refuse them, while join keeps the read guard so
+/// Creating, claiming, moving and passing are writes: a mute, a timeout,
+/// unacknowledged server rules or an Announcement channel (staff only) refuse
+/// them, while join keeps the read guard so
 /// a timed-out member can still watch.
 async fn require_game_participation(socket: &SocketRef, state: &SioState, user_id: i64, channel_id: &str) -> bool {
-    match crate::channel_access::require_participation(&state.app, user_id, channel_id).await {
+    match crate::channel_access::require_contribution(&state.app, user_id, false, channel_id).await {
         Ok(_) => true,
         Err(e) => {
-            let msg = match e { crate::error::AppError::Forbidden(m) => m, _ => "Channel access denied".to_string() };
+            let msg = match e { crate::error::AppError::Forbidden(m) | crate::error::AppError::Restricted { message: m, .. } => m, _ => "Channel access denied".to_string() };
             game_error(socket, &msg);
             false
         }
@@ -279,8 +236,8 @@ fn session_json(sess: &GameSession) -> serde_json::Value {
     })
 }
 
-fn get_room(channel_id: &str) -> Option<Room> {
-    rooms().lock().ok().and_then(|g| g.get(channel_id).cloned())
+fn get_room(state: &AppState, channel_id: &str) -> Option<Room> {
+    state.game_rooms.lock().ok().and_then(|g| g.get(channel_id).cloned())
 }
 
 async fn broadcast_state(io: &socketioxide::SocketIo, channel_id: &str, sess: &GameSession) {
@@ -291,21 +248,35 @@ async fn broadcast_state(io: &socketioxide::SocketIo, channel_id: &str, sess: &G
     }
 }
 
-pub fn evict_channel_games(channel_id: &str) {
-    if let Ok(mut g) = rooms().lock() { g.remove(channel_id); }
+pub fn evict_channel_games(state: &AppState, channel_id: &str) {
+    if let Ok(mut g) = state.game_rooms.lock() { g.remove(channel_id); }
 }
 
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
 
+/// True when the game in this DM began before the person deleted the chat. The
+/// other one keeps playing; for this person it is not there.
+fn game_from_before_delete(state: &SioState, user_id: i64, channel_id: &str) -> bool {
+    let Some(session) = get_room(&state.app, channel_id).and_then(|room| room.session) else { return false };
+    match state.app.conversation_hidden.mark(channel_id, user_id) {
+        Ok(mark) => mark.is_some_and(|mark| (session.created_at as i64) < mark.hidden_before_micros),
+        Err(_) => true,
+    }
+}
+
 pub async fn on_game_join(socket: SocketRef, data: serde_json::Value, state: SioState) {
     let channel_id = data.get("channelId").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
-    let Some(_ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    if game_from_before_delete(&state, ident.user_id, &channel_id) {
+        let _ = socket.emit("game:state", &serde_json::json!({"channelId": channel_id, "status": "none"}));
+        return;
+    }
     socket.join(format!("game:{}", channel_id));
-    if let Some(room) = get_room(&channel_id) {
+    if let Some(room) = get_room(&state.app, &channel_id) {
         if let Some(sess) = room.session.as_ref() {
             let _ = socket.emit("game:state", &session_json(sess));
         } else {
@@ -335,7 +306,7 @@ pub async fn on_game_create(socket: SocketRef, data: serde_json::Value, state: S
     let size: u8 = data.get("size").and_then(serde_json::Value::as_u64).unwrap_or(19) as u8;
     let size = match size { 9 | 13 | 19 => size, _ => 19 };
 
-    if let Some(room) = get_room(&channel_id) {
+    if let Some(room) = get_room(&state.app, &channel_id) {
         if room.session.as_ref().map(|s| s.status != GameStatus::Finished).unwrap_or(false) {
             game_error(&socket, "A game is already in progress in this channel");
             return;
@@ -358,10 +329,10 @@ pub async fn on_game_create(socket: SocketRef, data: serde_json::Value, state: S
         reason: String::new(),
         score: None,
         revision: 0,
-        created_at: game_now_micros(),
+        created_at: state.app.wdb.now_in(&channel_id) as u64,
     };
     {
-        let mut g = match rooms().lock() { Ok(g) => g, Err(_) => { game_error(&socket, "lock"); return; } };
+        let mut g = match state.app.game_rooms.lock() { Ok(g) => g, Err(_) => { game_error(&socket, "lock"); return; } };
         if room_capacity_full(g.contains_key(&channel_id), g.len()) {
             drop(g);
             game_error(&socket, "game capacity reached");
@@ -379,8 +350,9 @@ pub async fn on_game_claim(socket: SocketRef, data: serde_json::Value, state: Si
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
     if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
+    if game_from_before_delete(&state, ident.user_id, &channel_id) { game_error(&socket, "no game"); return; }
     let sess_clone = {
-        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let mut g = match state.app.game_rooms.lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
         let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         if sess.status != GameStatus::Waiting { drop(g); game_error(&socket, "game already started"); return; }
@@ -402,13 +374,14 @@ pub async fn on_game_move(socket: SocketRef, data: serde_json::Value, state: Sio
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
     if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
+    if game_from_before_delete(&state, ident.user_id, &channel_id) { game_error(&socket, "no game"); return; }
     // Parse as u64; validate against the board size before casting to u8 so
     // oversized values cannot wrap around into a legal coordinate.
     let x_raw = match data.get("x").and_then(serde_json::Value::as_u64) { Some(v)=>v, None=>{ game_error(&socket,"missing x"); return; } };
     let y_raw = match data.get("y").and_then(serde_json::Value::as_u64) { Some(v)=>v, None=>{ game_error(&socket,"missing y"); return; } };
 
     let sess_clone = {
-        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let mut g = match state.app.game_rooms.lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
         let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
@@ -441,8 +414,9 @@ pub async fn on_game_pass(socket: SocketRef, data: serde_json::Value, state: Sio
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
     if !require_game_participation(&socket, &state, ident.user_id, &channel_id).await { return; }
+    if game_from_before_delete(&state, ident.user_id, &channel_id) { game_error(&socket, "no game"); return; }
     let sess_clone = {
-        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let mut g = match state.app.game_rooms.lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
         let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }
@@ -479,8 +453,9 @@ pub async fn on_game_resign(socket: SocketRef, data: serde_json::Value, state: S
     if !channel_id_ok(&channel_id) { game_error(&socket, "invalid channelId"); return; }
     if !game_sync_enabled(&state).await { game_error(&socket, "Game Sync is disabled on this server"); return; }
     let Some(ident) = require_socket_channel(&socket, &state, &channel_id, "game:error").await else { return; };
+    if game_from_before_delete(&state, ident.user_id, &channel_id) { game_error(&socket, "no game"); return; }
     let sess_clone = {
-        let mut g = match rooms().lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
+        let mut g = match state.app.game_rooms.lock() { Ok(g)=>g, Err(_)=>{ game_error(&socket,"lock"); return; } };
         let room = match g.get_mut(&channel_id) { Some(r)=>r, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         let sess = match room.session.as_mut() { Some(s)=>s, None=>{ drop(g); game_error(&socket,"no game"); return; } };
         if sess.status != GameStatus::Active { drop(g); game_error(&socket, "game not active"); return; }

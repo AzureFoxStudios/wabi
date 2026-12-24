@@ -39,6 +39,27 @@ pub enum DeliveryOutcome {
     Failed,
 }
 
+/// Send a new message to the room's webhooks, unless bots are paused, or the
+/// room is a human space or cannot be told to be an AI space: a webhook hands
+/// what people wrote to an outside program.
+pub async fn deliver_unless_human_space(
+    state: &crate::state::AppState,
+    channel_id: String,
+    payload: MessageCreatedPayload,
+) {
+    if crate::ai_spaces::is_human_space_id(state, &channel_id).await {
+        tracing::debug!(channel_id, "human space: no webhook sent");
+        return;
+    }
+    // A webhook is how an outside program hears what people write, so it stops
+    // with the bots. A message sent meanwhile is not sent on later.
+    if state.bots_paused().await {
+        tracing::debug!(channel_id, "bots are paused: no webhook sent");
+        return;
+    }
+    spawn_message_created_delivery(state.wdb.clone(), channel_id, payload);
+}
+
 /// POST `payload` to every webhook registered on `channel_id`. Reads the
 /// webhook projection through WDB, then spawns the outbound POSTs so the
 /// message-send path never blocks on network I/O. No-op when the channel has
@@ -366,6 +387,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let engine = WdbAdapter::open_with_config(config).await.unwrap();
 

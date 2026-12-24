@@ -1,7 +1,7 @@
 # Desktop hosting implementation and validation
 
-Status: current working-tree candidate, 2026-09-19. Not a published installer,
-merged PR or deployment. The unmerged [Desktop Host Mode PR #233](https://github.com/AzureFoxStudios/wabi/pull/233)
+Status: written for a working tree of 2026-09-19; the code is in `main` now. Not a
+published installer. The unmerged [Desktop Host Mode PR #233](https://github.com/AzureFoxStudios/wabi/pull/233)
 was inspected as reference; selected implementation was integrated and revised
 against this checkout. The user-facing flow is in [Self-host guide](SELF-HOST-GUIDE.md).
 
@@ -105,21 +105,31 @@ cannot be renamed by the restore helper.
 A restore signs every person out, the owner included: before publishing the
 staged tree, the restore replaces its `jwt_secret` with a new random key (64 hex
 characters, mode 0600), so access and refresh tokens issued before the restore
-get 401. It also leaves a private `signed-out-on-restore` file in the restored
+get 401. It also leaves a `signed-out-on-restore` file, with the time, in the restored
 tree; the server's first start signs every account out through its revocation
 list before it serves and removes the file, which also ends Lore connect tokens
 (`wabi-sync` logins) made before the restore; they are not signed with
-`jwt_secret`, so the new key alone would not. The snapshot and the
+`jwt_secret`, so the new key alone would not. The desktop server always signs with
+this `jwt_secret`, so the new key ends every sign-in whatever the clock says; the
+file ends the `wabi-sync` logins in the snapshot. The snapshot and the
 `before-restore-…` copy keep their own keys;
 `wabidb/root_key`, and so the community identity, is unchanged, and rolling
 back a failed restore puts the old tree back with its old key. These come back
 as they were in the snapshot and do not depend on the key: bans, role and
 password changes, bot keys revoked since (bot keys are not signed with
 `jwt_secret`; they work again), invites revoked since and recovery codes used
-since. Repeat those changes after restoring. Push notifications stop for every
-device registered before the restore: the restore empties the device list in
-the staged `web_push.json` and keeps its server (VAPID) keys, so each person
-turns notifications on again after signing in. Copying the data folder back by
+since. Repeat those changes after restoring. No device gets notifications
+until its person signs in again on it. The restore empties the server's list of
+web-push devices in the staged `web_push.json`, keeping its server (VAPID) keys
+and each member's notification settings. Alerts while the app is closed
+(background web push) usually come back by themselves when the person signs in
+again on a browser or installed app that still allows notifications and where
+they had not switched them off. Otherwise they turn Notifications off and on
+again in Settings › Notifications; if that does not help either, they tell the
+server's owner. Notifications inside the open app and the desktop app's own
+notifications return with the new sign-in. When one of the steps that sign
+people out fails (the marker, the new key or the device list), the message
+names that step and its cause, and nothing is replaced. Copying the data folder back by
 hand bypasses this and keeps every old sign-in valid.
 
 Stopped operations verify that the held lock still names the same regular file.

@@ -2,9 +2,10 @@
 	import { onDestroy } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
-	import { channelHistoryLoading, channels, serverMembers, users, type Message, type User } from '$lib/socket';
+	import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
 	import { inkFor } from '$lib/theme/identity';
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
+	import { composerPostingBlocked } from './composerPrivacy';
 	import MessageList from '../MessageList.svelte';
 	import PinnedMessages from '../PinnedMessages.svelte';
 	import Icon from '../ui/Icon.svelte';
@@ -16,6 +17,9 @@
 
 	export let currentChannel = '';
 	export let messageDomScope = '';
+	/** Whose rows these are, when the host reads back page by page (historyView.ts); empty for a room without pages. */
+	export let historyKey = '';
+	export let onShowResult: ((messageId: string) => void) | null = null;
 	export let searchInput = '';
 	export let channelDisplayName = '';
 	export let filteredMessages: Message[] = [];
@@ -33,6 +37,8 @@
 	export let emptyStateIcon = '#';
 	export let emptyStateSubtitle = 'No messages yet. The first one you send starts the conversation here.';
 	export let emptyStateActionLabel = 'Write the first message';
+	/** Whether there is a message box to go to. */
+	export let canWrite = true;
 	export let channelPaneInTransition: PaneTransition;
 	export let channelPaneOutTransition: PaneTransition;
 	export let formatTypingUsers: (users: string[]) => string;
@@ -53,14 +59,18 @@
 		composer?.focus();
 	}
 
+	/** Nothing to write with here (an Announcement channel); the composer's place says why. */
+	$: postingBlocked = composerPostingBlocked($channels.find((channel) => channel.id === currentChannel)?.type, $currentUser?.highestRole);
+
 	// ---- an empty room says what is missing and what happens next (§7.16, §8.3)
 	$: roomChannel = $channels.find((channel) => channel.id === currentChannel) ?? null;
 	$: roomIsConversation = isPrivateConversationType(roomChannel?.type ?? null) || emptyStateIcon !== '#';
 	$: roomName = channelDisplayName || roomChannel?.name || currentChannel;
 	$: roomTopic = roomIsConversation ? '' : (roomChannel?.description || '').trim();
 	// The first history fetch is not an empty room: skeleton rows until it answers (§7.16).
-	$: historyLoading = Boolean(currentChannel && $channelHistoryLoading[currentChannel]);
-	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput;
+	$: historyLoading = Boolean($channelHistoryLoading[historyKey || currentChannel]);
+	// Nor is one whose latest messages are gone while older ones are there.
+	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput && !(historyKey && ($channelHasMoreHistory[historyKey] || $channelHasNewerHistory[historyKey]));
 
 	// ---- typing row (§7.17): a 20px stamp, "Iris is writing", three dots; one polite
 	// announcement per 10 seconds, read from words the row does not repeat to assistive tech.
@@ -124,7 +134,7 @@
 		out:channelPaneOutTransition={channelPaneAnimation}
 	>
 		{#if !searchInput}
-			<PinnedMessages {pinnedMessages} />
+			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
 		{/if}
 		{#if roomEmpty && historyLoading}
 			<div class="stream-older stream-older--first">
@@ -142,13 +152,15 @@
 					<h2 class="stream-start__title"><span class="stream-start__hash" aria-hidden="true">#</span>{roomName}</h2>
 					{#if roomTopic}<p class="stream-start__desc">{roomTopic}</p>{/if}
 				{/if}
+				{#if !postingBlocked}
 				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle}</p>
-				<div class="stream-start__actions">
+				{#if canWrite}<div class="stream-start__actions">
 					<button class="w-btn w-btn--primary w-btn--sm" type="button" on:click={focusComposer}>
 						<Icon name="pencil" />
 						{emptyStateActionLabel}
 					</button>
-				</div>
+				</div>{/if}
+				{/if}
 			</div>
 		{:else if filteredMessages.length === 0 && searchInput}
 			<!-- The count is said (and announced) once, by the search toolbar or the masthead's
@@ -162,6 +174,8 @@
 			messages={filteredMessages}
 			channelId={currentChannel}
 			{messageDomScope}
+			{historyKey}
+			{onShowResult}
 			{onReply}
 			{onQuickMention}
 			{firstUnreadMessageId}

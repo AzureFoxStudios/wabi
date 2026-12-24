@@ -49,6 +49,11 @@ export function guestsAllowed(policy: AuthPolicy | null | undefined): boolean {
 	return policy.allowGuest === true && policy.mode !== 'invite' && policy.mode !== 'closed';
 }
 
+/** Whether a save stops guests being allowed. The server then signs out the guests already inside. */
+export function closesGuestAccess(before: AuthPolicy | null | undefined, after: AuthPolicy | null | undefined): boolean {
+	return guestsAllowed(before) && !guestsAllowed(after);
+}
+
 /**
  * The policy to save for a chosen mode. Guest access is carried forward as people saw it (and is
  * off under Invite only, which refuses guests), email checks are cleared because the server
@@ -64,4 +69,33 @@ export function policyForJoinMode(policy: AuthPolicy, mode: JoinMode): AuthPolic
 /** Guest access can be switched only where the mode does not already refuse guests. */
 export function guestSwitchAvailable(policy: AuthPolicy | null | undefined): boolean {
 	return Boolean(policy) && !needsEmailCheck(policy) && policy?.mode !== 'invite' && policy?.mode !== 'closed';
+}
+
+/**
+ * The guest switch for this person. Only the owner turns guests on, unless the owner lets admins
+ * (`guest_access_opening`); every admin turns them off. While that setting is loading or not known an
+ * admin is treated as not allowed; the owner is never held up by it. The server decides on every save.
+ */
+export function guestSwitchView({ owner, policy, ready, saving, opening }: {
+	owner: boolean;
+	policy: AuthPolicy | null | undefined;
+	ready: boolean;
+	saving: boolean;
+	opening: { state: string; on: boolean };
+}): { checked: boolean; disabled: boolean; hintKeys: string[] } {
+	const checked = guestsAllowed(policy);
+	if (needsEmailCheck(policy)) return { checked, disabled: true, hintKeys: ['ast.guest_first'] };
+	if (policy && !guestSwitchAvailable(policy)) {
+		return { checked, disabled: true, hintKeys: [joinModeOf(policy) === 'invite' ? 'ast.invite_no_guests' : 'ast.closed_no_guests'] };
+	}
+	const mayOpen = owner || (opening.state === 'ready' && opening.on);
+	const hintKeys = ['login.wizard.join_guest_desc'];
+	if (checked) hintKeys.push('ast.guest_off_hint');
+	if (!mayOpen) hintKeys.push(checked ? 'ast.guest_off_owner_reopens' : 'ast.guest_on_owner_only');
+	return { checked, disabled: !ready || saving || (!checked && !mayOpen), hintKeys };
+}
+
+/** What to say when the server did not take a save of the join setting. */
+export function saveRefusalKey(status: unknown, opens: boolean): string {
+	return status === 403 && opens ? 'ast.guest_on_refused_owner_only' : 'ast.policy_not_saved';
 }

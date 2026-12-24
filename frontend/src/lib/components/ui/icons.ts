@@ -15,7 +15,7 @@
  * - text glyphs (⋯ ▲ ☆ ◇ ✕ +) and emoji never stand in for an entry.
  *
  * Meanings fixed by the contract (§6) and the reference mockups: `book` Wiki · `forum` Forum ·
- * `voice` voice room · `dm` DMs · `chat` the phone nav's Chat destination · `users` People ·
+ * `voice` voice room · `megaphone` Announcements · `dm` DMs · `chat` the phone nav's Chat destination · `users` People ·
  * `note` Notes and Scratchpad · `pages` Documents · `sheet` Sheets · `present` Present ·
  * `calendarCheck` My Planner · `bell` Activity · `lockOpen` Server-readable · `hourglass`
  * Encryption pending · `lock` Experimental encryption · `clock` retention · `headphones`
@@ -30,6 +30,7 @@ export const ICONS = {
 	bookOpen: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
 	forum: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
 	voice: '<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+	megaphone: '<path d="m3 11 18-5v12L3 14zM11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
 	dm: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/>',
 	chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 	users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -42,6 +43,7 @@ export const ICONS = {
 	sheet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
 	present: '<path d="M3 4h18M4 4v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4M12 16v5M8 21h8"/>',
 	whiteboard: '<path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7.4 18.6a2 2 0 0 1-.9.5l-2.9.8.8-2.9a2 2 0 0 1 .5-.9z"/>',
+	card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
 	calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
 	calendarCheck: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 16l2 2 4-4"/>',
 	columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/>',
@@ -53,6 +55,7 @@ export const ICONS = {
 	layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>',
 	box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
 	pulse: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+	branch: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="7" r="2.5"/><path d="M6 7.5v9M18 9.5a5 5 0 0 1-5 5H8.5"/>',
 	transfers: '<path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/>',
 	server: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
 
@@ -97,6 +100,10 @@ export const ICONS = {
 	arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"/>',
 	arrowUpRight: '<path d="M7 17 17 7M8 7h9v9"/>',
 	externalLink: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+	float: '<path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/><rect x="13" y="3" width="8" height="8" rx="1.5"/>',
+	windowNew: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M12 12v5M9.5 14.5h5"/>',
+	windowMax: '<rect x="5" y="5" width="14" height="14" rx="1.5"/>',
+	windowRestore: '<rect x="4" y="8" width="12" height="12" rx="1.5"/><path d="M8.5 4.5H18a1.5 1.5 0 0 1 1.5 1.5v9.5"/>',
 	pin: '<path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
 	clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
 	smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8M9 9.5h.01M15 9.5h.01"/>',
@@ -173,6 +180,7 @@ export const ICONS = {
 	palette: '<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2a10 10 0 0 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A5.6 5.6 0 0 0 22 9.8C22 5.5 17.5 2 12 2z"/>',
 	accessibility: '<circle cx="12" cy="4.5" r="1.5"/><path d="m5 8.5 7 1.5 7-1.5M12 10v4m0 0-3 6m3-6 3 6"/>',
 	gamepad: '<path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/>',
+	bot: '<rect x="4" y="8" width="16" height="12" rx="2.5"/><path d="M12 8V4M9 13v1.5M15 13v1.5M2 13v3M22 13v3"/><circle cx="12" cy="3" r="1"/>',
 	puzzle: '<path d="M19.4 14.6a2.1 2.1 0 1 0-3-3l-.8-.8 1.7-1.7a1 1 0 0 0 0-1.4L14.6 5a2.1 2.1 0 1 0-3 3l-.8.8-1.7-1.7a1 1 0 0 0-1.4 0L5 9.4a2.1 2.1 0 1 1 3 3l.8.8-1.7 1.7a1 1 0 0 0 0 1.4L9.4 19a2.1 2.1 0 1 1 3-3l.8-.8 1.7 1.7a1 1 0 0 0 1.4 0L19 14.6z"/>',
 	database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/>',
 	globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19"/>',

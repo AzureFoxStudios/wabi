@@ -14,9 +14,7 @@ import { inEnglish } from './i18n/sourceEnglish';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const skin = read('../styles/surfaces/stagebar.css');
-const chatHeaderCss = read('../styles/components/chat-header.css');
 const chatSearchCss = read('../styles/components/chat-search.css');
-const chatWorkspaceCss = read('../styles/components/chat-workspace.css');
 const stageBar = read('./components/StageBar.svelte');
 const folio = read('./components/WorkspaceViewBar.svelte');
 const chatHeader = read('./components/chat/ChatHeader.svelte');
@@ -279,11 +277,7 @@ describe('stagebar.css: role-only skin', () => {
 		}
 	});
 
-	test('the legacy header and search sheets keep only what other surfaces still use', () => {
-		for (const retired of ['.chat-header', '.channel-title', '.dm-badge', '.spoiler-channel-badge', '.retention-channel-badge', '.header-action-group']) {
-			expect(withoutComments(chatHeaderCss)).not.toContain(retired);
-		}
-		expect(withoutComments(chatHeaderCss)).toContain('.header-actions');
+	test('the legacy search sheet keeps only what other surfaces still use', () => {
 		for (const retired of ['.search-container', '.search-input', '.search-icon', '.search-history-btn', 'ease-bounce']) {
 			expect(withoutComments(chatSearchCss)).not.toContain(retired);
 		}
@@ -295,8 +289,6 @@ describe('stagebar.css: role-only skin', () => {
 		expect(toolbar?.body).toContain('border-bottom: var(--w-bw) solid var(--w-line)');
 		expect(toolbar?.body).not.toMatch(/(^|;)\s*border:/);
 		expect(toolbar?.body).not.toContain('border-radius');
-		expect(withoutComments(chatWorkspaceCss)).not.toContain('.surface-return-btn');
-		expect(withoutComments(chatWorkspaceCss)).not.toMatch(/var\(--(surface|text|accent-primary|border)-/);
 	});
 });
 
@@ -381,7 +373,7 @@ describe('one persistent masthead (MainLayout → StageBar → folio)', () => {
 			expect(branch.split('layoutStore.closeRightPanel()').length - 1).toBe(1);
 		}
 		// Without the flag the DM route still closes the companion, as before.
-		expect(dmBranch).toContain('layoutStore.openCenterDm(detail.channelId, null);');
+		expect(dmBranch).toContain('layoutStore.openCenterDm(detail.channelId, detail.otherUser ?? null);');
 	});
 });
 
@@ -565,7 +557,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		expect(chatHeader).toContain("import { composerColophons } from './composerPrivacy';");
 		expect(chatHeader).toContain('const colophonCarriesRetention = $derived(($composerColophons[channelId] ?? 0) > 0);');
 		expect(chatHeader).toContain('!colophonCarriesRetention && retentionChipVisible(privacySummary)');
-		expect(chatHeader).toContain('{ label: retentionLabel(privacySummary), title: retentionTitle(privacySummary) }');
+		expect(chatHeader).toContain('{ label: retentionLabel(privacySummary, $_), title: retentionTitle(privacySummary, $_) }');
 		const chip = between(chatHeader, '{#if retention}', '{/if}');
 		expect(chip).toContain('<Icon name="clock" size={12} />');
 		expect(chip).toContain('title={retention.title}');
@@ -577,7 +569,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		const composer = read('./components/chat/ChatComposer.svelte');
 		expect(composer).toContain('return holdComposerColophon(id);');
 		expect(composer).toContain('composerRetention(retention, $stagePrivacySummary, effectiveChannel, ');
-		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />');
+		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />');
 	});
 
 	test('phone DM bar: the name keeps its 96px; the seal, Voice call and Video call move into ⋯', () => {
@@ -587,7 +579,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		expect(dmLead.indexOf('{#if !phone}')).toBeLessThan(dmLead.indexOf('<PrivacyBadge'));
 		expect(dmLead.indexOf('{#if rulesTag}')).toBeGreaterThan(dmLead.indexOf('{#if !phone}'));
 		const dmActions = between(chatHeader, '{@render trail?.()}\n\t<div class="stage-a__actions"', '{@render moreMenu()}');
-		expect(dmActions).toContain('{#if isDM && peer && !phone}');
+		expect(dmActions).toContain('{#if isDM && peer && mayRing && !phone}');
 		// ⋯ on the phone: the privacy state first (every word from privacyState.ts), then the calls.
 		const phoneRows = between(chatHeader, 'if (conversation && phone && privacy) {', "items.push({ id: 'phone-sep', type: 'separator' });");
 		expect(phoneRows).toContain("id: 'privacy', label: words.word, icon: words.glyph, seal: true");

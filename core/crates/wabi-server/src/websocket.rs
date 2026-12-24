@@ -149,7 +149,7 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                     Ok(Incoming::SubscribeCall { session_id, since }) => {
                         let membership = state.membership_gate.read().await;
                         let _guard = state.call_session_locks.lock(&session_id).await;
-                        let session = require_session(&state, auth.user_id, &session_id).await;
+                        let session = require_readable_session(&state, auth.user_id, &session_id).await;
                         if session.is_err() || (!subscriptions.contains_key(&session_id) && subscriptions.len() >= 64) {
                             subscriptions.remove(&session_id);
                             drop(_guard);
@@ -158,10 +158,11 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                             continue;
                         }
                         let session = session.unwrap();
-                        let Ok(participants) = state.wdb.get_call_participants(&session_id).await else { break; };
+                        let Ok(participants) = crate::api::calls::participants_now(&state, &session_id).await else { break; };
                         let signals = if require_participant(&state, &session, auth.user_id as u64).await.is_ok() {
                             let Ok(signals) = state.wdb.get_call_signals(&session_id, since).await else { break; };
-                            signals.into_iter().filter(|s| s.created_at_micros >= session.started_at_micros && signal_visible(s, auth.user_id as u64)).collect::<Vec<_>>()
+                            let Ok(cutoff) = call_cutoff(&state, auth.user_id, &session_id) else { break; };
+                            signals.into_iter().filter(|s| s.created_at_micros >= session.started_at_micros.max(cutoff) && signal_visible(s, auth.user_id as u64)).collect::<Vec<_>>()
                         } else { vec![] };
                         let Ok(revision) = wabidb::projections::channel_members::ChannelMembersProjection::revision(
                             &state.wdb.engine().projection_state(), &session.channel_id,
@@ -214,7 +215,7 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                     // cannot regress the snapshot just sent during subscribe.
                     WsMessage::CallSessionChanged { .. } => json!(WsMessage::CallSessionChanged { session }),
                     WsMessage::CallParticipantChanged { .. } => {
-                        let Ok(participants) = state.wdb.get_call_participants(&id).await else { break; };
+                        let Ok(participants) = crate::api::calls::participants_now(&state, &id).await else { break; };
                         json!(WsMessage::CallParticipantChanged { session_id:id, participants })
                     }
                     WsMessage::CallAccessRevoked { .. } => unreachable!("control pushes handled above"),

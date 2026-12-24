@@ -1,4 +1,5 @@
 import { getApiBase, fetchWithTimeout } from './utils';
+import { uploadTimeoutMs } from '$lib/apiRequest';
 import { getSocket } from '$lib/socketConnection';
 
 export interface LoreRepo {
@@ -258,10 +259,12 @@ export async function uploadLoreFile(
 		'Content-Type': 'application/octet-stream'
 	};
 	if (ifMatch !== undefined) headers['If-Match'] = ifMatch === null ? '""' : `"${ifMatch}"`;
+	const body = typeof file === 'string' ? file : await file.arrayBuffer();
 	const res = await fetchWithTimeout(url, {
 		method: 'PUT',
 		headers,
-		body: typeof file === 'string' ? file : await file.arrayBuffer()
+		body,
+		timeoutMs: uploadTimeoutMs(typeof body === 'string' ? body.length : body.byteLength)
 	});
 	if (!res.ok) {
 		const err = await res.json().catch(() => ({}));
@@ -406,7 +409,8 @@ export async function getSignedLoreUrl(
 	}
 	const payload = (await res.json()) as { url?: string; expiresAt?: number };
 	if (!payload.url) throw new Error('Signed URL response missing url');
-	return payload.url;
+	// The server gives a path of its own; in the desktop app the page is somewhere else.
+	return new URL(payload.url, `${loreUrl('').replace(/\/api\/.*$/, '')}/`).href;
 }
 
 export async function deleteLoreFile(
@@ -1149,6 +1153,8 @@ export async function getLorePromotesForMessage(token: string, messageId: string
 //
 // Socket contract (server is source of truth; this file only drives it):
 // - emit `lore-roles-list` → server replies `lore-roles-updated` { roles, defaultPolicy }
+// - after every change the server sends `lore-roles-updated` to the owner and admins only;
+//   other members get `lore-roles-changed` {}, guests get nothing
 // - emit `lore-roles-upsert` { id?, name, description, capabilities }
 //     → `lore-roles-updated` or `lore-roles-error` { requestId?, error }
 // - emit `lore-roles-delete` { id } → same acks
@@ -1171,6 +1177,8 @@ export interface LoreRoleDef {
 export interface LoreRolesState {
 	roles: LoreRoleDef[];
 	defaultPolicy: LoreDefaultPolicy;
+	/** "Guests may change files"; anything but a clear yes is off. */
+	guestFileChanges: boolean;
 }
 
 /** Ordered capability ids the server understands. */
@@ -1240,13 +1248,14 @@ function normalizeLoreRolesState(payload: any): LoreRolesState | null {
 		roles: payload.roles
 			.map(normalizeLoreRoleDef)
 			.filter((r: LoreRoleDef | null): r is LoreRoleDef => r !== null),
-		defaultPolicy: payload.defaultPolicy === 'open' ? 'open' : 'view'
+		defaultPolicy: payload.defaultPolicy === 'open' ? 'open' : 'view',
+		guestFileChanges: payload.guestFileChanges === true
 	};
 }
 
 /**
  * Emit a lore-roles request, then resolve with the next correlated ack.
- * `lore-roles-updated` is also a broadcast, so it is accepted even when it
+ * `lore-roles-updated` is also sent to every admin after a change, so it is accepted even when it
  * carries no requestId; `lore-roles-error` is only accepted for this request
  * (or when it carries no requestId at all).
  */
@@ -1389,4 +1398,40 @@ export async function setLoreDefaultPolicy(
 		throw new Error('Reconnect to manage repository roles.');
 	}
 	return pending;
+}
+
+/** Let guests change files, or stop it. Resolves with fresh state. */
+export async function setLoreGuestFileChanges(token: string, allowed: boolean): Promise<LoreRolesState> {
+	void token;
+	const sock = resolveLoreRolesSocket();
+	const requestId = crypto.randomUUID();
+	const pending = awaitLoreRolesAck(sock, requestId);
+	try {
+		sock.emit('lore-roles-set-guest-files', { allowed, requestId });
+	} catch {
+		throw new Error('Reconnect to manage repository roles.');
+	}
+	return pending;
+}
+
+/** May guests change files on this server? Any failure reads as no. */
+export async function fetchLoreGuestAccess(token: string): Promise<boolean> {
+	try {
+		const res = await fetchWithTimeout(loreUrl('/guest-access'), { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+		return res.ok && ((await res.json()) as { guestFileChanges?: unknown }).guestFileChanges === true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * This person's own Lore rights, as the server enforces them. null: an older server, which cannot
+ * say. Anything else that goes wrong throws.
+ */
+export async function fetchMyLoreAccess(token: string): Promise<string[] | null> {
+	const res = await fetchWithTimeout(loreUrl('/my-access'), { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+	if (res.status === 404) return null;
+	const rights = res.ok ? ((await res.json()) as { capabilities?: unknown }).capabilities : undefined;
+	if (!Array.isArray(rights)) throw new Error(`Lore rights could not be read (${res.status})`);
+	return rights.filter((right): right is string => typeof right === 'string');
 }

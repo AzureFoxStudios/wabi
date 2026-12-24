@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { _ } from '$lib/i18n';
+  import { loadObjLoader, loadOrbitControls, loadStlLoader, loadThree, readGltf, readModel } from '$lib/threeEngine';
   import { onMount } from 'svelte';
+  import { onThemeChange, sceneColours } from './model-viewer/sceneTheme';
   import ModelViewerShell from './ModelViewerShell.svelte';
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
   import ModelInspectorPanel from './model-viewer/ModelInspectorPanel.svelte';
@@ -30,8 +33,6 @@
     src: string; fileName?: string; height?: number; fullBleed?: boolean; lazyLoad?: boolean;
     hideUi?: boolean; onRetry?: () => void;
   } = $props();
-
-  const THREE_BASE = 'https://esm.sh/three@0.181.1';
 
   let host = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
@@ -190,6 +191,12 @@
     if (Object.hasOwn(views, event.key)) { inspector?.setView(views[event.key]); event.preventDefault(); }
   }
 
+  /** 1, 2 or 5 times a power of ten, at least `size`: a grid cell people can read. */
+  function niceStep(size: number): number {
+    const power = 10 ** Math.floor(Math.log10(size));
+    return ([1, 2, 5].find((step) => step * power >= size) ?? 10) * power;
+  }
+
   onMount(() => {
     threadMode = getThreadMode();
     document.addEventListener('fullscreenchange', syncFullscreen);
@@ -199,12 +206,16 @@
       if (activeAction) { activeAction.paused = true; animationPlaying = false; }
     };
     let rejectWorker: ((reason: Error) => void) | null = null;
+    const reading = new AbortController();
 
     let renderer: any;
     let scene: any;
     let camera: any;
     let controls: any;
     let grid: any;
+    /** The grid is a floor for this model: its cells and height follow the model's size. */
+    let floor = { scale: 1, y: -0.01 };
+    let stopThemeWatch: (() => void) | undefined;
     let axes: any;
     let clock: any;
     let mixer: any = null;
@@ -544,6 +555,8 @@
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      reading.abort();
+      stopThemeWatch?.();
       rejectWorker?.(new Error('Preview stopped'));
       rejectWorker = null;
       inspector?.dispose();
@@ -611,15 +624,12 @@
       try {
         const formatError = modelFormatMessage(fileName);
         if (formatError) throw new Error(formatError);
-        const loadModule = async (url: string): Promise<any> => import(/* @vite-ignore */ url);
-
-        THREE = await loadModule(THREE_BASE);
-        const { OrbitControls } = await loadModule(`${THREE_BASE}/examples/jsm/controls/OrbitControls`);
+        THREE = await loadThree();
+        const OrbitControls = await loadOrbitControls();
 
         if (disposed) return;
 
         scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x0f1218);
 
         camera = new THREE.PerspectiveCamera(55, 1, 0.01, 2000);
         renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -634,10 +644,19 @@
         key.position.set(3, 5, 2);
         scene.add(hemi, key);
 
-        grid = new THREE.GridHelper(20, 20, 0x364150, 0x202833);
-        grid.position.y = -0.01;
-        grid.visible = showGrid;
-        scene.add(grid);
+        const placeGrid = () => { grid.scale.setScalar(floor.scale); grid.position.y = floor.y; };
+        const applyTheme = () => {
+          if (disposed || !scene) return;
+          const colours = sceneColours(host);
+          scene.background = new THREE.Color(colours.ground);
+          if (grid) { scene.remove(grid); grid.geometry?.dispose?.(); disposeMaterialLike(grid.material); }
+          grid = new THREE.GridHelper(20, 20, colours.lineStrong, colours.line);
+          placeGrid();
+          grid.visible = showGrid;
+          scene.add(grid);
+        };
+        applyTheme();
+        stopThemeWatch = onThemeChange(applyTheme);
 
         axes = new THREE.AxesHelper(3);
         axes.visible = showAxes;
@@ -660,6 +679,8 @@
           const objectBounds = new THREE.Box3().setFromObject(object);
           const objectSize = objectBounds.getSize(new THREE.Vector3());
           const maxObjectSize = Math.max(objectSize.x, objectSize.y, objectSize.z) || 1;
+          floor = { scale: niceStep(maxObjectSize / 10), y: objectBounds.min.y - maxObjectSize * 0.002 };
+          placeGrid();
           const jointRadius = Math.min(0.07, Math.max(0.009, maxObjectSize * 0.014));
           const seenMaterial = new Set<any>();
           const seenTexture = new Set<any>();
@@ -779,10 +800,12 @@
           if (threadMode === 'always') {
             threadingNotice = 'Worker parse not available for this format. Falling back to main-thread.';
           }
-          const { GLTFLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/GLTFLoader`);
+          const bytes = await readModel(src, reading.signal);
           if (disposed) return;
-          const loader = new GLTFLoader();
-          const gltf = await loader.loadAsync(src);
+          let partMissing = false;
+          const gltf = await readGltf(bytes, src, () => { partMissing = true; }, reading.signal)
+            .catch((reason) => { throw partMissing ? new Error($_('model_viewer.part_elsewhere')) : reason; });
+          if (partMissing) threadingNotice = $_('model_viewer.part_elsewhere');
           if (disposed) { releaseLateObject(gltf.scene); return; }
           addLoadedObject(gltf.scene);
           animationClips = Array.isArray(gltf.animations) ? gltf.animations : [];
@@ -801,16 +824,17 @@
           if (threadMode === 'always') {
             threadingNotice = 'Worker parse not available for this format. Falling back to main-thread.';
           }
-          const { OBJLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/OBJLoader`);
+          const [OBJLoader, bytes] = await Promise.all([loadObjLoader(), readModel(src, reading.signal)]);
           if (disposed) return;
-          const loader = new OBJLoader();
-          const obj = await loader.loadAsync(src);
+          const obj = new OBJLoader().parse(new TextDecoder().decode(bytes));
           if (disposed) { releaseLateObject(obj); return; }
           addLoadedObject(obj);
         } else if (ext === 'stl') {
           const useWorker = await shouldUseWorker(ext);
           if (disposed) return;
           if (useWorker) {
+            const bytes = await readModel(src, reading.signal);
+            if (disposed) return;
             worker = new Worker(new URL('./model-loader.worker.ts', import.meta.url), { type: 'module' });
             const workerResult = await new Promise<any>((resolve, reject) => {
               const timer = window.setTimeout(() => finish(new Error('STL parsing timed out. Try a smaller model.')), 60_000);
@@ -821,8 +845,8 @@
               };
               rejectWorker = (error) => finish(error);
               worker?.addEventListener('message', (ev: MessageEvent<any>) => finish(null, ev.data), { once: true });
-              worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message)), { once: true });
-              worker?.postMessage({ type: 'parse-stl', src });
+              worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message || $_('model_viewer.engine_missing'))), { once: true });
+              worker?.postMessage({ type: 'parse-stl', bytes }, [bytes]);
             });
 
             if (disposed) return;
@@ -848,11 +872,9 @@
             mesh.name = fileName;
             addLoadedObject(mesh);
           } else {
-            const { STLLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/STLLoader`);
+            const [STLLoader, bytes] = await Promise.all([loadStlLoader(), readModel(src, reading.signal)]);
             if (disposed) return;
-            const loader = new STLLoader();
-            const geometry = await loader.loadAsync(src);
-            if (disposed) { geometry.dispose(); return; }
+            const geometry = new STLLoader().parse(bytes);
             const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
             mesh.name = fileName;
             addLoadedObject(mesh);

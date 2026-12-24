@@ -96,10 +96,14 @@ pub(crate) fn load_frontend_metadata_policy(data_dir: &str) -> Value {
 }
 
 /// Frontend app metadata — serves the admin-edited server identity
-/// (name, icon, banner, accent, tagline) merged with app/version info.
+/// (name, icon, banner, accent, tagline) merged with app/version info, and the
+/// Reference Desk (every field that starts with `desk`). A caller who is not
+/// signed in gets the desk only while it is shown before sign-in.
 async fn get_frontend_metadata(
+    auth: crate::auth_extractor::OptionalAuthUser,
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Value>> {
+) -> Result<impl axum::response::IntoResponse> {
+    let with_desk = auth.0.is_some() || state.desk_shown_before_sign_in().await;
     let policy = load_frontend_metadata_policy(&state.config.data_dir);
     let mut body = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -108,10 +112,13 @@ async fn get_frontend_metadata(
     });
     if let (Some(src), Some(dst)) = (policy.as_object(), body.as_object_mut()) {
         for (key, value) in src {
-            dst.insert(key.clone(), value.clone());
+            if with_desk || !key.to_ascii_lowercase().starts_with("desk") {
+                dst.insert(key.clone(), value.clone());
+            }
         }
     }
-    Ok(Json(body))
+    use axum::http::header::{CACHE_CONTROL, VARY};
+    Ok(([(CACHE_CONTROL, "private, no-store"), (VARY, "authorization")], Json(body)))
 }
 
 /// Launch page configuration — identity fields (name/icon/banner/tagline)
@@ -138,7 +145,7 @@ async fn get_launch_page(State(state): State<Arc<AppState>>) -> Result<Json<Valu
         .get("iconUrl")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .unwrap_or("/icon.png")
+        .unwrap_or("/wabi-logo-small.webp")
         .to_string();
     let banner = policy
         .get("bannerUrl")

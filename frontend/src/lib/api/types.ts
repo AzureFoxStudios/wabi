@@ -174,13 +174,24 @@ export type AdminPolicyKey =
 	| 'upload_limits'
 	| 'download_limits'
 	| 'runtime_tuning'
+	| 'channel_deletion'
+	| 'account_names'
 	| 'payments_access'
 	| 'community_node_announcements'
 	| 'community_node_access'
 	| 'frontend_app_metadata'
+	| 'guest_profile_images'
+	| 'guest_access_opening'
+	| 'guest_default_media'
 	| 'auth_policy'
 	| 'translator_assist'
-	| 'staff_peer_actions';
+	| 'staff_peer_actions'
+	| 'upload_links'
+	| 'ai_space_marking'
+	| 'bot_activity_log'
+	| 'bot_wake'
+	| 'ai_conversation_limits'
+	| 'call_helper_machines';
 export interface DictionaryEntry {
 	id?: number;
 	term: string;
@@ -231,4 +242,15 @@ export interface CreateChannelResponse {
 	position: number;
 	parent_id: string | null;
 	force_spoiler?: boolean;
+	/** Why the AIs asked for with `ai_access` were not let in; the channel was made. */
+	ai_refused?: string;
+	/** Echoes of what the room was made with; an older server passes over both. */
+	min_role?: string;
+	ai_space?: string;
+}
+
+/** Empty: everybody, and as the server is set. */
+export interface NewRoomAccess {
+	minRole?: string;
+	aiSpace?: 'human' | 'ai' | '';
 }

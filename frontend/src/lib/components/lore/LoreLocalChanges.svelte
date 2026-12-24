@@ -9,7 +9,7 @@
 	import { type Change, type Stage } from '$lib/loreLocalChanges';
 	import { LocalDetection, type DetectionStatus } from '$lib/loreLocalDetection';
 
-	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false }: { channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
+	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false, mayPublish = true }: { mayPublish?: boolean; channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
 	let workspace = $state<LocalWorkspace | null>(null);
 	let snapshot = $state<LocalSnapshot | null>(null);
 	let staged = $state<Record<string, Stage>>({});
@@ -51,8 +51,8 @@
 	let chosen = $derived((snapshot?.changes ?? []).filter((c) => ['added', 'modified', 'deleted'].includes(c.kind) && !held[c.path]));
 	let stagedCount = $derived(chosen.length);
 	$effect(() => { onCounts?.({ outgoing: outgoing.length, incoming: incoming.length, conflicts: conflicts.length }); });
-	let canPublish = $derived(!!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
-	let canStage = $derived(!busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
+	let canPublish = $derived(mayPublish && !!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
+	let canStage = $derived(mayPublish && !busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
 	// A folder that has never matched the server and only has files to receive: the first download.
 	let firstDownload = $derived(!!workspace && incoming.length > 0 && outgoing.length === 0 && conflicts.length === 0
 		&& Object.keys(workspace.state.baselines).length === 0);
@@ -389,7 +389,7 @@
 						<div class="ll-section-head"><h3 id="ll-conflicts">{$_('lore_local.conflicts_title')}<span class="w-count">{conflicts.length}</span></h3>
 							{#if conflicts.length > 1}
 								<div class="ll-actions">
-									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
+									<button class="w-btn w-btn--sm" disabled={busy || !mayPublish || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(keepAllMine)}>{$_('lore_local.keep_all_mine')}</button>
 									<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(useAllServer)}>{$_('lore_local.use_all_server')}</button>
 								</div>
 							{/if}
@@ -401,7 +401,7 @@
 									<span class="ll-kind" data-kind="conflict">{$_('lore_local.kind_conflict')}</span>
 									<span class="ll-path">{change.path}</span>
 									<span class="ll-actions">
-										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
+										<button class="w-btn w-btn--sm" disabled={busy || !mayPublish || !snapshot?.online || snapshot.readOnly || snapshot.reviewRequired} onclick={() => perform(() => keepMine(change))}>{$_('lore_local.keep_mine')}</button>
 										<button class="w-btn w-btn--sm" disabled={busy || !snapshot?.online} onclick={() => perform(() => useServer(change))}>{$_('lore_local.use_server')}</button>
 										{@render fileMenu(change)}
 									</span>
@@ -442,7 +442,7 @@
 								<p class="ll-meta">{$_('lore_local.publishing', { values: { done: progress.done, total: progress.total } })}</p>
 							{/if}
 							<label class="ll-label" for="ll-summary">{$_('lore_local.summary_label')}</label>
-							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
+							<textarea id="ll-summary" class="w-field" rows="2" maxlength="2000" bind:value={summary} disabled={busy || !mayPublish || snapshot?.readOnly || snapshot?.reviewRequired} placeholder={$_('lore_local.summary_placeholder')}></textarea>
 							<div class="ll-publish-row">
 								<p class="ll-meta">{!stagedCount ? $_('lore_local.hint_select') : !summary.trim() ? $_('lore_local.hint_summary') : $_('lore_local.publish_note')}</p>
 								<button class="w-btn" class:w-btn--primary={primary === 'publish'} disabled={busy || !canPublish} onclick={() => perform(publish)}>{busy && progress?.verb === 'publishing' ? $_('lore_local.working') : stagedCount ? plural('publish_action', stagedCount) : $_('lore_local.publish')}</button>
@@ -458,76 +458,76 @@
 </section>
 
 <style>
-	.ll { color: var(--w-text, var(--lw-text)); font: var(--w-t-ui, inherit); }
+	.ll { color: var(--w-text); font: var(--w-t-ui); }
 	.ll-page { max-width: 880px; margin: 0 auto; padding: 32px clamp(18px, 4vw, 48px) 56px; }
-	h2 { font: var(--w-t-title, 600 22px/28px serif); margin: 0; color: var(--w-text, var(--lw-text)); }
-	h3 { font: var(--w-t-label, 600 14px/20px sans-serif); display: flex; align-items: baseline; gap: 8px; margin: 0; }
+	h2 { font: var(--w-t-title); margin: 0; color: var(--w-text); }
+	h3 { font: var(--w-t-label); display: flex; align-items: baseline; gap: 8px; margin: 0; }
 	p { margin: 0; }
-	.ll-kicker { font: var(--w-t-kicker, 500 11px/16px monospace); text-transform: uppercase; letter-spacing: 0.1em; color: var(--w-faint, var(--lw-muted)); margin-bottom: 6px; }
-	.ll-lead { color: var(--w-mute, var(--lw-muted)); max-width: 60ch; margin: 10px 0 22px; }
-	.ll-note, .ll-help, .ll-meta { font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-mute, var(--lw-muted)); }
-	.ll-meta { color: var(--w-faint, var(--lw-muted)); }
+	.ll-kicker { font: var(--w-t-kicker); text-transform: uppercase; letter-spacing: 0.1em; color: var(--w-faint); margin-bottom: 6px; }
+	.ll-lead { color: var(--w-mute); max-width: 60ch; margin: 10px 0 22px; }
+	.ll-note, .ll-help, .ll-meta { font: var(--w-t-small); color: var(--w-mute); }
+	.ll-meta { color: var(--w-faint); }
 	.ll-note { margin-top: 14px; }
 	.ll-empty { padding-top: 6vh; }
 
-	.ll-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 20px; padding-bottom: 16px; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 20px; padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.ll-where { min-width: 0; }
-	.ll-folder-path { display: block; font: var(--w-t-mono, 400 12px/16px monospace); font-size: 13px; color: var(--w-text, var(--lw-text)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
-	.ll-watch { display: flex; align-items: center; gap: 8px; margin-top: 6px; font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-faint, var(--lw-muted)); }
+	.ll-folder-path { display: block; font: var(--w-t-mono); font-size: 13px; color: var(--w-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+	.ll-watch { display: flex; align-items: center; gap: 8px; margin-top: 6px; font: var(--w-t-small); color: var(--w-faint); }
 	.ll-tools, .ll-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 	.ll-status { padding: 26px 0 6px; }
-	.ll-status p { color: var(--w-mute, var(--lw-muted)); margin-top: 6px; }
-	.ll-progress { height: 4px; border-radius: 2px; background: var(--w-line-strong, var(--lw-line)); overflow: hidden; margin-top: 16px; max-width: 420px; }
-	.ll-progress span { display: block; height: 100%; background: var(--w-accent, var(--lw-accent)); transition: width var(--w-dur-1, 120ms) linear; }
+	.ll-status p { color: var(--w-mute); margin-top: 6px; }
+	.ll-progress { height: 4px; border-radius: 2px; background: var(--w-line-strong); overflow: hidden; margin-top: 16px; max-width: 420px; }
+	.ll-progress span { display: block; height: 100%; background: var(--w-accent); transition: width var(--w-dur-1) linear; }
 
-	.ll-notice { margin-top: 14px; padding: 10px 14px; border: var(--w-bw, 1px) solid var(--w-line-strong, var(--lw-line)); border-radius: var(--radius-md, 8px); font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-text, var(--lw-text)); }
+	.ll-notice { margin-top: 14px; padding: 10px 14px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-md, 8px); font: var(--w-t-small); color: var(--w-text); }
 	.ll-error { border-color: color-mix(in srgb, var(--w-danger) 45%, transparent); background: color-mix(in srgb, var(--w-danger) 8%, var(--w-bg)); }
 
-	.ll-section { padding: 22px 0; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-section { padding: 22px 0; border-bottom: var(--w-bw) solid var(--w-line); }
 	.ll-section:last-child { border-bottom: 0; }
 	.ll-section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 32px; }
 	.ll-section-head + .ll-help { margin-top: 4px; }
 	.ll-help { margin-bottom: 10px; max-width: 64ch; }
 	.ll-peek { margin-top: 18px; }
 	.ll-peek > summary, details > summary { cursor: pointer; }
-	.ll-peek > summary { font: var(--w-t-small, 400 13px/18px sans-serif); color: var(--w-mute, var(--lw-muted)); }
+	.ll-peek > summary { font: var(--w-t-small); color: var(--w-mute); }
 
 	.ll-groups, .ll-files { list-style: none; margin: 0; padding: 0; }
-	.ll-groups > li { border-top: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
-	.ll-groups > li:last-child { border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
+	.ll-groups > li { border-top: var(--w-bw) solid var(--w-line); }
+	.ll-groups > li:last-child { border-bottom: var(--w-bw) solid var(--w-line); }
 	.ll-groups summary { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 6px; list-style: none; }
 	.ll-groups summary::-webkit-details-marker { display: none; }
-	.ll-groups summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--w-faint, var(--lw-muted)); border-bottom: 1.5px solid var(--w-faint, var(--lw-muted)); transform: rotate(-45deg); transition: transform var(--w-dur-1, 120ms); flex: none; }
+	.ll-groups summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--w-faint); border-bottom: 1.5px solid var(--w-faint); transform: rotate(-45deg); transition: transform var(--w-dur-1); flex: none; }
 	.ll-groups details[open] > summary::before { transform: rotate(45deg); }
 	.ll-groups summary:hover, .ll-file:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
-	.ll-folder { font: var(--w-t-label, 500 14px/20px sans-serif); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.ll-folder { font: var(--w-t-label); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.ll-files .ll-file { display: grid; grid-template-columns: auto 5.5rem minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 32px; padding: 0 6px 0 22px; }
 	.ll-section > .ll-files .ll-file { padding-left: 6px; }
 	.ll-files div.ll-file { grid-template-columns: 5.5rem minmax(0, 1fr) auto; }
-	.ll-conflict { grid-template-columns: 5.5rem minmax(0, 1fr) auto !important; border-top: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); min-height: 44px !important; }
-	.ll-kind { font: var(--w-t-caption, 500 12px/16px sans-serif); color: var(--w-mute, var(--lw-muted)); display: inline-flex; align-items: center; gap: 6px; }
+	.ll-conflict { grid-template-columns: 5.5rem minmax(0, 1fr) auto !important; border-top: var(--w-bw) solid var(--w-line); min-height: 44px !important; }
+	.ll-kind { font: var(--w-t-caption); color: var(--w-mute); display: inline-flex; align-items: center; gap: 6px; }
 	.ll-kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--w-faint); flex: none; }
-	.ll-kind[data-kind='added']::before { background: var(--w-ok, var(--lw-accent)); }
-	.ll-kind[data-kind='modified']::before, .ll-kind[data-kind='incoming']::before { background: var(--w-info, var(--lw-accent)); }
+	.ll-kind[data-kind='added']::before { background: var(--w-ok); }
+	.ll-kind[data-kind='modified']::before, .ll-kind[data-kind='incoming']::before { background: var(--w-info); }
 	.ll-kind[data-kind='deleted']::before { background: var(--w-danger); }
 	.ll-kind[data-kind='conflict']::before { background: var(--w-warn); }
-	.ll-path { font: var(--w-t-small, 400 13px/18px sans-serif); overflow-wrap: anywhere; min-width: 0; }
-	.ll-path small { display: block; color: var(--w-warn, var(--lw-muted)); }
-	.ll-size { font: var(--w-t-micro, 400 11px/14px monospace); color: var(--w-faint, var(--lw-muted)); white-space: nowrap; }
+	.ll-path { font: var(--w-t-small); overflow-wrap: anywhere; min-width: 0; }
+	.ll-path small { display: block; color: var(--w-warn); }
+	.ll-size { font: var(--w-t-micro); color: var(--w-faint); white-space: nowrap; }
 	label.ll-file { cursor: pointer; }
 
 	.ll-row { display: flex; align-items: center; gap: 4px; }
 	.ll-row > .ll-file { flex: 1; min-width: 0; }
 	.ll-menu { position: relative; flex: none; }
-	.ll-menu > summary { list-style: none; cursor: pointer; padding: 0 8px; min-height: 28px; display: flex; align-items: center; color: var(--w-mute, var(--lw-muted)); }
+	.ll-menu > summary { list-style: none; cursor: pointer; padding: 0 8px; min-height: 28px; display: flex; align-items: center; color: var(--w-mute); }
 	.ll-menu > summary::before { content: none !important; }
 	.ll-menu > summary::-webkit-details-marker { display: none; }
-	.ll-menu-list { position: absolute; right: 0; top: 100%; z-index: 5; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--w-line-strong, var(--lw-line)); border-radius: 6px; background: var(--w-raise, Canvas); }
+	.ll-menu-list { position: absolute; right: 0; top: 100%; z-index: 5; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--w-line-strong); border-radius: 6px; background: var(--w-raise); }
 	.ll-menu-list button { text-align: left; background: none; border: 0; color: inherit; padding: 6px 10px; cursor: pointer; }
-	.ll-menu-list button:hover, .ll-menu-list button:focus-visible { background: var(--w-line, var(--lw-line)); }
+	.ll-menu-list button:hover, .ll-menu-list button:focus-visible { background: var(--w-line); }
 	.ll-publish { margin-top: 18px; display: grid; gap: 8px; max-width: 640px; }
-	.ll-label { font: var(--w-t-label, 500 14px/20px sans-serif); }
+	.ll-label { font: var(--w-t-label); }
 	.ll-publish textarea { width: 100%; resize: vertical; min-height: 60px; }
 	.ll-publish-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 

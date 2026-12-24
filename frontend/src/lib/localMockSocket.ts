@@ -1,3 +1,4 @@
+import { isRun } from './historyRuns';
 import { isShowcaseMode } from './showcase/mode';
 import { browser } from '$app/environment';
 import { get } from 'svelte/store';
@@ -352,7 +353,7 @@ function loadPersistedMessages(): Record<string, Message[]> | null {
 
 function persistMessages(messages: Record<string, Message[]>): void {
 	try {
-		localStorage.setItem(LOCAL_MOCK_STORAGE_KEY, JSON.stringify(messages));
+		localStorage.setItem(LOCAL_MOCK_STORAGE_KEY, JSON.stringify(Object.fromEntries(Object.entries(messages).filter(([key]) => !isRun(key)))));
 	} catch {
 		// localStorage can be unavailable in restricted browser contexts.
 	}

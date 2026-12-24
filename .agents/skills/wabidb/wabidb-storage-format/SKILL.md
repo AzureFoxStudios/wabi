@@ -87,8 +87,8 @@ Read through the STORAGE_FORMAT.md to understand its organization:
 - File header (16 bytes):
   - Magic: `b"WIDX"` (0x57 0x49 0x44 0x58)
   - Format version: u16 (currently 1)
-  - Flags: u16 (0x0000 = current/appending, 0x0001 = sealed)
-  - Entry count: u32 (max 10,000 entries)
+  - Flags: u16 (0x0001 = sealed, 0x0002 = appending with a flushed count, 0x0000 = appending, older builds)
+  - Entry count: u32 (max 10,000 entries; with 0x0002, the entries flushed before the latest flush)
   - Header CRC32C: bytes 0-12
 - Entry structure (variable length):
   - Entry length: u32 (length of entry body)

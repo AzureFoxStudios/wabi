@@ -72,8 +72,8 @@
 /* The mark is the shipped ensō as a mask in --w-sig: never redrawn, outlined or inked. */
 :root .channel-sidebar .sb-enso {
 	background: var(--w-sig);
-	-webkit-mask: url('/wabi-logo-small.webp') center / contain no-repeat;
-	mask: url('/wabi-logo-small.webp') center / contain no-repeat;
+	-webkit-mask: url('/wabi-mark.webp') center / contain no-repeat;
+	mask: url('/wabi-mark.webp') center / contain no-repeat;
 }
 /* An operator icon replaces the ensō as-is: no disc, ring, glow or filter. */
 :root .channel-sidebar .sb-mark--image {
@@ -566,6 +566,21 @@
 :root .channel-sidebar .voice-member-kick:hover {
 	color: var(--w-danger);
 }
+/* Staff actions for one person: quiet until the row is pointed at, always there on touch. */
+:root .channel-sidebar .voice-member-staff {
+	width: 22px;
+	height: 22px;
+	color: var(--w-faint);
+	opacity: 0;
+}
+:root .channel-sidebar .voice-member-item:is(:hover, :focus-within) .voice-member-staff,
+:root .channel-sidebar .voice-member-staff[aria-expanded='true'] {
+	opacity: 1;
+}
+/* Why you cannot speak, under your own row: starts where the names start. */
+:root .channel-sidebar .voice-member-why {
+	padding: 0 10px 0 40px;
+}
 /* "and N more" continues the roster: it starts where the names start (40 + 20 stamp + 10 gap),
    not under the stamps. */
 :root .channel-sidebar .voice-member-more {
@@ -875,6 +890,12 @@
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 6px;
 }
+/* Two columns leave a phone no room for the names and hints. */
+@media (max-width: 480px) {
+	:root .create-channel-dialog .create-kind-list {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
 :root .create-channel-dialog .create-kind {
 	display: grid;
 	grid-template-columns: 16px 20px minmax(0, 1fr);
@@ -929,6 +950,11 @@
 	white-space: nowrap;
 	text-overflow: ellipsis;
 }
+@media (max-width: 480px) {
+	:root .create-channel-dialog .create-kind-hint {
+		white-space: normal;
+	}
+}
 :root .create-channel-dialog .create-nested {
 	margin-top: 8px;
 }
@@ -971,6 +997,11 @@
 	}
 	:root .channel-sidebar .voice-member-item {
 		height: 36px;
+	}
+	:root .channel-sidebar .voice-member-staff {
+		width: 36px;
+		height: 36px;
+		opacity: 1;
 	}
 	/* The section head grows with its 44px add key, so the key never overlaps the first row. */
 	:root .channel-sidebar:not(.compact) .sb-sec {

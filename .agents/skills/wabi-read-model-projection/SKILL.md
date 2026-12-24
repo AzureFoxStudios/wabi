@@ -25,8 +25,8 @@ All paths under `core/crates/wabidb/src/`.
    with either different is deleted and rebuilt from the log (nothing is
    migrated in place):
    - `SCHEMA_VERSION`: bump when a table, column or index changes.
-   - `READ_MODEL_GENERATION`: bump when a record type gets a new version in
-     `format::versioned`, or a read-model handler changes what it stores for
+   - `READ_MODEL_GENERATION`: bump when a record type stored here gets a new
+     version in `format::versioned`, or a read-model handler changes what it stores for
      an event (keys, values, which events it applies). Same change, always.
 3. **Pin test (tripwire).** Each moved projection has
    `tests::stored_rows_are_pinned_to_the_read_model_generation`: a hash of the

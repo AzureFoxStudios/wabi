@@ -763,6 +763,25 @@ fn policy_default(key: &str) -> Value {
         }
         "translator_assist" => json!({ "communityTranslatorUrl": "", "label": "" }),
         "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
+        "ai_space_marking" => json!({ "adminsMayMark": true }),
+        "channel_deletion" => json!({ "adminsMayDelete": false }),
+        "account_names" => json!({ "refuseLookAlikes": true }),
+        "guest_access_opening" => json!({ "adminsMayOpen": false }),
+        "upload_links" => super::upload_links::defaults(),
+        "bot_blob_downloads" => json!({ "botsMayDownload": true }),
+        "erase_deleted_message_files" => json!({ "eraseFromDisk": false }),
+        "bots_paused" => json!({ "paused": false }),
+        "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
+        "bot_wake" => json!({ "ownerBotsWakeEachOther": true, "memberAisWakeOwnerBots": false }),
+        "member_ai_placement" => json!({ "membersMayPlace": true }),
+        "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
+        "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
+        "safety_rules_for_admins" => json!({ "mode": "skip" }),
+        "guest_profile_images" => json!({ "guestImagesAllowed": true }),
+        "call_helper_machines" => json!({ "adminsMayAdd": true }),
+        "guest_default_media" => json!({ "avatarUrl": "", "bannerUrl": "" }),
+        "report_handling" => json!({ "moderatorsHandle": true }),
+        "reference_desk_visibility" => json!({ "beforeSignIn": true }),
         _ => json!({}),
     }
 }
@@ -822,6 +841,180 @@ pub async fn member_translator_config(
     Json(config).into_response()
 }
 
+/// What "Start again" writes in the place of a damaged `admin_policies.json`:
+/// for every rule in it the same strict side the server already takes while the
+/// file cannot be read. Nobody new may join, bots stay paused, and nothing is
+/// handed to admins; the owner then opens what they want. Settings that are no
+/// rule (names, pictures, texts) are gone and start empty.
+fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
+    let rules = [
+        ("auth_policy", json!({ "mode": "closed", "allowGuest": false, "allowRegister": false, "emailVerifyRequired": false })),
+        ("staff_peer_actions", json!({ "adminsOnAdmins": false })),
+        ("ai_space_marking", json!({ "adminsMayMark": false })),
+        ("channel_deletion", json!({ "adminsMayDelete": false })),
+        ("account_names", json!({ "refuseLookAlikes": true })),
+        ("guest_access_opening", json!({ "adminsMayOpen": false })),
+        ("bot_blob_downloads", json!({ "botsMayDownload": false })),
+        ("erase_deleted_message_files", json!({ "eraseFromDisk": false })),
+        ("bots_paused", json!({ "paused": true })),
+        ("bot_activity_log", json!({ "keepPrivateChatIds": false })),
+        ("bot_wake", json!({ "ownerBotsWakeEachOther": false, "memberAisWakeOwnerBots": false })),
+        ("member_ai_placement", json!({ "membersMayPlace": false })),
+        ("ai_conversation_limits", json!(crate::bot_conversation::Limits::STRICT)),
+        ("bot_surface_limits", json!(crate::bot_surface_limits::Limits::STRICT)),
+        ("safety_rules_for_admins", json!({ "mode": "block" })),
+        ("guest_profile_images", json!({ "guestImagesAllowed": false })),
+        ("call_helper_machines", json!({ "adminsMayAdd": false })),
+        ("report_handling", json!({ "moderatorsHandle": false })),
+        ("reference_desk_visibility", json!({ "beforeSignIn": false })),
+        // Used only when the database holds no payment rule.
+        ("payments_access", serde_json::to_value(PaymentAccessPolicy { enabled: false, ..Default::default() }).unwrap()),
+    ];
+    rules
+        .into_iter()
+        .map(|(key, mut value)| {
+            if !matches!(key, "auth_policy" | "payments_access") {
+                value["changedBy"] = json!(actor);
+                value["changedAt"] = json!(at);
+            }
+            (key.to_string(), value)
+        })
+        .collect()
+}
+
+/// Of the files that cannot be read, those `start_file_again` can replace.
+pub(super) fn can_start_again(state: &AppState, unreadable: &[&'static str]) -> Vec<&'static str> {
+    unreadable
+        .iter()
+        .copied()
+        .filter(|name| state.seen_files.waits_for(name) || *name == "admin_policies.json" || (*name == "blacklist.txt" && bans_unknown(state)))
+        .collect()
+}
+
+fn bans_unknown(state: &AppState) -> bool {
+    state.blacklist.try_read().is_ok_and(|bans| bans.as_ref().is_some_and(|bans| bans.is_unknown()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartAgainInput {
+    file: String,
+}
+
+/// POST /server-rules/start-again: the owner's way out of a damaged file that
+/// otherwise only somebody at the server machine could repair. Asks for the
+/// password again. A copy of the damaged file is kept beside the new one.
+/// A file that can be read is left alone (409).
+async fn start_file_again(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Extension(store): Extension<Arc<RwLock<PolicyStore>>>,
+    request: axum::extract::Request,
+) -> Response {
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can start a settings file again");
+    }
+    let input = match <Json<StartAgainInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
+        Ok(Json(input)) => input,
+        Err(rejection) => return rejection.into_response(),
+    };
+    // Again after the body: the ownership may have moved while it arrived.
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can start a settings file again");
+    }
+    let own_way = ["admin_policies.json", "blacklist.txt"].contains(&input.file.as_str());
+    if !own_way && !crate::seen_files::can_be_missed(&input.file) {
+        return json_error(StatusCode::NOT_FOUND, "This file cannot be started again from here");
+    }
+    if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+        return refusal;
+    }
+    let nothing_to_do = || json_error(StatusCode::CONFLICT, "This file can be read; there is nothing to start again");
+    let waits = state.seen_files.waits_for(&input.file);
+    if !own_way && !waits {
+        return nothing_to_do();
+    }
+    // The last step for each of them: the server waits no longer.
+    let go_on = async || -> std::result::Result<(), Response> {
+        if !waits {
+            return Ok(());
+        }
+        state.seen_files.go_on_without(&input.file).map_err(|error| {
+            // Put back while the server runs: the owner is told, not only the log.
+            if state.seen_files.is_put_back(&input.file) {
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "This file was put back while the server runs. Restart the server so that it is read");
+            }
+            policy_unavailable(&error)
+        })?;
+        if let Some(bans) = state.get_blacklist().await {
+            bans.hold(state.seen_files.is_waiting());
+        }
+        // Everybody may come in again, also through private access.
+        crate::api::tailcat::refresh_private_access(&state.tailcat);
+        tracing::warn!(actor, file = %input.file, "the owner said that the server goes on without this missing file");
+        Ok(())
+    };
+    if !own_way {
+        if let Err(refusal) = go_on().await {
+            return refusal;
+        }
+        return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
+    }
+    if input.file == "blacklist.txt" {
+        let Some(bans) = state.get_blacklist().await else { return nothing_to_do() };
+        match bans.nobody_is_banned().await {
+            Ok(true) => {}
+            Ok(false) if !waits => return nothing_to_do(),
+            Ok(false) => {}
+            Err(error) => return policy_unavailable(&error),
+        }
+        if let Err(refusal) = go_on().await {
+            return refusal;
+        }
+        crate::api::tailcat::refresh_private_access(&state.tailcat);
+        tracing::warn!(actor, "the owner said that nobody is banned; the empty blacklist.txt was replaced");
+        return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
+    }
+    {
+        let guard = store.write().await;
+        let reason = match crate::sidecar_store::read::<serde_json::Map<String, Value>>(&guard.path) {
+            Ok(_) if !waits => return nothing_to_do(),
+            Ok(_) => "it was missing when the server started".into(),
+            Err(reason) => reason,
+        };
+        let fresh = strict_policies(actor, &chrono::Utc::now().to_rfc3339());
+        let bytes = match serde_json::to_vec_pretty(&fresh) {
+            Ok(bytes) => bytes,
+            Err(error) => return policy_unavailable(&error.into()),
+        };
+        let write = || crate::sidecar_store::write_whole(&guard.path, &bytes);
+        let written = if guard.path.exists() {
+            crate::sidecar_store::replacing_damaged(&guard.path, &reason, write, |error| error)
+        } else {
+            write()
+        };
+        if let Err(error) = written {
+            return policy_unavailable(&error.into());
+        }
+    }
+    if let Err(refusal) = go_on().await {
+        return refusal;
+    }
+    state.sync_name_rule().await;
+    tracing::warn!(actor, "the owner started admin_policies.json again: joining is closed and bots are paused until they are opened again");
+    if let Some(io) = state.socket_io() {
+        // Everybody's app reads the settings it shows again. No value is sent.
+        for event in ["bots-paused-updated", "staff-peer-actions-updated", "ai-space-marking-updated", "channel-deletion-policy-updated", "account-names-updated"] {
+            let _ = io.broadcast().emit(event, &json!({})).await;
+        }
+    }
+    Json(json!({ "file": input.file, "startedAgain": true })).into_response()
+}
+
 fn is_valid_policy_key(key: &str) -> bool {
     matches!(
         key,
@@ -835,6 +1028,25 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "community_node_announcements"
             | "translator_assist"
             | "staff_peer_actions"
+            | "ai_space_marking"
+            | "channel_deletion"
+            | "account_names"
+            | "guest_access_opening"
+            | "bot_blob_downloads"
+            | "erase_deleted_message_files"
+            | "bots_paused"
+            | "bot_activity_log"
+            | "bot_wake"
+            | "member_ai_placement"
+            | "ai_conversation_limits"
+            | "bot_surface_limits"
+            | "safety_rules_for_admins"
+            | "guest_profile_images"
+            | "guest_default_media"
+            | "call_helper_machines"
+            | "upload_links"
+            | "report_handling"
+            | "reference_desk_visibility"
     )
 }
 
@@ -844,6 +1056,136 @@ fn is_valid_policy_key(key: &str) -> bool {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct StaffPeerActionsInput {
     admins_on_admins: bool,
+}
+
+/// The only body the owner may send for `ai_space_marking`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AiSpaceMarkingInput {
+    admins_may_mark: bool,
+}
+
+/// The only body the owner may send for `channel_deletion`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ChannelDeletionInput {
+    admins_may_delete: bool,
+}
+
+/// The only body the owner may send for `account_names`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AccountNamesInput {
+    refuse_look_alikes: bool,
+}
+
+/// The only body the owner may send for `bot_blob_downloads`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct BotBlobDownloadsInput {
+    bots_may_download: bool,
+}
+
+/// The only body the owner may send for `erase_deleted_message_files`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct EraseDeletedMessageFilesInput {
+    erase_from_disk: bool,
+}
+
+/// The only body the owner may send for `bots_paused`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BotsPausedInput {
+    paused: bool,
+}
+
+/// The only body the owner may send for `bot_activity_log`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct BotActivityLogInput {
+    keep_private_chat_ids: bool,
+}
+
+/// The two switches of `bot_wake`, by the names they are saved under.
+const BOT_WAKE_SWITCHES: [&str; 2] = ["ownerBotsWakeEachOther", "memberAisWakeOwnerBots"];
+
+/// What is stored for `bot_wake`, with a switch that an older server did not know at
+/// its usual value.
+fn whole_bot_wake(stored: Option<Value>) -> Value {
+    let mut whole = stored.unwrap_or_else(|| policy_default("bot_wake"));
+    if let Some(fields) = whole.as_object_mut() {
+        fields.entry(BOT_WAKE_SWITCHES[1]).or_insert(json!(false));
+    }
+    whole
+}
+
+/// The only body the owner may send for `member_ai_placement`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MemberAiPlacementInput {
+    members_may_place: bool,
+}
+
+/// The only body the owner may send for `call_helper_machines`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CallHelperMachinesInput {
+    admins_may_add: bool,
+}
+
+/// The only body the owner may send for `safety_rules_for_admins`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SafetyRulesForAdminsInput {
+    mode: crate::state::SafetyAdminMode,
+}
+
+/// The only body the owner may send for `guest_profile_images`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GuestProfileImagesInput {
+    guest_images_allowed: bool,
+}
+
+/// The only body an admin may send for `guest_default_media`; null or an empty
+/// text clears a picture.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GuestDefaultMediaInput {
+    #[serde(default)]
+    avatar_url: Value,
+    #[serde(default)]
+    banner_url: Value,
+}
+
+/// The body `{<field>: true|false}` and nothing else.
+fn only_switch(body: &Value, field: &str) -> Option<bool> {
+    body.as_object().filter(|fields| fields.len() == 1)?.get(field)?.as_bool()
+}
+
+/// Turning a sensitive owner setting on needs a password step-up the owner
+/// made in the last two minutes.
+pub(super) async fn require_fresh_stepup(headers: &axum::http::HeaderMap, state: &AppState, actor: i64) -> Result<(), Response> {
+    let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
+        return Err(json_error(
+            StatusCode::UNAUTHORIZED,
+            "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup",
+        ));
+    };
+    if let Err(e) = verify_stepup_token(state, token, actor).await {
+        return Err(json_error(StatusCode::UNAUTHORIZED, &e.to_string()));
+    }
+    let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
+        Ok(claims) => {
+            chrono::Utc::now().timestamp() - crate::auth_extractor::stepup_made_at(claims.iat, claims.exp) <= 120
+        },
+        Err(_) => false,
+    };
+    if !fresh {
+        return Err(json_error(StatusCode::UNAUTHORIZED, "Confirm your password again to turn this on"));
+    }
+    Ok(())
 }
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -856,6 +1198,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     Router::new()
         .route("/policies/{key}", get(get_policy).post(save_policy))
+        .route("/bots-paused/waiting", get(bots_paused_waiting))
         .route("/compression-config", get(get_compression_config))
         .route("/compression-metrics", get(get_compression_metrics))
         .route(
@@ -864,6 +1207,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/runtime-guardrails", get(get_runtime_guardrails))
         .route("/network-health", get(super::network_health::get))
+        .route("/server-rules", get(super::server_rules::get))
+        .route("/server-rules/start-again", post(start_file_again))
         .route(
             "/payments/blocks",
             get(list_payment_blocks).post(create_payment_block),
@@ -874,10 +1219,11 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/revoke/all", post(revoke_all))
         .route("/revoke/token", post(revoke_token))
         .route("/transfer-ownership", post(transfer_ownership))
-        .route("/recovery-codes", post(recovery_codes))
+        .route("/recovery-codes", get(unused_recovery_codes).post(recovery_codes))
         .route("/users/reset-password", post(reset_user_password))
         .route("/users/password-resets", get(super::staff_resets::list))
         .route("/users/clear-login-lockout", post(clear_login_lockout))
+        .route("/users/name-clashes", get(list_name_clashes))
         .route("/uploads/revoke", post(revoke_upload))
         .route("/uploads", get(list_uploads))
         .route("/jobs/dead-lettered", get(list_dead_lettered))
@@ -979,22 +1325,31 @@ pub struct RegisteredUserRow {
 
 /// GET /api/users — list registered users for assignee pickers.
 ///
-/// Any authenticated client (member or guest) may list the user directory;
-/// it only exposes the same fields already broadcast over the presence socket
-/// (username, avatar, color). Returns a JSON array (never the SPA HTML
+/// Any authenticated client may list the user directory; it only exposes the
+/// same fields already broadcast over the presence socket (username, avatar,
+/// color). A guest gets only itself and the people in rooms it has joined. Returns a JSON array (never the SPA HTML
 /// fallthrough) so the frontend's `response.json()` does not throw.
 pub async fn list_users(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> crate::error::Result<Json<Vec<RegisteredUserRow>>> {
-    let users = state.wdb.list_users().await?;
+    let mut users = state.wdb.list_users().await?;
+    if crate::guest_visibility::is_guest_viewer(&state, auth.user_id, auth.is_guest).await {
+        let visible = crate::guest_visibility::guest_visible_user_ids(&state, auth.user_id).await?;
+        users.retain(|user| visible.contains(&(user.user_id as i64)));
+    }
+    let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users
             .into_iter()
             .map(|u| RegisteredUserRow {
                 user_id: u.user_id as i64,
                 username: u.username,
-                profile_picture: u.profile_picture,
+                profile_picture: if u.password_hash.is_empty() {
+                    guest_media.picture(u.profile_picture)
+                } else {
+                    u.profile_picture
+                },
                 color: u.color,
             })
             .collect(),
@@ -1014,6 +1369,44 @@ struct ResetUserPasswordRequest {
     temporary: Option<bool>,
 }
 
+/// Whose password a staff member may reset, and so whose wrong-password counts
+/// they may clear: not their own, never the owner's, and only somebody they
+/// outrank.
+async fn may_reset_password_of(state: &AppState, actor: i64, target: i64) -> Result<(), Response> {
+    if target == actor {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Use your account password settings to change your own password",
+        ));
+    }
+    if state.is_owner(target).await {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "The server owner's password cannot be reset here",
+        ));
+    }
+    if !state.is_owner(actor).await && !state.outranks(actor, target).await {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can reset another administrator's password",
+        ));
+    }
+    match state.wdb.get_user_role("default-workspace", target as u64).await {
+        Ok(Some(role)) if role == "Owner" => Err(json_error(
+            StatusCode::FORBIDDEN,
+            "The server owner's password cannot be reset here",
+        )),
+        Err(error) => {
+            tracing::error!("Cannot authorize password reset target: {error}");
+            Err(json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Account permissions are unavailable; password was not changed",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// POST /api/admin/users/reset-password — admin forcibly sets a new password
 /// for a registered user. Revokes all existing tokens for the target so stale
 /// sessions cannot linger. Requires the caller's own step-up token
@@ -1031,43 +1424,8 @@ async fn reset_user_password(
     if req.target_user_id <= 0 {
         return json_error(StatusCode::BAD_REQUEST, "A valid target user is required");
     }
-    if req.target_user_id == actor_id {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "Use your account password settings to change your own password",
-        );
-    }
-    if state.is_owner(req.target_user_id).await {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "The server owner's password cannot be reset here",
-        );
-    }
-    if !state.is_owner(actor_id).await && !state.outranks(actor_id, req.target_user_id).await {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "Only the server owner can reset another administrator's password",
-        );
-    }
-    match state
-        .wdb
-        .get_user_role("default-workspace", req.target_user_id as u64)
-        .await
-    {
-        Ok(Some(role)) if role == "Owner" => {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "The server owner's password cannot be reset here",
-            )
-        }
-        Err(error) => {
-            tracing::error!("Cannot authorize password reset target: {error}");
-            return json_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Account permissions are unavailable; password was not changed",
-            );
-        }
-        _ => {}
+    if let Err(refused) = may_reset_password_of(&state, actor_id, req.target_user_id).await {
+        return refused;
     }
     if req.temporary == Some(true) {
         return json_error(
@@ -1126,7 +1484,14 @@ async fn reset_user_password(
             return error.into_response();
         }
     }
+    // The member may have been typing the password they forgot.
+    forget_wrong_passwords(&state, &user_row);
     Json(json!({ "success": true })).into_response()
+}
+
+fn forget_wrong_passwords(state: &AppState, user: &wabidb::domain::User) {
+    let names: Vec<&str> = std::iter::once(user.username.as_str()).chain(user.handle.as_deref()).collect();
+    state.login_guard.clear_account(user.user_id as i64, &names);
 }
 
 #[derive(Debug, Deserialize)]
@@ -1150,17 +1515,46 @@ struct ListUploadsQuery {
     channel_id: Option<String>,
 }
 
-/// POST /api/admin/users/clear-login-lockout — the frontend admin UI calls
-/// this after a password reset. No login-lockout store exists server-side, so
-/// this is an honest no-op that returns success instead of 404.
+/// POST /api/admin/users/clear-login-lockout — forget the wrong passwords
+/// counted for one account, from every address and on every sign-in. The same
+/// rank rule as a password reset. Nobody clears their own: a stolen admin
+/// session could otherwise guess at the step-up password for ever.
 async fn clear_login_lockout(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
-    Json(_req): Json<ClearLoginLockoutRequest>,
+    Json(req): Json<ClearLoginLockoutRequest>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if req.target_user_id <= 0 {
+        return json_error(StatusCode::BAD_REQUEST, "A valid target user is required");
     }
+    if let Err(refused) = may_reset_password_of(&state, actor, req.target_user_id).await {
+        return refused;
+    }
+    let user = match state.wdb.get_user(req.target_user_id as u64).await {
+        Ok(Some(user)) => user,
+        Ok(None) => return json_error(StatusCode::NOT_FOUND, "User not found"),
+        Err(error) => {
+            tracing::error!("Cannot read the account to clear its login counts: {error}");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "The account could not be read");
+        }
+    };
+    let guard = &state.login_guard;
+    match guard.admit(guard.clearing(actor, req.target_user_id)) {
+        Ok(cleared) => cleared.wrong(),
+        Err(wait) => {
+            let mut refused = json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "You cleared this account's wrong passwords several times already. Wait a while, then try again.",
+            );
+            refused.headers_mut().insert(axum::http::header::RETRY_AFTER, wait.0.into());
+            return refused;
+        }
+    }
+    forget_wrong_passwords(&state, &user);
     Json(json!({ "success": true, "cleared": true })).into_response()
 }
 
@@ -1232,6 +1626,9 @@ async fn get_policy(
             &format!("Unknown policy key: {}", key),
         );
     }
+    if key == "upload_links" {
+        return Json(super::upload_links::settings_view(&state)).into_response();
+    }
     let defaults = policy_default(&key);
     if key == "payments_access" {
         let admission = match crate::api::payments::admit_payment_admin(&headers, &state).await {
@@ -1251,16 +1648,73 @@ async fn get_policy(
     let config: Value = {
         let guard: tokio::sync::RwLockReadGuard<'_, PolicyStore> = store.read().await;
         match guard.get(&key) {
+            Ok(config) if key == "bot_wake" => whole_bot_wake(config),
             Ok(config) => config.unwrap_or_else(|| defaults.clone()),
             Err(error) => return policy_unavailable(&error),
         }
     };
-    Json(json!({
+    let mut answer = json!({
         "key": key,
         "config": config,
         "defaults": defaults,
-    }))
-    .into_response()
+    });
+    say_if_without_effect(&key, &mut answer);
+    Json(answer).into_response()
+}
+
+/// A setting that is only saved says so wherever it is read or saved, also to a program
+/// that is not the app. The rules overview has the same list.
+fn say_if_without_effect(key: &str, answer: &mut Value) {
+    if crate::api::server_rules::is_only_saved(key) {
+        answer["takesEffect"] = json!(false);
+        answer["note"] = json!("This is saved, but nothing on the server acts on it yet");
+    }
+}
+
+/// `guestDeparture` and `graceMinutes` of a join setting save, if sent.
+fn departure_from_query(query: &str) -> Option<crate::guest_departure::Departure> {
+    let mut mode = None;
+    let mut grace = None;
+    for pair in query.split('&') {
+        match pair.split_once('=') {
+            Some(("guestDeparture", value)) => mode = Some(json!(value)),
+            Some(("graceMinutes", value)) => grace = Some(value.parse::<u64>().map_or_else(|_| json!(value), |minutes| json!(minutes))),
+            _ => {}
+        }
+    }
+    crate::guest_departure::parse_departure(mode.as_ref(), grace.as_ref())
+}
+
+/// GET /api/admin/users/name-clashes: existing accounts whose names look
+/// alike, for the owner alone. It changes nothing: old names stay.
+async fn list_name_clashes(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can see look-alike account names");
+    }
+    let users = match state.wdb.list_users().await {
+        Ok(users) => users,
+        Err(error) => return crate::error::AppError::from(error).into_response(),
+    };
+    let names = users.iter().map(|user| (user.user_id, user.username.as_str(), user.handle.as_deref()));
+    let groups: Vec<Value> = wabidb::projections::users::group_name_clashes(names, Some(actor as u64))
+        .into_iter()
+        .map(|ids| {
+            let accounts: Vec<Value> = ids
+                .iter()
+                .filter_map(|id| users.iter().find(|user| user.user_id == *id))
+                .map(|user| json!({
+                    "userId": user.user_id, "username": user.username,
+                    "handle": user.handle, "isActive": user.is_active,
+                }))
+                .collect();
+            json!({ "accounts": accounts })
+        })
+        .collect();
+    Json(json!({ "groups": groups })).into_response()
 }
 
 async fn save_policy(
@@ -1282,16 +1736,27 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    if key == "staff_peer_actions" && !state.is_owner(actor).await {
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
+    if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
             "Only the server owner can change this setting",
         );
     }
+    // What happens to the guests inside travels with the save that closes guest
+    // access, in the address: nothing of it is stored with the setting.
+    let departure = (key == "auth_policy").then(|| departure_from_query(request.uri().query().unwrap_or(""))).flatten();
     let input = match <Json<SavePolicyInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
         Ok(Json(input)) => input,
         Err(rejection) => return rejection.into_response(),
     };
+    // Again after the body: the ownership may have moved while it arrived.
+    if owner_only && !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can change this setting");
+    }
+    if key == "upload_links" {
+        return super::upload_links::save(&state, &headers, actor, input.config).await;
+    }
     if key == "staff_peer_actions" {
         let requested = match serde_json::from_value::<StaffPeerActionsInput>(input.config.clone()) {
             Ok(input) => input.admins_on_admins,
@@ -1302,6 +1767,8 @@ async fn save_policy(
                 )
             }
         };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         let current = match guard.get(&key) {
             Ok(value) => value
@@ -1312,26 +1779,10 @@ async fn save_policy(
             Err(error) => return policy_unavailable(&error),
         };
         if requested && !current {
-            // Turning the switch on needs a password step-up the owner made
-            // in the last two minutes; turning it off never does.
-            let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
-                return json_error(
-                    StatusCode::UNAUTHORIZED,
-                    "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup",
-                );
-            };
-            if let Err(e) = verify_stepup_token(&state, token, actor).await {
-                return json_error(StatusCode::UNAUTHORIZED, &e.to_string());
-            }
-            let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
-                Ok(claims) => chrono::Utc::now().timestamp() - claims.iat <= 120,
-                Err(_) => false,
-            };
-            if !fresh {
-                return json_error(
-                    StatusCode::UNAUTHORIZED,
-                    "Confirm your password again to turn this on",
-                );
+            // Turning the switch on needs a recent password step-up; turning
+            // it off never does.
+            if let Err(refusal) = proof {
+                return refusal;
             }
         }
         let value = json!({
@@ -1348,6 +1799,415 @@ async fn save_policy(
         // the signal carries no value.
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("staff-peer-actions-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "ai_space_marking" {
+        let requested = match serde_json::from_value::<AiSpaceMarkingInput>(input.config.clone()) {
+            Ok(input) => input.admins_may_mark,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayMark": true|false}"#),
+        };
+        let value = json!({
+            "adminsMayMark": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, admins_may_mark = requested, "ai_space_marking setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("ai-space-marking-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "channel_deletion" {
+        let requested = match serde_json::from_value::<ChannelDeletionInput>(input.config.clone()) {
+            Ok(input) => input.admins_may_delete,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayDelete": true|false}"#),
+        };
+        let value = json!({
+            "adminsMayDelete": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        // A delete reads the setting while it holds the membership writer.
+        // Waiting for it here means no admin's delete lands after the owner is
+        // told this is off.
+        drop(state.membership_gate.read().await);
+        tracing::info!(actor, admins_may_delete = requested, "channel_deletion setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("channel-deletion-policy-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "account_names" {
+        let requested = match serde_json::from_value::<AccountNamesInput>(input.config.clone()) {
+            Ok(input) => input.refuse_look_alikes,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"refuseLookAlikes": true|false}"#),
+        };
+        let value = json!({
+            "refuseLookAlikes": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        state.sync_name_rule().await;
+        tracing::info!(actor, refuse_look_alikes = requested, "account_names setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("account-names-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_blob_downloads" {
+        let requested = match serde_json::from_value::<BotBlobDownloadsInput>(input.config.clone()) {
+            Ok(input) => input.bots_may_download,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"botsMayDownload": true|false}"#),
+        };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // A value that is missing or malformed counts as off here, so saving
+        // "on" for the first time is confirmed with a password and recorded,
+        // although bots may already download while nothing is saved.
+        let current = match guard.get(&key) {
+            Ok(value) => value
+                .as_ref()
+                .and_then(|value| value.get("botsMayDownload"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            if let Err(refusal) = proof {
+                return refusal;
+            }
+        }
+        let value = json!({
+            "botsMayDownload": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, bots_may_download = requested, "bot_blob_downloads setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "erase_deleted_message_files" {
+        let requested = match serde_json::from_value::<EraseDeletedMessageFilesInput>(input.config.clone()) {
+            Ok(input) => input.erase_from_disk,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"eraseFromDisk": true|false}"#),
+        };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // A value that is missing or malformed counts as off, as it does when a file would go.
+        let current = match guard.get(&key) {
+            Ok(value) => value.as_ref().and_then(|value| value.get("eraseFromDisk")).and_then(Value::as_bool).unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            if let Err(refusal) = proof {
+                return refusal;
+            }
+            // Files that waited when it was last on stay where they are.
+            if !state.pending_closings.forget_waiting() {
+                return policy_unavailable(&anyhow::anyhow!("the list of files that wait to be erased could not be saved"));
+            }
+        }
+        let value = json!({
+            "eraseFromDisk": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        if !requested {
+            state.pending_closings.forget_waiting();
+        }
+        tracing::warn!(actor, erase_from_disk = requested, "erase_deleted_message_files setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("erase-deleted-files-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "member_ai_placement" {
+        let requested = match serde_json::from_value::<MemberAiPlacementInput>(input.config.clone()) {
+            Ok(input) => input.members_may_place,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"membersMayPlace": true|false}"#),
+        };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // The same reading as `AppState::member_ai_placement_allowed`.
+        let current = match guard.get(&key) {
+            Ok(None) => true,
+            Ok(Some(value)) => value.get("membersMayPlace").and_then(Value::as_bool).unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            if let Err(refusal) = proof {
+                return refusal;
+            }
+        }
+        let value = json!({
+            "membersMayPlace": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, members_may_place = requested, "member_ai_placement setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("member-ai-placement-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_activity_log" {
+        let requested = match serde_json::from_value::<BotActivityLogInput>(input.config.clone()) {
+            Ok(input) => input.keep_private_chat_ids,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"keepPrivateChatIds": true|false}"#),
+        };
+        let value = json!({
+            "keepPrivateChatIds": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, keep_private_chat_ids = requested, "bot_activity_log setting saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_wake" {
+        // One of the two switches, or both. One that is not sent stays as it is.
+        let sent = input.config.as_object().filter(|fields| {
+            !fields.is_empty() && fields.iter().all(|(name, value)| BOT_WAKE_SWITCHES.contains(&name.as_str()) && value.is_boolean())
+        });
+        let Some(sent) = sent else {
+            return json_error(StatusCode::BAD_REQUEST, r#"Send {"ownerBotsWakeEachOther": true|false}, {"memberAisWakeOwnerBots": true|false} or both"#);
+        };
+        // Read and saved under one lock, so that two saves do not undo each other.
+        let mut store = store.write().await;
+        let saved = match store.get(&key) {
+            Ok(saved) => whole_bot_wake(saved),
+            Err(error) => return policy_unavailable(&error),
+        };
+        // Without a readable first switch both are off now (`ai_talk_policy`).
+        let whole = saved[BOT_WAKE_SWITCHES[0]].is_boolean();
+        let mut value = json!({ "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        for name in BOT_WAKE_SWITCHES {
+            // A damaged value is off, and stays off.
+            let kept = saved[name].as_bool().unwrap_or(false) && whole;
+            value[name] = json!(sent.get(name).and_then(Value::as_bool).unwrap_or(kept));
+        }
+        if let Err(error) = store.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, %value, "setting for AIs that answer each other saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "ai_conversation_limits" {
+        // Four fields and no other: all four are needed, so a fifth is not one of them.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 4);
+        let Some(limits) = crate::bot_conversation::Limits::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send chainDepth and floorPosts from 1 to 100, roomPostsPerMinute and serverPostsPerMinute from 1 to 600");
+        };
+        let mut value = json!(limits);
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, %value, "setting for AIs that answer each other saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_surface_limits" {
+        // Two fields and no other.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 2);
+        let Some(limits) = crate::bot_surface_limits::Limits::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send forumWaitAfter from 1 to 100 and writesPerMinutePerRoom from 1 to 600");
+        };
+        let mut value = json!(limits);
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %value, "limits for what AIs write outside chat saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "safety_rules_for_admins" {
+        let mode = match serde_json::from_value::<SafetyRulesForAdminsInput>(input.config.clone()) {
+            Ok(input) => input.mode,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"mode": "skip"|"block"|"full"}"#),
+        };
+        let value = json!({
+            "mode": mode,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, ?mode, "safety_rules_for_admins setting saved");
+        // Other admins' apps read it again (GET is for admins only), so the
+        // signal carries no value.
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("safety-rules-for-admins-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bots_paused" {
+        let requested = match serde_json::from_value::<BotsPausedInput>(input.config.clone()) {
+            Ok(input) => input.paused,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"paused": true|false}"#),
+        };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // The same reading as `AppState::bots_paused`: nothing saved means
+        // running, a malformed value means paused.
+        let current = match guard.get(&key) {
+            Ok(None) => false,
+            Ok(Some(value)) => value.get("paused").and_then(Value::as_bool).unwrap_or(true),
+            Err(error) => return policy_unavailable(&error),
+        };
+        // Pausing never needs a password; resuming always does.
+        if !requested && current && proof.is_err() {
+            return json_error(StatusCode::UNAUTHORIZED, "Confirm your password again to resume bots");
+        }
+        let value = json!({
+            "paused": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, paused = requested, "bots_paused switch saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("bots-paused-updated", &json!({})).await;
+        }
+        // Not stored: whether every bot request that got in before the pause has
+        // ended. The settings lock is already released.
+        if requested {
+            let settled = state.wait_for_admitted_bot_work(std::time::Duration::from_secs(10)).await;
+            return Json(json!({ "key": key, "config": value, "inFlightSettled": settled })).into_response();
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "call_helper_machines" {
+        let requested = match serde_json::from_value::<CallHelperMachinesInput>(input.config.clone()) {
+            Ok(input) => input.admins_may_add,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayAdd": true|false}"#),
+        };
+        // Alone from here on: no code is made or used while the rule changes.
+        let _rule = state.node_registry.change_call_helper_rule().await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // A settings file that cannot be read is left as it is, and nothing is cancelled.
+        if let Err(error) = guard.get(&key) {
+            return policy_unavailable(&error);
+        }
+        let mut cancelled = 0;
+        if !requested {
+            cancelled = match state.node_registry.expire_unused_call_helper_tokens().await {
+                Ok(count) => count,
+                Err(error) => return policy_unavailable(&error.into()),
+            };
+        }
+        let value = json!({
+            "adminsMayAdd": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        drop(_rule);
+        tracing::info!(actor, admins_may_add = requested, cancelled, "call_helper_machines setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("call-helper-machines-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "guest_profile_images" || key == "guest_default_media" {
+        let mut value = if key == "guest_profile_images" {
+            match serde_json::from_value::<GuestProfileImagesInput>(input.config.clone()) {
+                Ok(input) => json!({ "guestImagesAllowed": input.guest_images_allowed }),
+                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"guestImagesAllowed": true|false}"#),
+            }
+        } else {
+            let media = match serde_json::from_value::<GuestDefaultMediaInput>(input.config.clone()) {
+                Ok(input) => input,
+                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"avatarUrl": "", "bannerUrl": ""}"#),
+            };
+            let checked = crate::api::user::profile_image_url(&media.avatar_url, "avatarUrl")
+                .and_then(|avatar| Ok((avatar, crate::api::user::profile_image_url(&media.banner_url, "bannerUrl")?)));
+            match checked {
+                Ok((avatar, banner)) => json!({ "avatarUrl": avatar, "bannerUrl": banner }),
+                Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
+            }
+        };
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, "guest picture setting saved");
+        crate::socketio::republish_guest_views(&state).await;
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "guest_access_opening" {
+        let Some(requested) = only_switch(&input.config, "adminsMayOpen") else {
+            return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayOpen": true|false}"#);
+        };
+        let value = json!({ "adminsMayOpen": requested, "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        // An admin's save of the join setting reads this under the same lock, so
+        // none lands after the owner is told it is off.
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, admins_may_open = requested, "guest_access_opening setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("guest-access-opening-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "report_handling" || key == "reference_desk_visibility" {
+        let field = if key == "report_handling" { "moderatorsHandle" } else { "beforeSignIn" };
+        let Some(requested) = only_switch(&input.config, field) else {
+            return json_error(StatusCode::BAD_REQUEST, &format!(r#"Send {{"{field}": true|false}}"#));
+        };
+        let value = json!({ field: requested, "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        // Report changes wait while this is saved, and then ask again.
+        let reports = if key == "report_handling" { Some(state.server_center.write().await) } else { None };
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(reports);
+        tracing::info!(actor, %key, requested, "setting saved");
+        if key == "report_handling" {
+            // Open inboxes ask again what they may do; the signal carries no value.
+            if let Some(io) = state.socket_io() {
+                let _ = io.broadcast().emit("report-handling-updated", &json!({})).await;
+            }
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
@@ -1381,6 +2241,12 @@ async fn save_policy(
         }
     };
     if key == "frontend_app_metadata" {
+        // The public pictures are told apart from other files by these names.
+        for field in ["iconUrl", "bannerUrl", "deskBackgroundUrl", "deskStillUrl"] {
+            if let Some(address) = merged.get(field).and_then(Value::as_str) {
+                merged[field] = json!(crate::upload_uses::plain_upload_path(address));
+            }
+        }
         let metadata = match serde_json::from_value::<FrontendAppMetadataPolicy>(merged.clone()) {
             Ok(metadata) => metadata,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, "Invalid Reference Desk metadata"),
@@ -1434,11 +2300,15 @@ async fn save_policy(
         if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
             return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
         }
-        // Note whether guest access was open before this save, so a closing
-        // is seen as one (question 2).
-        crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
     }
-    {
+    // Owner's answer G1. Asked before the settings lock: no lock is taken under it.
+    let opens_guests = key == "auth_policy"
+        && crate::api::auth::saved_policy_admits_guests(Some(&merged))
+        && !state.is_owner(actor).await;
+    // Note whether guest access was open before this save, so a closing is seen
+    // as one, and what the admin chose for the guests inside (question 2).
+    let closing = if key == "auth_policy" { Some(crate::guest_departure::before_closing(&state, departure).await) } else { None };
+    let refused = {
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         if key == "frontend_app_metadata" {
             let current = match guard.get(&key) {
@@ -1452,18 +2322,150 @@ async fn save_policy(
             }
             merged["revision"] = json!(current_revision.saturating_add(1));
         }
-        if let Err(error) = guard.set(key.clone(), merged.clone()) {
-            return policy_unavailable(&error);
+        // Compared and written under one lock: neither the owner's "off" nor
+        // another save of this setting can slip in between.
+        let forbidden = opens_guests && match (guard.get(&key), guard.get("guest_access_opening")) {
+            (Ok(saved), Ok(switch)) => {
+                let admins_may = switch.is_some_and(|switch| switch["adminsMayOpen"] == json!(true));
+                !admins_may && !crate::api::auth::saved_policy_admits_guests(saved.as_ref())
+            }
+            // The save below meets the same file and says so.
+            _ => false,
+        };
+        if forbidden {
+            Some(json_error(StatusCode::FORBIDDEN, "Only the server owner can turn guest access on"))
+        } else {
+            guard.set(key.clone(), merged.clone()).err().map(|error| policy_unavailable(&error))
+        }
+    };
+    let mut answer = json!({ "config": merged });
+    say_if_without_effect(&key, &mut answer);
+    if let Some(closing) = closing {
+        // Closing guest access signs out the guests already inside, now or
+        // after the notice chosen.
+        if let Some(applied) = crate::guest_departure::after_closing(&state, closing, refused.is_none()).await {
+            answer["guestDeparture"] = applied.as_json();
         }
     }
-    if key == "auth_policy" {
-        // Closing guest access signs out the guests already inside.
-        crate::guest_departure::enforce_guest_admission(&state).await;
+    match refused {
+        Some(refusal) => refusal,
+        None => Json(answer).into_response(),
     }
-    Json(json!({ "config": merged })).into_response()
 }
 
 // ─── Compression Handlers ───────────────────────────────────────────────────
+
+/// Whether this bot could take a request in this Project if bots were running:
+/// its account and key are on, it is not banned, and it may open the room.
+async fn bot_can_work_in(state: &AppState, bot: u64, channel: &str) -> bool {
+    let active = matches!(state.wdb.get_user(bot).await, Ok(Some(user)) if user.is_active);
+    let banned = match state.get_blacklist().await {
+        Some(blacklist) => blacklist.is_user_banned(bot as i64).await.is_some(),
+        None => true,
+    };
+    active
+        && !banned
+        && state.bot_registry.is_enabled(bot).await
+        && crate::channel_access::require_access(state, bot as i64, channel).await.is_ok()
+}
+
+/// What `claim` asks besides the bot: the member who asked still takes part,
+/// and a computer chosen for the request is still registered and in use.
+async fn request_can_be_claimed(state: &AppState, run: &wabidb::projections::project_runs::ProjectRun, computers_on: bool) -> bool {
+    if crate::channel_access::require_participation(state, run.created_by_user_id as i64, &run.channel_id).await.is_err() {
+        return false;
+    }
+    match &run.target_worker_id {
+        None => true,
+        Some(id) => computers_on && matches!(
+            state.wdb.project_worker(&run.channel_id, id),
+            Ok(Some(worker)) if worker.enabled && worker.bot_user_id == run.bot_user_id
+        ),
+    }
+}
+
+/// GET /api/admin/bots-paused/waiting: how much Project Assistant work waits
+/// for the bots. Owner only, and totals only: never a prompt, a person, a bot
+/// or a Project. Runs of deleted Projects are left out.
+async fn bots_paused_waiting(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can see waiting requests");
+    }
+    let uncounted = |error: &dyn std::fmt::Display| {
+        tracing::error!(%error, "waiting Project Assistant requests could not be counted");
+        json_error(StatusCode::SERVICE_UNAVAILABLE, "Waiting requests could not be counted")
+    };
+    let runs = match state.wdb.project_runs_all() {
+        Ok(runs) => runs,
+        Err(error) => return uncounted(&error),
+    };
+    let mut projects: HashMap<String, bool> = HashMap::new();
+    let mut bots: HashMap<(u64, String), bool> = HashMap::new();
+    let mut open = Vec::new();
+    for run in runs {
+        if !matches!(run.status.as_str(), "queued" | "running") {
+            continue;
+        }
+        if !projects.contains_key(&run.channel_id) {
+            let exists = match state.wdb.get_channel(&run.channel_id).await {
+                Ok(channel) => channel.is_some_and(|channel| {
+                    matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore)
+                }),
+                Err(error) => return uncounted(&error),
+            };
+            projects.insert(run.channel_id.clone(), exists);
+        }
+        if projects[&run.channel_id] {
+            open.push(run);
+        }
+    }
+    let busy: std::collections::HashSet<&str> = open.iter()
+        .filter(|run| run.status == "running").map(|run| run.channel_id.as_str()).collect();
+    let (mut queued, mut blocked, mut cannot_start, mut oldest) = (0u64, 0u64, 0u64, None::<i64>);
+    let computers_on = state.addon_enabled("project-workers", Some("WABI_PROJECT_WORKERS_ENABLED"), false).await;
+    let mut waiting_projects = std::collections::HashSet::new();
+    let mut blocked_projects = std::collections::HashSet::new();
+    for run in open.iter().filter(|run| run.status == "queued") {
+        let key = (run.bot_user_id, run.channel_id.clone());
+        let can_work = match bots.get(&key) {
+            Some(known) => *known,
+            None => {
+                let known = bot_can_work_in(&state, run.bot_user_id, &run.channel_id).await;
+                bots.insert(key, known);
+                known
+            }
+        };
+        if !can_work || !request_can_be_claimed(&state, run, computers_on).await {
+            cannot_start += 1;
+            continue;
+        }
+        queued += 1;
+        waiting_projects.insert(run.channel_id.as_str());
+        oldest = Some(oldest.map_or(run.created_at_micros, |oldest| oldest.min(run.created_at_micros)));
+        if busy.contains(run.channel_id.as_str()) {
+            blocked += 1;
+            blocked_projects.insert(run.channel_id.as_str());
+        }
+    }
+    Json(json!({
+        "queued": queued,
+        "projects": waiting_projects.len(),
+        "blockedQueued": blocked,
+        "blockedProjects": blocked_projects.len(),
+        "running": open.iter().filter(|run| run.status == "running").count(),
+        "cannotStart": cannot_start,
+        "oldestQueuedAtMicros": oldest,
+        "botsPaused": state.bots_paused().await,
+    }))
+    .into_response()
+}
 
 async fn get_compression_config(
     State(state): State<Arc<AppState>>,
@@ -1689,7 +2691,7 @@ async fn clear_payment_block(
         }
         if let Err(e) = state
             .wdb
-            .delete_payment_user_block("default-workspace", blocked_user_id)
+            .delete_payment_user_block("default-workspace", blocked_user_id, actor)
             .await
         {
             return json_error(
@@ -2080,6 +3082,9 @@ async fn revoke_user(
     if state.is_owner(input.user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Cannot revoke the server owner");
     }
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state, actor_id, input.user_id).await {
+        return json_error(StatusCode::FORBIDDEN, refusal.text());
+    }
     if input.user_id != actor_id
         && !state.is_owner(actor_id).await
         && !state.outranks(actor_id, input.user_id).await
@@ -2117,13 +3122,21 @@ async fn revoke_all(
     Json(json!({ "success": true })).into_response()
 }
 
-/// Revoke a single token by its `jti`.
+/// Sign out one session by a token id (`jti`). The owner types the password again
+/// first, as for signing an account or everybody out: this reaches any session.
+///
+/// A token id that carries a sign-in id ends that whole sign-in, through the same
+/// code as the person's own sign-out; ending the token alone would let the device
+/// trade its refresh token for a new one at once. An older token id ends that token
+/// only; when it is a refresh token's, the device's next refresh looks like a stolen
+/// token used twice and signs that account out everywhere. `ended` in the answer says
+/// which. The person, the owner included, can always sign in again.
 async fn revoke_token(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Json(input): Json<RevokeTokenInput>,
 ) -> Response {
-    let actor = match admin_auth(&headers, &state).await {
+    let actor = match admin_auth_stepup(&headers, &state).await {
         Ok(id) => id,
         Err(resp) => return resp,
     };
@@ -2135,16 +3148,30 @@ async fn revoke_token(
             "Only the server owner can revoke a session by its id",
         );
     }
-    if state
-        .revoke_token_with_exp(input.jti.clone(), input.exp.unwrap_or(i64::MAX))
-        .await.is_err() {
+    // No token has such an id. `signin:` names the entry an ended sign-in leaves
+    // behind: writing it here, with the caller's expiry, could make a later real
+    // ending store nothing and let the sign-in come back.
+    if input.jti.trim().is_empty() || input.jti.starts_with("signin:") {
+        return json_error(StatusCode::BAD_REQUEST, "That is not a token id");
+    }
+    let sign_in = crate::state::RevocationStore::sign_in_of(&input.jti);
+    let revoked = match sign_in {
+        Some(sign_in) => state.end_sign_in(sign_in.to_owned()).await,
+        None => state.revoke_token_with_exp(input.jti.clone(), input.exp.unwrap_or(i64::MAX)).await,
+    };
+    if revoked.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
     // The devices this session registered stop getting push with it.
-    if let Err(error) = state.push_store.remove_for_session_jti(&input.jti).await {
+    let removed = match sign_in {
+        Some(sign_in) => state.push_store.remove_for_sign_in(sign_in).await,
+        None => state.push_store.remove_for_session_jti(&input.jti).await,
+    };
+    if let Err(error) = removed {
         tracing::warn!("revoked a session but could not remove its push devices: {error}");
     }
-    Json(json!({ "success": true, "jti": input.jti })).into_response()
+    let ended = if sign_in.is_some() { "sign-in" } else { "token" };
+    Json(json!({ "success": true, "jti": input.jti, "ended": ended })).into_response()
 }
 
 // ─── Ownership transfer & recovery codes ────────────────────────────────────
@@ -2178,15 +3205,37 @@ async fn transfer_ownership(
     Json(json!({ "success": true, "owner_user_id": input.user_id })).into_response()
 }
 
+/// How many of the owner's recovery codes are still unused. Never a code.
+async fn unused_recovery_codes(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let caller = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(caller).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the owner can manage recovery codes");
+    }
+    let (unused, former) = state.unused_recovery_codes(caller).await;
+    Json(json!({ "unused": unused, "heldByFormerOwners": former })).into_response()
+}
+
 /// Generate a fresh set of one-time recovery codes for the owner. The
-/// plaintext codes are returned exactly once.
+/// plaintext codes are returned exactly once, and every older code ends.
 async fn recovery_codes(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let caller = match admin_auth_stepup(&headers, &state).await {
-        Ok(id) => id,
+    let auth = match admin_auth_stepup_user(&headers, &state).await {
+        Ok(auth) => auth,
         Err(resp) => return resp,
+    };
+    let caller = auth.user_id;
+    let token = headers.get(STEPUP_HEADER).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let stepup = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
+        Ok(claims) => claims,
+        Err(error) => return error.into_response(),
     };
     if !state.is_owner(caller).await {
         return json_error(
@@ -2194,7 +3243,9 @@ async fn recovery_codes(
             "Only the owner can manage recovery codes",
         );
     }
-    let codes = match state.generate_recovery_codes(caller, 5).await {
+    let tokens = vec![(auth.jti, auth.iat), (stepup.jti, stepup.iat)];
+    let codes = match state.generate_recovery_codes_for(caller, 5, tokens).await {
+        Ok(codes) if codes.is_empty() => return json_error(StatusCode::UNAUTHORIZED, "This sign-in has ended. Sign in again"),
         Ok(codes) => codes,
         Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save recovery codes"),
     };
@@ -2342,6 +3393,7 @@ async fn list_uploads(
                 is_owner,
                 Some(&ch),
                 false,
+                i64::MAX,
                 &mut hidden_cache,
             )
             .await
@@ -2355,12 +3407,18 @@ async fn list_uploads(
     };
     let mut files = Vec::with_capacity(rows.len());
     for row in rows {
+        match crate::private_file_removal::went_with_its_dm(&state, &row).await {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(error) => return unavailable(error),
+        }
         match crate::private_file_removal::storage_row_hidden_from(
             &state,
             caller,
             is_owner,
             row.channel_id.as_deref(),
             row.uploader_id == Some(caller),
+            row.created_at.timestamp_micros(),
             &mut hidden_cache,
         )
         .await

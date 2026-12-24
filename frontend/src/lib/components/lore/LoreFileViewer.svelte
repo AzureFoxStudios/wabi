@@ -9,7 +9,7 @@
 	import { EditorState, RangeSetBuilder, type Extension } from '@codemirror/state';
 	import { Decoration, EditorView, keymap, lineNumbers } from '@codemirror/view';
 	import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-	import { oneDark } from '@codemirror/theme-one-dark';
+	import { codeTheme } from '$lib/editor/codeTheme';
 	import { javascript } from '@codemirror/lang-javascript';
 	import { json } from '@codemirror/lang-json';
 	import { markdown } from '@codemirror/lang-markdown';
@@ -20,7 +20,12 @@
 	import { html } from '@codemirror/lang-html';
 	import { java } from '@codemirror/lang-java';
 	import { go } from '@codemirror/lang-go';
-	import LoreIcon from './LoreIcon.svelte';
+	import { confirmAction as ask } from '$lib/confirm';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import { styleNonce } from '$lib/styleNonce';
 
 	interface Props {
 		filePath: string; fileContent: string | null; fileInfo: LoreFileInfo | null; loading: boolean;
@@ -83,9 +88,8 @@
 		const path = filePath;
 		const editing = mode === 'edit';
 		if (!node || content === null || (mode === 'read' && readable)) return;
-		const extensions: Extension[] = [lineNumbers(), oneDark, EditorView.lineWrapping,
-			EditorState.readOnly.of(!editing), EditorView.editable.of(editing),
-			EditorView.theme({ '&': { height: '100%', fontSize: '14px' }, '.cm-scroller': { overflow: 'auto' } })];
+		const extensions: Extension[] = [lineNumbers(), codeTheme, EditorView.lineWrapping,
+			EditorState.readOnly.of(!editing), EditorView.editable.of(editing)];
 		const grammar = language(path); if (grammar) extensions.push(grammar);
 		const range = untrack(() => highlightLines);
 		if (range && !editing) {
@@ -98,7 +102,7 @@
 		if (editing) extensions.push(history(), keymap.of([
 			{ key: 'Mod-s', run: () => { void saveRevision(); return true; }, preventDefault: true }, ...defaultKeymap, ...historyKeymap
 		]), EditorView.updateListener.of(update => { if (update.docChanged) draft = update.state.doc.toString(); }));
-		const view = new EditorView({ parent: node, state: EditorState.create({ doc: untrack(() => editing ? draft : content), extensions }) });
+		const view = new EditorView({ parent: node, state: EditorState.create({ doc: untrack(() => editing ? draft : content), extensions: [EditorView.cspNonce.of(styleNonce()), ...extensions] }) });
 		editor = view;
 		if (range && !editing) {
 			const line = view.state.doc.line(Math.min(Math.max(1, range.start), view.state.doc.lines));
@@ -120,7 +124,8 @@
 	}
 	async function saveRevision(replaceConflict = false) {
 		if (!token || channelId === undefined || busy || mode !== 'edit' || !editor || (!dirty && !conflict)) return;
-		if (replaceConflict && !window.confirm($_('lore_viewer.replace_confirm'))) return;
+		if (replaceConflict && !(await ask({ title: $_('lore_viewer.replace_confirm'), confirm: $_('lore_viewer.replace_now'), cancel: $_('common.cancel'), danger: true }))) return;
+		if (busy || !editor) return;
 		const content = editor.state.doc.toString();
 		const expected = replaceConflict ? conflict?.currentEtag ?? null : baselineEtag;
 		const request = requests.begin(); busy = true; error = ''; notice = '';
@@ -141,8 +146,9 @@
 			else error = e instanceof Error ? e.message : $_('lore_viewer.save_failed');
 		} finally { if (requests.current(request)) busy = false; }
 	}
-	function finishEditing() {
-		if (busy || (dirty && !window.confirm($_('lore_viewer.discard_confirm')))) return;
+	const mayDiscard = (title: string) => ask({ title, confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true });
+	async function finishEditing() {
+		if (busy || (dirty && !(await mayDiscard($_('lore_viewer.discard_confirm'))))) return;
 		mode = 'read'; conflict = null; error = '';
 	}
 	function linkSelectedLines() {
@@ -154,7 +160,7 @@
 		const end = doc.lineAt(to > from && doc.lineAt(to).from === to ? to - 1 : to).number;
 		onLinkLines(start, Math.max(start, end));
 	}
-	function close() { if (!busy && (!dirty || window.confirm($_('lore_viewer.discard_close_confirm')))) onClose(); }
+	async function close() { if (!busy && (!dirty || await mayDiscard($_('lore_viewer.discard_close_confirm')))) onClose(); }
 	async function download() {
 		if (!token || channelId === undefined) return;
 		const request = filePath;
@@ -169,81 +175,84 @@
 <svelte:window onbeforeunload={(event) => { if (dirty || busy) { event.preventDefault(); event.returnValue = ''; } }} />
 <svelte:document onfullscreenchange={() => expanded = document.fullscreenElement === viewer} />
 <section bind:this={viewer} class="lore-file-viewer" aria-label={$_('lore_viewer.file_label', { values: { path: filePath } })}>
+	<LoadLine active={loading || busy} label={$_('lore_viewer.loading_file')} class="viewer-load" />
 	<header class="viewer-header" class:hosted={hostedHeader}>
-		{#if !hostedHeader}<div class="viewer-filename"><LoreIcon name="file" /><span title={filePath}>{filePath}</span>{#if fileInfo}<small>{formatBytes(fileInfo.size)}</small>{/if}</div>{/if}
+		{#if !hostedHeader}<div class="viewer-filename"><span title={filePath}>{filePath}</span>{#if fileInfo}<small>{formatBytes(fileInfo.size)}</small>{/if}</div>{/if}
 		<div class="viewer-actions">
-			<button class="viewer-fullscreen" onclick={toggleFullscreen}>{expanded ? $_('lore_viewer.exit_fullscreen') : $_('lore_viewer.fullscreen')}</button>
-			{#if actions}{@render actions()}{/if}
 			{#if mode === 'edit'}
 				<span class="viewer-save-state">{dirty ? $_('lore_viewer.unsaved_edits') : submittedContent === draft ? $_('lore_viewer.submitted_review_state') : $_('lore_viewer.no_unsaved')}</span>
-				<button disabled={busy} onclick={finishEditing}>{dirty ? $_('lore_viewer.discard_edits') : $_('login.wizard.step_done')}</button>
-				<button class="viewer-primary" disabled={busy || !dirty || !!conflict} onclick={() => void saveRevision()}>{busy ? $_('lore_viewer.saving') : $_('lore_viewer.save_revision')}</button>
+				<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => void finishEditing()}>{dirty ? $_('lore_viewer.discard_edits') : $_('login.wizard.step_done')}</button>
+				<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={busy || !dirty || !!conflict} onclick={() => void saveRevision()}>{busy ? $_('lore_viewer.saving') : $_('lore_viewer.save_revision')}</button>
 			{:else}
-				{#if onLinkLines && source !== null && !(mode === 'read' && readable)}<button onclick={linkSelectedLines} title={$_('lore_viewer.link_lines_title')}>{$_('lore_viewer.link_lines')}</button>{/if}
-				{#if source !== null}<button onclick={() => void navigator.clipboard.writeText(source!).then(() => notice = $_('lore_viewer.content_copied')).catch(() => error = $_('lore_viewer.copy_failed'))}>{$_('lore_viewer.copy')}</button>{/if}
-				{#if readable}<button aria-pressed={mode === 'source'} onclick={() => mode = mode === 'source' ? 'read' : 'source'}>{mode === 'source' ? $_('lore_viewer.read_document') : $_('lore_viewer.view_source')}</button>{/if}
-				{#if editable}<button disabled={busy} onclick={() => void enterEdit()}>{busy ? $_('lore_viewer.opening') : $_('office.editor.edit')}</button>{/if}
+				{#if onLinkLines && source !== null && !(mode === 'read' && readable)}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={linkSelectedLines} title={$_('lore_viewer.link_lines_title')}>{$_('lore_viewer.link_lines')}</button>{/if}
+				{#if source !== null}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => void navigator.clipboard.writeText(source!).then(() => notice = $_('lore_viewer.content_copied')).catch(() => error = $_('lore_viewer.copy_failed'))}>{$_('lore_viewer.copy')}</button>{/if}
+				{#if readable}<button type="button" class="w-btn w-btn--sm w-btn--quiet" aria-pressed={mode === 'source'} onclick={() => mode = mode === 'source' ? 'read' : 'source'}>{mode === 'source' ? $_('lore_viewer.read_document') : $_('lore_viewer.view_source')}</button>{/if}
+				{#if editable}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void enterEdit()}>{busy ? $_('lore_viewer.opening') : $_('office.editor.edit')}</button>{/if}
 			{/if}
+			<button type="button" class="w-ibtn w-ibtn--sm viewer-fullscreen" onclick={toggleFullscreen} aria-label={expanded ? $_('lore_viewer.exit_fullscreen') : $_('lore_viewer.fullscreen')} title={expanded ? $_('lore_viewer.exit_fullscreen') : $_('lore_viewer.fullscreen')}><Icon name={expanded ? 'collapse' : 'expand'} size={16} /></button>
+			{#if actions}{@render actions()}{/if}
 			{#if !hostedHeader}
-				<button class="viewer-icon" onclick={() => void download()} aria-label={$_('lore_viewer.download_this')} title={$_('lore_viewer.download_this')}><LoreIcon name="download" /></button>
-				<button class="viewer-icon" onclick={close} disabled={busy} aria-label={$_('lore_viewer.close_file')} title={$_('lore_viewer.close_file')}><LoreIcon name="close" /></button>
+				{#if !actions}<button type="button" class="w-ibtn w-ibtn--sm" onclick={() => void download()} aria-label={$_('lore_viewer.download_this')} title={$_('lore_viewer.download_this')}><Icon name="download" size={16} /></button>{/if}
+				<button type="button" class="w-ibtn w-ibtn--sm" onclick={() => void close()} disabled={busy} aria-label={$_('lore_viewer.close_file')} title={$_('lore_viewer.close_file')}><Icon name="x" size={16} /></button>
 			{/if}
 		</div>
 	</header>
-	{#if error}<p class="viewer-notice error" role="alert">{error}</p>{/if}
-	{#if notice}<p class="viewer-notice" role="status">{notice}</p>{/if}
+	{#if error}<Notice class="viewer-bar" title={error} />{/if}
+	{#if notice}<Notice class="viewer-bar" tone="info" title={notice} ondismiss={() => notice = ''} dismissLabel={$_('common.dismiss')} />{/if}
 	{#if conflict}
-		<div class="viewer-notice" role="alert"><strong>{$_('lore_viewer.changed_strong')}</strong> {$_('lore_viewer.edits_not_published')}
-			<button disabled={busy} onclick={() => void saveRevision(true)}>{$_('lore_viewer.replace_server')}</button>
-			<button disabled={busy} onclick={() => { conflict = null; }}>{$_('lore_viewer.keep_editing')}</button>
-		</div>
+		<Notice class="viewer-bar" tone="warn" title={$_('lore_viewer.changed_strong')} text={$_('lore_viewer.edits_not_published')}>
+			{#snippet actions()}
+				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void saveRevision(true)}>{$_('lore_viewer.replace_server')}</button>
+				<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => { conflict = null; }}>{$_('lore_viewer.keep_editing')}</button>
+			{/snippet}
+		</Notice>
 	{/if}
 	<div class="viewer-body">
-		{#if loading}<p class="viewer-empty" role="status">{$_('lore_viewer.loading_file')}</p>
+		{#if loading}<span class="sr-only" role="status">{$_('lore_viewer.loading_file')}</span>
 		{:else if mediaUrl}<div class="viewer-image"><img src={mediaUrl} alt={filePath} /></div>
-		{:else if source === null}<div class="viewer-empty"><h3>{$_('lore_viewer.preview_unavailable')}</h3><p>{$_('lore_viewer.preview_download_body')}</p><button onclick={() => void download()}>{$_('lore_project.download_file')}</button></div>
+		{:else if source === null}<div class="viewer-empty"><EmptyState icon="file" as="h3" title={$_('lore_viewer.preview_unavailable')} text={$_('lore_viewer.preview_download_body')} action={$_('lore_project.download_file')} onaction={() => void download()} /></div>
 		{:else if mode === 'read' && readable}<article class="lore-document">{@html renderLoreDocument(source)}</article>
 		{:else}<div class="viewer-editor" bind:this={host}></div>{/if}
 	</div>
 </section>
 
 <style>
-	.lore-file-viewer:fullscreen { width: 100vw; height: 100vh; background: var(--bg-primary, #172326); }
-	.lore-file-viewer { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; color:var(--text-primary, #e8eded); background:var(--bg-primary, #111b20); }
-	.viewer-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 18px; border-bottom:1px solid var(--border-color, #334047); }
-	/* Hosted (the Files page): only the reading tools remain, drawn like the host's own kit buttons. */
-	.viewer-header.hosted { justify-content:flex-end; gap:8px; padding:8px 12px; border-bottom:var(--w-bw, 1px) solid var(--w-line, var(--border-color, #334047)); }
-	.viewer-header.hosted button { min-height:28px; padding:0 10px; border:var(--w-bw, 1px) solid var(--w-line-strong, var(--border-color, #334047)); border-radius:var(--radius-md, 7px); background:transparent; color:var(--w-text, inherit); font:var(--w-t-label, inherit); }
-	.viewer-header.hosted button:hover:not(:disabled) { background:var(--w-raise, var(--bg-secondary, #1b292f)); }
-	@media (pointer:coarse), (max-width:640px) { .viewer-header.hosted button { min-height:44px; padding:0 14px; } }
-	/* The page already fills a phone, and browsers do not reliably fullscreen an element there. */
-	@media (max-width:640px) { .viewer-header.hosted .viewer-fullscreen { display:none; } }
-	.viewer-filename { display:flex; align-items:center; gap:10px; min-width:0; flex:1; font-size:14px; }
-	.viewer-filename span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-	small,.viewer-save-state { color:var(--text-secondary, #b7c3c9); font-size:12px; }
-	.viewer-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-	button { font:inherit; font-size:13px; min-height:34px; padding:6px 11px; border:1px solid var(--border-color, #334047); border-radius:7px; background:var(--bg-secondary, #1b292f); color:inherit; cursor:pointer; }
-	button:disabled { opacity:.5; cursor:not-allowed; }
-	button:focus-visible { outline:2px solid var(--accent-color, #7cbeb2); outline-offset:3px; }
-	.viewer-icon { display:inline-flex; align-items:center; justify-content:center; padding:7px; }
-	.viewer-primary { border-color:var(--accent-color, #7cbeb2); font-weight:650; }
-	.viewer-body { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
-	.viewer-editor { height:100%; min-height:240px; }
-	.viewer-notice { padding:12px 18px; margin:0; background:var(--bg-secondary, #1b292f); font-size:14px; border-bottom:1px solid var(--border-color, #334047); }
-	.viewer-notice.error { border-left:3px solid var(--danger-color, #e68b87); }
-	.viewer-empty { padding:36px; line-height:1.6; }.viewer-empty h3 { font-size:18px; }
-	.viewer-image { display:grid; place-items:center; padding:24px; min-height:260px; }.viewer-image img { max-width:100%; max-height:70vh; object-fit:contain; }
-	.lore-document { box-sizing:border-box; max-width:80ch; margin:0 auto; padding:clamp(24px, 4vw, 56px); font-size:16px; line-height:1.75; overflow-wrap:anywhere; }
-	.lore-document :global(h1) { font-size:2rem; line-height:1.2; letter-spacing:-.025em; margin:0 0 1.1em; }
-	.lore-document :global(h2) { font-size:1.4rem; line-height:1.35; margin:1.7em 0 .6em; border-bottom:1px solid var(--border-color, #334047); padding-bottom:.4em; }
-	.lore-document :global(h3) { font-size:1.15rem; margin:1.4em 0 .5em; }
-	.lore-document :global(p),.lore-document :global(ul),.lore-document :global(ol) { margin:0 0 1em; }
-	.lore-document :global(li) { margin:.25em 0; }.lore-document :global(ul),.lore-document :global(ol) { padding-left:1.5em; }
-	.lore-document :global(a) { color:var(--accent-color, #92d5c6); text-decoration:underline; text-underline-offset:3px; }
-	.lore-document :global(pre) { overflow:auto; padding:18px; background:var(--bg-secondary, #1b292f); border:1px solid var(--border-color, #334047); border-radius:8px; line-height:1.55; font-size:14px; white-space:pre; }
-	.lore-document :global(code) { font-size:.88em; }.lore-document :global(blockquote) { margin:1.2em 0; border-left:3px solid var(--accent-color, #7cbeb2); padding:.25em 1.2em; }
-	.lore-document :global(table) { display:block; width:max-content; max-width:100%; overflow-x:auto; border-collapse:collapse; margin:1.3em 0; font-size:14px; }
-	.lore-document :global(th),.lore-document :global(td) { padding:10px 14px; border:1px solid var(--border-color, #334047); text-align:left; vertical-align:top; }
-	.lore-document :global(th) { background:var(--bg-secondary, #1b292f); font-weight:650; }
-	@media(max-width:600px) { .viewer-header { padding:10px; }.viewer-filename { flex-basis:100%; }.lore-document { padding:22px 18px; }.viewer-save-state { display:none; } }
+	.lore-file-viewer { position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; background: var(--w-bg); color: var(--w-text); }
+	.lore-file-viewer:fullscreen { width: 100vw; height: 100vh; }
+	.lore-file-viewer > :global(.viewer-load) { position: absolute; z-index: 1; inset: 0 0 auto; }
+	.lore-file-viewer > :global(.viewer-bar) { flex: none; margin: 12px 16px 0; }
+	.viewer-header { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 44px; padding: 6px 12px 6px 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+	/* Hosted (the Files page): the page names the file, so only the reading tools remain. */
+	.viewer-header.hosted { justify-content: flex-end; }
+	.viewer-filename { display: flex; flex: 1; align-items: baseline; gap: 10px; min-width: 120px; font: var(--w-t-mono); }
+	.viewer-filename span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	small, .viewer-save-state { flex: none; color: var(--w-faint); font: var(--w-t-micro); }
+	.viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+	.viewer-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+	.viewer-editor { height: 100%; min-height: 240px; }
+	.viewer-empty { padding: 32px 24px; }
+	.viewer-image { display: grid; place-items: center; box-sizing: border-box; min-height: 100%; padding: 24px; background: var(--w-sink); }
+	.viewer-image img { max-width: 100%; max-height: 70vh; object-fit: contain; }
+	.lore-document { box-sizing: border-box; max-width: 76ch; margin: 0 auto; padding: 32px 24px 56px; font: var(--w-t-read); overflow-wrap: anywhere; }
+	.lore-document :global(:is(h1, h2, h3)) { font-family: var(--w-serif); font-weight: 600; line-height: 1.25; }
+	.lore-document :global(h1) { margin: 0 0 0.8em; font-size: calc(28px * var(--w-fs)); }
+	.lore-document :global(h2) { margin: 1.7em 0 0.6em; padding-bottom: 0.35em; border-bottom: var(--w-bw) solid var(--w-line); font-size: calc(21px * var(--w-fs)); }
+	.lore-document :global(h3) { margin: 1.4em 0 0.5em; font-size: calc(17px * var(--w-fs)); }
+	.lore-document :global(:is(p, ul, ol)) { margin: 0 0 1em; }
+	.lore-document :global(:is(ul, ol)) { padding-inline-start: 1.4em; }
+	.lore-document :global(li) { margin: 0.25em 0; }
+	.lore-document :global(a) { color: var(--w-accent); text-decoration: underline; text-underline-offset: 3px; }
+	.lore-document :global(code) { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--w-lift); font-family: var(--w-mono); font-size: 0.88em; }
+	.lore-document :global(pre) { padding: 14px 16px; overflow: auto; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); font: var(--w-t-mono); line-height: 1.55; white-space: pre; }
+	.lore-document :global(pre code) { padding: 0; background: none; font-size: inherit; }
+	.lore-document :global(blockquote) { margin: 1.2em 0; padding: 0.1em 1.2em; border-inline-start: 2px solid var(--w-sig); color: var(--w-mute); }
+	.lore-document :global(table) { display: block; width: max-content; max-width: 100%; margin: 1.3em 0; overflow-x: auto; border-collapse: collapse; font: var(--w-t-ui); }
+	.lore-document :global(:is(th, td)) { padding: 8px 14px 8px 0; border-bottom: var(--w-bw) solid var(--w-line); text-align: start; vertical-align: top; }
+	.lore-document :global(th) { color: var(--w-mute); font: var(--w-t-label-sm); }
+	@media (max-width: 640px) {
+		/* The page already fills a phone, and browsers do not reliably fullscreen an element there. */
+		.viewer-fullscreen { display: none; }
+		.viewer-filename { flex-basis: 100%; }
+		.lore-document { padding: 20px 16px 40px; }
+	}
 </style>

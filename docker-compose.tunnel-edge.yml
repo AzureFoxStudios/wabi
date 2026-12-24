@@ -1,0 +1,69 @@
+# For people who keep the Cloudflare tunnel: lets Wabi see each visitor's own
+# address, so that its limits and address bans can tell visitors apart. With the
+# plain tunnel every visitor has one and the same address for Wabi. Opt-in:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel-edge.yml --profile tunnel --profile tunnel-named up -d
+#
+# In Cloudflare, the tunnel must point at http://caddy-tunnel:8088 (not at
+# localhost:8088, which this set-up closes, and not at wabi-server:3000).
+#
+# Name both files every time. Without this one, Wabi sees one address for
+# everybody again and opens its own port on every network interface, as before.
+# These two lines in .env make plain `docker compose up -d`, scripts/launch.sh and
+# scripts/deploy-clean.sh use it (on Windows, write ; instead of :):
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tunnel-edge.yml
+#   COMPOSE_PROFILES=tunnel,tunnel-named
+#
+# Never attach another container to wabi-tunnel-edge: anything on it can pretend
+# to be any visitor. Never name the whole network in WABI_TRUSTED_PROXIES.
+#
+# Needs Docker Compose 2.24.4 or newer. `docker compose ps` must show
+# 127.0.0.1:3001 for wabi-server. Do not combine with docker-compose.proxy.yml.
+services:
+  wabi-server:
+    ports: !override
+      - "127.0.0.1:${WABI_PROXY_LOCAL_PORT:-3001}:3000"
+    networks:
+      default: {}
+      wabi-tunnel-edge:
+        ipv4_address: ${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.3
+    environment:
+      # Only this file's Caddy may say who a visitor is. A WABI_TRUSTED_PROXIES in
+      # .env wins over this; remove an old one.
+      - WABI_TRUSTED_PROXIES=${WABI_TRUSTED_PROXIES:-${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.2/32}
+
+  caddy-tunnel:
+    # No port on this machine: other computers and other containers cannot reach
+    # this Caddy. A program running on this machine itself still can, at its
+    # container address, and could then pretend to be any visitor.
+    ports: !reset []
+    volumes: !override
+      - ./Caddyfile.tunnel-edge:/etc/caddy/Caddyfile:ro,z
+    networks:
+      wabi-tunnel-edge:
+        ipv4_address: ${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.2
+
+  # Fixed addresses here too, so that nothing can be given Caddy's.
+  cloudflared-named:
+    networks:
+      default: {}
+      wabi-tunnel-edge:
+        ipv4_address: ${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.4
+
+  cloudflared-quick:
+    networks:
+      default: {}
+      wabi-tunnel-edge:
+        ipv4_address: ${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.5
+
+networks:
+  # Named because podman-compose does not add it by itself.
+  default: {}
+  wabi-tunnel-edge:
+    ipam:
+      config:
+        # If Docker says this overlaps another network, set
+        # WABI_TUNNEL_EDGE_PREFIX in .env to the first three numbers of a private
+        # range you do not use.
+        - subnet: ${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.0/29

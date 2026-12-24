@@ -8,7 +8,7 @@ const status = (extra: Partial<E2eeRoomStatus>) => ({ enabled: true, memberUserI
 
 describe('albums agreement: what a member is shown', () => {
 	test('unknown status shows nothing to act on', () => {
-		expect(albumsAgreementView(null)).toEqual({ open: false, agreedByMe: false, agreedCount: 0, waitingFor: 0, askedByOthers: false });
+		expect(albumsAgreementView(null)).toEqual({ open: false, agreedByMe: false, agreedCount: 0, waitingFor: 0, askedByOthers: false, closedByAi: false });
 	});
 
 	test('someone else agreed: this member is asked', () => {
@@ -24,7 +24,7 @@ describe('albums agreement: what a member is shown', () => {
 
 	test('everyone agreed: open, nobody is asked', () => {
 		const view = albumsAgreementView(status({ albumsAgreedUserIds: [1, 2, 3], albumsAgreedByMe: true, albumsAgreed: true }));
-		expect(view).toMatchObject({ open: true, waitingFor: 0, askedByOthers: false });
+		expect(view).toMatchObject({ open: true, waitingFor: 0, askedByOthers: false, closedByAi: false });
 	});
 
 	test('an agreement from someone who left does not count', () => {

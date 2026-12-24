@@ -17,24 +17,28 @@ pub fn run() {
         .manage(lore_local::LocalWorkspaceState::default())
         .manage(lore_local::detection::LocalDetectionState::default())
         .manage(voice::VoiceState::default())
-        // A document starting to load means the previous page is gone and
-        // cannot stop its own microphone.
         .on_page_load(|webview, payload| {
             use tauri::Manager;
-            if payload.event() == tauri::webview::PageLoadEvent::Started {
+            // A document starting to load means the previous page is gone and
+            // cannot stop its own microphone. Calls live in the main window: a
+            // pop-out that opens must not end one.
+            if ends_native_voice(webview.label(), payload.event()) {
                 // Closing streams talks to the audio server; keep that off the main thread.
                 let voice = webview.state::<voice::VoiceState>().inner().clone();
                 std::thread::spawn(move || voice.shutdown("the page is loading a new document"));
             }
         })
+        .plugin(own_page::never_show_files())
+        .plugin(phone_share::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
 
     // Preserve the original desktop plugins without pulling desktop shell
     // behavior into mobile initialization. Register each plugin exactly once.
+    // The shell plugin is left out on purpose: its page script takes every click
+    // on a link for itself, and links are opened by `open_external_url`.
     #[cfg(not(mobile))]
     let builder = builder
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build());
 
@@ -69,7 +73,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(own_page::only_own_pages(tauri::generate_handler![
             native_language::set_native_language,
             secure_auth::secure_auth_get,
             secure_auth::secure_auth_set,
@@ -94,12 +98,22 @@ pub fn run() {
             shell_commands::get_platform,
             shell_commands::open_external_url,
             commands::open_model_viewer,
+            pop_out::open_panel_window,
             recording::save_call_recording,
+            phone_share::phone_share_waiting,
+            phone_share::phone_media_pick,
+            phone_share::phone_staged_read,
+            phone_share::phone_staged_drop,
+            phone_share::phone_share_begin,
+            phone_share::phone_share_add,
+            phone_share::phone_share_open,
             workspace_export::workspace_export_file,
             tailcat::tailcat_register_key,
             tailcat::tailcat_connect,
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
+            tailcat::tailcat_access_get,
+            tailcat::tailcat_access_set,
             lore_local::lore_local_choose,
             lore_local::lore_local_restore,
             lore_local::lore_local_forget,
@@ -126,7 +140,7 @@ pub fn run() {
             voice::voice_livekit_leave,
             voice::voice_livekit_set_muted,
             voice::voice_shutdown
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -148,7 +162,7 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             hosting::shutdown(app.clone()).await;
                             use tauri::Manager;
-                            if let Err(error) = tailcat::tailcat_disconnect(app.state()).await {
+                            if let Err(error) = tailcat::stop(&app.state::<tailcat::TailcatState>()) {
                                 log::warn!("Tailcat shutdown failed: {error}");
                             }
                             EXIT.store(2, Ordering::SeqCst);
@@ -160,12 +174,18 @@ pub fn run() {
         });
 }
 
+fn ends_native_voice(label: &str, event: tauri::webview::PageLoadEvent) -> bool {
+    label == "main" && event == tauri::webview::PageLoadEvent::Started
+}
+
 mod commands;
 #[cfg(not(mobile))]
 mod desktop;
 #[cfg(target_os = "linux")]
 mod linux_media;
 mod native_language;
+mod own_page;
+mod pop_out;
 #[cfg(not(mobile))]
 mod updater;
 #[cfg(not(mobile))]
@@ -177,12 +197,27 @@ mod secure_auth;
 mod recording;
 mod shell_commands;
 mod tailcat;
+mod tailcat_access;
 pub mod tailcat_proxy;
 #[cfg(not(mobile))]
 mod viewer;
 
 mod hosting;
 mod personal_planner;
+mod phone_share;
 
 mod voice;
 mod workspace_export;
+
+#[cfg(test)]
+mod tests {
+    use super::ends_native_voice;
+    use tauri::webview::PageLoadEvent::{Finished, Started};
+
+    #[test]
+    fn only_a_new_page_in_the_main_window_ends_a_native_call() {
+        assert!(ends_native_voice("main", Started));
+        assert!(!ends_native_voice("main", Finished));
+        assert!(!ends_native_voice("detached-channel-chat-1-2", Started));
+    }
+}

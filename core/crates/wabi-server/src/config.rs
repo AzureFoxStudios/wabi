@@ -232,6 +232,19 @@ impl TurnStartupConfig {
             secret: Some(secret),
         })
     }
+
+    /// What to tell the operator at startup when this server hands out no
+    /// call relay passwords.
+    pub fn startup_notice(&self) -> Option<&'static str> {
+        (!self.enabled).then_some(
+            "Call relay (TURN) passwords are off on this server. Calls between people on \
+             different networks fall back to this server's own relay. Direct-only calls, direct DMs \
+             and direct file sends between different home networks may not connect, unless the web \
+             app was built with its own STUN or relay address, which this server cannot see. To use \
+             your own relay, set WABI_TURN_ENABLED, WABI_TURN_URI and WABI_TURN_SECRET \
+             (docs/deployment/TURN_SETUP.md).",
+        )
+    }
 }
 
 impl ServerConfig {
@@ -274,6 +287,20 @@ mod turn_tests {
             assert!(config.uri.is_none() && config.secret.is_none());
         }
         assert!(settings(&[("WABI_TURN_ENABLED", "maybe")]).is_err());
+    }
+
+    #[test]
+    fn the_operator_is_told_once_that_the_call_relay_is_off() {
+        let notice = settings(&[]).unwrap().startup_notice().expect("a notice");
+        assert!(notice.contains("TURN_SETUP.md") && notice.contains("may not connect"));
+        assert!(!notice.contains("will not") && !notice.contains("Google"));
+        assert!(!notice.contains("  "), "line breaks left gaps: {notice}");
+        let on = settings(&[
+            ("WABI_TURN_ENABLED", "true"),
+            ("WABI_TURN_URI", "turn.example"),
+            ("WABI_TURN_SECRET", "test-secret"),
+        ]);
+        assert!(on.unwrap().startup_notice().is_none());
     }
 
     #[test]

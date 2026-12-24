@@ -30,7 +30,7 @@ use wabi_server::{
 const PUBLIC_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/public/build-info", "compile-time identity only; api/public.rs module doc \"no authentication required\", routes.rs \"Public routes (no auth)\""),
     ("GET", "/public/launch-page", "pre-login branding; api/public.rs module doc \"no authentication required\""),
-    ("GET", "/public/frontend-app-metadata", "pre-login branding; api/public.rs module doc \"no authentication required\""),
+    ("GET", "/public/frontend-app-metadata", "pre-login branding; the Reference Desk fields only while it is shown before sign-in (tests/reference_desk_visibility_contract.rs)"),
     ("GET", "/public/backend-endpoints", "tells the client where the API lives; api/public.rs module doc \"no authentication required\""),
     ("GET", "/public/auth-policy", "login screen needs it before sign-in; api/public.rs module doc \"no authentication required\""),
     ("GET", "/setup/status", "first-run check on every page load (routes.rs comment); anonymous in tests/first_boot_onboarding.rs:89"),
@@ -68,7 +68,7 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("PUT", "/addons/tailcat/keys/{key_id}/access", 422, Some((r#"{"allowed":true}"#, 401)), "admin_auth after Json"),
     ("PUT", "/addons/tailcat/port", 422, Some((r#"{"pipePort":7000}"#, 401)), "admin_auth after Json"),
     ("POST", "/admin/payments/blocks", 422, Some((r#"{"userId":1}"#, 401)), "admin guard after Json"),
-    ("POST", "/admin/revoke/token", 422, Some((r#"{"jti":"j"}"#, 401)), "admin_auth after Json"),
+    ("POST", "/admin/revoke/token", 422, Some((r#"{"jti":"j"}"#, 401)), "admin_auth_stepup after Json"),
     ("POST", "/admin/revoke/user", 422, Some((r#"{"userId":1}"#, 401)), "admin_auth_stepup after Json"),
     ("PUT", "/admin/service-access", 422, Some((r#"{"revision":"r","roles":[]}"#, 401)), "service_access::administrator after Json"),
     ("POST", "/admin/transfer-ownership", 422, Some((r#"{"userId":1}"#, 401)), "admin_auth_stepup after Json"),

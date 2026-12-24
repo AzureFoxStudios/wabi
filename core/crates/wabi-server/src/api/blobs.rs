@@ -10,7 +10,8 @@
 //! decides who may read that room); a refused tag gets 403 "channel tag
 //! refused" whatever the reason (no such room, a DM or group the caller is not
 //! in, a ban, a role gate, an ordinary room not joined by a non-admin), and
-//! nothing is stored. `messageId` is not checked. A duplicate upload of bytes
+//! nothing is stored. A caller who is muted there or timed out is refused too,
+//! and told so. `messageId` is not checked. A duplicate upload of bytes
 //! already stored returns the first upload's details and keeps its labels
 //! (uploader, channelId, messageId); the later caller's tag is not recorded.
 //!
@@ -20,7 +21,12 @@
 //! capability (`x-wabi-node-id` + `x-wabi-node-secret`). Anyone else gets 401
 //! before the hash is looked up, so a stranger cannot fetch a blob or learn
 //! whether a hash exists. There is no per-room check: a signed-in account can
-//! fetch any blob whose hash it knows.
+//! fetch any blob whose hash it knows. The owner can turn these two routes off
+//! for bots (`bot_blob_downloads`, on while nothing is saved); people, guests
+//! and helper nodes are not affected. To a bot a file first
+//! uploaded with the tag of a human-space room (`crate::ai_spaces`) is not found,
+//! unless that bot sent the same bytes itself: then it gets those, with its own labels. An
+//! untagged file, or one first tagged with another room, stays open to it.
 //!
 //! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs.
 
@@ -31,6 +37,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -61,6 +68,10 @@ fn default_mime() -> String {
 pub struct UploadBlobResponse {
     pub hash: String,
     pub meta: crate::blobs::BlobMeta,
+    /// The bytes are stored and the file can be fetched, but the list that names
+    /// it could not be saved yet: a restart before that forgets it.
+    #[serde(rename = "notSaved", skip_serializing_if = "std::ops::Not::not")]
+    not_saved: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,22 +90,46 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// POST /api/blobs/upload
-/// Body is the raw blob bytes. Metadata in query params.
+/// Body is the raw blob bytes. Metadata in query params. The bytes go to disk
+/// as they arrive: a file may be as large as the operator's ceiling for a
+/// request allows, which is more than fits in memory.
 async fn upload_blob(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Query(q): Query<UploadBlobQuery>,
-    body: axum::body::Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<UploadBlobResponse>, BlobApiError> {
     if auth.is_guest {
         return Err(BlobApiError::Unauthorized);
     }
-    // The room tag is a label, so this is the ordinary room access check, not
-    // the posting check. Every refusal gets the same answer, so the route
-    // does not tell a caller whether a room exists.
+    let mut incoming = state.blob_registry.receive().await?;
+    let mut parts = body.into_data_stream();
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(|error| match super::incoming_file::stopped_at_the_ceiling(&error) {
+            true => BlobApiError::TooLarge,
+            false => BlobApiError::BrokeOff,
+        })?;
+        incoming.write(&part).await?;
+    }
+    // Everything below is asked after the last byte came: a large file takes
+    // long enough for a ban, a mute or a pause to happen meanwhile.
+    // The room tag is a label, so this is the ordinary room access check; an
+    // Announcement channel takes labels from staff only, as it takes everything
+    // else, and a file put in a channel is a contribution, so the caller's own
+    // mute or timeout refuses it and says so. Every other refusal gets the same
+    // answer, so the route does not tell a caller whether a room exists.
     if let Some(channel_id) = q.channel_id.as_deref() {
-        match crate::channel_access::require_access(&state, auth.user_id, channel_id).await {
-            Ok(_) => {}
+        let tagged = async {
+            let channel = crate::channel_access::require_access(&state, auth.user_id, channel_id).await?;
+            crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
+            crate::channel_access::require_unrestricted(&state, auth.user_id, channel_id).await?;
+            Ok(channel)
+        };
+        match tagged.await {
+            // In a private chat a bot also needs the switch of that chat. It is in the chat,
+            // so it may hear why.
+            Ok(channel) => super::conversation_bots::admit_write(&state, auth.user_id, &channel, "file_label").await.map_err(BlobApiError::Restricted)?,
+            Err(refusal @ crate::error::AppError::Restricted { .. }) => return Err(BlobApiError::Restricted(refusal)),
             Err(crate::error::AppError::NotFound(_)) | Err(crate::error::AppError::Forbidden(_)) => {
                 return Err(BlobApiError::TagRefused);
             }
@@ -104,23 +139,38 @@ async fn upload_blob(
             }
         }
     }
+    let room = q.channel_id.as_deref().unwrap_or(crate::bot_surface_limits::NO_ROOM);
+    crate::bot_surface_limits::admit_write(&state, &auth, room).await.map_err(BlobApiError::Restricted)?;
     let uploaded_by = Some(auth.user_id.to_string());
+    let own_labels = crate::blobs::BlobMeta {
+        original_name: q.original_name.clone(),
+        mime_type: q.mime_type.clone(),
+        uploaded_by: uploaded_by.clone(),
+        channel_id: q.channel_id.clone(),
+        message_id: q.message_id.clone(),
+        uploaded_at: chrono::Utc::now(),
+        ..Default::default()
+    };
     let meta = state
         .blob_registry
-        .store_blob(
-            &body,
-            q.original_name,
-            q.mime_type,
-            uploaded_by,
-            q.channel_id,
-            q.message_id,
-            None,
-        )
+        .store_received(incoming, q.original_name, q.mime_type, uploaded_by, q.channel_id, q.message_id)
         .await
         .map_err(BlobApiError::from)?;
+    // The same bytes may already be stored with the tag of a private chat of others, a
+    // hidden room or, for an AI account, a human space. The caller then gets their own
+    // labels, now and when they ask for the file: otherwise they could find out what
+    // people shared there by sending guesses.
+    let meta = if labels_hidden_from(&state, auth.user_id, &meta).await || auth.is_bot && belongs_to_human_space(&state, &meta).await {
+        let own = crate::blobs::BlobMeta { hash: meta.hash, size: meta.size, storage_locations: vec!["primary".into()], ..own_labels };
+        state.blob_registry.keep_own_copy(&auth.user_id.to_string(), own.clone()).await;
+        own
+    } else {
+        meta
+    };
 
     Ok(Json(UploadBlobResponse {
         hash: meta.hash.clone(),
+        not_saved: state.blob_registry.is_unsaved(),
         meta,
     }))
 }
@@ -129,30 +179,79 @@ const NODE_ID_HEADER: &str = "x-wabi-node-id";
 const NODE_SECRET_HEADER: &str = "x-wabi-node-secret";
 
 /// Who may read a blob's bytes or details: a signed-in account, or a paired,
-/// non-revoked helper node that has the blob-cache capability.
+/// non-revoked helper node that has the blob-cache capability. A bot's key is
+/// refused while the owner's `bot_blob_downloads` setting is off, whatever
+/// node headers it also sends. Checked before the hash is looked up.
 async fn admit_blob_reader(
     state: &AppState,
     auth: &OptionalAuthUser,
     headers: &HeaderMap,
-) -> bool {
-    if auth.0.is_some() {
-        return true;
+) -> Result<(), BlobApiError> {
+    if let Some(user) = &auth.0 {
+        if user.is_bot && !state.bot_blob_downloads_allowed().await {
+            return Err(BlobApiError::BotRefused);
+        }
+        return Ok(());
     }
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     let (Some(node_id), Some(node_secret)) =
         (header(NODE_ID_HEADER), header(NODE_SECRET_HEADER))
     else {
-        return false;
+        return Err(BlobApiError::Unauthorized);
     };
     match state
         .node_registry
         .authenticate_node(node_id, node_secret)
         .await
     {
-        Ok(node) => node
-            .capabilities
-            .contains(&crate::nodes::NodeCapability::BlobCache),
-        Err(_) => false,
+        Ok(node) if node.capabilities.contains(&crate::nodes::NodeCapability::BlobCache) => Ok(()),
+        _ => Err(BlobApiError::Unauthorized),
+    }
+}
+
+/// Whether the file was first uploaded with the tag of a room AI accounts may
+/// not open. Untagged files belong to no room.
+async fn belongs_to_human_space(state: &AppState, meta: &crate::blobs::BlobMeta) -> bool {
+    match meta.channel_id.as_deref() {
+        Some(channel_id) => crate::ai_spaces::is_human_space_id(state, channel_id).await,
+        None => false,
+    }
+}
+
+/// Whether the labels name a private chat or a room this account may not know of.
+async fn labels_hidden_from(state: &AppState, user_id: i64, meta: &crate::blobs::BlobMeta) -> bool {
+    match meta.channel_id.as_deref() {
+        Some(room) => crate::channel_access::kept_room_hidden_from(state, user_id, room).await,
+        None => false,
+    }
+}
+
+/// The details of a file this caller may read. Who has the hash gets the file, but not
+/// from which hidden place it is, who put it there or how they named it.
+async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) -> Result<crate::blobs::BlobMeta, BlobApiError> {
+    let meta = state.blob_registry.get_meta(hash).await.ok_or(BlobApiError::NotFound)?;
+    if let Some(bot) = auth.0.as_ref().filter(|user| user.is_bot) {
+        if belongs_to_human_space(state, &meta).await {
+            // Its own upload of the same bytes, or the same answer as for a
+            // file that is not here: a bot must not learn that people shared
+            // them there.
+            return match state.blob_registry.own_copy(hash, &bot.user_id.to_string()).await {
+                Some(own) if !belongs_to_human_space(state, &own).await => Ok(own),
+                _ => Err(BlobApiError::NotFound),
+            };
+        }
+    }
+    let Some(reader) = auth.0.as_ref() else { return Ok(meta) };
+    if !labels_hidden_from(state, reader.user_id, &meta).await {
+        return Ok(meta);
+    }
+    // How they named it themselves is no secret to them, only the room is.
+    let me = reader.user_id.to_string();
+    let own = if meta.uploaded_by.as_ref() == Some(&me) { Some(meta.clone()) } else { state.blob_registry.own_copy(hash, &me).await };
+    match own {
+        Some(own) if labels_hidden_from(state, reader.user_id, &own).await => Ok(crate::blobs::BlobMeta { channel_id: None, message_id: None, ..own }),
+        Some(own) => Ok(own),
+        None => Ok(crate::blobs::BlobMeta { original_name: String::new(), uploaded_by: None, channel_id: None, message_id: None, ..meta }),
     }
 }
 
@@ -163,14 +262,8 @@ async fn download_blob(
     Path(hash): Path<String>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, BlobApiError> {
-    if !admit_blob_reader(&state, &auth, &headers).await {
-        return Err(BlobApiError::Unauthorized);
-    }
-    let meta = state
-        .blob_registry
-        .get_meta(&hash)
-        .await
-        .ok_or(BlobApiError::NotFound)?;
+    admit_blob_reader(&state, &auth, &headers).await?;
+    let meta = readable_meta(&state, &auth, &hash).await?;
 
     let path = state.blob_registry.blob_path(&hash);
     let bytes = tokio::fs::read(&path)
@@ -266,14 +359,8 @@ async fn blob_meta(
     Path(hash): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<crate::blobs::BlobMeta>, BlobApiError> {
-    if !admit_blob_reader(&state, &auth, &headers).await {
-        return Err(BlobApiError::Unauthorized);
-    }
-    let meta = state
-        .blob_registry
-        .get_meta(&hash)
-        .await
-        .ok_or(BlobApiError::NotFound)?;
+    admit_blob_reader(&state, &auth, &headers).await?;
+    let meta = readable_meta(&state, &auth, &hash).await?;
     Ok(Json(meta))
 }
 
@@ -287,7 +374,7 @@ async fn list_blobs(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<BlobListResponse>, BlobApiError> {
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(BlobApiError::Unauthorized);
     }
     let is_owner = state.is_owner(auth.user_id).await;
@@ -301,6 +388,7 @@ async fn list_blobs(
             is_owner,
             meta.channel_id.as_deref(),
             meta.uploaded_by.as_deref() == Some(caller.as_str()),
+            meta.uploaded_at.timestamp_micros(),
             &mut hidden_cache,
         )
         .await
@@ -327,6 +415,15 @@ pub enum BlobApiError {
     TagRefused,
     /// The upload's channelId could not be checked.
     TagUnavailable,
+    /// The owner turned downloads by fingerprint off for bots.
+    BotRefused,
+    /// The file is larger than the operator's ceiling for a request.
+    TooLarge,
+    /// The file stopped arriving before its end.
+    BrokeOff,
+    /// The caller is muted or timed out in the room the upload names, or is an AI account
+    /// that reached its write limit.
+    Restricted(crate::error::AppError),
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -337,7 +434,11 @@ impl From<BlobRegistryError> for BlobApiError {
 
 impl IntoResponse for BlobApiError {
     fn into_response(self) -> axum::response::Response {
+        if let BlobApiError::Restricted(refusal) = self {
+            return refusal.into_response();
+        }
         let (status, body) = match &self {
+            BlobApiError::Restricted(_) => (StatusCode::FORBIDDEN, "restricted"),
             BlobApiError::Registry(BlobRegistryError::NotFound) | BlobApiError::NotFound => {
                 (StatusCode::NOT_FOUND, "blob not found")
             }
@@ -354,10 +455,13 @@ impl IntoResponse for BlobApiError {
             BlobApiError::Unauthorized => {
                 return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
             }
-            BlobApiError::Unavailable => {
+            BlobApiError::Unavailable | BlobApiError::Registry(BlobRegistryError::ListDamaged) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "storage could not be checked")
             }
             BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),
+            BlobApiError::BotRefused => (StatusCode::FORBIDDEN, "bot downloads are off on this server"),
+            BlobApiError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "the file is larger than this server takes"),
+            BlobApiError::BrokeOff => (StatusCode::BAD_REQUEST, "the file did not arrive completely"),
             BlobApiError::TagUnavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "the room could not be checked")
             }

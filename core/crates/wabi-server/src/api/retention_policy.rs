@@ -76,6 +76,7 @@ fn read_unlocked(data_dir: &str) -> anyhow::Result<RetentionOverrides> {
 fn write_unlocked(data_dir: &str, data: &RetentionOverrides) -> anyhow::Result<()> {
     use std::io::Write;
     let path = path(data_dir);
+    crate::seen_files::before_a_save(&path)?;
     let parent = path.parent().ok_or_else(|| anyhow::anyhow!("retention path has no parent"))?;
     std::fs::create_dir_all(parent)?;
     let bytes = serde_json::to_vec_pretty(data)?;
@@ -227,13 +228,15 @@ pub async fn channel_expiry_micros(state: &crate::state::AppState, channel_id: &
 /// deleted; any policy, lookup or delete failure is then returned, never
 /// swallowed, so a caller that must not serve unchecked history can refuse.
 /// Returns the number of messages deleted.
-pub(crate) async fn sweep_expired_channel(
+pub async fn sweep_expired_channel(
     state: &crate::state::AppState,
     channel_id: &str,
     now_micros: i64,
     batch_limit: usize,
 ) -> anyhow::Result<usize> {
     use wabidb::engine::wabi_store::WabiStore;
+    // Without the list a room that keeps everything looks like one that keeps a day.
+    anyhow::ensure!(!state.seen_files.waits_for("channel_retention.json"), "how long rooms keep their messages is not known: channel_retention.json is missing");
     sweep_expired_channel_with(state, channel_id, now_micros, batch_limit, |message_id: String| async move {
         state.wdb.delete_message(&message_id, 0).await.map_err(anyhow::Error::from)
     }).await
@@ -260,13 +263,22 @@ where
     let mut resume: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
     loop {
         let policy_guard = state.retention_policy_lock.lock().await;
-        let ranges = match epochs(&state.config.data_dir, channel_id)? {
+        let mut ranges = match epochs(&state.config.data_dir, channel_id)? {
             Some(epochs) => expired_ranges(&epochs, now_micros),
             None => match channel_expiry_micros(state, channel_id).await? {
                 Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
                 None => Vec::new(),
             },
         };
+        // What everyone in a DM deleted for themselves is over too, whatever
+        // the policy says. Nobody can see it any more.
+        if let Some(unseen) = crate::conversation_erase::unseen(state, channel_id).await? {
+            let through = unseen.saturating_sub(1);
+            match ranges.iter_mut().find(|(from, _)| *from == 0) {
+                Some(first) => first.1 = first.1.max(through),
+                None => ranges.push((0, through)),
+            }
+        }
         let mut batch = Vec::new();
         for (from, through) in ranges {
             let end = resume.get(&from).map_or(through, |cursor| (*cursor).min(through));
@@ -302,7 +314,10 @@ where
                         != Some(message.message_id.as_str())
                 });
             if let Some(io) = state.socket_io() {
-                let _ = io.to(channel_id.to_string()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
+                crate::socketio::emit_to_who_sees(
+                    &io, state, channel_id, message.created_at_micros, "message-deleted",
+                    &serde_json::json!({"channelId": channel_id, "messageId": message.message_id}),
+                ).await;
             }
         }
         drop(policy_guard);

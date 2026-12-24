@@ -9,6 +9,13 @@ use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
+/// An edit writes the whole work again, so it and a delete take turns: otherwise
+/// the edit could bring back what was deleted at the same moment.
+fn work_locks() -> &'static crate::call_access::SessionLocks {
+    static LOCKS: std::sync::OnceLock<crate::call_access::SessionLocks> = std::sync::OnceLock::new();
+    LOCKS.get_or_init(Default::default)
+}
+
 pub(crate) async fn require_author_or_moderator(
     state: &AppState,
     auth: &AuthUser,
@@ -70,9 +77,15 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
 
 async fn list_works(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let works = state.wdb.list_gallery_works(&channel_id).await?;
+    let cutoff = crate::channel_access::dm_cutoff_of(&state, auth.user_id, &channel_id).await?;
+    let mut works = state.wdb.list_gallery_works(&channel_id).await?;
+    works.retain(|work| !crate::ai_spaces::is_hidden(cutoff, work.created_at_micros));
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, works.iter().map(|work| work.author_user_id as i64)).await;
+    }
     Ok(Json(json!({ "works": works })))
 }
 
@@ -97,16 +110,17 @@ async fn upload_work(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "gallery_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let work_id = state
                 .wdb
                 .upload_gallery_work(
                     &channel_id,
                     &payload.title,
                     &payload.caption,
-                    &payload.attachment_url,
+                    &crate::upload_uses::plain_upload_path(&payload.attachment_url),
                     &payload.mime_type,
                     &payload.category,
                     payload.is_wip,
@@ -125,13 +139,19 @@ async fn upload_work(
         .await
 }
 
+/// The work, unless it is from before this person deleted the DM.
+async fn work_for(state: &AppState, user_id: i64, channel_id: &str, work_id: &str) -> Result<Option<wabidb::domain::GalleryWork>, AppError> {
+    let Some(work) = state.wdb.get_gallery_work(channel_id, work_id).await? else { return Ok(None) };
+    let hidden = crate::channel_access::made_before_delete(state, user_id, channel_id, work.created_at_micros).await?;
+    Ok((!hidden).then_some(work))
+}
+
 async fn get_work(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, work_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let work = state
-        .wdb
-        .get_gallery_work(&channel_id, &work_id)
+    let work = work_for(&state, auth.user_id, &channel_id, &work_id)
         .await?
         .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
     Ok(Json(json!(work)))
@@ -156,17 +176,17 @@ async fn edit_work(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "gallery_edit").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
-            let existing = state
-                .wdb
-                .get_gallery_work(&channel_id, &work_id)
+            let _work = work_locks().lock(&format!("{channel_id}:{work_id}")).await;
+            let existing = work_for(&state, auth.user_id, &channel_id, &work_id)
                 .await?
                 .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
             require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id, None)
                 .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .edit_gallery_work(
@@ -198,10 +218,9 @@ async fn delete_work(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
-            let existing = state
-                .wdb
-                .get_gallery_work(&channel_id, &work_id)
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "gallery_delete").await?;
+            let _work = work_locks().lock(&format!("{channel_id}:{work_id}")).await;
+            let existing = work_for(&state, auth.user_id, &channel_id, &work_id)
                 .await?
                 .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
@@ -213,6 +232,7 @@ async fn delete_work(
                 Some(crate::state::PeerAction::CommunityContent),
             )
             .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .delete_gallery_work(&channel_id, &work_id, auth.user_id as u64)
@@ -224,13 +244,17 @@ async fn delete_work(
 
 async fn list_feedback(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, work_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    resolve_feedback_work(&state, &channel_id, &work_id).await?;
+    resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
     let feedback = state
         .wdb
         .list_gallery_feedback(&channel_id, &work_id)
         .await?;
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, feedback.iter().map(|entry| entry.author_user_id as i64)).await;
+    }
     Ok(Json(json!({ "feedback": feedback })))
 }
 
@@ -252,10 +276,11 @@ async fn add_feedback(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "gallery_feedback").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
-            resolve_feedback_work(&state, &channel_id, &work_id).await?;
+            resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let feedback_id = state
                 .wdb
                 .add_gallery_feedback(
@@ -288,8 +313,8 @@ async fn delete_feedback(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
-            resolve_feedback_work(&state, &channel_id, &work_id).await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "gallery_feedback_delete").await?;
+            resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
             let feedback = state
                 .wdb
                 .list_gallery_feedback(&channel_id, &work_id)
@@ -305,6 +330,7 @@ async fn delete_feedback(
                 Some(crate::state::PeerAction::CommunityContent),
             )
             .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .delete_gallery_feedback(&channel_id, &work_id, &feedback_id, auth.user_id as u64)
@@ -339,22 +365,31 @@ fn parse_album_item_work_id(work_id: &str) -> Option<(String, String)> {
 /// middleware plus the album's own scope check. Unknown ids are 404.
 async fn resolve_feedback_work(
     state: &AppState,
+    auth: &AuthUser,
     channel_id: &str,
     work_id: &str,
 ) -> Result<(), AppError> {
     if let Some(work) = state.wdb.get_gallery_work(channel_id, work_id).await? {
-        if !work.is_deleted {
+        if !work.is_deleted
+            && !crate::channel_access::made_before_delete(state, auth.user_id, channel_id, work.created_at_micros).await?
+        {
             return Ok(());
         }
         return Err(AppError::NotFound("gallery work not found".into()));
     }
     if let Some((album_id, item_id)) = parse_album_item_work_id(work_id) {
+        // What is said about a picture in an album opens only where the album does.
+        super::albums::refuse_ai_where_encrypted(state, auth, channel_id)?;
         // Scope-keyed: only an album owned by this channel resolves here.
         let album = state
             .wdb
             .get_album("channel", channel_id, &album_id)
             .await?
             .filter(|album| !album.is_deleted);
+        let album = match album {
+            Some(album) if crate::channel_access::made_before_delete(state, auth.user_id, channel_id, album.created_at_micros).await? => None,
+            album => album,
+        };
         if let Some(album) = album {
             debug_assert_eq!(album.scope_id, channel_id);
             let items = state.wdb.list_items(&album_id).await?;

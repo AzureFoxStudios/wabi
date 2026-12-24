@@ -1,2 +1,620 @@
-@import './map-workspace-part1.css';
-@import './map-workspace-part2.css';
+/* ==========================================================================
+   Map workspace (server-map add-on): places list | place, with the street map as its home.
+   Everything is scoped under .map-workspace; buttons, fields and segments are the kit's.
+   ========================================================================== */
+
+.map-workspace {
+	display: grid;
+	grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+	height: 100%;
+	min-height: 0;
+	background: var(--w-bg);
+	color: var(--w-text);
+	font: var(--w-t-ui);
+}
+.map-workspace.compact {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+/* ---------- places ---------- */
+.map-workspace .map-sidebar {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-height: 0;
+	padding: 20px;
+	overflow: auto;
+	border-inline-end: var(--w-bw) solid var(--w-line);
+}
+.map-workspace :is(.map-sidebar-header, .editor-header, .surface-toolbar) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.map-workspace .map-sidebar-header {
+	align-items: flex-start;
+}
+.map-workspace :is(.map-sidebar-header h2, .detail-card h4, .visual-fallback-card h4) {
+	margin: 0;
+	font: var(--w-t-subhead);
+}
+.map-workspace .map-sidebar-header p {
+	margin: 2px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .place-list-header {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--w-faint);
+	font: var(--w-t-kicker);
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+.map-workspace .place-list-header strong {
+	font: inherit;
+}
+.map-workspace .place-list-header::after {
+	content: '';
+	flex: 1;
+	order: 1;
+	height: var(--w-bw);
+	background: var(--w-line);
+}
+.map-workspace .place-list-header span {
+	order: 2;
+	letter-spacing: 0;
+}
+.map-workspace :is(.place-list, .poi-list, .poi-editor-list) {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-height: 0;
+	margin-inline: -8px;
+}
+.map-workspace :is(.place-item, .poi-item, .poi-editor-item) {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 8px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: var(--w-text);
+	text-align: start;
+	transition: background-color var(--w-dur-1) var(--w-ease);
+}
+.map-workspace :is(.place-item, .poi-item) {
+	cursor: pointer;
+}
+.map-workspace .poi-item {
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0;
+}
+.map-workspace :is(.place-item, .poi-item, .poi-editor-item):hover {
+	background: var(--w-lift);
+}
+.map-workspace :is(.place-item, .poi-item, .poi-editor-item).active {
+	background: var(--w-raise);
+}
+.map-workspace :is(.place-item, .poi-item, .poi-editor-select) strong {
+	font: var(--w-t-label);
+}
+.map-workspace :is(.place-item, .poi-item, .poi-editor-select, .editor-header, .visual-fallback-card) small,
+.map-workspace :is(.editor-status, .surface-status, .display-mode-note) {
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .place-thumb {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	overflow: hidden;
+	border-radius: var(--radius-sm);
+	background: var(--w-raise);
+	color: var(--w-mute);
+	font: var(--w-t-subhead);
+}
+.map-workspace .place-thumb img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.map-workspace .place-copy {
+	flex: 1;
+	min-width: 0;
+}
+.map-workspace .place-copy-heading {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+}
+.map-workspace .place-copy-heading :is(strong, small) {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Facts about a place read as one quiet line, not a row of pills. */
+.map-workspace .place-chip-row {
+	display: flex;
+	flex-wrap: wrap;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .place-chip:not(:last-child)::after {
+	content: '·';
+	margin-inline: 6px;
+	color: var(--w-faint);
+}
+
+/* ---------- fields ---------- */
+.map-workspace :is(.search-field, .display-mode-field, .editor-grid label) {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	color: var(--w-text);
+	font: var(--w-t-label);
+}
+.map-workspace :is(.search-field, .display-mode-field, .editor-grid) :is(input, select, textarea) {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	height: 38px;
+	padding: 0 10px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--radius-md);
+	background: var(--w-sink);
+	color: var(--w-text);
+	font: var(--w-t-ui);
+}
+.map-workspace :is(.search-field, .display-mode-field, .editor-grid) :is(input, select, textarea):focus {
+	border-color: var(--w-accent);
+	outline: none;
+	box-shadow: var(--w-ring);
+}
+.map-workspace .editor-grid textarea {
+	height: auto;
+	min-height: 76px;
+	padding-block: 8px;
+	resize: vertical;
+}
+.map-workspace .editor-grid input[type='color'] {
+	padding: 4px;
+}
+.map-workspace .editor-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 14px 12px;
+}
+.map-workspace .editor-grid .wide {
+	grid-column: 1 / -1;
+}
+.map-workspace .hidden-input {
+	display: none;
+}
+
+/* ---------- states ---------- */
+.map-workspace .state-message {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .state-message.error {
+	color: var(--w-danger);
+}
+.map-workspace .draft-meta-note {
+	display: grid;
+	gap: 4px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .draft-meta-note div {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.map-workspace .draft-meta-note strong {
+	color: var(--w-text);
+	font-weight: 500;
+}
+.map-workspace :is(.admin-actions, .place-actions, .surface-buttons, .upload-row, .editor-actions, .poi-editor-actions) {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-start;
+	gap: 6px;
+}
+
+/* ---------- a place ---------- */
+.map-workspace .map-stage {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: auto;
+}
+.map-workspace .place-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 16px 20px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.map-workspace .place-kicker {
+	color: var(--w-faint);
+	font: var(--w-t-kicker);
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+.map-workspace .place-header h3 {
+	margin: 4px 0 0;
+	font: var(--w-t-title);
+}
+.map-workspace .place-header p,
+.map-workspace .place-description,
+.map-workspace .selected-poi-card p {
+	max-width: 68ch;
+	margin: 2px 0 0;
+	color: var(--w-mute);
+}
+/* The header already carries the description. */
+.map-workspace .place-description {
+	display: none;
+}
+.map-workspace .place-chip-row--hero {
+	margin-top: 6px;
+}
+.map-workspace .display-preference-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 12px;
+	padding: 12px 20px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.map-workspace .display-mode-field {
+	min-width: 180px;
+}
+.map-workspace .stage-grid {
+	display: grid;
+	flex: 1;
+	grid-template-columns: minmax(0, 1.8fr) minmax(280px, 1fr);
+	min-height: 0;
+}
+.map-workspace.compact .stage-grid {
+	grid-template-columns: minmax(0, 1fr);
+}
+.map-workspace .map-panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 420px;
+	overflow: hidden;
+}
+.map-workspace .map-panel iframe {
+	display: block;
+	width: 100%;
+	height: 100%;
+	min-height: 420px;
+	border: 0;
+}
+.map-workspace .detail-panel {
+	min-height: 0;
+	overflow: auto;
+	border-inline-start: var(--w-bw) solid var(--w-line);
+}
+.map-workspace .detail-card {
+	padding: 16px 20px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.map-workspace :is(.editor-card, .poi-editor-card) {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+.map-workspace .nested-card {
+	padding: 16px 0 0;
+	border-top: var(--w-bw) solid var(--w-line);
+	border-bottom: 0;
+}
+.map-workspace .detail-stat-grid {
+	display: grid;
+	margin-top: 8px;
+}
+.map-workspace .detail-stat {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 16px;
+	min-width: 0;
+	padding-block: 6px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.map-workspace .detail-stat:first-child {
+	border-top: 0;
+}
+.map-workspace .detail-stat span {
+	flex: none;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .detail-stat strong {
+	min-width: 0;
+	font: var(--w-t-label);
+	text-align: end;
+	overflow-wrap: anywhere;
+}
+.map-workspace .poi-editor-item {
+	flex-wrap: wrap;
+	justify-content: space-between;
+}
+.map-workspace .poi-editor-select {
+	display: flex;
+	flex: 1 1 140px;
+	flex-direction: column;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+.map-workspace .poi-summary {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-block: 10px;
+}
+
+/* ---------- custom map ---------- */
+.map-workspace .surface-toolbar {
+	flex-wrap: wrap;
+	min-height: 44px;
+	padding: 6px 12px 6px 20px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.map-workspace .surface-status {
+	display: flex;
+	gap: 14px;
+	font: var(--w-t-mono);
+}
+.map-workspace .placing-status {
+	color: var(--w-sig);
+}
+.map-workspace .custom-map-viewport {
+	position: relative;
+	flex: 1;
+	min-height: 420px;
+	overflow: hidden;
+	background: var(--w-sink);
+	cursor: grab;
+}
+.map-workspace .custom-map-viewport:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+.map-workspace .custom-map-content {
+	position: absolute;
+	inset-block-start: 0;
+	left: 0;
+	transform-origin: top left;
+	user-select: none;
+}
+.map-workspace .rotated-map-layer {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	transform-origin: center center;
+}
+.map-workspace .custom-map-image {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: fill;
+	pointer-events: none;
+}
+
+/* Points of interest: the place's own colour on the page's ground. The four themes differ by shape. */
+.map-workspace :is(.poi-anchor, .poi-badge) {
+	--poi-radius: var(--w-avr);
+	--poi-fill: color-mix(in srgb, var(--poi-color, var(--w-accent)) 34%, var(--w-bg));
+	--poi-border: color-mix(in srgb, var(--poi-color, var(--w-accent)) 80%, var(--w-text));
+}
+.map-workspace :is(.poi-anchor, .poi-badge)[data-poi-theme='campus'] {
+	--poi-radius: var(--radius-lg);
+}
+.map-workspace :is(.poi-anchor, .poi-badge)[data-poi-theme='quest'] {
+	--poi-radius: var(--radius-md);
+}
+.map-workspace :is(.poi-anchor, .poi-badge)[data-poi-theme='terminal'] {
+	--poi-radius: 0;
+}
+.map-workspace .poi-anchor {
+	position: absolute;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--w-text);
+	transform: translate(-50%, -50%);
+	cursor: pointer;
+}
+.map-workspace :is(.poi-pin, .poi-badge) {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border: var(--w-bw) solid var(--poi-border);
+	border-radius: var(--poi-radius);
+	background: var(--poi-fill);
+}
+.map-workspace .poi-label {
+	padding: 3px 8px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: min(var(--poi-radius), var(--radius-md));
+	background: var(--w-bg);
+	font: var(--w-t-label-sm);
+	white-space: nowrap;
+}
+.map-workspace .poi-anchor[data-poi-theme='terminal'] .poi-label {
+	font: var(--w-t-mono);
+}
+.map-workspace .poi-anchor.active :is(.poi-pin, .poi-label) {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 2px;
+}
+
+.map-workspace .viewport-overlay {
+	position: absolute;
+	inset-block-end: 16px;
+	inset-inline-start: 16px;
+	padding: 6px 10px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--radius-md);
+	background: var(--w-bg);
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	pointer-events: none;
+}
+.map-workspace .viewport-overlay.place-hint {
+	inset-block: 16px auto;
+	color: var(--w-text);
+}
+.map-workspace .compass-overlay {
+	position: absolute;
+	inset-block-start: 16px;
+	inset-inline-end: 16px;
+	pointer-events: none;
+}
+.map-workspace .compass-rose {
+	position: relative;
+	width: 44px;
+	height: 44px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--w-avr);
+	background: var(--w-bg);
+}
+.map-workspace .compass-arrow {
+	position: absolute;
+	left: 50%;
+	top: 6px;
+	width: 0;
+	height: 16px;
+	border-inline: 3px solid transparent;
+	border-bottom: 14px solid var(--w-sig);
+	transform-origin: 50% calc(100% - 1px);
+}
+.map-workspace .compass-letter {
+	position: absolute;
+	left: 50%;
+	bottom: 5px;
+	color: var(--w-mute);
+	font: var(--w-t-micro);
+	transform: translateX(-50%);
+}
+.map-workspace .visual-fallback {
+	display: grid;
+	flex: 1;
+	align-items: center;
+	min-height: 220px;
+	padding: 32px 40px;
+}
+.map-workspace .visual-fallback-card {
+	display: grid;
+	gap: 8px;
+	max-width: 44ch;
+}
+.map-workspace .visual-fallback-card p {
+	margin: 0;
+	color: var(--w-mute);
+}
+
+/* ---------- compact (side panel) ---------- */
+.map-workspace :is(.compact-map-toolbar, .compact-stage-toolbar) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 12px 16px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.map-workspace .compact-map-search {
+	flex: 1 1 100%;
+}
+.map-workspace .compact-place-picker {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	width: 100%;
+}
+.map-workspace .compact-place-chip {
+	height: 28px;
+	padding: 0 10px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-md);
+	background: none;
+	color: var(--w-mute);
+	font: var(--w-t-label-sm);
+	cursor: pointer;
+}
+.map-workspace .compact-place-chip:hover,
+.map-workspace .compact-place-chip.active {
+	background: var(--w-raise);
+	color: var(--w-text);
+}
+.map-workspace :is(.compact-active-place, .compact-stage-summary) {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.map-workspace :is(.compact-active-place, .compact-stage-summary) strong {
+	font: var(--w-t-label);
+}
+.map-workspace :is(.compact-active-place span, .compact-stage-summary span, .compact-map-empty) {
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.map-workspace .compact-stage-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+@media (max-width: 1120px) {
+	.map-workspace .stage-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.map-workspace .detail-panel {
+		border-inline-start: 0;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+}
+@media (max-width: 960px) {
+	.map-workspace {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.map-workspace .map-sidebar {
+		border-inline-end: 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.map-workspace .editor-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.map-workspace .place-header {
+		flex-wrap: wrap;
+	}
+}

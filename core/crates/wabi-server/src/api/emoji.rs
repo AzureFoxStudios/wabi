@@ -110,6 +110,8 @@ pub async fn upload_emoji(
     let ext = image_extension(&file_data)
         .ok_or_else(|| AppError::BadRequest("Uploaded file is not a supported image".into()))?;
 
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
+
     // The body wait can outlast a ban or a session revocation. Recheck the
     // credential once the body has arrived, in the same order as other
     // admitted mutations (membership, then credential), and hold both until
@@ -185,7 +187,7 @@ pub async fn upload_emoji(
             // uploader) can merge custom emotes into their picker store.
             let emotes = state.wdb.get_emotes().await.unwrap_or_default();
             if let Some(io) = state.socket_io() {
-                let _ = io.broadcast().emit("emojis-list", &json!(emotes)).await;
+                let _ = io.broadcast().emit("emojis-list", &crate::socketio::emote_list(&emotes)).await;
             }
 
             let emoji = json!({

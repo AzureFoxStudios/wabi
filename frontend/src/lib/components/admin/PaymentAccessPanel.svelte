@@ -160,13 +160,13 @@
 	.payment-access-heading p { max-width: 70ch; }
 	.payment-access .payment-access-live { color: var(--w-text); }
 	.payment-access-form { display: grid; gap: 1.25rem; min-width: 0; }
-	.payment-access fieldset { display: grid; gap: 0.75rem; margin: 0; padding: 1rem; min-width: 0; border: 1px solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-raise); }
-	.payment-access-legend { padding: 0 0.4rem; color: var(--w-text); font-weight: 600; }
+	.payment-access fieldset { display: grid; gap: 0.75rem; margin: 0; padding: 20px 0 0; min-width: 0; border: 0; border-top: var(--w-bw) solid var(--w-line); }
+	.payment-access-legend { float: left; width: 100%; padding: 0; }
+	.payment-access-legend + * { clear: both; }
 	.payment-access .payment-access-help { font-size: 0.875rem; }
 	.payment-access-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 0.5rem; }
 	.payment-access-retained-role button { overflow-wrap: anywhere; }
-	.payment-access-choice { display: flex; flex-direction: row; align-items: center; gap: 0.75rem; min-height: 44px; min-width: 0; padding: 0.5rem; border-radius: calc(10px * var(--w-rs, 1)); cursor: pointer; }
-	.payment-access-choice:hover { background: var(--w-raise); }
+	.payment-access-choice { display: flex; flex-direction: row; align-items: center; gap: 0.75rem; min-height: 44px; min-width: 0; padding: 0; cursor: pointer; }
 		.payment-access-choice .ui-check { width: 20px; height: 20px; flex: 0 0 20px; }
 	.payment-access-choice > span { min-width: 0; overflow-wrap: anywhere; }
 	.payment-access-choice strong { display: block; color: var(--w-text); font-weight: 600; line-height: 1.5; }

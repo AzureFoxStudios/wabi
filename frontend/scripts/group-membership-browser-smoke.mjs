@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 
@@ -20,7 +20,7 @@ const server = await createServer({
       vite.middlewares.use((req, res, next) => {
         if (req.url !== '/__group_membership') return next();
         res.setHeader('Content-Type', 'text/html'); res.setHeader('Content-Security-Policy', csp);
-        res.end('<!doctype html><title>Wabi group membership verification</title><div id="harness"></div><script type="module" src="/test/group-membership-browser-harness.ts"></script>');
+        res.end(`<!doctype html><title>Wabi group membership verification</title><div id="harness"></div><script type="module" src="${appPage}"></script><script type="module" src="/test/group-membership-browser-harness.ts"></script>`);
       });
     }
   }]
@@ -43,8 +43,8 @@ try {
   assert.equal(await page.evaluate(() => window.__group.profileIdentityContract()), true);
   assert.equal(await page.evaluate(() => window.__group.messageDeliveryContract()), true);
   results.push('actual message receipts, sender-qualified identity, disconnect/session cancellation and account-scoped IndexedDB settlement');
-  assert.equal(await page.evaluate(() => window.__group.unsupportedBanContract()), true);
-  results.push('unsupported bans have no menu or emit; legacy IndexedDB requests remain retained, failed and non-retryable');
+  assert.equal(await page.evaluate(() => window.__group.banContract()), true);
+  results.push('bans are offered to the owner and admins only, wait for the server to confirm that request, and never queue offline; legacy IndexedDB requests remain retained, failed and non-retryable');
   results.push('actual SocketManager profile callbacks isolate other accounts, preserve self saves and role events; guest role menu actions are unavailable');
   const receive = (event, payload) => page.evaluate(([event, payload]) => window.__group.receive(event, payload), [event, payload]);
   const sent = event => page.evaluate(event => window.__group.sent().filter(([name]) => name === event).at(-1)?.[1], event);
@@ -54,6 +54,7 @@ try {
     await receive('group-operation-result', { ...request, operation, ok: true, channelId: channel.id, membershipRevision: channel.membershipRevision, channel });
   };
 
+  const panel = page.getByRole('region', { name: 'Group settings' }); // the page also has the app's toast alert
   await page.getByRole('button', { name: 'Add', exact: true }).click(); // owner is members[1]
   await page.getByRole('button', { name: /Third offline/ }).click();
   await page.getByRole('status').filter({ hasText: 'Waiting for server confirmation' }).waitFor();
@@ -61,22 +62,26 @@ try {
   await page.getByText('2 members', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Leave Group' }).isDisabled(), true);
   await receive('group-operation-result', { ...await sent('add-group-member'), operation: 'add', ok: false, code: 'CONFLICT', error: 'Membership changed; review and retry.' });
-  await page.getByRole('alert').filter({ hasText: 'Membership changed' }).waitFor();
+  await panel.getByRole('alert').filter({ hasText: 'Membership changed' }).waitFor();
   await page.getByRole('button', { name: /Third offline/ }).click();
   const added = await page.evaluate(() => window.__group.group('2', ['user-2', 'user-1', 'user-3']));
   await acknowledge('add-group-member', 'add', added);
   await page.getByText('3 members', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('alert').count(), 0);
+  assert.equal(await panel.getByRole('alert').count(), 0);
   results.push('explicit owner, offline directory, pending/denied/retry and committed add are distinct UI states');
 
   await page.getByRole('button', { name: 'Remove Second from group', exact: true }).focus();
   await page.keyboard.press('Enter');
+  const answer = (name) => page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name, exact: true }).click();
+  assert.equal(await sent('kick-group-member'), undefined, 'nobody is removed before the question is answered');
+  await answer('Remove');
   const kicked = { ...added, members: ['user-1', 'user-3'], membershipRevision: '3' };
   await acknowledge('kick-group-member', 'kick', kicked);
   await page.getByText('2 members', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Remove Second from group', exact: true }).count(), 0);
   await page.evaluate(() => window.__group.seedViews());
   await page.getByRole('button', { name: 'Leave Group' }).click();
+  await answer('Leave group');
   const leave = await sent('leave-group');
   await page.getByText('Launch team', { exact: true }).waitFor();
   await receive('group-removed', { channelId: 'group-test', membershipRevision: '4', reason: 'leave' });
@@ -93,32 +98,36 @@ try {
   results.push('keyboard kick, confirmed leave, targeted cleanup, unrelated-surface canaries and stale-event fencing');
 
   await page.locator('#create-group').click();
-  await page.getByRole('textbox', { name: 'Group name', exact: true }).fill('Release room');
-  await page.getByRole('button', { name: /Third offline/ }).click();
-  await page.getByRole('button', { name: 'Create Group (2 members)', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Group name required', exact: true }).fill('Release room');
+  await page.getByRole('button', { name: 'Add Third offline', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '2 people, you included' }).waitFor();
+  await page.getByRole('button', { name: 'Create group', exact: true }).click();
   const firstCreate = await sent('create-group');
   await page.evaluate(() => window.__group.disconnect());
-  await page.getByRole('alert').filter({ hasText: 'No server confirmation' }).waitFor();
-  assert.equal(await page.getByRole('textbox', { name: 'Group name', exact: true }).inputValue(), 'Release room');
+  await page.getByRole('alert').filter({ hasText: "Couldn't confirm the new group" }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Group name required', exact: true }).inputValue(), 'Release room');
   await page.evaluate(() => { window.__group.install(); window.__group.init(window.__group.group('5')); });
-  await page.getByRole('button', { name: 'Create Group (2 members)', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '2 people, you included' }).waitFor();
+  await page.getByRole('button', { name: 'Create group', exact: true }).click();
   const retry = await sent('create-group'); assert.equal(retry.requestId, firstCreate.requestId);
   const created = { ...added, id: `group-${retry.requestId}`, name: 'Release room', membershipRevision: '6', members: ['user-1', 'user-3'] };
   await receive('group-channel-added', { channel: created });
   await acknowledge('create-group', 'create', created);
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'New group' }).waitFor({ state: 'hidden' });
   results.push('lost create confirmation preserves the form and explicit retry reuses the same creation ID');
 
   // The center-stage Messages hub must expose creation, then open the
   // server-confirmed group as the selected workspace.
   await page.locator('#show-message-hub').click();
   const hub = page.getByRole('complementary', { name: 'Messages hub' });
-  await hub.getByRole('button', { name: 'Create group', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor();
-  await page.getByRole('textbox', { name: 'Group name', exact: true }).fill('Main view group');
-  await page.getByRole('button', { name: /Third offline/ }).click();
+  await hub.getByRole('button', { name: 'More ways to start a conversation', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New group', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New group' }).waitFor();
+  await page.getByRole('textbox', { name: 'Group name required', exact: true }).fill('Main view group');
+  await page.getByRole('button', { name: 'Add Third offline', exact: true }).click();
   await page.evaluate(() => window.__group.clearSent());
-  await page.getByRole('button', { name: 'Create Group (2 members)', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '2 people, you included' }).waitFor();
+  await page.getByRole('button', { name: 'Create group', exact: true }).click();
   const hubRequest = await sent('create-group');
   assert.ok(hubRequest?.requestId);
   const hubGroup = { ...added, id: `group-${hubRequest.requestId}`, name: 'Main view group',
@@ -126,11 +135,11 @@ try {
   await receive('group-channel-added', { channel: hubGroup });
   await receive('group-operation-result', { ...hubRequest, operation: 'create', ok: true,
     channelId: hubGroup.id, membershipRevision: hubGroup.membershipRevision, channel: hubGroup });
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'New group' }).waitFor({ state: 'hidden' });
   assert.equal((await page.evaluate(() => window.__group.state())).center, hubGroup.id);
   await page.locator('#show-message-hub').click();
   await page.evaluate(() => window.__group.seedViews());
-  results.push('main Messages hub renders Create group and opens the confirmed group in center stage');
+  results.push('main Messages hub offers New group and opens the confirmed group in center stage');
 
   await page.evaluate(async () => {
     await window.__group.legacyQueue('leave-group', 'legacy-leave');
@@ -217,10 +226,10 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#create-group').click();
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor();
-  const box = await page.getByRole('dialog', { name: 'Create group' }).boundingBox();
+  await page.getByRole('dialog', { name: 'New group' }).waitFor();
+  const box = await page.getByRole('dialog', { name: 'New group' }).boundingBox();
   assert.ok(box.width <= 390 && box.x >= 0);
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await receive('group-channel-added', { channel: { ...added, membershipRevision: '11' } });
   await page.evaluate(() => { window.__group.seedViews(); window.__group.logout(); });
   const loggedOut = await page.evaluate(() => window.__group.state());

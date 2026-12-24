@@ -1,3 +1,4 @@
+import { isGuestAccount } from '$lib/guestAccount';
 import type { User } from '$lib/socket';
 import type { ContextMenuItem } from '$lib/context-menu/types';
 import { isTrackedPersonStatusAlertsEnabled, rememberPeople, toggleTrackedPersonStatusAlerts } from '$lib/peopleTracker';
@@ -229,13 +230,19 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			icon: 'user',
 			onSelect: () => {}
 		},
-		{
+	];
+	// The server lets a guest neither start a conversation nor ring a person.
+	const viewerIsGuest = isGuestAccount(currentUser);
+	// Nor can anyone start a private conversation with a guest, though they can ring one.
+	const noConversation = viewerIsGuest || isGuestAccount(contextMenuUser);
+	if (isSelf || !noConversation) {
+		items.push({
 			id: 'message',
 			label: isSelf ? 'Open Notes' : 'Message',
 			icon: 'message-circle',
 			onSelect: () => {}
-		},
-	];
+		});
+	}
 
 	if (!isSelf) {
 		if (ctx.friendsAvailable && canFriendUser(contextMenuUser)) {
@@ -254,9 +261,14 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			});
 		}
 		items.push(
-			{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} },
-			{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
-			{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} },
+			// A payment request opens a private conversation, which a guest cannot have.
+			...(noConversation ? [] : [
+				{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} }
+			] satisfies ContextMenuItem[]),
+			...(viewerIsGuest ? [] : [
+				{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
+				{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} }
+			] satisfies ContextMenuItem[]),
 			{
 				id: 'track-status',
 				label: isTrackedPersonStatusAlertsEnabled(contextMenuUser) ? 'Stop Status Alerts' : 'Track Status Alerts',
@@ -329,4 +341,9 @@ export function queuePayment(user: User): void {
 export async function startDMCall(socket: unknown, user: User, video: boolean): Promise<void> {
 	if (!socket) return;
 	await startCall(socket as any, getUserIdentityKey(user), video, { scope: 'dm', displayName: user.username });
+}
+
+/** A guest is told why the list is short; everyone else sees every member and needs no line. */
+export function peopleScopeNoteKey(viewer: User | null | undefined): string | null {
+	return viewer && viewer.isRegistered === false && !viewer.isBot ? 'ulist.guest_scope_note' : null;
 }

@@ -3,7 +3,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
 import { getServerUrl } from '$lib/serverUrl';
 import { groupMembership } from './groupAccess';
-import { users, type User } from '$lib/socket';
+import { serverMembers, users, type User } from '$lib/socket';
 
 export interface WikiPage {
 	pageId: string;
@@ -31,6 +31,13 @@ export interface WikiRevision {
 }
 
 // Each mounted Wiki owns its page selection, revisions and request lifetime.
+/** Why the server did not take a page: the status, and its reason in words when it gave one. */
+export type WikiRefusal = { status: number; reason: string };
+async function refusalOf(res: Response): Promise<WikiRefusal> {
+	const answer = await res.json().catch(() => null) as { error?: unknown } | null;
+	return { status: res.status, reason: typeof answer?.error === 'string' ? answer.error : '' };
+}
+
 export function createWikiWorkspace() {
 	const wikiPages = writable<WikiPage[]>([]);
 	const wikiRevisions = writable<WikiRevision[]>([]);
@@ -105,8 +112,9 @@ export function createWikiWorkspace() {
 		};
 	}
 
-	async function loadWiki(channelId: string): Promise<void> {
-		if (disposed) return;
+	/** `quiet`: looking again while the pages are shown. It says nothing, and a failure leaves what is there. */
+	async function loadWiki(channelId: string, quiet = false): Promise<void> {
+		if (disposed || (quiet && get(wikiChannelId) !== channelId)) return;
 	 groupMembership.realm();
 	 if (get(wikiChannelId) !== channelId) clear();
 	 const requestId = ++loadRequestId;
@@ -120,8 +128,10 @@ export function createWikiWorkspace() {
 
 		wikiChannelId.set(channelId);
 	 const isCurrent = capture(channelId);
-		wikiLoading.set(true);
-		wikiError.set(null);
+		if (!quiet) {
+			wikiLoading.set(true);
+			wikiError.set(null);
+		}
 
 		try {
 			const res = await fetchChannel(channelId,
@@ -134,7 +144,7 @@ export function createWikiWorkspace() {
 			const pages: WikiPage[] = (data.pages || []).map((p: Record<string, unknown>) => normalizeWikiPage(p));
 			wikiPages.set(pages);
 		} catch (err) {
-			if (requestId !== loadRequestId || !isCurrent()) return;
+			if (requestId !== loadRequestId || !isCurrent() || quiet) return;
 			wikiError.set(err instanceof Error ? err.message : 'Failed to load wiki pages');
 			wikiPages.set([]);
 		} finally {
@@ -166,7 +176,8 @@ export function createWikiWorkspace() {
 
 	async function createWikiPage(
 		channelId: string,
-		data: { title: string; body: string; parentPageId?: string; slug?: string; orderIndex?: number }
+		data: { title: string; body: string; parentPageId?: string; slug?: string; orderIndex?: number },
+		refused?: (refusal: WikiRefusal) => void
 	): Promise<WikiPage | null> {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return null;
@@ -179,7 +190,10 @@ export function createWikiWorkspace() {
 					body: JSON.stringify(data),
 				}
 			);
-			if (!res.ok) throw new Error(`Failed to create page: ${res.statusText}`);
+			if (!res.ok) {
+				refused?.(await refusalOf(res));
+				throw new Error(`Failed to create page: ${res.statusText}`);
+			}
 			const page: WikiPage = normalizeWikiPage(await res.json());
 			// Preserve the acknowledgement for a draft transaction without mutating a retired view.
 			if (!isCurrent()) return page;
@@ -196,7 +210,8 @@ export function createWikiWorkspace() {
 	async function updateWikiPage(
 		channelId: string,
 		pageId: string,
-		data: { expectedUpdatedAtMicros: number; title?: string; body?: string; parentPageId?: string; slug?: string; orderIndex?: number }
+		data: { expectedUpdatedAtMicros: number; title?: string; body?: string; parentPageId?: string; slug?: string; orderIndex?: number },
+		refused?: (refusal: WikiRefusal) => void
 	): Promise<WikiPage | null> {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return null;
@@ -209,9 +224,12 @@ export function createWikiWorkspace() {
 					body: JSON.stringify(data),
 				}
 			);
-			if (!res.ok) throw new Error(res.status === 409
-				? 'This wiki page changed. Your draft is still here; reload the page before saving.'
-				: `Failed to update page: ${res.statusText}`);
+			if (!res.ok) {
+				refused?.(await refusalOf(res));
+				throw new Error(res.status === 409
+					? 'This wiki page changed. Your draft is still here; reload the page before saving.'
+					: `Failed to update page: ${res.statusText}`);
+			}
 			const page: WikiPage = normalizeWikiPage(await res.json());
 			// Preserve the acknowledgement for a draft transaction without mutating a retired view.
 			if (!isCurrent()) return page;
@@ -225,8 +243,34 @@ export function createWikiWorkspace() {
 		}
 	}
 
+	/** Deletes the page as it was shown: if someone changed it since, the server refuses and nothing is lost. */
+	async function deleteWikiPage(
+		channelId: string,
+		page: Pick<WikiPage, 'pageId' | 'updatedAtMicros'>
+	): Promise<{ ok: true } | { ok: false; reason: 'changed' | 'refused' | 'failed'; detail: string }> {
+		const isCurrent = capture(channelId);
+		if (!isCurrent()) return { ok: false, reason: 'failed', detail: '' };
+		try {
+			const res = await fetchChannel(channelId,
+				`${apiBase()}/${encodeURIComponent(channelId)}/pages/${encodeURIComponent(page.pageId)}?expectedUpdatedAtMicros=${page.updatedAtMicros}`,
+				{ method: 'DELETE', headers: headers() }
+			);
+			// Already gone (someone else deleted it): the result is what was asked for.
+			if (!res.ok && res.status !== 404) {
+				const payload = await res.json().catch(() => null);
+				const detail = typeof payload?.error === 'string' ? payload.error : '';
+				return { ok: false, reason: res.status === 409 ? 'changed' : res.status === 403 ? 'refused' : 'failed', detail };
+			}
+			if (isCurrent()) wikiPages.update((pages) => pages.filter((entry) => entry.pageId !== page.pageId));
+			return { ok: true };
+		} catch (err) {
+			return { ok: false, reason: 'failed', detail: err instanceof Error ? err.message : '' };
+		}
+	}
+
 	function findWikiAuthor(userId: number): User | undefined {
-		return get(users).find((u) => u.dbUserId === userId);
+		// Those who are here now, then everybody: whoever wrote a page is often away, and a bot always is.
+		return [...get(users), ...get(serverMembers)].find((u) => u.dbUserId === userId);
 	}
 
 	function formatWikiTime(micros: number): string {
@@ -249,7 +293,7 @@ export function createWikiWorkspace() {
 		}
 	}
 
-	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, findWikiAuthor, formatWikiTime, dispose };
+	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, findWikiAuthor, formatWikiTime, dispose };
 }
 
 // Compatibility facade for non-view callers and presentation helpers.

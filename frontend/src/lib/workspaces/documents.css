@@ -68,7 +68,6 @@
 	max-height: calc(100dvh - 120px);
 	padding: 66px 0 24px;
 	overflow-y: auto;
-	scrollbar-width: thin;
 }
 .document-outline button {
 	overflow-wrap: anywhere;

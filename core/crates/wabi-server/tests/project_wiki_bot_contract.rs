@@ -1637,6 +1637,56 @@ async fn bot_posts_only_where_a_person_called_it_and_every_attempt_is_audited() 
     assert_eq!(newest["entries"][0]["event"], "post_refused");
 }
 
+/// Where the owner allowed unprompted posts a bot needs no call. But an answer
+/// must still name a message of that room: the audit log and the people there
+/// would otherwise see an answer to something made up, or learn an ID from
+/// another room.
+#[tokio::test]
+async fn an_unprompted_answer_still_names_a_message_of_its_own_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("free-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("free-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let open = state.wdb.create_channel("open", ChannelKind::Text, owner, false).await.unwrap();
+    let elsewhere = state.wdb.create_channel("elsewhere", ChannelKind::Text, owner, false).await.unwrap();
+    for channel in [&open, &elsewhere] {
+        for user in [owner, bot] {
+            state.wdb.add_channel_member(channel, user, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let uncalled = human_post(&app, &owner_credential, &open, "nobody is called here").await;
+    let removed = human_post(&app, &owner_credential, &open, "taken back").await;
+    state.wdb.delete_message(&removed, owner).await.unwrap();
+    let foreign = human_post(&app, &owner_credential, &elsewhere, "@free-bot another room").await;
+    assert_eq!(bot_reply(&app, &credential, &open, "too early", Some(&uncalled)).await, StatusCode::FORBIDDEN);
+    state.bot_policy.set_unprompted(bot, &open, true).await.unwrap();
+
+    // Without a message, and as an answer nobody called for, it goes through as before.
+    assert_eq!(bot_send(&app, &credential, &open, "scheduled summary").await, StatusCode::OK);
+    assert_eq!(bot_reply(&app, &credential, &open, "empty names none", Some("")).await, StatusCode::OK);
+    assert_eq!(bot_reply(&app, &credential, &open, "uncalled answer", Some(&uncalled)).await, StatusCode::OK);
+    let (_, history) = request(&app, Method::GET, &format!("/messages/{open}"), &owner_credential, json!(null)).await;
+    let own = history["messages"].as_array().unwrap().iter()
+        .find(|m| m["content"] == "scheduled summary").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(bot_reply(&app, &credential, &open, "answer to itself", Some(&own)).await, StatusCode::OK);
+
+    // Made up, deleted, or of another room: one refusal, the same as without the exception.
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for trigger in ["msg_does_not_exist", &removed, &foreign] {
+        let (status, body) = request(&app, Method::POST, "/bot/send-message", &credential,
+            json!({"channel_id":open, "content":"answer to nothing", "replyTo":trigger})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{trigger}: {body}");
+        assert!(body.to_string().contains("The trigger message is not in this channel"), "{trigger}: {body}");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq, "a refused answer was stored");
+}
+
 /// A revoke holds the membership writer. A bot post and an unprompted
 /// allow that arrive during it wait for it, then see the bot removed.
 #[tokio::test]
@@ -2259,4 +2309,427 @@ async fn a_bot_refused_a_page_delete_does_not_wait_behind_a_queued_bot_rotation(
         .unwrap()
         .expect("the other bot is rotated");
     assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
+}
+
+/// Every route a bot reads a room's content through. A room belongs in
+/// `GET /bot/rooms` exactly when these open for the bot.
+fn content_reads(room: &str) -> [String; 4] {
+    [
+        format!("/messages/{room}"),
+        format!("/projects/{room}/tasks"),
+        format!("/wiki/{room}/pages"),
+        format!("/forum/{room}/threads"),
+    ]
+}
+
+/// GET /bot/rooms gives a bot key the community rooms that key can open now,
+/// by the decision the content routes use, and says nothing about the DMs and
+/// groups the bot is in.
+#[tokio::test]
+async fn a_bot_key_lists_exactly_the_community_rooms_it_can_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("rooms-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("rooms-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("rooms-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let list = || request(&app, Method::GET, "/bot/rooms", &credential, json!(null));
+
+    // For bot keys only: a person, the owner included, is refused.
+    for person in [owner, member] {
+        let (status, body) = request(&app, Method::GET, "/bot/rooms", &jwt(&state, person), json!(null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.get("rooms").is_none(), "{body}");
+    }
+    assert_eq!(
+        request(&app, Method::GET, "/bot/rooms", "Bot wrong", json!(null)).await.0,
+        StatusCode::UNAUTHORIZED,
+    );
+
+    // The bot is in every room but `closed`. Two of its rooms refuse it all
+    // the same: one asks for a role it does not hold, one banned it.
+    let mut rooms = std::collections::BTreeMap::new();
+    for (name, kind) in [
+        ("cards", ChannelKind::Planning),
+        ("chat", ChannelKind::Text),
+        ("ideas", ChannelKind::Forum),
+        ("quiet", ChannelKind::Text),
+        ("closed", ChannelKind::Text),
+        ("staff", ChannelKind::Text),
+        ("banned", ChannelKind::Text),
+    ] {
+        let id = state.wdb.create_channel(name, kind, owner, false).await.unwrap();
+        if name != "closed" {
+            state.wdb.add_channel_member(&id, bot, MemberRole::Member).await.unwrap();
+        }
+        rooms.insert(name, id);
+    }
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/server-center/channel-gates/{}", rooms["staff"]),
+        &owner_credential,
+        json!({"minRole": "moderator"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let restrictions = state.get_blacklist().await.unwrap();
+    restrictions.restrict_channel(&rooms["banned"], bot as i64, "contract ban", None).await.unwrap();
+    // A timeout stops posting, not reading: the room stays listed.
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    restrictions.restrict_channel(&rooms["quiet"], bot as i64, "contract timeout", Some(until)).await.unwrap();
+
+    let entry = |name: &str, kind: &str| json!({"id":rooms[name], "name":name, "kind":kind});
+    let (status, listed) = list().await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let mut expected = vec![
+        entry("cards", "planning"),
+        entry("chat", "text"),
+        entry("ideas", "forum"),
+        entry("quiet", "text"),
+    ];
+    expected.sort_by_key(|room| room["id"].as_str().unwrap().to_owned());
+    let mut found = listed["rooms"].as_array().unwrap().clone();
+    found.sort_by_key(|room| room["id"].as_str().unwrap().to_owned());
+    assert_eq!(found, expected);
+    assert_eq!(listed["bot"], json!({"id":bot, "username":"rooms-bot"}));
+
+    // The list and the content routes give one answer for every room.
+    for (name, id) in &rooms {
+        let shown = found.iter().any(|room| room["id"] == id.as_str());
+        for path in content_reads(id) {
+            let (status, body) = request(&app, Method::GET, &path, &credential, json!(null)).await;
+            // Only a Project room holds cards; elsewhere an admitted bot is told so.
+            let expected = match (shown, path.ends_with("/tasks") && *name != "cards") {
+                (false, _) => StatusCode::FORBIDDEN,
+                (true, true) => StatusCode::BAD_REQUEST,
+                (true, false) => StatusCode::OK,
+            };
+            assert_eq!(status, expected, "{name} {path}: {body}");
+        }
+    }
+
+    // A DM or group with the bot changes no byte of the answer.
+    for kind in [ChannelKind::Dm, ChannelKind::GroupDm] {
+        let private = state.wdb.create_channel("private", kind, member, false).await.unwrap();
+        for user in [member, bot] {
+            state.wdb.add_channel_member(&private, user, MemberRole::Member).await.unwrap();
+        }
+        assert_eq!(
+            request(&app, Method::GET, &format!("/messages/{private}"), &credential, json!(null)).await.0,
+            StatusCode::OK,
+            "the bot really is in this {kind:?}",
+        );
+        assert_eq!(list().await, (StatusCode::OK, listed.clone()), "{kind:?}");
+    }
+
+    // The owner takes the bot out of a room: it is gone from the next answer.
+    assert_eq!(
+        request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            json!({"botUserId":bot, "channelId":rooms["chat"], "allow":false})).await.0,
+        StatusCode::OK,
+    );
+    let (_, after) = list().await;
+    let ids: Vec<&str> = after["rooms"].as_array().unwrap().iter().map(|room| room["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 3, "{after}");
+    assert!(!ids.contains(&rooms["chat"].as_str()), "{after}");
+
+    assert!(state.bot_registry.disable(bot).await.unwrap());
+    assert_eq!(list().await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// The key is checked again after the wait for the membership gate, so a key
+/// the owner replaced meanwhile gets no list. Once it holds the key, the list
+/// must not take the bot registry lock again: a rotation queued on the held
+/// key would stop both for ever.
+#[tokio::test]
+async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("wait-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("wait-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let room = state.wdb.create_channel("gated", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, bot, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    // A role rule makes the room decision ask whether the account is a bot.
+    let (status, body) = request(&app, Method::PUT, &format!("/server-center/channel-gates/{room}"),
+        &jwt(&state, owner), json!({"minRole": "member"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let send = |credential: String| {
+        let app = app.clone();
+        tokio::spawn(async move { request(&app, Method::GET, "/bot/rooms", &credential, json!(null)).await })
+    };
+
+    let membership = state.membership_gate.write().await;
+    let pending = send(format!("Bot {token}"));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!pending.is_finished(), "the list did not wait for the membership gate");
+    let token = tokio::time::timeout(std::time::Duration::from_secs(5), state.bot_registry.rotate(bot))
+        .await
+        .expect("the list held its key while it waited for the membership gate")
+        .unwrap()
+        .unwrap();
+    drop(membership);
+    let (status, body) = pending.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+    // Let the list take one blacklist read per step until it waits there while
+    // it holds the key, queue a rotation behind that key, then let go. If the list
+    // took the registry lock again from here on, it would wait for the rotation,
+    // which waits for it.
+    let mut parked = state.blacklist.write().await;
+    let pending = send(format!("Bot {token}"));
+    let mut steps = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!pending.is_finished(), "the list finished before it could be parked");
+        if state.bot_registry.credential_write_blocked() {
+            break;
+        }
+        steps += 1;
+        assert!(steps < 100, "the list never waited while holding its key");
+        let next = state.blacklist.write();
+        tokio::pin!(next);
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        drop(parked);
+        parked = next.await;
+    }
+    let rotation = {
+        let state = state.clone();
+        tokio::spawn(async move { state.bot_registry.rotate(bot).await })
+    };
+    // A new reader queues only once the rotation waits behind the held key.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let reader = state.bot_registry.authenticate("wbt_queue_probe");
+            tokio::pin!(reader);
+            if futures::poll!(reader.as_mut()).is_pending() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the rotation never queued behind the held key");
+    drop(parked);
+    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(5), pending)
+        .await
+        .expect("the room list hung behind a key rotation")
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rooms"][0]["id"], room.as_str(), "{body}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+        .await
+        .expect("the rotation hung behind the room list")
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+struct AuditFixture {
+    dir: tempfile::TempDir,
+    state: Arc<AppState>,
+    app: Router,
+    owner: String,
+    member: String,
+    bot: u64,
+    bot_key: String,
+    owner_id: u64,
+    member_id: u64,
+    granted: String,
+    dm: String,
+    group: String,
+}
+
+/// An owner, a member and a bot that share one room, one DM and one group.
+async fn audit_fixture() -> AuditFixture {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner_id = state.wdb.create_user("log-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner_id).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner_id as i64);
+    let member_id = state.wdb.create_user("log-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("logbot", Some("logbot"), "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let granted = state.wdb.create_channel("granted", ChannelKind::Text, owner_id, false).await.unwrap();
+    let dm = state.wdb.create_channel("dm-log", ChannelKind::Dm, member_id, false).await.unwrap();
+    let group = state.wdb.create_channel("secret circle", ChannelKind::GroupDm, member_id, false).await.unwrap();
+    for room in [&granted, &dm, &group] {
+        for user in [member_id, bot] {
+            state.wdb.add_channel_member(room, user, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    AuditFixture { owner: jwt(&state, owner_id), member: jwt(&state, member_id), bot_key: format!("Bot {token}"), dir, state, app, bot, owner_id, member_id, granted, dm, group }
+}
+
+impl AuditFixture {
+    async fn log(&self) -> Value {
+        let (status, log) = request(&self.app, Method::GET, &format!("/bot/audit?botUserId={}", self.bot), &self.owner, json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{log}");
+        log
+    }
+    fn file(&self) -> Vec<u8> {
+        std::fs::read(self.dir.path().join("bot_audit.jsonl")).unwrap()
+    }
+    fn lines(&self) -> Vec<Value> {
+        String::from_utf8(self.file()).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["botUserId"] == json!(self.bot)).collect()
+    }
+}
+
+fn timeless(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    entry.as_object_mut().unwrap().remove("atMicros");
+    entry
+}
+
+/// The owner is not in the DMs and groups a bot is in. The log they read says
+/// that something happened in a private chat and not in which.
+#[tokio::test]
+async fn bot_audit_says_only_private_chat_unless_ids_are_kept() {
+    let s = audit_fixture().await;
+    let mut secret = vec![s.dm.clone(), s.group.clone()];
+    let mut dm_trigger = String::new();
+    for room in [&s.granted, &s.dm, &s.group] {
+        // The posts into the DM and group are written directly, as people's
+        // clients send encrypted there; the bot's answers use its own route.
+        let call = s.state.wdb.send_message(room, s.member_id, "@logbot hello", false, &[]).await.unwrap();
+        let _ = bot_reply(&s.app, &s.bot_key, room, "answer", Some(&call)).await;
+        if room != &s.granted { secret.push(call.clone()); }
+        if room == &s.dm { dm_trigger = call; }
+    }
+    assert_eq!(bot_reply(&s.app, &s.bot_key, &s.group, "uncalled", None).await, StatusCode::FORBIDDEN);
+    assert_eq!(bot_reply(&s.app, &s.bot_key, &s.granted, "crossed", Some(&dm_trigger)).await, StatusCode::FORBIDDEN);
+    let bytes = s.file();
+    secret.extend(s.lines().iter().filter(|line| [&s.dm, &s.group].contains(&&line["channelId"].as_str().unwrap_or("").to_owned()))
+        .filter_map(|line| line["messageId"].as_str().map(str::to_owned)));
+
+    let check_masked = |log: &Value| {
+        assert_eq!(log["privateChatIds"], "masked");
+        for id in &secret {
+            assert!(!log.to_string().contains(id.as_str()), "{id} is named: {log}");
+        }
+        let entries = log["entries"].as_array().unwrap();
+        let private: Vec<&Value> = entries.iter().filter(|entry| entry["privateChat"] == json!(true)).collect();
+        assert_eq!(private.len(), 3, "{log}");
+        for entry in &private {
+            assert!(entry.as_object().unwrap().keys().all(|key| ["atMicros", "botUserId", "event", "actorUserId", "reason", "privateChat"].contains(&key.as_str())), "{entry}");
+        }
+        assert_eq!(timeless(private[0]), timeless(private[1]), "a DM and a group look the same");
+        let ordinary: Vec<&Value> = entries.iter().filter(|entry| entry["channelId"] == json!(s.granted)).collect();
+        assert_eq!(ordinary.len(), 2);
+        assert!(ordinary[0]["messageId"].is_string() && ordinary[0]["replyTo"].is_string());
+        assert_eq!((&ordinary[1]["replyToPrivateChat"], ordinary[1].get("replyTo")), (&json!(true), None));
+    };
+    check_masked(&s.log().await);
+
+    let settings = s.dir.path().join("admin_policies.json");
+    std::fs::write(&settings, r#"{"bot_activity_log":{"keepPrivateChatIds":true}}"#).unwrap();
+    let kept = s.log().await;
+    assert_eq!(kept["privateChatIds"], "kept");
+    assert_eq!(kept["entries"].as_array().unwrap(), &s.lines());
+
+    for odd in ["not json", "[]", r#"{"bot_activity_log":true}"#, r#"{"bot_activity_log":{}}"#,
+        r#"{"bot_activity_log":{"keepPrivateChatIds":"true"}}"#, r#"{"bot_activity_log":{"keepPrivateChatIds":1}}"#, r#"{"other":1}"#] {
+        std::fs::write(&settings, odd).unwrap();
+        assert!(!s.state.bot_log_keeps_private_chat_ids().await, "{odd}");
+        check_masked(&s.log().await);
+    }
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    check_masked(&s.log().await);
+    std::fs::remove_dir(&settings).unwrap();
+    assert_eq!(s.file(), bytes, "reading changes nothing in the file");
+    for credential in [&s.member, &s.bot_key] {
+        assert_eq!(request(&s.app, Method::GET, &format!("/bot/audit?botUserId={}", s.bot), credential, json!(null)).await.0, StatusCode::FORBIDDEN);
+    }
+}
+
+/// The owner can make the log record any id. What comes back must not say
+/// whether that chat exists.
+#[tokio::test]
+async fn bot_audit_gives_no_way_to_check_a_guessed_private_chat() {
+    use std::io::Write;
+    let s = audit_fixture().await;
+    let missing = "dm-user-901-user-902";
+    let real = s.state.wdb.create_channel("dm-other", ChannelKind::Dm, s.member_id, false).await.unwrap();
+    for id in [real.as_str(), missing] {
+        assert_eq!(bot_reply(&s.app, &s.bot_key, id, "let me in", None).await, StatusCode::FORBIDDEN);
+    }
+    for id in [real.as_str(), missing, s.group.as_str()] {
+        let (status, reply) = request(&s.app, Method::POST, "/bot/unprompted", &s.owner, json!({"botUserId":s.bot, "channelId":id, "allow":false})).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    let mut file = std::fs::OpenOptions::new().append(true).open(s.dir.path().join("bot_audit.jsonl")).unwrap();
+    for line in [
+        json!({"atMicros":1,"botUserId":s.bot,"event":"workspace_write","channelId":s.group,"boardId":format!("channel:{}", s.group)}),
+        json!({"atMicros":2,"botUserId":s.bot,"event":"post_refused","reason":format!("Not a member of {missing}")}),
+    ] {
+        writeln!(file, "{line}").unwrap();
+    }
+    let log = s.log().await;
+    for id in [real.as_str(), missing, "dm-user-", s.group.as_str()] {
+        assert!(!log.to_string().contains(id), "{id}: {log}");
+    }
+    let of = |event: &str| -> Vec<Value> { log["entries"].as_array().unwrap().iter().filter(|entry| entry["event"] == event).map(timeless).collect() };
+    let removed = of("unprompted_removed");
+    assert_eq!(removed.len(), 3);
+    assert!(removed.iter().all(|entry| entry == &removed[0]), "{removed:?}");
+    assert_eq!(of("workspace_write"), [json!({"botUserId":s.bot,"event":"workspace_write","privateChat":true})]);
+    assert_eq!(of("post_refused").last().unwrap()["reason"], "Not a member of a private chat");
+}
+
+#[tokio::test]
+async fn only_the_owner_switches_the_bot_log_between_privacy_and_record() {
+    let s = audit_fixture().await;
+    let path = "/admin/policies/bot_activity_log";
+    let admin_id = s.state.wdb.create_user("log-admin", None, "test-hash").await.unwrap();
+    s.state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": admin_id, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": s.owner_id,
+    })).await.unwrap();
+    let admin = jwt(&s.state, admin_id);
+    s.state.bot_policy.record(wabi_server::bot_policy::AuditEvent::new(s.bot, "post").channel(&s.dm)).await;
+    let settings = s.dir.path().join("admin_policies.json");
+    let (status, read) = request(&s.app, Method::GET, path, &admin, json!(null)).await;
+    assert_eq!((status, &read["config"]), (StatusCode::OK, &json!({"keepPrivateChatIds": false})), "{read}");
+    assert_eq!(request(&s.app, Method::GET, path, &s.member, json!(null)).await.0, StatusCode::FORBIDDEN);
+    for body in [json!({}), json!({"keepPrivateChatIds": true}), json!("garbage")] {
+        let (status, reply) = request(&s.app, Method::POST, path, &admin, body.clone()).await;
+        assert_eq!((status, reply["error"].as_str()), (StatusCode::FORBIDDEN, Some("Only the server owner can change this setting")), "{body}");
+        assert_eq!(request(&s.app, Method::POST, path, &s.member, body).await.0, StatusCode::FORBIDDEN);
+    }
+    for method in [Method::GET, Method::POST] {
+        assert_eq!(request(&s.app, method, path, &s.bot_key, json!({"keepPrivateChatIds": true})).await.0, StatusCode::UNAUTHORIZED);
+    }
+    for body in [json!({}), json!({"keepPrivateChatIds": "yes"}), json!({"keepPrivateChatIds": true, "x": 1})] {
+        assert_eq!(request(&s.app, Method::POST, path, &s.owner, body).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert!(!settings.exists(), "nothing was written");
+
+    std::fs::write(&settings, r#"{"translator_assist":{"communityTranslatorUrl":"","label":"kept"}}"#).unwrap();
+    let (status, reply) = request(&s.app, Method::POST, path, &s.owner, json!({"keepPrivateChatIds": true})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let stored: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(stored["translator_assist"]["label"], "kept");
+    assert_eq!((&stored["bot_activity_log"]["keepPrivateChatIds"], &stored["bot_activity_log"]["changedBy"]), (&json!(true), &json!(s.owner_id)));
+    assert!(stored["bot_activity_log"]["changedAt"].is_string());
+    let log = s.log().await;
+    assert!(log["privateChatIds"] == "kept" && log.to_string().contains(&s.dm), "{log}");
+    assert_eq!(request(&s.app, Method::POST, path, &s.owner, json!({"keepPrivateChatIds": false})).await.0, StatusCode::OK);
+    assert_eq!(s.log().await["privateChatIds"], "masked");
+
+    std::fs::write(&settings, "not-json").unwrap();
+    assert_eq!(request(&s.app, Method::POST, path, &s.owner, json!({"keepPrivateChatIds": true})).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(request(&s.app, Method::GET, path, &s.owner, json!(null)).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(std::fs::read(&settings).unwrap(), b"not-json");
+    assert_eq!(s.log().await["privateChatIds"], "masked");
 }

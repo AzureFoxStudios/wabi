@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './payments.css';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '../components/BaseModal.svelte';
 	import { getAuthToken } from '$lib/authSession';
@@ -150,6 +151,7 @@
 </script>
 
 <BaseModal
+	padded
 	{isOpen}
 	onClose={onClose}
 	width="820px"
@@ -157,18 +159,18 @@
 	title={$_('payment_history.title')}
 	subtitle={$_('payment_history.subtitle')}
 >
-	<div class="sheet-body">
-		<div class="actions">
-			<button class="action" onclick={() => void loadHistory()} disabled={loading}>
+	<div class="pay">
+		<div class="buttons">
+			<button class="w-btn w-btn--quiet" onclick={() => void loadHistory()} disabled={loading}>
 				{loading ? $_('donation_config.refreshing') : $_('yt.refresh')}
 			</button>
-			<button class="action" onclick={exportJson} disabled={intents.length === 0}>
+			<button class="w-btn w-btn--quiet" onclick={exportJson} disabled={intents.length === 0}>
 				{$_('payment_history.export_json')}
 			</button>
-			<button class="action" onclick={exportCsv} disabled={intents.length === 0}>
+			<button class="w-btn w-btn--quiet" onclick={exportCsv} disabled={intents.length === 0}>
 				{$_('payment_history.export_csv')}
 			</button>
-			<button class="action primary" onclick={() => onCreatePayment?.()}>
+			<button class="w-btn w-btn--primary last" onclick={() => onCreatePayment?.()}>
 				{$_('payment_sheet.new_request')}
 			</button>
 		</div>
@@ -178,7 +180,7 @@
 		{/if}
 
 		{#if error}
-			<p class="error">{error}</p>
+			<p class="error" role="alert">{error}</p>
 		{/if}
 
 		{#if !loading && !error && intents.length === 0}
@@ -187,225 +189,50 @@
 
 		{#if intents.length > 0}
 			<p class="hint">{intents.length === 1 ? $_('payment_history.loaded_one') : $_('payment_history.loaded_many', { values: { count: intents.length } })}</p>
-			<div class="history-list">
 				{#each intents as intent (intent.intentId)}
-					<div class="history-card">
-						<div class="history-header">
+					<div class="block">
+						<div class="head">
 							<div>
-								<h3>{formatMinorAmount(intent.amountMinor, intent.currency)}</h3>
-								<p class="history-meta">
+								<h3 class="sum">{formatMinorAmount(intent.amountMinor, intent.currency)}</h3>
+								<p class="meta">
 									{intent.providerName} · {formatDate(intent.createdAt)}
 								</p>
 							</div>
-							<span class="status-pill status-{intent.status}">{getPaymentIntentStatusLabel(intent)}</span>
+							<span class="state state-{intent.status}">{getPaymentIntentStatusLabel(intent)}</span>
 						</div>
 						{#if getPaymentIntentStatusHelp(intent)}
 							<p class="hint">{getPaymentIntentStatusHelp(intent)}</p>
 						{/if}
 
-						<div class="history-grid">
+						<div class="grid">
 							<div>
-								<span class="label">{$_('payment_history.intent')}</span>
+								<small>{$_('payment_history.intent')}</small><br />
 								<code>{intent.intentId}</code>
 							</div>
 							<div>
-								<span class="label">{$_('donation_config.country')}</span>
+								<small>{$_('donation_config.country')}</small><br />
 								<span>{intent.countryCode || $_('payment_intent.na')}</span>
 							</div>
 							<div>
-								<span class="label">{$_('payment_history.reference')}</span>
+								<small>{$_('payment_history.reference')}</small><br />
 								<span>{intent.customerRef || $_('payment_intent.na')}</span>
 							</div>
 							<div>
-								<span class="label">{$_('payment_history.verification')}</span>
+								<small>{$_('payment_history.verification')}</small><br />
 								<span>{getPaymentVerificationLabel(intent)}</span>
 							</div>
 						</div>
 
 						{#if intent.description}
-							<p class="history-copy">{intent.description}</p>
+							<p class="hint emphasis">{intent.description}</p>
 						{/if}
 
 						{#if intent.failureMessage}
-							<p class="error">{intent.failureMessage}</p>
+							<p class="error" role="alert">{intent.failureMessage}</p>
 						{/if}
 					</div>
 				{/each}
-			</div>
 		{/if}
 	</div>
 </BaseModal>
 
-<style>
-	.sheet-body {
-		padding: 0.75rem 1.5rem 1.5rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.9rem;
-	}
-
-	.actions {
-		display: flex;
-		gap: 0.6rem;
-		flex-wrap: wrap;
-	}
-
-	.action {
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.18));
-		border-radius: var(--radius-md, 0.55rem);
-		background: var(--surface-button, rgba(255, 255, 255, 0.04));
-		color: var(--text-heading);
-		padding: 0.5rem 0.8rem;
-		cursor: pointer;
-		font-size: 0.86rem;
-		transition: background var(--duration-fast, 150ms) var(--ease-out, ease-out),
-			border-color var(--duration-fast, 150ms) var(--ease-out, ease-out),
-			transform var(--duration-fast, 150ms) var(--ease-out, ease-out);
-	}
-
-	.action:hover:not(:disabled) {
-		background: var(--surface-hover, rgba(255, 255, 255, 0.08));
-		border-color: rgba(255, 255, 255, 0.3);
-	}
-
-	.action:active:not(:disabled) {
-		transform: scale(0.98);
-	}
-
-	.action:focus-visible {
-		outline: 2px solid rgba(0, 210, 255, 0.55);
-		outline-offset: 2px;
-	}
-
-	.action.primary {
-		background: rgba(0, 210, 255, 0.18);
-		border-color: rgba(0, 210, 255, 0.45);
-	}
-
-	.action.primary:hover:not(:disabled) {
-		background: rgba(0, 210, 255, 0.28);
-	}
-
-	.action:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-	}
-
-	.hint {
-		margin: 0;
-		font-size: 0.84rem;
-		color: var(--text-secondary);
-	}
-
-	.error {
-		margin: 0;
-		color: var(--color-danger, #ef4444);
-		font-size: 0.84rem;
-	}
-
-	.history-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.8rem;
-	}
-
-	.history-card {
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.13));
-		border-radius: var(--radius-lg, 0.75rem);
-		padding: 0.9rem;
-		background: var(--surface-raised, rgba(255, 255, 255, 0.03));
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-		transition: border-color var(--duration-fast, 150ms) var(--ease-out, ease-out);
-	}
-
-	.history-card:hover {
-		border-color: rgba(255, 255, 255, 0.22);
-	}
-
-	.history-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		gap: 1rem;
-	}
-
-	.history-header h3 {
-		margin: 0;
-		font-size: 1rem;
-	}
-
-	.history-meta {
-		margin: 0.2rem 0 0;
-		font-size: 0.82rem;
-		color: var(--text-secondary);
-	}
-
-	.history-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0.75rem;
-	}
-
-	.history-grid div {
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-		font-size: 0.84rem;
-	}
-
-	.label {
-		color: var(--text-secondary);
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		font-size: 0.74rem;
-	}
-
-	.history-copy {
-		margin: 0;
-		font-size: 0.88rem;
-		color: var(--text-heading);
-	}
-
-	.status-pill {
-		font-size: 0.78rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		padding: 0.22rem 0.46rem;
-		border-radius: 999px;
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.2));
-		white-space: nowrap;
-	}
-
-	.status-succeeded {
-		color: var(--color-success, #00ff7f);
-		border-color: rgba(105, 224, 147, 0.45);
-	}
-
-	.status-failed,
-	.status-expired,
-	.status-disputed,
-	.status-canceled {
-		color: var(--color-danger, #ef4444);
-		border-color: rgba(255, 133, 133, 0.45);
-	}
-
-	.status-pending,
-	.status-draft,
-	.status-refunded {
-		color: var(--color-info, #00bfff);
-		border-color: rgba(140, 199, 255, 0.45);
-	}
-
-	@media (max-width: 760px) {
-		.history-header {
-			flex-direction: column;
-			align-items: flex-start;
-		}
-
-		.history-grid {
-			grid-template-columns: 1fr;
-		}
-	}
-</style>

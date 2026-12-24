@@ -34,8 +34,10 @@ use wabidb::projections::query::QueryableProjection;
 use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 
 pub(crate) mod friends;
+pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
+mod message_writes;
 mod messages_page;
 pub(crate) mod project_tasks;
 pub(crate) mod project_runs;
@@ -55,7 +57,34 @@ pub struct WdbAdapter {
     pub(crate) project_run_write: tokio::sync::Mutex<()>,
     project_task_write: tokio::sync::Mutex<()>,
     wiki_write: tokio::sync::Mutex<()>,
+    /// Edit, delete and pin each read a message record and write it back
+    /// whole; without this one of two at the same moment would undo the other.
+    message_rewrite: tokio::sync::Mutex<()>,
+    /// Per room somebody asked about, the messages that may be pinned (`pinned_messages`).
+    pin_lists: std::sync::Mutex<std::collections::HashMap<String, messages_page::PinList>>,
     payment_write: tokio::sync::Mutex<()>,
+    /// Adding, removing and arranging album items, each of which stores whole
+    /// records. Held only around one write; nothing else is asked for under it
+    /// but `upload_writes`.
+    album_item_write: tokio::sync::Mutex<()>,
+    /// Per room, the earliest date something new may get (`now_in`).
+    clock_floor: std::sync::OnceLock<ClockFloor>,
+    pub(crate) upload_writes: crate::upload_uses::UploadWrites,
+}
+
+type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
+
+impl WdbAdapter {
+    /// Set once, when the server starts (`ConversationHidden::first_free_micros`).
+    pub fn set_clock_floor(&self, floor: ClockFloor) {
+        let _ = self.clock_floor.set(floor);
+    }
+
+    /// The date for something new in this room: the clock, and later than that
+    /// only in a DM that was deleted while the clock was ahead.
+    pub fn now_in(&self, channel_id: &str) -> i64 {
+        now_micros().max(self.clock_floor.get().map_or(0, |floor| floor(channel_id)))
+    }
 }
 
 fn changes_roster(event_type: &str) -> bool {
@@ -111,10 +140,12 @@ impl WdbAdapter {
             location: "wabidb root key resolution".into(),
             detail: format!("failed to resolve bootstrap root key: {e}"),
         })?;
-        Ok(WabiDbConfig::new(
+        let mut config = WabiDbConfig::new(
             data_dir.to_path_buf(),
             wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
-        ))
+        );
+        config.accept_unmatched_root_key = crate::secrets::accepts_lost_root_key();
+        Ok(config)
     }
 
     /// Open the engine at the given data dir with the resolved bootstrap key.
@@ -165,7 +196,13 @@ impl WdbAdapter {
                 reason: "invalid node ID".into(),
             });
         }
-        let engine = WabiDbEngine::open_with_modules(config, node_id, modules).await?;
+        let data_dir = config.data_dir.clone();
+        let engine = match WabiDbEngine::open_with_modules(config, node_id, modules).await {
+            Err(WabiError::WrongRootKey { .. }) => {
+                return Err(WabiError::WrongRootKey { explanation: crate::secrets::explain_wrong_root_key(&data_dir).await });
+            }
+            opened => opened?,
+        };
         Ok(Self {
             engine: Arc::new(engine),
             group_creation_write: tokio::sync::Mutex::new(()),
@@ -173,7 +210,12 @@ impl WdbAdapter {
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
+            message_rewrite: tokio::sync::Mutex::new(()),
+            pin_lists: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
+            album_item_write: Default::default(),
+            clock_floor: std::sync::OnceLock::new(),
+            upload_writes: Default::default(),
         })
     }
 
@@ -338,6 +380,11 @@ impl WdbAdapter {
         self.engine.projection_state().lookalike_names_refused()
     }
 
+    /// The rule a new account name meets, for a check before the write.
+    pub fn name_rule(&self) -> wabidb::projections::users::NameRule {
+        wabidb::projections::users::NameRule::current(&self.engine.projection_state())
+    }
+
     /// Choose whether look-alike account names are refused; exact copies are
     /// refused either way.
     pub fn set_lookalike_names_refused(&self, refuse: bool) {
@@ -445,6 +492,9 @@ impl WdbAdapter {
         let event_type_owned = event_type.to_string();
         let stream_id_for_cmd = stream_id.clone();
         let plaintext_for_cmd = plaintext;
+        // Held until the write is saved, so a delete that is closing one of the
+        // files named here sees this use.
+        let _names_upload = self.upload_writes.begin(event_type, &plaintext_for_cmd).await;
         // Ensure the stream has an encryption key (derived from bootstrap key).
         self.engine
             .get_or_create_stream_key(&stream_id_for_cmd)
@@ -471,7 +521,9 @@ impl WdbAdapter {
         if roster_change {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
+        let storing = crate::room_news::concerns(event_type).then(crate::room_news::Storing::begin);
         let outcome = self.engine.run_command(cmd).await;
+        drop(storing);
         if roster_change {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
@@ -555,43 +607,8 @@ impl WabiStore for WdbAdapter {
         is_spoiler: bool,
         files: &[wabidb::projections::messages::FileAttachmentRecord],
     ) -> Result<String> {
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        self.require_local_room_owner(channel_id, "send_message")?;
-        let idem = format!("send_message:{}:{}", channel_id, uuid::Uuid::new_v4());
-        // Canonical wire/DB id: UUID. Must be stamped into the record BEFORE
-        // commit so projection, session_messages, and socket emits agree.
-        // Using only commit_seq caused client keyed {#each} collapses when
-        // ids collided ("new message eats old").
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        let record = MessageRecord {
-            message_id: message_id.clone(),
-            channel_id: channel_id.to_string(),
-            author_user_id: user_id,
-            author_device_id: String::new(),
-            created_at_micros: now_micros(),
-            encrypted_body_ref: content.to_string(),
-            idempotency_key: Some(idem.clone()),
-            edit_history: vec![],
-            edited_at_micros: None,
-            is_deleted: false,
-            is_spoiler,
-            files: files.to_vec(),
-        };
-        let payload = encode_record(&record);
-        let _seq = self
-            .run_room(
-                channel_id,
-                user_id,
-                "send_message",
-                channel_id.to_string(),
-                "message_created",
-                1, // 1 = channel
-                payload,
-                true,
-                Some(idem),
-            )
-            .await?;
-        Ok(message_id)
+        self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default())
+            .await
     }
 
     async fn create_user(
@@ -659,7 +676,9 @@ impl WabiStore for WdbAdapter {
             payload.insert("name".to_string(), name.clone());
         }
         if let Some(desc) = patch.get("description") {
-            payload.insert("description".to_string(), desc.clone());
+            let mut desc = desc.clone();
+            crate::upload_uses::plain_message_addresses(&mut desc);
+            payload.insert("description".to_string(), desc);
         }
         if let Some(force) = patch.get("force_spoiler") {
             payload.insert("force_spoiler".to_string(), force.clone());
@@ -1322,6 +1341,7 @@ impl WabiStore for WdbAdapter {
 
     async fn delete_message(&self, message_id: &str, actor_user_id: u64) -> Result<()> {
         use wabidb::projections::messages::{encode_record, MessageRecord};
+        let _rewrite = self.message_rewrite.lock().await;
         if let Some(mut m) = self.get_message_typed(message_id).await? {
             self.require_local_room_owner(&m.channel_id, "delete_message")?;
             m.is_deleted = true;
@@ -1357,9 +1377,16 @@ impl WabiStore for WdbAdapter {
         new_content: &str,
     ) -> Result<()> {
         use wabidb::projections::messages::{encode_record, MessageRecord};
+        let _rewrite = self.message_rewrite.lock().await;
         if let Some(mut m) = self.get_message_typed(message_id).await? {
+            if m.is_deleted {
+                // Rewriting the record would bring a deleted message back.
+                return Err(WabiError::NotFound { what: format!("message {message_id}") });
+            }
             self.require_local_room_owner(&m.channel_id, "edit_message")?;
             m.content = new_content.to_string();
+            // Marked places and pages are positions in the old text.
+            m.extras.entities_json = None;
             m.edited_at_micros = Some(now_micros());
             let record = MessageRecord::from(m);
             let payload = encode_record(&record);
@@ -1467,10 +1494,9 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
+    /// In this room or, for a voice room, in any voice room above it.
     async fn is_user_muted(&self, channel_id: &str, user_id: u64) -> Result<bool> {
-        wabidb::projections::voice_restrictions::is_muted(
-            self.engine.projection_state(), channel_id, user_id, now_micros(),
-        )
+        self.is_user_muted_in_lineage(&self.voice_lineage(channel_id).await?, user_id)
     }
 
     async fn deafen_user(
@@ -1524,10 +1550,9 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
+    /// In this room or, for a voice room, in any voice room above it.
     async fn is_user_deafened(&self, channel_id: &str, user_id: u64) -> Result<bool> {
-        wabidb::projections::voice_restrictions::is_deafened(
-            self.engine.projection_state(), channel_id, user_id,
-        )
+        self.is_user_deafened_in_lineage(&self.voice_lineage(channel_id).await?, user_id)
     }
 
     // ============================================================
@@ -2304,6 +2329,7 @@ impl WabiStore for WdbAdapter {
         name: &str,
         user_id: u64,
     ) -> Result<String> {
+        let name = &crate::upload_uses::plain_upload_text(name);
         use wabidb::projections::albums::{encode_record, AlbumRecord};
         if !matches!(scope_type, "channel" | "dm") {
             return Err(WabiError::Validation {
@@ -2311,7 +2337,7 @@ impl WabiStore for WdbAdapter {
                 reason: "unknown album scope".into(),
             });
         }
-        let now = now_micros();
+        let now = self.now_in(scope_id);
         let record = AlbumRecord {
             album_id: String::new(),
             scope_type: scope_type.to_string(),
@@ -2398,8 +2424,13 @@ impl WabiStore for WdbAdapter {
         mime: Option<&str>,
         user_id: u64,
     ) -> Result<String> {
-        use wabidb::projections::album_items::{encode_record, AlbumItemRecord};
+        let name = &crate::upload_uses::plain_upload_text(name);
+        let caption = caption.map(crate::upload_uses::plain_upload_text);
+        let caption = caption.as_deref();
+        use wabidb::projections::album_items::{self, encode_record, AlbumItemRecord};
+        let _writing = self.album_item_write.lock().await;
         let room_id = self.album_parent_room_id(album_id, "add_item")?;
+        let others = album_items::AlbumItemsProjection::list_items(self.engine.projection_state(), album_id, false)?;
         let now = now_micros();
         let record = AlbumItemRecord {
             item_id: String::new(),
@@ -2409,9 +2440,10 @@ impl WabiStore for WdbAdapter {
             size,
             mime: mime.map(String::from),
             caption: caption.map(String::from),
-            sort_order: 0,
+            sort_order: album_order::place_for_new(&others),
             created_at_micros: now,
             is_deleted: false,
+            added_by_user_id: Some(user_id),
         };
         let payload = encode_record(&record);
         let seq = self
@@ -2432,6 +2464,7 @@ impl WabiStore for WdbAdapter {
 
     async fn delete_item(&self, album_id: &str, item_id: &str, user_id: u64) -> Result<()> {
         use wabidb::projections::album_items::{self, encode_record};
+        let _writing = self.album_item_write.lock().await;
         let room_id = self.album_parent_room_id(album_id, "delete_item")?;
         let state = self.engine.projection_state();
         if let Some(mut record) =
@@ -2492,8 +2525,10 @@ impl WabiStore for WdbAdapter {
         slug: &str,
         order_index: i64,
     ) -> Result<String> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::wiki::{encode_record, WikiPageRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let slug = if slug.is_empty() {
             slugify_title(title)
         } else {
@@ -2539,6 +2574,8 @@ impl WabiStore for WdbAdapter {
         slug: &str,
         order_index: i64,
     ) -> Result<()> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::wiki::{
             self, encode_record, encode_revision_record, WikiPageRecord, WikiRevisionRecord,
         };
@@ -2735,8 +2772,11 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
         category: Option<&str>,
     ) -> Result<String> {
+        let title = title.map(crate::upload_uses::plain_upload_text);
+        let title = title.as_deref();
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = ForumPostRecord {
             post_id: String::new(),
             thread_id: String::new(),
@@ -2778,8 +2818,9 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
         tags: Option<&[String]>,
     ) -> Result<String> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = ForumPostRecord {
             post_id: String::new(),
             thread_id: thread_id.to_string(),
@@ -2824,6 +2865,9 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
         category: Option<&str>,
     ) -> Result<()> {
+        let title = title.map(crate::upload_uses::plain_upload_text);
+        let title = title.as_deref();
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{self, encode_record, ForumPostRecord};
         let state = self.engine.projection_state();
         let existing = forum::ForumProjection::get_post(&state, channel_id, thread_id, post_id)?;
@@ -3030,8 +3074,10 @@ impl WabiStore for WdbAdapter {
         severity: &str,
         reporter_user_id: u64,
     ) -> Result<String> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let description = &crate::upload_uses::plain_upload_text(description);
         use wabidb::projections::incidents::{encode_record, IncidentRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = IncidentRecord {
             incident_id: String::new(),
             channel_id: channel_id.to_string(),
@@ -3073,6 +3119,8 @@ impl WabiStore for WdbAdapter {
         assigned_user_id: Option<u64>,
         _actor_user_id: u64,
     ) -> Result<()> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let description = &crate::upload_uses::plain_upload_text(description);
         use wabidb::projections::incidents::{self, encode_record, IncidentRecord};
         let state = self.engine.projection_state();
         let existing =
@@ -3368,7 +3416,7 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
-    async fn delete_payment_user_block(&self, workspace_id: &str, user_id: i64) -> Result<()> {
+    async fn delete_payment_user_block(&self, workspace_id: &str, user_id: i64, actor_user_id: i64) -> Result<()> {
         use wabidb::projections::payments::{encode_record, PaymentDeleteKey};
         let key = PaymentDeleteKey {
             user_id,
@@ -3377,7 +3425,7 @@ impl WabiStore for WdbAdapter {
         };
         let payload = encode_record(&key);
         self.run(
-            user_id as u64,
+            actor_user_id as u64,
             "delete_payment_user_block",
             "payments".to_string(),
             "payment_user_block_deleted",
@@ -3715,6 +3763,7 @@ impl WabiStore for WdbAdapter {
         channel_id: i64,
         user_id: i64,
         scopes: &str,
+        created_at_micros: i64,
     ) -> Result<()> {
         use wabidb::projections::lore::{encode_token_record, LoreTokenRecord};
         let record = LoreTokenRecord {
@@ -3722,7 +3771,7 @@ impl WabiStore for WdbAdapter {
             channel_id,
             user_id,
             scopes: scopes.to_string(),
-            created_at_micros: now_micros(),
+            created_at_micros,
             revoked: false,
         };
         let payload = encode_token_record(&record);
@@ -3815,8 +3864,10 @@ impl WabiStore for WdbAdapter {
         is_wip: bool,
         author_user_id: u64,
     ) -> Result<String> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let caption = &crate::upload_uses::plain_upload_text(caption);
         use wabidb::projections::gallery::{encode_record, GalleryWorkRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = GalleryWorkRecord {
             work_id: String::new(),
             channel_id: channel_id.to_string(),
@@ -3857,6 +3908,8 @@ impl WabiStore for WdbAdapter {
         is_wip: bool,
         actor_user_id: u64,
     ) -> Result<()> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let caption = &crate::upload_uses::plain_upload_text(caption);
         use wabidb::projections::gallery::{self, encode_record, GalleryWorkRecord};
         let state = self.engine.projection_state();
         let existing = gallery::GalleryWorkProjection::get_work(&state, channel_id, work_id)?;
@@ -3957,7 +4010,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::gallery::{encode_feedback_record, GalleryFeedbackRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = GalleryFeedbackRecord {
             feedback_id: String::new(),
             work_id: work_id.to_string(),
@@ -4017,6 +4070,133 @@ impl WabiStore for WdbAdapter {
     }
 }
 
+/// A mute or deafen that staff put on somebody in a voice room also holds in the
+/// voice rooms under it (its breakout rooms). Nothing extra is stored: these walk
+/// the saved parent links and read the ordinary restriction rows.
+impl WdbAdapter {
+    /// `channel_id`, then the voice rooms above it, nearest first. A folder is
+    /// not a voice room and ends the walk. A missing room or a loop above a
+    /// voice room is an error, which every caller answers with a refusal.
+    pub async fn voice_lineage(&self, channel_id: &str) -> Result<Vec<String>> {
+        use wabidb::domain::ChannelKind::Voice;
+        let broken = |detail: &str| wabidb::error::WabiError::Corrupt {
+            location: "voice rooms".into(),
+            detail: detail.into(),
+        };
+        let mut lineage = vec![channel_id.to_owned()];
+        let mut current = self.get_channel(channel_id).await?;
+        while let Some(room) = current.filter(|room| room.channel_kind == Voice) {
+            let Some(parent_id) = room.parent_id else { break };
+            let parent = self.get_channel(&parent_id).await?
+                .ok_or_else(|| broken("Voice parent is unavailable"))?;
+            if parent.channel_kind != Voice { break; }
+            if lineage.contains(&parent_id) { return Err(broken("Cyclic voice parent policy")); }
+            if lineage.len() >= 32 { return Err(broken("Voice parent policy exceeds depth limit")); }
+            lineage.push(parent_id);
+            current = Some(parent);
+        }
+        Ok(lineage)
+    }
+
+    /// The voice rooms under `channel_id`, nearest first, without itself.
+    pub async fn voice_descendants(&self, channel_id: &str) -> Result<Vec<String>> {
+        let rooms = self.list_channels(None).await?;
+        let mut found = vec![channel_id.to_owned()];
+        let mut next = 0;
+        while let Some(parent) = found.get(next).cloned() {
+            next += 1;
+            for room in &rooms {
+                if room.channel_kind == wabidb::domain::ChannelKind::Voice
+                    && room.parent_id.as_deref() == Some(parent.as_str())
+                    && !found.contains(&room.channel_id)
+                {
+                    found.push(room.channel_id.clone());
+                }
+            }
+        }
+        found.remove(0);
+        Ok(found)
+    }
+
+    pub fn is_user_muted_in_lineage(&self, lineage: &[String], user_id: u64) -> Result<bool> {
+        Ok(!self.muted_in(lineage, user_id)?.is_empty())
+    }
+
+    pub fn is_user_deafened_in_lineage(&self, lineage: &[String], user_id: u64) -> Result<bool> {
+        Ok(!self.deafened_in(lineage, user_id)?.is_empty())
+    }
+
+    /// The rooms of `lineage` in which a mute of `user_id` is in force. Every
+    /// row is read, so a damaged one is an error even beside a good one.
+    pub fn muted_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
+        let (state, now) = (self.engine.projection_state(), now_micros());
+        Self::rooms_where(lineage, |room| {
+            use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
+            if Self::is_owner_account(state, user_id) {
+                let own = state.get(MUTES, &encode_key(room, user_id)).and_then(|bytes| decode_mute(&bytes).ok());
+                if own.is_some_and(|row| Self::by_somebody_else(row.muted_by_user_id, user_id)) { return Ok(false); }
+            }
+            is_muted(state, room, user_id, now)
+        })
+    }
+
+    pub fn deafened_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
+        let state = self.engine.projection_state();
+        Self::rooms_where(lineage, |room| {
+            use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
+            if Self::is_owner_account(state, user_id) {
+                let own = state.get(DEAFENS, &encode_key(room, user_id)).and_then(|bytes| decode_deafen(&bytes).ok());
+                if own.is_some_and(|row| Self::by_somebody_else(row.deafened_by_user_id, user_id)) { return Ok(false); }
+            }
+            is_deafened(state, room, user_id)
+        })
+    }
+
+    /// The record names another account (0 is an old record without a name).
+    fn by_somebody_else(placed_by: u64, user_id: u64) -> bool {
+        placed_by != 0 && placed_by != user_id
+    }
+
+    /// What somebody else put on the owner before they became the owner holds
+    /// nothing. A record without a name, or a damaged one, still counts: the owner
+    /// lifts it.
+    fn is_owner_account(state: &wabidb::engine::locks::ProjectionState, user_id: u64) -> bool {
+        wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
+    }
+
+    fn rooms_where(lineage: &[String], holds: impl Fn(&str) -> Result<bool>) -> Result<Vec<String>> {
+        let mut rooms = Vec::new();
+        for room in lineage {
+            if holds(room)? { rooms.push(room.clone()); }
+        }
+        Ok(rooms)
+    }
+
+    /// Whether anybody at all is muted or deafened in one of these rooms.
+    pub async fn voice_restrictions_live_on(&self, channel_ids: &[String]) -> Result<bool> {
+        use wabidb::projections::voice_restrictions::{decode_deafen, decode_mute, DEAFENS, MUTES};
+        let (state, now) = (self.engine.projection_state(), now_micros());
+        // The key starts with the room's length and id; the person's id follows.
+        let on_one_of_them = |key: &[u8]| channel_ids.iter().any(|room| {
+            let mut prefix = (room.len() as u64).to_be_bytes().to_vec();
+            prefix.extend_from_slice(room.as_bytes());
+            key.starts_with(&prefix)
+        });
+        let mut live = Ok(false);
+        for index in [MUTES, DEAFENS] {
+            state.for_each(index, |key, bytes| {
+                if !matches!(live, Ok(false)) || !on_one_of_them(key) { return; }
+                live = if index == MUTES {
+                    decode_mute(bytes).map(|row| row.until_micros == i64::MAX || row.until_micros > now)
+                } else {
+                    decode_deafen(bytes).map(|_| true)
+                };
+            });
+        }
+        live
+    }
+}
+
 impl WdbAdapter {
     /// Parent authority is part of the initial durable channel event. A crash
     /// cannot expose an ungated ordinary room before sidecar policy is copied.
@@ -4024,7 +4204,7 @@ impl WdbAdapter {
         self.create_channel_with_parent(name, wabidb::domain::ChannelKind::Voice, owner_user_id, false, Some(parent)).await
     }
 
-    async fn create_channel_with_parent(
+    pub(crate) async fn create_channel_with_parent(
         &self,
         name: &str,
         channel_kind: wabidb::domain::ChannelKind,

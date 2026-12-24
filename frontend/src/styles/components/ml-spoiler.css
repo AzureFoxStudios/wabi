@@ -5,41 +5,30 @@
 
 
 
-	/* Spoiler styles */
-	.spoiler {
+	/* Hidden words: a plain block in their place. A blur spread over the words beside it. */
+	.spoiler:not(img, video) {
+		border-radius: var(--radius-sm);
+		background: var(--w-line-strong);
+		color: transparent;
+		cursor: pointer;
+	}
+	.spoiler:not(img, video) * {
+		visibility: hidden;
+	}
+	.spoiler:is(img, video) {
 		filter: blur(20px);
 		cursor: pointer;
-		position: relative;
-		transition: filter var(--duration-normal) ease;
 	}
 
 
-	.spoiler::before {
-		content: 'SPOILER - Click to reveal';
-		position: absolute;
-		top: 50%;
-		left: 50%;
-		transform: translate(-50%, -50%);
-		background: rgba(0, 0, 0, var(--opacity-heavy));
-		color: var(--text-heading);
-		padding: 0.5rem 1rem;
-		border-radius: var(--radius-sm);
-		font-size: var(--text-base);
-		font-weight: 600;
-		white-space: nowrap;
-		pointer-events: none;
-		z-index: var(--z-base);
-	}
-
-
-	.spoiler.revealed {
+	.spoiler.spoiler.revealed {
 		filter: none;
+		background: var(--w-sink);
+		color: inherit;
 		cursor: default;
 	}
-
-
-	.spoiler.revealed::before {
-		display: none;
+	.spoiler.spoiler.revealed * {
+		visibility: visible;
 	}
 
 

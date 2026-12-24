@@ -1,4 +1,5 @@
 	<script lang="ts">
+	import { takeRegisterRequest } from '$lib/guestClosing';
 	import HostLink from './HostLink.svelte';
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -12,23 +13,29 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { isCurrentTailcatProxy, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { describeConnectionFailure, isNetworkFailure } from '$lib/connectionDiagnostics';
-	import { brandName, selectBrandConfig } from '$lib/branding';
+	import { brandConfig, brandName, selectBrandConfig, smallBrandLogo } from '$lib/branding';
 	import { currentSavedServer } from '$lib/savedServerStore';
 	import LaunchPanel from '$lib/components/login/LaunchPanel.svelte';
-	import LoginQRModal from '$lib/components/login/LoginQRModal.svelte';
+	import OwnerRecovery from '$lib/components/login/OwnerRecovery.svelte';
 	import LoginConnectionPrompt from '$lib/components/login/LoginConnectionPrompt.svelte';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
 	import { buildLaunchPageStyles, hasOperatorLaunchStyling, injectNeutralBranding } from '$lib/components/loginHelpers';
 	import type { StarterChannel } from '$lib/api/auth';
+	import { staffPasswordResetAt } from '$lib/staffPasswordReset';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	// Styles: styles/login-skin.css (loaded by the root layout).
 
 	const dispatch = createEventDispatcher<{
-		login: { username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean };
+		login: { username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean; staffPasswordResetAt?: number };
 	}>();
 
+	/** Why the person is here, when it was not their choice (a guest visit the server ended). */
+	export let notice = '';
+
 	let authMode: 'login' | 'register' = 'login';
+	/** The owner uses a recovery code instead of the password. */
+	let recovering = false;
 	let guestExpanded = false;
 	let username = '';
 	let guestName = '';
@@ -93,14 +100,14 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	$: activeLaunchPageConfig = showLaunchPanel ? launchPageConfig : null;
 	$: hostBrandName = neutralBranding ? '' : launchPageConfig?.brandName || fallbackBrand.name || brandName;
 	$: localeLabel = getAvailableLocales().find((locale) => locale.code === selectedLocale)?.label || selectedLocale;
-	$: hostLogoUrl = neutralBranding ? fallbackBrand.logoSmallUrl : launchPageConfig?.logoUrl || fallbackBrand.logoSmallUrl || '/wabi-logo.png';
+	$: hostLogoUrl = neutralBranding ? fallbackBrand.logoSmallUrl : smallBrandLogo(launchPageConfig?.logoUrl) || fallbackBrand.logoSmallUrl;
 	$: if (lastHostLogoUrl !== hostLogoUrl) {
 		lastHostLogoUrl = hostLogoUrl;
 		logoFailed = false;
 	}
-	$: displayLogoUrl = logoFailed ? '/wabi-logo.png' : hostLogoUrl;
+	$: displayLogoUrl = logoFailed ? brandConfig.logoSmallUrl : hostLogoUrl;
 	$: invertHostLogo = /(?:^|\/)(?:wabi-logo(?:-small)?\.(?:webp|png)|icon\.png)(?:\?|$)/i.test(hostLogoUrl);
-	$: atmosphereUrl = neutralBranding ? null : launchPageConfig?.backgroundImageUrl || null;
+	$: atmosphereUrl = neutralBranding ? null : (launchPageConfig?.enabled !== false && launchPageConfig?.backgroundImageUrl) || null;
 	$: operatorPalette = hasOperatorLaunchStyling(launchPageConfig, neutralBranding);
 	$: launchStyles = launchPageConfig && operatorPalette && !neutralBranding
 		? buildLaunchPageStyles({
@@ -149,6 +156,13 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 
 	function switchAuthMode(newMode: 'login' | 'register') {
 		authMode = newMode; error = ''; errorAt = 'form'; username = ''; guestName = ''; handle = ''; handleManuallyEdited = false; password = ''; passwordConfirm = '';
+	}
+
+	/** Both are filled in, so that one press signs in and the browser can keep the new password. */
+	function recovered(name: string, newPassword: string) {
+		recovering = false;
+		notice = $_('owner_recovery.done');
+		error = ''; username = name; password = newPassword;
 	}
 
 	async function leavePrivateTunnel(): Promise<void> {
@@ -238,7 +252,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 					setPersistentAuthToken(rememberMe ? result.accessToken : null);
 			if (result.user.id) { setStoredDbUserId(result.user.id); /* DM-strip: removed initE2E + retryDecryptLoadedDmMessages */ }
 			localStorage.setItem('wabi_has_logged_in', 'true');
-			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', mustChangePassword: result.mustChangePassword === true });
+			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', mustChangePassword: result.mustChangePassword === true, staffPasswordResetAt: staffPasswordResetAt(result) });
 		} catch (err) { error = err instanceof Error ? err.message : t('login.errors.login_failed'); explainConnectionFailure(err); }
 		finally { loading = false; }
 	}
@@ -291,8 +305,11 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		} else {
 			void getLaunchPageConfig().then((config) => { launchPageConfig = config; }).catch((err) => { console.warn('[Login] Failed to load launch page config:', err); });
 		}
+		// A guest who chose "Create an account" when the server closed to guests lands on the form.
+		const openOnRegister = takeRegisterRequest();
 		void getPublicAuthPolicy().then((policy) => {
 			authPolicy = policy;
+			if (openOnRegister && policy.allowRegister) authMode = 'register';
 			if (!policy.allowRegister && !wizardMode) authMode = 'login';
 		});
 		void getSetupStatus().then((status) => { if (status.setupRequired) { wizardMode = true; authMode = 'register'; } });
@@ -321,16 +338,17 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 					{#if !activeLaunchPageConfig && hostBrandName}<span class="login-title">{hostBrandName}</span>{/if}
 				</div>
 				{#if activeLaunchPageConfig}
-					{#if activeLaunchPageConfig.headline}
+					<!-- The panel beside this already says the host's headline; only say here what it does not. -->
+					{#if activeLaunchPageConfig.headline && activeLaunchPageConfig.heroTitle && activeLaunchPageConfig.heroTitle !== activeLaunchPageConfig.headline}
 						<h2 class="launch-headline">{activeLaunchPageConfig.headline}</h2>
 					{/if}
-					{#if activeLaunchPageConfig.subheadline}
+					{#if activeLaunchPageConfig.subheadline && activeLaunchPageConfig.heroBody && !activeLaunchPageConfig.heroBody.startsWith(activeLaunchPageConfig.subheadline)}
 						<p class="launch-subheadline">{activeLaunchPageConfig.subheadline}</p>
 					{/if}
 				{:else}
 					<div class="login-introduction">
 						<p class="login-kicker">{$_('login.kicker')}</p>
-						<h1>{$_('login.intro_title_1')}<br class="login-heading-break" />{$_('login.intro_title_2')}</h1>
+						<h1>{$_('login.intro_title_1')}{' '}<br class="login-heading-break" />{$_('login.intro_title_2')}</h1>
 						<p class="login-description">{$_('login.description')}</p>
 						<ul class="login-capabilities" aria-label={$_('login.capabilities_label')}>
 							<li><span aria-hidden="true">01</span> {$_('login.cap_1')}</li>
@@ -341,7 +359,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				{/if}
 			</div>
 
-			<div class="login-auth-panel">
+			<!-- Somebody types here: the app behind this page starts to load, so signing in waits for less. -->
+			<div class="login-auth-panel" on:input|once={() => { window.__wabiFetchApp?.().catch(() => {}); }}>
 				<HostLink />
 				{#if privateTunnelActive}
 					<button type="button" class="login-change-server" on:click={leavePrivateTunnel} disabled={loading}>{$_('login.leave_tunnel')}</button>
@@ -442,6 +461,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 							<p class="wizard-note wizard-note-standalone">{$_('login.wizard.join_note')}</p>
 						</div>
 
+					{:else if recovering}
+						<OwnerRecovery server={getServerUrl()} address={serverAddress} ondone={recovered} onback={() => { recovering = false; }} />
 					{:else}
 						<header class="login-auth-heading">
 							<h2>{authMode === 'login' ? $_('login.welcome_back') : $_('login.find_place')}</h2>
@@ -452,6 +473,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 								<button type="button" class="login-change-server" on:click={openServerPrompt}>{$_('login.auth.change_server_button')}</button>
 							</p>
 						</header>
+
+						{#if notice && !error}
+							<div class="w-notice w-notice--info login-notice" role="status"><Icon name="info" size={16} /><p class="w-notice__title">{notice}</p></div>
+						{/if}
 
 						{#if authMode === 'login'}
 							<form class="auth-form" on:submit|preventDefault={handleLogin}>
@@ -473,7 +498,6 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 										<input type="checkbox" class="w-check" bind:checked={rememberMe} disabled={loading} />
 										<span>{$_('login.auth.remember_me')}</span>
 									</label>
-									<!-- Finding 13: forgot-password has no backend yet — hide until recovery exists -->
 								</div>
 								<button type="submit" class="w-btn w-btn--primary w-btn--lg login-submit" aria-busy={loading} disabled={loading}>
 									{loading ? $_('login.auth.logging_in') : $_('login.auth.login_button')}
@@ -492,6 +516,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 									{$_('login.registration_closed')}
 								{/if}
 							</p>
+							<!-- The same on every server and for everybody: it says nothing about the owner or their codes. -->
+							<p class="auth-alt-prompt owner-recovery-link"><button type="button" class="auth-link" disabled={loading} on:click={() => { recovering = true; error = ''; connectionDetails = ''; password = ''; }}>{$_('owner_recovery.link')}</button></p>
 						{:else}
 							<form class="auth-form" on:submit|preventDefault={handleRegister}>
 								<label class="field-label">
@@ -586,6 +612,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	</div>
 
 	{#if showQR}
-		<LoginQRModal {serverUrl} on:close={() => (showQR = false)} />
+		<!-- Loaded when asked for: the QR drawing code is not part of the first visit.
+		     A failed load is reported by failedScreenLoad.ts. -->
+		{#await import('$lib/components/login/LoginQRModal.svelte') then { default: LoginQRModal }}
+			<LoginQRModal {serverUrl} on:close={() => (showQR = false)} />
+		{/await}
 	{/if}
 </div>

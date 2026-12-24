@@ -12,15 +12,18 @@ function matchesUser(id: string, user: ReactionUser): boolean {
 		(user.dbUserId !== undefined && identity === `user-${user.dbUserId}`);
 }
 
-/** Resolve only an attested matching identity; absence must never imply "me". */
+/**
+ * Resolve only an attested matching identity; absence must never imply "me". The current user is
+ * null between signing in and the server's first snapshot, while messages can already be drawn.
+ */
 export function reactionPresentation(
 	userIds: string[],
 	users: ReactionUser[],
-	currentUser: ReactionUser | undefined,
+	currentUser: ReactionUser | null | undefined,
 	unknownLabel: string
 ): { userReacted: boolean; tooltip: string } {
 	return {
-		userReacted: currentUser !== undefined && userIds.some((id) => matchesUser(id, currentUser)),
+		userReacted: Boolean(currentUser) && userIds.some((id) => matchesUser(id, currentUser!)),
 		tooltip: userIds.map((id) => {
 			const user = users.find((candidate) => matchesUser(id, candidate)) ??
 				(currentUser && matchesUser(id, currentUser) ? currentUser : undefined);

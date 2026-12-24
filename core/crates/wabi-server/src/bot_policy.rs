@@ -12,11 +12,13 @@
 //! post where it was not called has probably been steered by injected text.
 //! The log is best-effort operator diagnostics, not tamper evidence: whoever
 //! runs the server controls the file. It rotates once to `bot_audit.jsonl.1`
-//! when it passes `AUDIT_ROTATE_BYTES`.
+//! when it passes `AUDIT_ROTATE_BYTES`. The file always holds the ids of the
+//! chats; the owner's read of it masks private ones (`mask_private_chats`)
+//! unless the owner's `bot_activity_log` setting keeps them.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -26,6 +28,9 @@ pub const TRIGGER_MAX_AGE_MICROS: i64 = 15 * 60 * 1_000_000;
 pub const AUDIT_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Most audit entries returned by one read.
 pub const AUDIT_READ_MAX: usize = 1000;
+/// What a member can repeat at will gets this many lines in `REPEAT_MICROS`.
+const REPEAT_LINES: u32 = 5;
+const REPEAT_MICROS: i64 = 60 * 60 * 1_000_000;
 
 const POLICY_FILE: &str = "bot_post_policy.json";
 const AUDIT_FILE: &str = "bot_audit.jsonl";
@@ -46,7 +51,21 @@ pub struct AuditEvent {
     pub bot_user_id: u64,
     /// `post`, `post_refused`, `channel_granted`, `channel_revoked`,
     /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`,
-    /// `ai_allowed` (a member let an AI app use this bot's connection).
+    /// `ai_space_closed`, `ai_space_opened`,
+    /// `workspace_write`, `workspace_write_refused` (a DM's or group's switch),
+    /// `ai_allowed` (a member let an AI app use this bot's connection),
+    /// `sponsor_set`, `sponsor_cleared` (the owner's mark for who pays),
+    /// `sponsor_shared`, `sponsor_unshared` (with one Project), `sponsors_reset`,
+    /// `created` (a new bot),
+    /// `member_ai_approved`, `member_ai_retired` (a member's own AI),
+    /// `wake_settings_changed` (who may call it, by its keeper or the owner),
+    /// `ai_connected`, `ai_disconnected` (its keeper made or ended an address for an app),
+    /// `member_ai_paused`, `member_ai_resumed` (by its keeper or the owner; a
+    /// `channel_revoked` can also be staff who took it out of a room),
+    /// `forum_thread_created`, `forum_post_created`, `forum_post_edited`,
+    /// `forum_post_deleted`, `forum_solution_marked`, `forum_post_voted`, `wiki_page_created`,
+    /// `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`,
+    /// `card_claimed`, and `write_refused` for what a limit stopped.
     pub event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
@@ -54,11 +73,19 @@ pub struct AuditEvent {
     pub message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
-    /// The owner, for owner actions.
+    /// The owner, for owner actions; otherwise the person who did it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_user_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// `forum_post`, `wiki_page` or `card`, and its id. No title, no text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    /// `project_run` for a step of a Project Assistant run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<&'static str>,
 }
 
 impl AuditEvent {
@@ -72,7 +99,19 @@ impl AuditEvent {
             reply_to: None,
             actor_user_id: None,
             reason: None,
+            target_kind: None,
+            target_id: None,
+            via: None,
         }
+    }
+    pub fn target(mut self, kind: &'static str, id: &str) -> Self {
+        self.target_kind = Some(kind);
+        self.target_id = Some(id.to_owned());
+        self
+    }
+    pub fn via(mut self, via: &'static str) -> Self {
+        self.via = Some(via);
+        self
     }
     pub fn channel(mut self, channel_id: &str) -> Self {
         self.channel_id = Some(channel_id.to_owned());
@@ -99,26 +138,34 @@ impl AuditEvent {
 pub struct BotPolicy {
     data_dir: PathBuf,
     policy: tokio::sync::RwLock<PolicyData>,
+    /// Why the file could not be read at the start.
+    damaged: std::sync::Mutex<Option<String>>,
     audit_lock: tokio::sync::Mutex<()>,
+    /// (bot, member, event) -> when its hour began, and how often it came since.
+    repeats: std::sync::Mutex<HashMap<(u64, i64, &'static str), (i64, u32)>>,
 }
 
 impl BotPolicy {
     /// Load the unprompted-post exceptions. A missing file means none. A
     /// malformed file stops startup instead of being silently replaced, like
     /// the other registries in the data directory.
-    pub fn load(data_dir: PathBuf) -> Result<Self> {
-        let path = data_dir.join(POLICY_FILE);
-        let policy = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("{} is malformed; restore it or remove it to allow no unprompted bot posts", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => PolicyData::default(),
-            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
-        };
-        Ok(Self {
+    /// The file only allows things, so a damaged one allows nothing.
+    pub fn load(data_dir: PathBuf) -> Self {
+        let (policy, damaged) = crate::sidecar_store::read_list(
+            &data_dir.join(POLICY_FILE), "No bot may write without being asked meanwhile; allowing one in a room again keeps a copy of the file and starts a new one.");
+        Self {
             data_dir,
             policy: tokio::sync::RwLock::new(policy),
+            damaged: std::sync::Mutex::new(damaged),
             audit_lock: tokio::sync::Mutex::new(()),
-        })
+            repeats: Default::default(),
+        }
+    }
+
+    /// For Admin › Rules overview: as read at the start, or on the disk now.
+    pub fn is_damaged(&self) -> bool {
+        self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some()
+            || crate::sidecar_store::read::<PolicyData>(&self.data_dir.join(POLICY_FILE)).is_err()
     }
 
     pub async fn allows_unprompted(&self, bot_user_id: u64, channel_id: &str) -> bool {
@@ -158,9 +205,14 @@ impl BotPolicy {
         }
         let path = self.data_dir.join(POLICY_FILE);
         let data = candidate.clone();
-        tokio::task::spawn_blocking(move || persist(&path, &data))
+        let damaged = self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        tokio::task::spawn_blocking(move || match damaged {
+            Some(reason) => crate::sidecar_store::replacing_damaged(&path, &reason, || persist(&path, &data), Into::into),
+            None => persist(&path, &data),
+        })
             .await
             .context("bot post policy write task failed")??;
+        *self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         *guard = candidate;
         Ok(())
     }
@@ -168,6 +220,9 @@ impl BotPolicy {
     /// Append one audit line. Failures are logged, not returned: by the time
     /// a post is recorded it is already stored, and refusing to report a
     /// refusal would hide it.
+    ///
+    /// It waits while the owner reads the log. Do not call it while a room's
+    /// lock, the membership gate or a credential is held; see `bot_work_log`.
     pub async fn record(&self, event: AuditEvent) {
         let _guard = self.audit_lock.lock().await;
         let path = self.data_dir.join(AUDIT_FILE);
@@ -177,6 +232,52 @@ impl BotPolicy {
             Ok(Err(error)) => tracing::warn!(%error, "bot audit log write failed"),
             Err(error) => tracing::warn!(%error, "bot audit log task failed"),
         }
+    }
+
+    /// `record` for what a member can cause again and again at no cost, such as
+    /// refused answers of their AI. Only the first few in an hour get a line, so
+    /// that they cannot push the lines that name a member out of the owner's
+    /// sight. The first line of a later hour says how many were left out. An
+    /// event without a member is always written.
+    pub async fn record_repeatable(&self, mut event: AuditEvent) {
+        if let Some(member) = event.actor_user_id {
+            if !self.is_worth_a_line(&mut event, member) {
+                return;
+            }
+        }
+        self.record(event).await;
+    }
+
+    /// The same for a refusal by one of the limits, which a program can cause as
+    /// often as it likes: a few lines an hour for each bot.
+    pub async fn record_refusal(&self, mut event: AuditEvent) {
+        if self.is_worth_a_line(&mut event, 0) {
+            self.record(event).await;
+        }
+    }
+
+    fn is_worth_a_line(&self, event: &mut AuditEvent, member: i64) -> bool {
+        let mut repeats = self.repeats.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = event.at_micros;
+        // An hour that is over and left nothing out is not needed again.
+        repeats.retain(|_, (began, count)| now - *began < REPEAT_MICROS || *count > REPEAT_LINES);
+        let (began, count) = repeats.entry((event.bot_user_id, member, event.event)).or_insert((now, 0));
+        if now - *began >= REPEAT_MICROS {
+            let left_out = count.saturating_sub(REPEAT_LINES);
+            (*began, *count) = (now, 0);
+            if left_out > 0 {
+                let why = event.reason.take().map(|why| format!("{why}. ")).unwrap_or_default();
+                event.reason = Some(format!("{why}Before this, {left_out} more were not written down"));
+            }
+        }
+        *count = count.saturating_add(1);
+        *count <= REPEAT_LINES
+    }
+
+    /// Tests only: the log is busy for as long as the answer is kept.
+    #[doc(hidden)]
+    pub async fn hold_audit_lock_for_tests(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.audit_lock.lock().await
     }
 
     /// The newest `limit` entries for one bot, oldest first, across the
@@ -208,6 +309,59 @@ impl BotPolicy {
         .await
         .context("bot audit read task failed")?
     }
+}
+
+/// The log as the owner reads it with private chats masked. An entry of a
+/// private chat keeps only what is listed here, so a field a later writer adds
+/// cannot leak. Nothing tells two masked chats apart: the owner can make the
+/// log record any id, so a shared label would confirm a guess.
+pub fn mask_private_chats(
+    entries: Vec<serde_json::Value>,
+    private_ids: &HashSet<String>,
+    private_message_ids: &HashSet<String>,
+) -> Vec<serde_json::Value> {
+    use serde_json::{json, Map, Value};
+    // Longest first: one DM id can be the start of another.
+    let mut ids: Vec<&String> = private_ids.iter().filter(|id| !id.is_empty()).collect();
+    ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
+    entries
+        .into_iter()
+        .map(|entry| {
+            let Value::Object(mut entry) = entry else { return entry };
+            let private = match entry.get("channelId") {
+                None => false,
+                Some(Value::String(id)) => private_ids.contains(id),
+                Some(_) => true,
+            };
+            if private {
+                // Whose AI wrote there would say who has a private chat with it.
+                if matches!(entry.get("event").and_then(Value::as_str), Some("post" | "post_refused")) {
+                    entry.remove("actorUserId");
+                }
+                let mut kept = Map::new();
+                for key in ["atMicros", "botUserId", "event", "actorUserId", "reason"] {
+                    if let Some(value) = entry.remove(key) {
+                        kept.insert(key.into(), value);
+                    }
+                }
+                kept.insert("privateChat".into(), json!(true));
+                entry = kept;
+            } else {
+                for (key, mark) in [("replyTo", "replyToPrivateChat"), ("messageId", "messagePrivateChat")] {
+                    if entry.get(key).and_then(Value::as_str).is_some_and(|id| private_message_ids.contains(id)) {
+                        entry.remove(key);
+                        entry.insert(mark.into(), json!(true));
+                    }
+                }
+            }
+            if let Some(Value::String(reason)) = entry.get_mut("reason") {
+                for id in &ids {
+                    *reason = reason.replace(id.as_str(), "a private chat");
+                }
+            }
+            Value::Object(entry)
+        })
+        .collect()
 }
 
 /// True when `text` @-mentions `name` as a whole word: `@name` not followed by
@@ -309,25 +463,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_member_who_repeats_something_gets_few_lines_and_a_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf());
+        let start = now_micros();
+        let refused = |member: i64, minute: i64| {
+            let mut event = AuditEvent::new(7, "post_refused").actor(member).reason("Not called");
+            event.at_micros = start + minute * 60_000_000;
+            event
+        };
+        for minute in 0..20 {
+            policy.record_repeatable(refused(1, minute)).await;
+        }
+        // Another member, another event and an event without a member count apart.
+        policy.record_repeatable(refused(2, 20)).await;
+        policy.record_repeatable(AuditEvent::new(7, "ai_allowed").actor(1)).await;
+        for _ in 0..8 {
+            policy.record_repeatable(AuditEvent::new(7, "post_refused")).await;
+        }
+        policy.record_repeatable(refused(1, 61)).await;
+        policy.record_repeatable(refused(1, 62)).await;
+        let lines = policy.read_audit(7, 1000).await.unwrap();
+        let of = |member: Option<i64>, event: &str| lines.iter()
+            .filter(|line| line["actorUserId"].as_i64() == member && line["event"] == event)
+            .map(|line| line["reason"].as_str().unwrap_or("").to_owned()).collect::<Vec<_>>();
+        let mine = of(Some(1), "post_refused");
+        assert_eq!(mine.len(), 7, "{mine:?}");
+        assert_eq!((mine[4].as_str(), mine[5].as_str(), mine[6].as_str()), ("Not called", "Not called. Before this, 15 more were not written down", "Not called"));
+        assert_eq!((of(Some(2), "post_refused").len(), of(Some(1), "ai_allowed").len(), of(None, "post_refused").len()), (1, 1, 8));
+    }
+
+    #[tokio::test]
     async fn unprompted_policy_survives_reload_and_malformed_file_stops_startup() {
         let dir = tempfile::tempdir().unwrap();
-        let policy = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf());
         policy.set_unprompted(7, "ch_a", true).await.unwrap();
         policy.set_unprompted(7, "ch_b", true).await.unwrap();
         policy.set_unprompted(7, "ch_b", false).await.unwrap();
-        let reloaded = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let reloaded = BotPolicy::load(dir.path().to_path_buf());
         assert!(reloaded.allows_unprompted(7, "ch_a").await);
         assert!(!reloaded.allows_unprompted(7, "ch_b").await);
         assert!(!reloaded.allows_unprompted(8, "ch_a").await);
 
         std::fs::write(dir.path().join(POLICY_FILE), b"{not json").unwrap();
-        assert!(BotPolicy::load(dir.path().to_path_buf()).is_err());
+        let damaged = BotPolicy::load(dir.path().to_path_buf());
+        assert!(damaged.is_damaged(), "it starts, allows nothing and says so");
+        assert!(damaged.policy.read().await.unprompted.is_empty());
     }
 
     #[tokio::test]
     async fn audit_log_filters_by_bot_rotates_and_skips_torn_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let policy = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf());
         policy.record(AuditEvent::new(1, "post").channel("ch_a").message("m1")).await;
         policy.record(AuditEvent::new(2, "post").channel("ch_b")).await;
         policy.record(AuditEvent::new(1, "post_refused").channel("ch_c").reason("no trigger")).await;
@@ -348,5 +535,30 @@ mod tests {
         let entries = policy.read_audit(1, 10).await.unwrap();
         assert_eq!(entries.last().unwrap()["event"], "disabled");
         assert_eq!(entries.len(), 3);
+    }
+
+    #[test]
+    fn a_masked_entry_keeps_only_what_names_no_chat() {
+        use serde_json::json;
+        let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<HashSet<_>>();
+        let private = set(&["dm-user-1-user-2", "dm-user-1-user-23"]);
+        let masked = mask_private_chats(
+            vec![
+                json!({"atMicros":1,"botUserId":9,"event":"post","channelId":"dm-user-1-user-2","messageId":"m1","replyTo":"m0","boardId":"channel:dm-user-1-user-2"}),
+                json!({"atMicros":2,"botUserId":9,"event":"odd","channelId":7,"messageId":"m2"}),
+                json!({"atMicros":3,"botUserId":9,"event":"token_rotated","actorUserId":1}),
+                json!({"atMicros":4,"botUserId":9,"event":"post_refused","channelId":"ch_1","replyTo":"m1","messageId":"m3","reason":"not in dm-user-1-user-23"}),
+                json!({"atMicros":5,"botUserId":9,"event":"post","channelId":"ch_1","replyTo":"m4","messageId":"m1"}),
+            ],
+            &private,
+            &set(&["m1"]),
+        );
+        assert_eq!(masked, vec![
+            json!({"atMicros":1,"botUserId":9,"event":"post","privateChat":true}),
+            json!({"atMicros":2,"botUserId":9,"event":"odd","privateChat":true}),
+            json!({"atMicros":3,"botUserId":9,"event":"token_rotated","actorUserId":1}),
+            json!({"atMicros":4,"botUserId":9,"event":"post_refused","channelId":"ch_1","replyToPrivateChat":true,"messageId":"m3","reason":"not in a private chat"}),
+            json!({"atMicros":5,"botUserId":9,"event":"post","channelId":"ch_1","replyTo":"m4","messagePrivateChat":true}),
+        ]);
     }
 }

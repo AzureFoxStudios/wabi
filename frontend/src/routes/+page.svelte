@@ -3,35 +3,46 @@
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { shouldOpenHosting } from '$lib/desktopHostFlow';
-	import { getConfiguredServerUrl } from '$lib/serverUrl';
+	import { getConfiguredServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
+	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
-	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel } from '$lib/socket';
+	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import SharedInHost from '$lib/share/SharedInHost.svelte';
+	import { dropAllShared } from '$lib/share/sharedInbox';
 	import { showToast } from '$lib/toast';
+	import { withRetries, withStyles } from '$lib/withRetries';
+	import { followFileRules } from '$lib/fileLinks/uploadKeeper';
 	import { layoutStore } from '$lib/layoutStore';
 		import {
 		clearAuthSession,
 		clearStoredIdentity,
 		getAuthToken,
 		getGuestSessionId,
+		guestStays,
 		isTemporaryGuestSession,
 		setTemporaryGuestSession,
 		getStoredDbUserId,
 		getStoredUsername,
 		setAuthToken,
-		setStoredUsername
+		setStoredUsername,
+		onAuthSessionCleared,
+		adoptIdentityFromToken,
+		browserRemembersSignIn
 	} from '$lib/authSession';
+	import { endSignInOnServer, signOutWarningKey } from '$lib/endServerSignIn';
 	import { authStore } from '$lib/authStore';
 	import { getSetupStatus, getApiBase } from '$lib/api';
 	import { initializeAccessibilitySettings } from '$lib/accessibility';
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale, loadAllMessages } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
 	import { startFollowNotificationPoller } from '$lib/followNotifier';
@@ -58,6 +69,10 @@
 	}
 
 	let loggedIn = false;
+	/** Why the person is on the sign-in page when it was not their choice, or what their sign-out could not do: a text key. */
+	let loginNoticeKey = '';
+	let loginNotice = '';
+	$: loginNotice = loginNoticeKey ? $_(loginNoticeKey) : '';
 	let isInitialLoad = true;
 	let isBootstrapping = true;
 
@@ -71,6 +86,8 @@
 	let stopDesktopHelperLifecycle: (() => void) | null = null;
 	let stopFollowNotificationPoller: (() => void) | null = null;
 	let showTempPasswordPrompt = false;
+	/** When staff reset this member's password; told at each sign-in until they choose their own. */
+	let staffResetAt: number | null = null;
 	let accountSecurityOpenRequest = 0;
 	let newlyRegistered = false;
 	let pendingPostLoginProfileImportCheck = false;
@@ -79,7 +96,11 @@
 	let profileImportPromptTargetKey = '';
 	let profileImportPromptMessage = '';
 	let perfToastVisible = false;
-	let perfToastDismissed = false;
+	const PERF_NOTE_SEEN = 'wabi_perf_note_seen';
+	function closePerfNote() {
+		perfToastVisible = false;
+		try { localStorage.setItem(PERF_NOTE_SEEN, '1'); } catch { /* storage unavailable: it shows again next time */ }
+	}
 
 	// Phase 3 boot optimization: LayoutRouter (and the ~2.4 MB app world it
 	// drags in) is loaded via dynamic import, taken only when a session exists
@@ -87,24 +108,44 @@
 	type LayoutRouterComponent = typeof import('$lib/components/LayoutRouter.svelte').default;
 	let LayoutRouterCmp: LayoutRouterComponent | null = null;
 	let layoutRouterPromise: Promise<unknown> | null = null;
+	let appTries = 0;
+
+	/** The files of the app stayed away. Goes on by itself, less and less often, and at once when the connection is back. */
+	function tryAppAgainLater() {
+		const again = () => {
+			clearTimeout(timer);
+			window.removeEventListener('online', again);
+			void ensureLayoutRouter();
+		};
+		const timer = setTimeout(again, Math.min(60_000, 5000 * 2 ** appTries++));
+		window.addEventListener('online', again);
+	}
 
 	function ensureLayoutRouter(): Promise<unknown> {
 		if (!layoutRouterPromise) {
-			layoutRouterPromise = import('$lib/prism')
-				.then((prismModule) => prismModule.ensurePrismGrammars())
-				.then(() => import('$lib/components/LayoutRouter.svelte'))
-				.then((m) => {
+			// Every file of the app at once, its styles too (src/app.html). Only then its code: many browsers
+			// never ask again for a script whose import failed.
+			layoutRouterPromise = withRetries(async () => { await window.__wabiFetchApp?.(); })
+				// All at once: each of these waiting for the one before cost seconds on a slow line.
+				.then(() => Promise.all([
+					withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
+					withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
+					withRetries(loadAllMessages)
+				]))
+				.then(([m]) => {
 					LayoutRouterCmp = m.default;
+					if (loginNoticeKey === 'app_page.bundle_failed') loginNoticeKey = '';
 					return m;
 				})
 				.catch((err) => {
 					// A module-eval crash anywhere in the app bundle used to
 					// reject this promise silently — auth/socket had already
 					// succeeded, so it masqueraded as "login broken" (Tim
-					// 2026-09-02). Surface it and allow a retry.
+					// 2026-09-02). Say so on the form and go on trying.
 					console.error('[App] App bundle failed to load:', err);
-					showToast($_('app_page.bundle_failed'), 'error');
+					loginNoticeKey = 'app_page.bundle_failed';
 					layoutRouterPromise = null;
+					tryAppAgainLater();
 				});
 		}
 		return layoutRouterPromise;
@@ -146,6 +187,8 @@
 	}
 
 	// --- Lifecycle ---
+	// The owner changed how files open: links in this page are asked for again.
+	onMount(() => followFileRules(socket));
 	onMount(() => {
 		let disposed = false;
 		startupMark('page:onMount:start');
@@ -164,7 +207,10 @@
 			if (isTauriRuntime()) {
 				const recovered = await recoverStoppedTailcatConnection(async () => {
 					const { invoke } = await import('@tauri-apps/api/core');
-					return invoke<{ connected: boolean; proxyPort: number | null }>('tailcat_status');
+					const status = await invoke<TunnelStatus>('tailcat_status');
+					// Also when the app's native part was slow to answer at the start.
+					useDoor(doorOf(status));
+					return status;
 				});
 				if (recovered) { window.location.reload(); return; }
 			}
@@ -192,7 +238,7 @@
 			}
 
 			// One-time performance toast when weak GPU was auto-detected
-			if (!$animationQuality.userOverride && $animationQuality.cssOnly) {
+			if (!$animationQuality.userOverride && $animationQuality.cssOnly && !localStorage.getItem(PERF_NOTE_SEEN)) {
 				scheduleNonCritical(() => {
 					if (!disposed) {
 						perfToastVisible = true;
@@ -208,7 +254,7 @@
 			unsubscribeAuthStore = authStore.subscribe((state) => {
 				const errorType = state.error?.type;
 				if (!state.isAuthError || !errorType) return;
-				if (errorType !== 'session_expired' && errorType !== 'invalid_token') return;
+				if (errorType !== 'session_expired' && errorType !== 'invalid_token' && errorType !== 'guest_ended') return;
 				if (authResetInFlight) return;
 
 				authResetInFlight = true;
@@ -218,7 +264,11 @@
 				void stopDesktopHelperService(true);
 				clearAuthSession();
 				clearStoredIdentity();
-				
+				if (errorType === 'guest_ended') {
+					localStorage.removeItem('wabi_has_logged_in');
+					loginNoticeKey = 'login.guest_visit_ended';
+				}
+
 				pendingPostLoginProfileImportCheck = false;
 				showProfileImportPrompt = false;
 				profileImportPromptSourceKey = '';
@@ -229,12 +279,14 @@
 			});
 
 			// The Authority deletes temporary guest accounts after their final socket disconnects.
-			// A reload therefore needs a fresh guest join, not the previous visit's token.
-			if (isTemporaryGuestSession()) {
+			// A reload therefore needs a fresh guest join, not the previous visit's token, unless the
+			// server is giving guests notice: it keeps them until then and admits no new ones.
+			if (isTemporaryGuestSession() && !guestStays()) {
 				clearAuthSession();
 				clearStoredIdentity();
 				localStorage.removeItem('wabi_has_logged_in');
 			}
+			adoptIdentityFromToken();
 			const savedUsername = getStoredUsername();
 			const savedToken = getAuthToken();
 			const savedGuestSessionId = getGuestSessionId();
@@ -254,8 +306,8 @@
 				disconnect();
 				loggedIn = false;
 				syncFollowNotificationPoller(false);
-				clearStoredIdentity();
 				clearAuthSession();
+				clearStoredIdentity();
 			};
 
 			void getSetupStatus()
@@ -301,7 +353,7 @@
 					startupMark('page:e2e:init:end');
 					startupMeasure('page:e2e:init', 'page:e2e:init:start', 'page:e2e:init:end');
 				}
-			} else if (hasLoggedInBefore) {
+			} else if (hasLoggedInBefore && !browserRemembersSignIn()) {
 				// Returning user but offline — enter reconnect mode.
 				// Don't show login. Stay in boot shell with retry.
 				window.dispatchEvent(new CustomEvent('wabi:boot-reconnect'));
@@ -309,6 +361,13 @@
 				let reconnectAttempts = 0;
 				const maxReconnectAttempts = 10;
 				const probeReconnect = () => {
+					// The sign-in form is on screen meanwhile. Once the person has signed in there, a
+					// second connection from here would replace theirs and empty the member list: this
+					// happened on every newly added server, where a token suddenly appears.
+					if (disposed || loggedIn) {
+						clearInterval(reconnectTimer);
+						return;
+					}
 					reconnectAttempts++;
 					const token = getAuthToken();
 					if (token) {
@@ -316,7 +375,7 @@
 							headers: { 'Authorization': `Bearer ${token}` },
 							signal: AbortSignal.timeout(5000)
 						}).then((res) => {
-							if (res.ok && !disposed) {
+							if (res.ok && !disposed && !loggedIn) {
 								clearInterval(reconnectTimer);
 								void ensureLayoutRouter();
 								loggedIn = true;
@@ -350,8 +409,8 @@
 				// Prevent stale username-only local state from skipping login.
 				loggedIn = false;
 				syncFollowNotificationPoller(false);
-				clearStoredIdentity();
 				clearAuthSession();
+				clearStoredIdentity();
 			}
 
 			// Local session decision is made — the boot rail can advance. The
@@ -404,9 +463,17 @@
 		})();
 
 		window.addEventListener('keydown', handleKeyDown);
+		// Another tab signed this sign-in out: what is stored is gone, so this screen must go too.
+		// Every sign-out of this tab's own sets loggedIn first.
+		const stopWatchingSignOut = onAuthSessionCleared((server) => {
+			if (!loggedIn || server !== normalizeServerUrl(getApiBase())) return;
+			leaveApp();
+			loginNoticeKey = 'app_page.signed_out_in_another_tab';
+		});
 
 		return () => {
 			disposed = true;
+			stopWatchingSignOut();
 			window.removeEventListener('keydown', handleKeyDown);
 				unsubscribeThemeWatcher?.();
 				unsubscribeLocalStorageSync?.();
@@ -454,12 +521,14 @@
 		}
 	}
 
-	async function handleLogin(event: CustomEvent<{ username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean }>) {
+	async function handleLogin(event: CustomEvent<{ username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean; staffPasswordResetAt?: number }>) {
 		// Start the app-bundle download immediately — it overlaps socket
 		// connect + theme init while Login stays visible and interactive.
 		void ensureLayoutRouter();
 		const { username, token, authMethod, mustChangePassword } = event.detail;
+		staffResetAt = event.detail.staffPasswordResetAt ?? null;
 		newlyRegistered = event.detail.newlyRegistered === true;
+		loginNoticeKey = '';
 		setTemporaryGuestSession(authMethod === 'guest');
 		setStoredUsername(username);
 
@@ -486,7 +555,8 @@
 			unsubscribeLocalStorageSync = syncThemeToLocalStorage();
 		}
 
-		showTempPasswordPrompt = mustChangePassword === true;
+		// The notice about a staff reset says more, and leads to the same place.
+		showTempPasswordPrompt = mustChangePassword === true && staffResetAt === null;
 		pendingPostLoginProfileImportCheck = isRegistered;
 
 		// Auto-subscribe to push notifications after login (best-effort)
@@ -497,32 +567,44 @@
 
 	function openAccountSecurityFromTempPasswordPrompt() {
 		showTempPasswordPrompt = false;
+		staffResetAt = null;
 		accountSecurityOpenRequest += 1;
 	}
 
-	function handleLogout() {
+	/** Back to the sign-in page. The caller has dealt with what is stored. */
+	function leaveApp() {
 		disconnect();
 		syncFollowNotificationPoller(false);
 		void stopDesktopHelperService(true);
-		// Push subscriptions are account-scoped: capture the bearer while the
-		// session is still alive and tear the server binding down, or the
-		// signed-out browser keeps receiving this account's notifications.
-		// (The next login re-creates the browser subscription.)
-		const pushBearer = getAuthToken();
-		void import('$lib/pwa/pushClient')
-			.then((m) => m.unsubscribeWebPush(pushBearer))
-			.catch(() => undefined);
-		
 		loggedIn = false;
 		showTempPasswordPrompt = false;
+		staffResetAt = null;
 		pendingPostLoginProfileImportCheck = false;
 		showProfileImportPrompt = false;
 		profileImportPromptSourceKey = '';
 		profileImportPromptTargetKey = '';
 		profileImportPromptMessage = '';
-		localStorage.removeItem('wabi_has_logged_in');
-		clearStoredIdentity();
+	}
+
+	function handleLogout() {
+		// End the sign-in on the server too, with its other tabs and its push
+		// devices. Server and token are captured before this browser forgets them;
+		// the screen signs out at once and never waits for the answer.
+		const guest = isTemporaryGuestSession();
+		loginNoticeKey = '';
+		void endSignInOnServer(getApiBase(), getAuthToken()).then((result) => {
+			const warning = signOutWarningKey(result, guest);
+			if (!warning) return;
+			if (loggedIn) showToast($_(warning), 'warning', 15_000);
+			else loginNoticeKey = warning;
+		});
+
+		leaveApp();
 		clearAuthSession();
+		clearStoredIdentity();
+		if (!browserRemembersSignIn()) localStorage.removeItem('wabi_has_logged_in');
+		// What another app shared and nobody sent goes with the person who signs out.
+		void dropAllShared().catch(() => {});
 		// Finding 5: drop SW media cache so uploads don't outlive the session
 		if (typeof caches !== 'undefined') {
 			void caches.keys().then((keys) =>
@@ -562,24 +644,28 @@
 </script>
 
 {#if !isBootstrapping}
+	<SharedInHost {loggedIn} />
 	<!-- Performance auto-detect toast -->
-	{#if perfToastVisible}
-		<div class="perf-toast" role="status" aria-live="polite">
-			<span class="perf-toast-icon">⚡</span>
-			<span class="perf-toast-msg">
-				<strong>{$_('app_page.perf_title')}</strong> — {$_('app_page.perf_desc')}
-				{$_('app_page.perf_adjust')} <button class="perf-toast-link" on:click={() => { perfToastDismissed = true; window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: 'appearance' })); }}>{$_('app_page.perf_settings_path')}</button>.
-			</span>
-			<button class="perf-toast-close" on:click={() => { perfToastVisible = false; perfToastDismissed = true; }} aria-label={$_('common.dismiss')}>×</button>
+	{#if perfToastVisible && loggedIn}
+		<div class="perf-toast">
+			<Notice
+				tone="info"
+				title={$_('app_page.perf_title')}
+				text={$_('app_page.perf_desc')}
+				retryLabel={$_('app_page.perf_settings_path')}
+				onretry={() => { closePerfNote(); window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'accessibility' } })); }}
+				dismissLabel={$_('common.dismiss')}
+				ondismiss={closePerfNote}
+			/>
 		</div>
 	{/if}
 	{#if !loggedIn || !LayoutRouterCmp}
 		<!-- Login path: also covers the brief loggedIn-but-module-still-loading window -->
 		{#if isInitialLoad}
-			<Login on:login={handleLogin} />
+			<Login on:login={handleLogin} notice={loginNotice} />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
-				<Login on:login={handleLogin} />
+				<Login on:login={handleLogin} notice={loginNotice} />
 			</div>
 		{/if}
 	{:else}
@@ -603,6 +689,16 @@
 			onCancel={() => showTempPasswordPrompt = false}
 		/>
 		<ConfirmDialog
+			isOpen={staffResetAt !== null}
+			title={$_('app_page.staff_reset_title')}
+			message={$_('app_page.staff_reset_message', { values: { date: new Date(staffResetAt ?? 0).toLocaleString($currentLocale ?? undefined, { dateStyle: 'long', timeStyle: 'short' }) } })}
+			confirmText={$_('app_page.change_password')}
+			cancelText={$_('app_page.later')}
+			variant="warning"
+			onConfirm={openAccountSecurityFromTempPasswordPrompt}
+			onCancel={() => staffResetAt = null}
+		/>
+		<ConfirmDialog
 			isOpen={showProfileImportPrompt}
 			title={$_('app_page.import_title')}
 			message={profileImportPromptMessage}
@@ -618,53 +714,13 @@
 <style>
 	.perf-toast {
 		position: fixed;
-		bottom: 1rem;
+		bottom: 16px;
 		left: 50%;
-		transform: translateX(-50%);
-		z-index: var(--z-toast, 1500);
-		display: flex;
-		align-items: center;
-		gap: 0.625rem;
-		padding: 0.75rem 1rem;
-		background: var(--bg-elevated, #1e1e2e);
-		border: 1px solid var(--border-subtle, #3a3a4a);
-		border-radius: 0.5rem;
-		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-		max-width: min(90vw, 28rem);
-		font-size: 0.8125rem;
-		line-height: 1.4;
-		color: var(--text-heading, #e0e0e0);
-	}
-	.perf-toast-icon {
-		flex-shrink: 0;
-		font-size: 1rem;
-	}
-	.perf-toast-msg {
-		flex: 1;
-	}
-	.perf-toast-msg strong {
-		color: var(--text-heading, #e0e0e0);
-	}
-	.perf-toast-link {
-		background: none;
-		border: none;
-		padding: 0;
-		color: var(--accent, #7c6af5);
-		cursor: pointer;
-		font-size: inherit;
-		text-decoration: underline;
-	}
-	.perf-toast-close {
-		flex-shrink: 0;
-		background: none;
-		border: none;
-		padding: 0 0 0 0.25rem;
-		color: var(--text-secondary, #a0a0a0);
-		cursor: pointer;
-		font-size: 1.125rem;
-		line-height: 1;
-	}
-	.perf-toast-close:hover {
-		color: var(--text-heading, #e0e0e0);
+		z-index: var(--z-toast);
+		width: min(440px, calc(100vw - 32px));
+		border-radius: var(--radius-md);
+		background: var(--w-bg2);
+		box-shadow: var(--w-shadow);
+		translate: -50% 0;
 	}
 </style>

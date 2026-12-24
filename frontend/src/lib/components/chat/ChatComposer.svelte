@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { stopPropagation } from 'svelte/legacy';
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
@@ -13,6 +14,7 @@
 	import { _ } from '$lib/i18n';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { showToast } from '$lib/toast';
+	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
 	import { getMatchingCommands, type Command } from '$lib/commands';
@@ -42,6 +44,8 @@ import type { MediaAlbum } from '$lib/api';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
+	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
 	import type { MediaAlbumScopeType } from '$lib/api';
 	import type { FilePreview } from './fileHandlers';
@@ -52,12 +56,12 @@ import type { MediaAlbum } from '$lib/api';
 	import Tooltip from '../ui/Tooltip.svelte';
 	import PrivacyBadge from '../PrivacyBadge.svelte';
 	import type { MenuEntry } from '../context-menu/ContextMenu.svelte';
-	import { stagePrivacySummary } from './ChatHeader.svelte';
+	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { isPrivateConversationType, type PrivacyPolicy } from '$lib/privacy/privacyState';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
-	import { composerChannelType, composerFieldLabel, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
+	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
 
@@ -128,6 +132,7 @@ import type { MediaAlbum } from '$lib/api';
 	let editingMessage: Message | null = $state(restoredDraft?.editing || null);
 	let textareaElement: HTMLTextAreaElement = $state();
 	let fileInput: HTMLInputElement = $state();
+	let mediaInput: HTMLInputElement = $state();
 	let typingTimeout: number;
 	let lastTypingEmit = 0;
 	let showEmojiPicker = $state(false);
@@ -226,6 +231,8 @@ import type { MediaAlbum } from '$lib/api';
 	const roomChannel = $derived($channels.find((ch) => ch.id === effectiveChannel) ?? null);
 	const roomType = $derived(composerChannelType(channelType, roomChannel?.type, isDMChannel));
 	const inConversation = $derived(isPrivateConversationType(roomType));
+	/** An Announcement channel for somebody who is not staff: a sentence instead of the field. */
+	const postingBlocked = $derived(composerPostingBlocked(roomType, $currentUser?.highestRole));
 	const roomName = $derived.by(() => {
 		if (!roomChannel) return null;
 		if (roomChannel.type === 'dm') return getDMOtherUser(roomChannel, $currentUser, $userLookup)?.username || roomChannel.name || null;
@@ -270,6 +277,7 @@ import type { MediaAlbum } from '$lib/api';
 	// long it is kept (ChatHeader), so the colophon does not say it again.
 	const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);
 	const keptSource = $derived(composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention }));
+	const aiSpaceWords = $derived(composerAiSpaceWords($stageAiNotice, effectiveChannel));
 	// While this colophon is on screen it says the channel's retention, so the masthead does not.
 	$effect(() => {
 		const id = effectiveChannel;
@@ -285,6 +293,8 @@ import type { MediaAlbum } from '$lib/api';
 	const canCapture = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
 	const attachItems = $derived.by<MenuEntry[]>(() => {
 		const items: MenuEntry[] = [{ id: 'file', label: $_('chat.compose.upload_file'), icon: 'upload', onSelect: () => fileInput?.click() }];
+		// On a phone, pictures and videos first, in the phone's own picker: a grid, several at once, no permission.
+		if ($isMobile) items.unshift({ id: 'gallery', label: $_('chat.compose.photos_videos'), icon: 'image', onSelect: () => void openGallery() });
 		if (canCapture) {
 			items.push({ id: 'photo', label: $_('chat.compose.take_photo'), icon: 'image', onSelect: () => { showCameraCapture = true; } });
 			items.push({ id: 'audio', label: $_('chat.compose.record_audio'), icon: 'mic', onSelect: () => { showAudioRecorder = true; } });
@@ -336,10 +346,23 @@ import type { MediaAlbum } from '$lib/api';
 	}
 
 	export function focus(): void { textareaElement?.focus(); }
+	// "Discuss in chat" of a document: its reference goes into the box of that room, and is not sent.
+	$effect(() => {
+		const waiting = $composerHandoff;
+		if (!waiting || waiting.channelId !== effectiveChannel || postingBlocked || editingMessage) return;
+		untrack(() => {
+			const next = appendHandoffText(messageInput, waiting.text, composerInputMaxLength ?? 0);
+			if (next === null) { dismissComposerHandoff(waiting.id); showToast($_('chat_composer.reference_too_long'), 'error'); return; }
+			if (takeComposerHandoff(waiting.id, effectiveChannel) === null) return;
+			composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
+			messageInput = next; previousComposerInput = next;
+			textareaElement?.focus();
+		});
+	});
 	export function handleCommandPaletteKeyDown(key: string): boolean { return commandPalette?.handleKeyDown(key) || false; }
-	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { const prepared = await prepareIncomingFiles(files); if (operationCurrent() && prepared.length > 0) applySelectedFiles(prepared, mode); }
-	export function insertQuickMention(username: string): void { const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }
-	export function startEditingLastMessage(): void { const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
+	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (operationCurrent() && prepared.length > 0) applySelectedFiles(prepared, mode); }
+	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }
+	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
 		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
 	function syncComposerEntities() { composerEntities = reconcileMessageEntities(previousComposerInput, messageInput, composerEntities); previousComposerInput = messageInput; }
 	function resetComposerEntityState() { composerEntities = []; previousComposerInput = messageInput; }
@@ -359,7 +382,7 @@ import type { MediaAlbum } from '$lib/api';
 			gameMentionsLoaded = false;
 		}
 		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
-		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory($serverMembers as User[], $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
+		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
 	}
 	async function loadGameMentionChoices(): Promise<void> {
 		if (gameMentionsLoading || gameMentionsLoaded) return;
@@ -372,7 +395,7 @@ import type { MediaAlbum } from '$lib/api';
 		gameMentionsLoaded = true;
 		sharedGameMentions = games;
 		const caret = textareaElement?.selectionStart ?? messageInput.length;
-		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory($serverMembers as User[], $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
+		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
 		if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; }
 	}
 	function updateEmojiSuggestions(caret: number): void {
@@ -661,11 +684,39 @@ import type { MediaAlbum } from '$lib/api';
 		textareaElement?.focus();
 	}
 	function clearFilePreviews(): void { videoCompressionController?.clearCompressionMetadata(filePreviews.map(i => i.file)); for (const item of filePreviews) revokePreviewUrl(item.preview); filePreviews = []; selectedFiles = []; createAlbumFromUpload = false; uploadAlbumName = ''; }
-	function applySelectedFiles(files: File[], mode: 'replace' | 'append'): void { if (mode === 'replace') { clearFilePreviews(); selectedFiles = files; filePreviews = buildPreviewEntries(files); } else { selectedFiles = [...selectedFiles, ...files]; filePreviews = [...filePreviews, ...buildPreviewEntries(files)]; } const b = enforcePreviewBudget(filePreviews, selectedFiles, MAX_FILE_PREVIEW_IMAGES); filePreviews = b.previews; selectedFiles = b.files; }
+	function applySelectedFiles(files: File[], mode: 'replace' | 'append'): void { if (mode === 'replace') { clearFilePreviews(); selectedFiles = files; filePreviews = buildPreviewEntries(files); } else { selectedFiles = [...selectedFiles, ...files]; filePreviews = [...filePreviews, ...buildPreviewEntries(files)]; } const b = enforcePreviewBudget(filePreviews, selectedFiles, MAX_FILE_PREVIEW_IMAGES); filePreviews = b.previews; selectedFiles = b.files; if (b.dropped > 0) showToast($_('chat_composer.pictures_left_out', { values: { max: MAX_FILE_PREVIEW_IMAGES, count: b.dropped } }), 'warning'); }
 	async function prepareIncomingFiles(files: File[]): Promise<File[]> { for (const file of files) { if (file.size > MAX_UPLOAD_FILE_BYTES) { showToast($_('chat_composer.file_too_large', { values: { name: file.name, size: formatFileMb(file.size) } }), 'error'); return []; } } const prepared: File[] = []; for (const file of files) { const candidate = videoCompressionController ? await videoCompressionController.maybeCompressVideoFile(file) : file; if (candidate) prepared.push(candidate); } return prepared; }
 	// Picking files again adds to the batch (as paste and drop do) instead of replacing it.
 	// Same file picked twice is ignored so a repeat tap cannot double-send it.
-	async function handleFileSelect(event: Event) { const input = event.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''; if (files.length === 0) return; const seen = new Set(selectedFiles.map(fileIdentity)); const fresh = files.filter((file) => { const key = fileIdentity(file); if (seen.has(key)) return false; seen.add(key); return true; }); if (fresh.length > 0) await receiveFiles(fresh, 'append'); }
+	async function handleFileSelect(event: Event) { const input = event.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''; await addPickedFiles(files); if (files.length) textareaElement?.focus(); }
+	async function addPickedFiles(files: File[]) { if (files.length === 0) return; const seen = new Set(selectedFiles.map(fileIdentity)); const fresh = files.filter((file) => { const key = fileIdentity(file); if (seen.has(key)) return false; seen.add(key); return true; }); if (fresh.length > 0) await receiveFiles(fresh, 'append'); }
+	async function openGallery(): Promise<void> {
+		if (!isAndroidApp()) { mediaInput?.click(); return; }
+		try {
+			const { files, left } = await pickAndroidMedia(MAX_FILE_PREVIEW_IMAGES);
+			if (!operationCurrent()) return;
+			if (left.length > 0) showToast($_('phone_share.left_out', { values: { names: left.join(', ') } }), 'warning');
+			await addPickedFiles(files);
+		} catch (error) { console.warn('[composer] the photo picker did not open:', error); mediaInput?.click(); }
+	}
+	// Shared from another app, and the person chose this room (share/SharedInHost.svelte): a draft like any other.
+	$effect(() => { const shared = $sharedIntoRoom; if (shared?.channelId === draftChannel) untrack(() => void takeShared(shared.id)); });
+	let sharedOnItsWay: SharedIntoRoom | null = null;
+	async function takeShared(id: string): Promise<void> {
+		if (postingBlocked || !operationCurrent()) return;
+		const shared = takeSharedIntoRoom(id, draftChannel);
+		if (!shared) return;
+		// All of it or nothing: getting files ready can take a while, and the person may leave meanwhile.
+		sharedOnItsWay = shared;
+		const files = await prepareIncomingFiles(shared.files);
+		if (sharedOnItsWay !== shared) return;
+		sharedOnItsWay = null;
+		if (!operationCurrent()) { shared.back(); return; }
+		if (editingMessage) cancelEdit();
+		if (shared.text) { messageInput = messageInput.trim() ? `${messageInput}\n\n${shared.text}` : shared.text; syncComposerEntities(); }
+		if (files.length > 0) applySelectedFiles(files, 'append');
+		shared.taken();
+	}
 	function fileIdentity(file: File): string { return `${file.name}\u0000${file.size}\u0000${file.lastModified}`; }
 	function removeFile(index: number) { const removed = filePreviews[index]; revokePreviewUrl(removed?.preview); if (removed?.file) videoCompressionController?.deleteCompressionMetadata(removed.file); selectedFiles = selectedFiles.filter((_, i) => i !== index); filePreviews = filePreviews.filter((_, i) => i !== index); }
 	function handleAlbumUploadToggle(checked: boolean): void { createAlbumFromUpload = checked; if (!checked) { uploadAlbumName = ''; uploadTargetAlbumId = 0; return; } if (!uploadAlbumName.trim()) uploadAlbumName = buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput); void loadUploadAlbums(); }
@@ -748,6 +799,7 @@ import type { MediaAlbum } from '$lib/api';
 			applySettledDraft(latestDraft);
 		}
 		replyingTo = latestDraft?.reply || null;
+		draftOwner.hold(() => untrack(snapshotDraft));
 		isSending = draftOwner.isSending();
 		const unsubscribeSend = draftOwner.onSendState((pending, update) => {
 			if (!operationCurrent()) return;
@@ -798,7 +850,9 @@ import type { MediaAlbum } from '$lib/api';
 		return () => observer.disconnect();
 	}
 	onDestroy(() => {
+		sharedOnItsWay?.back(); sharedOnItsWay = null;
 		draftOwner.save(snapshotDraft());
+		draftOwner.release();
 		mounted = false;
 		if (typingTimeout) clearTimeout(typingTimeout);
 		clearFilePreviews();
@@ -816,6 +870,9 @@ import type { MediaAlbum } from '$lib/api';
      the draft needs above the field (reply, files, progress) stacks upward from it. -->
 <div class="composer" class:composer--hidden={$isMobile && !composerVisible} bind:this={composerRoot} style:--composer-scrollbar={streamScrollbar > 0 ? `${streamScrollbar}px` : null}>
 	<div class="composer__page">
+		{#if postingBlocked}
+		<p class="composer__notice"><Icon name="info" size={14} /><span>{$_('chat.compose.announcement_staff_only')}</span></p>
+		{:else}
 		{#if showEmojiPicker}
 			<!-- Anchored inside the page (position: relative) as an overlay popover, like the
 				 mention suggestions, so opening it never pushes the message list. -->
@@ -852,6 +909,7 @@ import type { MediaAlbum } from '$lib/api';
 			</div>
 		{/if}
 		<input type="file" bind:this={fileInput} onchange={handleFileSelect} multiple hidden />
+		<input type="file" bind:this={mediaInput} accept="image/*,video/*" onchange={handleFileSelect} multiple hidden data-media-input />
 		{#if sendCooldownMessage}<div class="composer__notice" role="status" aria-live="polite"><Icon name="clock" size={14} /><span>{sendCooldownMessage}</span></div>{/if}
 		{#if unicodeEmojisEnabled && unicodeComposerPreviewTokens > 0 && unicodeComposerPreview !== messageInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.unicode_preview', { values: { text: unicodeComposerPreview } })}</div>{/if}
 		{#if gifCaptionerEnabled && gifCaptionerDedicatedCaptionFieldEnabled}<div class="gif-caption-draft-row"><input type="text" class="w-field gif-caption-draft-input" bind:value={gifCaptionInput} maxlength={MAX_GIF_CAPTION_LENGTH} placeholder={$_('chat_composer.gif_caption_placeholder')} aria-label={$_('chat_composer.gif_caption_label')} /><span class="gif-caption-draft-count" class:warn={gifCaptionDraftWarn}>{gifCaptionDraftLength} / {MAX_GIF_CAPTION_LENGTH}</span></div>{#if unicodeEmojisEnabled && unicodeGifCaptionPreviewTokens > 0 && unicodeGifCaptionPreview !== gifCaptionInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.gif_caption_preview', { values: { text: unicodeGifCaptionPreview } })}</div>{/if}{/if}
@@ -899,9 +957,10 @@ import type { MediaAlbum } from '$lib/api';
 				</Tooltip>
 			</div>
 		</div>
+		{/if}
 		{#if showColophon}
 			<div class="composer__colophon">
-				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />
+				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />
 				<span class="composer__hint" class:composer__hint--shown={newlineHintShown} id={hintId}>{$_('chat.compose.newline_hint')}</span>
 			</div>
 		{/if}

@@ -85,6 +85,9 @@ turn-server/turnserver.conf
 
 # Data files (per-instance, never commit)
 data/wabi-server/
+# Caddy's certificates and their private keys (docker-compose.proxy.yml)
+data/caddy/
+data/caddy-config/
 data/business/
 data/chat.db
 data/wabidb/
@@ -151,3 +154,6 @@ frontend/wabi-failover.spec.js
 .zcode/
 
 /.local/inbox.sqlite*
+
+# Type files that a test run with the ts feature leaves behind; the tracked ones are in packages/wabi-protocol.
+/core/crates/*/bindings/

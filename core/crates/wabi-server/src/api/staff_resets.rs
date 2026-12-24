@@ -90,6 +90,11 @@ fn load(data: &str) -> Result<Registry> {
     }
 }
 
+/// For Admin › Rules overview.
+pub(crate) fn file_reads(data_dir: &str) -> bool {
+    load(data_dir).is_ok()
+}
+
 fn save(data: &str, registry: &Registry) -> Result<()> {
     let temporary =
         Path::new(data).join(format!(".staff-password-resets-{}.tmp", uuid::Uuid::new_v4()));

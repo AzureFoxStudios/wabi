@@ -1,0 +1,196 @@
+{
+  "about": "Which rules the owner's first-time set-up offers, and why the others are not in it. steps: how each choice is saved (tests/owner_setup_recipes_contract.rs sends every body to the real route), at /admin/policies/<policyKey> or, for a rule with a route of its own, there; stepupFor: the choices that need the owner's password when moving onto them. noStep: every other rule of the Rules overview, with the reason. frontend/src/lib/ownerSetupWalkthrough.ts has the same steps.",
+  "steps": [
+    {
+      "ruleId": "staff_peer_actions",
+      "policyKey": "staff_peer_actions",
+      "bodies": {
+        "on": {
+          "adminsOnAdmins": true
+        },
+        "off": {
+          "adminsOnAdmins": false
+        }
+      },
+      "stepupFor": [
+        "on"
+      ]
+    },
+    {
+      "ruleId": "channel_deletion",
+      "policyKey": "channel_deletion",
+      "bodies": {
+        "owner_admins": {
+          "adminsMayDelete": true
+        },
+        "owner_only": {
+          "adminsMayDelete": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "word_filters_for_admins",
+      "policyKey": "safety_rules_for_admins",
+      "bodies": {
+        "skip": {
+          "mode": "skip"
+        },
+        "block": {
+          "mode": "block"
+        },
+        "full": {
+          "mode": "full"
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "call_helper_machines",
+      "policyKey": "call_helper_machines",
+      "bodies": {
+        "owner_admins": {
+          "adminsMayAdd": true
+        },
+        "owner_only": {
+          "adminsMayAdd": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "report_handling",
+      "policyKey": "report_handling",
+      "bodies": {
+        "mods_and_admins": {
+          "moderatorsHandle": true
+        },
+        "admins_only": {
+          "moderatorsHandle": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "guest_access_opening",
+      "policyKey": "guest_access_opening",
+      "bodies": {
+        "owner_admins": {
+          "adminsMayOpen": true
+        },
+        "owner_only": {
+          "adminsMayOpen": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "look_alike_names",
+      "policyKey": "account_names",
+      "bodies": {
+        "on": {
+          "refuseLookAlikes": true
+        },
+        "off": {
+          "refuseLookAlikes": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "guest_profile_images",
+      "policyKey": "guest_profile_images",
+      "bodies": {
+        "on": {
+          "guestImagesAllowed": true
+        },
+        "off": {
+          "guestImagesAllowed": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "ai_spaces_default",
+      "route": {
+        "method": "PUT",
+        "path": "/server-center/ai-spaces-default"
+      },
+      "bodies": {
+        "ai": {
+          "mode": "ai"
+        },
+        "human": {
+          "mode": "human"
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "ai_space_marking",
+      "policyKey": "ai_space_marking",
+      "bodies": {
+        "owner_admins": {
+          "adminsMayMark": true
+        },
+        "owner_only": {
+          "adminsMayMark": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "bot_blob_downloads",
+      "policyKey": "bot_blob_downloads",
+      "bodies": {
+        "on": {
+          "botsMayDownload": true
+        },
+        "off": {
+          "botsMayDownload": false
+        }
+      },
+      "stepupFor": [
+        "on"
+      ]
+    }
+  ],
+  "noStep": {
+    "join_mode": "The first sign-in screen asks this a moment earlier; a server hosted by the desktop app takes people by invitation only. It is in Settings › Admin.",
+    "guest_access": "The first sign-in screen asks this a moment earlier; a server hosted by the desktop app takes people by invitation only. It is in Settings › Admin.",
+    "raid_mode": "An emergency switch with an end time, not a set-up choice.",
+    "rules_acknowledgement": "Part of the rules editor, which the Rules part shows as it is.",
+    "desk_before_sign_in": "The desk is empty on day one. The Rules part says where the desk is; the switch is beside it.",
+    "guest_default_media": "Needs a picture's address, and changes looks, not what anybody may do.",
+    "word_filters": "There are no filters on day one; switching an empty list on does nothing.",
+    "plain_upload_links": "While it is off, an app that was not updated shows no files. Best tried once the community's own apps are known; it is in Admin › Storage.",
+    "upload_link_lifetime": "A number that matters only once files stop opening from a plain link.",
+    "erase_deleted_message_files": "Off at first, which is the careful side: what it erases cannot be brought back. Better chosen once it is known how backups are kept; it is in Admin › Storage.",
+    "private_chat_word_filters": "Does nothing until there are word filters.",
+    "report_snapshot_days": "There are no reports on day one. It is one of several privacy choices that are saved together.",
+    "default_retention": "One of several privacy choices that are saved together; its page explains what is kept.",
+    "analytics": "Only tells members something; the server does nothing with it.",
+    "external_processing": "Only tells members something; the server does nothing with it.",
+    "bots_paused": "An emergency switch, not a set-up choice.",
+    "bot_wake": "Matters once there are two AIs in a room marked as an AI space; a new server has neither.",
+    "member_ais_call_server_ais": "Off at first, which is the careful side. Matters once a member has an AI of their own.",
+    "member_ai_placement": "Matters once a member has an AI of their own, and the owner approves each of those first.",
+    "ai_chain_depth": "A number to tune once AIs answer each other.",
+    "ai_floor_posts": "A number to tune once AIs answer each other.",
+    "ai_room_posts": "A number to tune once AIs answer each other.",
+    "ai_server_posts": "A number to tune once AIs answer each other.",
+    "ai_forum_wait": "A number to tune once AIs write in forums.",
+    "ai_room_writes": "A number to tune once AIs write in the wiki, forums and boards.",
+    "bot_activity_log": "About the owner's own log of what bots did; the default leaves private chats out.",
+    "payments": "An add-on for asking for money; it does nothing until somebody uses it.",
+    "office_tools": "A preview feature that is off.",
+    "volunteer_boosting": "An extra that is off.",
+    "addon_steam": "An add-on that is off. Settings › Add-ons explains each one.",
+    "addon_project_workers": "An add-on that is off. Settings › Add-ons explains each one.",
+    "addon_game_sync": "An add-on that is off. Settings › Add-ons explains each one.",
+    "addon_tailcat": "An add-on that is off. Settings › Add-ons explains each one.",
+    "addon_lore": "An add-on that is off. Settings › Add-ons explains each one.",
+    "lore_default_access": "Only with Lore, a separate program.",
+    "lore_guest_file_changes": "Only with Lore, a separate program."
+  }
+}

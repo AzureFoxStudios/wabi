@@ -311,9 +311,9 @@ describe('markup: words over glyphs, true labels (§2.6, §9)', () => {
 		for (const source of [markup(channel), markup(reply)]) {
 			expect(source).not.toMatch(/disabled=\{[^}]*(voting|votingIds)/);
 			expect(source.split("aria-disabled={").length - 1).toBeGreaterThanOrEqual(2);
-			expect(source).toContain('A vote cannot be changed or taken back.');
+			expect(source).toContain('You can switch it, but not take it back.');
 		}
-		expect(channel).toContain('myVotes[post.post_id]) return;');
+		expect(channel).toContain('post.vote_final).locked) return;');
 	});
 
 	test('votes are one labelled pill: aria-pressed and "Upvote, N points" on each button (forum-wiki#8)', () => {
@@ -427,8 +427,8 @@ describe('controls.css: the legacy buttons are drawn like the kit (§7.1, forum-
 		expect(withoutComments(controlsCss)).not.toContain('--accent-primary');
 	});
 
-	test('danger stays outlined until hover; focus is the accent outline', () => {
-		expect(get('.ui-btn-danger', 'background')).toBe('transparent');
+	test('danger is never a fill at rest; focus is the accent outline', () => {
+		expect(get('.ui-btn-danger-ghost', 'background')).toBe('transparent');
 		expect(get('.ui-btn:focus-visible', 'outline')).toBe('2px solid var(--w-accent)');
 		expect(withoutComments(controlsCss)).not.toContain('--focus-ring-color');
 	});

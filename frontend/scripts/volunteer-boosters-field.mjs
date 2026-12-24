@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 const binary=resolve(process.argv[2] || '../target/debug/wabi-server');
@@ -27,7 +27,7 @@ async function api(path,method='GET',body,token,first=false){
 }
 async function until(fn,label){const end=Date.now()+45000;while(Date.now()<end){if(await fn())return;await delay(100);}throw new Error(`Timed out: ${label}`);}
 async function check(name,fn){const began=performance.now();await fn();report.assertions.push(name);(report.durationsMs??={})[name]=Math.round(performance.now()-began);console.log('PASS: '+name);await writeFile(join(scratch,'results.json'),JSON.stringify(report,null,2));}
-const entry=`import {mount} from 'svelte'; import Card from '/src/lib/components/settings/VolunteerBoostCard.svelte'; import Infrastructure from '/src/lib/components/admin/InfrastructureCenter.svelte'; import Tailcat from '/src/lib/components/admin/TailcatPanel.svelte'; import {setConfiguredServerUrl} from '/src/lib/serverUrl.ts'; import {setAuthToken,setStoredDbUserId,setStoredUsername} from '/src/lib/authSession.ts'; import * as booster from '/src/lib/volunteerBoosters.ts'; import {get} from 'svelte/store'; import '/src/styles/tokens.css'; import {initializeTheme} from '/src/lib/theme/initTheme.ts'; await initializeTheme(false);
+const entry=`import '${appPage}'; import {mount} from 'svelte'; import Card from '/src/lib/components/settings/VolunteerBoostCard.svelte'; import Infrastructure from '/src/lib/components/admin/InfrastructureCenter.svelte'; import Tailcat from '/src/lib/components/admin/TailcatPanel.svelte'; import {setConfiguredServerUrl} from '/src/lib/serverUrl.ts'; import {setAuthToken,setStoredDbUserId,setStoredUsername} from '/src/lib/authSession.ts'; import * as booster from '/src/lib/volunteerBoosters.ts'; import {get} from 'svelte/store'; import '/src/styles/tokens.css'; import {initializeTheme} from '/src/lib/theme/initTheme.ts'; await initializeTheme(false);
 const fixture=window.fixtureAccount; setConfiguredServerUrl(fixture.origin,true);setAuthToken(fixture.account.accessToken,fixture.origin);setStoredDbUserId(fixture.account.user.id,fixture.origin);setStoredUsername(fixture.account.user.username,fixture.origin);window.booster=booster;window.boostStatus=()=>get(booster.boosterState);mount(fixture.kind==='admin'?Infrastructure:fixture.kind==='tailcat'?Tailcat:Card,{target:document.querySelector('#app'),props:fixture.kind==='tailcat'?{canManageAdmin:true}:{}});window.fixtureReady=true;`;
 const plugin={name:'boost-fixture',enforce:'pre',resolveId(id){if(id==='/__boost.js')return '\0boost-entry';if(id==='$app/environment')return '\0boost-env';},load(id){if(id==='\0boost-entry')return entry;if(id==='\0boost-env')return 'export const browser=true,dev=true,building=false;';},configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url==='/favicon.ico'){res.statusCode=204;return res.end();}if(req.url?.split('?')[0]!=='/')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wabi volunteer booster acceptance</title><style>*{box-sizing:border-box}body{margin:0;background:var(--surface-app);color:var(--text-heading);font:16px system-ui}#app{max-width:1100px;margin:24px auto;padding:16px}button,input{font:inherit}#boundary{padding:10px;background:var(--surface-raised)}</style><div id="boundary">Disposable test community · actual UI and direct file transfers</div><main id="app"></main><script type="module" src="/__boost.js"></script>');});}};
 const initField = value=>{window.fixtureAccount=value;window.fieldRoutes=[];window.fieldPeerStates=[];const Original=window.RTCPeerConnection;
@@ -93,11 +93,12 @@ try{
     await check('Origin download works with no volunteers',async()=>{const result=await download(target);assert.equal(result.hash,hash);assert.equal(originDownloads,1);});
     await check('Explicit opt-in starts a bounded volunteer; no automatic traffic claim',async()=>{
         assert.equal(await source.getByRole('button',{name:'Start boosting',exact:true}).isDisabled(),true);
-        await source.getByLabel('Device name',{exact:true}).fill('Volunteer test laptop');await source.getByLabel('I volunteer this device', {exact:false}).check();
+        await source.getByRole('button',{name:'Device and bandwidth limits',exact:true}).click();await source.getByLabel('Device name',{exact:true}).fill('Volunteer test laptop');await source.getByLabel('I volunteer this device', {exact:false}).check();
         console.log('Volunteer readiness: '+await source.locator('[role=alert]').allTextContents());await source.getByRole('button',{name:'Start boosting',exact:true}).click();await source.getByRole('button',{name:'Stop boosting and clear cache'}).waitFor();assert.equal((await source.evaluate(()=>window.boostStatus())).sentBytes,0);
         const seeded=await download(source);assert.equal(seeded.hash,hash);await until(async()=>{const d=await api('/api/boosters/admin','GET',undefined,owner.accessToken);return d.sessions[0]?.cachedFiles===1;},'cache heartbeat');
     });
-    await target.getByLabel('Try volunteer downloads on this server',{exact:false}).check();
+    await target.getByRole('button',{name:'Download from volunteers',exact:true}).click();const peerDownloads=target.getByRole('switch',{name:'Try volunteer downloads',exact:true});
+    await peerDownloads.check();
     await check('Cross-network download completes; peer delivery or fallback is recorded',async()=>{
         const before=originDownloads;const result=await download(target);assert.equal(result.hash,hash);report.measurements.peerDelivered=result.state.receivedBytes===payload.length;report.measurements.peerPayloadBytes=result.state.receivedBytes;report.measurements.originFileRequestsAvoided=originDownloads===before?1:0;report.peerStates={sender:await source.evaluate(()=>window.fieldPeerStates),recipient:await target.evaluate(()=>window.fieldPeerStates)};report.signaling={ticketPolls,answerPresentAtCompletion:lastTicket?Boolean((await api('/api/boosters/tickets/'+lastTicket,'GET',undefined,recipient.accessToken)).answer):false};report.routes={sender:await source.evaluate(()=>window.fieldRoutes),recipient:await target.evaluate(()=>window.fieldRoutes)};assert.equal(originDownloads, before+(report.measurements.peerDelivered?0:1));console.log('PEER OUTCOME: '+(report.measurements.peerDelivered?'verified direct payload':'intact origin fallback'));if(!report.measurements.peerDelivered){report.unavailable=['Consecutive peer delivery','Corrupt peer copy','Volunteer disappearing mid-payload'];return;}
         await until(async()=>{const d=await api('/api/boosters/admin','GET',undefined,owner.accessToken);return d.recipientConfirmedBytes===payload.length;},'recipient receipt');
@@ -122,9 +123,9 @@ try{
         let entered;let release;const started=new Promise(r=>entered=r);const gate=new Promise(r=>release=r);
         await target.route(origin+'/api/boosters/file',async route=>{entered();await gate;await route.continue();});
         const before=peerTickets;const downloads=originDownloads;const pending=download(target);await started;
-        await target.getByLabel('Try volunteer downloads on this server',{exact:false}).uncheck();release();const result=await pending;
+        await peerDownloads.uncheck();release();const result=await pending;
         assert.equal(result.hash,hash);assert.equal(peerTickets,before);assert.equal(originDownloads,downloads+1);
-        await target.unroute(origin+'/api/boosters/file');await target.getByLabel('Try volunteer downloads on this server',{exact:false}).check();
+        await target.unroute(origin+'/api/boosters/file');await peerDownloads.check();
     });
     if(report.measurements.peerDelivered) await check('A corrupted peer payload is discarded and retried at the Authority',async()=>{
         await source.evaluate(()=>{const original=RTCDataChannel.prototype.send;window.restoreSend=()=>{RTCDataChannel.prototype.send=original;};let changed=false;RTCDataChannel.prototype.send=function(data){if(!changed && data instanceof ArrayBuffer && data.byteLength){const copy=data.slice(0);new Uint8Array(copy)[0]^=255;changed=true;return original.call(this,copy);}return original.call(this,data);};});
@@ -167,7 +168,9 @@ try{
     });
     await check('Admin health and private-access port controls render without horizontal overflow',async()=>{
         await admin.getByRole('heading',{name:'Network health',exact:true}).waitFor();assert.notEqual(await admin.locator('h2').evaluate(e=>getComputedStyle(e).color),'rgb(0, 0, 0)','theme must be initialized');await admin.getByRole('heading',{name:'Volunteer boosters',exact:true}).waitFor();await ports.getByLabel('Private-access port',{exact:true}).waitFor();
-        for(const [name,p] of [['admin',admin],['ports',ports],['volunteer',source]]){const path=join(scratch,`${name}.png`);await p.screenshot({path,fullPage:true,mask:name==='ports'?[p.locator('.address-box')]:[]});report.screenshots.push(path);}
+        // The access code opens this server to whoever has it: no picture without it covered.
+        const accessCode=ports.locator('.code code');assert.ok(await accessCode.count()>0,'the access code was not found, so it cannot be covered');
+        for(const [name,p] of [['admin',admin],['ports',ports],['volunteer',source]]){const path=join(scratch,`${name}.png`);await p.screenshot({path,fullPage:true,mask:name==='ports'?[accessCode]:[]});report.screenshots.push(path);}
         await source.setViewportSize({width:390,height:850});assert.equal(await source.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);const path=join(scratch,'volunteer-mobile.png');await source.screenshot({path,fullPage:true});report.screenshots.push(path);
     });
     assert.deepEqual(report.pageErrors,[]);console.log('Evidence: '+scratch);

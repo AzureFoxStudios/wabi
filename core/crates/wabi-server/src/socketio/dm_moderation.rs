@@ -47,6 +47,11 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         }
     };
 
+    if let Some(refusal) = crate::member_ai::private_chat_refusal(&state.app, my_user_id as u64, parsed_target_user_id as u64).await {
+        let _ = socket.emit("dm-error", &json!({"error": refusal}));
+        return;
+    }
+
     let my_stable_id = format!("user-{}", my_user_id);
     let target_stable_id = format!("user-{}", parsed_target_user_id);
 
@@ -55,6 +60,13 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
     let mut sorted = member_ids.to_vec();
     sorted.sort();
     let channel_id = format!("dm-{}", sorted.join("-"));
+
+    // An erase that was cut short ends before anything new is made.
+    if let Err(error) = crate::conversation_erase::finish(&state.app, &channel_id).await {
+        warn!("[sio] create-dm: {}: {}", channel_id, error);
+        let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
+        return;
+    }
 
     // Repeat creation is an open-conversation command. A valid existing pair
     // returns the same success shape so a reconnect cannot strand the UI.
@@ -81,6 +93,22 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         }
     };
 
+    // Opening a DM they deleted brings it back into their list, and nothing
+    // that was in it. The other person is not told.
+    let mut reopened = false;
+    if existing {
+        let answer = match state.app.conversation_hidden.is_deleted(&channel_id, my_user_id) {
+            Ok(true) => { reopened = true; state.app.conversation_hidden.reopen_for(&channel_id, my_user_id) }
+            Ok(false) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = answer {
+            warn!("[sio] create-dm: {}: {}", channel_id, error);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
+            return;
+        }
+    }
+
     // Register the encrypted-by-default boundary before the new channel can
     // accept messages. Reopening an older DM preserves its existing policy.
     if !existing {
@@ -92,7 +120,23 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
             let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
             return;
         }
-        if let Err(error) = crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &channel_id) {
+        // A new chat starts with bots switched off. An unreadable file says
+        // that already.
+        if let Err(crate::sidecar_store::SidecarError::NotSaved(error)) = state.app.conversation_bots.forget(&channel_id) {
+            warn!("[sio] create-dm: bot switch of {}: {}", channel_id, error);
+            let _ = socket.emit("dm-error", &json!({ "error": "Could not prepare private conversation", "channelId": channel_id }));
+            return;
+        }
+        // An AI has no device to encrypt with. The member agreed on the Allow page
+        // that the server reads the chat with their own AI; with any other bot
+        // they choose that here, as before.
+        let data_dir = &state.app.config.data_dir;
+        let prepared = if crate::api::ai_private_chat::is_own_ai(&state.app, my_user_id, parsed_target_user_id).await {
+            crate::api::e2ee::mark_new_room_readable(data_dir, &channel_id, my_user_id).map(|_| ())
+        } else {
+            crate::api::e2ee::mark_new_room_pending(data_dir, &channel_id)
+        };
+        if let Err(error) = prepared {
             warn!("[e2ee] failed to prepare new DM {}: {}", channel_id, error);
             let _ = socket.emit("dm-error", &json!({ "error": "Could not prepare private conversation", "channelId": channel_id }));
             return;
@@ -106,9 +150,12 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         .create_dm_channel(&channel_id, &format!("DM with {}", target_username), Some(&sorted), my_user_id)
         .await
     {
-        warn!("[sio] create-dm: failed to create channel {}: {}", channel_id, e);
-        let _ = socket.emit("dm-error", &json!({ "error": "Failed to create DM", "channelId": channel_id }));
-        return;
+        // The other side, or the member's AI, may have made it at this moment.
+        if !matches!(state.app.wdb.get_channel(&channel_id).await, Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Dm) {
+            warn!("[sio] create-dm: failed to create channel {}: {}", channel_id, e);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to create DM", "channelId": channel_id }));
+            return;
+        }
     }}
 
     let dm_channel = json!({
@@ -143,13 +190,14 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
     socket.join(channel_id.clone());
     // Emit dm-created to the initiating socket
     let _ = socket.emit("dm-created", &dm_event);
-    if existing { return; }
+    if existing && !reopened { return; }
     // Emit dm-channel-added to the two participants only — never broadcast
     // to all clients (that leaks DM existence to non-participants).
     let _ = io
         .to(format!("user-{}", my_user_id))
         .emit("dm-channel-added", &dm_event)
         .await;
+    if reopened { return; }
     // The recipient's "other user" is the initiator, not the recipient themself.
     let mut recipient_event = dm_event.clone();
     let initiator = json!({
@@ -166,48 +214,77 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
 }
 
 
+/// Called with the membership gate held for writing. The chat that was deleted:
+/// what is left of it is erased when the gate and the sign-in check are gone.
 #[allow(dead_code)]
-async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: SocketIo, looked: Option<&crate::upload_uses::ChatFiles<'_>>) -> Option<String> {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
-        None => return,
+        None => return None,
     };
 
     // Auth check first: a missing DM id answers like someone else's DM.
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return; };
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return None; };
 
     if state.app.wdb.get_channel_kind(&channel_id).await.as_deref() != Some("dm") {
         let _ = socket.emit("dm-error", &json!({ "error": "Not a DM channel", "channelId": channel_id }));
-        return;
+        return None;
     }
 
     let my_user_id = identity.user_id;
     if my_user_id <= 0 || identity.is_guest {
         let _ = socket.emit("dm-error", &json!({ "error": "Guests cannot delete DMs", "channelId": channel_id }));
-        return;
+        return None;
     }
-    // Deleting the DM removes it and its shared notes for both people: a
+    // When both have deleted it, it is erased with its shared notes: a
     // timed-out participant cannot, as they cannot delete one note.
     if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
         let _ = socket.emit("dm-error", &json!({ "error": error.to_string(), "channelId": channel_id }));
-        return;
+        return None;
     }
 
-    let Ok(members) = state.app.wdb.list_channel_members(&channel_id).await else { return; };
-    // Persist deletion to WDB before notifying participants.
-    if let Err(e) = state.app.wdb.delete_channel(&channel_id, my_user_id as u64).await {
-        warn!("[sio] delete-dm: failed to delete channel {}: {}", channel_id, e);
+    if let Err(error) = delete_dm_for(&state, &io, my_user_id, &channel_id, looked).await {
+        warn!("[sio] delete-dm: {}: {}", channel_id, error);
         let _ = socket.emit("dm-error", &json!({ "error": "Failed to delete DM", "channelId": channel_id }));
-        return;
+        return None;
     }
-
-    if let Err(error) = crate::api::conversation_notes::remove_channel_notes(&state.app.config.data_dir, &channel_id) {
-        warn!("[sio] delete-dm: shared note cleanup failed for {}: {}", channel_id, error);
-    }
-
+    // Only this person is told, on each of their devices.
     let _ = socket.emit("dm-deleted", &json!({ "channelId": channel_id }));
-    let recipients: Vec<String> = members.iter().map(|m| format!("user-{}", m.user_id)).collect();
-    let _ = emit_to_rooms_nonempty(&io, recipients, "dm-deleted", &json!({ "channelId": channel_id })).await;
+    let _ = io.to(format!("user-{my_user_id}")).except(socket.id.clone()).emit("dm-deleted", &json!({ "channelId": channel_id })).await;
+    Some(channel_id)
+}
+
+/// The delete itself. The caller holds the membership gate for writing, so
+/// everything that was let into the DM before has landed. An error means that
+/// nothing changed.
+async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id: &str, looked: Option<&crate::upload_uses::ChatFiles<'_>>) -> crate::error::Result<()> {
+    let app = &state.app;
+    app.wdb.require_local_room_owner(channel_id, "delete_channel")?;
+    // A bot has no copy of its own to keep. It is marked in the same write, so
+    // it cannot read in the moment before the erase.
+    let mut leaving = vec![user_id as u64];
+    for member in app.wdb.list_channel_members(channel_id).await? {
+        if member.user_id != user_id as u64 && app.is_bot_user(member.user_id).await {
+            leaving.push(member.user_id);
+        }
+    }
+    let mut boards = crate::api::whiteboard_policy::boards_in_use(app, channel_id).await;
+    boards.extend(boards_open_for_others(io, channel_id, user_id));
+    {
+        let _publication = crate::channel_access::publication_gate(app, channel_id).lock().await;
+        // After everything written so far, also when the clock went back.
+        let newest = app.wdb.list_messages_typed(channel_id, 1).await?.iter().map(|message| message.created_at_micros).max();
+        let before = chrono::Utc::now().timestamp_micros().max(newest.map_or(0, |micros| micros.saturating_add(1)));
+        app.conversation_hidden.delete_for(channel_id, &leaving, before, &boards)
+            .map_err(crate::channel_access::marks_unreadable)?;
+    }
+    close_channel_for_user(io, app, channel_id, user_id, false, false).await;
+    // The delete is done. If the erase stops halfway, the minute sweep or the
+    // next start ends it, and nobody can open the chat meanwhile.
+    if let Err(error) = crate::conversation_erase::finish_part(app, channel_id, looked).await {
+        warn!("[sio] delete-dm: {} is not completely erased yet: {}", channel_id, error);
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]

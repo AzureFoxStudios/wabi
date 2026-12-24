@@ -10,6 +10,12 @@ if [[ ! -f "$ROOT_DIR/scripts/lib/call-relay.sh" ]]; then
 fi
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lib/call-relay.sh"
+if [[ ! -f "$ROOT_DIR/scripts/lib/front-door.sh" ]]; then
+  echo "[launch] scripts/lib/front-door.sh is missing. Update the whole scripts folder (for example git pull) and run again." >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lib/front-door.sh"
 ENV_FILE="$ROOT_DIR/.env"
 FRONTEND_ENV_FILE="$ROOT_DIR/frontend/.env"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
@@ -74,6 +80,10 @@ WABI_CONFIG_HAS_WEBHOOK_MAX_CONCURRENT_DELIVERIES=false
 WABI_CONFIG_WEBHOOK_MAX_CONCURRENT_DELIVERIES_VALUE=""
 WABI_CONFIG_HAS_WEBHOOK_MAX_EVENT_FANOUT=false
 WABI_CONFIG_WEBHOOK_MAX_EVENT_FANOUT_VALUE=""
+WABI_CONFIG_FRONT_DOOR_VALUE=""
+WABI_CONFIG_PROXY_DOMAIN_VALUE=""
+FRONT_DOOR=direct
+PROXY_DOMAIN=""
 
 usage() {
   cat <<'EOF'
@@ -102,6 +112,8 @@ Advanced environment overrides:
   WABI_MODE=authority|anchor           (default: authority)
   WABI_RUNTIME=rust                    (default: rust)
   WABI_DOMAIN=<domain|localhost|no>    (default: localhost)
+  WABI_FRONT_DOOR=direct|proxy         (default: direct; proxy puts Wabi behind its own Caddy with HTTPS and opens port 3001 on 127.0.0.1 only)
+  WABI_PROXY_DOMAIN=<domain>           (default: WABI_DOMAIN; the domain for WABI_FRONT_DOOR=proxy)
   TURN_EXTERNAL_IP=<ip>                (default: auto-detect or 127.0.0.1; 127.0.0.1 or a private address keeps the call relay off)
   GIPHY_KEY=<key>                      (default: empty)
   WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED=true|false (default: false)
@@ -234,8 +246,10 @@ upsert_env_file_key() {
     return
   fi
 
-  if grep -Eq "^${key}=" "$file"; then
-    sed -i.bak -E "s|^${key}=.*$|${key}=${value}|" "$file"
+  # LC_ALL=C: in a UTF-8 locale sed's "." does not match a byte that is not
+  # UTF-8, and the line would stay as it was.
+  if LC_ALL=C grep -aEq "^${key}=" "$file"; then
+    LC_ALL=C sed -i.bak -E "s|^${key}=.*$|${key}=${value}|" "$file"
     rm -f "${file}.bak"
     return
   fi
@@ -265,36 +279,10 @@ settle_call_relay_env() {
   local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host="" uri_where="" shared_line=""
   local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
   local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
-  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" reading=""
+  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" placeholder="" reading=""
   local plan_enabled="" plan_uri="" plan_switch="" paused_uri="" secret_in_force=""
   local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
   local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
-
-  # Reads the line in force for KEY (the last one) the ways an env-file
-  # reader such as Docker Compose, docker-compose v1 or podman-compose may
-  # read it. Sets RELAY_PRESENT (yes, no, or maybe when every matching line
-  # uses export), RELAY_READINGS (the possible values, one per line, with no
-  # duplicates) and RELAY_OPAQUE (true when launch.sh cannot list every
-  # reading: '$', a backquote, a backslash, an unclosed quote, export, spaces
-  # around '=' or before the key, or a value or reading whose first or last
-  # character is not printable ASCII: the server's trim strips Unicode spaces
-  # such as U+00A0, which the C-locale trim here keeps). Never prints a value.
-
-  # Reads KEY with call_relay_read and maps each reading to what the server makes
-  # of it (config.rs TurnStartupConfig): WABI_TURN_ENABLED gives off, on or
-  # refused; WABI_TURN_URI gives ok or refused; a secret gives blank or set;
-  # any other key gives its trimmed, lowercased value. A missing line gives
-  # off, refused or missing. Sets RELAY_VERDICTS (one per line), RELAY_CERTAIN
-  # (true when the line is not opaque, not maybe, and every reading agrees)
-  # and RELAY_VERDICT (that verdict, or "mixed").
-
-  # Trims spaces, tabs and CR at both ends, as the server's trim does for
-  # ASCII (non-ASCII edges make a line opaque instead).
-
-  # The first reading: CR dropped, quotes and any comment stripped.
-
-  # Compares two reading lists: equal (one reading each, the same), differs
-  # (no pair is equal) or maybe.
 
   # Names a line launch.sh cannot read for sure, once. Never prints a value.
   _relay_unsure() {
@@ -308,22 +296,31 @@ settle_call_relay_env() {
       fi
     fi
   }
+  # Writes $1=$2 to .env, and gives coturn that value (through the shell) only
+  # when the line is there: the server reads .env. Returns 1 when it is not.
   _relay_write() {
     upsert_env_file_key "$ENV_FILE" "$1" "$2"
+    if ! LC_ALL=C grep -aqxF -- "$1=$2" "$ENV_FILE"; then
+      echo "[launch] Warning: launch.sh could not write the $1 line in .env, so it stopped changing the relay lines there. The call relay is as .env says, whatever is said above. Fix that line by hand and run again."
+      return 1
+    fi
     export "$1=$2"
   }
   # Writes the plan. Switching on: TURN_HMAC_KEY, WABI_TURN_URI,
   # LAUNCH_CALL_RELAY_SWITCH, then WABI_TURN_ENABLED=true last. Switching off:
   # WABI_TURN_ENABLED=false first. A run stopped between two writes leaves
-  # lines the server accepts.
+  # lines the server accepts, so the first line that is not written ends it.
+  # "|| return 0" also turns set -e off inside upsert_env_file_key: a sed that
+  # fails there no longer ends the script, _relay_write notices instead. When
+  # .env cannot be written at all, the later upsert calls still end the script.
   _relay_commit() {
     if [[ "$plan_enabled" == "false" ]]; then
-      _relay_write WABI_TURN_ENABLED false
-      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+      _relay_write WABI_TURN_ENABLED false || return 0
+      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch" || true
       return 0
     fi
     if [[ "$hmac_generate" == "true" ]]; then
-      _relay_write TURN_HMAC_KEY "$hmac_key"
+      _relay_write TURN_HMAC_KEY "$hmac_key" || return 0
       call_relay_read "$ENV_FILE" TURN_SHARED_SECRET
       if [[ -n "$RELAY_READINGS" ]]; then
         echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read. TURN_SHARED_SECRET in .env was never read by anything; you may delete that line."
@@ -331,9 +328,9 @@ settle_call_relay_env() {
         echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read."
       fi
     fi
-    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri"
-    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
-    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled"
+    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri" || return 0
+    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch" || return 0
+    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled" || return 0
     return 0
   }
   # Sets secret_in_force to what the server will sign with once the plan is
@@ -353,7 +350,7 @@ settle_call_relay_env() {
     elif [[ "$hmac_generate" == "true" ]]; then
       secret_in_force=set
     else
-      call_relay_verdict_of TURN_HMAC_KEY
+      call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
       if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" && "$RELAY_READINGS" == *$'\n'* ]]; then
         secret_in_force=hmac_maybe
       elif [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
@@ -375,13 +372,9 @@ settle_call_relay_env() {
   }
   # Prints the number of the line in .env that is in force (the last one).
   _relay_line_number() {
-    grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
+    LC_ALL=C grep -anE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
-  # Where the relay address $1 points, compared with TURN_EXTERNAL_IP's
-  # $host: sets uri_host and uri_where (here, elsewhere or unknown). Host
-  # names are not resolved, so they stay unknown.
-
-  # The report for a relay address that certainly names another machine.
+  # The report for an address call_relay_where takes to be another machine's.
   _relay_elsewhere_line() {
     echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $CALL_RELAY_URI_HOST, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
   }
@@ -390,7 +383,7 @@ settle_call_relay_env() {
   # hmac_generate, hmac_key and the plan_* values, which _relay_commit writes.
   # Its only stops (exit 1) therefore come before any write.
   _relay_decide() {
-  call_relay_verdict_of WABI_TURN_ENABLED
+  call_relay_verdict_of WABI_TURN_ENABLED "$ENV_FILE"
   enabled_present="$RELAY_PRESENT"; enabled_certain="$RELAY_CERTAIN"
   enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
   if [[ "$enabled_certain" == "true" ]]; then
@@ -399,12 +392,12 @@ settle_call_relay_env() {
   elif [[ $'\n'"$enabled_verdicts"$'\n' == *$'\n'on$'\n'* ]]; then
     enabled_any_on=true
   fi
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"
-  call_relay_verdict_of WABI_TURN_SECRET
+  call_relay_verdict_of WABI_TURN_SECRET "$ENV_FILE"
   secret_present="$RELAY_PRESENT"; secret_certain="$RELAY_CERTAIN"
   secret_verdict="$RELAY_VERDICT"; secret_readings="$RELAY_READINGS"
-  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH
+  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH "$ENV_FILE"
   mark_certain="$RELAY_CERTAIN"; mark="$RELAY_VERDICT"
   if [[ "$enabled_certain" == "true" && "$uri_certain" == "true" && "$mark_certain" == "true" ]]; then
     lines_certain=true
@@ -422,9 +415,10 @@ settle_call_relay_env() {
 
   if [[ "$USE_TURN_PROFILE" == "true" ]]; then
     # coturn reads TURN_HMAC_KEY; write one only when the file certainly has
-    # none: no line, or a plain line whose every reading is empty or a
-    # placeholder (upsert_env_file_key then replaces that line in place).
-    call_relay_verdict_of TURN_HMAC_KEY
+    # none: no line, a plain line whose every reading is empty or a
+    # placeholder, or a plain placeholder with any comment behind it
+    # (upsert_env_file_key then replaces that line in place).
+    call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     hmac_readings="$RELAY_READINGS"
     hmac_key="$(call_relay_first_reading)"
     hmac_placeholder=false
@@ -436,6 +430,16 @@ settle_call_relay_env() {
           hmac_placeholder=false
         fi
       done <<< "$RELAY_READINGS"
+    elif [[ "$RELAY_PRESENT" == "yes" ]]; then
+      # A comment that ends in a letter outside ASCII makes the reader unsure
+      # of the line, but no reading of it holds a key. The first pattern is
+      # call_relay_read's, so this looks at the line in force. A quote must be
+      # closed before the comment: an open one can run on to the next line.
+      placeholder='(REPLACE_ME|replace_with)[A-Za-z0-9_-]*'
+      if LC_ALL=C grep -aE '^[^[:graph:]]*(export[^[:graph:]]+)?TURN_HMAC_KEY[^[:graph:]]*[=:]' "$ENV_FILE" | tail -n 1 \
+        | LC_ALL=C grep -aqE "^TURN_HMAC_KEY=($placeholder|\"$placeholder\"|'$placeholder')[[:blank:]]+#"; then
+        hmac_placeholder=true
+      fi
     fi
     if [[ "$RELAY_PRESENT" == "no" || "$hmac_placeholder" == "true" ]]; then
       # To be generated: written by _relay_commit, never before an exit 1.
@@ -462,7 +466,7 @@ settle_call_relay_env() {
       if [[ "$mark" == "paused" && "$mark_certain" == "true" ]]; then
         # Switch back on only when the URI in force is one the server accepts
         # and the secret in force is set.
-        call_relay_verdict_of WABI_TURN_URI
+        call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
         paused_uri=""
         if [[ "$RELAY_CERTAIN" != "true" ]]; then
           paused_uri="a line launch.sh cannot read for sure"
@@ -543,7 +547,7 @@ settle_call_relay_env() {
   if [[ "$enabled_any_on" != "true" ]]; then
     return 0
   fi
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"; uri_verdict="$RELAY_VERDICT"
   uri_value="$(call_relay_first_reading)"
   if [[ -n "$plan_uri" ]]; then
@@ -557,7 +561,7 @@ settle_call_relay_env() {
     secret_certain=false
   else
     secret_key=TURN_HMAC_KEY
-    call_relay_verdict_of TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
     if [[ "$hmac_generate" == "true" ]]; then
       # The key this run will write.
@@ -754,6 +758,12 @@ load_wabi_config() {
         ;;
       DOMAIN)
         WABI_DOMAIN="$value"
+        ;;
+      FRONT_DOOR)
+        WABI_CONFIG_FRONT_DOOR_VALUE="$value"
+        ;;
+      PROXY_DOMAIN)
+        WABI_CONFIG_PROXY_DOMAIN_VALUE="$value"
         ;;
       CALLS)
         calls_mode="$(to_calls_mode "$value")"
@@ -969,6 +979,161 @@ EOF
   echo "[launch] Wrote profile lock: $PROFILE_LOCK_FILE"
 }
 
+front_door_stop() {
+  echo "[launch] $1" >&2
+  echo "[launch] Nothing was changed or started." >&2
+  exit 1
+}
+
+# One setting from wabi.config ($2) or, failing that, from the shell or .env. The
+# answer is in FRONT_DOOR_VALUE. A shell value that says something else than the
+# file stops the script, because one of the two would be ignored without a word.
+front_door_pick() {
+  local key="$1" from_config="$2" from_shell="${!1:-}"
+  if [[ -n "$from_config" ]]; then
+    FRONT_DOOR_VALUE="$from_config"
+  elif ! front_door_value "$key" "$ENV_FILE"; then
+    front_door_stop "The $key line in .env can be read in more than one way. Write it as $key=value with nothing before or behind it."
+  elif [[ -z "$FRONT_DOOR_VALUE" ]]; then
+    FRONT_DOOR_VALUE="$from_shell"
+  fi
+  if [[ -n "$from_shell" && "${from_shell,,}" != "${FRONT_DOOR_VALUE,,}" ]]; then
+    front_door_stop "$key in the environment this script runs in differs from the one in wabi.config or .env. Unset it, or make the two equal."
+  fi
+}
+
+# Decides FRONT_DOOR and PROXY_DOMAIN. Runs before anything is written or
+# started, and stops there when a line cannot be used: going on without the proxy
+# would open the server's port to everybody. With nothing set it changes nothing.
+settle_front_door() {
+  local domain=""
+  front_door_from_env "$ENV_FILE"
+  if [[ -n "$FRONT_DOOR_PROBLEM" && -z "$WABI_CONFIG_FRONT_DOOR_VALUE" ]]; then
+    front_door_stop "$FRONT_DOOR_PROBLEM"
+  fi
+  if [[ "$FRONT_DOOR_SAVED" == "proxy" && -z "$WABI_CONFIG_FRONT_DOOR_VALUE" && -z "${WABI_FRONT_DOOR:-}" ]]; then
+    FRONT_DOOR_VALUE=proxy # also when only COMPOSE_FILE says so
+  else
+    front_door_pick WABI_FRONT_DOOR "$WABI_CONFIG_FRONT_DOOR_VALUE"
+  fi
+  case "${FRONT_DOOR_VALUE,,}" in
+    ""|direct) FRONT_DOOR=direct ;;
+    proxy) FRONT_DOOR=proxy ;;
+    *) front_door_stop "WABI_FRONT_DOOR must be direct or proxy." ;;
+  esac
+  if [[ "$FRONT_DOOR" == "direct" ]]; then
+    front_door_value COMPOSE_FILE "$ENV_FILE" || true
+    if [[ "$RELAY_READINGS" == *"$FRONT_DOOR_PROXY_FILE"* ]]; then
+      front_door_stop "The front door is set to direct, but COMPOSE_FILE in .env names $FRONT_DOOR_PROXY_FILE. Remove that line and the COMPOSE_PROFILES line, and run again."
+    fi
+    return 0
+  fi
+  [[ "$FRONT_DOOR_TUNNEL_EDGE" == "false" ]] || front_door_stop "Use either the proxy or $FRONT_DOOR_TUNNEL_FILE, not both. Change FRONT_DOOR or the COMPOSE_FILE line in .env."
+
+  front_door_value WABI_DOMAIN "$ENV_FILE" || true
+  domain="$(normalize_domain "${WABI_DOMAIN:-$FRONT_DOOR_VALUE}")"
+  domain="${domain,,}"
+  [[ "$domain" != "localhost" ]] || domain=""
+  front_door_pick WABI_PROXY_DOMAIN "$WABI_CONFIG_PROXY_DOMAIN_VALUE"
+  PROXY_DOMAIN="${FRONT_DOOR_VALUE,,}"
+  if [[ -n "$PROXY_DOMAIN" && -n "$domain" && "$PROXY_DOMAIN" != "$domain" ]]; then
+    front_door_stop "WABI_PROXY_DOMAIN and WABI_DOMAIN disagree (in .env, wabi.config or the environment). Both must be the domain people open."
+  fi
+  PROXY_DOMAIN="${PROXY_DOMAIN:-$domain}"
+  if [[ -z "$PROXY_DOMAIN" ]]; then
+    front_door_stop "The proxy needs your domain. Set WABI_PROXY_DOMAIN in .env, for example WABI_PROXY_DOMAIN=wabi.example."
+  fi
+  if [[ ! "$PROXY_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])$ ]]; then
+    front_door_stop "WABI_PROXY_DOMAIN must be a domain name alone, such as wabi.example: no https://, no port, no slash and no IP address. A name with other letters goes in its xn-- form."
+  fi
+}
+
+# Saves FILE beside itself before it is written again from scratch.
+keep_copy() {
+  local file="$1" base copy number=2
+  [[ -s "$file" ]] || return 0
+  base="$file.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+  copy="$base"
+  while [[ -e "$copy" ]]; do
+    copy="$base-$number"
+    number=$((number + 1))
+  done
+  if ! (umask 077 && cp -- "$file" "$copy"); then
+    rm -f -- "$copy"
+    front_door_stop "Could not save a copy of ${file#"$ROOT_DIR/"}, so it was left as it is. Is the disk full, or the folder read-only?"
+  fi
+  echo "[launch] Saved the old ${file#"$ROOT_DIR/"} as ${copy#"$ROOT_DIR/"}. Lines you added by hand are in that copy. It holds your keys; delete it when you no longer need it."
+}
+
+# The lines that keep the server's port shut, for the .env that
+# configure_defaults writes from scratch. They go to FRONT_DOOR_LINES.
+front_door_lines_to_keep() {
+  local key value line named="" shut_port='^(\[[0-9A-Fa-f:]+\]|[0-9]+\.[0-9.]+):.+$'
+  local -a keys=()
+  FRONT_DOOR_LINES=""
+  if [[ "$FRONT_DOOR" == "proxy" ]]; then
+    FRONT_DOOR_LINES=$'\n\n'"WABI_FRONT_DOOR=proxy"$'\n'"WABI_PROXY_DOMAIN=$PROXY_DOMAIN"
+    keys+=(WABI_EDGE_PREFIX WABI_PROXY_LOCAL_PORT WABI_TRUSTED_PROXIES)
+  fi
+  front_door_value COMPOSE_FILE "$ENV_FILE" || true
+  if [[ "$RELAY_READINGS" == *"$FRONT_DOOR_PROXY_FILE"* || "$RELAY_READINGS" == *"$FRONT_DOOR_TUNNEL_FILE"* ]]; then
+    keys+=(COMPOSE_FILE COMPOSE_PROFILES)
+    [[ "$FRONT_DOOR" == "proxy" ]] || keys+=(WABI_TUNNEL_EDGE_PREFIX WABI_PROXY_LOCAL_PORT WABI_TRUSTED_PROXIES)
+  fi
+  front_door_value WABI_PORT_OUT "$ENV_FILE" || true
+  if [[ "$FRONT_DOOR_VALUE" =~ $shut_port ]]; then
+    keys+=(WABI_PORT_OUT)
+    [[ " ${keys[*]} " == *" WABI_TRUSTED_PROXIES "* ]] || keys+=(WABI_TRUSTED_PROXIES)
+    # A home server behind a rented relay: the call relay there has its own key.
+    front_door_value WABI_TURN_SECRET "$ENV_FILE" || true
+    [[ -z "$FRONT_DOOR_VALUE" ]] || keys+=(WABI_TURN_ENABLED WABI_TURN_URI WABI_TURN_SECRET)
+  fi
+  # The server refuses to start when its data was made with a key it no longer has.
+  keys+=(WABIDB_ROOT_KEY WABI_JWT_KEY)
+  for key in "${keys[@]}"; do
+    if ! front_door_value "$key" "$ENV_FILE" || [[ "$FRONT_DOOR_VALUE" == *[!][A-Za-z0-9._/:\;,\ +=@-]* ]]; then
+      case "$key" in
+        WABI_PORT_OUT|WABI_TRUSTED_PROXIES|WABI_TURN_*|WABI_JWT_KEY)
+          # As it is written: whoever read the old line reads this one the same.
+          line="$(LC_ALL=C grep -aE "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=" "$ENV_FILE" | tail -n 1 || true)"
+          [[ -n "$line" ]] || continue
+          FRONT_DOOR_LINES+=$'\n'"${line%$'\r'}"
+          named+=" $key"
+          continue
+          ;;
+      esac
+      front_door_stop "launch.sh would keep the $key line in the new .env, but it cannot be sure what the line says. Write it as $key=value with nothing before or behind it, and run again."
+    fi
+    value="${FRONT_DOOR_VALUE// /}"
+    [[ -n "$value" ]] || continue
+    FRONT_DOOR_LINES+=$'\n'"$key=$value"
+    named+=" $key"
+  done
+  [[ -z "$named" ]] || echo "[launch] Kept from the old .env:$named."
+}
+
+# Puts the choice in .env, where deploy-clean.sh and the next run look for it.
+save_front_door() {
+  local key value saved
+  [[ "$FRONT_DOOR" == "proxy" || "$FRONT_DOOR_SAVED" == "proxy" ]] || return 0
+  for key in WABI_FRONT_DOOR WABI_PROXY_DOMAIN; do
+    value="$FRONT_DOOR"
+    [[ "$key" == "WABI_FRONT_DOOR" ]] || value="$PROXY_DOMAIN"
+    [[ -n "$value" ]] || continue
+    front_door_value "$key" "$ENV_FILE" || true
+    saved="${FRONT_DOOR_VALUE,,}"
+    [[ "$saved" != "$value" ]] || continue
+    [[ -z "$saved" ]] || keep_copy "$ENV_FILE"
+    upsert_env_file_key "$ENV_FILE" "$key" "$value"
+    if front_door_value "$key" "$ENV_FILE" && [[ "$FRONT_DOOR_VALUE" == "$value" ]]; then
+      echo "[launch] Wrote $key=$value to .env."
+    else
+      echo "[launch] Could not write $key to .env, so nothing was started. Add the line $key=$value there yourself and run again." >&2
+      exit 1
+    fi
+  done
+}
+
 configure_defaults() {
   local domain mode runtime public_ip frontend_url public_url turn_realm turn_secret jwt_secret
   local db_mode giphy_key
@@ -982,10 +1147,12 @@ configure_defaults() {
   local video_compression_metrics
   local livekit_url livekit_api_key livekit_api_secret
   local use_tunnel_profile tunnel_connector cloudflare_tunnel_token
+  local FRONT_DOOR_LINES="" google_stun=false
 
   domain="$(normalize_domain "${WABI_DOMAIN:-localhost}")"
-  mode="${WABI_MODE:-normal}"
-  runtime="${WABI_RUNTIME:-node}"
+  [[ "$FRONT_DOOR" != "proxy" ]] || domain="$PROXY_DOMAIN"
+  mode="${WABI_MODE:-authority}"
+  runtime="${WABI_RUNTIME:-rust}"
   giphy_key="${GIPHY_KEY:-${VITE_GIPHY_API_KEY:-}}"
   video_compression_metrics="$(normalize_bool "${WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED:-${VITE_VIDEO_COMPRESSION_CLIENT_METRICS:-false}}" "false")"
   plugins_enabled="$(normalize_bool "${PLUGINS_ENABLED:-false}" "false")"
@@ -1074,6 +1241,25 @@ configure_defaults() {
   jwt_secret="$(generate_secret)"
   turn_secret="$(generate_secret)"
 
+  # Google STUN stays on only where it already was.
+  front_door_value VITE_ENABLE_GOOGLE_STUN "$FRONTEND_ENV_FILE" || true
+  [[ "$FRONT_DOOR_VALUE" != "true" ]] || google_stun=true
+
+  front_door_lines_to_keep
+  # Said before anything is written. The server signs with WABI_JWT_KEY when there
+  # is one, and a WABI_JWT_KEY=value line is kept. It signs with its own file when
+  # .env has no key, and data this script cannot look into may hold that file.
+  local own_key="$ROOT_DIR/data/wabi-server/jwt_secret"
+  if ! LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?WABI_JWT_KEY[[:space:]]*=[[:space:]]*['\''"]?[^[:space:]'\''"]' "$ENV_FILE" 2>/dev/null; then
+    if LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?(WABI_JWT_KEY|JWT_SECRET)([[:space:]]*[=:][[:space:]]*[^[:space:]]|[[:space:]]*$)' "$ENV_FILE" 2>/dev/null; then
+      echo "[launch] The new .env gets a new sign-in key (JWT_SECRET): everyone signs in again once the server runs with it. The old key stays in the copy of .env below."
+    elif [[ -e "$own_key" || -L "$own_key" ]] || { [[ -d "${own_key%/*}" ]] && [[ ! -x "${own_key%/*}" ]]; }; then
+      echo "[launch] The new .env gets a sign-in key (JWT_SECRET), and the server uses it instead of its own in data/wabi-server/jwt_secret: everyone signs in again once the server runs with it. To keep everyone signed in, delete the JWT_SECRET value this run writes and put the text of that file there before you start the server again."
+    fi
+  fi
+  keep_copy "$ENV_FILE"
+  keep_copy "$FRONTEND_ENV_FILE"
+
   cat > "$ENV_FILE" <<EOF
 FRONTEND_URL=$frontend_url
 PUBLIC_URL=$public_url
@@ -1139,22 +1325,30 @@ USE_TUNNEL_PROFILE=$use_tunnel_profile
 TUNNEL_CONNECTOR=$tunnel_connector
 CLOUDFLARE_TUNNEL_TOKEN=$cloudflare_tunnel_token
 
-OPENMOJI_VERSION=15.1.0
+OPENMOJI_VERSION=15.1.0$FRONT_DOOR_LINES
 EOF
 
   cat > "$FRONTEND_ENV_FILE" <<EOF
 VITE_SOCKET_URL=
 VITE_GIPHY_API_KEY=$giphy_key
-VITE_TURN_SERVER=$public_ip
-VITE_TURN_PORT=3478
-VITE_USE_TURNS=false
-VITE_ENABLE_GOOGLE_STUN=true
+VITE_ENABLE_GOOGLE_STUN=$google_stun
 VITE_VIDEO_COMPRESSION_CLIENT_METRICS=$video_compression_metrics
 EOF
 
   echo "[launch] Generated config:"
   echo "  - $ENV_FILE"
   echo "  - $FRONTEND_ENV_FILE"
+}
+
+# Every VITE_ value is compiled into app files that anyone can download. This only
+# tells the operator about an address an earlier version of this script put there,
+# or they did; it never changes the file and never stops the run.
+warn_relay_address_in_app_env() {
+  [[ -f "$FRONTEND_ENV_FILE" ]] || return 0
+  if LC_ALL=C grep -aEq "^[[:space:]]*(export[[:space:]]+)?VITE_TURN_SERVER[[:space:]]*[=:][[:space:]]*(\"[^\"]|'[^']|[^\"'[:space:]])" "$FRONTEND_ENV_FILE"; then
+    echo "[launch] WARNING: frontend/.env sets VITE_TURN_SERVER. An app built from this folder outside Docker (the desktop app, or a static build embedded by cargo build --release) carries that address in files anyone can download. Servers built by docker compose do not read frontend/.env. Unless you mean to publish it, remove the VITE_TURN_SERVER and VITE_TURN_PORT lines by hand and rebuild those apps. Do not use --reconfigure just for this: it also makes new sign-in and relay secrets." >&2
+  fi
+  return 0
 }
 
 is_config_missing() {
@@ -1258,21 +1452,92 @@ done
 
 validate_prereqs
 
+settle_front_door
+
 if [[ "$RECONFIGURE" == "true" ]] || is_config_missing; then
   echo "[launch] First run or reconfigure requested. Bootstrapping defaults..."
   configure_defaults
 fi
+warn_relay_address_in_app_env
 
 # Preserve caller-provided overrides instead of letting .env overwrite them.
 CLI_WABI_MODE="${WABI_MODE-}"
 CLI_WABI_RUNTIME="${WABI_RUNTIME-}"
 
+# Reads what is printed while bash runs .env and passes it on, except bash's own
+# message about a line it cannot run: that repeats the line, which may hold a
+# secret. Such a message is replaced by one that gives the line's number, once
+# for each line. After the first one, nothing without bash's prefix is passed on,
+# because a value over several lines makes a message over several lines.
+# A warning (in English) is about a line that did run, so it is said as one.
+hide_env_line_text() {
+  local LC_ALL=C message number about name hint said=" " warned=" "
+  while IFS= read -r message || [[ -n "$message" ]]; do
+    if [[ "$message" != "$ENV_FILE: "* ]]; then
+      [[ "$said$warned" != "  " ]] || printf '%s\n' "$message"
+      continue
+    fi
+    # The first number after the prefix; bash translates the word "line".
+    about="${message#"$ENV_FILE: "}"
+    about="${about#"${about%%[0-9]*}"}"
+    number="${about%%[!0-9]*}"
+    if [[ "${about#"$number"}" == ": warning: "* ]]; then
+      if [[ "$warned" != *" $number "* ]]; then
+        warned+="$number "
+        echo "[launch] bash gave a warning about line $number of .env, but it ran the line. The line is not shown, because it may hold a secret."
+      fi
+      continue
+    fi
+    [[ "$said" != *" $number "* ]] || continue
+    said+="$number "
+    hint=""
+    if [[ "$number" == "1" && "$(head -c 3 "$ENV_FILE" | od -An -tx1 | tr -d ' \n')" == "efbbbf" ]]; then
+      hint=" The file starts with a byte-order mark; save it as UTF-8 without one."
+    elif [[ "$message" == *": readonly variable" ]]; then
+      # A name such as UID, which bash holds itself, so it is no secret.
+      name="${message%: readonly variable}"
+      hint=" bash does not let a script set ${name##* }; delete that line or give it another name."
+    fi
+    echo "[launch] bash cannot run line $number of .env. The line is not shown, because it may hold a secret. Write it as KEY=value with nothing round the =, and put single quotes round a value that has a space, a \$ or another special character, then run again.$hint"
+  done
+}
+
+# Waits until hide_env_line_text has printed the last message, for about two
+# seconds at most: a program that a .env line left running keeps it open.
+wait_for_env_messages() {
+  local tries
+  for (( tries = 0; tries < 100; tries++ )); do
+    kill -0 "$hide_env_line_text_pid" 2>/dev/null || return 0
+    sleep 0.02
+  done
+}
+
 if [[ -f "$ENV_FILE" ]]; then
+  # .env still runs in bash, so a line bash cannot run still stops the script
+  # here, with the same exit code, also when Compose would accept that line.
+  # The messages are filtered on the way and never kept in a file. The trap is
+  # for a stop inside .env.
+  exec {launch_stderr}>&2
+  exec 2> >(hide_env_line_text >&"$launch_stderr")
+  hide_env_line_text_pid="${!-}"
+  trap 'exec 2>&-; wait_for_env_messages' EXIT
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
+  trap - EXIT
+  exec 2>&"$launch_stderr" {launch_stderr}>&-
+  wait_for_env_messages
 fi
+
+# With Windows line endings bash leaves a CR behind these, and Compose would get
+# it from this script's environment.
+for front_door_key in COMPOSE_FILE COMPOSE_PROFILES WABI_PORT_OUT WABI_TRUSTED_PROXIES WABI_PROXY_LOCAL_PORT \
+  WABI_EDGE_PREFIX WABI_TUNNEL_EDGE_PREFIX WABI_FRONT_DOOR WABI_PROXY_DOMAIN; do
+  if [[ "${!front_door_key:-}" == *$'\r' ]]; then
+    printf -v "$front_door_key" '%s' "${!front_door_key%$'\r'}"
+  fi
+done
 
 if [[ -n "$CLI_WABI_MODE" ]]; then
   WABI_MODE="$CLI_WABI_MODE"
@@ -1292,6 +1557,11 @@ fi
 if [[ "$WABI_RUNTIME" != "rust" ]]; then
   echo "[launch] Invalid WABI_RUNTIME: $WABI_RUNTIME (expected rust)" >&2
   exit 1
+fi
+
+save_front_door
+if [[ "$FRONT_DOOR" == "proxy" ]]; then
+  export WABI_PROXY_DOMAIN="$PROXY_DOMAIN"
 fi
 
 # The relay step checks every relay value before anything writes .env; its
@@ -1458,6 +1728,13 @@ validate_security_config
 enforce_profile_lock
 
 compose_files=("$COMPOSE_FILE")
+if [[ "$COMPOSE_FILE" == *:* && ! -f "$COMPOSE_FILE" ]]; then
+  # A list, as Compose itself accepts it.
+  IFS=: read -r -a compose_files <<<"$COMPOSE_FILE"
+fi
+if [[ "$FRONT_DOOR" == "proxy" && " ${compose_files[*]##*/} " != *" $FRONT_DOOR_PROXY_FILE "* ]]; then
+  compose_files+=("$(front_door_beside "${compose_files[0]}" "$FRONT_DOOR_PROXY_FILE")")
+fi
 if [[ "$WABI_RUNTIME" == "bun" ]]; then
   compose_files+=("docker-compose.bun.yml")
 fi
@@ -1471,12 +1748,35 @@ echo "[launch] Mode: $WABI_MODE"
 echo "[launch] Runtime: $WABI_RUNTIME"
 echo "[launch] Container runtime: $CONTAINER_RUNTIME_LABEL ($COMPOSE_DISPLAY)"
 echo "[launch] Compose files: ${compose_files[*]}"
+if [[ "$FRONT_DOOR" == "proxy" ]]; then
+  echo "[launch] Front door: proxy. Caddy answers for https://$PROXY_DOMAIN on ports 80 and 443; Wabi's own port is open on this machine only (127.0.0.1:${WABI_PROXY_LOCAL_PORT:-3001})."
+  trusted=",${WABI_TRUSTED_PROXIES:-},"
+  trusted="${trusted// /}"
+  if [[ "$trusted" != ",," && "${trusted//\/32,/,}" != *",${WABI_EDGE_PREFIX:-10.213.47}.2,"* ]]; then
+    echo "[launch] Warning: WABI_TRUSTED_PROXIES is set by hand and does not name this Caddy's address. If it is left over from another set-up, remove it: otherwise every visitor has the same address for Wabi, and banning it locks everybody out."
+  fi
+else
+  echo "[launch] Front door: direct (no proxy started by this script)."
+fi
 
 echo "[launch] Validating compose config..."
 "${compose[@]}" config >/dev/null
+if [[ "$FRONT_DOOR" == "proxy" || "$FRONT_DOOR_TUNNEL_EDGE" == "true" ]]; then
+  if ! "${compose[@]}" config 2>/dev/null | front_door_port_is_shut; then
+    echo "[launch] With these compose files Wabi's own port would be open to everybody, not only to this machine, so nothing was started." >&2
+    echo "[launch] This happens with Docker Compose older than 2.24.4. Update it, or write WABI_PORT_OUT=127.0.0.1:3001 in .env, and run again." >&2
+    exit 1
+  fi
+fi
 
 echo "[launch] Building and updating the Wabi Authority..."
 "${compose[@]}" up -d --build wabi-server
+
+if [[ "$FRONT_DOOR" == "proxy" ]]; then
+  echo "[launch] Updating the reverse proxy (Caddy)..."
+  # Made again each time, so that a changed Caddyfile.proxy is read.
+  "${compose[@]}" --profile proxy up -d --no-deps --force-recreate caddy-proxy
+fi
 
 if [[ "$USE_TURN_PROFILE" == "true" ]]; then
   echo "[launch] Updating coturn profile service..."
@@ -1526,6 +1826,9 @@ if [[ "$TUNNEL_CONNECTOR" != "named" && "$TUNNEL_CONNECTOR" != "quick" ]]; then
 fi
 
 if [[ "$effective_tunnel_profile" == "true" ]]; then
+  if [[ "$FRONT_DOOR" == "proxy" ]]; then
+    echo "[launch] The Cloudflare tunnel is on as well as the proxy. When people use the proxy, switch it off: USE_TUNNEL_PROFILE=false, and stop its containers."
+  fi
   if [[ "$TUNNEL_CONNECTOR" == "named" ]]; then
     if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
       echo "[launch] Tunnel profile enabled, but CLOUDFLARE_TUNNEL_TOKEN is empty." >&2
@@ -1548,6 +1851,17 @@ fi
 if [[ "$PRUNE_STOPPED_CONTAINERS" == "true" ]]; then
   echo "[launch] Pruning stopped containers..."
   "$CONTAINER_ENGINE" container prune -f >/dev/null
+fi
+
+front_door_value VITE_ENABLE_GOOGLE_STUN "$FRONTEND_ENV_FILE" || true
+if [[ "$FRONT_DOOR_VALUE" == "true" ]]; then
+  echo "[launch] Google STUN is on in frontend/.env. Builds made on this machine send each caller's network address to Google's STUN servers. To switch it off, set VITE_ENABLE_GOOGLE_STUN=false in frontend/.env and rebuild."
+fi
+
+if [[ "$FRONT_DOOR" == "proxy" ]] && { front_door_value COMPOSE_FILE "$ENV_FILE" || true; [[ "$FRONT_DOOR_VALUE" != *"$FRONT_DOOR_PROXY_FILE"* ]]; }; then
+  echo "[launch] Do not run plain 'docker compose up -d' in this folder: it opens port ${WABI_PORT_OUT:-3001} to everybody again. Run this script, or add these two lines to .env to make the plain command right:"
+  echo "[launch]   COMPOSE_FILE=docker-compose.yml:$FRONT_DOOR_PROXY_FILE"
+  echo "[launch]   COMPOSE_PROFILES=proxy"
 fi
 
 echo "[launch] Done."

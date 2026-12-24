@@ -20,7 +20,7 @@ const words: Record<string, string> = {
 	'context_menu.unpin_local_message': 'Unpin on this device',
 	'context_menu.delete_message': 'Delete message',
 	'context_menu.delete_message_uploads': 'Delete message and uploads…',
-	'context_menu.delete_message_uploads_hint': 'Also deletes the attached files',
+	'context_menu.delete_message_uploads_hint': 'Its files stop opening too',
 	'context_menu.delete_message_unavailable_hint': 'Only your own messages can be deleted'
 };
 const noop = () => {};
@@ -69,6 +69,13 @@ function groups(entries: ReturnType<typeof buildMessageMenu>): string[][] {
 }
 
 describe('message menu (§8.9)', () => {
+	test('where a member cannot write, Reply, Quick mention and Edit go; React and Delete stay', () => {
+		const ids = buildMessageMenu(input({ canRespond: false, canEdit: false, canDelete: true, isOwn: true })).map((entry) => entry.id);
+		for (const gone of ['reply', 'quick-mention', 'edit']) expect(ids).not.toContain(gone);
+		for (const kept of ['react', 'copy', 'delete']) expect(ids).toContain(kept);
+		expect(buildMessageMenu(input({ canRespond: false })).map((entry) => entry.id)).not.toContain('quick-mention');
+	});
+
 	test('groups read respond · share · edit · moderate, with delete last', () => {
 		const menu = buildMessageMenu(input({ canEdit: true }));
 		expect(groups(menu)).toEqual([
@@ -110,7 +117,7 @@ describe('message menu (§8.9)', () => {
 		expect(plain.hint).toBeUndefined();
 		const withFiles = buildMessageMenu(input({ hasFile: true })).at(-1)!;
 		expect(withFiles.label).toBe('Delete message and uploads…');
-		expect(withFiles.hint).toBe('Also deletes the attached files');
+		expect(withFiles.hint).toBe('Its files stop opening too');
 		const unavailable = buildMessageMenu(input({ canDelete: false, hasFile: true })).at(-1)!;
 		expect(unavailable.label).toBe('Delete message');
 		expect(unavailable.disabled).toBe(true);
@@ -133,6 +140,12 @@ describe('message menu (§8.9)', () => {
 		);
 		expect(groups(menu).every((group) => group.length > 0)).toBe(true);
 		expect(groups(menu)).toEqual([['reply'], ['copy', 'copy-quote', 'copy-link'], ['pin', 'delete']]);
+	});
+
+	test('Pin is left out when this person may not pin the message', () => {
+		const ids = buildMessageMenu(input({ onPin: undefined })).map((entry) => entry.id);
+		expect(ids).not.toContain('pin');
+		expect(ids).toContain('personal-pin');
 	});
 
 	test('the component builds its rows through this helper', () => {

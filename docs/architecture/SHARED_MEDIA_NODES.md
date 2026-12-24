@@ -45,6 +45,17 @@ The Media Node owns packet-moving infrastructure only:
 
 A Media Node does **not** become an Authority merely because it routes a call.
 
+### Room records on the Authority
+
+The Authority notes which Media Node carries a chat's call (`media_rooms.json`).
+On the audit branch only, not live: the record of a direct or group chat
+closes by itself once nobody has been in that chat's call for 5 minutes. The
+Authority looks once a minute, so it takes 5 to 7 minutes. "In the call" means
+the Authority's own live call list; it cannot see who is connected to a Media
+Node, and the node is not told. A closed record stays in the file, with the
+chat's id, where whoever runs the machine can read it. Community voice rooms are
+never closed this way.
+
 ### Media Pool
 
 A Media Pool is the set of Media Nodes one Authority has explicitly paired or
@@ -94,6 +105,13 @@ media registry and persists it in `media_rooms.json`; it deliberately does not
 reuse human-configurable server/instance names. A restored backup therefore
 retains its tenant identity while independent Authorities generate different
 namespaces.
+
+A backup taken before the server made its first media room holds no namespace,
+and a lost or unreadable `media_rooms.json` gives the server a new one. The
+controller saves the first namespace each pairing uses and refuses a different
+one, so that server is refused until the node operator clears the binding
+(`../deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4a). This first-use binding
+is not the certification test below.
 
 A certification test must prove that two Authorities can use the same physical
 Media Node while being unable to join, enumerate, publish into, subscribe to, or

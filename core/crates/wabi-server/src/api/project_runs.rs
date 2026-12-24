@@ -4,6 +4,8 @@ use super::project_tasks::{
 };
 use crate::{
     auth_extractor::AuthUser,
+    bot_policy::AuditEvent,
+    bot_sponsor, bot_work_log,
     error::{AppError, Result},
     state::AppState,
 };
@@ -65,16 +67,27 @@ async fn worker_addon(state: &AppState) -> Result<()> {
     }
 }
 async fn available_worker(state: &AppState, channel: &str, id: &str) -> Result<ProjectWorker> {
+    worker_seen_since(state, channel, id, now() - WORKER_CONTACT_WINDOW).await
+}
+/// The computer a member picks for a request. While bots are paused no computer
+/// can report, and the request only waits, so any registered one will do.
+async fn chosen_worker(state: &AppState, channel: &str, id: &str) -> Result<ProjectWorker> {
+    if state.bots_paused().await {
+        return worker_seen_since(state, channel, id, i64::MIN).await;
+    }
+    available_worker(state, channel, id).await
+}
+async fn worker_seen_since(state: &AppState, channel: &str, id: &str, since: i64) -> Result<ProjectWorker> {
     let worker = state
         .wdb
         .project_worker(channel, id)?
-        .filter(|w| w.enabled && w.last_seen_micros > now() - WORKER_CONTACT_WINDOW)
+        .filter(|w| w.enabled && w.last_seen_micros > since)
         .ok_or_else(|| {
             AppError::BadRequest(
                 "Computer has not reported recently. Start its worker and refresh".into(),
             )
         })?;
-    crate::channel_access::require_participation(state, worker.bot_user_id as i64, channel).await?;
+    crate::channel_access::require_participation_of_other(state, worker.bot_user_id as i64, channel).await?;
     Ok(worker)
 }
 async fn workers(
@@ -254,7 +267,7 @@ async fn disable_worker(
                     "Cannot remove another bot's worker".into(),
                 ));
             }
-            if !auth.is_bot && !state.is_owner(auth.user_id).await {
+            if !auth.is_bot && (auth.is_guest || !state.is_owner(auth.user_id).await) {
                 return Err(AppError::Forbidden(
                     "Only the server owner can remove a computer registration".into(),
                 ));
@@ -277,19 +290,6 @@ fn conflict() -> AppError {
 async fn admission(state: &AppState, auth: &AuthUser, channel: &str) -> Result<()> {
     require_project(state, channel).await?;
     crate::channel_access::require_participation(state, auth.user_id, channel).await?;
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Restriction enforcement unavailable".into()))?;
-    if blacklist
-        .is_channel_timed_out(channel, auth.user_id)
-        .await
-        .is_some()
-    {
-        return Err(AppError::Forbidden(
-            "You are timed out in this project".into(),
-        ));
-    }
     Ok(())
 }
 fn get(state: &AppState, channel: &str, id: &str) -> Result<ProjectRun> {
@@ -304,42 +304,128 @@ async fn save(state: &AppState, run: &mut ProjectRun, actor: u64) -> Result<()> 
     state.wdb.save_project_run(run, actor).await?;
     Ok(())
 }
+/// Whether this person may send a request on to another bot: whoever asked for
+/// it, and staff who strictly outrank them (owner's question 32). "Admins can act
+/// on other admins" does not count here.
+async fn may_move_run(state: &AppState, actor: i64, creator: i64) -> bool {
+    actor == creator || state.outranks(actor, creator).await
+}
+/// Whether this bot may (still) do this work for whoever asked for it.
+async fn may_spend(state: &AppState, bot: u64, run: &ProjectRun) -> Result<bool> {
+    bot_sponsor::may_use(state, bot, run.created_by_user_id, &run.channel_id).await
+}
+/// Why this bot may not go on with this run, as the run then says it.
+async fn why_stop(state: &AppState, bot: u64, run: &ProjectRun) -> Result<Option<&'static str>> {
+    if bot_sponsor::requester_is_out(state, run.created_by_user_id, &run.channel_id).await?.is_some() {
+        return Ok(Some(bot_sponsor::WAITING_FOR_PERSON));
+    }
+    match may_spend(state, bot, run).await {
+        Ok(true) => Ok(None),
+        Ok(false) => Ok(Some(bot_sponsor::WAITING)),
+        Err(AppError::ServiceUnavailable(_)) => Ok(Some(bot_sponsor::WAITING_UNREADABLE)),
+        Err(error) => Err(error),
+    }
+}
+/// Stop a run whose bot may not be used for it (any more), or whose person is
+/// gone. A member can resume it once that is over, or cancel it.
+async fn stop_unpaid(state: &AppState, run: &mut ProjectRun, actor: u64, why: &str) -> Result<()> {
+    run.status = "paused".into();
+    run.checkpoint = why.into();
+    run.worker_id = None;
+    run.lease_until_micros = 0;
+    save(state, run, actor).await
+}
+/// A program looks at the list before each call to its AI. A run it may not go
+/// on with is stopped here, so that it sees so before the next call is paid for.
+async fn stop_unpaid_runs_of(state: &AppState, bot: u64, channel: &str) -> Result<()> {
+    let going = |run: &ProjectRun| run.status == "running" && run.bot_user_id == bot && run.pending.is_none();
+    for found in state.wdb.project_runs(channel)?.into_iter().filter(going) {
+        let Some(why) = why_stop(state, bot, &found).await? else { continue };
+        let _write = state.wdb.project_run_write.lock().await;
+        let mut run = get(state, channel, &found.run_id)?;
+        if going(&run) {
+            stop_unpaid(state, &mut run, bot, why).await?;
+        }
+    }
+    Ok(())
+}
+/// A program begins the first request it may take and tries again when it is
+/// refused. One whose person cannot take part right now would hold up all others,
+/// so a program gets those last. They stay queued: a timeout ends by itself.
+async fn with_waiting_ones_last(state: &AppState, channel: &str, runs: Vec<Value>) -> Result<Vec<Value>> {
+    let mut out = std::collections::HashMap::new();
+    let (mut first, mut last) = (vec![], vec![]);
+    for run in runs {
+        let to_begin = run["status"] == "queued" || run["status"] == "running" && run["leaseUntilMicros"].as_i64() <= Some(now());
+        let person = run["createdByUserId"].as_u64().unwrap_or_default();
+        if to_begin && !out.contains_key(&person) {
+            out.insert(person, bot_sponsor::requester_is_out(state, person, channel).await?.is_some());
+        }
+        if to_begin && out[&person] { last.push(run) } else { first.push(run) }
+    }
+    first.append(&mut last);
+    Ok(first)
+}
+/// `botsPaused` is computed on every call from `admin_policies.json` and is
+/// never stored. An unreadable file counts as paused. A bot never gets here
+/// while it is true: its key is refused first. A person also gets, for each
+/// run, whether they may send it on to another bot.
 async fn list(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel): Path<String>,
 ) -> Result<Json<Value>> {
-    let _authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    admission(&state, &auth, &channel).await?;
-    let worker_ids: Vec<String> = state
-        .wdb
-        .project_workers(&channel)?
-        .into_iter()
-        .filter(|w| w.enabled && w.bot_user_id == auth.user_id as u64)
-        .map(|w| w.worker_id)
-        .collect();
-    let runs = state
-        .wdb
-        .project_runs(&channel)?
-        .into_iter()
-        .filter(|r| {
-            !auth.is_bot
-                || r.bot_user_id == auth.user_id as u64
-                || r.recovery_policy
-                    .as_ref()
-                    .is_some_and(|p| p.backup_worker_ids.iter().any(|id| worker_ids.contains(id)))
+    let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
+    let operation_state = state.clone();
+    authorization
+        .run(&operation_state, async move {
+            admission(&state, &auth, &channel).await?;
+            if auth.is_bot {
+                stop_unpaid_runs_of(&state, auth.user_id as u64, &channel).await?;
+            }
+            let worker_ids: Vec<String> = state
+                .wdb
+                .project_workers(&channel)?
+                .into_iter()
+                .filter(|w| w.enabled && w.bot_user_id == auth.user_id as u64)
+                .map(|w| w.worker_id)
+                .collect();
+            let mut may_move = std::collections::HashMap::new();
+            let mut runs = vec![];
+            for run in state.wdb.project_runs(&channel)? {
+                if auth.is_bot {
+                    let backup = run.recovery_policy.as_ref()
+                        .is_some_and(|p| p.backup_worker_ids.iter().any(|id| worker_ids.contains(id)));
+                    if run.bot_user_id == auth.user_id as u64 || backup {
+                        runs.push(json!(run));
+                    }
+                    continue;
+                }
+                let creator = run.created_by_user_id as i64;
+                if !may_move.contains_key(&creator) {
+                    let may = !auth.is_guest && may_move_run(&state, auth.user_id, creator).await;
+                    may_move.insert(creator, may);
+                }
+                let mut row = json!(run);
+                row["viewerMayMove"] = json!(may_move[&creator]);
+                row["aiPaused"] = json!(crate::member_ai::is_paused(&state, run.bot_user_id));
+                runs.push(row);
+            }
+            if auth.is_bot {
+                runs = with_waiting_ones_last(&state, &channel, runs).await?;
+            }
+            let workers_enabled = state
+                .addon_enabled(
+                    "project-workers",
+                    Some("WABI_PROJECT_WORKERS_ENABLED"),
+                    false,
+                )
+                .await;
+            Ok(Json(
+                json!({"runs": runs,"serverNowMicros":now(),"workersEnabled":workers_enabled,"botsPaused":state.bots_paused().await}),
+            ))
         })
-        .collect::<Vec<_>>();
-    let workers_enabled = state
-        .addon_enabled(
-            "project-workers",
-            Some("WABI_PROJECT_WORKERS_ENABLED"),
-            false,
-        )
-        .await;
-    Ok(Json(
-        json!({"runs": runs,"serverNowMicros":now(),"workersEnabled":workers_enabled}),
-    ))
+        .await
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -353,6 +439,29 @@ struct Create {
     worker_id: Option<String>,
     #[serde(default)]
     recovery_policy: Option<RecoveryPolicy>,
+}
+/// What a request says that nothing begins for now. It is taken all the same.
+const AI_PAUSED: &str = "This AI is paused, so the request waits. It can start once the AI is working again; you can cancel it at any time";
+
+const NO_PROGRAM: &str = "This AI cannot do Assistant work: that needs a program that runs with the AI's own key, and nobody has a key for this one. Ask it in a chat room it is in, or choose a bot that the server owner has set up with a program. Nothing was sent";
+
+/// Only a program that shows a bot's key can begin a request. The key of a member's
+/// own AI and of a connected AI app was never shown to anybody, and an app that is
+/// signed in has no tool for requests: such a request would wait until somebody
+/// cancels it.
+pub(super) async fn has_no_program(state: &AppState, bot: u64) -> bool {
+    let Some(first) = state.bot_registry.first_key(bot).await else { return false };
+    matches!(state.member_ais.of(bot), Ok(Some(_))) || state.ai_connections.holds_key(bot, &first).await
+}
+
+/// The answer to a new request: the run, and whether it has to wait for its AI.
+fn created(state: &AppState, run: &ProjectRun) -> Json<Value> {
+    let mut answer = json!(run);
+    if run.status == "queued" && crate::member_ai::is_paused(state, run.bot_user_id) {
+        answer["aiPaused"] = json!(true);
+        answer["note"] = json!(AI_PAUSED);
+    }
+    Json(answer)
 }
 async fn create(
     State(state): State<Arc<AppState>>,
@@ -392,10 +501,14 @@ async fn create(
                 "Select an authorized project bot".into(),
             ));
         }
-        crate::channel_access::require_participation(&state, p.bot_user_id as i64, &channel).await?;
+        crate::channel_access::require_participation_of_other(&state, p.bot_user_id as i64, &channel).await?;
+        bot_sponsor::require_may_use(&state, p.bot_user_id, auth.user_id as u64, &channel).await?;
+        if has_no_program(&state, p.bot_user_id).await {
+            return Err(AppError::Conflict(NO_PROGRAM.into()));
+        }
         if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
-            let worker = available_worker(&state, &channel, id).await?;
+            let worker = chosen_worker(&state, &channel, id).await?;
             if worker.bot_user_id != p.bot_user_id {
                 return Err(AppError::BadRequest(
                     "Computer does not belong to the selected service".into(),
@@ -411,7 +524,7 @@ async fn create(
                     ));
                 }
                 for backup in &policy.backup_worker_ids {
-                    let candidate = available_worker(&state, &channel, backup).await?;
+                    let candidate = chosen_worker(&state, &channel, backup).await?;
                     if backup == id
                         || candidate.provider != worker.provider
                         || candidate.model != worker.model
@@ -419,6 +532,7 @@ async fn create(
                     {
                         return Err(AppError::BadRequest("Backups must be different computers with the same harness, provider and model".into()));
                     }
+                    bot_sponsor::require_may_use(&state, candidate.bot_user_id, auth.user_id as u64, &channel).await?;
                 }
             }
         } else if p.recovery_policy.is_some() {
@@ -441,7 +555,7 @@ async fn create(
                 && run.target_worker_id == p.worker_id
                 && run.recovery_policy == p.recovery_policy
             {
-                return Ok(Json(json!(run)));
+                return Ok(created(&state, &run));
             }
             return Err(conflict());
         }
@@ -471,7 +585,7 @@ async fn create(
             recovery_count: 0,
         };
         save(&state, &mut run, auth.user_id as u64).await?;
-        Ok(Json(json!(run)))
+        Ok(created(&state, &run))
         })
         .await
 }
@@ -502,8 +616,6 @@ async fn claim(
                 "Only the assigned bot may claim this run".into(),
             ));
         }
-        crate::channel_access::require_participation(&state, run.created_by_user_id as i64, &channel)
-            .await?;
         let recovery = run.status == "running" && run.lease_until_micros <= now();
         if run.revision != p.expected_revision
             || !(run.status == "queued" || recovery)
@@ -511,6 +623,7 @@ async fn claim(
         {
             return Err(conflict());
         }
+        let mut used_recovery = false;
         if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
             let worker = available_worker(&state, &channel, id).await?;
@@ -545,7 +658,7 @@ async fn claim(
                         return Err(conflict());
                     }
                 }
-                run.recovery_count += 1;
+                used_recovery = true;
             } else if run.bot_user_id != auth.user_id as u64
                 || run
                     .target_worker_id
@@ -556,6 +669,24 @@ async fn claim(
             }
         } else if recovery || run.target_worker_id.is_some() || run.bot_user_id != auth.user_id as u64 {
             return Err(conflict());
+        }
+        // Nobody works for somebody who is out. After a timeout the request can still
+        // go on; of somebody who is gone it stops, so that it holds up no other request.
+        if let Some(refusal) = bot_sponsor::requester_is_out(&state, run.created_by_user_id, &channel).await? {
+            if bot_sponsor::requester_is_gone(&state, run.created_by_user_id, &channel).await? {
+                stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING_FOR_PERSON).await?;
+            }
+            return Err(refusal);
+        }
+        // Refused before a recovery is counted: it was not used. Another chosen
+        // backup may still be allowed, so the run is left as it is for that one.
+        if used_recovery {
+            bot_sponsor::require_may_use(&state, auth.user_id as u64, run.created_by_user_id, &channel).await
+                .map_err(|error| if matches!(error, AppError::Forbidden(_)) { AppError::Conflict(bot_sponsor::NOT_SHARED.into()) } else { error })?;
+        }
+        if !may_spend(&state, auth.user_id as u64, &run).await? {
+            stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING).await?;
+            return Err(AppError::Conflict(bot_sponsor::NOT_SHARED.into()));
         }
         if state
             .wdb
@@ -576,6 +707,9 @@ async fn claim(
             return Err(AppError::BadRequest(
                 "Worker must report provider and model".into(),
             ));
+        }
+        if used_recovery {
+            run.recovery_count += 1;
         }
         run.status = "running".into();
         run.bot_user_id = auth.user_id as u64;
@@ -646,10 +780,31 @@ async fn control(
         }
         let target = if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
-            Some(available_worker(&state, &channel, id).await?)
+            Some(chosen_worker(&state, &channel, id).await?)
         } else {
             None
         };
+        if target.as_ref().is_some_and(|target| target.bot_user_id != run.bot_user_id)
+            && !may_move_run(&state, auth.user_id, creator).await
+        {
+            return Err(AppError::Forbidden(
+                "Only the person who asked, or staff above them, can move this request to another bot. You can still pause or cancel it, or resume it on the bot it uses now".into(),
+            ));
+        }
+        if p.action == "resume" {
+            if bot_sponsor::requester_is_out(&state, run.created_by_user_id, &channel).await?.is_some() {
+                return Err(AppError::Forbidden(
+                    "The person who asked for this cannot take part in this Project right now. You can cancel it, take it over, or ask again yourself".into(),
+                ));
+            }
+            // The work is done for whoever asked, so the bot must be open to them. And
+            // to whoever resumes: nobody else starts a member's paid AI again, or
+            // sends that member's own request on to it, unless it is shared here.
+            let bot = target.as_ref().map_or(run.bot_user_id, |target| target.bot_user_id);
+            for person in [run.created_by_user_id, auth.user_id as u64] {
+                bot_sponsor::require_may_use(&state, bot, person, &channel).await?;
+            }
+        }
         let active = matches!(run.status.as_str(), "queued" | "running" | "paused");
         match p.action.as_str() {
             "pause" if matches!(run.status.as_str(), "queued" | "running") => { run.status = "paused".into(); run.checkpoint = "Paused by a project member".into(); }
@@ -698,8 +853,11 @@ async fn step(
     Json(p): Json<Step>,
 ) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    authorization
+    let (log_state, operation_state) = (state.clone(), state.clone());
+    let (bot, room) = (auth.user_id as u64, channel.clone());
+    let refused = AuditEvent::new(bot, "write_refused").channel(&room).via("project_run");
+    // The run as it is now, and what this very call wrote, if it wrote something.
+    let work = async move { authorization
         .run(&operation_state, async move {
             admission(&state, &auth, &channel).await?;
             let _write = state.wdb.project_run_write.lock().await;
@@ -709,17 +867,17 @@ async fn step(
                     "Only the assigned bot may advance this run".into(),
                 ));
             }
-            crate::channel_access::require_participation(
-                &state,
-                run.created_by_user_id as i64,
-                &channel,
-            )
-            .await?;
+            if let Some(refusal) = bot_sponsor::requester_is_out(&state, run.created_by_user_id, &channel).await? {
+                if run.status == "running" && run.attempt == p.attempt && run.pending.is_none() {
+                    stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING_FOR_PERSON).await?;
+                }
+                return Err(refusal);
+            }
             uuid::Uuid::parse_str(&p.operation_id)
                 .map_err(|_| AppError::BadRequest("operationId must be a UUID".into()))?;
             if let Some(old) = run.steps.iter().find(|s| s.operation_id == p.operation_id) {
                 if old.tool == p.tool && old.arguments == p.arguments {
-                    return Ok(Json(json!(run)));
+                    return Ok((Json(json!(run)), None));
                 }
                 return Err(conflict());
             }
@@ -779,7 +937,13 @@ async fn step(
                 });
                 run.lease_until_micros = 0;
                 save(&state, &mut run, auth.user_id as u64).await?;
-                return Ok(Json(json!(run)));
+                return Ok((Json(json!(run)), None));
+            }
+            // Ending a run costs nothing and stays possible; anything else needs the
+            // share now, not only when the run was claimed.
+            if !may_spend(&state, auth.user_id as u64, &run).await? {
+                stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING).await?;
+                return Err(AppError::Conflict(bot_sponsor::NOT_SHARED.into()));
             }
             if run.mode != "work" || run.steps.len() >= 12 {
                 return Err(AppError::Forbidden(
@@ -815,6 +979,12 @@ async fn step(
                 )
                 .await?;
             }
+            let written = written_by(&p.tool);
+            if written.is_some() {
+                // Before anything of this step is stored: over the limit the run stays as it
+                // is, and its program can send the same step again.
+                crate::bot_surface_limits::admit_write(&state, &auth, &channel).await?;
+            }
             // Persist intent before any tool side effect. A crash here leaves an uncertain
             // pending checkpoint: no automatic retry, even on the same host.
             run.pending = Some(RunStep {
@@ -826,8 +996,12 @@ async fn step(
             run.checkpoint = format!("Executing {}", p.tool);
             save(&state, &mut run, auth.user_id as u64).await?;
             let outcome = tool(&state, &auth, &channel, &p).await;
+            let mut line = None;
             let result = match outcome {
-                Ok(v) => v,
+                Ok(v) => {
+                    line = written.map(|(event, kind, id)| (event, kind, v[id].as_str().unwrap_or_default().to_owned()));
+                    v
+                }
                 Err(AppError::Wdb(e)) => return Err(AppError::Wdb(e)),
                 Err(e) => {
                     run.status = "failed".into();
@@ -843,9 +1017,26 @@ async fn step(
             run.checkpoint = format!("{} tool steps recorded", run.steps.len());
             run.lease_until_micros = now() + 120_000_000;
             save(&state, &mut run, auth.user_id as u64).await?;
-            Ok(Json(json!(run)))
+            Ok((Json(json!(run)), line))
         })
-        .await
+        .await };
+    let (answer, _) = bot_work_log::logged(&log_state, refused, work, move |(_, line)| {
+        line.as_ref().map(|(event, kind, id)| AuditEvent::new(bot, event).channel(&room).target(kind, id).via("project_run"))
+    })
+    .await?;
+    Ok(answer)
+}
+/// For a tool that writes: its line in the bot log, and the field of its answer
+/// that holds the id.
+fn written_by(tool: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match tool {
+        "claim_card" => Some(("card_claimed", "card", "taskId")),
+        "create_card" => Some(("card_created", "card", "taskId")),
+        "update_card" => Some(("card_edited", "card", "taskId")),
+        "create_page" => Some(("wiki_page_created", "wiki_page", "pageId")),
+        "update_page" => Some(("wiki_page_edited", "wiki_page", "pageId")),
+        _ => None,
+    }
 }
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v.get(key)
@@ -904,6 +1095,8 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
                     .get("expectedRevision")
                     .and_then(Value::as_u64)
                     .ok_or_else(|| AppError::BadRequest("Missing expectedRevision".into()))?;
+                let id = string(a, "taskId")?;
+                super::project_tasks::require_card_left_to_people(state, channel, id, revision, &fields, auth.user_id as u64)?;
                 state
                     .wdb
                     .update_project_task(

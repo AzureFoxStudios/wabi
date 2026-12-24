@@ -18,13 +18,18 @@
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
   import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
-  import { get } from 'svelte/store';
+  import { get, writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
-  import { channelMessages, channelHasMoreHistory, channelHistoryLoading, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadOlderHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
-  import { normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
+  import { followGrowth } from '$lib/actions/followGrowth';
+  import { isOwnMessage } from '$lib/messageDelivery';
+  import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
+  import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
+  import { callRefusalKey, isGuestAccount } from '$lib/guestAccount';
+  import { hasBotMember } from '$lib/dm/botSwitch';
+  import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
   import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
   import { getUserIdentityKey } from '$lib/localNicknames';
   import { showToast } from '$lib/toast';
@@ -48,6 +53,10 @@
   import { formatTypingUsers } from './chat/typing';
   import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
   import { filterMessages } from './chat/search';
+  import { createHistoryReader } from '$lib/historyView';
+  import { isNearMessageBottom } from '$lib/messageViewport';
+  import { channelPins, pinnedIn } from '$lib/channelPins';
+  import PinnedMessagesModal from './PinnedMessagesModal.svelte';
   import type { Channel, Message, User } from '$lib/socket-types';
   import { resolveDmOtherUser } from '$lib/dmConversations';
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
@@ -55,6 +64,8 @@
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
   import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+  import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
+  import { confirmAction } from '$lib/confirm';
   import type { E2eeRoomStatus } from '$lib/e2ee';
 
   export let context: 'center' | 'right' = 'right';
@@ -76,21 +87,45 @@
   $: recipientPresence = isGroup ? 'unavailable' : livePresenceForUser(otherUser, $users, $connected);
   $: recipientPresenceLabel = recipientPresence === 'active' ? $_('user.status.online') : recipientPresence === 'away' ? $_('user.status.away') : recipientPresence === 'busy' ? $_('profile_settings.presence_busy') : recipientPresence === 'offline' ? $_('user.status.offline') : '';
   $: groupParticipants = groupRecipientSummary(channel, $currentUser, [...$serverMembers, ...$users]);
-  $: missingDeviceLabel = missingDeviceParticipantLabel(e2eeStatus?.missingUserIds || [], [...$serverMembers, ...$users]);
-  $: if (channelId && channelId !== lastJoinedChannelId) {
+  $: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
+  // AI accounts get no key. Before encryption is on a person is told so and decides (`aiToLeaveOut`);
+  // once it is on, a line under the header says it (`aiWithoutKey`).
+  $: aiToLeaveOut = aiAccountsToLeaveOut(e2eeStatus);
+  $: aiWithoutKey = aiAccountsWithoutKey(e2eeStatus);
+  $: aiNames = missingDeviceParticipantLabel(aiToLeaveOut.length ? aiToLeaveOut : aiWithoutKey, [...$serverMembers, ...$users]);
+  $: aiWords = aiToLeaveOut.length ? {
+    before: $_('dmconv.ai_before', { values: { names: aiNames } }),
+    choose: $_('dmconv.ai_choose'),
+    turnOn: $_('dmconv.turn_on_encryption'),
+    turningOn: $_('dmconv.turning_on')
+  } : null;
+  // Reading back, as in a community room: this view has rows of its own (historyView.ts). A live
+  // conversation keeps nothing to page through.
+  const historyReader = createHistoryReader({
+    center: context === 'center',
+    container: () => chatContainer,
+    following: () => followLatest,
+    follow: (latest) => { followLatest = latest; },
+    reveal: () => { showNotes = false; showGroupSettings = false; }
+  });
+  $: historyPages = Boolean(channelId) && !isLiveRetention(channel?.autoDeleteAfter);
+  let historyKey = '';
+  $: historyKey = historyReader.read(historyPages && channelId ? channelId : '') || channelId || '';
+  onDestroy(() => historyReader.stop());
+  $: messagesForChannel = channelMessagesStore(historyKey);
+  $: messages = $messagesForChannel || [];
+  $: if (channelId && historyKey && channelId !== lastJoinedChannelId) {
     lastJoinedChannelId = channelId;
     showGroupSettings = false;
     showNotes = false;
     notesMounted = false;
-    olderAnchor = null;
+    showPins = false;
     joinChannel(channelId);
-    loadHistory(channelId, { limit: 50 });
+    loadHistory(historyKey, { limit: 50 });
     followLatest = true;
-    showJumpToLatest = false;
   }
-  $: messages = channelId ? ($channelMessages[channelId] || []) : [];
   $: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
-  $: pinnedMessages = messages.filter((m: Message) => m.isPinned);
+  $: pinnedMessages = pinnedIn(messages, $channelPins[channelId ?? '']);
   $: channelDisplayName = isGroup ? (channel?.name || $_('dmconv.group_message')) : (otherUser?.username || otherUser?.handle || $_('dm_hub.recipient_unavailable'));
   $: selectedRetention = dmRetentionChoice(channel);
   // The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
@@ -142,8 +177,11 @@
   let chatContainer: HTMLDivElement | undefined;
   let chatComposer: ChatComposer;
   let followLatest = true;
-  let showJumpToLatest = false;
+  $: showJumpToLatest = (!followLatest || Boolean($channelHasNewerHistory[historyKey])) && messages.length > 0;
+  $: missedMessages = $channelMissedMessages[historyKey] || 0;
   let lastMessageKey = '';
+  let lastMessages: Message[] | null = null;
+  let showPins = false;
   let showGroupSettings = false;
   let showNotes = false;
   let notesMounted = false;
@@ -155,7 +193,6 @@
     onActive: (active: boolean) => { isDraggingFiles = active; },
     onFiles: (files: File[]) => chatComposer?.receiveFiles(files, 'append')
   };
-  let olderAnchor: { channelId: string; firstId: string; height: number; top: number } | null = null;
 
   // ── E2EE conversation state ──────────────────────────────────────────────
   let e2eeStatus: E2eeRoomStatus | null = null;
@@ -216,7 +253,7 @@
     : 'albums') as DmNotice;
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
-  $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel);
+  $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
@@ -237,8 +274,8 @@
 
   // An older server-readable room (or one this member chose server-readable) whose devices are
   // all ready can start experimental encryption for new messages.
-  $: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && e2eeStatus.missingUserIds.length === 0 && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
-  $: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0);
+  $: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+  $: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 
   /** Plain words on screen; the raw cause goes to the log only. */
   function failed(action: DmEncryptionAction, error: unknown): DmActionError {
@@ -249,6 +286,7 @@
   function runGateAction(id: DmSendGateActionId): void {
     if (id === 'rekey') void updateEncryptionKeys();
     else if (id === 'server-readable') void useServerReadable();
+    else if (id === 'enable') void enableE2ee(aiToLeaveOut);
     else void loadE2eeStatus(channelId, { reportFailure: true });
   }
 
@@ -315,13 +353,20 @@
     }
   }
 
-  async function enableE2ee(): Promise<void> {
+  /** The button in the header: with an AI account here the person first reads what it loses. */
+  async function chooseEncryption(): Promise<void> {
+    const [told, words, targetChannelId] = [aiToLeaveOut, aiWords, channelId];
+    if (words && !(await confirmAction({ title: $_('dmconv.ai_confirm_title'), body: `${words.before} ${words.choose}`, confirm: words.turnOn, cancel: $_('common.cancel') }))) return;
+    if (channelId === targetChannelId) await enableE2ee(told);
+  }
+
+  async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
     if (!channelId || e2eeBusy) return;
     const targetChannelId = channelId;
     e2eeBusy = true;
     e2eeError = null;
     try {
-      const status = await turnOnE2ee(targetChannelId);
+      const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
       if (channelId !== targetChannelId) return;
       if (!status) {
         e2eeError = failed('enable', null);
@@ -363,44 +408,28 @@
 
   function handleScroll(): void {
     if (!chatContainer) return;
-    followLatest = chatContainer.scrollHeight - chatContainer.scrollTop - chatContainer.clientHeight < 128;
-    showJumpToLatest = !followLatest && messages.length > 0;
-    if (chatContainer.scrollTop < 72) loadEarlier();
-  }
-
-  function loadEarlier(): void {
-    if (!channelId || !chatContainer || olderAnchor || !$channelHasMoreHistory[channelId] || $channelHistoryLoading[channelId]) return;
-    const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-    if (!firstId) return;
-    olderAnchor = { channelId, firstId, height: chatContainer.scrollHeight, top: chatContainer.scrollTop };
-    followLatest = false;
-    loadOlderHistory(channelId);
+    followLatest = isNearMessageBottom(chatContainer) && !$channelHasNewerHistory[historyKey];
+    historyReader.scrolled(chatContainer);
   }
 
   async function scrollToLatest(): Promise<void> {
+    if ($channelHasNewerHistory[historyKey]) { loadLatestHistory(historyKey); return; }
     followLatest = true;
-    showJumpToLatest = false;
     await tick();
     chatContainer?.scrollTo({ top: chatContainer.scrollHeight, behavior: 'smooth' });
     markVisibleMessagesRead();
   }
 
   afterUpdate(() => {
-    if (olderAnchor && olderAnchor.channelId !== channelId) olderAnchor = null;
-    if (olderAnchor && chatContainer) {
-      const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-      if (firstId && firstId !== olderAnchor.firstId) {
-        chatContainer.scrollTop = olderAnchor.top + chatContainer.scrollHeight - olderAnchor.height;
-        olderAnchor = null;
-      } else if (!$channelHistoryLoading[channelId || '']) {
-        olderAnchor = null;
-      }
-    }
     const newest = messages.at(-1);
     const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
+    // What this person sends is shown to them, also from further up.
+    if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && newest?.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
+    // Also when nothing was added: an encrypted message gets its height when it is opened.
+    if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight; });
+    lastMessages = messages;
     if (nextKey !== lastMessageKey) {
       lastMessageKey = nextKey;
-      if (followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight;
       markVisibleMessagesRead();
     }
   });
@@ -483,6 +512,18 @@
     if (showGroupSettings) showNotes = false;
   }
 
+  // ── A DM with a bot: may it change notes, whiteboards and albums here? (groups: Group settings)
+  const botChat = writable({ id: '', asked: false });
+  const botSwitch = createBotSwitch(botChat);
+  $: withBot = !isGroup && hasBotMember(channel?.members ?? [], [...$serverMembers, ...$users]);
+  $: botChat.set({ id: channelId ?? '', asked: withBot });
+  $: botsMayEdit = $botSwitch.value === true;
+  $: botSwitchHint = $botSwitch.state === 'unavailable' ? $_('bot_workspace.load_error') : $_('bot_workspace.hint');
+
+  async function toggleBots(): Promise<void> {
+    if (!(await botSwitch.save(!botsMayEdit))) showToast($_('bot_workspace.save_error'), 'error');
+  }
+
   // ── Calls (the same paths as the DMs companion) ──────────────────────────
   // A direct call (or one ringing out) is said in the header; any direct or group call, or one
   // ringing in, blocks a new one (startCall refuses it). A voice room does not.
@@ -491,7 +532,7 @@
   $: callWord = callActive ? (Boolean($outgoingCall) && !$isInCall ? $_('chat_header.calling') : $_('chat_header.call_active')) : '';
   $: callBlockedWord = callBlocked ? (callWord || $_('dmconv.another_call')) : '';
   $: callTarget = isGroup ? (channel?.name || $_('dmconv.the_group')) : channelDisplayName;
-  $: canCall = Boolean($socket) && (isGroup ? channel?.type === 'group' : Boolean(otherUser));
+  $: canCall = Boolean($socket) && (isGroup ? channel?.type === 'group' : Boolean(otherUser) && !isGuestAccount($currentUser));
 
   async function startConversationCall(withVideo: boolean): Promise<void> {
     const live = $socket;
@@ -523,7 +564,8 @@
       }
     } catch (error) {
       console.warn(`[Call] ${isGroup ? 'group' : 'DM'} ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
-      showToast(dmCallStartError(error, withVideo), 'error');
+      const refused = callRefusalKey(error);
+      showToast(refused ? $_(refused) : dmCallStartError(error, withVideo), 'error');
     }
   }
 
@@ -536,10 +578,12 @@
           { id: 'video', label: $_('dmconv.video_call_named', { values: { name: callTarget } }), icon: 'video', keepCase: true, disabled: callBlocked, hint: callBlockedWord || undefined, onSelect: () => void startConversationCall(true) }
         ] as MenuEntry[]
       : []),
+    ...(pinnedMessages.length ? [{ id: 'pins', label: $_('pinned.summary.title'), icon: 'pin', hint: String(pinnedMessages.length), onSelect: () => { showPins = true; } } as MenuEntry] : []),
     { id: 'notes', label: showNotes ? $_('dm.back_to_messages') : $_('shared_notes.title'), icon: 'note', onSelect: toggleSharedNotes },
     ...(isGroup ? [{ id: 'group', label: showGroupSettings ? $_('dmconv.back_to_group_messages') : $_('dm.group_settings'), icon: 'users', onSelect: toggleGroupSettings } as MenuEntry] : []),
+    ...(withBot ? [{ id: 'bots', label: $_('bot_workspace.short'), role: 'menuitemcheckbox', checked: botsMayEdit, disabled: $botSwitch.state !== 'ready', keepCase: true, onSelect: () => void toggleBots() } as MenuEntry] : []),
     ...(canTalkDirectly ? [{ id: 'direct', label: $_('direct_dm.notice_action'), icon: 'link', keepCase: true, onSelect: () => { directOpen = true; } } as MenuEntry] : []),
-    ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void enableE2ee() } as MenuEntry] : []),
+    ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry] : []),
     ...(channelId && channel
       ? [{ id: 'kept', label: retentionWords, icon: 'clock', keepCase: true, hint: $_('login.auth.change_server_link'), onSelect: openKeptSheet } as MenuEntry]
       : [])
@@ -637,7 +681,7 @@
           {/if}
           {#if canEncrypt}
             <Tooltip text={$_('dmconv.apply_new_messages')} placement="bottom">
-              <button type="button" class="w-btn w-btn--sm dm-header-encrypt" aria-busy={e2eeBusy} disabled={e2eeBusy} on:click={() => void enableE2ee()}>
+              <button type="button" class="w-btn w-btn--sm dm-header-encrypt" aria-busy={e2eeBusy} disabled={e2eeBusy} on:click={() => void chooseEncryption()}>
                 <Icon name="lock" size={14} />{e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption')}
               </button>
             </Tooltip>
@@ -656,11 +700,25 @@
               </Menu>
             </Tooltip>
           {/if}
+          {#if pinnedMessages.length}
+            <Tooltip text={$_('pinned.summary.title')} placement="bottom">
+              <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-pins-action" aria-haspopup="dialog" aria-label={`${$_('pinned.summary.title')}: ${pinnedMessages.length}`} on:click={() => (showPins = true)}>
+                <Icon name="pin" size={14} /><span class="w-count">{pinnedMessages.length}</span>
+              </button>
+            </Tooltip>
+          {/if}
           <Tooltip text={$_('shared_notes.title')} placement="bottom" disabled={!toolWordsHidden}>
             <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-notes-action" aria-pressed={showNotes} on:click={toggleSharedNotes}>
               <Icon name="note" size={14} /><span class="dm-tool-label">{$_('shared_notes.title')}</span>
             </button>
           </Tooltip>
+          {#if withBot}
+            <Tooltip text={botSwitchHint} placement="bottom">
+              <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-bots-action" role="switch" aria-checked={botsMayEdit} disabled={$botSwitch.state !== 'ready'} on:click={() => void toggleBots()}>
+                <Icon name={botsMayEdit ? 'check' : 'pencil'} size={14} /><span>{$_(botsMayEdit ? 'bot_workspace.short_on' : 'bot_workspace.short_off')}</span>
+              </button>
+            </Tooltip>
+          {/if}
           {#if isGroup}
             <Tooltip text={$_('dm.group_settings')} placement="bottom" disabled={!toolWordsHidden}>
               <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-group-action" aria-pressed={showGroupSettings} on:click={toggleGroupSettings}>
@@ -688,20 +746,21 @@
     <p class="dm-header-wait" role="status">{$_('dmconv.encryption_wait', { values: { who: missingDeviceLabel || $_('dmconv.every_participant'), verb: missingDeviceLabel.includes(',') ? $_('dmconv.verb_have') : $_('dmconv.verb_has') } })}</p>
   {/if}
 
+  {#if aiWithoutKey.length}
+    <p class="dm-header-wait dm-ai-without-key" role="status">{$_('dmconv.ai_after', { values: { names: aiNames } })}</p>
+  {/if}
+
   <div class="dm-stream" class:hidden={showGroupSettings || showNotes}>
     <div
       class="dm-messages"
       bind:this={chatContainer}
       on:scroll={handleScroll}
+      use:followGrowth={() => followLatest}
     >
-      {#if channelId && $channelHasMoreHistory[channelId]}
-        <button type="button" class="w-btn w-btn--quiet w-btn--sm dm-load-earlier" aria-busy={$channelHistoryLoading[channelId]} disabled={$channelHistoryLoading[channelId]} on:click={loadEarlier}>
-          {$channelHistoryLoading[channelId] ? $_('dmconv.load_loading') : $_('dmconv.load_earlier')}
-        </button>
-      {/if}
       <ChatMessagesPane
         currentChannel={channelId || ''}
         messageDomScope={`dm-conversation-${context}`}
+        historyKey={historyPages ? historyKey : ''}
         searchInput=""
         {channelDisplayName}
         filteredMessages={filteredMessages}
@@ -717,6 +776,7 @@
         emptyStateIcon={isGroup ? '◎' : '@'}
         emptyStateSubtitle={isGroup ? $_('dmconv.group_empty', { values: { names: groupParticipants || $_('dm.this_group') } }) : $_('dmconv.messaging', { values: { name: channelDisplayName } })}
         emptyStateActionLabel={$_('dmconv.send_message')}
+        canWrite={!sendGate}
         {channelPaneInTransition}
         {channelPaneOutTransition}
         formatTypingUsers={(users: string[]) => formatTypingUsers(users)}
@@ -729,8 +789,8 @@
       />
     </div>
     {#if showJumpToLatest}
-      <button type="button" class="dm-jump-latest" aria-label={$_('dmconv.jump_latest')} on:click={() => void scrollToLatest()}>
-        {$_('dmconv.latest')}<Icon name="chevDown" size={16} />
+      <button type="button" class="dm-jump-latest" aria-label={missedMessages ? $_('messages.jump_latest_label', { values: { count: missedMessages } }) : $_('dmconv.jump_latest')} on:click={() => void scrollToLatest()}>
+        {missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
       </button>
     {/if}
   </div>
@@ -803,6 +863,7 @@
       </div>
     {/if}
   </div>
+  {#if channelId && showPins}<PinnedMessagesModal bind:isOpen={showPins} {channelId} {historyKey} name={channelDisplayName} />{/if}
   {#if directOpen && channelId && directPeerId !== null}
     <DirectDmDialog channelId={channelId} peerUserId={directPeerId} peerName={channelDisplayName} onClose={() => (directOpen = false)} />
   {/if}
@@ -1066,10 +1127,6 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-  }
-  .dm-load-earlier {
-    display: flex;
-    margin: 8px auto 12px;
   }
   .dm-jump-latest {
     position: absolute;

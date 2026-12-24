@@ -40,25 +40,49 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
 7. Clients dial the **pipe port** (`server.tailcat:<pipePort>` from `/connect`), not the public
    server port.
 8. **Private access is for registered members only** (owner's answer 13, 2026-12-11). Key
-   registration (`POST /keys`) and `/connect` answer 403 to guests and bots (and to a switched-off,
-   missing or unreadable account), before anything is stored or read, so those two routes tell a refused caller neither `enabled`, `registered`,
+   registration (`POST /keys`) and `/connect` answer 403 to guests and bots (and to a switched-off
+   or missing account), before anything is stored or read; an account whose row cannot be read is
+   refused with a server error (500) instead, so those two routes tell a refused caller neither `enabled`, `registered`,
    the address nor `pipePort`. `GET /api/addons` and `GET /api/addons/tailcat` still show any
    signed-in user, guests and bots included, whether private access is on (never the address or
    port). The listener's `--allow` list leaves off every key whose owner is a guest, a bot
    or an account that no longer exists, keys registered before the rule included, using the
    check `AppState::new` installs (`set_key_owner_check`; the same check also leaves off banned
-   and switched-off accounts except the owner's, answer P1, `e989145`, but only when the listener starts or restarts: nothing
-   yet re-checks when a ban is saved, so a member banned while the listener runs keeps the pipe
-   until the next restart; task `p1-server-ban-and-lift-refresh-private-access` adds that). Blocked devices still come from ALL keys, whoever
-   holds them, so the check never loosens a block. An owner whose account cannot be read is
-   left off too; the listener starts with the rest and re-checks after 30 s, doubling up to
+   and switched-off accounts except the owner's, answer P1, `e989145`; rule 9 says when it runs). Blocked devices still come from ALL keys, whoever
+   holds them, so the check never loosens a block. A key owner whose account cannot be read is
+   left off too, except the server owner (answer N8 (a)); the listener starts with the rest and re-checks after 30 s, doubling up to
    5 min. When no key can be accepted and some owner was unreadable, the listener stays off,
    `lastError` says "Could not check the account for N device keys" (`69e3add`), and the
    monitor's own spawn backoff (at most 30 s) retries. `keys.json` is never rewritten for this; refused keys stay in it, and the admin key
    views carry an HTTP-only `ownerAccess` field saying why (`member`, `guest`, `bot`,
-   `no_account`, `unknown`, `banned`, `inactive`; no screen shows it yet). A key another account
+   `no_account`, `unknown`, `banned`, `inactive`); the admin panel shows it, and shows any value it does not know as unknown. A key another account
    holds gets 409 `DEVICE_KEY_HELD` (answer P2, `06910fd`), one text whoever holds it. This is about who gets a way in,
    not a privacy promise: the pipe is transport only (rule 1).
+
+9. **A server ban cuts private access while it lasts** (answer P1 (a); on
+   the audit branch only). While an account is banned from the server or switched off,
+   its devices are off the list; when the ban is lifted they come back without registering again,
+   unless blocked or forgotten. A channel ban, a timeout or an IP ban does not count. The server
+   owner's devices are never cut off this way.
+   - `refresh_private_access` (`api/tailcat.rs`) asks for a re-check as soon as a server ban or its
+     lift is saved, before the sign-out step, so it also runs when that step fails. A move of the
+     server ownership calls it too, because the owner is exempt.
+   - Any new path that deletes a registered account, switches one off or on, or makes an existing
+     account a bot must call `refresh_private_access`. None exists today.
+   - Re-checks run one at a time. The listener restarts only if the list changed; a restart drops
+     every open tunnel for a moment. A re-check that lands while the listener is already
+     restarting can restart it once more.
+   - keys.json and the ban list are never rewritten for this.
+   - A ban that runs out, or a hand edit of the ban list, does not ask for a re-check. Only a hand
+     edit can give a server ban an end time, and the list is read at start. The end is seen at the
+     next re-check or listener start. Whether that should change is open question N4.
+10. **An unreadable keys.json is not an empty one.** The owner's devices as last seen in it stay on
+    (blocks included), everybody else's leave, the server tries again, and every key change is
+    refused, so the blocks in the file are not overwritten. After a start with an unreadable file
+    nobody's devices are known. A row or file that breaks while the listener runs is noticed at the
+    next re-check; opening the admin view asks for one when it shows an unknown account or an
+    unreadable file. `/connect` answers 500 to a member while the file cannot be read, and gives the
+    owner the address.
 
 ## Where things are
 
@@ -71,11 +95,12 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
 - Account check for keys: `private_access_standing` in `api/tailcat.rs`, installed in
   `AppState::new` (`state.rs`)
 - Rate-limit keying: `core/crates/wabi-server/src/api/auth.rs` (`handle_guest`)
-- Frontend: `frontend/src/lib/api/tailcat.ts`, admin `TailcatPanel.svelte` (Runtime section),
-  member `TailcatConnectionCard.svelte` (Settings → Server)
+- Frontend: `frontend/src/lib/api/tailcat.ts`, admin `TailcatPanel.svelte` (Infrastructure page),
+  member `TailcatConnectionCard.svelte` (Settings → Privacy & security)
 - Tests: `wabi-tailcat` unit tests, `wabi-server` integration
   `tests/tailcat_private_access_contract.rs` (hardened mock binary),
-  `tests/tailcat_owner_filter_contract.rs` (which keys reach the listener)
+  `tests/tailcat_owner_filter_contract.rs` (which keys reach the listener),
+  `tests/tailcat_ban_cutoff_contract.rs` (bans, lifts and unreadable files on a running listener)
 
 ## Desktop client (Tauri) specifics
 
@@ -85,6 +110,14 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
   (`tailcat_proxy.rs`) and returns `{socksPort, proxyPort}`; the frontend switches the server URL
   to `http://127.0.0.1:<proxyPort>` via `setConfiguredServerUrl` (works because `tauri.localhost`
   is allowlisted in `serverUrl.ts`) and restores the prior URL on disconnect.
+- That address wants a key per connection. `frontend/src/lib/tunnelDoor.ts` adds it to every
+  request as it leaves the page and takes it off what the page reads; native code uses
+  `TailcatState::key_header`. The rest of the app keeps the plain address: never put the key in a
+  server URL, a setting, a link or a log. `tunnelDoor.guard.test.ts` names a way to load that the
+  module does not cover. `tailcat_access.json` (this computer) opens the door to other programs;
+  anything but a plain `true` is closed. Host, Origin and foreign-page checks hold in both
+  positions. The SOCKS port is not covered. Check with `scripts/desktop-tunnel-door-smoke.mjs`.
+  Design: `docs/plans/2026-12-23-desktop-tunnel-gate.md`.
 - Self-hosted DERP: set `WABI_TAILCAT_DERPMAP_URL` server-side (passed as `--derpmap-url`).
 
 ## Measured cross-NAT baseline (2026-09-02, <dev-host>→<host>)

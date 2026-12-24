@@ -59,15 +59,7 @@ fn sync_token_guard_with(
         .get("x-wabi-sync-token")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    // Constant-time compare.
-    if expected.len() != provided.len() {
-        return Err((StatusCode::UNAUTHORIZED, "invalid sync token"));
-    }
-    let mut diff = 0u8;
-    for (a, b) in expected.bytes().zip(provided.bytes()) {
-        diff |= a ^ b;
-    }
-    if diff != 0 {
+    if !crate::secret_compare::same_secret(expected, provided) {
         return Err((StatusCode::UNAUTHORIZED, "invalid sync token"));
     }
     Ok(())

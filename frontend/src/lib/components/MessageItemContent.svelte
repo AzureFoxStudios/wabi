@@ -2,7 +2,6 @@
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import ProfileDecoration from '$lib/components/ProfileDecoration.svelte';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
-	import { safeNameStyle, nameStylesVisible } from '$lib/addons/nameStyles';
 	import type { Message, User, Emoji, FileAttachment, Channel } from '$lib/socket';
 	import { _, currentLocale } from '$lib/i18n';
 	import type { ChatFilterResult } from '$lib/chatEnhancements';
@@ -17,6 +16,8 @@
 	import MessageReactions from './message/MessageReactions.svelte';
 	import { messageItemTransition } from './message/messageItemAnimation';
 	import MessageHeader from './message/MessageHeader.svelte';
+	import { accountOf, whoseAi } from '$lib/roomAiAccounts';
+	import { isAiAuthor, roomAiListOf, wantAiAuthor } from '$lib/roomAiPlace';
 	import MessageEditForm from './message/MessageEditForm.svelte';
 	import MessagePersistenceRow from './message/MessagePersistenceRow.svelte';
 	import MessageDeliveryRow from './message/MessageDeliveryRow.svelte';
@@ -24,12 +25,28 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { tick } from 'svelte';
+	import { get } from 'svelte/store';
+	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
+	import { _removeOptimisticMessage, isUnsentRow } from '$lib/messageStore';
+	import { showToast } from '$lib/toast';
 
 	export let message: Message;
 	export let messageDomId = '';
+	$: notOnServer = isUnsentRow(message);
+	const removeRow = () => _removeOptimisticMessage(currentChannel, message.id);
+	/** The text goes back into the message box; the row goes once the box has it. */
+	async function takeBack(): Promise<void> {
+		try { stageComposerHandoff(currentChannel, message.text, () => true); } catch { showToast($_('delivery.box_closed'), 'error'); return; }
+		const waiting = get(composerHandoff);
+		await tick();
+		if (waiting && get(composerHandoff)?.id === waiting.id) { dismissComposerHandoff(waiting.id); showToast($_('delivery.box_closed'), 'error'); return; }
+		removeRow();
+	}
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
+	export let quoteCanLoad = false;
 	export let groupedWithPrevious: boolean;
 	export let groupedWithNext: boolean;
 	export let ownMessage: boolean;
@@ -43,11 +60,14 @@
 	export let filteredMessage: ChatFilterResult;
 	export let shouldAnimateMessage: boolean;
 	export let quickReactionEmojis: Emoji[];
+	export let canReact = true;
+	export let canPin = true;
+	export let canEdit = true;
+	export let canRespond = true;
 	export let isPersonalPinned: boolean;
 	export let messageAnimation: { enabled: boolean; preset: AnimationPassPreset; duration: number; distance: number };
 	export let gifCaptionStyleClass: string;
 	export let currentChannel: string;
-	export let themeStore: any;
 	export let displayEnhancementSettingsStore: any;
 	export let roleDefinitions: any[];
 	export let channels: Channel[];
@@ -81,7 +101,6 @@
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 	export let onOpenMapPanel: (placeId: string, options: any) => void;
 	export let onOpenFullMapTab: (placeId: string, options: any) => void;
 	export let onOpenPreferredMapSurface: (placeId: string, options: any) => void;
@@ -110,6 +129,9 @@
 	};
 
 
+	$: writtenByAi = $isAiAuthor(message, author);
+	$: if (writtenByAi) wantAiAuthor(currentChannel, message.userId);
+	$: aiWhose = writtenByAi ? whoseAi($_, accountOf($roomAiListOf(currentChannel), message.userId)) : null;
 	$: forwardBlocked = serverReadableActionBlock(
 		'forward',
 		message,
@@ -153,34 +175,6 @@
 
 	function getUserColor(user: User | undefined, username: string): string {
 		return resolveUserDisplayColor(user?.roleColor, user?.color);
-	}
-
-	// The name's color is ProfileName's identity ink (--ink); the wrapper only carries the font
-	// settings, so nothing else in it inherits the raw chosen color.
-	function getUsernameStyle(user: User | undefined, username: string, themeState: any): string {
-		let style = '';
-		const resolvedUser = user;
-
-		if (themeState.uniformFontEnabled) {
-			if (themeState.uniformFontFamily && themeState.uniformFontFamily !== 'inherit') {
-				style += `font-family: ${themeState.uniformFontFamily}, var(--w-sans);`;
-			}
-			if (themeState.uniformFontSize && themeState.uniformFontSize !== 'inherit') {
-				style += `font-size: ${themeState.uniformFontSize};`;
-			}
-			if (themeState.uniformFontWeight) {
-				style += `font-weight: ${themeState.uniformFontWeight};`;
-			}
-			if (themeState.uniformFontStyle) {
-				style += `font-style: ${themeState.uniformFontStyle};`;
-			}
-		} else {
-			if (resolvedUser?.usernameFont) {
-				style += safeNameStyle(resolvedUser.usernameFont, $nameStylesVisible);
-			}
-		}
-
-		return style;
 	}
 
 	function getUserTopRoleName(user: User | undefined): string {
@@ -241,10 +235,15 @@
 				<span>{deletionModeDeleting ? $_('msg_item.deleting') : $_('msg_item.delete')}</span>
 			</button>
 		{/if}
+		{#if !notOnServer}
 		<MessageItemActions
 			{message}
 			{ownMessage}
 			{quickReactionEmojis}
+			{canReact}
+			{canPin}
+			{canEdit}
+			{canRespond}
 			{mobileActionsMessageId}
 			{displayEnhancementSettingsStore}
 			{onReply}
@@ -257,6 +256,7 @@
 			{onHandleUtilityPinToggle}
 			{onHandleUtilityEdit}
 		/>
+		{/if}
 
 	<!-- Time gutter + retention wick (laid out by styles/stream.css; the phone row shows the time in the header) -->
 	<time class="msg-time" datetime={new Date(message.timestamp).toISOString()} title={formatTimeTooltip(message.timestamp)}>{formatGutterTime(message.timestamp, $currentLocale)}</time>
@@ -308,14 +308,14 @@
 			{displayUsername}
 			{message}
 			{deletionLabel}
+			isBot={writtenByAi}
+			{aiWhose}
 			{isPersonalPinned}
 			{groupedWithPrevious}
 			{displayEnhancementSettingsStore}
-			{themeStore}
 			onUsernameClick={onHandleUsernameClick}
 			onUsernameContextMenu={onHandleUsernameContextMenu}
 			{getUserColor}
-			{getUsernameStyle}
 			{getTopRoleBadgeLabel}
 			{getTopRoleBadgeTone}
 			{shouldShowStaffTag}
@@ -325,6 +325,9 @@
 		<!-- Reply Preview -->
 		{#if replyToMsg}
 			<MessageReplyPreview {replyToMsg} {onJumpToMessage} />
+		{:else if quoteCanLoad && message.replyTo}
+			<!-- The quoted message is not among the rows held here; pressing it loads it. -->
+			<MessageReplyPreview quotedId={message.replyTo} {onJumpToMessage} />
 		{/if}
 
 		<!-- Message Content or Edit Mode -->
@@ -360,7 +363,6 @@
 				{onImageContextMenu}
 				{onDownloadAttachment}
 				{onOpenBlendImportSettings}
-				{onOpenModelInDedicatedTab}
 					{onHandleMarkdownContentClick}
 					{LinkPreviewComponent}
 					{ensureLinkPreviewLoaded}
@@ -375,6 +377,8 @@
 			{ownMessage}
 			deliveryState={message.deliveryState}
 			deliveryError={message.deliveryError}
+			onTakeBack={notOnServer && message.text?.trim() ? takeBack : undefined}
+			onRemove={notOnServer ? removeRow : undefined}
 		/>
 		{#if ownMessage && !message.deliveryState && message.persistenceState}
 			<MessagePersistenceRow
@@ -382,7 +386,7 @@
 				persistenceError={message.persistenceError}
 			/>
 		{/if}
-		<MessageReactions {message} {currentUser} {users} {emojis} {onToggleReaction} />
+		<MessageReactions {message} {currentUser} {users} {emojis} canReact={canReact && !notOnServer} {onToggleReaction} />
 	</div>
 </div>
 {/if}

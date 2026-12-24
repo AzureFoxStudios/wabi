@@ -48,8 +48,8 @@
 	align-items: baseline;
 	gap: 14px;
 	min-width: 0;
-	margin: -4px;
-	padding: 4px;
+	margin: -6px -4px;
+	padding: 6px 4px;
 	overflow: hidden;
 	white-space: nowrap;
 }
@@ -73,8 +73,12 @@
 	letter-spacing: 0.005em;
 	white-space: nowrap;
 }
+/* The serif's descenders reach below its 28px line: the padding keeps them inside the clip that
+   the ellipsis needs, and the margin keeps the row's height. */
 .stage-bar .stage-a__name {
 	min-width: 0;
+	margin-block: -4px;
+	padding-block: 4px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
@@ -127,6 +131,28 @@
 .stage-bar .stage-a__chip {
 	flex: none;
 	align-self: center;
+}
+
+/* "Human space" / "AI space": a tag that opens what it means. */
+.stage-bar .stage-a__ai {
+	position: relative;
+	border: var(--w-bw, 1px) solid var(--w-line-strong);
+	cursor: pointer;
+}
+.stage-bar .stage-a__ai:hover,
+.stage-bar .stage-a__ai[aria-expanded='true'] {
+	color: var(--w-text);
+}
+.stage-bar .stage-a__ai:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 2px;
+}
+@media (pointer: coarse) {
+	.stage-bar .stage-a__ai::after {
+		content: '';
+		position: absolute;
+		inset: -12px -4px;
+	}
 }
 
 /* Office crumb and the viewers' "Reader › title" crumb. */
@@ -455,6 +481,19 @@
 /* Below 760 (§7.23) the crumb collapses to its tool glyph and a scope tag to its dot. The words
    stay in the title tooltip and for assistive tech (visually hidden, not removed). */
 @container stage (max-width: 759.98px) {
+	/* An action that folds keeps its glyph; its word stays for assistive tech and the tooltip. */
+	.stage-bar .stage-a__folds {
+		width: 32px;
+		padding-inline: 0;
+	}
+	.stage-bar .stage-a__folds .stage-a__word {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 	.stage-bar .stage-a__crumb-glyph {
 		display: block;
 	}

@@ -89,6 +89,12 @@
 	flex: 1 1 auto;
 }
 
+@media (max-width: 720px) {
+	/* As wide as the screen: the title and the views take a line each instead of pushing New off it. */
+	.planner .planner-masthead { align-items: flex-start; padding-block: 8px; }
+	.planner .planner-masthead > .psh--inline { flex: 1 1 0; flex-wrap: wrap; }
+}
+
 /* Phone: the 52px bar names the Planner; the views and New sit in one strip under it. */
 .planner .planner-phone-strip {
 	flex: none;

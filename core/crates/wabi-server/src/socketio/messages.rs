@@ -13,11 +13,19 @@ pub async fn channel_is_live(app: &AppState, channel_id: &str) -> bool {
 /// Apply the server safety rules to plaintext a member is about to publish,
 /// as a new message or as an edit. Timeout and Ban take effect here. `Err`
 /// carries the refusal code and text; `Ok(Some(rule))` is a Flag match the
-/// caller records once the write has landed.
+/// caller records once the write has landed. An admin is treated as the owner
+/// chose (`safety_treatment`); `own_message` is false for an edit of somebody
+/// else's.
+///
+/// Runs under the retention lock, so what a Timeout or Ban does to open rooms
+/// happens in a task of its own.
 async fn apply_safety_rules(
-    state: &SioState, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
-    channel_id: &str, user_id_num: i64, text: &str, is_private_conversation: bool,
+    state: &SioState, blacklist: &crate::blacklist::BlacklistManager,
+    channel_id: &str, user_id_num: i64, text: &str, is_private_conversation: bool, own_message: bool,
 ) -> Result<Option<crate::api::server_center::SafetyRule>, (&'static str, String)> {
+    use crate::api::server_center::SafetyTreatment;
+    let treatment = crate::api::server_center::safety_treatment(&state.app, user_id_num, own_message).await;
+    if treatment == SafetyTreatment::Skip { return Ok(None); }
     let safety_rule = match crate::api::server_center::evaluate_safety_rules(
         &state.app.config.data_dir, text, is_private_conversation,
     ) {
@@ -35,15 +43,17 @@ async fn apply_safety_rules(
             Err(("safety_rule", format!("Message blocked by server safety rule: {}", rule.name)))
         }
         crate::api::server_center::SafetyAction::Warn => Err(("safety_warning", reason)),
+        crate::api::server_center::SafetyAction::Timeout | crate::api::server_center::SafetyAction::Ban
+            if treatment == SafetyTreatment::BlockOnly =>
+        {
+            Err(("safety_rule", format!("Message blocked by server safety rule: {}", rule.name)))
+        }
         crate::api::server_center::SafetyAction::Timeout => {
-            let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
-            let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
-            match blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at)).await {
+            let minutes = crate::api::server_center::safety_timeout_minutes(&rule);
+            let expires_at = chrono::Utc::now().timestamp() as u64 + minutes * 60;
+            match blacklist.restrict_channel_by_rule(channel_id, user_id_num, &reason, Some(expires_at)).await {
                 Ok(()) => {
-                    // A timeout also stops a member already speaking in the room's SFU call.
-                    if crate::api::media_permissions::refresh_participant_permissions(&state.app, channel_id, user_id_num).await.is_err() {
-                        warn!("[safety] timeout rule '{}' saved, but media permission refresh failed for user {}", rule.name, user_id_num);
-                    }
+                    if !is_private_conversation { spawn_timed_out_removal(&state.app, user_id_num); }
                     Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}")))
                 }
                 Err(error) => {
@@ -53,9 +63,10 @@ async fn apply_safety_rules(
             }
         }
         crate::api::server_center::SafetyAction::Ban => {
-            match blacklist.restrict_channel(channel_id, user_id_num, &reason, None).await {
+            match blacklist.restrict_channel_by_rule(channel_id, user_id_num, &reason, None).await {
                 Ok(()) => {
-                    evict_channel_user(io, &state.app, channel_id, user_id_num).await;
+                    crate::api::livekit_removal::channel_banned(&state.app, user_id_num, channel_id);
+                    spawn_channel_eviction(&state.app, channel_id, user_id_num);
                     Err(("safety_ban", format!("Banned from this channel: {reason}")))
                 }
                 Err(error) => {
@@ -107,7 +118,7 @@ fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, fro
 }
 
 #[allow(dead_code)]
-async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
+async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: SocketIo) {
     let client_message_id = cmd.get("clientMessageId").and_then(Value::as_str).map(String::from);
     let channel_id = cmd.get("channelId").and_then(Value::as_str).map(String::from);
     let fail = |code: &str, outcome: &str, error: &str| {
@@ -127,6 +138,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         fail("invalid_request", "rejected", "The message request is invalid.");
         return;
     }
+    crate::upload_uses::plain_message_addresses(&mut cmd);
     let text = cmd.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     if cmd.get("type").and_then(Value::as_str).unwrap_or("text") == "text" && text.trim().is_empty() {
         fail("invalid_request", "rejected", "Enter a message before sending.");
@@ -143,6 +155,10 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         fail("authentication_required", "rejected", "Sign in before sending a message.");
         return;
     }
+    let reached_by = socket.req_parts();
+    let reached_by = reached_by.headers.get(axum::http::header::HOST).and_then(|host| host.to_str().ok())
+        .or_else(|| reached_by.uri.authority().map(|host| host.as_str())).unwrap_or("");
+    crate::upload_uses::shorten_own_attachments(&state.app, reached_by, &mut cmd).await;
 
     let channel_kind: Option<String> = state.app.wdb.get_channel_kind(&channel_id).await;
     // Access before the rules gate: a missing DM id and someone else's DM
@@ -156,6 +172,29 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         fail("access_denied", "rejected", "You do not have access to this channel.");
         return;
     }
+    let Some(blacklist) = state.app.get_blacklist().await else {
+        fail("authorization_unavailable", "rejected", "Channel restrictions could not be checked.");
+        return;
+    };
+    // Asked again after each wait below: a burst of messages queues up behind
+    // the one that got its sender timed out.
+    let restricted = || async {
+        match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
+            Ok(()) => return false,
+            Err(crate::error::AppError::Restricted { code, message, until }) => {
+                let _ = socket.emit("message-error", &json!({
+                    "channelId": channel_id, "clientMessageId": client_message_id,
+                    "code": code, "outcome": "rejected", "error": message, "until": until,
+                }));
+            }
+            Err(error) => {
+                warn!("[sio] could not check message restrictions: {error}");
+                fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
+            }
+        }
+        true
+    };
+    if restricted().await { return; }
     if !matches!(channel_kind.as_deref(), Some("dm" | "group")) && !state.app.is_owner(user_id_num).await {
         match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
             Ok(true) => { fail("rules_ack_required", "rejected", "Read and acknowledge this server's current rules before posting."); return; }
@@ -165,24 +204,6 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                 fail("rules_unavailable", "rejected", "Server rules could not be checked.");
                 return;
             }
-        }
-    }
-
-    let Some(blacklist) = state.app.get_blacklist().await else {
-        fail("authorization_unavailable", "rejected", "Channel restrictions could not be checked.");
-        return;
-    };
-    if blacklist.is_channel_timed_out(&channel_id, user_id_num).await.is_some() {
-        fail("timed_out", "rejected", "You are timed out in this channel.");
-        return;
-    }
-    match state.app.wdb.is_user_muted(&channel_id, user_id_num as u64).await {
-        Ok(true) => { fail("muted", "rejected", "You are muted in this channel."); return; }
-        Ok(false) => {}
-        Err(error) => {
-            warn!("[sio] could not check message mute: {error}");
-            fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
-            return;
         }
     }
     // Answer 14: only moderators and above post in Announcement channels. Read
@@ -208,6 +229,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.
     let retention_guard = state.app.retention_policy_lock.lock().await;
+    if restricted().await { return; }
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "send_message") {
         warn!("[sio] local room write refused: {error}");
         fail("room_not_local", "rejected", "This room is assigned to another node and cannot accept a write here.");
@@ -230,7 +252,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     let mut safety_flag = None;
     if !e2ee && !state.app.is_owner(user_id_num).await {
         let is_private_conversation = matches!(channel_kind.as_deref(), Some("dm" | "group"));
-        match apply_safety_rules(&state, &io, &blacklist, &channel_id, user_id_num, &text, is_private_conversation).await {
+        match apply_safety_rules(&state, &blacklist, &channel_id, user_id_num, &text, is_private_conversation, true).await {
             Ok(rule) => safety_flag = rule,
             Err((code, error)) => { fail(code, "rejected", &error); return; }
         }
@@ -241,31 +263,29 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         let connected = state.connected_users.read().await;
         connected.get(&socket.id.to_string()).map(|u| u.color.clone()).unwrap_or_else(|| "#98D8C8".to_string())
     };
-    // Do not acquire before the safety-ban path, which evicts under this gate.
     // Recheck current access after waiting and retain it through publication.
     let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
     if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
+    if restricted().await { return; }
     let message_id;
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
-    let timestamp = now_ms();
+    let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = channel_is_live(&state.app, &channel_id).await;
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
     let is_spoiler = if e2ee { false } else { requested_spoiler || channel_force_spoiler };
 
-    let mut files: Vec<wabidb::projections::messages::FileAttachmentRecord> = cmd
-        .get("files").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-    if files.is_empty() {
-        if let (Some(url), Some(name)) = (
-            cmd.get("fileUrl").and_then(|v| v.as_str()), cmd.get("fileName").and_then(|v| v.as_str()),
-        ) {
-            files.push(wabidb::projections::messages::FileAttachmentRecord {
-                file_url: url.to_string(), file_name: name.to_string(),
-                file_size: cmd.get("fileSize").and_then(|v| v.as_u64()).unwrap_or(0),
-            });
-        }
-    }
+    let mut files = match crate::message_content::attachments(&cmd) {
+        Ok(files) => files,
+        Err(error) => { fail("invalid_request", "rejected", error); return; }
+    };
+    // An encrypted message carries its reply and media inside the envelope.
+    let extras = if e2ee { Ok(Default::default()) } else { crate::message_content::extras(&cmd) };
+    let extras = match extras {
+        Ok(extras) => extras,
+        Err(error) => { fail("invalid_request", "rejected", error); return; }
+    };
     if e2ee {
         // Outside the envelope only a reference to an upload the server issued
         // for this conversation may ride along: never a free-text URL.
@@ -290,8 +310,12 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
 
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
+        if e2ee {
+            state.app.live_encrypted_files.remember(&message_id, files.iter()
+                .filter_map(|file| crate::upload_uses::upload_name(&file.file_url)).map(str::to_owned).collect());
+        }
     } else {
-        match state.app.wdb.send_message(&channel_id, user_id_num as u64, &text, is_spoiler, &files).await {
+        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await {
             Ok(wdb_id) => message_id = wdb_id,
             Err(wabidb::error::WabiError::Validation { command, .. })
                 if command == "room_owner_precondition" => {
@@ -307,23 +331,22 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     }
 
     if !e2ee && user_id_num > 0 {
-        crate::bot_delivery::spawn_message_created_delivery(
-            state.app.wdb.clone(), channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
+        crate::bot_delivery::deliver_unless_human_space(
+            &state.app, channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
                 channel_id: channel_id.clone(), message_id: message_id.clone(), content: text.clone(),
                 author: username.clone(), timestamp,
             },
-        );
+        ).await;
     }
 
-    let persisted_files = files.iter().map(|f| json!({
-        "fileUrl": f.file_url, "fileName": f.file_name, "fileSize": f.file_size,
-    })).collect::<Vec<_>>();
     let message_view = if e2ee {
         json!({
             "id": message_id.clone(), "user": username, "userId": stable_id.clone(), "senderStableId": stable_id,
             "color": color, "text": text, "timestamp": timestamp, "bornAt": timestamp, "type": "text",
             "clientMessageId": client_message_id.clone(), "encrypted": true, "isSpoiler": false,
-            "files": persisted_files,
+            // The stored upload references stay on the server: the reader's
+            // file list is inside the envelope.
+            "files": [],
         })
     } else {
         json!({
@@ -340,6 +363,8 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     };
 
     {
+        // Kept nowhere else, so a delete that is closing a file must see it here.
+        let _names_upload = if is_live { state.app.wdb.upload_writes.begin("live_message", message_view.to_string().as_bytes()).await } else { None };
         let mut session = state.app.session_messages.write().await;
         let msgs = session.entry(channel_id.clone()).or_default();
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
@@ -369,8 +394,11 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                 // A channel ban keeps the member row; the banned account must
                 // not keep receiving new messages on its account room.
                 let mut members = Vec::with_capacity(all_members.len());
+                // Nor does one who deleted the DM: it does not come back to them.
                 for member in all_members {
-                    if blacklist.is_channel_banned(&channel_id, member.user_id as i64).await.is_none() {
+                    if blacklist.is_channel_banned(&channel_id, member.user_id as i64).await.is_none()
+                        && matches!(state.app.conversation_hidden.is_deleted(&channel_id, member.user_id as i64), Ok(false))
+                    {
                         members.push(member);
                     }
                 }
@@ -389,7 +417,26 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                         }
                     }
                 }
-                let rooms: Vec<_> = members.into_iter().map(|member| format!("user-{}", member.user_id)).collect();
+                // Who deleted this DM once gets the message without a quote of
+                // what they no longer see.
+                let mut rooms = Vec::new();
+                for member in members {
+                    let room = format!("user-{}", member.user_id);
+                    let cutoff = state.app.conversation_hidden.mark(&channel_id, member.user_id as i64).ok().flatten()
+                        .map(|mark| mark.hidden_before_micros);
+                    if cutoff.is_none() || payload["message"]["replyTo"].is_null() {
+                        rooms.push(room);
+                        continue;
+                    }
+                    let mut own = [payload["message"].clone()];
+                    if crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut own).await.is_err() {
+                        own[0]["replyTo"] = Value::Null;
+                    }
+                    let own = json!({ "channelId": &channel_id, "message": own[0] });
+                    if let Err(error) = io.to(room).emit("message", &own).await {
+                        warn!("Failed to broadcast DM {}: {}", channel_id, error);
+                    }
+                }
                 if let Err(error) = emit_to_rooms_nonempty(&io, rooms, "message", &payload).await {
                     warn!("Failed to broadcast DM {}: {}", channel_id, error);
                 }
@@ -414,120 +461,197 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     }
 }
 
+/// One page of a room's history: the latest, the ones before or after a
+/// message, or the ones around it. A private chat and a community room are read
+/// the same way, and each page asks anew who may read the room and from when.
 #[allow(dead_code)]
 async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
+    use wabidb::projections::messages::MessagePageCursor;
     let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
+    let refuse = |code: &str, error: &str| {
+        let _ = socket.emit("history-error", &json!({
+            "channelId": &channel_id, "requestId": req.get("requestId"), "code": code, "error": error,
+        }));
+    };
     let Some(identity) = resolve_identity(&socket, &state).await else {
-        let _ = socket.emit("history-error", &json!({ "channelId": &channel_id, "error": "authentication required" }));
+        refuse("denied", "authentication required");
         return;
     };
     let user_id = identity.user_id;
-    let channel_kind: Option<String> = state.app.wdb.get_channel_kind(&channel_id).await;
-    let allowed = match channel_kind.as_deref() {
-        Some("dm") => can_access_dm(&state, user_id, &channel_id).await,
-        _ => can_access_channel(&state, user_id, &channel_id).await,
-    };
-    if !allowed {
-        let _ = socket.emit("history-error", &json!({ "channelId": &channel_id, "error": "access denied" }));
+    if !can_access_channel(&state, user_id, &channel_id).await {
+        refuse("denied", "access denied");
         return;
     }
+    let unreadable = |error: &dyn std::fmt::Display| {
+        warn!("history read failed for {}: {}", channel_id, error);
+        refuse("failed", "History could not be loaded");
+    };
+    let gone = || refuse("gone", "That message is no longer in this room");
+    let cutoff = match dm_cutoff(&state, user_id, &channel_id).await {
+        Ok(cutoff) => cutoff,
+        Err(error) => { unreadable(&error); return; }
+    };
     let limit = req.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).min(100) as usize;
-    let conversation_cursor = if matches!(channel_kind.as_deref(), Some("dm" | "group")) {
-        let before = req.get("beforeMessageId").and_then(Value::as_str).filter(|id| !id.is_empty());
-        let after = req.get("afterMessageId").and_then(Value::as_str).filter(|id| !id.is_empty());
-        if before.is_some() && after.is_some() {
-            let _ = socket.emit("history-error", &json!({
-                "channelId": &channel_id, "requestId": req.get("requestId"),
-                "error": "Choose one history cursor",
-            }));
-            return;
-        }
-        Some(match (before, after) {
-            (Some(id), _) => wabidb::projections::messages::MessagePageCursor::Before(id),
-            (_, Some(id)) => wabidb::projections::messages::MessagePageCursor::After(id),
-            _ => wabidb::projections::messages::MessagePageCursor::Latest,
-        })
-    } else { None };
+    let named = |key: &str| req.get(key).and_then(Value::as_str).filter(|id| !id.is_empty());
+    let (before, after, around) = (named("beforeMessageId"), named("afterMessageId"), named("aroundMessageId"));
+    if [before, after, around].iter().flatten().count() > 1 {
+        refuse("failed", "Choose one history cursor");
+        return;
+    }
     let session_msgs: Vec<Value> = {
         let session = state.app.session_messages.read().await;
         session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
     };
-    let (messages, has_more): (Vec<serde_json::Value>, bool) = if channel_is_live(&state.app, &channel_id).await {
-        (session_msgs, false)
+    let mut has_newer = false;
+    let (mut messages, has_more): (Vec<Value>, bool) = if channel_is_live(&state.app, &channel_id).await {
+        match crate::message_content::views_since(&state.app, cutoff, &channel_id, session_msgs).await {
+            Ok(messages) => (messages, false),
+            Err(error) => { unreadable(&error); return; }
+        }
     } else {
         // For persisted rooms the durable tail is authoritative. A nonempty
         // session cache can be missing REST sends or older messages, so it
         // must never replace that tail (especially limit:1 DM previews).
-        let history = if let Some(cursor) = conversation_cursor {
-            state.app.wdb.list_messages_page(&channel_id, cursor, limit).await
-        } else {
-            state.app.wdb.list_messages_typed(&channel_id, limit as u64).await
-                .map(|messages| (messages, false))
-        };
-        let (typed_msgs, has_more) = match history {
-            Ok(page) => page,
-            Err(error) => {
-                warn!("history read failed for {}: {}", channel_id, error);
-                let _ = socket.emit("history-error", &json!({
-                    "channelId": &channel_id, "requestId": req.get("requestId"), "error": "History could not be loaded",
-                }));
-                return;
+        let history = if let Some(id) = around {
+            // Of another room, removed, or hidden from this person: the same answer.
+            match state.app.wdb.get_message_typed(id).await {
+                Ok(Some(message)) if message.channel_id == channel_id && !message.is_deleted
+                    && !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros) =>
+                {
+                    let older = limit.saturating_sub(1) / 2;
+                    let newer = limit.saturating_sub(1) - older;
+                    let back = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(id), older).await;
+                    let on = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::After(id), newer).await;
+                    back.and_then(|(mut page, has_more)| {
+                        let (rest, newer) = on?;
+                        has_newer = newer;
+                        page.push(message);
+                        page.extend(rest);
+                        Ok((page, has_more))
+                    })
+                }
+                Ok(_) => { gone(); return; }
+                Err(error) => Err(error),
             }
+        } else {
+            let cursor = match (before, after) {
+                (Some(id), _) => MessagePageCursor::Before(id),
+                (_, Some(id)) => MessagePageCursor::After(id),
+                _ => MessagePageCursor::Latest,
+            };
+            state.app.wdb.list_messages_page(&channel_id, cursor, limit).await
         };
-        let cache_by_id: std::collections::HashMap<String, Value> = session_msgs.into_iter()
-            .filter_map(|message| message.get("id").and_then(Value::as_str)
-                .map(|id| (id.to_string(), message.clone())))
-            .collect();
-        let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
-        let distinct_ids: Vec<u64> = {
-            let seen: std::collections::HashSet<u64> = typed_msgs.iter().map(|m| m.author_user_id).collect();
-            seen.into_iter().collect()
+        let (mut typed_msgs, mut has_more) = match history {
+            Ok(page) => page,
+            // The message to read on from is not known in this room.
+            Err(wabidb::error::WabiError::Validation { .. }) => { gone(); return; }
+            Err(error) => { unreadable(&error); return; }
         };
-        for id in distinct_ids {
-            if let Ok(Some(u)) = state.app.wdb.get_user(id).await { name_by_id.insert(id, u.username); }
+        let found = typed_msgs.len();
+        typed_msgs.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+        if typed_msgs.len() < found {
+            // The page reached what this person deleted: for them it ends here.
+            has_more = false;
+        } else if has_more && cutoff.is_some() && after.is_none() {
+            // Or just before it: then there is nothing older for them either.
+            if let Some(first) = typed_msgs.first() {
+                match state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(&first.message_id), 1).await {
+                    Ok((older, _)) => has_more = older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)),
+                    Err(error) => { unreadable(&error); return; }
+                }
+            }
         }
-        let messages = typed_msgs.into_iter().map(|m| {
-            if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
-            let uname = m.author_username.clone().filter(|s| !s.is_empty())
-                .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
-            let encrypted = crate::api::e2ee::is_ciphertext(&m.content);
-            json!({
-                "id": m.message_id, "userId": format!("user-{}", m.author_user_id), "user": uname,
-                "timestamp": m.created_at_micros / 1000, "text": m.content, "type": m.message_type,
-                "authorDeviceId": m.author_device_id, "editedAt": m.edited_at_micros.map(|e| e / 1000),
-                "commitSeq": m.commit_seq, "isDeleted": m.is_deleted, "encrypted": encrypted,
-                "files": m.files.iter().map(|f| json!({
-                    "fileUrl": f.file_url, "fileName": f.file_name, "fileSize": f.file_size,
-                })).collect::<Vec<_>>(),
-            })
-        }).collect();
+        let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
+        if let Err(error) = crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await {
+            unreadable(&error);
+            return;
+        }
         (messages, has_more)
     };
+    attach_reactions(&state, &socket, &mut messages).await;
     let _ = socket.emit("history-loaded", &json!({
-        "channelId": channel_id, "messages": messages, "hasMore": has_more,
+        "channelId": channel_id, "messages": messages, "hasMore": has_more, "hasNewer": has_newer,
         "direction": req.get("direction").unwrap_or(&json!("before")), "requestId": req.get("requestId"),
     }));
 }
 
+/// Stored messages as the app is sent them, with a name for each author. One
+/// that is still in session memory is taken from there.
+async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, session: Vec<Value>) -> Vec<Value> {
+    let cache_by_id: std::collections::HashMap<String, Value> = session.into_iter()
+        .filter_map(|message| message.get("id").and_then(Value::as_str)
+            .map(|id| (id.to_string(), message.clone())))
+        .collect();
+    let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
+    for id in messages.iter().map(|m| m.author_user_id).collect::<std::collections::HashSet<u64>>() {
+        if let Ok(Some(u)) = state.app.wdb.get_user(id).await { name_by_id.insert(id, u.username); }
+    }
+    messages.into_iter().map(|m| {
+        if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
+        let uname = m.author_username.clone().filter(|s| !s.is_empty())
+            .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
+        crate::message_content::stored_message_view(&m, &uname)
+    }).collect()
+}
+
+/// The pinned messages of a room, however far back they are, for whoever may
+/// read the room.
 #[allow(dead_code)]
-async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
-    let channel_id = match cmd.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
-    let message_id = match cmd.get("messageId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "delete-error").await else { return; };
+async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
+    let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "pins-error").await else { return; };
+    if channel_is_live(&state.app, &channel_id).await {
+        // Nothing stored is shown in a live room.
+        let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": [] }));
+        return;
+    }
+    let read = async {
+        let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
+        let mut pinned = state.app.wdb.pinned_messages(&channel_id).await?;
+        pinned.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+        let mut messages = stored_views(&state, pinned, Vec::new()).await;
+        crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await?;
+        crate::error::Result::Ok(messages)
+    };
+    match read.await {
+        Ok(messages) => { let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages })); }
+        Err(error) => {
+            warn!("pins of {} not read: {}", channel_id, error);
+            let _ = socket.emit("pins-error", &json!({ "channelId": channel_id, "error": "Pinned messages could not be loaded" }));
+        }
+    }
+}
+
+/// Whether a delete also erases the files, while the owner's rule is on. That
+/// cannot be undone, so a peer's delete only closes them, and so does one of
+/// staff in a room that is not known to be a community room.
+async fn may_erase_files(app: &AppState, deleter: i64, author: i64, community: bool) -> bool {
+    (author == deleter || community && app.outranks(deleter, author).await)
+        && app.deleted_message_files_are_erased().await == Some(true)
+}
+
+#[allow(dead_code)]
+async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) -> Option<DeletedMessage> {
+    let channel_id = match cmd.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return None };
+    let message_id = match cmd.get("messageId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return None };
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "delete-error").await else { return None; };
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "delete_message") {
         warn!("[sio] local room delete refused: {error}");
         let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
-        return;
+        return None;
     }
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
-        return;
+        return None;
     }
     let user_id = identity.user_id;
     let is_private_conversation = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("dm" | "group"));
     let can_moderate_messages = if user_id > 0 && !is_private_conversation {
         state.app.is_admin(user_id).await || state.app.has_role(user_id, "Moderator").await
     } else { false };
+    // Who wrote it, for closing its files. Without staff rights only one's own
+    // message can be deleted.
+    let mut author: Option<i64> = (!can_moderate_messages).then_some(user_id);
     if !can_moderate_messages {
         let mut allowed = false;
         {
@@ -545,18 +669,17 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         if !allowed && user_id > 0 {
             match state.app.wdb.get_message_typed(&message_id).await {
                 Ok(Some(m)) if m.author_user_id == user_id as u64 => allowed = true,
-                Ok(Some(_)) => { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Cannot delete others' messages"})); return; }
+                Ok(Some(_)) => { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Cannot delete others' messages"})); return None; }
                 _ => {}
             }
         }
-        if !allowed { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Not allowed to delete this message"})); return; }
+        if !allowed { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Not allowed to delete this message"})); return None; }
     } else {
         // Staff delete another account's message only when they strictly
         // outrank its author. An author that cannot be resolved is left to
         // the owner. With the owner's staff_peer_actions switch on, an admin
         // also deletes a different admin's message, only in a channel whose
         // kind is known to be a community channel (a failed lookup is not).
-        let mut author: Option<i64> = None;
         {
             let session = state.app.session_messages.read().await;
             if let Some(m) = session.get(&channel_id).and_then(|msgs| msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()))) {
@@ -574,21 +697,35 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         };
         if !allowed {
             let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only delete messages of members of lower rank"}));
-            return;
+            return None;
         }
     }
     // Live messages are session-only and use the reserved live_ ID prefix.
     // Durable messages must commit their tombstone before any visible removal
     // or success event, even when an in-memory copy is also present.
+    let written = message_written(&state, &channel_id, &message_id).await;
+    let files = crate::upload_uses::files_of_message(&state.app, &channel_id, &message_id).await;
+    // Without a known author no file can be matched, and none is.
+    let author = author.filter(|_| !files.is_empty());
+    let community = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some(kind) if kind != "dm" && kind != "group");
+    let erase = match author {
+        Some(author) => may_erase_files(&state.app, user_id, author, community).await,
+        None => false,
+    };
+    let closing = author.map(|author| crate::upload_uses::Closing {
+        channel_id: channel_id.clone(), message_id: message_id.clone(), author, deleter: user_id, files, erase, community,
+    });
+    if let Some(closing) = &closing { state.app.pending_closings.note(closing); }
     if !message_id.starts_with("live_") {
         if let Err(error) = state.app.wdb.delete_message(&message_id, user_id as u64).await {
+            // The note stays: whether it was deleted after all is known at the next start.
             warn!("Failed to confirm deletion of message {}: {}", message_id, error);
             let _ = socket.emit("delete-error", &json!({
                 "messageId": message_id,
                 "code": "persistence_unconfirmed",
                 "error": "Deletion could not be confirmed. Check history before retrying."
             }));
-            return;
+            return None;
         }
     }
     {
@@ -597,9 +734,39 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             msgs.retain(|m| m.get("id").and_then(|v| v.as_str()) != Some(message_id.as_str()));
         }
     }
-    let payload = json!({"channelId": channel_id, "messageId": message_id});
-    let _ = socket.emit("message-deleted", &payload);
-    let _ = io.to(channel_id.clone()).emit("message-deleted", &payload).await;
+    let deleted = DeletedMessage { channel_id, message_id, closing, written, socket };
+    if deleted.closing.is_none() {
+        deleted.tell(&state, &io).await;
+        return None;
+    }
+    Some(deleted)
+}
+
+/// A message whose delete is saved and that had files.
+struct DeletedMessage {
+    channel_id: String,
+    message_id: String,
+    closing: Option<crate::upload_uses::Closing>,
+    written: i64,
+    socket: SocketRef,
+}
+
+impl DeletedMessage {
+    /// Close its files before anybody is told, so a message that is seen to go
+    /// has its files closed.
+    async fn finish(self, state: &SioState, io: &SocketIo) {
+        if let Some(closing) = &self.closing {
+            crate::upload_uses::close_files_of_deleted_message(&state.app, closing).await;
+        }
+        let _membership = state.app.membership_gate.clone().read_owned().await;
+        self.tell(state, io).await;
+    }
+
+    async fn tell(&self, state: &SioState, io: &SocketIo) {
+        let payload = json!({"channelId": self.channel_id, "messageId": self.message_id});
+        let _ = self.socket.emit("message-deleted", &payload);
+        emit_to_who_sees(io, &state.app, &self.channel_id, self.written, "message-deleted", &payload).await;
+    }
 }
 
 #[allow(dead_code)]
@@ -640,6 +807,8 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
 async fn on_typing(socket: SocketRef, data: Value, state: SioState) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "typing-error").await else { return; };
+    // Silently: it fires on every key.
+    if crate::channel_access::require_unrestricted(&state.app, identity.user_id, &channel_id).await.is_err() { return; }
     let username = identity.username;
     let _ = socket.broadcast().to(channel_id.clone()).emit("typing", &json!({ "channelId": channel_id, "usernames": [username] })).await;
 }

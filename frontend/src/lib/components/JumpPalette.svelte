@@ -27,6 +27,7 @@
 	  result names the scope and offers Everything.
 -->
 <script lang="ts">
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { tick, untrack } from 'svelte';
 	import { get, type Writable } from 'svelte/store';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -66,7 +67,8 @@
 		type PendingPaletteKey
 	} from '$lib/jumpIndex';
 	import { buildMixedRoot, splitRootSections } from '$lib/components/sidebar/channelSidebarHelpers';
-	import { channels, currentChannel, switchChannel } from '$lib/channelStore';
+	import { channels, currentChannel } from '$lib/channelStore';
+	import { openChannel } from '$lib/channelNavigation';
 	import { channelUnreadCounts, markChannelAsRead, markMessagesAsRead } from '$lib/messageStore';
 	import { currentUser, serverMembers, users, voiceChannelMembers } from '$lib/presenceStore';
 	import type { Channel, User } from '$lib/socket-types';
@@ -231,7 +233,7 @@
 	/** People by account: the live list first (it carries presence), then the member directory. */
 	const directory = $derived.by((): Map<string, User> => {
 		const people = new Map<string, User>();
-		for (const user of [...$users, ...$serverMembers]) {
+		for (const user of [...$users, ...listedMembers($serverMembers)]) {
 			if (user && !people.has(identity(user))) people.set(identity(user), user);
 		}
 		return people;
@@ -599,7 +601,7 @@
 	function runStep(step: JumpStep): void {
 		switch (step.kind) {
 			case 'channel':
-				switchChannel(step.channelId);
+				openChannel(step.channelId);
 				break;
 			case 'view':
 				selectView(step.view);

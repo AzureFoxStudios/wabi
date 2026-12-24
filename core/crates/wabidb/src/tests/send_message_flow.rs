@@ -19,6 +19,7 @@ fn message_payload(channel: &str, author: u64, device: &str, body: &str) -> Vec<
         is_deleted: false,
         is_spoiler: false,
         files: vec![],
+        extras: Default::default(),
     })
 }
 
@@ -32,6 +33,8 @@ async fn setup_engine() -> (WabiDbEngine, tempfile::TempDir) {
         replication_config: None,
         sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config).await.unwrap();
     (engine, dir)

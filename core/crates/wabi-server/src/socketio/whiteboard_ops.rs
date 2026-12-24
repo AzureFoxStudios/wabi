@@ -90,11 +90,34 @@ fn evict_channel_whiteboards(socket: &SocketRef, channel_id: &str) {
     }
 }
 
+/// The boards of a channel that somebody other than `user_id` has open. What
+/// is drawn there may not be saved yet.
+fn boards_open_for_others(io: &SocketIo, channel_id: &str, user_id: i64) -> std::collections::BTreeSet<String> {
+    let mut boards = std::collections::BTreeSet::new();
+    for socket in io.sockets() {
+        if socket.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { continue; }
+        for room in socket.rooms() {
+            if let Some(board) = room.strip_prefix("wb:").filter(|board| board_to_channel_id(board) == channel_id) {
+                boards.insert(board.to_owned());
+            }
+        }
+    }
+    let own = [format!("channel:{channel_id}"), channel_id.to_owned()];
+    if own.iter().any(|board| boards.contains(board)) {
+        boards.extend(own);
+    }
+    boards
+}
+
 /// Whiteboard access check. Routes DM channels to `can_access_dm` like
 /// messages.rs/presence.rs do — `can_access_channel` alone only tests
 /// regular channel membership lists, so DM/group boards falsely rejected
 /// legitimate participants with "No channel membership".
-async fn can_access_board_channel(state: &SioState, user_id: i64, channel_id: &str) -> bool {
+async fn can_open_board(state: &SioState, user_id: i64, board_id: &str) -> bool {
+    let channel_id = &board_to_channel_id(board_id);
+    if crate::api::whiteboard_policy::closed_by_delete(&state.app, user_id, board_id) {
+        return false;
+    }
     let channel_kind = state.app.wdb.get_channel_kind(channel_id).await;
     match channel_kind.as_deref() {
         Some("dm") => can_access_dm(state, user_id, channel_id).await,
@@ -176,12 +199,12 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
 
     // Refuse a non-member before it can wait on the channel's publication
     // gate; the check under the gate stays as the recheck.
-    if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
+    if !can_open_board(&state, user_id, &board_id).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
     let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
-    if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
+    if !can_open_board(&state, user_id, &board_id).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
@@ -204,6 +227,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         }
     };
     let document = normalize_document(document, &board_id);
+    let document = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
 
     // Policy enforcement.
     let access = document
@@ -223,7 +247,13 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         return;
     }
 
-    let write = !(write_access == "desktop" && client_class != "tauri")
+    // Told now, so nobody draws something that is then refused.
+    let staff_only = match state.app.wdb.get_channel(&board_to_channel_id(&board_id)).await {
+        Ok(Some(channel)) => crate::channel_access::require_announcement_poster(&state.app, user_id, channel.channel_kind).await.is_err(),
+        _ => false,
+    };
+    let write = !staff_only
+        && !(write_access == "desktop" && client_class != "tauri")
         && crate::api::whiteboard_policy::can_draw(&state.app, user_id, &document).await;
 
     let room = format!("wb:{}", board_id);
@@ -279,28 +309,29 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
     }
     // Refuse a non-member before it can wait on the channel's publication
     // gate; the check under the gate stays as the recheck.
-    if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
+    if !can_open_board(&state, user_id, &board_id).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
-    if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
-        return;
-    }
-    let channel = match crate::channel_access::require_participation(&state.app, user_id, &board_to_channel_id(&board_id)).await {
+    let channel = match crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await {
         Ok(channel) => channel,
         Err(error) => {
             let (code, message) = match error {
                 crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Read and acknowledge") =>
                     ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
+                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
+                    ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
+                crate::error::AppError::Restricted { .. } =>
+                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
                 _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
             };
             whiteboard_board_error(&socket, &board_id, code, message);
             return;
         }
     };
-    // Board gate, then the encryption-policy lock, as in the REST handlers.
+    // The encryption-policy lock, then the board gate: the order of a message
+    // send. The other way round, a save and a send in one DM waited for each
+    // other for ever, and every other message on the server with them.
     // Held through persistence (snapshot) or the relay (patch).
     let _encryption_policy =
         match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
@@ -310,6 +341,14 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
                 return;
             }
         };
+    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
+    // What was true before the wait is asked again.
+    if !can_open_board(&state, user_id, &board_id).await
+        || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err()
+    {
+        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
+        return;
+    }
 
     if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, Some(&document)).await {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", &error.to_string());
@@ -331,7 +370,7 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
 
     // Bump, persist, update map, fan out to the room except sender, ack sender.
     let new_version = client_version + 1;
-    let mut doc = document;
+    let mut doc = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
     doc["version"] = json!(new_version);
 
     let serialized = serde_json::to_string(&doc).unwrap_or_default();
@@ -389,28 +428,29 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
     }
     // Refuse a non-member before it can wait on the channel's publication
     // gate; the check under the gate stays as the recheck.
-    if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
+    if !can_open_board(&state, user_id, &board_id).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
-    if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
-        return;
-    }
-    let channel = match crate::channel_access::require_participation(&state.app, user_id, &board_to_channel_id(&board_id)).await {
+    let channel = match crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await {
         Ok(channel) => channel,
         Err(error) => {
             let (code, message) = match error {
                 crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Read and acknowledge") =>
                     ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
+                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
+                    ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
+                crate::error::AppError::Restricted { .. } =>
+                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
                 _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
             };
             whiteboard_board_error(&socket, &board_id, code, message);
             return;
         }
     };
-    // Board gate, then the encryption-policy lock, as in the REST handlers.
+    // The encryption-policy lock, then the board gate: the order of a message
+    // send. The other way round, a save and a send in one DM waited for each
+    // other for ever, and every other message on the server with them.
     // Held through persistence (snapshot) or the relay (patch).
     let _encryption_policy =
         match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
@@ -420,6 +460,14 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
                 return;
             }
         };
+    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
+    // What was true before the wait is asked again.
+    if !can_open_board(&state, user_id, &board_id).await
+        || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err()
+    {
+        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
+        return;
+    }
 
     if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, None).await {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", &error.to_string());
@@ -479,9 +527,10 @@ async fn on_whiteboard_cursor(socket: SocketRef, data: Value, state: SioState, i
     let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
     let Some(identity) = require_socket_channel(&socket, &state, &board_to_channel_id(&board_id), "whiteboard:error").await else { return; };
     let user_id = identity.user_id;
-    // A member timed out here, or who has not acknowledged the rules, may
-    // watch but not relay. Dropped silently: cursors fire on every move.
-    if crate::channel_access::require_participation(&state.app, user_id, &board_to_channel_id(&board_id)).await.is_err() {
+    // A member who is muted or timed out, who has not acknowledged the rules, or
+    // who is below moderator in an Announcement channel, may watch but not relay.
+    // Dropped silently: cursors fire on every move.
+    if crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err() {
         return;
     }
 

@@ -60,6 +60,23 @@ export function composerChannelType(
 	return isDMChannel ? 'dm' : null;
 }
 
+/**
+ * True when this person cannot post in the room: an Announcement channel, and no staff rank.
+ * It only hides what the server would refuse; an unknown role reads as "not staff".
+ */
+export function composerPostingBlocked(roomType: string | null | undefined, highestRole: string | null | undefined): boolean {
+	return roomType === 'announcement' && !['owner', 'admin', 'mod'].includes(highestRole ?? '');
+}
+
+/** What the message menu and hover toolbar offer in the room. Reacting, copying and deleting your own stay. */
+export function announcementMenuLimits(
+	roomType: string | null | undefined,
+	highestRole: string | null | undefined
+): { canEdit: boolean; canRespond: boolean; canPromote: boolean } {
+	const open = !composerPostingBlocked(roomType, highestRole);
+	return { canEdit: open, canRespond: open, canPromote: open };
+}
+
 /** DMs and groups are the only rooms whose policy the composer reads. */
 export function composerReadsRoomStatus(channelType: string | null, hostGaveStatus: boolean): boolean {
 	return !hostGaveStatus && isPrivateConversationType(channelType);
@@ -100,6 +117,17 @@ export function composerRetention(
 	if (options.mastheadSaysIt) return null;
 	if (!summary || !channelId || summary.channelId !== channelId) return null;
 	return typeof summary.retention === 'string' ? summary.retention : null;
+}
+
+/** What the masthead knows about AI accounts in its room, and whether it says so on screen. */
+export type StageAiNotice = { channelId: string; words: string; onScreen: boolean } | null;
+
+/**
+ * "Human space" or "AI space" under the field, only where the masthead has no room for it (the
+ * phone bar): once per screen. Null while it is not known, and for any other room.
+ */
+export function composerAiSpaceWords(notice: StageAiNotice, channelId: string | null | undefined): string | null {
+	return notice && !notice.onScreen && channelId && notice.channelId === channelId ? notice.words : null;
 }
 
 /** Placeholder and accessible name for the field: "Message #general", "Message Theo Park". */

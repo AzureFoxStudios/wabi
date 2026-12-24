@@ -52,6 +52,12 @@ struct OperatorStatus {
     /// T2, warn default). Never carries the secret itself.
     #[serde(rename = "secretWarning", skip_serializing_if = "Option::is_none")]
     secret_warning: Option<String>,
+    /// `stopped` while the database takes no writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<&'static str>,
+    /// Why, in the words of the database. It can name files; only here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database_problem: Option<String>,
 }
 
 /// Example values the docs show for `WABI_OPERATOR_SECRET`. Compared ignoring
@@ -143,16 +149,7 @@ fn operator_secret_ok(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    // Compare fixed-length digests so neither the content nor the length of
-    // the secret shows in the timing.
-    use sha2::{Digest, Sha256};
-    let expected = Sha256::digest(expected.as_bytes());
-    let provided = Sha256::digest(provided.as_bytes());
-    let mut diff = 0u8;
-    for (a, b) in expected.iter().zip(provided.iter()) {
-        diff |= a ^ b;
-    }
-    diff == 0
+    crate::secret_compare::same_secret(&expected, provided)
 }
 
 /// Headers a reverse proxy, tunnel, Anchor or the in-process Tailcat pipe
@@ -212,6 +209,12 @@ async fn operator_status(
         owner_user_id: owner,
         loopback_only: true,
         secret_warning,
+        database: (!state.wdb.is_healthy()).then_some("stopped"),
+        database_problem: match state.wdb.engine().halt_reason() {
+            Some(reason) => Some(reason),
+            // What /readyz asks, whose answer to everybody leaves the reason out.
+            None => state.wdb.list_users().await.err().map(|error| error.to_string()),
+        },
     }))
     .into_response()
 }

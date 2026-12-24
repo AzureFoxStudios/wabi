@@ -1,8 +1,11 @@
 <script lang="ts">
   import { onMount, onDestroy, createEventDispatcher } from 'svelte';
-  import { on } from 'svelte/events';
   import { get } from 'svelte/store';
   import { _ } from '$lib/i18n';
+  import BaseModal from './BaseModal.svelte';
+  import Icon from './ui/Icon.svelte';
+  import LoadLine from './ui/LoadLine.svelte';
+  import Notice from './ui/Notice.svelte';
 
   export let isOpen = false;
 
@@ -25,7 +28,10 @@
   const t = (key: string) => get(_)(key);
 
   // Start camera
+  let starting = false;
   async function startCamera() {
+    if (starting || stream) return;
+    starting = true;
     try {
       error = null;
       permissionDenied = false;
@@ -37,6 +43,11 @@
           facingMode: facingMode
         }
       });
+      // Closed while the browser was still asking: the camera goes straight back off.
+      if (!isOpen) {
+        stopCamera();
+        return;
+      }
 
       if (videoElement) {
         videoElement.srcObject = stream;
@@ -58,6 +69,8 @@
           error = t('camera.errors.access_failed');
         }
       }
+    } finally {
+      starting = false;
     }
   }
 
@@ -154,393 +167,99 @@
     error = null;
   }
 
-  // Handle keyboard shortcuts
+  /** Space or Enter takes the picture, unless a control has the keyboard and means its own thing. */
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      close();
-    } else if (e.key === ' ' || e.key === 'Enter') {
-      if (state === 'preview' && !error && !permissionDenied) {
-        e.preventDefault();
-        capturePhoto();
-      }
+    if (!isOpen || (e.key !== ' ' && e.key !== 'Enter') || (e.target as Element | null)?.closest?.('button, a')) return;
+    if (state === 'preview' && !error && !permissionDenied) {
+      e.preventDefault();
+      capturePhoto();
     }
   }
 
-  // Auto-start camera when modal opens
-  $: if (isOpen && !stream && !permissionDenied && !error) {
+  // The camera runs while there is a picture to frame, and at no other time.
+  $: if (isOpen && state === 'preview' && !stream && !permissionDenied && !error) {
     setTimeout(() => {
-      if (isOpen) startCamera();
+      if (isOpen && state === 'preview' && !error) void startCamera();
     }, 100);
   }
 
   onDestroy(cleanup);
-
-  // Conditionally attach keyboard listener using Svelte's proper event pattern
-  let unsubscribeKeydown: (() => void) | null = null;
-
-  $: if (isOpen && !unsubscribeKeydown) {
-    // Attach listener when modal opens
-    unsubscribeKeydown = on(window, 'keydown', handleKeydown);
-  } else if (!isOpen && unsubscribeKeydown) {
-    // Remove listener when modal closes
-    unsubscribeKeydown();
-    unsubscribeKeydown = null;
-  }
-
 </script>
 
-{#if isOpen}
-  <!-- svelte-ignore a11y_click_events_have_key_events: backdrop closes on pointer; keyboard close is handled by Escape and the close button -->
-  <div class="modal-backdrop" on:click={close} role="presentation">
-    <div class="modal" on:click|stopPropagation role="dialog" aria-labelledby="modal-title" aria-modal="true" tabindex="-1">
-      <div class="modal-header">
-        <h2 id="modal-title">{$_('camera.title')}</h2>
-        <button class="close-btn" on:click={close} aria-label={$_('common.close')}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
+<svelte:window on:keydown={handleKeydown} />
 
-      <div class="modal-body">
-        {#if error}
-          <div class="error-message">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 8v4m0 4h.01" />
-            </svg>
-            <p>{error}</p>
-          </div>
+<BaseModal {isOpen} onClose={close} width="640px" padded title={$_('camera.title')}>
+  <div class="camera">
+    {#if error}<Notice tone="danger" title={error} />{/if}
+    {#if !error}
+      <div class="frame">
+        {#if state === 'preview'}
+          <!-- svelte-ignore a11y_media_has_caption (a live picture of the person holding the camera) -->
+          <video bind:this={videoElement} autoplay playsinline class:hidden={!stream}></video>
+          {#if !stream && !permissionDenied}<LoadLine label={$_('camera.accessing')} /><p>{$_('camera.accessing')}</p>{/if}
+          {#if hasMultipleCameras && !permissionDenied}
+            <button type="button" class="w-ibtn turn" on:click={toggleCamera} aria-label={$_('camera.switch_camera')} title={$_('camera.switch_camera')}><Icon name="refresh" /></button>
+          {/if}
+        {:else if capturedImage}
+          <img src={capturedImage} alt={$_('camera.captured_alt')} />
         {/if}
-
-        <div class="camera-container">
-          {#if state === 'preview'}
-            <video
-              bind:this={videoElement}
-              autoplay
-              playsinline
-              class="camera-preview"
-              class:hidden={!stream}
-            ></video>
-            {#if hasMultipleCameras && !error && !permissionDenied}
-              <button class="camera-toggle" on:click={toggleCamera} aria-label={$_('camera.switch_camera')}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                  <polyline points="7.5 4.21 12 6.81 16.5 4.21" />
-                  <polyline points="7.5 19.79 7.5 14.6 3 12" />
-                  <polyline points="21 12 16.5 14.6 16.5 19.79" />
-                  <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-                  <line x1="12" y1="22.08" x2="12" y2="12" />
-                </svg>
-              </button>
-            {/if}
-          {:else if state === 'captured' && capturedImage}
-            <img src={capturedImage} alt={$_('camera.captured_alt')} class="captured-preview" />
-          {/if}
-
-          {#if !stream && !error && !permissionDenied}
-            <div class="loading-indicator">
-              <div class="spinner"></div>
-              <p>{$_('camera.accessing')}</p>
-            </div>
-          {/if}
-        </div>
-
-        <div class="controls">
-          {#if state === 'preview' && stream && !error}
-            <button class="btn-capture" on:click={capturePhoto} aria-label={$_('camera.take_photo')}>
-              <div class="capture-ring">
-                <div class="capture-circle"></div>
-              </div>
-            </button>
-          {/if}
-
-          {#if state === 'captured'}
-            <button class="btn-secondary" on:click={retake}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
-              {$_('camera.retake')}
-            </button>
-            <button class="btn-secondary" on:click={close}>{$_('common.cancel')}</button>
-            <button class="btn-primary" on:click={sendPhoto}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
-              </svg>
-              {$_('camera.send')}
-            </button>
-          {/if}
-
-          {#if error}
-            <button class="btn-secondary" on:click={close}>{$_('common.close')}</button>
-          {/if}
-        </div>
       </div>
+    {/if}
+    <div class="acts">
+      {#if error}
+        <button type="button" class="w-btn" on:click={close}>{$_('common.close')}</button>
+      {:else if state === 'captured'}
+        <button type="button" class="w-btn w-btn--quiet" on:click={retake}>{$_('camera.retake')}</button>
+        <button type="button" class="w-btn w-btn--primary" on:click={sendPhoto}>{$_('camera.send')}</button>
+      {:else}
+        <button type="button" class="w-btn w-btn--quiet" on:click={close}>{$_('common.cancel')}</button>
+        <button type="button" class="w-btn w-btn--primary" disabled={!stream} on:click={capturePhoto}>{$_('camera.take_photo')}</button>
+      {/if}
     </div>
   </div>
-{/if}
+</BaseModal>
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--surface-overlay, var(--surface-overlay, var(--surface-modal-overlay, rgba(0, 0, 0, 0.9))));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-modal);
-    padding: 1rem;
+  .camera {
+    display: grid;
+    gap: 16px;
   }
-
-  .modal {
-    background: var(--surface-app, #1e1e1e);
-    border-radius: 12px;
-    width: 100%;
-    max-width: 640px;
-    box-shadow: 0 20px 60px var(--shadow-md, var(--shadow-md, var(--shadow-lg, var(--surface-modal-overlay, rgba(0, 0, 0, 0.5)))));
-  }
-
-  .modal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 1.5rem;
-    border-bottom: 1px solid var(--border-color, var(--surface-base, #333));
-  }
-
-  .modal-header h2 {
-    margin: 0;
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--text-heading, var(--text-inverse, var(--text-inverse, #fff)));
-  }
-
-  .close-btn {
-    background: none;
-    border: none;
-    color: var(--text-secondary, #999);
-    cursor: pointer;
-    padding: 0.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 6px;
-    transition: all 0.2s;
-  }
-
-  .close-btn:hover {
-    background: var(--surface-base, #2a2a2a);
-    color: var(--text-heading, var(--text-inverse, var(--text-inverse, #fff)));
-  }
-
-  .modal-body {
-    padding: 1.5rem;
-  }
-
-  .error-message {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 1rem;
-    background: var(--accent-danger-soft, var(--accent-danger-soft, rgba(var(--color-danger-rgb, 239, 68, 68), 0.1)));
-    border: 1px solid rgba(var(--color-danger-rgb, 239, 68, 68), 0.3);
-    border-radius: 8px;
-    color: var(--color-danger, var(--color-danger, #ef4444));
-    margin-bottom: 1.5rem;
-  }
-
-  .error-message svg {
-    flex-shrink: 0;
-  }
-
-  .error-message p {
-    margin: 0;
-    font-size: 0.9rem;
-  }
-
-  .camera-container {
+  .frame {
     position: relative;
-    width: 100%;
+    display: grid;
+    place-items: center;
     aspect-ratio: 4 / 3;
-    background: var(--surface-app, var(--surface-app, #000));
-    border-radius: 8px;
+    max-height: calc(100dvh - 240px);
     overflow: hidden;
-    margin-bottom: 1.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    border-radius: var(--radius-md);
+    background: var(--w-sink);
   }
-
-  .camera-preview,
-  .captured-preview {
+  .frame :is(video, img) {
+    grid-area: 1 / 1;
     width: 100%;
     height: 100%;
+    min-height: 0;
     object-fit: contain;
   }
-
-  .camera-preview.hidden {
-    display: none;
+  .hidden {
+    visibility: hidden;
   }
-
-  .camera-toggle {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
-    background: var(--shadow-md, var(--shadow-md, var(--shadow-lg, var(--surface-modal-overlay, rgba(0, 0, 0, 0.5)))));
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(var(--text-inverse-rgb, 255, 255, 255), 0.2);
-    color: white;
-    cursor: pointer;
-    padding: 0.75rem;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s;
-    z-index: 10;
-  }
-
-  .camera-toggle:hover {
-    background: var(--surface-overlay, var(--surface-overlay, var(--surface-overlay, var(--surface-modal-overlay, rgba(0, 0, 0, 0.7)))));
-    transform: scale(1.05);
-  }
-
-  .loading-indicator {
-    text-align: center;
-    color: var(--text-secondary, #999);
-  }
-
-  .spinner {
-    width: 40px;
-    height: 40px;
-    border: 4px solid rgba(var(--text-inverse-rgb, 255, 255, 255), 0.1);
-    border-top-color: var(--color-info, var(--color-info, #3b82f6));
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    margin: 0 auto 1rem;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  .loading-indicator p {
+  .frame p {
+    grid-area: 1 / 1;
     margin: 0;
-    font-size: 0.9rem;
+    color: var(--w-mute);
+    font: var(--w-t-small);
   }
-
-  .controls {
+  .turn {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    border: var(--w-bw) solid var(--w-line-strong);
+    background: var(--w-bg);
+  }
+  .acts {
     display: flex;
-    gap: 0.75rem;
-    justify-content: center;
-    flex-wrap: wrap;
-  }
-
-  button {
-    padding: 0.75rem 1.5rem;
-    border-radius: 8px;
-    font-size: 1rem;
-    font-weight: 500;
-    cursor: pointer;
-    border: none;
-    transition: all 0.2s;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 48px;
-  }
-
-  .btn-capture {
-    background: none;
-    padding: 0;
-    min-height: auto;
-  }
-
-  .capture-ring {
-    width: 80px;
-    height: 80px;
-    border: 4px solid white;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s;
-  }
-
-  .btn-capture:hover .capture-ring {
-    transform: scale(1.05);
-    border-color: var(--color-info, var(--color-info, #3b82f6));
-  }
-
-  .btn-capture:active .capture-ring {
-    transform: scale(0.95);
-  }
-
-  .capture-circle {
-    width: 60px;
-    height: 60px;
-    background: white;
-    border-radius: 50%;
-    transition: all 0.2s;
-  }
-
-  .btn-capture:hover .capture-circle {
-    background: var(--color-info, var(--color-info, #3b82f6));
-  }
-
-  .btn-primary {
-    background: var(--color-info, var(--color-info, #3b82f6));
-    color: white;
-  }
-
-  .btn-primary:hover {
-    background: var(--color-info, #2563eb);
-  }
-
-  .btn-secondary {
-    background: var(--surface-base, #2a2a2a);
-    color: var(--text-heading, var(--text-inverse, var(--text-inverse, #fff)));
-    border: 1px solid var(--border-color, var(--surface-base, #333));
-  }
-
-  .btn-secondary:hover {
-    background: var(--surface-raised, var(--surface-base, #333));
-  }
-
-  @media (max-width: 768px) {
-    .modal {
-      max-width: none;
-      border-radius: 0;
-      height: 100vh;
-      height: 100dvh;
-      display: flex;
-      flex-direction: column;
-    }
-
-    .modal-body {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      padding: 1rem;
-    }
-
-    .camera-container {
-      flex: 1;
-      margin-bottom: 1rem;
-      aspect-ratio: auto;
-    }
-
-    .modal-backdrop {
-      padding: 0;
-    }
-  }
-
-  @media (orientation: landscape) and (max-height: 600px) {
-    .camera-container {
-      aspect-ratio: 16 / 9;
-    }
+    justify-content: flex-end;
+    gap: 8px;
   }
 </style>

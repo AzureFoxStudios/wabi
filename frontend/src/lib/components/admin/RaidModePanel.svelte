@@ -1,12 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
+	import GuestDepartureChoice from '$lib/components/settings/GuestDepartureChoice.svelte';
+	import { DEFAULT_DEPARTURE, departureBody, departureOutcome, type GuestDeparture } from '$lib/components/settings/guestDeparture';
 	let active = $state(false);
 	let until: string | null = $state(null);
 	let loading = $state(true);
 	let busy = $state(false);
 	let error = $state('');
+	let guestNote = $state('');
+	let departure = $state<GuestDeparture>(DEFAULT_DEPARTURE);
 	async function request(init: RequestInit = {}) {
 		const token = getAuthToken($activeServerUrl);
 		if (!token) throw new Error('Sign in again to manage join controls.');
@@ -24,20 +29,66 @@
 		finally { loading = false; }
 	}
 	async function setMinutes(minutes: number) {
-		busy = true; error = '';
-		try { const data = await request({ method: 'PUT', body: JSON.stringify({ minutes }) }); active = data.active; until = data.until; }
+		busy = true; error = ''; guestNote = '';
+		// The choice is asked when raid mode starts. Changing its length later must not send one nobody saw.
+		const starts = minutes > 0 && !active;
+		try {
+			const data = await request({ method: 'PUT', body: JSON.stringify(starts ? { minutes, guestDeparture: departureBody(departure) } : { minutes }) });
+			active = data.active; until = data.until;
+			const outcome = departureOutcome(data.guestDeparture);
+			if (outcome) guestNote = $_(outcome.key, { values: outcome.values });
+		}
 		catch (cause) { error = cause instanceof Error ? cause.message : 'Could not update join controls.'; }
 		finally { busy = false; }
 	}
 	onMount(() => { void refresh(); });
 </script>
 
-<section class="join-controls">
-	<div><h2>Temporary join controls</h2><p>During a raid, require invitations for new accounts and pause guest joins. Existing members stay signed in. This expires automatically and does not keep extra message content.</p><strong>{loading ? 'Loading…' : active && until ? `Active until ${new Date(until).toLocaleString()}` : 'Normal joining'}</strong></div>
+<section class="sc-panel join-controls">
+	<div><h2>Temporary join controls</h2><p>{$_('ast.raid_desc')}</p><strong>{loading ? 'Loading…' : active && until ? `Active until ${new Date(until).toLocaleString()}` : 'Normal joining'}</strong></div>
+	{#if !loading && !active}<GuestDepartureChoice id="raid-departure" bind:value={departure} disabled={busy} />{/if}
 	<div class="buttons"><button onclick={() => setMinutes(30)} disabled={busy || loading}>30 min</button><button onclick={() => setMinutes(60)} disabled={busy || loading}>1 hour</button><button onclick={() => setMinutes(240)} disabled={busy || loading}>4 hours</button>{#if active}<button onclick={() => setMinutes(0)} disabled={busy || loading}>Turn off</button>{/if}</div>
+	{#if guestNote}<p role="status">{guestNote}</p>{/if}
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 </section>
 
 <style>
-	.join-controls{display:grid;gap:12px;margin-bottom:18px;padding:18px;border:1px solid var(--w-line-strong);border-radius:16px;background:var(--w-raise)}h2{margin:0 0 5px;font-size:1.1rem}.join-controls p{margin:0 0 8px;color:var(--w-mute)}.join-controls strong{font-size:.87rem}.buttons{display:flex;flex-wrap:wrap;gap:8px}.buttons button{border:1px solid var(--w-line-strong);border-radius:9px;background:var(--w-bg2);color:var(--w-text);padding:8px 12px;font:inherit;cursor:pointer}.buttons button:disabled{opacity:.5}.error{color:var(--w-danger)}
+	.join-controls p {
+		max-width: 68ch;
+		margin: 4px 0 12px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.join-controls strong {
+		font: var(--w-t-label);
+	}
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.buttons button {
+		min-height: 32px;
+		padding: 0 12px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--w-text);
+		font: var(--w-t-label-sm);
+		cursor: pointer;
+	}
+	.buttons button:hover:not(:disabled) {
+		background: var(--w-raise);
+	}
+	.buttons button:disabled {
+		opacity: 0.5;
+	}
+	.join-controls .error {
+		color: var(--w-danger);
+	}
+	@media (pointer: coarse) {
+		.buttons button {
+			min-height: 44px;
+		}
+	}
 </style>

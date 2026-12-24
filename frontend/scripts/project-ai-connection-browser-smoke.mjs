@@ -1,17 +1,21 @@
 // Connects an AI to a Project the way people do: the real app in a real browser, a real
 // (disposable) server and, when WABI_E2E_CODEX names the Codex command, Codex itself.
 //
-//   WABI_E2E_URL=http://127.0.0.1:3977 WABI_E2E_CODEX=codex node scripts/project-ai-connection-browser-smoke.mjs
+//   WABI_E2E_CODEX=codex node scripts/project-ai-connection-browser-smoke.mjs
 //
-// The server must be empty: this makes its owner account. Never point it at a server in use.
+// It starts an empty server of its own (disposable-server.mjs). WABI_E2E_URL names another one, which
+// must be empty too: this makes its owner account. Never point it at a server in use.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
+import { emptyServer } from './disposable-server.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
 
-const base = new URL(process.env.WABI_E2E_URL ?? '').origin;
+const server = await emptyServer();
+const base = server.origin;
 const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-ai-shots-`);
 const home = await mkdtemp(`${tmpdir()}/wabi-ai-codex-`);
 const passed = [];
@@ -57,6 +61,7 @@ try {
 		await page.locator('input[autocomplete="username"]').first().fill('gardener');
 		await page.locator('input[type="password"]').first().fill(password);
 		await page.keyboard.press('Enter');
+		await waitForAppShell(page);
 		await openAssistant(page);
 		await page.getByRole('heading', { name: 'Connect an AI' }).waitFor();
 		assert.equal(await page.locator('.ai-connection input').count(), 1, 'one field: the password');
@@ -158,5 +163,6 @@ try {
 } finally {
 	codex?.kill();
 	await browser.close();
+	await server.stop();
 	await rm(home, { recursive: true, force: true });
 }

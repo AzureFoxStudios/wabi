@@ -177,8 +177,14 @@ pub(super) async fn admit(state: &WorkspaceState, auth: &AuthUser) -> Result<()>
     Ok(())
 }
 pub(super) fn caps(state: &WorkspaceState) -> Result<Capabilities> {
-    state
-        .app
+    stored_caps(&state.app)
+}
+/// Which optional office tools the server shares: (sheets, present).
+pub(crate) fn office_tools(app: &AppState) -> Result<(bool, bool)> {
+    stored_caps(app).map(|caps| (caps.sheets, caps.present))
+}
+fn stored_caps(app: &AppState) -> Result<Capabilities> {
+    app
         .wdb
         .workspace_get("settings")?
         .map(|row| deserialize(row.value))
@@ -204,16 +210,38 @@ pub(super) fn artifact(state: &WorkspaceState, id: &str) -> Result<(WorkspaceRec
     let artifact = deserialize(row.value.clone())?;
     Ok((row, artifact))
 }
+/// Whether the room a document is shared in opens it for `user`. A document
+/// made before they deleted that DM is not: when it was shared is not stored.
+pub(super) async fn reaches_through(state: &WorkspaceState, artifact: &Artifact, user: i64, channel: &str) -> bool {
+    let made = i64::try_from(artifact.created_at).unwrap_or(0).saturating_mul(1000);
+    channel_access::require_access(&state.app, user, channel).await.is_ok()
+        && matches!(channel_access::made_before_delete(&state.app, user, channel, made).await, Ok(false))
+}
+
+/// A DM was erased. What its people shared there stays with its owner, and is
+/// no longer shared with a new chat of the same two.
+pub(crate) async fn unlink_channel(app: &AppState, channel: &str) -> Result<()> {
+    for row in app.wdb.workspace_list("artifact:")? {
+        // A damaged document cannot be opened by anybody.
+        let Ok(mut artifact) = deserialize::<Artifact>(row.value.clone()) else { continue };
+        if artifact.channel_id.as_deref() != Some(channel) {
+            continue;
+        }
+        artifact.channel_id = None;
+        artifact.access_revision += 1;
+        app.wdb.workspace_put(artifact.owner_user_id, &row.key, row.revision, artifact.owner_user_id, serialize(&artifact)?).await?;
+    }
+    Ok(())
+}
 pub(super) async fn role(state: &WorkspaceState, artifact: &Artifact, user: i64) -> Option<Role> {
     if user as u64 == artifact.owner_user_id {
         return Some(Role::Owner);
     }
     let direct = artifact.grants.get(&(user as u64)).copied();
     let channel = if let Some(id) = &artifact.channel_id {
-        channel_access::require_access(&state.app, user, id)
+        reaches_through(state, artifact, user, id)
             .await
-            .ok()
-            .map(|_| artifact.channel_role)
+            .then_some(artifact.channel_role)
     } else {
         None
     };
@@ -224,10 +252,10 @@ pub(super) async fn role(state: &WorkspaceState, artifact: &Artifact, user: i64)
 pub(super) async fn require_edit_participation(
     state: &WorkspaceState,
     artifact: &Artifact,
-    user: i64,
+    auth: &AuthUser,
 ) -> Result<()> {
     if let Some(channel) = &artifact.channel_id {
-        channel_access::require_participation(&state.app, user, channel).await?;
+        channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
     }
     Ok(())
 }
@@ -356,7 +384,7 @@ async fn sync_artifact(
     admit(&state,&auth).await?;let _lock=state.runtime.gate.lock().await;
     let (mut row,mut artifact)=artifact(&state,&id)?;let rights=role(&state,&artifact,auth.user_id).await.ok_or_else(missing)?;
     if payload.update.is_some(){
-        require_edit_participation(&state,&artifact,auth.user_id).await?;
+        require_edit_participation(&state,&artifact,&auth).await?;
         require_cap(&state,&artifact.kind)?;if rights<Role::Editor{return Err(AppError::Forbidden("Editing is not permitted".into()));}
         if payload.generation!=Some(artifact.generation){return Err(AppError::Conflict("Editing mode changed; keep the pending work as a private copy".into()));}
         if artifact.mode=="snapshot"&&(rights!=Role::Owner||!payload.publish||payload.base_sequence!=Some(artifact.sequence)){return Err(AppError::Conflict("Publishing requires the current snapshot revision".into()));}
@@ -400,8 +428,8 @@ async fn set_access(
     let(row,mut artifact)=artifact(&state,&id)?;if artifact.owner_user_id!=auth.user_id as u64{return Err(missing());}require_cap(&state,&artifact.kind)?;
     if payload.expected_revision!=artifact.access_revision{return Err(AppError::Conflict("Sharing changed elsewhere. Reload the access list before saving".into()));}
     if payload.grants.len()>100||payload.grants.values().any(|role|*role==Role::Owner)||payload.channel_role==Role::Owner||!["live","snapshot"].contains(&payload.mode.as_str()){return Err(bad("Invalid sharing options"));}
-    for user in payload.grants.keys(){let recipient=state.app.wdb.get_user(*user).await?.ok_or_else(||bad("Recipient not found"))?;if !recipient.is_active||recipient.password_hash.is_empty(){return Err(bad("Recipient must be a registered account"));}}
-    if let Some(channel)=&payload.channel_id{channel_access::require_participation(&state.app,auth.user_id,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
+    for user in payload.grants.keys(){if !state.app.wdb.get_user(*user).await?.is_some_and(|recipient|recipient.is_active&&!recipient.password_hash.is_empty()){return Err(bad("Recipient must be a registered account"));}}
+    if let Some(channel)=&payload.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
     if artifact.mode!=payload.mode{artifact.generation+=1;}artifact.mode=payload.mode;artifact.access_revision+=1;artifact.grants=payload.grants;artifact.channel_id=payload.channel_id;artifact.channel_role=payload.channel_role;artifact.updated_at=now();
     let row=save(&state,&row,&artifact,auth.user_id as u64).await?;Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
 
@@ -430,7 +458,7 @@ async fn set_protection(
                 return Err(missing());
             }
             require_cap(&state, "sheets")?;
-            require_edit_participation(&state, &artifact, auth.user_id).await?;
+            require_edit_participation(&state, &artifact, &auth).await?;
             if artifact.kind != "sheets" {
                 return Err(bad("Only spreadsheets have protected cell ranges"));
             }
@@ -484,7 +512,7 @@ async fn review(
                 .await
                 .ok_or_else(missing)?;
             require_cap(&state, &artifact.kind)?;
-            require_edit_participation(&state, &artifact, auth.user_id).await?;
+            require_edit_participation(&state, &artifact, &auth).await?;
             if rights < Role::Commenter {
                 return Err(AppError::Forbidden("Comment permission required".into()));
             }

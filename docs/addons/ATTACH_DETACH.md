@@ -20,6 +20,9 @@ compose edit, no rebuild:
 | Tailcat | immediately | Uses its own manager (kill-switch semantics) |
 | Lore | next restart | The Lore service attaches at startup (health check + rehydrate) |
 
+While `addons.json` cannot be read, every add-on is off unless its environment variable
+switches it on. Switching one keeps a copy of the damaged file and starts a new one.
+
 The switch is persisted in `<data_dir>/addons.json`
 (`{"switches": {"steam": true}}`) and resolved as
 **env var → persisted switch → compiled default**, so an operator who sets

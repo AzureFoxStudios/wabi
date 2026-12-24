@@ -51,6 +51,16 @@ export function getBackgroundImageFromPrefs(
 }
 
 /**
+ * The server's answer for an account that never picked a theme: its own old default, "dark", with
+ * every other field empty. Any theme saved from this app also carries theme_ambient, and one set
+ * from a profile has no font fields, so neither looks like this. Such an account gets Wabi's default.
+ */
+export function neverChosen(data: Record<string, unknown>): boolean {
+	return data.theme_id === 'dark' && !('theme_ambient' in data) && data.custom_theme === null && data.uniform_font_enabled === 0
+		&& ['family', 'size', 'weight', 'style'].every((field) => data[`uniform_font_${field}`] === null);
+}
+
+/**
  * Fetch theme preferences from server
  */
 export async function fetchThemePreferences(): Promise<ThemePreferencesResponse> {
@@ -123,7 +133,7 @@ export async function fetchThemePreferences(): Promise<ThemePreferencesResponse>
 	}
 
 	return {
-		theme_id: data.theme_id,
+		theme_id: neverChosen(data) ? DEFAULT_THEME_ID : data.theme_id,
 		custom_theme: data.custom_theme,
 		uniform_font_enabled: data.uniform_font_enabled,
 		uniform_font_family: data.uniform_font_family,

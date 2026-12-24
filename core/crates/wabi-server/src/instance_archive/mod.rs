@@ -30,12 +30,28 @@ const MAX_ENTRIES: u64 = 10_000_000;
 const MAX_PATH_BYTES: usize = 4096;
 const WRITER_FENCE_MARKER: &str = "writer-fenced-v1";
 const ACTIVATION_PENDING_MARKER: &str = "activation-pending-v1";
-/// Owner's answer 42: a private file in the data directory, written by a plain
-/// restore and by `rotate-signing-key`. The next Authority start signs every
+/// Owner's answer 42: a file in the data directory, written by a plain restore
+/// and by `rotate-signing-key`. Anyone may read it (mode 0644): it holds no
+/// secret, and the server often runs as another user than the tool. The next Authority start signs every
 /// account out (the existing global revocation floor) before it serves, then
 /// removes it, so the sign-out holds even when the server takes its key from
 /// `WABI_JWT_KEY` or `JWT_SECRET` instead of `data/jwt_secret`.
 pub const RESTORE_SIGN_OUT_MARKER: &str = "signed-out-on-restore";
+/// The marker's line with the time it was written. The sign-out covers every
+/// sign-in up to that time, also when the server's own clock is behind. A
+/// marker without it (empty, or from an earlier build) is as good as before.
+/// The desktop app writes the same (`src-tauri/src/hosting/archive.rs`).
+pub const RESTORE_SIGN_OUT_TIME_PREFIX: &str = "not-before-unix-seconds: ";
+const SIGN_OUT_MARKER_LINE: &str = "sign everyone out at the next start\n";
+/// 2020 to 2100. A time outside comes from a clock that is plainly wrong; it is
+/// ignored, because a sign-out time that far ahead would stop every sign-in.
+const PLAUSIBLE_TIMES: std::ops::RangeInclusive<u64> = 1_577_836_800..=4_102_444_800;
+/// Only the newest commits speak for the data's age: a wrong clock long ago may
+/// have left one with a date in the future.
+const RECENT_COMMITS: usize = 1000;
+/// The way out that needs no clock. The server takes WABI_JWT_KEY before
+/// JWT_SECRET and refuses a shorter key (`secrets.rs`).
+const NEW_KEY_ADVICE: &str = "If your server takes its sign-in key from .env, change the key your server uses (WABI_JWT_KEY if it is set, otherwise JWT_SECRET) to a new random value of at least 32 characters, for example the output of `openssl rand -hex 32`, before the first start: that ends every earlier sign-in whatever the clocks say. Give any helper nodes the same new value.";
 const MOVE_PROOF_CONTEXT: &[u8] = b"wabi/controlled-move/fence-receipt/v1\0";
 const PASSIVE_MOVE_PROOF_CONTEXT: &[u8] = b"wabi/controlled-passive-move/v1\0";
 
@@ -304,6 +320,7 @@ pub fn run_cli() -> Result<()> {
                 println!("{warning}");
             }
             println!("A new sign-in key was written to {}; every sign-in made before is invalid, and the next start signs everyone out (Lore connect tokens too, also when the key comes from WABI_JWT_KEY or JWT_SECRET). Bans, password and role changes, revoked bot keys, revoked invites and used recovery codes are as they were in the copy; repeat them.", path.display());
+            print_sign_out_advice(&canonical_directory(&data_dir)?);
             Ok(())
         }
     }
@@ -312,6 +329,13 @@ pub fn run_cli() -> Result<()> {
 /// Replace the sign-in key of a stopped, unfenced Authority data directory.
 /// A fenced old Authority keeps its key: a passive copy is activated with it.
 fn rotate_signing_key(data: &Path) -> Result<PathBuf> {
+    rotate_signing_key_with(data, replace_signing_key)
+}
+
+fn rotate_signing_key_with(
+    data: &Path,
+    replace_key: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
     let data = canonical_directory(data)?;
     let stopped = ensure_stopped(&data)?;
     ensure_persisted_keys(&data)?;
@@ -324,7 +348,7 @@ fn rotate_signing_key(data: &Path) -> Result<PathBuf> {
     }
     stopped.verify()?;
     write_sign_out_marker(&data)?;
-    replace_signing_key(&data)?;
+    replace_key(&data).context("the sign-out marker was already written, so the next start still signs everyone out; run this command again to replace the key")?;
     stopped.verify()?;
     Ok(data.join("jwt_secret"))
 }
@@ -1003,7 +1027,7 @@ fn restore_bounded(
         if live_metadata.is_none() && !controlled_move && !passive_replica {
             // Restoring an older stopped backup signs everyone out, even when
             // the server takes its key from the environment (the marker).
-            write_sign_out_marker(&stage.join("data"))?;
+            write_sign_out_marker_in_stage(&stage.join("data"))?;
             replace_signing_key(&stage.join("data"))?;
         }
         sync_tree_directories(&stage)?;
@@ -1050,6 +1074,7 @@ fn restore_bounded(
             println!("{warning}");
         }
         println!("A new sign-in key was written to data/jwt_secret, and the first start of this copy signs everyone out (sign-ins and Lore connect tokens made before it stop working, also when the key comes from WABI_JWT_KEY or JWT_SECRET); people sign in again. Bans, password and role changes, bot keys revoked, invites revoked and recovery codes used after the backup are not in it; repeat them. Bot keys revoked since work again.");
+        print_sign_out_advice(&target.join("data"));
     }
     Ok(())
 }
@@ -1113,25 +1138,169 @@ fn replace_signing_key_with(
     result
 }
 
-/// Leave `RESTORE_SIGN_OUT_MARKER` (mode 0600) in a data directory, so the
-/// next Authority start signs everyone out whatever key source it uses. An
-/// existing marker from an earlier run that has not been applied yet is kept.
+/// The latest plausible time a sign-out marker names, or `None` when it names
+/// none (an empty file, the one line of earlier builds, anything else).
+pub fn parse_sign_out_marker_time(bytes: &[u8]) -> Option<u64> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix(RESTORE_SIGN_OUT_TIME_PREFIX))
+        .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter_map(|text| text.parse::<u64>().ok())
+        .filter(|time| PLAUSIBLE_TIMES.contains(time))
+        .max()
+}
+
+/// The time in the marker at this path. Anything but a regular file names none
+/// and is not opened: a link or a pipe must not decide or hold up a start.
+pub(crate) fn read_sign_out_marker_time(marker: &Path) -> std::io::Result<Option<u64>> {
+    if !fs::symlink_metadata(marker)?.is_file() {
+        return Ok(None);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(marker)?;
+    if !file.metadata()?.is_file() {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(4096).read_to_end(&mut bytes)?;
+    Ok(parse_sign_out_marker_time(&bytes))
+}
+
+/// The latest plausible time among the newest commits, in unix seconds.
+pub fn newest_recent_commit_secs(
+    entries: &[wabidb::commit_index::record::CommitIndexEntry],
+) -> Option<u64> {
+    let mut commits: Vec<(u64, i64)> = entries
+        .iter()
+        .map(|entry| (entry.commit_seq, entry.timestamp_micros))
+        .collect();
+    commits.sort_unstable_by_key(|(sequence, _)| std::cmp::Reverse(*sequence));
+    commits
+        .into_iter()
+        .take(RECENT_COMMITS)
+        .filter_map(|(_, micros)| plausible_secs(micros))
+        .max()
+}
+
+/// A stored time in unix seconds, unless a plainly wrong clock wrote it.
+pub(crate) fn plausible_secs(micros: i64) -> Option<u64> {
+    u64::try_from(micros / 1_000_000)
+        .ok()
+        .filter(|time| PLAUSIBLE_TIMES.contains(time))
+}
+
+/// `newest_recent_commit_secs` of a data directory. Reads only; it takes no lock
+/// and never touches the lock file.
+pub fn read_newest_recent_commit(data: &Path) -> Result<Option<u64>> {
+    let entries =
+        wabidb::commit_index::batcher::read_all_entries(&data.join("wabidb/global/commit-index"))?;
+    Ok(newest_recent_commit_secs(&entries))
+}
+
+/// A unix time as a person reads it.
+pub(crate) fn readable_time(seconds: u64) -> String {
+    i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or_else(
+            || format!("unix time {seconds}"),
+            |time| time.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        )
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+/// Leave `RESTORE_SIGN_OUT_MARKER` (mode 0644) in a data directory, so the next
+/// Authority start signs everyone out whatever key source it uses, up to the
+/// time written in it. A marker from an earlier run that has not been applied
+/// yet is rewritten with the later of the two times.
 fn write_sign_out_marker(data: &Path) -> Result<()> {
+    write_sign_out_marker_at(data, unix_now())
+}
+
+fn write_sign_out_marker_at(data: &Path, now: u64) -> Result<()> {
     let marker = data.join(RESTORE_SIGN_OUT_MARKER);
-    match fs::symlink_metadata(&marker) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
+    let earlier = match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.is_file() => read_sign_out_marker_time(&marker).unwrap_or(None),
         Ok(_) => bail!(
-            "{} exists and is not a regular file; remove it and run again",
+            "{} is not a regular file; move it aside and run again",
             marker.display()
         ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let own = PLAUSIBLE_TIMES.contains(&now).then_some(now);
+    if own.is_none() {
+        println!("WARNING: this machine's clock ({}) looks wrong, so the sign-out marker holds no time of its own. Set the clock right before the server's first start.", readable_time(now));
+    }
+    let mut text = String::from(SIGN_OUT_MARKER_LINE);
+    if let Some(time) = own.max(earlier) {
+        text.push_str(&format!("{RESTORE_SIGN_OUT_TIME_PREFIX}{time}\n"));
+    }
+    // Written beside it and renamed, so the marker is never there half-written.
+    let temporary = data.join(format!(".{RESTORE_SIGN_OUT_MARKER}-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut file = private_new_file(&temporary)?;
+        file.write_all(text.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o644))?;
+        }
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &marker)?;
+        sync_parent(&marker)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// `write_sign_out_marker` for a restore's private stage. An archive can carry a
+/// folder or a link under the marker's name; it is replaced there, or that
+/// backup could never be restored. Never call this on a live data directory.
+fn write_sign_out_marker_in_stage(stage_data: &Path) -> Result<()> {
+    let marker = stage_data.join(RESTORE_SIGN_OUT_MARKER);
+    match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&marker)?,
+        Ok(metadata) if !metadata.is_file() => fs::remove_file(&marker)?,
+        Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let mut file = private_new_file(&marker)?;
-    file.write_all(b"sign everyone out at the next start\n")?;
-    file.sync_all()?;
-    drop(file);
-    sync_parent(&marker)
+    write_sign_out_marker(stage_data)
+}
+
+/// The warning for a tool whose clock is behind the data it works on: the
+/// marker's time is then too early.
+fn tool_clock_warning(tool_now: u64, newest_commit: Option<u64>) -> Option<String> {
+    let newest = newest_commit.filter(|newest| tool_now < *newest)?;
+    Some(format!("WARNING: this machine's clock ({}) is earlier than the newest change in the data ({}). Set the clock right before the server's first start, or sign-ins made after the backup may stay valid.", readable_time(tool_now), readable_time(newest)))
+}
+
+/// What a restore and `rotate-signing-key` always say about clocks and keys.
+fn print_sign_out_advice(data: &Path) {
+    match read_newest_recent_commit(data) {
+        Ok(newest) => {
+            if let Some(warning) = tool_clock_warning(unix_now(), newest) {
+                println!("{warning}");
+            }
+        }
+        Err(error) => println!("Could not compare this machine's clock with the newest change in the data ({error:#}); check the clock before the server's first start."),
+    }
+    println!("{NEW_KEY_ADVICE}");
 }
 
 /// The warning printed when the restoring process can see a signing key in
@@ -1701,6 +1870,7 @@ mod tests {
                     is_deleted: false,
                     is_spoiler: false,
                     files: vec![],
+                    extras: Default::default(),
                 };
                 engine
                     .run_command(CommandCommit {
@@ -2092,7 +2262,7 @@ mod tests {
     }
 
     /// Owner's answer 42 must not depend on where the server takes its key:
-    /// the plain restore and rotate-signing-key leave a private marker that
+    /// the plain restore and rotate-signing-key leave a readable marker that
     /// makes the next Authority start sign everyone out.
     fn assert_sign_out_marker(data: &Path) {
         let marker = data.join(RESTORE_SIGN_OUT_MARKER);
@@ -2102,8 +2272,15 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+            // The server may run as another user than the tool.
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o644);
         }
+        let text = fs::read_to_string(&marker).unwrap();
+        let time = parse_sign_out_marker_time(text.as_bytes()).expect("the marker holds a time");
+        assert_eq!(text, format!("{SIGN_OUT_MARKER_LINE}{RESTORE_SIGN_OUT_TIME_PREFIX}{time}\n"));
+        assert!(fs::read_dir(data).unwrap().all(|entry| {
+            !entry.unwrap().file_name().to_string_lossy().starts_with(".signed-out-on-restore")
+        }));
     }
 
     fn assert_no_sign_out_marker(data: &Path) {
@@ -2125,6 +2302,143 @@ mod tests {
         // A second rotation before the server started keeps one marker.
         rotate_signing_key(&data).unwrap();
         assert_sign_out_marker(&data);
+    }
+
+    #[test]
+    fn a_marker_time_is_read_only_when_it_is_plausible() {
+        let line = |value: &str| format!("{SIGN_OUT_MARKER_LINE}{RESTORE_SIGN_OUT_TIME_PREFIX}{value}\n");
+        for none in [
+            String::new(), SIGN_OUT_MARKER_LINE.into(), "restored\n".into(), "\u{0}\u{1}garbage".into(),
+            line(""), line("0"), line("1577836799"), line("4102444801"), line("18446744073709551616"),
+            line("99999999999999999999"), line("+1800000000"), line("-1800000000"), line("1800000000.5"),
+            line("18000 00000"), "not-before-unix-seconds:1800000000\n".into(),
+        ] {
+            assert_eq!(parse_sign_out_marker_time(none.as_bytes()), None, "{none:?}");
+        }
+        assert_eq!(parse_sign_out_marker_time(line("1800000000").as_bytes()), Some(1_800_000_000));
+        assert_eq!(parse_sign_out_marker_time(line("1800000000\r").as_bytes()), Some(1_800_000_000));
+        let two = line("1800000001") + &line("1800000000") + &line("9999999999");
+        assert_eq!(parse_sign_out_marker_time(two.as_bytes()), Some(1_800_000_001));
+        assert_eq!(parse_sign_out_marker_time(&[&[0xff, b'\n'][..], line("1800000000").as_bytes()].concat()), Some(1_800_000_000));
+    }
+
+    fn commit(sequence: u64, seconds: i64) -> wabidb::commit_index::record::CommitIndexEntry {
+        wabidb::commit_index::record::CommitIndexEntry {
+            commit_seq: sequence,
+            timestamp_micros: seconds * 1_000_000 + 999_999,
+            caller_user_id: 0,
+            caller_device_id_hash: [0; 16],
+            command_name_hash: [0; 16],
+            has_idempotency_key: false,
+            idempotency_key_hash: None,
+            event_refs: Vec::new(),
+            payload_hashes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_newest_commits_and_plausible_times_speak_for_the_data() {
+        let base = 1_800_000_000_i64;
+        assert_eq!(newest_recent_commit_secs(&[]), None);
+        let mut entries = vec![commit(1, 4_070_908_800)];
+        entries.extend((2..=1501).map(|sequence| commit(sequence, base + sequence as i64)));
+        assert_eq!(newest_recent_commit_secs(&entries), Some(base as u64 + 1501));
+        // The order in the files does not matter, and a small step back is no reason
+        // to forget the later time.
+        entries.reverse();
+        entries.push(commit(1502, base));
+        assert_eq!(newest_recent_commit_secs(&entries), Some(base as u64 + 1501));
+        for wild in [-5, 0, 1_577_836_799, 4_102_444_801, i64::MAX / 1_000_000 - 1] {
+            assert_eq!(newest_recent_commit_secs(&[commit(1, wild)]), None, "{wild}");
+        }
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(read_newest_recent_commit(temp.path()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_restore_replaces_a_folder_or_link_under_the_markers_name() {
+        for kind in ["folder", "file"] {
+            let (temp, data, uploads, recipient, identity) = fixture();
+            let marker = data.join(RESTORE_SIGN_OUT_MARKER);
+            if kind == "folder" {
+                fs::create_dir(&marker).unwrap();
+                fs::write(marker.join("x"), "x").unwrap();
+            } else {
+                fs::write(&marker, format!("{SIGN_OUT_MARKER_LINE}clock-behind-starts: 2\n")).unwrap();
+            }
+            let archive = temp.path().join("snapshot.age");
+            let target = temp.path().join("restored");
+            export(&data, &uploads, &recipient, &archive).unwrap();
+            let before = unix_now();
+            restore(&archive, &identity, &target, false, false).unwrap();
+            assert_sign_out_marker(&target.join("data"));
+            let time = read_sign_out_marker_time(&target.join("data").join(RESTORE_SIGN_OUT_MARKER)).unwrap().unwrap();
+            assert!((before..=unix_now()).contains(&time), "{kind}");
+        }
+        #[cfg(unix)]
+        {
+            let stage = tempfile::tempdir().unwrap();
+            let elsewhere = stage.path().join("elsewhere");
+            fs::write(&elsewhere, "keep").unwrap();
+            let data = stage.path().join("data");
+            fs::create_dir(&data).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, data.join(RESTORE_SIGN_OUT_MARKER)).unwrap();
+            write_sign_out_marker_in_stage(&data).unwrap();
+            assert_sign_out_marker(&data);
+            assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "keep");
+        }
+    }
+
+    #[test]
+    fn a_marker_that_waits_keeps_the_later_time_and_loses_other_lines() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join(RESTORE_SIGN_OUT_MARKER);
+        let time = |now| {
+            write_sign_out_marker_at(temp.path(), now).unwrap();
+            read_sign_out_marker_time(&marker).unwrap()
+        };
+        fs::write(&marker, format!("{SIGN_OUT_MARKER_LINE}{RESTORE_SIGN_OUT_TIME_PREFIX}1800000000\njunk\n")).unwrap();
+        assert_eq!(time(1_700_000_000), Some(1_800_000_000));
+        assert_sign_out_marker(temp.path());
+        assert_eq!(time(1_800_000_500), Some(1_800_000_500));
+        // A clock that is plainly wrong writes no time of its own.
+        assert_eq!(time(5), Some(1_800_000_500));
+        fs::remove_file(&marker).unwrap();
+        assert_eq!(time(5), None);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), SIGN_OUT_MARKER_LINE);
+    }
+
+    #[test]
+    fn rotation_says_what_still_happens_when_a_part_fails() {
+        let (_temp, data, _uploads, _recipient, _) = fixture();
+        let marker = data.join(RESTORE_SIGN_OUT_MARKER);
+        let failed = {
+            let _fork_gate = crate::fork_gate::acquire();
+            rotate_signing_key_with(&data, |_| bail!("injected key failure")).unwrap_err()
+        };
+        let failed = format!("{failed:#}");
+        assert!(failed.contains("still signs everyone out") && failed.contains("injected key failure"), "{failed}");
+        assert_sign_out_marker(&data);
+        assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+        // On a live folder nothing of the operator's is ever removed.
+        fs::remove_file(&marker).unwrap();
+        fs::create_dir(&marker).unwrap();
+        fs::write(marker.join("x"), "x").unwrap();
+        let refused = rotate_signing_key(&data).unwrap_err();
+        assert!(refused.to_string().contains("move it aside"), "{refused:#}");
+        assert_eq!(fs::read(marker.join("x")).unwrap(), b"x");
+        assert_eq!(fs::read(data.join("jwt_secret")).unwrap(), b"fixture-jwt-secret");
+    }
+
+    #[test]
+    fn the_tool_warns_about_its_own_clock_and_names_the_key_to_change() {
+        let warning = tool_clock_warning(1_800_000_000, Some(1_800_003_600)).unwrap();
+        assert!(warning.contains("2027-01-15 08:00:00 UTC") && warning.contains("2027-01-15 09:00:00 UTC"), "{warning}");
+        assert!(tool_clock_warning(1_800_000_000, Some(1_800_000_000)).is_none());
+        assert!(tool_clock_warning(1_800_000_000, None).is_none());
+        for words in ["WABI_JWT_KEY if it is set", "JWT_SECRET", "32", "before the first start"] {
+            assert!(NEW_KEY_ADVICE.contains(words), "{words}");
+        }
     }
 
     #[test]

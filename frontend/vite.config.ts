@@ -3,6 +3,7 @@ import { defineConfig, type Plugin } from 'vite';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { doorMessages, firstVisitChunks } from './scripts/first-visit-build';
 
 const clientVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const candidateRevision = process.env.WABI_SOURCE_REVISION ?? '';
@@ -103,6 +104,9 @@ export default defineConfig({
 	},
 	plugins: [
         workspaceBundleEvidence('bundle'),
+        doorMessages(),
+        // The desktop app reads its files from its own disk and has a chunk rule of its own (scripts/build-tauri.mjs).
+        !isTauri && firstVisitChunks(),
         sveltekit(),
 		{
 			name: 'wabi-build-identity',

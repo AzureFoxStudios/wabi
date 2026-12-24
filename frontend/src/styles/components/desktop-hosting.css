@@ -1,56 +1,355 @@
-.desktop-communities { width: min(100%, 900px); height: 100dvh; overflow-y: auto; box-sizing: border-box; margin: 0 auto; padding: clamp(24px, 5vw, 56px) clamp(16px, 4vw, 40px); color: var(--text-heading); }
-.desktop-communities header { margin-bottom: var(--space-6); }
-.desktop-communities h1 { font-size: clamp(28px, 5vw, 42px); letter-spacing: -.025em; margin: var(--space-2) 0; text-wrap: balance; }
-.desktop-communities h2 { font-size: var(--font-size-xl); margin: 0 0 var(--space-3); text-wrap: balance; }
-.desktop-communities h3 { font-size: var(--font-size-base); margin: var(--space-5) 0 var(--space-2); }
-.desktop-communities p { line-height: 1.6; color: var(--text-secondary); text-wrap: pretty; }
-.desktop-communities .eyebrow { font-size: var(--font-size-sm); font-weight: 600; color: var(--accent-secondary); margin: 0; }
-.desktop-communities .community-nav { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-6) 0; }
-.desktop-communities .community-nav button { background: var(--surface-base); color: var(--text-secondary); }
-.desktop-communities .community-nav button[aria-pressed="true"] { color: var(--text-heading); background: var(--surface-raised); box-shadow: inset 0 -2px var(--accent-primary); }
-.desktop-communities .community-card { padding: clamp(20px, 4vw, 32px); margin: var(--space-4) 0; border: 1px solid var(--border-default); border-radius: var(--radius-xl); background: var(--surface-base); }
-.desktop-communities label { display: block; font-size: var(--font-size-sm); font-weight: 600; margin: var(--space-4) 0 var(--space-2); }
-.desktop-communities input, .desktop-communities textarea, .desktop-communities select { width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-heading); background: var(--surface-sunken); font: inherit; }
-.desktop-communities button { min-height: 44px; padding: 10px 16px; border: 1px solid transparent; border-radius: var(--radius-md); background: var(--accent-primary); color: var(--text-on-accent, white); cursor: pointer; font: inherit; font-weight: 600; transition: background-color 120ms ease, opacity 120ms ease; }
-.desktop-communities button:hover:not(:disabled) { background: var(--accent-secondary); }
-.desktop-communities button:disabled { opacity: .5; cursor: not-allowed; }
-.desktop-communities button.secondary { background: var(--surface-raised); color: var(--text-heading); border-color: var(--border-default); }
-.desktop-communities :is(button, input, textarea, select, a, summary):focus-visible { outline: 2px solid var(--accent-secondary); outline-offset: 3px; }
-.desktop-communities .row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
-.desktop-communities .actions { margin-top: var(--space-5); }
-.desktop-communities .hosting-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-.desktop-communities .mode-choice { padding: var(--space-5); text-align: start; }
-.desktop-communities .mode-choice strong { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
-.desktop-communities .mode-choice strong span { color: var(--accent-secondary); }
-.desktop-communities .mode-choice > span { display: block; font-weight: 400; line-height: 1.6; color: var(--text-secondary); }
-.desktop-communities .small { font-size: var(--font-size-sm); }
-.desktop-communities .muted { color: var(--text-muted); }
-.desktop-communities .notice { padding: var(--space-4); background: var(--surface-raised); border-radius: var(--radius-md); overflow-wrap: anywhere; }
-.desktop-communities .notice.error { border-inline-start: 3px solid var(--color-danger); }
-.desktop-communities .notice.warning { border-inline-start: 3px solid var(--color-warning); }
-.desktop-communities .status { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 600; }
-.desktop-communities .status::before { content: ''; width: 8px; height: 8px; background: var(--text-muted); border-radius: var(--radius-full); }
-.desktop-communities .status[data-state="Ready"]::before { background: var(--color-success); }
-.desktop-communities .status[data-state="Failed"]::before { background: var(--color-danger); }
-.desktop-communities .status[data-state="Starting"]::before { background: var(--color-warning); }
-.desktop-communities .community-list { list-style: none; padding: 0; margin: 0; }
-.desktop-communities .community-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) 0; border-bottom: 1px solid var(--border-default); }
-.desktop-communities .community-list li:last-child { border-bottom: 0; }
-.desktop-communities .community-list p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
-.desktop-communities .community-list .community-description { min-width: 0; flex: 1 1 200px; }
-.desktop-communities .confirmation { padding: 0 var(--space-6) var(--space-6); }
-.desktop-communities code { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
-.desktop-communities a { color: var(--accent-secondary); }
-.desktop-communities details { margin-top: var(--space-5); }
-.desktop-communities .starter-channels { padding: var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-md); }
-.desktop-communities .starter-channel-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.desktop-communities .starter-channel-row button { min-width: 0; }
-.desktop-communities summary { cursor: pointer; min-height: 40px; align-content: center; color: var(--text-secondary); }
-.desktop-communities footer { padding-top: var(--space-5); }
+/* ==========================================================================
+   /host and /join: the desktop app's front door (my communities, join, host) and an invitation
+   opened in a browser. One quiet column of ruled sections on the page; controls are the kit's
+   (controls-kit.css), so this file only lays them out.
+   ========================================================================== */
+
+.desktop-communities {
+	box-sizing: border-box;
+	width: 100%;
+	height: 100dvh;
+	overflow-y: auto;
+	padding: clamp(24px, 7vh, 72px) clamp(16px, 5vw, 48px) 48px;
+	background: var(--w-bg);
+	color: var(--w-text);
+	font: var(--w-t-ui);
+}
+.desktop-communities > * {
+	box-sizing: border-box;
+	width: min(100%, 720px);
+	margin-inline: auto;
+}
+
+/* ---------- head ---------- */
+.desktop-communities header {
+	position: relative;
+}
+.desktop-communities header .w-kicker {
+	margin: 0;
+	padding-inline-end: 140px;
+}
+.desktop-communities h1 {
+	margin: 10px 0 0;
+	color: var(--w-text);
+	font: var(--w-t-display);
+	text-wrap: balance;
+}
+.desktop-communities header > p:not(.w-kicker) {
+	margin: 8px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
+	text-wrap: pretty;
+}
+.desktop-communities .host-locale {
+	position: absolute;
+	inset-block-start: -8px;
+	inset-inline-end: 0;
+}
+
+/* ---------- places: the app's own underlined tabs ---------- */
+.desktop-communities .community-nav {
+	display: flex;
+	gap: 24px;
+	margin-block: 32px 0;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.desktop-communities .community-nav button {
+	position: relative;
+	height: 40px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--w-mute);
+	font: var(--w-t-label);
+	white-space: nowrap;
+	cursor: pointer;
+	transition: color var(--w-dur-1) var(--w-ease);
+}
+.desktop-communities .community-nav button:hover,
+.desktop-communities .community-nav button[aria-pressed='true'] {
+	color: var(--w-text);
+}
+.desktop-communities .community-nav button[aria-pressed='true']::after {
+	content: '';
+	position: absolute;
+	inset-inline: 0;
+	inset-block-end: calc(-1 * var(--w-bw));
+	height: 2px;
+	background: var(--w-sig);
+}
+
+.desktop-communities > .w-notice {
+	margin-top: 20px;
+}
+.desktop-communities .community-section > .w-notice {
+	margin-block: 16px;
+}
+.desktop-communities .community-busy {
+	display: grid;
+	gap: 8px;
+	margin-block: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+
+/* ---------- sections: a rule between them, no boxes ---------- */
+.desktop-communities .community-section {
+	padding-block: 28px 32px;
+}
+.desktop-communities .community-section + .community-section {
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.desktop-communities h2 {
+	margin: 0;
+	color: var(--w-text);
+	font: var(--w-t-heading);
+	text-wrap: balance;
+}
+.desktop-communities .community-section p {
+	max-width: 62ch;
+	margin: 8px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
+	text-wrap: pretty;
+}
+.desktop-communities p strong {
+	color: var(--w-text);
+	font-weight: 500;
+}
+.desktop-communities .community-section .small {
+	font: var(--w-t-small);
+}
+.desktop-communities .community-section > .small,
+.desktop-communities form > .small {
+	color: var(--w-faint);
+}
+
+/* ---------- forms ---------- */
+.desktop-communities form {
+	max-width: 440px;
+	margin-top: 20px;
+}
+.desktop-communities .w-label {
+	margin-top: 16px;
+}
+.desktop-communities form > .w-label:first-child {
+	margin-top: 0;
+}
+.desktop-communities textarea.w-field {
+	font: var(--w-t-mono);
+}
+/* A form's own choices stay native selects (the phone's picker, typing to choose) in the field's skin. */
+.desktop-communities select.w-field {
+	appearance: none;
+	padding-inline-end: 32px;
+	background-image:
+		linear-gradient(45deg, transparent 50%, var(--w-mute) 50%),
+		linear-gradient(-45deg, transparent 50%, var(--w-mute) 50%);
+	background-position:
+		right 16px center,
+		right 11px center;
+	background-size: 5px 5px;
+	background-repeat: no-repeat;
+}
+.desktop-communities select.w-field option {
+	background: var(--w-lift);
+	color: var(--w-text);
+}
+
+.desktop-communities .row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 16px;
+}
+.desktop-communities .row > p {
+	margin-block: 0;
+}
+.desktop-communities .community-list .row {
+	margin-top: 0;
+}
+.desktop-communities .actions {
+	margin-top: 20px;
+}
+.desktop-communities .community-section > :is(.w-btn, .w-label, .small) {
+	margin-top: 16px;
+}
+
+/* ---------- server state: a dot beside its word ---------- */
+.desktop-communities .community-section .host-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--w-text);
+}
+.desktop-communities .host-state::before {
+	content: '';
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: var(--w-avr);
+	box-shadow: inset 0 0 0 1.5px var(--w-faint);
+}
+.desktop-communities .host-state:is([data-state='Ready'], [data-state='Starting'], [data-state='Failed'])::before {
+	box-shadow: none;
+}
+.desktop-communities .host-state[data-state='Ready']::before {
+	background: var(--w-online);
+}
+.desktop-communities .host-state[data-state='Starting']::before {
+	background: var(--w-warn);
+}
+.desktop-communities .host-state[data-state='Failed']::before {
+	background: var(--w-danger);
+}
+
+/* ---------- my communities ---------- */
+.desktop-communities .community-list {
+	margin: 16px 0 0;
+	padding: 0;
+	border-top: var(--w-bw) solid var(--w-line);
+	list-style: none;
+}
+.desktop-communities .community-list + .community-list {
+	margin-top: 0;
+	border-top: 0;
+}
+.desktop-communities .community-list li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	padding-block: 14px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.desktop-communities .community-description {
+	flex: 1 1 220px;
+	min-width: 0;
+}
+.desktop-communities .community-description > strong {
+	color: var(--w-text);
+	font: var(--w-t-subhead);
+}
+.desktop-communities .community-list .community-description p {
+	margin-top: 2px;
+	overflow-wrap: anywhere;
+}
+
+/* ---------- hosting: the two ways to set up ---------- */
+.desktop-communities .hosting-modes {
+	margin-top: 20px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.desktop-communities .mode-choice {
+	display: block;
+	width: 100%;
+	margin: 0;
+	padding: 14px 12px;
+	border: 0;
+	border-bottom: var(--w-bw) solid var(--w-line);
+	background: none;
+	color: var(--w-text);
+	text-align: start;
+	cursor: pointer;
+	transition: background-color var(--w-dur-1) var(--w-ease);
+}
+.desktop-communities .mode-choice:hover {
+	background: var(--w-lift);
+}
+.desktop-communities .mode-choice strong {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 10px;
+	font: var(--w-t-subhead);
+}
+.desktop-communities .mode-choice strong .small {
+	color: var(--w-sig);
+	font: var(--w-t-small);
+}
+.desktop-communities .mode-choice > span {
+	display: block;
+	margin-top: 4px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+
+/* ---------- disclosures ---------- */
+.desktop-communities details {
+	margin-top: 20px;
+}
+.desktop-communities summary {
+	width: fit-content;
+	color: var(--w-text);
+	font: var(--w-t-label);
+	cursor: pointer;
+}
+.desktop-communities summary::marker {
+	color: var(--w-faint);
+}
+.desktop-communities .starter-channel-row {
+	display: grid;
+	grid-template-columns: 110px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 8px;
+	margin-block: 8px;
+}
+.desktop-communities .starter-channel-row > .w-btn {
+	height: 38px;
+}
+
+.desktop-communities .invitation-qr {
+	display: block;
+	max-width: min(100%, 240px);
+	height: auto;
+	margin-block: 16px;
+	border-radius: var(--radius-md);
+}
+.desktop-communities .confirmation {
+	padding: 0 24px 24px;
+}
+.desktop-communities .confirmation p {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
+}
+.desktop-communities code {
+	color: var(--w-text);
+	font: var(--w-t-mono);
+	overflow-wrap: anywhere;
+}
+.desktop-communities a {
+	color: var(--w-mute);
+	font: var(--w-t-label);
+	text-underline-offset: 3px;
+}
+.desktop-communities a:hover {
+	color: var(--w-text);
+}
+.desktop-communities footer {
+	padding-top: 20px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+
 @media (max-width: 520px) {
-	.desktop-communities .starter-channel-row { grid-template-columns: 1fr 1fr; }
-	.desktop-communities .starter-channel-row input { grid-column: 1 / -1; grid-row: 1; }
-	.desktop-communities .hosting-modes { grid-template-columns: 1fr; }
-	.desktop-communities .community-nav { flex-direction: column; }
-	.desktop-communities .row.actions > button { flex: 1 1 140px; }
+	.desktop-communities :is(.w-btn, .w-field, .community-nav button) {
+		min-height: 44px;
+	}
+	.desktop-communities .community-nav {
+		gap: 18px;
+		overflow-x: auto;
+	}
+	.desktop-communities .starter-channel-row {
+		grid-template-columns: 1fr 1fr;
+	}
+	.desktop-communities .starter-channel-row input {
+		grid-column: 1 / -1;
+		grid-row: 1;
+	}
+	.desktop-communities .row.actions > .w-btn {
+		flex: 1 1 140px;
+	}
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Message, Emoji, User } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { reactionPresentation } from './reactionPresentation';
@@ -6,9 +7,11 @@
 	import { listedRoles } from '$lib/serverRoles';
 
 	export let message: Message;
-	export let currentUser: User | undefined;
+	export let currentUser: User | null | undefined;
 	export let users: User[];
 	export let emojis: Emoji[];
+	/** False for a guest: the reactions stay visible, but cannot be pressed. */
+	export let canReact = true;
 	export let onToggleReaction: (messageId: string, emojiId: string) => void;
 
 	// Images that failed to load fall back to text, like unknown emoji.
@@ -59,18 +62,21 @@
 {#if reactions.length > 0}
 	<div class="reactions">
 		{#each reactions as reaction (reaction.emojiId)}
-			<button
-				type="button"
+			<svelte:element
+				this={canReact ? 'button' : 'span'}
+				type={canReact ? 'button' : undefined}
+				role={canReact ? undefined : 'img'}
 				class="w-react reaction-btn"
+				class:w-react--static={!canReact}
 				class:user-reacted={reaction.userReacted}
-				aria-pressed={reaction.userReacted}
+				aria-pressed={canReact ? reaction.userReacted : undefined}
 				aria-label={reaction.label}
 				title={reaction.tooltip}
-				on:click={() => onToggleReaction(message.id, reaction.emojiId)}
+				on:click={() => { if (canReact) onToggleReaction(message.id, reaction.emojiId); }}
 			>
 				{#if reaction.emoji?.url && !broken[reaction.emojiId]}
 					<img
-						src={reaction.emoji.url}
+						src={shownUrl(reaction.emoji.url)}
 						alt={reaction.emoji.displayName || reaction.emoji.name}
 						class="reaction-emoji"
 						loading="lazy"
@@ -84,7 +90,7 @@
 				{/if}
 				{#if reaction.roleName}<span class="reaction-role" aria-hidden="true">{reaction.roleName}</span>{/if}
 				<span class="reaction-count" aria-hidden="true">{reaction.userIds.length}</span>
-			</button>
+			</svelte:element>
 		{/each}
 	</div>
 {/if}

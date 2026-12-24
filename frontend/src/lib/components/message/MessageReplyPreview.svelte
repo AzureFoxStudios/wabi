@@ -3,13 +3,16 @@
 	import { _ } from '$lib/i18n';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
-	export let replyToMsg: Message;
+	export let replyToMsg: Message | undefined = undefined;
+	/** The quoted message when it is not loaded: nothing is known but its id. */
+	export let quotedId = '';
+	$: targetId = replyToMsg?.id ?? quotedId;
 	export let onJumpToMessage: (messageId: string) => void;
 
 	function handleKeydown(event: KeyboardEvent): void {
 		if (event.key === 'Enter' || event.key === ' ') {
 			event.preventDefault();
-			onJumpToMessage(replyToMsg.id);
+			onJumpToMessage(targetId);
 		}
 	}
 </script>
@@ -20,16 +23,18 @@
 	class="reply-preview"
 	role="button"
 	tabindex="0"
-	on:click={() => onJumpToMessage(replyToMsg.id)}
+	on:click={() => onJumpToMessage(targetId)}
 	on:keydown={handleKeydown}
 >
 	<div class="reply-line"></div>
 	<div class="reply-content">
-		<span class="reply-username">
+		{#if replyToMsg}<span class="reply-username">
 			{replyToMsg.user || $_('messages.unknown_user')}
-		</span>
+		</span>{/if}
 		<span class="reply-text">
-			{#if isE2eeEnvelopeText(replyToMsg.text)}
+			{#if !replyToMsg}
+				{$_('messages.jump.quoted')}
+			{:else if isE2eeEnvelopeText(replyToMsg.text)}
 				<span class="sr-only">{$_('messages.opening_encrypted')}</span>
 			{:else if replyToMsg.text}
 				{replyToMsg.text.substring(0, 100)}{replyToMsg.text.length > 100 ? '...' : ''}
@@ -68,5 +73,5 @@
 	}
 	:global(.reply-content) { display: flex !important; align-items: baseline !important; gap: 5px !important; min-width: 0 !important; flex: 1 !important; }
 	:global(.reply-username) { font-weight: 600 !important; font-size: 12px !important; white-space: nowrap !important; color: inherit !important; }
-	:global(.reply-text) { color: #b9bbbe !important; font-size: 12px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; max-width: 100% !important; }
+	:global(.reply-text) { color: var(--w-mute) !important; font-size: 12px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; max-width: 100% !important; }
 </style>

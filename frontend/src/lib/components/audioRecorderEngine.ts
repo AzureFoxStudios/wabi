@@ -50,7 +50,7 @@ export interface StartRecordingOpts {
 }
 
 let timerInterval: number | null = null;
-let animationId: number | null = null;
+let levelInterval: number | null = null;
 let audioContext: AudioContext | null = null;
 let analyser: AnalyserNode | null = null;
 
@@ -59,13 +59,9 @@ function stopTimer() {
 }
 
 function stopVisualization() {
-	if (animationId !== null) { cancelAnimationFrame(animationId); animationId = null; }
+	if (levelInterval !== null) { clearInterval(levelInterval); levelInterval = null; }
 	if (audioContext) { void audioContext.close().catch(() => undefined); audioContext = null; }
 	analyser = null;
-}
-
-export function cleanupVisualization() {
-	stopVisualization();
 }
 
 export async function startRecording(opts: StartRecordingOpts): Promise<{ stream: MediaStream | null; recorder: MediaRecorder | null }> {
@@ -82,7 +78,12 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 		recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
 		const chunks: Blob[] = [];
 		recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+		const source = stream;
 		recorder.onstop = () => {
+			// Recording is over: the clock stops and the microphone is let go, before the preview.
+			stopTimer();
+			stopVisualization();
+			source.getTracks().forEach((track) => track.stop());
 			if (chunks.length === 0) { opts.onError(opts.t('audio.errors.no_audio'), false); return; }
 			const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
 			if (blob.size > 10 * 1024 * 1024) { opts.onError(opts.t('audio.errors.too_large'), false); return; }
@@ -101,18 +102,15 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 		try {
 			audioContext = new AudioContext();
 			analyser = audioContext.createAnalyser();
-			const source = audioContext.createMediaStreamSource(stream);
-			analyser.fftSize = 256;
-			source.connect(analyser);
-			const bufferLength = analyser.frequencyBinCount;
-			const dataArray = new Uint8Array(bufferLength);
-			const draw = () => {
-				animationId = requestAnimationFrame(draw);
+			const input = audioContext.createMediaStreamSource(stream);
+			analyser.fftSize = 512;
+			input.connect(analyser);
+			const samples = new Uint8Array(analyser.fftSize);
+			levelInterval = window.setInterval(() => {
 				if (!analyser) return;
-				analyser.getByteFrequencyData(dataArray);
-				opts.onLevelTick(computeLevel(dataArray));
-			};
-			draw();
+				analyser.getByteTimeDomainData(samples);
+				opts.onLevelTick(computeLevel(samples));
+			}, 50);
 		} catch { /* visualization optional */ }
 	} catch (err) {
 		let error = opts.t('audio.errors.start_failed');
@@ -134,35 +132,18 @@ export function stopAll(stream: MediaStream | null, recorder: MediaRecorder | nu
 	stopTimer();
 	stopVisualization();
 	if (stream) { stream.getTracks().forEach((track) => track.stop()); }
-	if (recorder && recorder.state !== 'inactive') recorder.stop();
+	if (recorder) {
+		// Thrown away, not finished: `stop` reports its sound later, and that must reach nobody.
+		recorder.ondataavailable = null;
+		recorder.onstop = null;
+		if (recorder.state !== 'inactive') recorder.stop();
+	}
 	if (audioUrl) URL.revokeObjectURL(audioUrl);
 }
 
-function computeLevel(data: Uint8Array): number {
+/** How loud these samples are, 0–1. Unsigned time-domain bytes rest at 128, so silence is 0. */
+export function computeLevel(samples: Uint8Array): number {
 	let sum = 0;
-	for (let i = 0; i < data.length; i += 1) { const n = (data[i] - 128) / 128; sum += n * n; }
-	return Math.min(1, Math.sqrt(sum / data.length) * 8);
-}
-
-export function drawWaveform(canvas: HTMLCanvasElement | null, analyserNode: AnalyserNode | null, state: RecordingState): void {
-	if (!analyserNode || !canvas || state !== 'recording') return;
-	const bufferLength = analyserNode.frequencyBinCount;
-	const dataArray = new Uint8Array(bufferLength);
-	analyserNode.getByteFrequencyData(dataArray);
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const width = canvas.width;
-	const height = canvas.height;
-	ctx.clearRect(0, 0, width, height);
-	const barWidth = width / bufferLength;
-	let x = 0;
-	for (let i = 0; i < bufferLength; i++) {
-		const barHeight = (dataArray[i] / 255) * height * 0.8;
-		const gradient = ctx.createLinearGradient(0, height - barHeight, 0, height);
-		gradient.addColorStop(0, '#3b82f6');
-		gradient.addColorStop(1, '#60a5fa');
-		ctx.fillStyle = gradient;
-		ctx.fillRect(x, height - barHeight, barWidth - 1, barHeight);
-		x += barWidth;
-	}
+	for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
+	return samples.length ? Math.min(1, Math.sqrt(sum / samples.length) * 4) : 0;
 }

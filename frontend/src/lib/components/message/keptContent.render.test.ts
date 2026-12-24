@@ -47,7 +47,7 @@ function renderMessage(message: Record<string, unknown>, channel: { id: string; 
 			onOpenMapPanel: noop, onOpenFullMapTab: noop, onOpenPreferredMapSurface: noop, onOpenDirectionsExternal: noop,
 			onHandleAlbumActivate: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
 			onEnlargeImage: noop, onEnlargeVideo: noop, onImageContextMenu: noop, onDownloadAttachment: noop,
-			onOpenBlendImportSettings: noop, onOpenModelInDedicatedTab: noop, onHandleMarkdownContentClick: noop,
+			onOpenBlendImportSettings: noop, onHandleMarkdownContentClick: noop,
 			LinkPreviewComponent: LinkPreviewMarker, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop
 		}
 	}).body;
@@ -322,7 +322,7 @@ describe('BLOCKER 2: kept content never plays audio or video from a URL', () => 
 		for (const [fileUrl, fileName] of [['/uploads/0d1f.mp4', 'clip.mp4'], ['/uploads/0d1f.mp3', 'song.mp3'], ['/uploads/0d1f.glb', 'model.glb']]) {
 			const kept = renderMessage({ type: 'file', text: `Shared: ${fileName}`, fileUrl, fileName, fileSize: 5, ...encrypted }, DM);
 			expect([fileName, /<(video|audio|source|track)\b/.test(kept)]).toEqual([fileName, false]);
-			expect(kept).toContain(`href="${SERVER_ORIGIN}${fileUrl}"`);
+			expect(kept).toContain(`#${SERVER_ORIGIN}${fileUrl}"`);
 		}
 		const gallery = renderMessage({
 			type: 'file', text: 'Shared 2 files',
@@ -339,7 +339,7 @@ describe('BLOCKER 2: kept content never plays audio or video from a URL', () => 
 			...encrypted
 		}, DM);
 		expect(/<video\b/.test(html)).toBe(false);
-		expect(html).toContain(`src="${SERVER_ORIGIN}/uploads/a.png"`);
+		expect(html).toContain(`src="${SERVER_ORIGIN}/uploads/a.png?lk=0"`);
 	});
 
 	test('a shared channel still plays them', () => {

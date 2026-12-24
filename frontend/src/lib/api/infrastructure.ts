@@ -14,4 +14,6 @@ export interface HelperNode {
     nodeId: string; displayName: string; capabilities: string[]; status: string; reachability: string;
     lastHeartbeatAt: string | null; endpoint: string | null;
     load: { cpuPercent: number | null; memoryUsedMb: number | null; uploadMbps: number | null };
+    /** The account that made the pairing code this machine joined with; missing when not recorded. */
+    pairedBy?: number | null;
 }

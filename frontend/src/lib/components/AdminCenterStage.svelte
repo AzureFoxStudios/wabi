@@ -1,19 +1,23 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
-	import '$lib/../styles/components/admin-center-stage.css';
-	import '$lib/../styles/components/admin-workbench.css';
+	import '$lib/../styles/components/server-center.css';
 	import { currentUser } from '$lib/socket';
 	import { layoutStore } from '$lib/layoutStore';
 	import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { tryRefresh } from '$lib/api/authRefresh';
 	import { adminSectionsFor, canManageServer, resolveAdminSection, type AdminSection } from '$lib/adminNavigation';
-	import { adminSection } from '$lib/adminNavigationState';
+	import { adminSection, openOwnerSetup, ownerSetup } from '$lib/adminNavigationState';
 	import { createAdminDashboardResource, emptyAdminSnapshot, AdminDashboardAccessError } from '$lib/adminDashboardResource';
-	import type { WorkspacePanelIcon as IconName } from '$lib/workspacePanels';
-	import WorkspacePanelIcon from './WorkspacePanelIcon.svelte';
+	import Icon from './ui/Icon.svelte';
+	import { isMobile } from '$lib/layoutStoreStates';
+	import { closeOnBack } from '$lib/actions/closeOnBack';
+	import type { IconName } from './ui/icons';
 	import OverviewSection from './admin/OverviewSection.svelte';
+	import ServerRulesOverview from './admin/ServerRulesOverview.svelte';
+	import OwnerSetupWalkthrough from './admin/OwnerSetupWalkthrough.svelte';
+	import ReportHandlingRow from './admin/ReportHandlingRow.svelte';
 	import ServerHealthSection from './admin/ServerHealthSection.svelte';
 	import ModerationCenter from './admin/ModerationCenter.svelte';
 	import CommunityRulesPanel from './admin/CommunityRulesPanel.svelte';
@@ -21,13 +25,20 @@
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import SafetyRulesPanel from './admin/SafetyRulesPanel.svelte';
 	import PrivacyCenter from './admin/PrivacyCenter.svelte';
+	import BotActivityLogRow from './admin/BotActivityLogRow.svelte';
+	import BotBlobDownloadsRow from './admin/BotBlobDownloadsRow.svelte';
+	import EraseDeletedFilesRow from './admin/EraseDeletedFilesRow.svelte';
+	import { showToast } from '$lib/toast';
 	import StorageCenter from './admin/StorageCenter.svelte';
 	import InfrastructureCenter from './admin/InfrastructureCenter.svelte';
 	import AdminWorkspace from './AdminWorkspace.svelte';
 
+	/** `onFirstSetupClosed`: the owner of a new server finished or skipped the set-up that opened by itself. */
+	let { onFirstSetupClosed }: { onFirstSetupClosed?: () => void } = $props();
+
 	const icons: Partial<Record<AdminSection, IconName>> = {
-		overview: 'activity', moderation: 'admin', safety: 'admin', privacy: 'settings', runtime: 'activity', users: 'users', roles: 'admin',
-		channels: 'messages', storage: 'box', infrastructure: 'activity', branding: 'media', settings: 'settings', payments: 'box',
+		overview: 'home', rules: 'listOrdered', moderation: 'flag', safety: 'filter', privacy: 'shield', runtime: 'pulse', users: 'users', roles: 'key',
+		channels: 'hash', ai: 'puzzle', storage: 'database', infrastructure: 'server', branding: 'palette', settings: 'gear', payments: 'sheet',
 	};
 	let snapshot = $state.raw(emptyAdminSnapshot());
 	let now = $state(Date.now());
@@ -37,8 +48,8 @@
 	const sections = $derived(adminSectionsFor(role));
 	const section = $derived(resolveAdminSection($adminSection, role));
 	const selected = $derived(sections.find(item => item.id === section));
-	const knownAdminSections = new Set(['all', 'users', 'roles', 'channels', 'gates', 'payments', 'runtime', 'branding', 'settings']);
-	const workspaceSection = $derived<'all' | 'users' | 'roles' | 'channels' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings'>(knownAdminSections.has(section as string) ? (section as any) : 'all');
+	const knownAdminSections = new Set(['all', 'users', 'roles', 'channels', 'ai', 'gates', 'payments', 'runtime', 'branding', 'settings']);
+	const workspaceSection = $derived<'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings'>(knownAdminSections.has(section as string) ? (section as any) : 'all');
 	const stale = $derived(Boolean(snapshot.stats && (snapshot.error || !snapshot.receivedAt || now - snapshot.receivedAt > 90_000)));
 
 	$effect(() => {
@@ -90,17 +101,47 @@
 
 	function navigate(destination: AdminSection): void {
 		adminSection.set(destination);
+		// A page starts at its top, not as deep as the one before it was read.
+		content?.scrollTo({ top: 0 });
+	}
+	let content = $state<HTMLElement | null>(null);
+
+	/** The server and account the set-up was opened for. For any other it closes and sends nothing. */
+	let setupFor: string | null = null;
+	const setupRealm = $derived(JSON.stringify([$activeServerUrl, $currentUser?.dbUserId ?? null]));
+	const setupShown = $derived($ownerSetup !== 'closed' && role === 'owner');
+	$effect.pre(() => {
+		if (!setupShown) { if ($ownerSetup === 'closed') setupFor = null; }
+		else if (setupFor === null) setupFor = setupRealm;
+		if (setupFor !== null && setupFor !== setupRealm) { setupFor = null; closeSetup(true); }
+	});
+	function closeSetup(moved = false): void {
+		const first = $ownerSetup === 'first';
+		ownerSetup.set('closed');
+		if (moved) { layoutStore.setCenterPanelView('chat'); showToast($_('owner_setup.moved'), 'info', 10_000); }
+		else if (first) onFirstSetupClosed?.();
 	}
 
 	async function back(): Promise<void> {
 		layoutStore.setCenterPanelView('chat');
 		await tick();
-		document.querySelector<HTMLButtonElement>('.workspace-trigger')?.focus();
+		// The workspace control in the stage header: the bar's one tab stop, or the phone's button.
+		document.querySelector<HTMLButtonElement>('.stage-bar .w-folio [role="tab"][tabindex="0"], .stage-bar .w-folio-trigger')?.focus();
 	}
 
-	onMount(() => { document.querySelector<HTMLButtonElement>('.admin-back-btn')?.focus(); });
+	onMount(() => {
+		document.querySelector<HTMLButtonElement>('.admin-back-btn')?.focus();
+		// Leaving Admin any other way ends it here; on a new server it is offered again next time.
+		return () => ownerSetup.set('closed');
+	});
 </script>
 
+{#if $isMobile}<span hidden use:closeOnBack={() => (setupShown ? closeSetup() : void back())}></span>{/if}
+{#if setupShown}
+<div class="admin-center-stage">
+	<OwnerSetupWalkthrough {role} first={$ownerSetup === 'first'} onClose={() => closeSetup()} />
+</div>
+{:else}
 <div class="admin-center-stage admin-workbench">
 	<aside class="admin-sidebar" aria-label={$_('admin_stage.title')}>
 		<div class="admin-sidebar-header">
@@ -113,7 +154,7 @@
 		<nav class="admin-sidebar-nav" aria-label={$_('admin_stage.sections_label')}>
 			{#each sections as item (item.id)}
 				<button class="admin-nav-item" class:admin-nav-active={section === item.id} aria-current={section === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
-					<span class="admin-nav-icon" aria-hidden="true"><WorkspacePanelIcon icon={icons[item.id] ?? 'settings'} /></span>
+					<span class="admin-nav-icon" aria-hidden="true"><Icon name={icons[item.id] ?? 'gear'} /></span>
 					<span class="admin-nav-label">{$_(item.labelKey)}</span>
 				</button>
 			{/each}
@@ -129,25 +170,30 @@
 				</div>
 			{/if}
 		</header>
-		<main class="admin-content" aria-label={selected ? $_(selected.labelKey) : $_('admin_stage.title')}>
+		<main class="admin-content" bind:this={content} aria-label={selected ? $_(selected.labelKey) : $_('admin_stage.title')}>
 			{#if snapshot.error && (section === 'overview' || section === 'runtime')}
 				<div class="admin-read-error" role="alert"><strong>{$_('admin_stage.status_unavailable')}</strong><p>{snapshot.error} {snapshot.stats ? $_('admin_stage.last_shown_below') : ''}</p></div>
 			{/if}
 			<div class="admin-content-inner">
 				{#if section === 'overview'}
 					<OverviewSection stats={snapshot.stats} loading={snapshot.loading} {stale} onNavigate={navigate} />
+				{:else if section === 'rules'}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<ServerRulesOverview {role} onNavigate={navigate} onReviewSetup={() => openOwnerSetup('again')} />{/key}
 				{:else if section === 'moderation'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}
+						<!-- The reports first: they wait for somebody, the settings below them do not. -->
+						<ModerationCenter />
 						{#if canManageServer(role)}<CommunityRulesPanel />{/if}
 						{#if canManageServer(role)}<RaidModePanel />{/if}
 						{#if canManageServer(role)}<ChannelAccessPanel />{/if}
-						<ModerationCenter />
+						{#if canManageServer(role)}<ReportHandlingRow />{/if}
 					{/key}
 				{:else if section === 'safety'}
 					<SafetyRulesPanel />
 				{:else if section === 'privacy'}
-					{#key JSON.stringify([$activeServerUrl, accountId, role])}<PrivacyCenter />{/key}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<PrivacyCenter /><BotActivityLogRow />{/key}
 				{:else if section === 'storage'}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<EraseDeletedFilesRow /><BotBlobDownloadsRow />{/key}
 					<StorageCenter />
 					{:else if section === 'infrastructure'}
 						{#key JSON.stringify([$activeServerUrl, accountId, role])}<InfrastructureCenter owner={role === 'owner'} />{/key}
@@ -162,3 +208,4 @@
 		</main>
 	</div>
 </div>
+{/if}

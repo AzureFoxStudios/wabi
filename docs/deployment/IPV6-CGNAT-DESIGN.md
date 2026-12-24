@@ -1,5 +1,9 @@
 # Wabi IPv6 / CGNAT Escape Hatch — Design Doc
 
+> **Note, 22 December 2026:** the order of set-ups in this document is history. The current
+> order is in [NETWORKING.md](../NETWORKING.md): your own address with a reverse proxy, a
+> rented relay, private access, and Cloudflare last.
+
 ## The Idea
 
 Add a built-in network diagnostic to Wabi that tells the user exactly how reachable their server is, and suggests the right tier from the self-host guide automatically.

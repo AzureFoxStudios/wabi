@@ -28,6 +28,13 @@ export function serviceRoleServicesLocked(roleId: string, actorRole: string | nu
 	return (actorRole ?? '').toLowerCase() !== 'owner' && (roleId === 'builtin:owner' || roleId === 'builtin:admin');
 }
 
+const STAFF_ROLES = new Set(['owner', 'admin', 'mod', 'moderator']);
+
+/** The roles to offer for an account: a bot is never staff (socketio/wiring_handlers.rs, assign-role). */
+export function rolesOfferedTo<Role extends string>(target: { isBot?: boolean } | null | undefined, roles: readonly Role[]): Role[] {
+	return target?.isBot === true ? roles.filter((role) => !STAFF_ROLES.has(role.toLowerCase())) : [...roles];
+}
+
 type RemovalAnswer = { status: number; body: unknown };
 
 /**
@@ -37,7 +44,7 @@ type RemovalAnswer = { status: number; body: unknown };
  */
 export async function removeWithPrivateChatConfirm(
 	send: (confirmId?: string) => Promise<RemovalAnswer>,
-	ask: (name: string) => boolean,
+	ask: (name: string) => Promise<boolean>,
 ): Promise<'done' | 'declined' | RemovalAnswer> {
 	let answer = await send();
 	const body = answer.body as { code?: unknown; conversationId?: unknown; conversationName?: unknown } | null;
@@ -47,7 +54,7 @@ export async function removeWithPrivateChatConfirm(
 		typeof body.conversationId === 'string' &&
 		typeof body.conversationName === 'string'
 	) {
-		if (!ask(body.conversationName)) return 'declined';
+		if (!(await ask(body.conversationName))) return 'declined';
 		answer = await send(body.conversationId);
 	}
 	return answer.status >= 200 && answer.status < 300 ? 'done' : answer;

@@ -7,7 +7,8 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
-	import { channels, channelMessages, channelUnreadCounts, currentChannel, switchChannel, type Channel } from '$lib/socket';
+	import { channels, channelMessages, channelUnreadCounts, currentChannel, type Channel } from '$lib/socket';
+	import { openChannel as openChannelOnStage } from '$lib/channelNavigation';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		allServerFollowedChannels,
@@ -52,7 +53,7 @@
 	$: totalFollowCount = $allServerFollowedChannels.length;
 
 	function openChannel(channelId: string): void {
-		switchChannel(channelId);
+		openChannelOnStage(channelId);
 		dispatch('openChannel', { channelId });
 	}
 

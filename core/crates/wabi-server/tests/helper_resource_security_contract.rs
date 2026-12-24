@@ -196,6 +196,26 @@ fn token(state: &AppState, id: u64, kind: &str, stepup: bool) -> String {
     .unwrap()
 }
 
+#[cfg(feature = "experimental-livekit-broker")]
+fn sign_in_token(state: &AppState, id: u64, sign_in: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: id.to_string(),
+            username: format!("user-{id}"),
+            is_guest: false,
+            exp: now + 3600,
+            iat: now,
+            jti: format!("{sign_in}.{}", uuid::Uuid::new_v4()),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
 async fn request(
     app: &Router,
     method: &str,
@@ -293,6 +313,27 @@ async fn advertised_livekit_node(state: &AppState, app: &Router) -> String {
         StatusCode::OK
     );
     node.node.node_id
+}
+
+#[tokio::test]
+async fn every_server_keeps_its_own_list_of_media_nodes() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let first = server(one.path()).await;
+    let node = advertised_livekit_node(&first, &create_api_router(first.clone()).with_state(first.clone())).await;
+    assert!(std::fs::read_to_string(one.path().join("media_nodes.json")).unwrap().contains(&node));
+
+    let second = server(two.path()).await;
+    let app = create_api_router(second.clone()).with_state(second.clone());
+    let (owner, _) = owner_voice_channel(&second).await;
+    let bearer = token(&second, owner, "access", false);
+    let (status, body) = request(&app, "GET", "/nodes/media-advertisements", Some(&bearer), json!({})).await;
+    assert_eq!((status, &body["mediaNodes"]), (StatusCode::OK, &json!([])));
+
+    // The first server's folder goes away; the second one saves in its own.
+    drop(first);
+    drop(one);
+    let node = advertised_livekit_node(&second, &app).await;
+    assert!(std::fs::read_to_string(two.path().join("media_nodes.json")).unwrap().contains(&node));
 }
 
 async fn media_snapshot(state: &AppState) -> Value {
@@ -580,7 +621,8 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             .await;
         client.event("voice-channel-admitted").await;
         if change == "timeout_before_mint" {
-            // Admitted as a speaker, then timed out before asking for a token.
+            // Admitted, then timed out before asking for a token: no token at
+            // all, and the media node is not even asked for one (V1).
             state
                 .get_blacklist()
                 .await
@@ -593,6 +635,18 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
                 )
                 .await
                 .unwrap();
+            let (status, body) = request(
+                &app,
+                "POST",
+                "/media/livekit/token",
+                Some(&access),
+                json!({"channelId": room.channel_id, "socketId": client.socket_id}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            let jobs = state.job_queue.list_jobs(None).await;
+            assert!(!jobs.iter().any(|job| job.payload["operation"] == "mint_token"));
+            continue;
         }
         let socket_id = client.socket_id.clone();
         let pending = tokio::spawn(async move {
@@ -627,14 +681,10 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             .as_str()
             .expect("broker request has an exact device identity")
             .to_owned();
-        assert!(expected_identity.starts_with(&format!("user:{user}:device:")));
+        // This fixture's token is older than sign-in ids.
+        assert!(expected_identity.starts_with(&format!("user:{user}:signin:none:device:")));
         assert_ne!(expected_identity, format!("user:{user}"));
-        if change == "timeout_before_mint" {
-            assert_eq!(job.payload["grants"]["canPublish"], false);
-            assert_eq!(job.payload["grants"]["canPublishSources"], json!([]));
-        } else {
-            assert_eq!(job.payload["grants"]["canPublish"], true);
-        }
+        assert_eq!(job.payload["grants"]["canPublish"], true);
         assert_eq!(job.payload["grants"]["canSubscribe"], true);
         match change {
             "revoke" => state.revoke_user(user as i64).await.unwrap(),
@@ -724,12 +774,20 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             assert_eq!(body["canPublish"], true);
             assert_eq!(body["canPublishMicrophone"], true);
             assert_eq!(body["canSubscribe"], true);
-        } else if change == "timeout_before_mint" {
-            assert_eq!(status, StatusCode::OK);
-            assert_eq!(body["token"], "fixture-media-token");
-            assert_eq!(body["canPublish"], false);
-            assert_eq!(body["canPublishMicrophone"], false);
-            assert_eq!(body["canSubscribe"], true);
+            // The device is remembered, so a later sign-out names it.
+            state.revoke_user(user as i64).await.unwrap();
+            let named = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let jobs = state.job_queue.list_jobs(None).await;
+                    if let Some(job) = jobs.iter().find(|job| job.payload["operation"] == "remove_participants") {
+                        break job.payload["identities"].clone();
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("a sign-out queued no removal");
+            assert_eq!(named, json!([format!("user:{user}"), expected_identity]));
         } else {
             let expected = if matches!(change, "corrupt" | "wrong_identity") {
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -783,16 +841,30 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
             .mark_active(&room.room_id, &node_id, "wss://media.example".into())
             .await
             .unwrap();
-        let access = token(&state, user, "access", false);
+        let sign_in = uuid::Uuid::new_v4().to_string();
+        let access = sign_in_token(&state, user, &sign_in);
         let mut client = SocketClient::connect(&app, &access).await;
         client
             .emit("voice-channel-join", json!({"channelId": channel}))
             .await;
         client.event("voice-channel-admitted").await;
+        // Another sign-in of this account cannot ask for this device's token: the
+        // name in it would tell a later sign-out about the wrong sign-in.
+        let other = sign_in_token(&state, user, &uuid::Uuid::new_v4().to_string());
+        let (status, _) = request(
+            &app,
+            "POST",
+            "/media/livekit/token",
+            Some(&other),
+            json!({"channelId": channel, "socketId": client.socket_id.clone()}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
         let mut body = json!({"channelId": channel, "socketId": client.socket_id.clone()});
         if let Some(name) = body_name {
             body["displayName"] = json!(name);
         }
+        let asked_at = chrono::Utc::now().timestamp_millis();
         let pending = tokio::spawn(async move {
             request(&app, "POST", "/media/livekit/token", Some(&access), body).await
         });
@@ -814,6 +886,10 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
         })
         .await
         .unwrap();
+        // When Wabi let the device in. Without it the Media Node cannot tell somebody
+        // who came back through Wabi from somebody who came back on their own.
+        let admitted_at = job.payload["admittedAtMs"].as_i64().expect("an admission time");
+        assert!((asked_at..=chrono::Utc::now().timestamp_millis()).contains(&admitted_at));
         // The name other callers see comes from the caller's own account,
         // never from the request body.
         assert_eq!(
@@ -824,7 +900,10 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
         assert!(job.payload["identity"]
             .as_str()
             .unwrap()
-            .starts_with(&format!("user:{user}:device:")));
+            .starts_with(&wabi_server::api::media_permissions::livekit_sign_in_prefix(
+                user as i64,
+                Some(&sign_in)
+            )));
         pending.abort();
     }
 }
@@ -937,7 +1016,8 @@ async fn media_create_and_assign_recheck_original_credential_after_body_wait() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        // Refused where the body ends, before the handler gets it.
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(media_snapshot(&state).await, before, "{path} side effects");
         assert_eq!(
             state.wdb.engine().projection_state().applied_commit_seq(),
@@ -1348,6 +1428,30 @@ async fn repointing_a_placed_media_room_is_for_the_owner_only() {
     );
 }
 
+/// Everybody in the room is told the address, so it has to be one the helper machine
+/// itself reported, not whatever an admin types.
+#[tokio::test]
+async fn a_room_is_only_placed_at_an_address_of_that_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, channel) = owner_voice_channel(&state).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let node = advertised_livekit_node(&state, &app).await;
+    let owner_token = token(&state, owner, "access", false);
+    let room = state.media_registry.create_room(channel, 10).await.unwrap();
+    let path = format!("/media/rooms/{}/assign", room.room_id);
+    let before = media_snapshot(&state).await;
+    for wrong in ["wss://evil.example", "javascript:alert(1)", "", "wss://media.example.evil.example", "wss://user:word@media.example", "wss://media.example/other", "http://127.0.0.1:3001"] {
+        let (status, answer) = request(&app, "POST", &path, Some(&owner_token), json!({"nodeId": node, "sfuEndpoint": wrong})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong:?}: {answer}");
+    }
+    assert_eq!(media_snapshot(&state).await, before, "refused assign side effects");
+    for right in [json!("wss://media.example"), json!("wss://media.example/"), json!(null)] {
+        let (status, answer) = request(&app, "POST", &path, Some(&owner_token), json!({"nodeId": node, "sfuEndpoint": right})).await;
+        assert_eq!(status, StatusCode::OK, "{right}: {answer}");
+    }
+}
+
 /// media#2: an ordinary member of the call's channel cannot place, close or
 /// enumerate media rooms; those are admin hosting work.
 #[tokio::test]
@@ -1670,11 +1774,13 @@ async fn queued_refresh(state: &Arc<AppState>, run: impl std::future::Future<Out
 }
 
 #[tokio::test]
-async fn livekit_refresh_keeps_a_timed_out_participant_unable_to_publish() {
+async fn livekit_refresh_lets_a_timed_out_participant_neither_publish_nor_hear() {
     use wabi_server::api::media_permissions::refresh_participant_permissions;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
-    let (user, channel) = owner_voice_channel(&state).await;
+    let (_, channel) = owner_voice_channel(&state).await;
+    // The owner cannot be timed out.
+    let user = state.wdb.create_user("member", None, "registered-test-hash").await.unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
     let node_id = advertised_livekit_node(&state, &app).await;
     let room = state.media_registry.create_room(channel.clone(), 10).await.unwrap();
@@ -1707,7 +1813,7 @@ async fn livekit_refresh_keeps_a_timed_out_participant_unable_to_publish() {
     assert_eq!(jobs[0]["identity"], format!("user:{user}"));
     assert_eq!(jobs[0]["grants"]["canPublish"], false, "{jobs:?}");
     assert_eq!(jobs[0]["grants"]["canPublishSources"], json!([]));
-    assert_eq!(jobs[0]["grants"]["canSubscribe"], true);
+    assert_eq!(jobs[0]["grants"]["canSubscribe"], false);
 
     // Once lifted, a fresh evaluation gives publishing back.
     state
@@ -1726,7 +1832,7 @@ async fn livekit_refresh_keeps_a_timed_out_participant_unable_to_publish() {
 }
 
 #[tokio::test]
-async fn a_case_action_timeout_revokes_publishing_from_a_member_in_the_livekit_room() {
+async fn a_case_action_timeout_asks_to_remove_the_member_from_the_livekit_room() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (owner, channel) = owner_voice_channel(&state).await;
@@ -1770,44 +1876,28 @@ async fn a_case_action_timeout_revokes_publishing_from_a_member_in_the_livekit_r
     assert_eq!(status, StatusCode::OK, "{report}");
     let action = format!("/server-center/reports/{}/action", report["report"]["id"].as_str().unwrap());
 
-    let jobs = queued_refresh(&state, async {
-        let (status, body) = request(
-            &app,
-            "POST",
-            &action,
-            Some(&staff),
-            json!({"kind": "channel_timeout", "reason": "cool off", "minutes": 10}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-    })
-    .await;
-    let account = jobs
-        .iter()
-        .find(|job| job["identity"] == format!("user:{member}"))
-        .unwrap_or_else(|| panic!("a timeout queued no LiveKit update: {jobs:?}"));
-    assert_eq!(account["roomId"], room.room_id);
-    assert_eq!(account["grants"]["canPublish"], false);
-    assert_eq!(account["grants"]["canPublishSources"], json!([]));
-    assert_eq!(account["grants"]["canSubscribe"], true);
+    let act = |body: Value| {
+        let (app, action, staff) = (app.clone(), action.clone(), staff.clone());
+        async move {
+            let (status, reply) = request(&app, "POST", &action, Some(&staff), body).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        }
+    };
+    act(json!({"kind": "channel_timeout", "reason": "cool off", "minutes": 10})).await;
+    let removals = || async {
+        let jobs = state.job_queue.list_jobs(None).await;
+        jobs.into_iter().map(|job| job.payload).filter(|job| job["operation"] == "remove_room_participants").collect::<Vec<_>>()
+    };
+    let jobs = removals().await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0]["mode"], "kick");
+    assert_eq!(jobs[0]["accountPrefix"], format!("user:{member}:"));
+    assert_eq!(jobs[0]["rooms"][0]["roomId"], room.room_id);
 
-    let jobs = queued_refresh(&state, async {
-        let (status, body) = request(
-            &app,
-            "POST",
-            &action,
-            Some(&staff),
-            json!({"kind": "lift_channel_timeout", "reason": "lifted"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-    })
-    .await;
-    let account = jobs
-        .iter()
-        .find(|job| job["identity"] == format!("user:{member}"))
-        .unwrap_or_else(|| panic!("a lift queued no LiveKit update: {jobs:?}"));
-    assert_eq!(account["grants"]["canPublish"], true);
+    // A lift puts nobody back: they join again themselves.
+    let refreshed = queued_refresh(&state, act(json!({"kind": "lift_channel_timeout", "reason": "lifted"}))).await;
+    assert!(refreshed.is_empty(), "{refreshed:?}");
+    assert_eq!(removals().await.len(), 1);
 }
 
 #[tokio::test]

@@ -39,6 +39,39 @@ fn helper_http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 /// Run helper client loop until cancellation or terminal error.
+fn public_http_allowed() -> bool {
+    std::env::var("WABI_HELPER_ALLOW_PUBLIC_HTTP")
+        .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// Whether what the helper sends to this address leaves the operator's own
+/// network unencrypted: plain http to a public address or a public name. Home
+/// networks, private tunnels, container names and names of a local zone are not
+/// meant, because helpers are set up that way today.
+fn sent_in_the_clear(primary_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(primary_url) else { return false };
+    if url.scheme() != "http" {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("").trim_matches(&['[', ']'][..]).trim_end_matches('.').to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..=127).contains(&b)))
+        }
+        Ok(std::net::IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(v4) => sent_in_the_clear(&format!("http://{v4}")),
+            None => !(ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()),
+        },
+        Err(_) => {
+            host.contains('.')
+                && ![".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost", ".localdomain", ".ts.net"]
+                    .iter()
+                    .any(|zone| host.ends_with(zone))
+        }
+    }
+}
+
 pub async fn run_helper(
     primary_url: String,
     pairing_token: Option<String>,
@@ -65,6 +98,10 @@ pub async fn run_helper(
             break id;
         }
 
+        if sent_in_the_clear(&primary_url) && !public_http_allowed() {
+            error!("[helper] Not joining {primary_url}: the pairing code and this helper's secret would cross the internet unencrypted. Use https://, or set WABI_HELPER_ALLOW_PUBLIC_HTTP=true.");
+            return;
+        }
         let Some(token) = &pairing_token else {
             error!(
                 "[helper] No saved identity and no --pairing-token provided. Cannot join primary."
@@ -89,6 +126,10 @@ pub async fn run_helper(
         }
     };
 
+    // A helper that already works keeps working.
+    if sent_in_the_clear(&identity.primary_url) {
+        warn!("[helper] {} is not https: this helper's secret crosses the internet unencrypted", identity.primary_url);
+    }
     info!(
         "[helper] Connected to primary {}. node_id={}",
         identity.primary_url, identity.node_id
@@ -149,7 +190,7 @@ pub async fn run_helper(
     let api = if let (Some(addr_str), Some(secret)) = (&lan_reachable_at, &jwt_secret) {
         match addr_str.parse::<std::net::SocketAddr>() {
             Ok(addr) => {
-                let handle = crate::helper_api::start_helper_api(addr, secret.clone());
+                let handle = crate::helper_api::start_helper_api(addr, secret.clone(), identity.node_id.clone());
                 Some(handle)
             }
             Err(e) => {
@@ -854,4 +895,22 @@ fn new_keypair_placeholder() -> String {
 
 async fn gather_load() -> NodeLoad {
     NodeLoad::default()
+}
+
+#[cfg(test)]
+mod address_tests {
+    /// node-secrets#3: which addresses would carry the pairing code over the internet in the clear.
+    #[test]
+    fn plain_http_is_refused_to_the_internet_and_not_at_home() {
+        for clear in ["http://community.example", "http://203.0.113.9:3001", "http://[2001:db8::1]:3001", "http://[::ffff:203.0.113.9]", "http://community.example.:3001"] {
+            assert!(super::sent_in_the_clear(clear), "{clear}");
+        }
+        for fine in [
+            "https://community.example", "http://localhost:3001", "http://127.0.0.1:3001", "http://192.168.1.4:3001", "http://10.0.0.2",
+            "http://100.80.1.2:3001", "http://[::1]:3001", "http://[fd00::1]", "http://[::ffff:10.0.0.2]", "http://wabi:3001", "http://nas.local:3001",
+            "http://box.tail1234.ts.net",
+        ] {
+            assert!(!super::sent_in_the_clear(fine), "{fine}");
+        }
+    }
 }

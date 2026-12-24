@@ -1,18 +1,27 @@
 <script lang="ts">
-	import { onMount, onDestroy, createEventDispatcher } from 'svelte';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
-	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
-	import { themeStore } from '$lib/theme/themeStore';
+	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { isUnsentRow } from '$lib/messageStore';
+	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderHistory, loadLatestHistory, retryHistory, showMessage, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { canPinIn } from '$lib/messagePinAccess';
+	import { canReactToMessages } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
+	import { announcementMenuLimits } from './chat/composerPrivacy';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
+	import { askChoice, askText } from '$lib/ask';
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';
 	import { fetchPromotesForMessage } from '$lib/lorePromoteCache';
+	import { loreControls, type MyLoreAccess } from '$lib/lore/loreAccess';
+	import { myLoreAccess } from '$lib/lore/myLoreAccess';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import {
 		addMessageAttachmentsToAlbum,
 		countMessageAttachments,
@@ -39,7 +48,6 @@
 		type TranslatorSettings
 	} from './message/messageTranslator';
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
-	import ModelViewer3D from './plugins/ModelViewer3D.svelte';
 	import YouTubeWatchEmbed from './plugins/YouTubeWatchEmbed.svelte';
 	import SpotifyControlsEmbed from './plugins/SpotifyControlsEmbed.svelte';
 	import type { BlendImportSettingsPayload } from './plugins/BlendImportSettingsModal.svelte';
@@ -60,9 +68,9 @@
 	import { showToast } from '$lib/toast';
 	import { confirmAction } from '$lib/confirm';
 	import { _, currentLocale } from '$lib/i18n';
+	import { createMessageRowKeys } from '$lib/messageRowKeys';
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
-	import Skeleton from './ui/Skeleton.svelte';
 	import Icon from './ui/Icon.svelte';
 	import { addMediaAlbumItem, createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 	import { retentionClockShouldTick } from '$lib/messageRetentionClock';
@@ -111,18 +119,24 @@
 	import {
 		loadPlaceRegistry
 	} from '$lib/placeRegistry';
+	import { messageLink } from '$lib/messageLinks';
+	import { loadNewerHistory } from '$lib/messagePagination';
+	import { WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
 	import { navigateToRef, type NavRef } from '$lib/navigateToRef';
 	import { openFullMapTab, openMapPanel, openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	export let messages: Message[];
 	export let channelId: string | null = null;
 	export let messageDomScope = '';
+	/** Whose rows these are, when the host reads back page by page (historyView.ts); empty for a room without pages. */
+	export let historyKey = '';
+	/** While searching: show a result among the messages it stands in. */
+	export let onShowResult: ((messageId: string) => void) | null = null;
 	export let onReply: (message: Message) => void = () => {};
 	export let onQuickMention: (message: Message) => void = () => {};
 	export let firstUnreadMessageId: string | null = null;
 	const dispatch = createEventDispatcher();
 	const MESSAGE_RENDER_BATCH = 120;
-	const MESSAGE_RENDER_MAX = 360;
 	const MESSAGE_ANIMATION_BURST_WINDOW_MS = 600;
 	const MESSAGE_ANIMATION_BURST_THRESHOLD = 3;
 	const MESSAGE_ANIMATION_BURST_COOLDOWN_MS = 900;
@@ -326,10 +340,6 @@
 		reactionPickerChannelId = null;
 	}
 
-	function openModelInDedicatedTab(src: string, fileName: string): void {
-		openModelViewport(src, fileName);
-		mobileTabQueue.setActiveTab(MODEL_VIEWPORT_TAB_TOKEN);
-	}
 	function formatTime(timestamp: number): string {
 		const t = Number(timestamp);
 		if (!Number.isFinite(t) || Number.isNaN(new Date(t).getTime())) return '—';
@@ -406,7 +416,8 @@
 		}
 	}
 
-	$: if (browser && activeChannelId) {
+	// Before the list of rooms arrives there is only the stand-in, which the server does not know.
+	$: if (browser && activeChannelId && (activeMessageChannel || activeChannelId !== NO_ROOM_YET)) {
 		const policyValue = activeMessageChannel?.autoDeleteAfter;
 		const policyKey = policyValue === undefined ? 'unset' : policyValue === null ? 'forever' : String(policyValue);
 		const key = `${$activeServerUrl}|${$currentUser?.dbUserId ?? $currentUser?.id ?? ''}|${activeChannelId}|${policyKey}`;
@@ -714,6 +725,8 @@
 		return currentPriority >= minPriority;
 	}
 	function handleContextMenu(event: MouseEvent, message: Message) {
+		// Nothing in this menu works on a message the server does not have; the row has its own buttons.
+		if (isUnsentRow(message)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		// Prefer real coords; fallback for keyboard/actions that lack them
@@ -726,6 +739,8 @@
 		contextMenuMessage = message;
 		contextMenuX = x;
 		contextMenuY = y;
+		// An admin may have switched it since this list was opened, and guests get no news of that.
+		if (loreAvailable && isGuestAccount($currentUser)) myLoreAccess.refresh();
 		// Keep promote badges fresh for the message being inspected.
 		if (shouldFetchPromotes(loreAvailable, message, roomKeep)) void fetchPromotesForMessage(message.id);
 		// Defer open so the same right-click event cannot instantly close the menu
@@ -744,12 +759,15 @@
 		loreAvailable = ok;
 	});
 
-	$: canPromoteToLore =
-		loreAvailable &&
-		['owner', 'admin', 'developer', 'artist'].includes(
-			($currentUser?.highestRole ?? '').toLowerCase()
-		);
+	/** This person's own Lore rights, asked only on a server that has Lore. */
+	let loreAccess: MyLoreAccess = { state: 'loading' };
+	let stopLoreAccess: (() => void) | null = null;
+	$: if (loreAvailable && !stopLoreAccess) stopLoreAccess = myLoreAccess.subscribe((next) => { loreAccess = next; });
+	onDestroy(() => stopLoreAccess?.());
+	$: canPromoteToLore = loreAvailable && loreControls(loreAccess, $currentUser).canPromote;
 
+	// An Announcement channel offers a member only what the server lets them do there.
+	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);
 	// Role reactions: staff link emoji on a message in a shared room to roles.
 	$: canSetRoleReactions =
 		['owner', 'admin'].includes(($currentUser?.highestRole ?? '').toLowerCase()) &&
@@ -865,44 +883,24 @@
 		scopeId: string
 	): Promise<{ id: number; name: string } | null> {
 		const albums = await listMediaAlbums(token, scopeType, scopeId, 200);
-		if (albums.length === 0) {
-			const name = prompt(get(_)('msgl.no_albums'), get(_)('msgl.general'));
-			if (!name || !name.trim()) return null;
-			const created = await createMediaAlbum(token, {
-				scopeType,
-				scopeId,
-				name: name.trim()
-			});
+		const t = get(_);
+		const makeOne = async () => {
+			const name = await askText({ title: t('ask.new_album'), label: t('ask.name'), value: t('msgl.general'), confirm: t('ask.create'), cancel: t('common.cancel') });
+			if (!name) return null;
+			const created = await createMediaAlbum(token, { scopeType, scopeId, name });
 			return { id: created.id, name: created.name };
-		}
-
-		const options = albums
-			.map((album, index) => get(_)('msgl.album_option', { values: { n: index + 1, name: album.name, count: album.itemCount } }))
-			.slice(0, 25)
-			.join('\n');
-		const raw = prompt(
-			get(_)('msgl.choose_album', { values: { options, more: albums.length > 25 ? get(_)('msgl.more_albums') : '' } }),
-			'1'
-		);
-		if (raw === null) return null;
-		const value = raw.trim().toLowerCase();
-		if (value === 'new' || value === 'n') {
-			const name = prompt(get(_)('msgl.enter_new_name'), get(_)('msgl.general'));
-			if (!name || !name.trim()) return null;
-			const created = await createMediaAlbum(token, {
-				scopeType,
-				scopeId,
-				name: name.trim()
-			});
-			return { id: created.id, name: created.name };
-		}
-
-		const index = Number.parseInt(value, 10);
-		if (!Number.isInteger(index) || index < 1 || index > albums.length) {
-			throw new Error(get(_)('msgl.invalid_selection', { values: { count: albums.length } }));
-		}
-		const selected = albums[index - 1];
-		return { id: selected.id, name: selected.name };
+		};
+		if (albums.length === 0) return makeOne();
+		const picked = await askChoice({
+			title: t('ask.choose_album'), cancel: t('common.cancel'),
+			choices: [
+				...albums.map((album) => ({ value: String(album.id), label: album.name, detail: String(album.itemCount) })),
+				{ value: 'new', label: t('ask.new_album_more') }
+			]
+		});
+		if (picked === 'new') return makeOne();
+		const album = albums.find((entry) => String(entry.id) === picked);
+		return album ? { id: album.id, name: album.name } : null;
 	}
 
 	function getAlbumScopeFromCurrentChannel(): { scopeType: MediaAlbumScopeType; scopeId: string } | null {
@@ -920,7 +918,7 @@
 		if (!contextMenuMessage) return;
 		try {
 			const attachmentItems = getMessageAttachmentActionItems(contextMenuMessage);
-			const selectedItems = selectAttachmentActionItems(attachmentItems);
+			const selectedItems = await selectAttachmentActionItems(attachmentItems);
 			if (!selectedItems || selectedItems.length === 0) return;
 			for (const item of selectedItems) {
 				await downloadAttachment(item.fileUrl, item.fileName, item.attachmentEncryption);
@@ -956,7 +954,7 @@
 			contextMenuVisible = false;
 			return;
 		}
-		const selectedItems = selectAttachmentActionItems(attachmentItems);
+		const selectedItems = await selectAttachmentActionItems(attachmentItems);
 		if (!selectedItems || selectedItems.length === 0) {
 			contextMenuVisible = false;
 			return;
@@ -987,7 +985,7 @@
 					const source = selectedItems.find((item) => item.fileUrl === payload.attachmentUrl);
 					const blob = source ? await readAttachmentBlob(source, scope.scopeId) : null;
 					if (!source || !blob) throw new Error('The file could not be read on this device');
-					const uploaded = await uploadAlbumFile(token, galleryFileFrom(blob, source));
+					const uploaded = await uploadAlbumFile(scope.scopeId, galleryFileFrom(blob, source));
 					return addMediaAlbumItem(token, albumId, {
 						attachmentUrl: uploaded.fileUrl,
 						attachmentName: source.fileName,
@@ -1017,7 +1015,7 @@
 	let addToGalleryBusy = false;
 	$: galleryChoices = $channels.filter((channel) => channel.type === 'gallery');
 
-	function handleAddToGallery(): void {
+	async function handleAddToGallery(): Promise<void> {
 		const targetMessage = contextMenuMessage;
 		contextMenuVisible = false;
 		if (!targetMessage) return;
@@ -1032,7 +1030,7 @@
 			return;
 		}
 		const media = galleryAttachmentItems(getMessageAttachmentActionItems(targetMessage));
-		const selected = selectAttachmentActionItems(media);
+		const selected = await selectAttachmentActionItems(media);
 		if (!selected || selected.length === 0) return;
 		galleryTargetItems = selected;
 		galleryTargetPrivate = keepReasonFor(targetMessage, roomKeep) !== null;
@@ -1192,49 +1190,6 @@
 		albumAnnouncementUploadInput?.click();
 	}
 
-	async function uploadAlbumAnnouncementFile(
-		token: string,
-		file: File
-	): Promise<{ fileUrl: string; fileName: string; fileSize: number; mimeType: string | null }> {
-		const formData = new FormData();
-		formData.append('file', file, file.name);
-
-		const response = await fetch(`${getServerUrl()}/api/upload`, {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${token}`
-			},
-			body: formData
-		});
-
-		if (!response.ok) {
-			let detail = '';
-			try {
-				const payload = await response.json();
-				detail = payload?.error || '';
-			} catch {
-				detail = await response.text();
-			}
-			throw new Error(detail || get(_)('branding.upload_failed', { values: { status: response.status } }));
-		}
-
-		const payload = await response.json();
-		const fileUrl = typeof payload?.fileUrl === 'string' ? payload.fileUrl : '';
-		if (!fileUrl) {
-			throw new Error(get(_)('msgl.no_file_url'));
-		}
-
-		return {
-			fileUrl,
-			fileName: typeof payload?.fileName === 'string' ? payload.fileName : file.name,
-			fileSize:
-				typeof payload?.fileSize === 'number' && Number.isFinite(payload.fileSize)
-					? payload.fileSize
-					: file.size,
-			mimeType: file.type || null
-		};
-	}
-
 	async function uploadFilesToAlbumAnnouncement(
 		meta: AlbumAnnouncementMeta,
 		fileList: FileList | File[],
@@ -1277,7 +1232,7 @@
 
 			let addedCount = 0;
 			for (const file of files) {
-				const uploaded = await uploadAlbumAnnouncementFile(token, file);
+				const uploaded = await uploadAlbumFile(scope.scopeId, file);
 				await addMediaAlbumItem(token, targetAlbum.id, {
 					attachmentUrl: uploaded.fileUrl,
 					attachmentName: uploaded.fileName,
@@ -1343,13 +1298,10 @@
 		);
 
 		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(quoteText);
-			} else {
-				window.prompt(get(_)('msgl.copy_quote'), quoteText);
-			}
+			await navigator.clipboard.writeText(quoteText);
 		} catch {
-			window.prompt(get(_)('msgl.copy_quote'), quoteText);
+			// No clipboard here (plain http, or refused): show the text to copy by hand.
+			void askText({ title: get(_)('msgl.copy_quote'), value: quoteText, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
 		} finally {
 			contextMenuVisible = false;
 		}
@@ -1357,15 +1309,12 @@
 
 	async function handleCopyMessageLink(): Promise<void> {
 		if (!contextMenuMessage) return;
-		const deepLink = `${window.location.origin}${window.location.pathname}#channel/${encodeURIComponent(activeChannelId)}/message/${encodeURIComponent(contextMenuMessage.id)}`;
+		const deepLink = messageLink(window.location, activeChannelId, contextMenuMessage.id);
 		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(deepLink);
-			} else {
-				window.prompt(get(_)('msgl.copy_link'), deepLink);
-			}
+			await navigator.clipboard.writeText(deepLink);
 		} catch {
-			window.prompt(get(_)('msgl.copy_link'), deepLink);
+			// No clipboard here (plain http, or refused): show the text to copy by hand.
+			void askText({ title: get(_)('msgl.copy_link'), value: deepLink, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
 		} finally {
 			contextMenuVisible = false;
 		}
@@ -1450,6 +1399,7 @@
 	}
 
 	function openReactionPicker(event: MouseEvent, messageId: string) {
+		if (!canReact) return;
 		event.stopPropagation();
 		recordQuickReactionTelemetry('picker_open');
 		reactionPickerMessageId = messageId;
@@ -1492,6 +1442,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
+	// Guests see reactions but the server refuses theirs.
+	$: canReact = canReactToMessages($currentUser);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
 
@@ -1562,6 +1514,7 @@
 		return userIds.map(getReactionUsername).filter(Boolean).join(', ');
 	}
 	function toggleReaction(messageId: string, emojiId: string, channelId: string = activeChannelId) {
+		if (!canReact) return;
 		const message = messages.find(m => m.id === messageId);
 		if (!message || !message.reactions) {
 			addReaction(channelId, messageId, emojiId);
@@ -1718,7 +1671,8 @@
 	}
 	/** The one attachment URL builder (privacy/remoteMedia.ts): what is rendered is what is gated. */
 	function getFileUrl(fileUrl?: string): string {
-		return resolveAttachmentUrl(fileUrl).url;
+		// Plain: it is handed to other surfaces, which sign it where they show it.
+		return plainUploadUrl(resolveAttachmentUrl(fileUrl).url);
 	}
 
 	function isEncryptedAttachment(attachment: { attachmentEncryption?: { scheme: 'dm-e2ee-v1'; iv: string } }): boolean {
@@ -1811,6 +1765,8 @@
 			setTimeout(() => {
 				highlightedMessageId = null;
 			}, 2000);
+		} else if (historyKey) {
+			showMessage(historyKey, messageId);
 		}
 	}
 	// Extract URLs from message text
@@ -1955,6 +1911,15 @@
 		enlargedImage = imageUrl;
 		currentImageGallery = gallery.length > 0 ? gallery : [imageUrl];
 	}
+	/** The name a file was shared under, for the viewer's title. */
+	function sharedFileName(url: string): string | null {
+		for (const message of messages) {
+			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message.fileName ?? null;
+			const file = message.files?.find((entry) => entry.fileUrl && getFileUrl(entry.fileUrl) === url);
+			if (file) return file.fileName;
+		}
+		return null;
+	}
 	function closeEnlargedImage() {
 		enlargedImage = null;
 		currentImageGallery = [];
@@ -1994,12 +1959,6 @@
 		event.stopPropagation();
 	}
 
-	// Pagination state (client-side archives)
-	let showLoadMore = false;
-	let isLoadingOlder = false;
-	let hasMoreMessages = false;
-	let nextArchivePeriod: string | null = null;
-
 	// Server-side history pagination state
 	let hasMoreServerHistory = false;
 	let isLoadingServerHistory = false;
@@ -2015,23 +1974,9 @@
 	// optimization; a new `messages` array reference must ALWAYS re-filter.
 	let lastRenderSourceMessages: Message[] | null = null;
 
-	// Reactive statements to compute pagination state based on current channel
 	$: {
-		const currentChannelData = $channels.find(ch => ch.id === activeChannelId);
-		showLoadMore = currentChannelData?.persistMessages === true;
-
-		// Client-side archive pagination
-		if (showLoadMore) {
-			const available = $channelAvailableArchives[activeChannelId] || [];
-			const loaded = $channelLoadedArchives[activeChannelId] || new Set();
-			isLoadingOlder = $channelLoadingOlder[activeChannelId] || false;
-			hasMoreMessages = available.length > loaded.size;
-			nextArchivePeriod = available.find(a => !loaded.has(a)) || null;
-		}
-
-		// Server-side history pagination
-		hasMoreServerHistory = $channelHasMoreHistory[activeChannelId] ?? false; // Hidden until server confirms
-		isLoadingServerHistory = $channelHistoryLoading[activeChannelId] || false;
+		hasMoreServerHistory = (historyKey && $channelHasMoreHistory[historyKey]) || false; // Hidden until server confirms
+		isLoadingServerHistory = $channelHistoryLoading[historyKey] || false;
 	}
 	$: if (lastChannelForRenderWindow !== activeChannelId) {
 		lastChannelForRenderWindow = activeChannelId;
@@ -2056,8 +2001,11 @@
 		lastObservedLastMessageId = latestMessageId;
 	}
 	$: {
-		const boundedLimit = Math.min(Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH), MESSAGE_RENDER_MAX);
-		messageRenderLimit = boundedLimit;
+		// The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. Search
+		// results can be longer than that, and a live chat keeps what it has: those show the last ones first.
+		const boundedLimit = historyKey && !onShowResult && messages.length <= WINDOW_ROWS + 2 * WINDOW_SLACK ? messages.length
+			: Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH);
+		messageRenderLimit = Math.max(boundedLimit, MESSAGE_RENDER_BATCH);
 		visibleMessageStart = Math.max(0, messages.length - boundedLimit);
 		const policyChanged = retentionEpochs !== lastRenderRetentionEpochs || activeChannelId !== lastRenderChannelId;
 		const messagesReplaced = messages !== lastRenderSourceMessages;
@@ -2094,6 +2042,9 @@
 		}
 	}
 
+	const keysOfRows = createMessageRowKeys();
+	$: rowKeys = keysOfRows(visibleMessages);
+
 	// Day rules, the unread rule and grouping for the rows actually drawn (§7.17, streamMarks.ts).
 	// They render inside the keyed #each below; keys are untouched.
 	let streamMarks: StreamMark[] = [];
@@ -2120,22 +2071,28 @@
 		return {};
 	}
 
-	// Jump to latest (§8.3): only the channel stage's scroller gets the pill (the DM views draw
-	// their own). Counts rows that arrive while the reader is up in the history. Phones keep
+	// Jump to latest (§8.3): only a channel's scroller gets the pill and the floating day (the DM
+	// views draw their own pill). Counts rows that arrive while the reader is up in the history. Phones keep
 	// Chat.svelte's own jump control there, so the pill stays off in the phone shell (one control).
 	const JUMP_DISTANCE_PX = 240;
 	let streamScroller: HTMLElement | null = null;
+	let inChannel = false;
 	let awayFromLatest = false;
 	let unseenCount = 0;
 	let lastSeenLatestKey = '';
 	let lastSeenCount = 0;
+	/** The room goes on below the last row drawn. */
+	let goesOn = false;
+	let wentOn = false;
+	$: goesOn = ($channelHasNewerHistory[historyKey] ?? false);
+	$: if (goesOn) awayFromLatest = true;
 	function messageKeyOf(message: Message | undefined): string {
 		if (!message) return '';
 		return (message.id && !String(message.id).startsWith('optimistic:') ? message.id : '') || message.clientMessageId || message.id || message.clientNonce || '';
 	}
 	function readStreamScroll(): void {
 		if (!streamScroller) return;
-		awayFromLatest = !isNearMessageBottom(streamScroller, JUMP_DISTANCE_PX);
+		awayFromLatest = !isNearMessageBottom(streamScroller, JUMP_DISTANCE_PX) || goesOn;
 		if (!awayFromLatest) unseenCount = 0;
 		readFloatingDay();
 	}
@@ -2146,7 +2103,7 @@
 	let floatingDay: FloatingDay | null = null;
 	let floatingDayFrame = 0;
 	function readFloatingDay(): void {
-		if (!streamScroller || floatingDayFrame) return;
+		if (!streamScroller || !inChannel || floatingDayFrame) return;
 		floatingDayFrame = requestAnimationFrame(() => {
 			floatingDayFrame = 0;
 			const scroller = streamScroller;
@@ -2174,8 +2131,9 @@
 	}
 	$: if (streamMarks && streamScroller) readFloatingDay();
 	function attachStreamScroller(node: HTMLElement) {
-		const scroller = node.closest<HTMLElement>('.messages');
+		const scroller = node.closest<HTMLElement>('.messages, .dm-messages, .dm-conversation-messages');
 		if (!scroller) return {};
+		inChannel = scroller.matches('.messages');
 		streamScroller = scroller;
 		const onScroll = () => readStreamScroll();
 		scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -2192,15 +2150,19 @@
 	$: {
 		const latestKey = messageKeyOf(messages[messages.length - 1]);
 		if (latestKey !== lastSeenLatestKey) {
-			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount) {
+			// Pages loaded on the way down are not new messages.
+			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount && !goesOn && !wentOn) {
 				unseenCount += messages.length - lastSeenCount;
 			}
 			lastSeenLatestKey = latestKey;
 		}
 		lastSeenCount = messages.length;
+		wentOn = goesOn;
 	}
+	$: newBelow = unseenCount + ($channelMissedMessages[historyKey] || 0);
 	function jumpToLatest(): void {
 		if (!streamScroller) return;
+		if (goesOn) { unseenCount = 0; loadLatestHistory(historyKey); return; }
 		const reduce =
 			document.documentElement.dataset.motion === 'reduce' ||
 			window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -2208,27 +2170,36 @@
 		unseenCount = 0;
 	}
 
-	async function handleLoadMore() {
+	// Reading back, in words: what is loading, and that the beginning is reached.
+	$: historyFailure = $channelHistoryFailed[historyKey];
+	let historyNews = '';
+	let wasLoadingHistory = false;
+	let newsChannelId = '';
+	$: {
+		if (newsChannelId !== activeChannelId) { newsChannelId = activeChannelId; historyNews = ''; wasLoadingHistory = false; }
+		if (awayFromLatest && isLoadingServerHistory) historyNews = $_('messages.pagination.loading');
+		else if (wasLoadingHistory) historyNews = historyFailure ? '' : hasMoreServerHistory ? $_('messages.pagination.loaded') : $_('messages.pagination.beginning');
+		wasLoadingHistory = Boolean(historyNews) && isLoadingServerHistory;
+	}
+	/** The button that loads is gone once the beginning is there: the focus goes on to that. */
+	let olderButton: HTMLButtonElement | null = null;
+	let streamStart: HTMLElement | null = null;
+	let olderHadFocus = false;
+	beforeUpdate(() => { olderHadFocus = Boolean(olderButton) && document.activeElement === olderButton; });
+	afterUpdate(() => { if (olderHadFocus && !olderButton) streamStart?.focus({ preventScroll: true }); });
+
+	function handleLoadMore() {
 		if (!activeChannelId) return;
 		if (visibleMessageStart > 0) {
-			messageRenderLimit = Math.min(MESSAGE_RENDER_MAX, messageRenderLimit + MESSAGE_RENDER_BATCH);
+			messageRenderLimit += MESSAGE_RENDER_BATCH;
 			return;
 		}
 		// Prefer server-side history loading
-		if (hasMoreServerHistory && !isLoadingServerHistory) {
-			loadOlderHistory(activeChannelId);
-		} else if (hasMoreMessages && !isLoadingOlder) {
-			// Fallback to client-side archives
-			await loadOlderMessages(activeChannelId);
-		}
-	}
-
-	// Scroll handler for infinite scroll
-	function handleScroll(e: Event) {
-		const target = e.target as HTMLElement;
-		// Load more when scrolled near the top (within 100px)
-		if (target.scrollTop < 100 && hasMoreServerHistory && !isLoadingServerHistory) {
-			loadOlderHistory(activeChannelId);
+		// Pressed by keyboard it may be far above what is on screen: go there, or nothing seems to happen.
+		olderButton?.scrollIntoView({ block: 'nearest' });
+		if (historyFailure === 'before') retryHistory(historyKey);
+		else if (hasMoreServerHistory && !isLoadingServerHistory) {
+			loadOlderHistory(historyKey);
 		}
 	}
 </script>
@@ -2242,10 +2213,10 @@
 
 <div class="ml-stream" class:messages-pane={standaloneStream} use:attachStreamList>
 {#if canUseDeletionMode && deletionModeEnabled}
-	<div class="moderation-delete-toolbar active" role="region" aria-label={$_('msgl.deletion_active')}>
-		<span class="moderation-delete-dot" aria-hidden="true"></span>
+	<div class="moderation-delete-toolbar" role="region" aria-label={$_('msgl.deletion_active')}>
+		<span class="w-dot w-dot--danger" aria-hidden="true"></span>
 		<span class="moderation-delete-hint">{$_('msgl.deletion_hint')}</span>
-		<button type="button" class="moderation-delete-exit" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
+		<button type="button" class="w-btn w-btn--sm" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
 	</div>
 {/if}
 
@@ -2260,20 +2231,19 @@
 
 <!-- Top of the stream: a quiet "Load older" (skeleton rows while it loads), or the start of the
      channel. Either one takes the free space above, so a short conversation sits on the composer. -->
-{#if visibleMessageStart > 0 || ((hasMoreServerHistory || hasMoreMessages) && messages.length >= 50)}
+{#if historyKey}<span class="sr-only" role="status">{historyNews}</span>{/if}
+{#if visibleMessageStart > 0 || hasMoreServerHistory}
+	<!-- One height in every state, so that nothing moves when loading starts. -->
 	<div class="stream-older">
-		{#if isLoadingServerHistory || isLoadingOlder}
-			<Skeleton variant="message" rows={2} label={$_('messages.pagination.loading')} />
-		{:else}
-			<div class="stream-older__action">
-				<button type="button" class="load-more-btn w-btn w-btn--quiet w-btn--sm" on:click={handleLoadMore}>
-					{visibleMessageStart > 0 ? $_('messages.pagination.show_older_loaded') : $_('messages.pagination.load_older')}
-				</button>
-			</div>
-		{/if}
+		<div class="stream-older__action" role={historyFailure === 'before' ? 'alert' : undefined}>
+			{#if historyFailure === 'before'}<span class="stream-older__failed">{$_('messages.pagination.failed_older')}</span>{/if}
+			<button bind:this={olderButton} type="button" class="load-more-btn w-btn w-btn--quiet w-btn--sm" aria-disabled={isLoadingServerHistory} aria-busy={isLoadingServerHistory} on:click={handleLoadMore}>
+				{isLoadingServerHistory ? $_('messages.pagination.loading') : historyFailure === 'before' ? $_('messages.pagination.try_again') : visibleMessageStart > 0 ? $_('messages.pagination.show_older_loaded') : $_('messages.pagination.load_older')}
+			</button>
+		</div>
 	</div>
 {:else if messages.length > 0}
-	<div class="stream-start">
+	<div class="stream-start" bind:this={streamStart} tabindex="-1">
 		{#if streamChannelName && !activeChannelIsPrivateConversation}
 			<p class="stream-start__kicker">{$_('messages.start_of', { values: { channel: streamChannelName } })}</p>
 			<h2 class="stream-start__title"><span class="stream-start__hash" aria-hidden="true">#</span>{streamChannelName}</h2>
@@ -2284,7 +2254,7 @@
 	</div>
 {/if}
 
-{#each visibleMessages as message, localIndex ((message.id && !String(message.id).startsWith('optimistic:') ? message.id : null) || message.clientMessageId || message.id || message.clientNonce || `__missing_${localIndex}`)}
+{#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
 	{@const author = getUserByMessageAuthor(message)}
 	{@const displayUsername = getMessageDisplayUsername(message, author)}
@@ -2344,12 +2314,15 @@
 			{filteredMessage}
 			{shouldAnimateMessage}
 			{quickReactionEmojis}
+			{canReact}
+			canPin={$canPinIn(activeChannelId, message)}
+			canEdit={roomLimits.canEdit}
+			canRespond={roomLimits.canRespond}
 			isPersonalPinned={isPersonalPinnedMessage(message.id)}
 			{messageAnimation}
 			{gifCaptionStyleClass}
 			deletionCountdownMode={deletionCountdownMode}
 			currentChannel={activeChannelId}
-			themeStore={$themeStore}
 			displayEnhancementSettingsStore={$displayEnhancementSettingsStore}
 			chatFilterStore={$chatFilterStore}
 			quickReactionSettingsStore={$quickReactionSettingsStore}
@@ -2388,7 +2361,6 @@
 			onImageContextMenu={handleImageContextMenu}
 			onDownloadAttachment={downloadAttachment}
 			onOpenBlendImportSettings={openBlendImportSettings}
-			onOpenModelInDedicatedTab={openModelInDedicatedTab}
 			onOpenMapPanel={openMapPanel}
 			onOpenFullMapTab={openFullMapTab}
 			onOpenPreferredMapSurface={openPreferredMapSurface}
@@ -2407,19 +2379,37 @@
 			onHandleUsernameClick={handleUsernameClick}
 			onHandleUsernameContextMenu={handleUsernameContextMenu}
 			onHandleAlbumAnnouncementKeydown={handleAlbumAnnouncementKeydown}
+			quoteCanLoad={Boolean(historyKey)}
 		/>
+		{#if onShowResult}
+			<div class="stream-older__action stream-older__action--result">
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {messageText.slice(0, 60)}</span></button>
+			</div>
+		{/if}
 	{/if}
 {/each}
 
+{#if (goesOn || historyFailure === 'after' || historyFailure === 'latest') && !onShowResult}
+	{@const failed = historyFailure === 'after' || historyFailure === 'latest'}
+	<div class="stream-older stream-older--newer">
+		<div class="stream-older__action" role={failed ? 'alert' : undefined}>
+			{#if failed}<span class="stream-older__failed">{$_('messages.pagination.failed_newer')}</span>{/if}
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-disabled={isLoadingServerHistory} aria-busy={isLoadingServerHistory} on:click={() => failed ? retryHistory(historyKey) : loadNewerHistory(historyKey)}>
+				{isLoadingServerHistory ? $_('messages.pagination.loading') : failed ? $_('messages.pagination.try_again') : $_('messages.pagination.load_newer')}
+			</button>
+		</div>
+	</div>
+{/if}
+
 <div class="stream-jump" use:attachStreamScroller>
-	{#if awayFromLatest && visibleMessages.length > 0 && !$isMobile}
+	{#if inChannel && awayFromLatest && visibleMessages.length > 0 && !$isMobile}
 		<button
 			type="button"
 			class="stream-jump__btn"
-			aria-label={unseenCount > 0 ? $_('messages.jump_latest_label', { values: { count: unseenCount } }) : $_('messages.jump_latest')}
+			aria-label={newBelow > 0 ? $_('messages.jump_latest_label', { values: { count: newBelow } }) : $_('messages.jump_latest')}
 			on:click={jumpToLatest}
 		>
-			<span>{unseenCount > 0 ? $_('messages.jump_latest_new', { values: { count: unseenCount } }) : $_('messages.jump_latest')}</span>
+			<span>{newBelow > 0 ? $_('messages.jump_latest_new', { values: { count: newBelow } }) : $_('messages.jump_latest')}</span>
 			<Icon name="chevDown" size={16} />
 		</button>
 	{/if}
@@ -2463,6 +2453,7 @@
 	{blendImportFileName}
 	{blendImportSubmitting}
 	{currentImageGallery}
+	{sharedFileName}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
 	personalPinsEnabled={$displayEnhancementSettingsStore.personalPinsEnabled}
 	{isOwnMessage}
@@ -2476,22 +2467,24 @@
 	}}
 	{handleReactionSelect}
 	{closeReactionPicker}
-	handlePromoteToLore={canPromoteToLore ? handlePromoteToLore : undefined}
+	canEdit={roomLimits.canEdit}
+	canRespond={roomLimits.canRespond}
+	handlePromoteToLore={canPromoteToLore && roomLimits.canPromote ? handlePromoteToLore : undefined}
 	handleRoleReactions={canSetRoleReactions ? handleRoleReactions : undefined}
 	{handleEdit}
 	{handleDelete}
-	{handlePin}
+	handlePin={contextMenuMessage && $canPinIn(activeChannelId, contextMenuMessage) ? handlePin : undefined}
 	{handleReply}
 	{handleQuickMention}
 	{handleTogglePersonalPin}
 	{handleDownload}
-	{handleAddToAlbum}
+	handleAddToAlbum={roomLimits.canPromote ? handleAddToAlbum : undefined}
 	{handleAddToGallery}
 	albumsAgreed={roomAlbumsOpen}
 	{handleCopyQuote}
 	{handleCopyMessageLink}
 	{handleForward}
-	{handleAddReaction}
+	handleAddReaction={canReact ? handleAddReaction : undefined}
 	{handleTranslate}
 	{confirmDeleteMessage}
 	{queueBlendImport}
@@ -2526,56 +2519,20 @@
 	.moderation-delete-toolbar {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2, 8px);
-		margin: var(--space-2, 8px) var(--space-4, 16px);
-		padding: var(--space-2, 8px) var(--space-3, 12px);
-		border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 42%, transparent);
-		border-radius: var(--radius-lg, 12px);
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, var(--bg-secondary, #171a2d));
-		color: var(--text-primary, #fff);
-		font-size: var(--font-size-sm, 13px);
+		gap: 10px;
 		width: fit-content;
+		margin: 8px var(--w-gutter);
+		padding: 6px 6px 6px 12px;
+		border: var(--w-bw) solid color-mix(in srgb, var(--w-danger) 45%, transparent);
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--w-danger) 7%, var(--w-bg));
+		color: var(--w-text);
+		font: var(--w-t-small);
 	}
-
-	.moderation-delete-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--color-danger, #ef4444);
-		flex-shrink: 0;
-		animation: moderation-delete-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes moderation-delete-pulse {
-		0%, 100% { opacity: 1; }
-		50% { opacity: 0.35; }
-	}
-
-	.moderation-delete-exit {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: 26px;
-		padding: 0 var(--space-3, 12px);
-		border: 1px solid color-mix(in srgb, var(--border, #2f3450) 86%, transparent);
-		border-radius: var(--radius-md, 8px);
-		background: var(--surface-button, rgba(255, 255, 255, 0.06));
-		color: var(--text-primary, #fff);
-		font-size: var(--font-size-xs, 12px);
-		font-weight: 700;
-		cursor: pointer;
-		flex-shrink: 0;
-	}
-
-	.moderation-delete-exit:hover {
-		border-color: color-mix(in srgb, var(--color-danger, #ef4444) 52%, transparent);
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 18%, transparent);
-	}
-
 	.moderation-delete-hint {
 		min-width: 0;
-		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 </style>

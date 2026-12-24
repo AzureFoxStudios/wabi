@@ -1,3 +1,5 @@
+import { replacementUrl, shownUrl, signedUploadUrl } from '../fileLinks/uploadLinkStore';
+import { isWaiting } from '../fileLinks/uploadLinks';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
 import type { BBox, Handle } from './coords';
@@ -8,6 +10,7 @@ import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { strokeWidthAt } from './tools';
 import { renderMathToCanvas } from './mathRender';
+import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
 import { renderRasterLayer } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont } from './textMetrics';
 import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
@@ -70,9 +73,19 @@ export function preloadImage(src: string): HTMLImageElement {
 	let img = imageCache.get(src);
 	if (!img) {
 		img = new Image();
+		img.addEventListener('load', pictureLoaded);
 		if (!isProtectedWhiteboardImage(src)) {
-			img.crossOrigin = 'anonymous';
-			img.src = src;
+			const picture = img;
+			picture.crossOrigin = 'anonymous';
+			// Not in the page, so nothing else gives it a new link when one is needed.
+			let tries = 0;
+			picture.addEventListener('error', () => {
+				if ((tries += 1) > 5) return;
+				void replacementUrl(picture.src).then((next) => { if (next) picture.src = next; });
+			});
+			const now = shownUrl(src);
+			if (isWaiting(now)) void signedUploadUrl(src).then((url) => { picture.src = url; });
+			else picture.src = now;
 		}
 		imageCache.set(src, img);
 	}
@@ -443,8 +456,9 @@ export function renderLayersWithBlend(
 		// reuse the cached bitmap. Layer opacity is also absent (applied at
 		// composite), so the opacity slider recomposites without re-rasterizing.
 		// The font epoch folds in async custom-font loads: text elements' updatedAt
-		// do not change when their font finishes loading, but their raster must.
-		const contentKey = `${blendMode}:${dpr}:${getFontEpoch()}|${els
+		// do not change when their font finishes loading, but their raster must. So does the
+		// picture epoch for an image or a formula that arrives late.
+		const contentKey = `${blendMode}:${dpr}:${getFontEpoch()}:${getPictureEpoch()}|${els
 			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}`)
 			.join('|')}`;
 

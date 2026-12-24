@@ -10,7 +10,6 @@
 	import '../styles/controls-kit.css';
 	import '../styles/stage-skin.css';
 	import '../styles/settings-skin.css';
-	import '../styles/admin-skin.css';
 	import '../styles/modal-skin.css';
 	import '../styles/panels-skin.css';
 	import '../styles/desktop-shell.css';
@@ -31,13 +30,16 @@
 	import { initRelaySelector } from '$lib/relaySelector';
 	import { startupMark, startupMeasure } from '$lib/startupProfiler';
 	import { initEmojis } from '$lib/emoji-store';
-	import AmbientBackground from '$lib/effects/AmbientBackground.svelte';
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
-	import { startSocketErrorToasts, socketToasts, pushSocketToast } from '$lib/socketErrorToasts';
+	import { startSocketErrorToasts } from '$lib/socketErrorToasts';
+	import { toast } from '$lib/toast';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
+	import { whenPageIsQuiet } from '$lib/pwa/quietPage';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
+	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
 		applyWabiNavTarget,
 		consumeWabiNavFromLocation,
@@ -52,7 +54,7 @@
 	initI18n();
 	startSocketErrorToasts();
 	// A screen loaded on demand that cannot be fetched used to fail without a word.
-	startFailedScreenLoadNotice(() => pushSocketToast('screen-load', get(_)('main_layout.screen_load_failed')));
+	startFailedScreenLoadNotice(() => toast(get(_)('main_layout.screen_load_failed'), { tone: 'error' }));
 
 	// The document shell covers every URL, but only the workspace page owns
 	// session/bootstrap readiness. Reveal standalone pages and route errors
@@ -66,6 +68,7 @@
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;
 let onlineHandler: (() => void) | null = null;
 let cleanupInstallPrompt: (() => void) | null = null;
+let cleanupUploadKeeper: (() => void) | null = null;
 let cleanupSwNav: (() => void) | null = null;
 let cleanupMobileShell: (() => void) | null = null;
 let cleanupSwUpdate: (() => void) | null = null;
@@ -196,6 +199,7 @@ function isLocalPreviewHost(): boolean {
 
 	onMount(async () => {
 		startupMark('layout:onMount:start');
+		cleanupUploadKeeper = startUploadKeeper();
 		if (isShowcaseMode()) { initEmojis(); return; }
 
 		cleanupInstallPrompt = startInstallPromptCapture();
@@ -247,7 +251,6 @@ function isLocalPreviewHost(): boolean {
 				console.warn('Failed to clear local preview service workers:', error);
 			}
 		} else if (import.meta.env.PROD && 'serviceWorker' in navigator && !isRunningInTauri()) {
-			startupMark('layout:sw:register:start');
 			let hadController = Boolean(navigator.serviceWorker.controller);
 			let registrationForChecks: ServiceWorkerRegistration | null = null;
 			const onControllerChange = () => {
@@ -267,7 +270,10 @@ function isLocalPreviewHost(): boolean {
 				window.removeEventListener('focus', checkForUpdate);
 				document.removeEventListener('visibilitychange', checkForUpdate);
 			};
-			navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`).then((registration) => {
+			void whenPageIsQuiet().then(() => {
+				startupMark('layout:sw:register:start');
+				return navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`);
+			}).then((registration) => {
 				console.log('✅ Service Worker registered:', registration);
 				registrationForChecks = registration;
 				checkForUpdate();
@@ -317,6 +323,7 @@ function isLocalPreviewHost(): boolean {
 	});
 
 	onDestroy(() => {
+		cleanupUploadKeeper?.();
 		if (cleanupInstallPrompt) {
 			cleanupInstallPrompt();
 			cleanupInstallPrompt = null;
@@ -361,7 +368,6 @@ function isLocalPreviewHost(): boolean {
 <svelte:window on:keydown={handlePaletteShortcut} on:keydown|capture={bufferPaletteKey} />
 
 <DesktopTitlebar />
-<AmbientBackground />
 <div class="app-content-layer">
 	<ConnectionBadge />
 
@@ -374,18 +380,14 @@ function isLocalPreviewHost(): boolean {
 	<SyncLoadingOverlay />
 
 	{#if pwaUpdateReady}
-		<div class="pwa-update-banner" role="region" aria-label={$_('layout.update_aria')}>
-			<div><strong>{$_('layout.update_title')}</strong><span>{$_('layout.update_text')}</span></div>
-			<button type="button" on:click={reloadUpdatedApp}>{$_('community_roles.reload')}</button>
-			<button type="button" class="pwa-update-later" aria-label={$_('layout.dismiss_aria')} on:click={() => (pwaUpdateReady = false)}>{$_('layout.later')}</button>
-		</div>
-	{/if}
-
-	{#if $socketToasts.length}
-		<div class="socket-toast-stack" role="status" aria-live="polite">
-			{#each $socketToasts as t (t.id)}
-				<div class="socket-toast">{t.message}</div>
-			{/each}
+		<div class="w-notice w-notice--info pwa-update" role="region" aria-label={$_('layout.update_aria')}>
+			<Icon name="refresh" />
+			<p class="w-notice__title">{$_('layout.update_title')}</p>
+			<p class="w-notice__text">{$_('layout.update_text')}</p>
+			<div class="w-notice__actions">
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => (pwaUpdateReady = false)}>{$_('layout.later')}</button>
+				<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={reloadUpdatedApp}>{$_('community_roles.reload')}</button>
+			</div>
 		</div>
 	{/if}
 
@@ -407,52 +409,16 @@ function isLocalPreviewHost(): boolean {
 		position: relative;
 		z-index: 1;
 	}
-	.socket-toast-stack {
+	.pwa-update {
 		position: fixed;
-		right: 16px;
-		bottom: 16px;
-		z-index: 9999;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		max-width: min(360px, calc(100vw - 32px));
-		pointer-events: none;
-	}
-	.socket-toast {
-		background: rgba(15, 23, 42, 0.94);
-		color: #f8fafc;
-		border: 1px solid rgba(248, 113, 113, 0.45);
-		border-radius: 10px;
-		padding: 10px 14px;
-		font-size: 13px;
-		line-height: 1.35;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-	}
-	.pwa-update-banner {
-		position: fixed;
-		z-index: 10000;
+		z-index: var(--z-floating-ui, 2250);
 		top: calc(env(safe-area-inset-top, 0px) + 12px);
 		left: 12px;
 		right: 12px;
 		max-width: 520px;
 		margin: 0 auto;
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 12px;
-		border: 1px solid var(--border-subtle);
-		border-radius: 14px;
-		background: var(--surface-raised);
-		color: var(--text-heading);
-		box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-	}
-	.pwa-update-banner div { display: grid; gap: 2px; min-width: 0; flex: 1; }
-	.pwa-update-banner span { color: var(--text-secondary); font-size: 0.78rem; }
-	.pwa-update-banner button { min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--accent-primary-color); color: var(--text-on-accent); font: inherit; font-weight: 700; cursor: pointer; }
-	.pwa-update-banner .pwa-update-later { background: transparent; color: var(--text-secondary); }
-	@media (max-width: 480px) {
-		.pwa-update-banner { align-items: stretch; flex-wrap: wrap; }
-		.pwa-update-banner div { flex-basis: 100%; }
-		.pwa-update-banner button { flex: 1; }
+		background: var(--w-bg2);
+		border-color: var(--w-line-strong);
+		box-shadow: var(--w-shadow);
 	}
 </style>

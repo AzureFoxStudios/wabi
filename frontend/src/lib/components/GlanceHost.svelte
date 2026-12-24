@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
  import { onMount } from 'svelte';
+ import { embedsBlocked } from '$lib/desktopEmbeds';
+ import EmbedNotice from './EmbedNotice.svelte';
  import { glanceMediaKind } from '$lib/glanceTarget';
  import { glance, closeGlance, openGlance, openWebsiteGlance } from '$lib/glance';
  import { navigateToRef } from '$lib/navigateToRef';
@@ -48,7 +51,7 @@
      if (active) { Component = module.default; props = {channelId: id, previewWorkId: ref.kind === 'gallery_work' ? ref.workId : undefined, preview: true}; }
     } else if (kind === 'lore') {
      const module = await import('./lore/LoreProjectWorkspace.svelte');
-     if (active) { Component = module.default; props = {channelKey: id, projectName: channel?.name || 'Lore', serverUrl: getServerUrl(), accountId: String($currentUser?.dbUserId ?? ''), roleName: $currentUser?.highestRole || '', compactHeader: true, preview: true, initialFilePath: ref.kind === 'lore_file' ? ref.filePath : undefined}; }
+     if (active) { Component = module.default; props = {channelKey: id, projectName: channel?.name || 'Lore', serverUrl: getServerUrl(), accountId: String($currentUser?.dbUserId ?? ''), compactHeader: true, preview: true, initialFilePath: ref.kind === 'lore_file' ? ref.filePath : undefined}; }
     } else if (kind === 'text') {
      joinChannel(id);
      const module = await import('./MessageList.svelte');
@@ -107,11 +110,12 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} />{:else}<Component {...props} />{/if}{/key}
     {:else if $glance && 'url' in $glance}
-     {#if mediaKind === 'image'}<div class="glance-media"><img src={$glance.url} alt={title} onerror={() => error = $_('glance.err_image')} /></div>
-     {:else if mediaKind === 'video'}<div class="glance-media"><video src={$glance.url} controls aria-label={title} onerror={() => error = $_('glance.err_video')}></video></div>
-     {:else if mediaKind === 'audio'}<div class="glance-media"><audio src={$glance.url} controls aria-label={title} onerror={() => error = $_('glance.err_audio')}></audio></div>
+     {#if mediaKind === 'image'}<div class="glance-media"><img src={shownUrl($glance.url)} alt={title} onerror={() => error = $_('glance.err_image')} /></div>
+     {:else if mediaKind === 'video'}<div class="glance-media"><video src={shownUrl($glance.url)} controls aria-label={title} onerror={() => error = $_('glance.err_video')}></video></div>
+     {:else if mediaKind === 'audio'}<div class="glance-media"><audio src={shownUrl($glance.url)} controls aria-label={title} onerror={() => error = $_('glance.err_audio')}></audio></div>
+     {:else if embedsBlocked()}<div class="glance-notice"><EmbedNotice name={new URL($glance.url).hostname} href={$glance.url} /></div>
      {:else}<p class="website-note">{$_('glance.website_note')}</p>
-      <iframe title={$_('glance.iframe_title', { values: { title } })} src={$glance.url} sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+      <iframe title={$_('glance.iframe_title', { values: { title } })} src={shownUrl($glance.url)} sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
      {/if}
 
     {/if}
@@ -128,6 +132,7 @@
  button{border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1));background:var(--w-raise);color:var(--w-text);padding:8px 12px;cursor:pointer;}button:focus-visible{outline:2px solid var(--accent-primary);}
  .glance-page{position:relative;flex:1;min-height:0;overflow:auto;background:var(--w-bg2);border:1px solid var(--w-line-strong);border-radius:calc(14px * var(--w-rs, 1));box-shadow:0 20px 70px rgba(0,0,0,.4);}
  .glance-page>p{padding:16px;}iframe{width:100%;height:calc(100% - 60px);border:0;background:white;}.website-note,footer span{font-size:.8rem;color:var(--w-mute);}
+ .glance-notice{padding:16px;}
  .glance-media{display:grid;place-items:center;min-height:100%;padding:16px;box-sizing:border-box;}.glance-media img,.glance-media video{max-width:100%;max-height:65dvh;object-fit:contain;}.glance-media audio{width:min(100%,600px);}
  .glance-page :global(.lightbox-backdrop){position:absolute;z-index:1;}
  @media(max-width:600px){.glance-dialog{height:90dvh;}footer span{display:none;}footer{justify-content:flex-end;}}

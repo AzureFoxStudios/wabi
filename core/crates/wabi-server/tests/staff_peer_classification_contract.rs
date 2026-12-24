@@ -45,18 +45,24 @@ const TOKENS: &[&str] = &[
     "may_lift_block(",
     "may_change_keys(",
     "require_bypass_rank(",
+    "may_move_run(",
+    "member_timeout_access(",
+    "member_timeout_lift_check(",
+    "staff_refusal_or_peer(",
+    "take_out_as_staff(",
 ];
 
 /// (file relative to src, enclosing fn, token, class). One row per call.
 const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/admin.rs", "clear_payment_block", "may_lift_block(", Strict),
     ("api/admin.rs", "create_payment_block", "may_act_on(", Strict),
-    ("api/admin.rs", "reset_user_password", ".outranks(", Strict),
+    ("api/admin.rs", "may_reset_password_of", ".outranks(", Strict),
     ("api/admin.rs", "revoke_upload", ".outranks(", Strict),
     ("api/admin.rs", "revoke_user", ".outranks(", Strict),
     ("api/ai_tools.rs", "member_may_write", "require_bypass_rank(", Strict),
     ("api/albums.rs", "delete_album", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/albums.rs", "delete_item", "require_author_or_moderator(", Strict),
+    ("api/albums.rs", "reorder_items", "require_author_or_moderator(", Strict),
     ("api/boosters.rs", "policy", ".outranks(", Strict),
     ("api/boosters.rs", "stop", ".outranks(", Strict),
     ("api/forum.rs", "can_moderate", ".outranks(", Wrapper),
@@ -82,6 +88,11 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/lore.rs", "lore_rank_refuses", ".staff_rank(", Strict),
     ("api/lore.rs", "lore_rank_refuses", "lore_rank_refuses(", Def),
     ("api/lore.rs", "revoke_connect_token", "lore_rank_refuses(", Strict),
+    // Taking another admin's AI out of a room, and whether the screen offers it.
+    ("api/member_ai.rs", "remove_from_room", "take_out_as_staff(", Peer("RemoveAiFromRoom")),
+    ("api/member_ai.rs", "take_out_as_staff", "staff_refusal_or_peer(", Wrapper),
+    ("api/member_ai.rs", "take_out_as_staff", "take_out_as_staff(", Def),
+    ("api/room_ai_accounts.rs", "accounts", "staff_refusal_or_peer(", Peer("RemoveAiFromRoom")),
     ("api/payments/access.rs", "may_act_on", ".outranks_with_owner(", Strict),
     ("api/payments/access.rs", "may_act_on", "may_act_on(", Def),
     ("api/payments/access.rs", "may_lift_block", "may_act_on(", Strict),
@@ -91,14 +102,35 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/payments/intents.rs", "confirm_intent", "may_act_on(", Strict),
     ("api/payments/intents.rs", "reject_intent", "may_act_on(", Strict),
     ("api/project_runs.rs", "control", ".outranks(", Strict),
+    // Sending a request on to another bot (question 32): strict, no peer switch.
+    ("api/project_runs.rs", "control", "may_move_run(", Strict),
+    ("api/project_runs.rs", "list", "may_move_run(", Strict),
+    ("api/project_runs.rs", "may_move_run", ".outranks(", Strict),
+    ("api/project_runs.rs", "may_move_run", "may_move_run(", Def),
     ("api/project_runs.rs", "step", "require_bypass_rank(", Strict),
     ("api/server_center.rs", "add_staff_comment", ".outranks(", Strict),
-    ("api/server_center.rs", "apply_report_action", ".outranks(", Strict),
+    ("api/server_center.rs", "apply_report_action", ".outranks(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "apply_report_action", ".outranks_or_peer(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "apply_report_action", "staff_refusal_or_peer(", Peer("ChannelRestriction")),
     ("api/server_center.rs", "commit_member_roles", ".outranks(", Strict),
+    // Seeing and ending a member's timeouts, from a report or a profile.
+    ("api/server_center.rs", "apply_report_action", "member_timeout_lift_check(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "get_member_timeouts", "member_timeout_access(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "get_member_timeouts", "member_timeout_lift_check(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "lift_member_timeouts", "member_timeout_access(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "lift_member_timeouts", "member_timeout_lift_check(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "member_timeout_access", ".outranks(", Wrapper),
+    ("api/server_center.rs", "member_timeout_access", ".outranks_or_peer(", Wrapper),
+    ("api/server_center.rs", "member_timeout_access", "staff_refusal_or_peer(", Wrapper),
+    ("api/server_center.rs", "member_timeout_access", "member_timeout_access(", Def),
+    ("api/server_center.rs", "member_timeout_lift_check", "member_timeout_access(", Wrapper),
+    ("api/server_center.rs", "member_timeout_lift_check", "member_timeout_lift_check(", Def),
     ("api/server_center.rs", "put_community_roles", ".outranks(", Strict),
     ("api/server_center.rs", "put_community_roles", ".outranks(", Strict),
     ("api/server_center.rs", "put_member_roles", ".outranks(", Strict),
     ("api/server_center.rs", "put_reaction_roles", ".outranks(", Strict),
+    // A threshold, not a power over somebody: how word filters treat staff.
+    ("api/server_center.rs", "safety_treatment", ".staff_rank(", Strict),
     ("api/server_center.rs", "update_report_status", ".outranks(", Strict),
     ("api/service_access.rs", "admin_save", ".outranks(", Strict),
     ("api/service_access.rs", "admin_save", ".outranks(", Strict),
@@ -122,6 +154,11 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     // Moved out of require_announcement_poster (564a1ad), unchanged: a rank >= 1
     // threshold, no peer switch; a held bot credential ranks 0 without this call.
     ("channel_access.rs", "announcement_poster", ".staff_rank(", Strict),
+    // An AI account ranks as its keeper. The peer switch reaches another admin's
+    // AI only through the second one.
+    ("member_ai.rs", "staff_refusal", ".outranks(", Strict),
+    ("member_ai.rs", "staff_refusal_or_peer", ".outranks_or_peer(", Wrapper),
+    ("member_ai.rs", "staff_refusal_or_peer", "staff_refusal_or_peer(", Def),
     ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
     ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks_or_peer(", Peer("VoiceModeration")),
@@ -135,6 +172,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks_or_peer(", Peer("CommunityContent")),
     ("socketio/messages.rs", "on_delete_message", ".outranks(", Peer("CommunityContent")),
     ("socketio/messages.rs", "on_delete_message", ".outranks_or_peer(", Peer("CommunityContent")),
+    ("socketio/messages.rs", "may_erase_files", ".outranks(", Strict),
     ("socketio/voice_channels.rs", "on_voice_channel_kick", "voice_moderator_outranks(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "on_voice_deafen", ".outranks(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "on_voice_deafen", "voice_moderator_outranks(", Peer("VoiceModeration")),
@@ -149,6 +187,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", "voice_moderator_outranks(", Def),
     ("socketio/wiring_handlers.rs", "handle_admin_ban_user", ".outranks(", Strict),
     ("socketio/wiring_handlers.rs", "handle_admin_unban_user", ".outranks(", Strict),
+    // Only the switch allows it, and the target is banned: that stays with the owner.
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks_or_peer(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_assign_role", ".staff_rank(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_delete_emoji", ".outranks(", Strict),
@@ -169,6 +209,10 @@ const PEER_WRAPPERS: &[&str] = &[
     "voice_relocation_allowed",
     "can_moderate",
     "require_author_or_moderator",
+    "member_timeout_access",
+    "member_timeout_lift_check",
+    "staff_refusal_or_peer",
+    "take_out_as_staff",
 ];
 
 /// The rank primitives in state.rs, which take no `peer` argument.
@@ -589,7 +633,9 @@ fn the_switch_reader_is_called_only_from_the_peer_form_and_startup() {
     }
     found.sort();
     let mut expected = vec![
-        ("startup.rs".to_string(), "run_with_modules".to_string(), false),
+        // Admin › Rules overview shows the switch and decides nothing with it.
+        ("api/server_rules.rs".to_string(), "read_rules".to_string(), false),
+        ("startup.rs".to_string(), "serve".to_string(), false),
         ("state.rs".to_string(), "admin_peer_actions_granted".to_string(), true),
         ("state.rs".to_string(), "outranks_or_peer".to_string(), false),
     ];

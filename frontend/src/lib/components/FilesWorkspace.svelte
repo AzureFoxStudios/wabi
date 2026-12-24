@@ -19,7 +19,10 @@
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { currentChannel, channels, type Channel } from '$lib/socket';
+	import { currentChannel, channels, currentUser, type Channel } from '$lib/socket';
+	import { getAuthToken } from '$lib/authSession';
+	import { loreControls } from '$lib/lore/loreAccess';
+	import { myLoreAccess } from '$lib/lore/myLoreAccess';
 	import { parseLoreChannelId, type LoreRepo, type LoreFileInfo } from '$lib/api/lore';
 	import {
 		createFilesWorkspaceSession,
@@ -222,7 +225,7 @@
 	let selectedSpace = $derived(selectedChannelId !== null ? spaces[selectedChannelId ?? -1] ?? null : null);
 	let mirror = $derived(mirrorInfo(selectedSpace?.class));
 	let isMirror = $derived(mirror !== null);
-	let canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror);
+	let canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && loreControls($myLoreAccess, $currentUser, { mirror: isMirror }).canStage);
 
 	let spaceOptions = $derived(
 		Object.values(spaces)
@@ -402,7 +405,7 @@
 		if (list.length) handleUploadFiles(list);
 	}
 
-	let canDrop = $derived(!isMirror && !scopeAll);
+	let canDrop = $derived(canUpload);
 
 	function onDragOver(e: DragEvent) {
 		if (!canDrop) return;
@@ -865,10 +868,10 @@
 	/* ---------- notices and states: where the action was ---------- */
 	.files-notices {
 		flex: none;
-		padding: 12px 16px 0;
+		padding: 12px var(--w-gutter) 0;
 	}
 	.files-pad {
-		padding: 16px;
+		padding: 16px var(--w-gutter);
 	}
 	.files-notices :global(.w-notice) {
 		margin: 0;

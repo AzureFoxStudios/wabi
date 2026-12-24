@@ -87,12 +87,14 @@ function reportLeaveFailure(room: string, error: unknown): void {
  * Leave one call. `room` names it in the failure toast. Returns false when nothing was left
  * (the session changed, or the recording guard was declined).
  */
-export function leaveCall(session: CallSession, room = ''): boolean {
-	if (callSessionManager.get(session.id)?.joinedAt !== session.joinedAt) return false;
-	const socket = getSocket();
+export async function leaveCall(session: CallSession, room = ''): Promise<boolean> {
+	const current = () => callSessionManager.get(session.id)?.joinedAt === session.joinedAt;
+	if (!current()) return false;
 	// Recording leave-guard (2026-08-27): leaving must never silently kill an
 	// active recording — confirm first, then stop+save via the guard.
-	if (!confirmLeaveWhileRecording()) return false;
+	// The call may have ended while the question was open.
+	if (!(await confirmLeaveWhileRecording()) || !current()) return false;
+	const socket = getSocket();
 	if (session.kind === 'channel') {
 		leaveVoiceChannel(socket, session.channelId ?? session.id).catch((error) => reportLeaveFailure(room, error));
 		return true;
@@ -175,10 +177,10 @@ export function cameraOff(): void {
 }
 
 /** Leave every connected call (channels + DM/group). */
-export function leaveAllCalls(): void {
+export async function leaveAllCalls(): Promise<void> {
+	if (!getSocket() || !(await confirmLeaveWhileRecording())) return;
 	const socket = getSocket();
 	if (!socket) return;
-	if (!confirmLeaveWhileRecording()) return;
 	const sessions = callSessionManager.list();
 	let endedCall = false;
 	for (const session of sessions) {

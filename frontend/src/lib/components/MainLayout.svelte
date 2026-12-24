@@ -7,11 +7,15 @@
 	import { fly } from 'svelte/transition';
 	import GamesHost from '$lib/games/GamesHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
+	import { openOwnerSetup } from '$lib/adminNavigationState';
+	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
-	import { dockCanPin, endPeek, peekHeld, peekRequested } from '$lib/layoutStoreRightPanel';
+	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
+	import { startMessageLinks } from '$lib/messageLinks';
+	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
 	import { fetchPluginInventory } from '$lib/addonInventory';
@@ -24,16 +28,16 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import ServerSwitcherPanel from '$lib/components/ServerSwitcherPanel.svelte';
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
+	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
+	import { accountTokenSubject } from '$lib/apiRequest';
 	import FollowingFeed from '$lib/components/FollowingFeed.svelte';
 	import NotificationsCenter from '$lib/components/NotificationsCenter.svelte';
 	import { friendships, startFriendshipSync } from '$lib/friendships';
 	import { remoteFriendRequests, startRemoteFriendRequestPoller } from '$lib/crossServerFriendRequests';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { NOTIFICATIONS_ADDON_ID } from '$lib/notificationsWorkspace';
-	import { getDmDirectoryKey } from '$lib/dmUserDirectory';
-	import { findExistingDmChannel } from '$lib/dmConversations';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
@@ -43,13 +47,13 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
-	import { channelUnreadCounts, channels, currentChannel, currentUser, users, createDM, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
-	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
+	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
+	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, isMuted, toggleMute, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-import { _ } from '$lib/i18n';
+import { _, currentLocale } from '$lib/i18n';
 import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { playNotificationSound } from '$lib/notifications';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
@@ -57,7 +61,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
 	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
-	import { NOTES_ADDON_ID } from '$lib/notesWorkspace';
+	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
 	import {
 		getServerScopedUserKey,
@@ -69,9 +73,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { savedServerRailItems } from '$lib/savedServers';
 	import { desktopServerRailPinned } from '$lib/serverNavigationPreference';
 	import { isDesktopTauri } from '$lib/tauri-platform';
-	// N1: floating QuickScratchpad
-	import { quickScratchpadOpen, closeQuickScratchpad } from '$lib/notesStore';
-	import QuickScratchpad from '$lib/components/QuickScratchpad.svelte';
+	import { toggleScratchpad } from '$lib/scratchpadPanel';
 	import InstallAppBanner from '$lib/components/pwa/InstallAppBanner.svelte';
 	import {
 		formatMobileUnreadBadge,
@@ -90,6 +92,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import MobileNav from '$lib/components/MobileNav.svelte';
 	import YouPage from '$lib/components/YouPage.svelte';
 	import type { SettingsRequest } from '$lib/components/settings/settingsFrame';
+	import { VOICE_REMOVED_EVENT, voiceRemovedText } from '$lib/voiceRemovedNotice';
+	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
 
@@ -117,11 +121,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let requestedSettingsPaymentSurface: 'connections' | null = null;
 	// Settings resolves any page id (resolveSettingsRequest), the You page's pages included.
 	let requestedSettingsTab: SettingsRequest | null = null;
-	let activityActionError = '';
 	let requestedSettingsPasswordChangeRequest = 0;
 	let lastHandledAccountSecurityOpenRequest = 0;
 	// N1: overlay reactive
-	$: showQuickScratchpad = $quickScratchpadOpen;
 
 	$: totalUnreadDMs = sumUnreadConversationCount($channelUnreadCounts, $channels);
 	$: communityUnread = sumUnreadCommunityCount($channelUnreadCounts, $channels);
@@ -146,13 +148,23 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Connection details (ping, loss, route) from the call's Call options and the Calls page.
 	const callDebugPanelEnabled = import.meta.env.DEV;
 	let showServerSwitcher = false;
-	let serverHubReturnView: typeof activeView = 'chat';
 	let serverHubWelcome = newlyRegistered;
 	const dispatch = createEventDispatcher<{ logout: void }>();
 	// Root navigation is structural chrome (§8.12): present whenever the phone shell is, never
 	// behind a reveal gesture. The keyboard (CSS, data-keyboard-open) and a call are the only
 	// takeovers. Under 600px it is the bottom nav; from 600 to 768px a 72px left rail.
+	/** The minimized voice room on a phone. The stage ends above it, so it covers no message box. */
+	$: voiceStripShown = $layoutStore.isMobile && $callMode === 'channel' && Boolean($activeVoiceChannel) && !$channelCallPanelOpen;
 	$: mobileNavShown = shouldRenderMobileNavigation({ isMobile: $layoutStore.isMobile });
+	// The Channels drawer slides only once the phone shell has settled. Without this, narrowing a
+	// window turns the sidebar into a closed drawer that sweeps across the page on its way out.
+	let drawerReady = false;
+	$: phoneShell = $layoutStore.isMobile;
+	$: settleDrawer(phoneShell); // the flag alone: any other layout change must leave the slide on
+	function settleDrawer(mobile: boolean): void {
+		drawerReady = false;
+		if (mobile && typeof window !== 'undefined') requestAnimationFrame(() => requestAnimationFrame(() => (drawerReady = $layoutStore.isMobile)));
+	}
 	$: bottomNavShown = mobileNavShown && !$isNavRail;
 	$: navRailShown = mobileNavShown && $isNavRail;
 	// The You page (§8.12): a page in the phone stage; the nav stays.
@@ -239,6 +251,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// on purpose also takes the covered stage out of keyboard reach; a hover glance never touches focus.
 	$: stageScrim = dockPeeking && ($peekHeld || $peekRequested);
 	$: stageInert = dockPeeking && $peekHeld;
+	// That app-opened peek still lies over one side of the stage: the call foot below the stage keeps
+	// its buttons (Open, mute, Leave) clear of it.
+	$: peekCover = dockPeeking && !stageScrim ? dock.width : 0;
 	// A closing peek keeps its place, edge and shadow while it leaves.
 	let zoneWasPeek = false;
 	$: if (zoneOpen) zoneWasPeek = dockPeeking;
@@ -458,7 +473,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let friendPresenceObserverServerUrl = '';
 	let unsubscribeFriendPresence: (() => void) | null = null;
 	
-	const { activeTabId } = mobileTabQueue;
+	const { activeTabId, addonAsked } = mobileTabQueue;
 	const MODEL_VIEWPORT_TAB_TOKEN = mobileTabQueue.toAddonTabId(MODEL_VIEWPORT_ADDON_ID);
 	const READER_TAB_TOKEN = mobileTabQueue.toAddonTabId(READER_ADDON_ID);
 	const MAP_TAB_TOKEN = mobileTabQueue.toAddonTabId(MAP_ADDON_ID);
@@ -536,28 +551,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: workspaceActivityBadge.set(activityBadge);
 	onDestroy(() => workspaceViewSelect.set(null));
 
-	async function openFriendConversation(user: User): Promise<void> {
-		activityActionError = '';
-		const existing = findExistingDmChannel($channels, user);
-		if (existing) {
-			selectWorkspaceView('messages');
-			activeView = 'dm';
-			layoutStore.openCenterDm(existing.id, user);
-			void joinChannel(existing.id);
-			return;
-		}
-		const result = await createDM(getDmDirectoryKey(user));
-		const channelId = result.channelId || (result.ok ? result.channel?.id : null);
-		if (!channelId) {
-			activityActionError = result.ok === false ? result.error : $_('main_layout.could_not_open');
-			return;
-		}
-		selectWorkspaceView('messages');
-		activeView = 'dm';
-		layoutStore.openCenterDm(channelId, user);
-		void joinChannel(channelId);
-	}
-
 	function openActivityChannel(channelId: string): void {
 		activeView = 'chat';
 		layoutStore.closeCenterDm();
@@ -568,7 +561,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
 	const MOBILE_EDGE_SWIPE_MAX_MS = 700;
-	const SERVER_RAIL_WIDTH = 92;
+	const SERVER_RAIL_WIDTH = 84;
 	$: desktopServerRailVisible =
 		!$layoutStore.isMobile &&
 		$layoutStore.channelSidebarWidth > 0 &&
@@ -583,6 +576,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if (!showSettings) {
 		requestedSettingsPaymentSurface = null;
 		requestedSettingsTab = null;
+		if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi:settings-closed'));
 	}
 	$: if (accountSecurityOpenRequest > lastHandledAccountSecurityOpenRequest) {
 		lastHandledAccountSecurityOpenRequest = accountSecurityOpenRequest;
@@ -593,10 +587,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(() => {
 		const openDesktopSettings = (event: Event) => {
 			openSettings();
-			const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab;
-			if (tab === 'profile' || tab === 'audio' || tab === 'addons' || tab === 'admin') requestedSettingsTab = tab;
+			const tab = (event as CustomEvent<{ tab?: typeof requestedSettingsTab }>).detail?.tab;
+			// Settings itself drops names it does not know (resolveSettingsRequest).
+			if (tab) requestedSettingsTab = tab;
 		};
-		const openDesktopServers = () => {
+		// preventDefault() tells the titlebar this list is being shown here. Server Center replaces the
+		// whole shell (the overlay below is not rendered then), so it is left to the titlebar's own list.
+		const openDesktopServers = (event: Event) => {
+			if ($centerPanelView === 'admin') return;
+			event.preventDefault();
 			openServerSwitcher();
 			requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.server-switcher-overlay .switcher-close')?.focus());
 		};
@@ -610,8 +609,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
+	onMount(startMessageLinks);
+	onMount(startOldBotKeysNotice);
+	// Floating panels come back where they were left, each account with its own.
+	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
+	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
 	onMount(() => {
-		const target = sessionStorage.getItem('wabi.pendingActivityServer');
+		let target: string | null = null;
+		try { target = sessionStorage.getItem('wabi.pendingActivityServer'); }
+		catch { return; } // storage blocked: an error here kept the rooms from appearing
 		if (!target || target !== (normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url)) return;
 		sessionStorage.removeItem('wabi.pendingActivityServer');
 		activeView = 'chat';
@@ -799,7 +805,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			activeView = 'chat';
 			layoutStore.showMobileChannels.set(false);
 			if (detail.preserveRightPanel !== true) layoutStore.closeRightPanel();
+			// A chosen channel comes in front of Calls, Planner or any other workspace on the stage.
+			if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');
 			if (typeof detail.channelId === 'string' && detail.channelId) {
+				layoutStore.closeCenterDm();
 				currentChannel.set(detail.channelId);
 				void joinChannel(detail.channelId);
 			}
@@ -807,10 +816,14 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}
 		if (detail.view === 'dm' || detail.view === 'messages') {
 			activeView = 'dm';
+			// In front of Planner, Calls or any other workspace on the stage, as for a channel.
+			selectWorkspaceView('messages');
 			layoutStore.showMobileChannels.set(false);
 			if (detail.preserveRightPanel !== true) layoutStore.closeRightPanel();
 			if (typeof detail.channelId === 'string' && detail.channelId) {
-				layoutStore.openCenterDm(detail.channelId, null);
+				const group = $channels.find((channel) => channel.id === detail.channelId && channel.type === 'group');
+				if (group) layoutStore.openCenterGroupDm(group.id, group);
+				else layoutStore.openCenterDm(detail.channelId, detail.otherUser ?? null);
 				void joinChannel(detail.channelId);
 			}
 			return;
@@ -870,7 +883,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		dockCallForNavigation();
 		showServerSwitcher = false;
 		serverHubWelcome = false;
-		if (activeView !== 'server') serverHubReturnView = activeView;
 		activeView = 'server';
 	}
 
@@ -879,22 +891,93 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const token = getAuthToken(server);
 		if (!token) return;
 		const entryView = activeView;
+		// A link to a document or a presentation says where to go; Welcome waits for the next visit.
+		const openedByLink = /[?&](workspaceArtifact|workspaceSession)=/.test(location.search);
+		// Somebody who clicked or typed before the answer came is already doing something: do not
+		// take the screen away. The Welcome page is offered again on their next visit.
+		let busy = false;
+		const inputs = ['pointerdown', 'keydown'] as const;
+		const noticeInput = () => { busy = true; };
+		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
+		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
+		let awaitingOwner = false;
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
-			if (guide.welcomePending && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView) {
+			const undisturbed = !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
+			// Only the owner of a new server is told this: first the set-up, then Welcome.
+			if (guide.ownerSetupPending === true && undisturbed) {
+				const welcomeNext = guide.welcomePending === true || serverHubWelcome;
+				// The rank can take a while on a slow connection: keep noticing until it is here.
+				awaitingOwner = true;
+				stopAwaitingOwner = whenOwnerIsKnown(server, () => {
+					stopNoticing();
+					if (busy || activeView !== entryView) return;
+					welcomeAfterSetup = welcomeNext;
+					openOwnerSetup('first');
+				});
+			} else if (guide.welcomePending && undisturbed && !openedByLink) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ });
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(() => { if (!awaitingOwner) stopNoticing(); });
+		return () => { stopNoticing(); stopAwaitingOwner(); };
 	});
+
+	let welcomeAfterSetup = false;
+	let stopAwaitingOwner = () => {};
+	/** The account's rank arrives with the live connection, a moment after the page. */
+	function whenOwnerIsKnown(server: string, then: () => void): () => void {
+		let done = false;
+		const stop = currentUser.subscribe((user) => {
+			if (done || user?.highestRole !== 'owner' || getServerUrl() !== server) return;
+			done = true;
+			then();
+		});
+		return () => { done = true; stop(); };
+	}
+
+	/** The owner finished or skipped the set-up that opened by itself: on to the server. */
+	function leaveFirstSetup(): void {
+		layoutStore.setCenterPanelView('chat');
+		if (!welcomeAfterSetup) return;
+		welcomeAfterSetup = false;
+		serverHubWelcome = true;
+		activeView = 'server';
+	}
 
 	onMount(() => {
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
-		return () => window.removeEventListener('wabi-reaction-role-changed', announceReactionRole);
+		window.addEventListener('wabi-room-closed', announceClosedRoom);
+		return () => {
+			window.removeEventListener('wabi-reaction-role-changed', announceReactionRole);
+			window.removeEventListener('wabi-room-closed', announceClosedRoom);
+		};
 	});
+
+	onMount(() => {
+		window.addEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
+		return () => window.removeEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
+	});
+
+	let timeoutToldAt = 0;
+	function announceVoiceRemoval(event: Event): void {
+		const detail = (event as CustomEvent<{ channelId: string; timeoutUntil?: string | null }>).detail;
+		if (detail.timeoutUntil !== undefined) {
+			// Once, also when the timeout ended several rooms.
+			if (Date.now() - timeoutToldAt > 5000) showToast(voiceTimeoutText('removed', detail.timeoutUntil, $_, $currentLocale), 'info', 12000);
+			timeoutToldAt = Date.now();
+			return;
+		}
+		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
+	}
+
+	// The room on screen was closed to this person: without a word it would look like a jump.
+	function announceClosedRoom(event: Event): void {
+		showToast($_('server.room_closed_to_you', { values: { room: (event as CustomEvent<{ name: string }>).detail.name } }), 'info', 12000);
+	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.
 	function announceReactionRole(event: Event): void {
@@ -915,9 +998,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}).catch(() => showToast($_('main_layout.welcome_save_failed'), 'error'));
 	}
 
-	function returnFromServerHub(): void {
-		serverHubWelcome = false;
-		activeView = serverHubReturnView === 'server' ? 'chat' : serverHubReturnView;
+	// Server home covers the stage: asking for Notes, Planner or the Reader from a panel, a window or
+	// the palette puts it away. Otherwise the workspace opens behind it and nothing seems to happen.
+	let addonSeen = $addonAsked;
+	$: if ($addonAsked !== addonSeen) {
+		addonSeen = $addonAsked;
+		if (activeView === 'server') {
+			serverHubWelcome = false;
+			activeView = 'chat';
+		}
 	}
 
 	function closeServerSwitcher(): void {
@@ -1125,11 +1214,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		return true;
 	}
 
-	// N1: global hotkey Ctrl/Cmd+Shift+N toggles floating QuickScratchpad
+	// Ctrl/Cmd+Shift+N: the Scratchpad comes and goes over the page.
 	function handleQuickScratchpadKeydown(event: KeyboardEvent): void {
 		if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'n') {
 			event.preventDefault();
-			quickScratchpadOpen.update((v) => !v);
+			toggleScratchpad();
 		}
 	}
 
@@ -1399,7 +1488,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 {#if $centerPanelView === 'admin'}
 	{#if AdminCenterStageCmp}
-		<svelte:component this={AdminCenterStageCmp} />
+		<svelte:component this={AdminCenterStageCmp} onFirstSetupClosed={leaveFirstSetup} />
 	{:else}
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
@@ -1422,6 +1511,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class:resizing={$layoutStore.isResizing}
 		class:in-call={$layoutStore.isMobile && $layoutStore.isInCall}
 		class:mobile-nav-visible={bottomNavShown}
+		class:voice-strip-on={voiceStripShown}
 		class:nav-rail={navRailShown}
 		class:compact-shell={compactShell}
 		class:nav-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
@@ -1464,6 +1554,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class="channel-sidebar-container"
 		bind:this={sidebarContainer}
 		style:width={$layoutStore.isMobile ? null : `${sidebarColumnWidth}px`}
+		class:drawer-ready={drawerReady}
 		class:mobile-visible={$layoutStore.showMobileChannels}
 		class:compact-drawer={compactDrawerOpen}
 		class:preview-visible={$layoutStore.isMobile && swipePreviewActive && swipePreviewTarget === 'channels'}
@@ -1481,7 +1572,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			bind:activeView
 			dmHubTab={dmHubActiveTab}
 			friendRequestCount={$friendships.incoming.length}
-			on:logout
 			on:openSettings={() => openSettings()}
 		/>
 		<!-- Channel resize handle (not in the compact band: the band owns the column's width there) -->
@@ -1632,7 +1722,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	     so switching workspaces never moves or unmounts the folio. Server home and the DM hub have
 	     their own headers. -->
 	<div class="main-content">
-		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}>
+		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}
+			style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}
+			style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}>
 			{#if !youPageShown && activeView !== 'server' && ((!$layoutStore.centerDmChannelId && activeView !== 'dm' && activeView !== 'following') || $activeWorkspaceView !== 'messages')}
 				<StageBar {activityBadge} onSelectView={handleWorkspaceViewSelect} />
 			{/if}
@@ -1640,7 +1732,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				{#if youPageShown}
 					<YouPage onopensettings={openSettingsPage} onopenservers={openServerSwitcher} onsignout={signOutFromYou} />
 				{:else if activeView === 'server'}
-					<ServerHub on:profileSettings={() => showSettings = true} welcome={serverHubWelcome} on:complete={completeServerWelcome} on:back={returnFromServerHub} on:browse={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:openRoom={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:messages={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'dm'; }} on:members={() => layoutStore.openRightPanel('users')} on:settings={openServerSettings} on:manage={() => layoutStore.showAdminCenterStage()} />
+					<ServerHub welcome={serverHubWelcome} on:complete={completeServerWelcome} on:openRoom={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:settings={openServerSettings} on:manage={() => layoutStore.showAdminCenterStage()} />
 				{:else if activeOfficeTool}
 					<WorkspaceHost tool={activeOfficeTool} />
 				{:else if isModelViewportTabActive}
@@ -1681,7 +1773,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/if}
 				{:else if $activeWorkspaceView === 'lore'}
 					{#await import('./ProjectWorkspace.svelte')}
-						<div class="lazy-panel-placeholder" role="status">{$_('main_layout.loading_project')}</div>
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('main_layout.loading_project')}></span></div>
 					{:then module}
 						<svelte:component this={module.default} />
 					{:catch}
@@ -1689,7 +1781,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/await}
 				{:else if $activeWorkspaceView === 'files'}
 					{#await import('./FilesWorkspace.svelte')}
-						<div class="lazy-panel-placeholder" role="status">{$_('main_layout.loading_files')}</div>
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('main_layout.loading_files')}></span></div>
 					{:then module}
 						<svelte:component this={module.default} />
 					{:catch}
@@ -1702,14 +1794,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 					{/if}
 				{:else if $activeWorkspaceView === 'notifications'}
-					<NotificationsCenter error={activityActionError} on:openDm={(event) => { selectWorkspaceView('messages'); activeView = 'dm'; layoutStore.openCenterDm(event.detail.channelId, null); void joinChannel(event.detail.channelId); }}
-						on:message={(event) => { void openFriendConversation(event.detail); }}
+					<NotificationsCenter on:openDm={(event) => { selectWorkspaceView('messages'); activeView = 'dm'; layoutStore.openCenterDm(event.detail.channelId, null); void joinChannel(event.detail.channelId); }}
 						on:openChannel={(event) => openActivityChannel(event.detail.channelId)}
 						on:settings={openNotificationSettings} />
 				{:else if ($layoutStore.centerDmChannelId || activeView === 'dm') && $activeWorkspaceView !== 'whiteboard'}
 					<div class="center-dm-layout" class:friends-directory={dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
 						<div class="center-dm-list">
-							<DmHub {friendsOpenRequest} {messagesOpenRequest} on:serverHome={openServerHub} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} />
+							<DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} />
 						</div>
 						<div class="center-dm-thread">
 							{#if $layoutStore.centerDmChannelId}
@@ -1746,9 +1837,10 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		</div>
 	</div>
 
-	<!-- Floating sub-window layer inside the app webview. This is the Odysseus-style panel system for Tauri/browser. -->
-	<FloatingPanelHost />
+	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
+	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
+	<GuestClosingNotice onregister={signOutFromYou} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
 		<button
@@ -1785,7 +1877,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- The phone channel-call strip, while the room is minimized. When the call is open in the
 	     stage its dock is the only action bar (§8.12), so the strip steps aside. Connection details
 	     live on the Calls page (§8.5), not in a toggle on this header (§9.4). -->
-	{#if $layoutStore.isMobile && $callMode === 'channel' && $activeVoiceChannel && !$channelCallPanelOpen}
+	{#if voiceStripShown && $activeVoiceChannel}
 		<div class="voice-channel-strip" role="group" aria-label={$_('shell.call.voice_connected')} use:cornerBar transition:fly={{ y: 8, duration: 180 }}>
 			<span class="voice-strip__dot" aria-hidden="true"></span>
 			<!-- The words are the live region; the keys beside them are not re-announced. -->
@@ -1794,6 +1886,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				<small class="voice-strip__state">{stripConnectionWords || $_('shell.call.voice_connected')}</small>
 			</span>
 			<div class="voice-channel-actions">
+				<button type="button" class="w-ibtn" aria-pressed={$isMuted} on:click={() => toggleMute()} title={$isMuted ? $_('sidebar.unmute') : $_('sidebar.mute')} aria-label={$isMuted ? $_('sidebar.unmute') : $_('sidebar.mute')}>
+					<Icon name={$isMuted ? 'micOff' : 'mic'} size={20} />
+				</button>
 				<button type="button" class="w-ibtn" on:click={handleOpenVoiceWhiteboard} title={$_('shell.open_voice_whiteboard')} aria-label={$_('shell.open_voice_whiteboard')}>
 					<Icon name="whiteboard" size={20} />
 				</button>
@@ -1810,6 +1905,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 </div>
 
+{/if}
+
+<!-- Outside the branch above: it also opens over the Admin area, whose Rules overview leads here. -->
 {#if showSettings}
 	{#if SettingsCmp}
 		<svelte:component
@@ -1824,26 +1922,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
 {/if}
-{/if}
 
 <InstallAppBanner />
-
-<!-- N1: floating QuickScratchpad overlay -->
-{#if showQuickScratchpad}
-	<div
-		class="quick-scratchpad-overlay"
-		on:click|self={closeQuickScratchpad}
-		on:keydown|self={(e) => {
-			if ((e as KeyboardEvent).key === 'Escape') closeQuickScratchpad();
-		}}
-		role="dialog"
-		aria-modal="true"
-		aria-label={$_('shell.scratchpad')}
-		tabindex="-1"
-	>
-		<QuickScratchpad />
-	</div>
-{/if}
 
 <GamesHost />
 
@@ -1864,16 +1944,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		min-height: 0;
 		overflow: hidden;
 	}
-	.center-dm-layout.friends-directory {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.center-dm-layout.friends-directory .center-dm-thread {
 		display: none;
 	}
-	.center-dm-layout.friends-directory .center-dm-list {
-		border-right: 0;
-	}
-
 	.center-dm-list {
 		flex: 0 0 300px;
 		min-width: 0;
@@ -1881,6 +1954,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		display: flex;
 		flex-direction: column;
 		border-right: var(--w-bw) solid var(--w-line);
+	}
+	/* The people directory has no conversation beside it, so it takes the stage. */
+	.center-dm-layout.friends-directory .center-dm-list {
+		flex: 1;
+		border-right: 0;
 	}
 
 	.center-dm-thread {
@@ -1912,26 +1990,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		.center-dm-thread:not(:has(:global(.dm-conversation))) {
 			display: none;
 		}
-	}
-
-	/* N1: floating QuickScratchpad overlay */
-	.quick-scratchpad-overlay {
-		position: fixed;
-		inset: 0;
-		z-index: var(--z-modal, 1500);
-		display: flex;
-		align-items: flex-end;
-		justify-content: flex-end;
-		padding: 16px;
-		background: var(--w-scrim);
-	}
-
-	.quick-scratchpad-overlay > :global(*) {
-		width: min(420px, 92vw);
-		max-height: min(380px, 72dvh);
-		border-radius: var(--radius-lg);
-		overflow: hidden;
-		box-shadow: var(--w-shadow);
 	}
 
 	/* Dev-only calling-diagnostics overlay (callDebugPanelEnabled = import.meta.env.DEV). */

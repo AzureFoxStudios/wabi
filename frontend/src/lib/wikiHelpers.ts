@@ -1,4 +1,5 @@
 import type { WikiPage } from './wikiStore';
+import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
 	page: WikiPage;
@@ -48,6 +49,47 @@ export function buildWikiTree(pages: WikiPage[]): WikiTreeNode[] {
 	}
 
 	return roots;
+}
+
+/**
+ * A kept version holds the text from before an edit, with the account and the time of that edit. So
+ * its name is who replaced the text, not who wrote it. `say` gives the words of a text key.
+ */
+export function wikiRevisionCaption(
+	revision: { editorUserId: number; createdAtMicros: number },
+	nameOf: (userId: number) => string | undefined,
+	formatTime: (micros: number) => string,
+	say: (key: string, options: { values: Record<string, string | number> }) => string
+): { who: string; when: string; banner: string } {
+	const name = nameOf(revision.editorUserId) || say('wiki.revision_user', { values: { id: revision.editorUserId } });
+	const time = formatTime(revision.createdAtMicros);
+	return {
+		who: say('wiki.revision_replaced_by', { values: { name } }),
+		when: say('wiki.revision_until', { values: { time } }),
+		banner: say('wiki.revision_viewing', { values: { time } })
+	};
+}
+
+/** Pages filed directly under this one. They are kept when it is deleted and then stand at the top level. */
+export function wikiChildPages(pages: WikiPage[], pageId: string): WikiPage[] {
+	return sortWikiPages(pages).filter((page) => page.parentPageId === pageId);
+}
+
+/**
+ * Who the server lets delete a page: its author, anywhere they can take part; or a moderator, an
+ * admin or the owner who ranks strictly above the author, outside DMs and groups. The "admins can
+ * act on other admins" switch does not reach wiki pages. The server stays the authority.
+ */
+export function canDeleteWikiPage(
+	viewer: { dbUserId?: number | null; highestRole?: string | null } | null | undefined,
+	page: Pick<WikiPage, 'authorUserId'>,
+	authorRole: string | null | undefined,
+	channelType: string | null | undefined
+): boolean {
+	if (!viewer?.dbUserId) return false;
+	if (viewer.dbUserId === page.authorUserId) return true;
+	if (channelType === 'dm' || channelType === 'group') return false;
+	return voiceModeratorOutranks(viewer.highestRole, authorRole);
 }
 
 export function getWikiBreadcrumbs(pages: WikiPage[], pageId: string): WikiBreadcrumb[] {

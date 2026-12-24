@@ -1,6 +1,10 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { createEventDispatcher } from 'svelte';
+	import { _ } from '$lib/i18n';
 	import type { Emoji } from '$lib/socket';
+	import EmptyState from '../ui/EmptyState.svelte';
+	import Icon from '../ui/Icon.svelte';
 
 	const dispatch = createEventDispatcher<{
 		select: { emoji: Emoji };
@@ -38,43 +42,37 @@
 
 <div class="emoji-grid" class:sticker-grid={stickerMode} on:scroll={handleScroll}>
 	{#if emojis.length === 0}
-		<div class="emoji-empty">
-			<div class="emoji-empty-icon" aria-hidden="true">{stickerMode ? '◇' : '☺'}</div>
-			<strong>{emptyTitle || (stickerMode ? 'No stickers here yet' : 'No emoji here yet')}</strong>
-			{#if emptyHint}<span>{emptyHint}</span>{/if}
-		</div>
+		<div class="emoji-empty"><EmptyState icon="smile" as="p" title={emptyTitle} text={emptyHint} /></div>
 	{:else}
 		{#each visibleEmojis as emoji (emoji.id)}
-			<div class="emoji-cell" class:sticker-cell={stickerMode}>
+			{@const name = labelFor(emoji)}
+			{@const starred = favoriteIds.includes(emoji.id)}
+			<div class="emoji-cell">
 				<button
 					type="button"
 					class="emoji-btn"
-					class:sticker-btn={stickerMode}
 					on:click={() => dispatch('select', { emoji })}
-					title={`${labelFor(emoji)}${emoji.artist ? ` · ${emoji.artist}` : ''}`}
-					aria-label={stickerMode ? `Send ${labelFor(emoji)} sticker` : `Use ${labelFor(emoji)} emoji`}
+					title={`${name}${emoji.artist ? ` · ${emoji.artist}` : ''}`}
+					aria-label={$_(stickerMode ? 'emoji_ui.send_sticker' : 'emoji_ui.use_emoji', { values: { name } })}
 				>
-					<img src={emoji.url} alt="" class="emoji-img" class:sticker-img={stickerMode} loading="lazy" decoding="async" />
-					{#if stickerMode}
-						<span class="sticker-label">{labelFor(emoji)}</span>
-					{/if}
+					<img src={shownUrl(emoji.url)} alt="" loading="lazy" decoding="async" />
+					{#if stickerMode}<span>{name}</span>{/if}
 				</button>
 				<button
 					type="button"
 					class="favorite-btn"
-					class:active={favoriteIds.includes(emoji.id)}
+					aria-pressed={starred}
 					on:click|stopPropagation={() => dispatch('favorite', { emoji })}
-					aria-label={favoriteIds.includes(emoji.id) ? `Remove ${labelFor(emoji)} from favorites` : `Add ${labelFor(emoji)} to favorites`}
-					title={favoriteIds.includes(emoji.id) ? 'Remove from favorites' : 'Add to favorites'}
+					aria-label={$_('emoji_ui.favorite_toggle', { values: { name } })}
+					title={$_(starred ? 'emoji_ui.unfavorite' : 'emoji_ui.favorite')}
 				>
-					{favoriteIds.includes(emoji.id) ? '★' : '☆'}
+					<Icon name="star" size={12} />
 				</button>
 			</div>
 		{/each}
 		{#if renderLimit < emojis.length}
-			<button class="emoji-load-more" type="button" on:click={() => (renderLimit = Math.min(emojis.length, renderLimit + PAGE_SIZE))}>
-				Show {Math.min(PAGE_SIZE, emojis.length - renderLimit)} more
-				<span>{emojis.length - renderLimit} remaining</span>
+			<button class="w-btn w-btn--quiet emoji-load-more" type="button" on:click={() => (renderLimit = Math.min(emojis.length, renderLimit + PAGE_SIZE))}>
+				{$_('emoji_picker.load_more', { values: { remaining: (emojis.length - renderLimit).toLocaleString() } })}
 			</button>
 		{/if}
 	{/if}
@@ -86,241 +84,117 @@
 		min-width: 0;
 		min-height: 0;
 		display: grid;
-		grid-template-columns: repeat(9, minmax(36px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
 		align-content: start;
-		gap: 0.3rem;
-		padding: 0.55rem 0.65rem 0.75rem;
-		overflow-y: auto;
-		overflow-x: hidden;
+		gap: 2px;
+		padding: 8px 10px 12px;
+		overflow: hidden auto;
 		overscroll-behavior: contain;
 	}
-
-	.emoji-grid.sticker-grid {
-		grid-template-columns: repeat(4, minmax(78px, 1fr));
-		gap: 0.5rem;
+	.sticker-grid {
+		grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+		gap: 4px;
 	}
 
 	.emoji-cell {
 		position: relative;
 		min-width: 0;
-		aspect-ratio: 1;
-		border-radius: 9px;
-	}
-
-	.emoji-cell.sticker-cell {
-		aspect-ratio: auto;
-		min-height: 92px;
 	}
 
 	.emoji-btn {
-		width: 100%;
-		height: 100%;
-		min-height: 38px;
-		padding: 0;
 		display: flex;
+		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		border: 1px solid transparent;
-		border-radius: 9px;
-		background: transparent;
-		color: var(--text-primary);
+		gap: 6px;
+		width: 100%;
+		height: 44px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 		cursor: pointer;
-		transition: background-color 120ms ease, border-color 120ms ease;
+		transition: background-color var(--w-dur-1) var(--w-ease);
 	}
-
-	.emoji-btn:hover,
-	.emoji-btn:focus-visible {
-		background: var(--surface-raised);
-		border-color: var(--border-subtle);
-		outline: none;
+	.emoji-btn:hover {
+		background: var(--w-raise);
+		color: var(--w-text);
 	}
-
-	.emoji-btn:focus-visible {
-		box-shadow: 0 0 0 2px var(--accent-primary-color);
+	.emoji-btn:focus-visible,
+	.favorite-btn:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -2px;
 	}
-
-	.emoji-img {
-		width: 27px;
-		height: 27px;
+	.emoji-btn img {
+		width: 28px;
+		height: 28px;
 		object-fit: contain;
-		transition: transform 120ms ease;
 	}
-
-	.emoji-btn:hover .emoji-img,
-	.emoji-btn:focus-visible .emoji-img {
-		transform: scale(1.08);
+	.sticker-grid .emoji-btn {
+		height: 100px;
+		padding: 0 6px;
 	}
-
-	.emoji-btn.sticker-btn {
-		min-height: 92px;
-		padding: 0.45rem 0.35rem 0.4rem;
-		flex-direction: column;
-		gap: 0.28rem;
+	.sticker-grid .emoji-btn img {
+		width: 60px;
+		height: 60px;
 	}
-
-	.emoji-img.sticker-img {
-		width: 58px;
-		height: 58px;
-	}
-
-	.sticker-label {
+	.emoji-btn span {
 		width: 100%;
 		overflow: hidden;
+		text-align: center;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-size: 0.68rem;
-		line-height: 1.1;
-		color: var(--text-secondary);
-		text-align: center;
 	}
 
 	.favorite-btn {
 		position: absolute;
-		top: -3px;
-		right: -3px;
-		width: 20px;
-		height: 20px;
-		padding: 0;
+		top: 0;
+		right: 0;
 		display: grid;
 		place-items: center;
-		border: 1px solid var(--border-subtle);
-		border-radius: 999px;
-		background: var(--surface-modal);
-		color: var(--text-muted);
-		font-size: 0.72rem;
-		line-height: 1;
-		cursor: pointer;
+		width: 18px;
+		height: 18px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--w-faint);
 		opacity: 0;
-		transform: scale(0.86);
-		transition: opacity 120ms ease, transform 120ms ease, color 120ms ease, background-color 120ms ease;
-		z-index: 2;
+		cursor: pointer;
+		transition:
+			color var(--w-dur-1) var(--w-ease),
+			opacity var(--w-dur-1) var(--w-ease);
 	}
-
-	.emoji-cell:hover .favorite-btn,
-	.emoji-cell:focus-within .favorite-btn,
-	.favorite-btn.active {
+	.emoji-cell:is(:hover, :focus-within) .favorite-btn,
+	.favorite-btn[aria-pressed='true'] {
 		opacity: 1;
-		transform: scale(1);
 	}
-
-	.favorite-btn:hover,
-	.favorite-btn:focus-visible,
-	.favorite-btn.active {
-		color: var(--accent-primary-color);
-		background: var(--surface-raised);
-		outline: none;
+	.favorite-btn:hover {
+		color: var(--w-text);
 	}
-
-	.favorite-btn:focus-visible {
-		box-shadow: 0 0 0 2px var(--accent-primary-color);
+	.favorite-btn[aria-pressed='true'] {
+		color: var(--w-sig);
+	}
+	.favorite-btn[aria-pressed='true'] :global(path) {
+		fill: currentColor;
 	}
 
 	.emoji-empty {
 		grid-column: 1 / -1;
-		min-height: 210px;
-		padding: 2rem 1rem;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 0.35rem;
-		text-align: center;
-		color: var(--text-secondary);
-	}
-
-	.emoji-empty-icon {
-		width: 42px;
-		height: 42px;
-		display: grid;
-		place-items: center;
-		margin-bottom: 0.25rem;
-		border-radius: 12px;
-		background: var(--surface-raised);
-		color: var(--text-muted);
-		font-size: 1.35rem;
-	}
-
-	.emoji-empty strong {
-		color: var(--text-heading);
-		font-size: 0.88rem;
-	}
-
-	.emoji-empty span {
-		max-width: 27rem;
-		font-size: 0.78rem;
-		line-height: 1.4;
-		text-wrap: balance;
+		padding: 24px 8px;
 	}
 
 	.emoji-load-more {
 		grid-column: 1 / -1;
-		min-height: 38px;
-		margin-top: 0.25rem;
-		padding: 0.5rem 0.75rem;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.45rem;
-		border: 1px solid var(--border-subtle);
-		border-radius: 9px;
-		background: var(--surface-raised);
-		color: var(--text-heading);
-		font-size: 0.78rem;
-		cursor: pointer;
-	}
-
-	.emoji-load-more span {
-		color: var(--text-muted);
-		font-size: 0.7rem;
-	}
-
-	.emoji-load-more:hover {
-		background: var(--surface-hover, var(--surface-base));
+		justify-self: center;
+		margin-top: 8px;
 	}
 
 	@media (hover: none) {
 		.favorite-btn {
 			opacity: 1;
-			transform: scale(0.9);
-		}
-	}
-
-	@media (max-width: 640px) {
-		.emoji-grid {
-			grid-template-columns: repeat(7, minmax(38px, 1fr));
-			gap: 0.32rem;
-			padding: 0.55rem;
-		}
-
-		.emoji-grid.sticker-grid {
-			grid-template-columns: repeat(3, minmax(82px, 1fr));
-		}
-
-		.emoji-btn {
-			min-height: 42px;
-		}
-
-		.emoji-img {
-			width: 29px;
-			height: 29px;
-		}
-	}
-
-	@media (max-width: 400px) {
-		.emoji-grid {
-			grid-template-columns: repeat(6, minmax(38px, 1fr));
-		}
-
-		.emoji-grid.sticker-grid {
-			grid-template-columns: repeat(3, minmax(74px, 1fr));
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.emoji-btn,
-		.emoji-img,
-		.favorite-btn {
-			transition: none;
 		}
 	}
 </style>

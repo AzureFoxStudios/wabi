@@ -21,10 +21,18 @@ use crate::upload_registry::UploadRegistry;
 use wabidb::engine::wabi_store::WabiStore;
 
 pub(crate) fn ensure_authority_not_fenced(data_dir: &str) -> anyhow::Result<()> {
+    // Asked first: such a copy carries the writer fence as well, and this is
+    // the reason that matters. It keeps the checkpoint's sign-in key (owner's
+    // answer 42), so whatever makes one serve must first write a new key and
+    // the sign-out marker (`instance_archive`); the environment's key would
+    // keep old sign-ins alive without the marker. Nothing does so today.
     for (name, status) in [
+        (
+            "live-checkpoint-v1",
+            "an inactive live checkpoint that still has its old sign-in key, so old sign-ins would work again. No command turns it into a serving server; restore a backup that was exported from a stopped server instead (docs/deployment/BACKUP_AND_RECOVERY.md) and leave this copy as it is",
+        ),
         ("writer-fenced-v1", "writer-fenced"),
         ("activation-pending-v1", "activation-pending"),
-        ("live-checkpoint-v1", "inactive live checkpoint"),
     ] {
         let marker = Path::new(data_dir).join("wabidb").join(name);
         match std::fs::symlink_metadata(&marker) {
@@ -53,6 +61,21 @@ pub struct ComposedIndexCache {
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
     pub body: Vec<u8>,
+}
+
+const BOTS_UNKNOWN: u8 = 0;
+const BOTS_RUNNING: u8 = 1;
+const BOTS_PAUSED_BY_OWNER: u8 = 2;
+const BOTS_PAUSED_UNREADABLE: u8 = 3;
+
+/// What the owner lets AIs do with each other; see `AppState::ai_talk_policy`.
+#[derive(Clone, Copy, Debug)]
+pub struct AiTalkPolicy {
+    /// AIs may answer each other at all.
+    pub on: bool,
+    /// AIs of members may call those of the owner, while `on`.
+    pub members_call_owners: bool,
+    pub limits: crate::bot_conversation::Limits,
 }
 
 /// Shared application state
@@ -88,6 +111,9 @@ pub struct AppState {
     /// and updated with each policy change; the fast sweep never rereads the
     /// complete sidecar on every tick.
     pub fast_retention_channels: Arc<RwLock<HashSet<String>>>,
+    /// Voice room -> its open breakout rooms, which keep chat as long as it does.
+    /// In memory like the breakouts themselves; held only for a moment.
+    pub(crate) open_breakouts: Arc<std::sync::Mutex<HashMap<String, Vec<String>>>>,
     /// channel_id -> frontend label (e.g. "5s", "24h") for channel-updated payloads
     pub channel_auto_delete_label: Arc<RwLock<HashMap<String, String>>>,
     /// Per-channel live room TTL in milliseconds. Default: 10 minutes.
@@ -120,18 +146,35 @@ pub struct AppState {
     pub upload_state: UploadState,
     /// Core helper-node registry (authority-owned; not federation)
     pub node_registry: NodeRegistry,
+    /// What the helper machines for calls said about themselves
+    pub(crate) media_nodes: crate::api::media_node_catalog::MediaNodeCatalog,
+    pub(crate) game_rooms: crate::game_rooms::GameRooms,
     /// Job queue for helper-node worker offload
     pub job_queue: JobQueue,
     /// Content-addressed blob registry
+    /// Which files that close something were there, and which are missed.
+    pub seen_files: Arc<crate::seen_files::SeenFiles>,
     pub blob_registry: BlobRegistry,
     /// Bot account registry (opaque-token lifecycle: create/rotate/disable)
     pub bot_registry: BotRegistry,
+    /// What `bots_paused` last answered, so a damaged settings file is logged
+    /// once and not once per bot request: one of the `BOTS_*` values. In
+    /// memory only; nothing decides anything from it.
+    bots_paused_last: std::sync::atomic::AtomicU8,
+    pub(crate) bot_requests: crate::auth_extractor::BotRequests,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
+    /// What bots lately said in chat: one answer per message, and the limits
+    /// for AIs that answer each other.
+    pub bot_conversations: crate::bot_conversation::BotConversations,
     /// AI apps the owner connected to a Project, and who allowed them.
     pub ai_connections: crate::ai_connections::AiConnections,
+    pub member_ai_use: crate::member_ai_use::MemberAiUse,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
+    pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
+    pub upload_links: crate::upload_links::UploadLinkSettings,
+    pub pending_closings: Arc<crate::upload_uses::PendingClosings>,
     /// Media room routing registry (voice/video assignment to helper nodes)
     pub media_registry: crate::media::MediaRoomRegistry,
     /// Current Socket.IO handle for HTTP handlers that need to broadcast.
@@ -143,13 +186,16 @@ pub struct AppState {
     /// The Socket.IO layer's live group-call sessions, installed with the
     /// layer. A channel ban runs from HTTP and automatic paths that hold only
     /// AppState, and must still take the banned account out of a call in
-    /// progress. Type-erased because the socket module is compiled twice
-    /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
+    /// progress. Type-erased: the socket module's own types stay inside it.
     pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// The Socket.IO layer's live voice rosters, installed with the layer the
     /// same way: a channel ban or a raised role gate must take the account's
     /// roster slots, which carry signaling and recording consent, with it.
     pub voice_channels: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// The Socket.IO layer's own state, held weakly and installed the same way:
+    /// an HTTP handler that must tell people how somebody looks now builds the
+    /// same view a live event would. See `crate::socketio::live_state`.
+    pub socket_state: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// Blacklist manager for bans
     pub blacklist: RwLock<Option<Arc<BlacklistManager>>>,
     /// One serialized Server Center policy/case store shared by HTTP and live sends.
@@ -164,6 +210,22 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
+    /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
+    pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
+    /// DMs and groups that let bots change notes, whiteboards and albums.
+    pub conversation_bots: crate::api::conversation_bots::ConversationBots,
+    /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
+    pub bot_sponsors: crate::bot_sponsor::BotSponsors,
+    /// Blocked addresses the owner uses (`crate::address_block`). Memory only.
+    pub owner_addresses: crate::address_block::OwnerAddresses,
+    /// What ends and what is told when the server gets another owner.
+    pub owner_handover: Arc<crate::owner_handover::OwnerHandover>,
+    /// Whose AI each AI account is (`bot_requests.json`).
+    pub member_ais: crate::member_ai::MemberAis,
+    /// Forum, wiki and card writes of AI accounts in the last minute.
+    pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
+    /// Who may send a person direct file offers.
+    pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
     /// its write, so two opposing moves cannot each pass against the tree the
     /// other has not written yet. Taken after membership_gate.
@@ -184,10 +246,14 @@ pub struct AppState {
     pub steam_http: crate::api::steam::SharedHttpClient,
     /// Guest creation rate limiter (IP → count). WS-5b.
     pub guest_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
+    /// Slows down password guessing. Memory only; see login_guard.rs.
+    pub login_guard: Arc<crate::login_guard::LoginGuard>,
     /// Whether guest access was last seen open or closed, and whether this
     /// process already signed the guests out for the current closing. In
     /// memory only; see guest_departure.rs.
     pub guest_departure_clock: Arc<tokio::sync::Mutex<crate::guest_departure::DepartureClock>>,
+    /// Held while one setting that may close guest access is saved.
+    pub guest_closing_turn: Arc<tokio::sync::Mutex<()>>,
     pub registration_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
     /// Web Push subscriptions, VAPID keys and per-account delivery preferences
     /// (`<data_dir>/web_push.json`). See api/push.rs.
@@ -327,6 +393,18 @@ impl RevocationStore {
             .is_some_and(|sign_in| self.jtis.contains_key(&Self::sign_in_revocation_key(sign_in)))
     }
 
+    /// Whether a token's sign-in time was raised to a sign-out this store does
+    /// not know. A token made while a sign-out time lies ahead of the clock
+    /// carries that time as its `iat`; its `exp` still tells when it was really
+    /// made. Such a sign-out is part of this store, unless an older backup took
+    /// the store's place since: then the token comes from before the restore,
+    /// however late its `iat` looks. No clock is asked. Cutoffs only go up, so a
+    /// token let in once never fails this later.
+    pub(crate) fn from_before_a_restore(&self, sub: i64, iat: i64, exp: i64, lifetime: i64) -> bool {
+        let (epoch, floor) = self.account_watermark(sub);
+        iat > exp.saturating_sub(lifetime) && u64::try_from(iat).is_ok_and(|iat| iat > epoch.max(floor))
+    }
+
     /// Pure revocation decision used by `AppState::is_token_revoked`.
     /// `sub` is the user id, `iat` the token's issued-at timestamp.
     pub fn is_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -369,8 +447,8 @@ impl RevocationStore {
     /// Applies the global epoch, whole-user and per-user floor (with the
     /// exempted session) arms of `is_revoked`. The explicit-jti arm is left
     /// out because its entries are pruned after expiry; the owner revoking
-    /// one access token by id removes only the devices that exact token
-    /// registered (it does not end the sign-in). An ended
+    /// a token from before sign-ins had an id removes only the devices that
+    /// exact token registered. An ended
     /// sign-in (owner's fifth reply, answer 8) does count: its devices are
     /// also deleted at sign-out, so the pruning of that entry later does
     /// not bring them back.
@@ -431,6 +509,25 @@ pub enum PeerAction {
     VoiceModeration,
     /// Delete or pin another admin's community content.
     CommunityContent,
+    /// Time out or channel-ban another admin in a community channel from a
+    /// report, or end either. Not what the owner placed, nor what has no
+    /// record of who placed it.
+    ChannelRestriction,
+    /// Take another admin's own AI out of a community room both can open.
+    RemoveAiFromRoom,
+}
+
+/// How word filters (safety rules) treat an admin's own message: the owner's
+/// `safety_rules_for_admins` setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SafetyAdminMode {
+    /// As they skip the owner. This holds while nothing is saved.
+    Skip,
+    /// A matching message is refused; no admin is timed out or banned.
+    Block,
+    /// Every rule, as for a member.
+    Full,
 }
 
 impl AppState {
@@ -505,21 +602,32 @@ impl AppState {
                 "Desktop bootstrap capability must have at least 32 characters"
             );
         }
+        // A damaged file that stops the start is named, with what it is for and
+        // what the operator can do.
+        let cannot_read = |name: &'static str| {
+            let path = Path::new(&config.data_dir).join(name);
+            move |error: anyhow::Error| crate::small_files::stops_the_start(name, &path, error)
+        };
+        // First of all: what is missing must not look like a new server.
+        let seen_files = crate::seen_files::SeenFiles::open(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
         let blacklist = BlacklistManager::new(config.blacklist_file.clone());
-        blacklist.load_from_file().await?;
+        let ban_list_was_there = Path::new(&config.blacklist_file).exists();
+        blacklist.load_from_file().await
+            .map_err(|error| crate::small_files::stops_the_start("blacklist.txt", Path::new(&config.blacklist_file), error))?;
         // One manager, shared with the private-access check below.
         let blacklist = Arc::new(blacklist);
-        crate::api::server_center::validate_sidecar(&config.data_dir)?;
+        crate::api::server_center::validate_sidecar(&config.data_dir).map_err(cannot_read("server_center.json"))?;
         let server_center = Arc::new(RwLock::new(crate::api::server_center::ServerCenterStore::load(
             PathBuf::from(&config.data_dir).join("server_center.json"),
         )));
         let started_at = std::time::Instant::now();
         let instance_operations = crate::instance_operations::InstanceOperations::default();
-        let boosters = crate::api::boosters::Boosters::open(&config.data_dir)?;
+        let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
         // Resolve exact storage policy before accepting requests or opening WabiDB.
         // A background hydration task can let the first Live message persist.
-        let retention_labels = crate::api::retention_policy::all(&config.data_dir)?;
+        let retention_labels = crate::api::retention_policy::all(&config.data_dir)
+            .map_err(cannot_read("channel_retention.json"))?;
         let retention_timers = retention_labels
             .iter()
             .filter_map(|(channel, label)| {
@@ -531,32 +639,52 @@ impl AppState {
                 .into_iter()
                 .collect();
         let owner_user_id = Arc::new(RwLock::new(None));
+        blacklist.follow_owner(owner_user_id.clone());
         let addon_switches =
             RwLock::new(crate::addon_switches::AddonSwitches::load(&config.data_dir));
         let node_registry = NodeRegistry::new_persistent(
             config.node_id.clone(),
             PathBuf::from(&config.data_dir).join("node_registry.json"),
-        )?;
+        ).map_err(|error| cannot_read("node_registry.json")(error.into()))?;
+        let media_nodes = crate::api::media_node_catalog::MediaNodeCatalog::open(&config.data_dir);
         let job_queue =
             JobQueue::new_persistent(PathBuf::from(&config.data_dir).join("job_queue.json"));
         let blob_registry = BlobRegistry::new_persistent(PathBuf::from(&config.data_dir));
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
-        )?;
-        let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
+        ).map_err(cannot_read("bots.json"))?;
+        let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
+        let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
+        let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
+        let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
+        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
+        let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
+        let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
         let ai_connections = crate::ai_connections::AiConnections::load(
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
-        )?;
+        ).map_err(cannot_read("ai_connections.json"))?;
+        let upload_links = crate::upload_links::UploadLinkSettings::open(&config.data_dir, Some(seen_files.clone()));
+        let pending_closings = Arc::new(crate::upload_uses::PendingClosings::open(&config.data_dir));
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),
             PathBuf::from(&config.uploads_dir),
-        )?;
+        ).map_err(|error| cannot_read("upload_registry.json")(error.into()))?;
         let media_registry =
             crate::media::MediaRoomRegistry::new_persistent(PathBuf::from(&config.data_dir));
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
-        std::fs::create_dir_all(&wdb_data_dir)?;
+        wabidb::storage::fsync::create_dir_durable(
+            std::path::Path::new(&config.data_dir),
+            &wdb_data_dir,
+        )
+        .await?;
+
+        // Accounts that only these files still know keep their numbers.
+        let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
+
+        // Read before the engine opens and writes to this data itself.
+        let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
 
         // If a peer endpoint is configured, enable replication.
         let peer_endpoint = std::env::var("WABIDB_PEER_ENDPOINT")
@@ -575,6 +703,7 @@ impl AppState {
                 .unwrap_or(false);
             ReqwestTransport::validate_peer_endpoint(&endpoint, allow_private_http)?;
             let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
+            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
             let root_key = match &wdb_config.bootstrap_source {
                 wabidb::crypto::bootstrap::BootstrapSource::Provided(key) => key,
                 _ => unreachable!("resolved WabiDB config always provides the root key"),
@@ -611,21 +740,29 @@ impl AppState {
                     .await?,
             )
         } else {
+            let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
+            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
             Arc::new(
                 WdbAdapter::open_with_modules(
-                    WdbAdapter::resolved_config(&wdb_data_dir)?,
+                    wdb_config,
                     config.node_id.clone(),
                     engine_modules,
                 )
                 .await?,
             )
         };
+        wdb.set_clock_floor({
+            let hidden = conversation_hidden.clone();
+            Box::new(move |channel_id| hidden.first_free_micros(channel_id))
+        });
         // Also cover a marker created while the engine was opening.
         anyhow::ensure!(
             !wdb.engine().local_writer_fenced().await,
             "Authority data directory became writer-fenced during startup"
         );
         ensure_authority_not_fenced(&config.data_dir)?;
+        // Not earlier: only now is this data directory certainly ours.
+        blob_registry.forget_unfinished().await;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
@@ -643,11 +780,23 @@ impl AppState {
         let owner_val = Self::load_owner(wdb.as_ref(), &config.data_dir).await?;
         *owner_user_id.write().await = owner_val;
 
+        // Nobody can have been banned from a server without accounts, so an
+        // empty file made beforehand (for a container, say) means nothing there.
+        let has_accounts = wdb.list_users().await.map_or(true, |users| !users.is_empty());
+        if blacklist.is_unknown() && !has_accounts {
+            blacklist.nobody_was_banned_yet().await;
+        }
+        blacklist.hold(seen_files.is_waiting() && has_accounts);
+        if seen_files.wait_is_over { blacklist.note_opening(); }
+        if !ban_list_was_there && has_accounts {
+            tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
+        }
+
         // Load persisted token-revocation state.
         let revocation_file = Self::revocation_file_path(&config.data_dir);
         let mut revocation_store = crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?;
         // Owner's answer 42: sign everyone out after a restore, before serving.
-        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store).await?;
+        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store, newest_change).await?;
         let revocations = Arc::new(RwLock::new(revocation_store));
 
         // Load persisted recovery codes.
@@ -676,34 +825,21 @@ impl AppState {
                 let owner = owner.clone();
                 let bans = bans.clone();
                 Box::pin(async move {
-                    use crate::api::tailcat::PrivateAccessStanding as Standing;
-                    let standing =
-                        crate::api::tailcat::private_access_standing(&wdb, &bots, user_id).await;
+                    use crate::api::tailcat::{private_access_standing, private_access_verdict};
+                    let standing = private_access_standing(&wdb, &bots, user_id).await;
                     let is_owner = *owner.read().await == Some(user_id);
-                    match standing {
-                        Standing::Member | Standing::Inactive if is_owner => {
-                            wabi_tailcat::KeyOwnerVerdict::Accepted
-                        }
-                        Standing::Member => match bans.is_user_banned(user_id).await {
-                            Some(_) => wabi_tailcat::KeyOwnerVerdict::Refused("banned"),
-                            None => wabi_tailcat::KeyOwnerVerdict::Accepted,
-                        },
-                        Standing::Inactive => wabi_tailcat::KeyOwnerVerdict::Refused("inactive"),
-                        Standing::Guest => wabi_tailcat::KeyOwnerVerdict::Refused("guest"),
-                        Standing::Bot => wabi_tailcat::KeyOwnerVerdict::Refused("bot"),
-                        Standing::NoAccount => {
-                            wabi_tailcat::KeyOwnerVerdict::Refused("no_account")
-                        }
-                        Standing::Unknown => wabi_tailcat::KeyOwnerVerdict::Unknown(format!(
-                            "account {user_id} could not be read"
-                        )),
-                    }
+                    let banned = bans.is_user_banned(user_id).await.is_some();
+                    private_access_verdict(standing, is_owner, banned)
                 })
+            }));
+            let owner = owner_user_id.clone();
+            tailcat.set_server_owner_check(Arc::new(move |user_id| {
+                let owner = owner.clone();
+                Box::pin(async move { *owner.read().await == Some(user_id) })
             }));
         }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
-        // missing and publish the process-global handle read by the sync
-        // `server_role_catalog()`.
+        // missing.
         let lore_roles = LoreRoleStore::open(&config.data_dir);
         crate::api::server_center::spawn_evidence_expiry_loop(&server_center, instance_operations.clone());
         let checkpoint_jobs = crate::checkpoint_jobs::CheckpointJobs::from_environment(&config)?;
@@ -759,7 +895,7 @@ impl AppState {
         } else {
             None
         };
-        Ok(Self {
+        let state = Self {
             domain_modules,
             config,
             started_at,
@@ -778,6 +914,7 @@ impl AppState {
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::Mutex::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
+            open_breakouts: Default::default(),
             channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
@@ -791,23 +928,42 @@ impl AppState {
             recovery_codes,
             upload_state: UploadState::new(),
             node_registry,
+            media_nodes,
+            game_rooms: Default::default(),
             job_queue,
             blob_registry,
             bot_registry,
+            bots_paused_last: std::sync::atomic::AtomicU8::new(BOTS_UNKNOWN),
+            bot_requests: Default::default(),
             bot_policy,
+            bot_conversations: Default::default(),
             ai_connections,
+            member_ai_use: Default::default(),
             upload_registry,
+            live_encrypted_files: Default::default(),
+            upload_links,
+            pending_closings,
+            seen_files,
             media_registry,
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),
             group_call_sessions: std::sync::RwLock::new(None),
             voice_channels: std::sync::RwLock::new(None),
+            socket_state: std::sync::RwLock::new(None),
             blacklist: RwLock::new(Some(blacklist)),
             server_center,
             addon_switches,
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
             membership_gate: Default::default(),
+            conversation_hidden,
+            conversation_bots,
+            bot_sponsors,
+            owner_handover,
+            owner_addresses: Default::default(),
+            member_ais,
+            bot_write_budget: Default::default(),
+            file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
             call_session_locks: Default::default(),
@@ -818,9 +974,11 @@ impl AppState {
             steam_cache: Arc::new(Mutex::new(Default::default())),
             steam_http: crate::api::steam::shared_http_client(),
             guest_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
+            login_guard: Default::default(),
             guest_departure_clock: Arc::new(tokio::sync::Mutex::new(
                 crate::guest_departure::DepartureClock::Unknown,
             )),
+            guest_closing_turn: Default::default(),
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,
@@ -828,13 +986,17 @@ impl AppState {
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
             operator_port: std::sync::OnceLock::new(),
-        })
+        };
+        crate::upload_uses::finish_closings(&state).await;
+        state.seen_files.note();
+        Ok(state)
     }
 
     /// Set the blacklist manager (called during startup). The private-access
     /// key owner check installed in `new` keeps the first manager, so a
     /// manager set here is not seen by it.
     pub async fn set_blacklist(&self, blacklist: BlacklistManager) {
+        blacklist.follow_owner(self.owner_user_id.clone());
         let mut guard = self.blacklist.write().await;
         *guard = Some(Arc::new(blacklist));
     }
@@ -845,7 +1007,7 @@ impl AppState {
         guard.clone()
     }
 
-    /// Effective runtime state of a compiled-in add-on: env → persisted → default.
+    /// Effective runtime state of a compiled-in add-on: see `AddonSwitches::resolve`.
     pub async fn addon_enabled(&self, id: &str, env_var: Option<&str>, default: bool) -> bool {
         self.addon_switches
             .read()
@@ -856,8 +1018,7 @@ impl AppState {
     /// Persist an in-app add-on switch change (owner action).
     pub async fn set_addon_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
         let mut guard = self.addon_switches.write().await;
-        guard.set(id, enabled);
-        guard.save(&self.config.data_dir)
+        guard.switch(&self.config.data_dir, id, enabled)
     }
 
     /// Set the Lore service (called during startup)
@@ -881,10 +1042,18 @@ impl AppState {
     /// the first registrant). Persists to the WDB store so it is the
     /// authoritative source of truth and survives restarts.
     /// Fails silently if an owner already exists.
+    ///
+    /// Every registration asks this, so an owned server answers from a plain
+    /// read and never queues the owner writer: a bot key change holds the
+    /// owner reader while it waits for that bot's open request, and the
+    /// request may ask who the owner is. The owner never goes back to none.
+    /// The check is repeated under the writer, so claims that start together
+    /// still give one owner.
     pub async fn claim_ownership(&self, user_id: i64, _username: &str) -> anyhow::Result<bool> {
         let owner = Arc::clone(&self.owner_user_id);
         let wdb = Arc::clone(&self.wdb);
         Ok(self.instance_operations.spawn(async move {
+            if owner.read().await.is_some() { return Ok(false); }
             let mut guard = owner.write_owned().await;
             if guard.is_some() { return Ok(false); }
             wdb.claim_owner(user_id as u64).await?;
@@ -897,10 +1066,22 @@ impl AppState {
     /// Serialize ownership writes with code recovery and publish only after
     /// durability/application. A caller's disappearance does not stop the
     /// owned worker. An expected owner prevents a stale transfer from winning.
+    ///
+    /// Takes the revocations writer first, in the order transfer and code
+    /// recovery use (revocations -> owner). A bot key change holds both
+    /// readers while it waits for that bot's open request; waiting on
+    /// revocations keeps the owner record readable for the request.
     pub async fn set_owner_durably(&self, user_id: i64, expected_owner: Option<i64>) -> wabidb::error::Result<bool> {
         let owner = Arc::clone(&self.owner_user_id);
+        let revocations = Arc::clone(&self.revocations);
         let wdb = Arc::clone(&self.wdb);
+        let tailcat = Arc::clone(&self.tailcat);
+        let handover = Arc::clone(&self.owner_handover);
         self.instance_operations.spawn(async move {
+            let _saves = handover.no_rule_is_saved_or_go_on().await;
+            // Names and invitations come first in the lock order.
+            let grants = crate::api::invites::GRANTS.lock().await;
+            let _revocations = revocations.write_owned().await;
             let mut guard = owner.write_owned().await;
             if expected_owner.is_some_and(|expected| *guard != Some(expected)) { return Ok(false); }
             if user_id <= 0 || wdb.get_user(user_id as u64).await?.is_none() {
@@ -908,8 +1089,12 @@ impl AppState {
                     command: "set_owner".into(), reason: "target account does not exist".into(),
                 });
             }
+            if let Some(former) = guard.filter(|former| *former != user_id) {
+                handover.begin_anyway(&grants, former, user_id).await;
+            }
             wdb.claim_owner(user_id as u64).await?;
             *guard = Some(user_id);
+            crate::api::tailcat::refresh_private_access(&tailcat);
             Ok(true)
         }).await.map_err(|error| wabidb::error::WabiError::InternalInvariantViolated {
             invariant: format!("owner publication task failed; inspect canonical owner state: {error}"),
@@ -1000,10 +1185,23 @@ impl AppState {
         if self.is_owner(user_id).await {
             return true;
         }
-        if self.config.admin_user_ids.contains(&user_id) {
+        if self.is_configured_admin(user_id).await {
             return true;
         }
         self.has_role(user_id, "Admin").await
+    }
+
+    /// Whether the operator named this account in `WABI_ADMIN_USER_IDS`. An id
+    /// written there before anybody had it can fall to a guest: guests are never
+    /// admins, so a row without a password does not count, nor does one that
+    /// cannot be read.
+    pub async fn is_configured_admin(&self, user_id: i64) -> bool {
+        self.config.admin_user_ids.contains(&user_id)
+            && match self.wdb.get_user(user_id as u64).await {
+                Ok(Some(user)) => !user.password_hash.is_empty(),
+                Ok(None) => true,
+                Err(_) => false,
+            }
     }
 
     /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
@@ -1021,7 +1219,7 @@ impl AppState {
         if owner == Some(user_id) {
             return Some(3);
         }
-        if self.config.admin_user_ids.contains(&user_id) {
+        if self.is_configured_admin(user_id).await {
             return Some(2);
         }
         match self
@@ -1053,11 +1251,20 @@ impl AppState {
     /// except that the owner outranks an unknown target that is not itself:
     /// rank 3 comes only from `owner`, never from a role row, so the owner may
     /// still act on, and repair, an account whose stored role is unreadable.
+    ///
+    /// The AI of a member ranks as its keeper here, and nobody but the owner
+    /// outranks an AI while it cannot be read whose it is. The owner's own AIs
+    /// rank 0; what staff may do to such an account is `member_ai::staff_refusal`.
     pub async fn outranks_with_owner(&self, owner: Option<i64>, actor: i64, target: i64) -> bool {
         let actor_rank = self.staff_rank_with_owner(owner, actor).await.unwrap_or(0);
         if actor_rank == 3 && owner != Some(target) {
             return true;
         }
+        // A member's AI stands where its keeper does.
+        let target = match crate::member_ai::behind(self, target).await {
+            Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+            Err(crate::member_ai::Unknown) => return false,
+        };
         actor_rank > self.staff_rank_with_owner(owner, target).await.unwrap_or(3)
     }
 
@@ -1072,6 +1279,10 @@ impl AppState {
     /// refuses, it allows `actor` on `target` only if both rank exactly admin
     /// (2), they are different accounts, neither is the owner, and the owner's
     /// `staff_peer_actions` switch reads on (`admin_peer_actions_granted`).
+    /// For timeouts and bans in a channel and for taking an AI out of a room a
+    /// member's AI counts as its keeper here too, so the switch reaches the AI of
+    /// another admin, never the actor's own and never one of the owner's. For every
+    /// other action it does not reach AIs.
     ///
     /// It reads `owner_user_id`, so it must never be called from a fn that
     /// runs the payments admission (`PaymentAdmission` / `may_act_on` /
@@ -1083,6 +1294,12 @@ impl AppState {
         if self.outranks_with_owner(owner, actor, target).await {
             return true;
         }
+        let reaches_ais = matches!(action, PeerAction::ChannelRestriction | PeerAction::RemoveAiFromRoom);
+        let target = match crate::member_ai::behind(self, target).await {
+            Ok(Some(ai)) if reaches_ais => ai.keeper as i64,
+            Ok(_) => target,
+            Err(crate::member_ai::Unknown) => return false,
+        };
         if actor == target || owner == Some(target) || owner == Some(actor) {
             return false;
         }
@@ -1131,6 +1348,319 @@ impl AppState {
         )
     }
 
+    /// The owner's `safety_rules_for_admins` setting, read from
+    /// `admin_policies.json` on every call. Nothing saved (no file, no key)
+    /// means `Skip`; anything that cannot be read or understood means `Block`.
+    /// Takes no lock and keeps no cache.
+    pub async fn safety_rules_for_admins(&self) -> SafetyAdminMode {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let problem = match tokio::fs::read(&path).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return SafetyAdminMode::Skip,
+            Err(error) => error.to_string(),
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Err(error) => error.to_string(),
+                Ok(serde_json::Value::Object(policies)) => match policies.get("safety_rules_for_admins") {
+                    None => return SafetyAdminMode::Skip,
+                    Some(saved) => match serde_json::from_value(saved["mode"].clone()) {
+                        Ok(mode) => return mode,
+                        Err(error) => error.to_string(),
+                    },
+                },
+                Ok(_) => "the file is not a JSON object".into(),
+            },
+        };
+        tracing::warn!(%problem, "safety_rules_for_admins cannot be read; an admin's matching message is blocked");
+        SafetyAdminMode::Block
+    }
+
+    /// The owner's `ai_space_marking` setting ("Admins may mark rooms").
+    pub async fn admins_may_mark_ai_spaces(&self) -> bool {
+        self.owner_switch_on_when_unset("ai_space_marking", "adminsMayMark").await
+    }
+
+    /// The owner's `call_helper_machines` setting ("Admins can add call helper
+    /// machines"). On when nothing is saved; an unreadable or malformed file
+    /// reads as off, which means the owner alone. Never ask it about the owner:
+    /// they are always allowed.
+    pub async fn admins_may_add_call_helpers(&self) -> bool {
+        self.owner_switch_on_when_unset("call_helper_machines", "adminsMayAdd").await
+    }
+
+    /// The owner's `report_handling` setting ("Moderators can handle reports").
+    /// Never ask it about the owner or an admin: they always may.
+    pub async fn moderators_handle_reports(&self) -> bool {
+        self.owner_switch_on_when_unset("report_handling", "moderatorsHandle").await
+    }
+
+    /// `reference_desk_visibility`: may somebody who is not signed in read the
+    /// Reference Desk? Off when the setting or its file cannot be read.
+    pub async fn desk_shown_before_sign_in(&self) -> bool {
+        self.owner_switch_on_when_unset("reference_desk_visibility", "beforeSignIn").await
+    }
+
+    /// The owner's `bot_blob_downloads` setting ("Bots can download files by
+    /// fingerprint").
+    pub async fn bot_blob_downloads_allowed(&self) -> bool {
+        self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
+    }
+
+    /// The owner's `erase_deleted_message_files` setting: whether the files of a
+    /// deleted message are also erased from the disk. Off when nothing is saved.
+    /// `None` when it cannot be read: nothing is erased then.
+    pub async fn deleted_message_files_are_erased(&self) -> Option<bool> {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        };
+        let saved = crate::sidecar_store::from_object::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()?;
+        match saved.get("erase_deleted_message_files") {
+            None => Some(false),
+            Some(value) => value.get("eraseFromDisk").and_then(serde_json::Value::as_bool),
+        }
+    }
+
+    /// The owner's `member_ai_placement` setting ("Members may let their AI into
+    /// rooms"). It stops new placements only.
+    pub async fn member_ai_placement_allowed(&self) -> bool {
+        self.owner_switch_on_when_unset("member_ai_placement", "membersMayPlace").await
+    }
+
+    /// The owner's `bot_activity_log` setting: whether the bot log the owner
+    /// reads keeps the ids of private chats. Only a stored `true` keeps them;
+    /// anything missing, unreadable or malformed masks them. It decides what
+    /// the read returns; the log file always holds the ids.
+    pub async fn bot_log_keeps_private_chat_ids(&self) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, "bot_activity_log: policy file unreadable; private chats are masked");
+                return false;
+            }
+        };
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(policies) => policies["bot_activity_log"]["keepPrivateChatIds"] == serde_json::Value::Bool(true),
+            Err(error) => {
+                tracing::warn!(%error, "bot_activity_log: policy file is not valid JSON; private chats are masked");
+                false
+            }
+        }
+    }
+
+    /// The owner's two switches of `bot_wake` ("AIs may answer each other", and
+    /// "members' AIs may call the server's AIs") and the four limits (`ai_conversation_limits`), read from
+    /// `admin_policies.json` on every call. On, with the default limits, when
+    /// nothing was saved. What cannot be read is off, and 1 for each limit.
+    pub async fn ai_talk_policy(&self) -> AiTalkPolicy {
+        use crate::bot_conversation::Limits;
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let policies = match tokio::fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).map_err(|error| error.to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return AiTalkPolicy { on: true, members_call_owners: false, limits: Limits::DEFAULT },
+            Err(error) => Err(error.to_string()),
+        };
+        let policies = match policies {
+            Ok(policies) => policies,
+            Err(error) => {
+                tracing::warn!(%error, "AIs may not answer each other: admin_policies.json cannot be read");
+                return AiTalkPolicy { on: false, members_call_owners: false, limits: Limits::STRICT };
+            }
+        };
+        let wake = policies.get("bot_wake");
+        let on = wake.map_or(Some(true), |stored| stored.get("ownerBotsWakeEachOther")?.as_bool());
+        // A server before this switch saved the first one alone. Without that one the
+        // whole setting is damaged.
+        let members = on.and_then(|_| match wake.and_then(|stored| stored.get("memberAisWakeOwnerBots")) {
+            None => Some(false),
+            Some(saved) => saved.as_bool(),
+        });
+        let limits = policies.get("ai_conversation_limits").map_or(Some(Limits::DEFAULT), Limits::read);
+        if on.is_none() || members.is_none() || limits.is_none() {
+            tracing::warn!("bot_wake or ai_conversation_limits is malformed; the strict side holds");
+        }
+        AiTalkPolicy { on: on.unwrap_or(false), members_call_owners: members.unwrap_or(false), limits: limits.unwrap_or(Limits::STRICT) }
+    }
+
+    /// The owner's `channel_deletion` setting ("Admins may delete channels").
+    /// Read again for every delete.
+    pub async fn admins_may_delete_channels(&self) -> bool {
+        self.owner_relaxed_to("channel_deletion", "adminsMayDelete", true).await
+    }
+
+    /// The owner's `guest_access_opening` setting ("Admins can turn guest
+    /// access on"). Never ask it about the owner: they always may. The save of
+    /// the join setting reads the same field itself, under the settings lock
+    /// (`api::admin`).
+    pub async fn admins_may_open_guest_access(&self) -> bool {
+        self.owner_relaxed_to("guest_access_opening", "adminsMayOpen", true).await
+    }
+
+    /// The owner's `account_names` setting ("Refuse names that look like
+    /// another account's name"), only read: `sync_name_rule` applies it.
+    pub async fn look_alike_names_refused(&self) -> bool {
+        !self.owner_relaxed_to("account_names", "refuseLookAlikes", false).await
+    }
+
+    /// Read the owner's `account_names` setting and apply it to the names
+    /// WabiDB admits. True when look-alike names are refused. Call before
+    /// every write that gives an account a name; a hand edit or a restored
+    /// file then counts from the next one.
+    pub async fn sync_name_rule(&self) -> bool {
+        // Read and applied as one step, so an older answer never lands last.
+        static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _order = ORDER.lock().await;
+        let refuse = self.look_alike_names_refused().await;
+        self.wdb.set_lookalike_names_refused(refuse);
+        refuse
+    }
+
+    /// Whether `admin_policies.json` holds exactly `relaxed` for a setting
+    /// whose strict side is the default. A missing file or key, an unreadable
+    /// file, bad JSON and any other value read as strict. No lock, no cache.
+    async fn owner_relaxed_to(&self, key: &str, field: &str, relaxed: bool) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, key, "policy file unreadable; the strict rule applies");
+                return false;
+            }
+        };
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(policies) => match &policies[key][field] {
+                serde_json::Value::Bool(value) => *value == relaxed,
+                serde_json::Value::Null if policies.is_object() && policies.get(key).is_none() => false,
+                _ => {
+                    tracing::warn!(key, "stored value is malformed; the strict rule applies");
+                    false
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, key, "policy file is not valid JSON; the strict rule applies");
+                false
+            }
+        }
+    }
+
+    /// The owner's `bots_paused` switch ("Pause all bots"), read from
+    /// `admin_policies.json` on every call. False when the file or the key is
+    /// missing; true when the file cannot be read, is not a JSON object, or
+    /// holds anything but `{"paused": true|false, ...}` there. It may refuse
+    /// bots only: never call it to decide anything about a person.
+    ///
+    /// Safe to call while a bot credential guard or the owner guard is held; it
+    /// reads only the file, takes no lock and keeps no cache.
+    pub async fn bots_paused(&self) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let (outcome, problem) = match tokio::fs::read(&path).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (BOTS_RUNNING, String::new()),
+            Err(error) => (BOTS_PAUSED_UNREADABLE, error.to_string()),
+            Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Ok(serde_json::Value::Object(policies)) => match policies.get("bots_paused") {
+                    None => (BOTS_RUNNING, String::new()),
+                    Some(stored) => match stored.get("paused").and_then(serde_json::Value::as_bool) {
+                        Some(false) => (BOTS_RUNNING, String::new()),
+                        Some(true) => (BOTS_PAUSED_BY_OWNER, String::new()),
+                        None => (BOTS_PAUSED_UNREADABLE, "the stored value is malformed".into()),
+                    },
+                },
+                Ok(_) => (BOTS_PAUSED_UNREADABLE, "the file is not a JSON object".into()),
+                Err(error) => (BOTS_PAUSED_UNREADABLE, error.to_string()),
+            },
+        };
+        let before = self.bots_paused_last.swap(outcome, std::sync::atomic::Ordering::Relaxed);
+        if outcome == BOTS_PAUSED_UNREADABLE && before != BOTS_PAUSED_UNREADABLE {
+            tracing::warn!(problem, "bots_paused: admin_policies.json cannot be read, so every bot is refused until it is repaired");
+        } else if outcome != BOTS_PAUSED_UNREADABLE && before == BOTS_PAUSED_UNREADABLE {
+            tracing::info!("bots_paused: admin_policies.json can be read again");
+        }
+        outcome != BOTS_RUNNING
+    }
+
+    /// The refusal for something `user_id` opened or signed earlier that is now
+    /// used without its bot key (an upload in progress, a signed link). Only a
+    /// bot account can be refused.
+    pub(crate) async fn refuse_paused_bot_account(&self, user_id: i64) -> Result<(), crate::error::AppError> {
+        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await {
+            crate::auth_extractor::refuse_stopped_bot(self, user_id as u64).await?;
+        }
+        Ok(())
+    }
+
+    /// After a pause is saved: wait until no bot request that got in before it
+    /// is still running and no admitted bot write still holds its credential.
+    /// False when that took longer than `limit`; the pause holds either way.
+    ///
+    /// It looks again and again instead of queueing for the registry writer. A
+    /// queued writer would make every later bot reader wait, with whatever
+    /// other lock that request holds, and people behind that lock with it.
+    pub(crate) async fn wait_for_admitted_bot_work(&self, limit: std::time::Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            if self.bot_requests.running() == 0 && !self.bot_registry.credential_write_blocked() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// What guests may show as their picture and banner, and what stands in for
+    /// them (owner's answer 7), read from `admin_policies.json` on every call.
+    /// Guests may use their own while nothing is saved. A file or a value that
+    /// cannot be read means no picture of their own; a generic one that cannot
+    /// be read means none. Members and bots never depend on this.
+    pub(crate) async fn guest_media_policy(&self) -> crate::api::user::GuestMediaPolicy {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let policies = match tokio::fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(serde_json::json!({})),
+            Err(_) => None,
+        };
+        let Some(serde_json::Value::Object(policies)) = policies else {
+            tracing::warn!("guest pictures: policy file unreadable; guests show no picture");
+            return Default::default();
+        };
+        crate::api::user::GuestMediaPolicy::from_policies(&policies)
+    }
+
+    /// An owner setting in `admin_policies.json` that is on until the owner
+    /// turns it off, read on every call without a lock or a cache. On when the
+    /// file or the key is missing; off when the file cannot be read, is not a
+    /// JSON object, or holds anything but `{<field>: true|false, ...}` there.
+    async fn owner_switch_on_when_unset(&self, key: &str, field: &str) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(error) => {
+                tracing::warn!(%error, key, "policy file unreadable; setting reads as off");
+                return false;
+            }
+        };
+        let policies = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(serde_json::Value::Object(policies)) => policies,
+            _ => {
+                tracing::warn!(key, "policy file is not a JSON object; setting reads as off");
+                return false;
+            }
+        };
+        let Some(stored) = policies.get(key) else { return true };
+        match stored.as_object().and_then(|setting| setting.get(field)) {
+            Some(serde_json::Value::Bool(on)) => *on,
+            _ => {
+                tracing::warn!(key, "stored value is malformed; setting reads as off");
+                false
+            }
+        }
+    }
+
     // ─── Token revocation ────────────────────────────────────────────────────
 
     fn revocation_file_path(data_dir: &str) -> PathBuf {
@@ -1177,6 +1707,7 @@ impl AppState {
         let wdb = Arc::clone(&self.wdb);
         let io = self.socket_io();
         let secret = self.config.jwt_secret.clone();
+        let removals = self.livekit_removals();
         self.instance_operations.spawn(async move {
             let mut guard = revocations.clone().write_owned().await;
             let Some(operation) = build(&guard) else { return Ok(()); };
@@ -1190,6 +1721,7 @@ impl AppState {
                 jti: jti.clone(), expires_at: *exp, cutoff,
             }));
             crate::auth_revocations::commit(wdb.engine(), false, operations).await?;
+            removals.credentials_changed(&operation);
             crate::auth_credentials::publish_operation(&mut guard, operation);
             for (jti, exp) in expired {
                 if guard.jtis.get(&jti) == Some(&exp) { guard.jtis.remove(&jti); }
@@ -1261,8 +1793,19 @@ impl AppState {
         self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
     }
 
+    /// `is_token_revoked` for the whole of a session, refresh or step-up token,
+    /// asked where such a token is first accepted.
+    pub(crate) async fn is_session_token_refused(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
+        let revocations = self.revocations.read().await;
+        revocations.is_revoked(&claims.jti, sub, claims.iat)
+            || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime())
+    }
+
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
-        self.revocations.read().await.is_revoked(jti, sub, iat)
+        match crate::socketio::held_sign_ins(self) {
+            Some(held) => held.is_revoked(jti, sub, iat),
+            None => self.revocations.read().await.is_revoked(jti, sub, iat),
+        }
     }
 
     // ─── Recovery-code legacy import path ───────────────────────────────────
@@ -1310,7 +1853,13 @@ impl AppState {
     /// Generate `count` one-time recovery codes for `user_id`. The plaintext
     /// codes are returned exactly once; only their hashes are persisted.
     pub async fn generate_recovery_codes(&self, user_id: i64, count: usize) -> wabidb::error::Result<Vec<String>> {
-        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone()).await
+        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone(), None).await
+    }
+
+    /// The same for a request, whose sign-in and step-up must still hold when its turn
+    /// comes. An empty list: they do not.
+    pub(crate) async fn generate_recovery_codes_for(&self, user_id: i64, count: usize, tokens: Vec<(String, i64)>) -> wabidb::error::Result<Vec<String>> {
+        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone(), Some((Arc::clone(&self.revocations), tokens))).await
     }
 
     /// Consume a recovery code. Returns true only if the code is valid and
@@ -1319,11 +1868,39 @@ impl AppState {
         crate::recovery_codes::consume(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.instance_operations.clone()).await
     }
 
+    /// The account an unused code belongs to, with the code as it was made. People copy
+    /// codes from paper, so spaces, dashes and capital letters make no difference.
+    pub(crate) async fn recovery_code_account(&self, typed: &str) -> Option<(String, i64)> {
+        let typed = typed.trim();
+        if typed.len() > 256 {
+            return None;
+        }
+        let plain: String = typed.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+        let codes = self.recovery_codes.read().await;
+        [typed.to_owned(), plain].into_iter().find_map(|code| {
+            let account = *codes.get(&crate::recovery_codes::hash_code(&code))?;
+            Some((code, account))
+        })
+    }
+
+    /// How many unused codes this account holds, and how many other accounts do: those of a
+    /// former owner stay after the ownership was reset at the server machine.
+    pub(crate) async fn unused_recovery_codes(&self, user_id: i64) -> (usize, usize) {
+        let codes = self.recovery_codes.read().await;
+        let own = codes.values().filter(|holder| **holder == user_id).count();
+        (own, codes.len() - own)
+    }
+
     /// Spend a code, restore its account as owner and revoke existing sessions
     /// in one ordered event. A failed write publishes none of those changes.
     pub async fn recover_owner_with_code(&self, code: &str, user_id: i64) -> wabidb::error::Result<bool> {
+        self.recover_owner_with_code_and_password(code, user_id, None).await
+    }
+
+    /// The same, and the account gets the new password in the same write.
+    pub(crate) async fn recover_owner_with_code_and_password(&self, code: &str, user_id: i64, new_password_hash: Option<String>) -> wabidb::error::Result<bool> {
         crate::recovery_codes::recover(Arc::clone(&self.recovery_codes), Arc::clone(&self.revocations),
-            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone()).await
+            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat), Arc::clone(&self.owner_handover), new_password_hash).await
     }
 }
 
@@ -1331,6 +1908,26 @@ impl AppState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_restored_live_checkpoint_is_refused_for_its_old_sign_in_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().to_str().unwrap();
+        let database = directory.path().join("wabidb");
+        std::fs::create_dir(&database).unwrap();
+        ensure_authority_not_fenced(data).unwrap();
+        let refusal = || ensure_authority_not_fenced(data).unwrap_err().to_string();
+        // As a restore leaves it, and after somebody removed the writer fence by hand.
+        std::fs::write(database.join("live-checkpoint-v1"), "x").unwrap();
+        std::fs::write(database.join("writer-fenced-v1"), "x").unwrap();
+        assert!(refusal().contains("old sign-in key"), "{}", refusal());
+        std::fs::remove_file(database.join("writer-fenced-v1")).unwrap();
+        assert!(refusal().contains("old sign-in key"), "{}", refusal());
+        // A retired Authority is refused for its own reason.
+        std::fs::remove_file(database.join("live-checkpoint-v1")).unwrap();
+        std::fs::write(database.join("writer-fenced-v1"), "x").unwrap();
+        assert!(!refusal().contains("sign-in key") && refusal().contains("writer-fenced"), "{}", refusal());
+    }
 
     #[test]
     fn a_sign_in_entry_refuses_only_that_sign_in() {

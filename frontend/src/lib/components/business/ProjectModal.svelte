@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import BaseModal from '$lib/components/BaseModal.svelte';
 	import { personalWorkspace } from '$lib/business/personalWorkspace';
 	import { projects } from '$lib/business/store';
 	import { pipableChannels } from '$lib/business/plannerScopes';
@@ -24,37 +25,9 @@
 	export let onSubmit: () => void = () => {};
 </script>
 
-<div
-	class="modal-overlay"
-	role="button"
-	tabindex="0"
-	on:click={onClose}
-	on:keydown={(event) => {
-		const tag = (event.target as HTMLElement).tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-		if (event.key === 'Enter' || event.key === ' ') {
-			event.preventDefault();
-			onClose();
-		}
-	}}
->
-	<div
-		class="modal"
-		role="button"
-		tabindex="0"
-		on:click|stopPropagation
-		on:keydown|stopPropagation={(event) => {
-			const tag = (event.target as HTMLElement).tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-			}
-		}}
-	>
-		<div class="modal-header">
-			<h2>{editingProject ? $_('project_modal.edit_project') : $_('project_modal.new_project')}</h2>
-			<button class="close-btn" on:click={onClose}>&times;</button>
-		</div>
+<BaseModal isOpen onClose={onClose} size="md" closeLabel={$_('common.close')} title={editingProject ? $_('project_modal.edit_project') : $_('project_modal.new_project')}>
+	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
+	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={onSubmit}>
 			<div class="form-group">
 				<label for="projectName">{$_('messages.viewer.details_name')} *</label>
@@ -127,5 +100,5 @@
 				</button>
 			</div>
 		</form>
-	</div>
-</div>
+	</div></div>
+</BaseModal>

@@ -11,9 +11,9 @@
 //! and only two kinds of return exist: a program on that person's own
 //! computer, or one of the fixed `WEB_RETURNS`.
 
-use super::ai_tools;
+use super::{ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
 use crate::{
-    ai_connections::{now, AiApp, AiConnections, Approval, Connection, Session, Tokens, ACCESS_SECONDS},
+    ai_connections::{now, AiApp, AiConnections, Approval, Connection, Reach, Session, Tokens, ACCESS_SECONDS},
     auth_extractor::{ensure_human_principal, AuthUser, STEPUP_HEADER},
     bot_policy::AuditEvent,
     error::{AppError, Result},
@@ -34,7 +34,15 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
-pub const SCOPE: &str = "project:read project:write";
+/// The scope names an app asks for and is told about. They say what the sign-in
+/// covers; what decides is the connection the address belongs to. The helper in
+/// `helpers/wabi-project` uses the same two pairs.
+fn scope(connection: &Connection) -> &'static str {
+    match connection.reach {
+        Reach::Project(_) => "project:read project:write",
+        Reach::WholeServer | Reach::OwnAi => "rooms:read rooms:write",
+    }
+}
 /// Web apps an invitation can be opened in. Exact addresses, no patterns.
 const WEB_RETURNS: [(&str, &str); 2] = [
     ("https://claude.ai/api/mcp/auth_callback", "claude.ai"),
@@ -45,6 +53,7 @@ pub(crate) const MAX_BODY: usize = 256 * 1024;
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/", post(create))
+        .route("/server", get(list_server).post(create_server))
         .route("/project/{channel_id}", get(list))
         .route("/{id}/review", post(review))
         .route("/{id}/allow", post(allow))
@@ -60,13 +69,13 @@ pub(crate) async fn no_store(mut response: Response) -> Response {
     response
 }
 
-fn internal(error: anyhow::Error) -> AppError {
+pub(super) fn internal(error: anyhow::Error) -> AppError {
     AppError::Internal(format!("AI connection: {error}"))
 }
 
 /// The address the owner's browser is using. HTTPS, or plain HTTP only where
 /// it stays on this machine or a private network, as sign-in itself does.
-fn checked_origin(raw: &str) -> Result<String> {
+pub(super) fn checked_origin(raw: &str) -> Result<String> {
     let bad = || AppError::BadRequest("Open Wabi at its own https address, then connect the AI".into());
     let url = reqwest::Url::parse(raw).map_err(|_| bad())?;
     let host = url.host_str().ok_or_else(bad)?;
@@ -149,7 +158,16 @@ struct CreateRequest {
     origin: String,
 }
 
-fn view(connection: &Connection) -> Value {
+/// Its own route and its own request, without a room: nobody gets a connection
+/// for the whole server by leaving the Project out of a request for one.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateServerRequest {
+    app: AiApp,
+    origin: String,
+}
+
+pub(super) fn view(connection: &Connection) -> Value {
     json!({
         "id": connection.id,
         "app": connection.app,
@@ -163,8 +181,12 @@ fn owner_only() -> AppError {
     AppError::Forbidden("Only the server owner can connect an AI".into())
 }
 
-/// "Garden club" with Codex becomes "codex-garden-club".
-fn bot_name(app: AiApp, project: &str, attempt: usize) -> String {
+/// "Garden club" with Codex becomes "codex-garden-club". For the whole server
+/// (`None`) it is "codex", which people can type after an @.
+fn bot_name(app: AiApp, project: Option<&str>, attempt: usize) -> String {
+    let Some(project) = project else {
+        return if attempt == 0 { app.slug().into() } else { format!("{}-{}", app.slug(), attempt + 1) };
+    };
     let mut slug = String::new();
     for c in project.to_lowercase().chars() {
         if c.is_ascii_alphanumeric() {
@@ -180,18 +202,35 @@ fn bot_name(app: AiApp, project: &str, attempt: usize) -> String {
 }
 
 /// Make the connection for one app in one Project, or return the one it has.
-/// Making it needs the owner's password step-up (question 11): it creates a
-/// bot and lets it into the Project. Nobody is given the bot's key.
-async fn create(
-    State(state): State<Arc<AppState>>,
-    auth: AuthUser,
-    headers: HeaderMap,
-    Json(request): Json<CreateRequest>,
-) -> Result<Json<Value>> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+async fn create(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Json(request): Json<CreateRequest>) -> Result<Json<Value>> {
+    make(state, auth, headers, request.app, Reach::Project(request.channel_id), &request.origin).await
+}
+
+/// Make the connection for one app and the whole server, or return the one it
+/// has. A new one reaches no room: the owner lets its bot into each room with
+/// `POST /api/bot/channel-access`, like any bot.
+async fn create_server(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Json(request): Json<CreateServerRequest>) -> Result<Json<Value>> {
+    make(state, auth, headers, request.app, Reach::WholeServer, &request.origin).await
+}
+
+/// The Project a connection is asked for, or `None` for the whole server.
+async fn project_for(state: &AppState, reach: &Reach) -> Result<Option<wabidb::domain::Channel>> {
+    let Reach::Project(id) = reach else { return Ok(None) };
+    let channel = state.wdb.get_channel(id).await?.ok_or_else(|| AppError::NotFound("Project not found".into()))?;
+    if !matches!(channel.channel_kind, ChannelKind::Planning | ChannelKind::Lore) {
+        return Err(AppError::BadRequest("Connect an AI from a Project".into()));
+    }
+    super::bots::refuse_human_space(state, &channel).await?;
+    Ok(Some(channel))
+}
+
+/// Making a connection needs the owner's password step-up (question 11): it
+/// creates a bot, and for a Project lets it in. Nobody is given the bot's key.
+async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, reach: Reach, origin: &str) -> Result<Json<Value>> {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
-    let origin = checked_origin(&request.origin)?;
+    let origin = checked_origin(origin)?;
     let stepup = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned)
         .ok_or_else(|| AppError::Unauthorized("Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup".into()))?;
     let dummy = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
@@ -204,40 +243,38 @@ async fn create(
     let connection = state
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
             let _membership = membership;
-            let channel = state.wdb.get_channel(&request.channel_id).await?
-                .ok_or_else(|| AppError::NotFound("Project not found".into()))?;
-            if !matches!(channel.channel_kind, ChannelKind::Planning | ChannelKind::Lore) {
-                return Err(AppError::BadRequest("Connect an AI from a Project".into()));
-            }
-            for (old, _) in state.ai_connections.in_channel(&request.channel_id).await {
-                if old.app != request.app {
+            let project = project_for(&state, &reach).await?;
+            for (old, _) in state.ai_connections.reaching(&reach).await {
+                if old.app != app {
                     continue;
                 }
-                if old.origin == origin && bot_works(&state, &old).await?
-                    && crate::channel_access::is_member(&state, old.bot_user_id as i64, &old.channel_id).await?
-                {
-                    return Ok(old);
+                let in_place = match &old.reach {
+                    Reach::Project(channel) => crate::channel_access::is_member(&state, old.bot_user_id as i64, channel).await?,
+                    Reach::WholeServer | Reach::OwnAi => true,
+                };
+                if old.origin == origin && bot_works(&state, &old).await? && in_place {
+                    return Ok((old, false));
                 }
                 // Its bot was disabled, taken out or the address changed: start again.
                 state.bot_registry.disable(old.bot_user_id).await?;
                 state.ai_connections.remove(&old.id).await.map_err(internal)?;
             }
-            let mut name = None;
-            for attempt in 0..50 {
-                let candidate = bot_name(request.app, &channel.name, attempt);
-                if state.wdb.get_user_by_username(&candidate).await?.is_none() {
-                    name = Some(candidate);
-                    break;
-                }
-            }
-            let name = name.ok_or_else(|| AppError::Conflict("Too many AIs with this Project's name".into()))?;
+            let users = state.wdb.list_users().await?;
+            let taken = |name: &str| users.iter().any(|user| {
+                user.username.eq_ignore_ascii_case(name) || user.handle.as_deref().is_some_and(|handle| handle.eq_ignore_ascii_case(name))
+            });
+            let project_name = project.as_ref().map(|channel| channel.name.as_str());
+            let name = (0..50).map(|attempt| bot_name(app, project_name, attempt)).find(|name| !taken(name))
+                .ok_or_else(|| AppError::Conflict("Too many AIs with this name".into()))?;
+            state.sync_name_rule().await;
             let bot_user_id = state.wdb.create_user(&name, Some(&name), &dummy).await?;
             // The key itself is dropped here. Only its fingerprint is used.
-            let (_, record) = state.bot_registry.create(bot_user_id).await?;
+            state.member_ais.forget_reused(bot_user_id);
+            let (_, record) = super::bots::first_key(&state, bot_user_id).await?;
             let connection = Connection {
                 id: AiConnections::new_id(),
-                app: request.app,
-                channel_id: request.channel_id.clone(),
+                app,
+                reach,
                 bot_user_id,
                 bot_key: record.token_hash,
                 origin,
@@ -245,19 +282,71 @@ async fn create(
                 created_at: now(),
             };
             let made = async {
-                state.wdb.add_channel_member(&request.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
+                if let Some(channel) = &project {
+                    state.wdb.add_channel_member(&channel.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
+                    crate::socketio::announce_new_shared_members(&state, &channel.channel_id, bot_user_id as i64);
+                }
                 state.ai_connections.insert(connection.clone()).await.map_err(internal)
             }.await;
             if let Err(error) = made {
                 let _ = state.bot_registry.disable(bot_user_id).await;
                 return Err(error);
             }
-            state.bot_policy.record(AuditEvent::new(bot_user_id, "channel_granted").channel(&request.channel_id).actor(actor)).await;
-            Ok(connection)
+            Ok((connection, true))
         })
         .await;
     drop(grants);
-    Ok(Json(view(&connection?)))
+    let (connection, new) = connection?;
+    // The locks are gone: the log may be busy.
+    if new {
+        state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "created").actor(actor)).await;
+        if let Reach::Project(channel) = &connection.reach {
+            state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "channel_granted").channel(channel).actor(actor)).await;
+        }
+    }
+    Ok(Json(view(&connection)))
+}
+
+/// An audit entry about a connection, naming its Project if it is for one.
+fn about(connection: &Connection, event: &'static str, actor: i64) -> AuditEvent {
+    let entry = AuditEvent::new(connection.bot_user_id, event).actor(actor);
+    match &connection.reach {
+        Reach::Project(channel) => entry.channel(channel),
+        Reach::WholeServer | Reach::OwnAi => entry,
+    }
+}
+
+/// Who is signed in with one connection, by the names people see.
+async fn people(state: &AppState, sessions: impl Iterator<Item = &Session>) -> Result<Vec<Value>> {
+    let mut people = vec![];
+    for session in sessions {
+        let name = state.wdb.get_user(session.user_id as u64).await?.map(|u| u.username).unwrap_or_default();
+        people.push(json!({ "name": name, "app": session.client, "since": session.approved_at }));
+    }
+    Ok(people)
+}
+
+/// The connections for the whole server, for the owner only: the owner decides
+/// whom to send an invitation. Their rooms are at `GET /api/bot/channel-access`.
+async fn list_server(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
+        return Err(owner_only());
+    }
+    let mut out = vec![];
+    for (connection, sessions) in state.ai_connections.reaching(&Reach::WholeServer).await {
+        if !bot_works(&state, &connection).await? {
+            continue;
+        }
+        let mut row = view(&connection);
+        row["botName"] = json!(bot_username(&state, &connection).await?);
+        row["people"] = json!(people(&state, sessions.iter()).await?);
+        out.push(row);
+    }
+    Ok(Json(json!({ "connections": out })))
+}
+
+async fn bot_username(state: &AppState, connection: &Connection) -> Result<String> {
+    Ok(state.wdb.get_user(connection.bot_user_id).await?.map(|user| user.username).unwrap_or_default())
 }
 
 /// The connections of one Project, for its members: an invitation holds no
@@ -270,36 +359,32 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_i
     let project = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?.name;
     let owner = state.is_owner(auth.user_id).await;
     let mut out = vec![];
-    for (connection, sessions) in state.ai_connections.in_channel(&channel_id).await {
+    for (connection, sessions) in state.ai_connections.reaching(&Reach::Project(channel_id)).await {
         if !bot_works(&state, &connection).await? {
             continue;
         }
-        let mut people = vec![];
-        for session in sessions.iter().filter(|s| owner || s.user_id == auth.user_id) {
-            let name = state.wdb.get_user(session.user_id as u64).await?.map(|u| u.username).unwrap_or_default();
-            people.push(json!({ "name": name, "app": session.client, "since": session.approved_at }));
-        }
         let mut row = view(&connection);
-        row["people"] = json!(people);
+        row["people"] = json!(people(&state, sessions.iter().filter(|s| owner || s.user_id == auth.user_id)).await?);
         out.push(row);
     }
     Ok(Json(json!({ "connections": out, "canManage": owner, "project": project })))
 }
 
 async fn remove(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>) -> Result<Json<Value>> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
     let actor = auth.user_id;
     let removed = state.owner_bot_operation(auth, move |state| async move {
         let connection = state.ai_connections.connection(&id).await
+            .filter(|connection| connection.reach != Reach::OwnAi)
             .ok_or_else(|| AppError::NotFound("AI connection not found".into()))?;
         // The bot first: if the second write fails, access has still ended.
         state.bot_registry.disable(connection.bot_user_id).await?;
         state.ai_connections.remove(&id).await.map_err(internal)?;
         Ok(connection)
     }).await?;
-    state.bot_policy.record(AuditEvent::new(removed.bot_user_id, "disabled").channel(&removed.channel_id).actor(actor)).await;
+    state.bot_policy.record(about(&removed, "disabled", actor)).await;
     Ok(Json(json!({ "removed": true })))
 }
 
@@ -324,7 +409,8 @@ struct Checked {
     connection: Connection,
     client: String,
     place: &'static str,
-    project: String,
+    /// The Project's name, or `None` for the whole server.
+    project: Option<String>,
 }
 
 /// Every rule for one sign-in. The page asks before it shows anything, and
@@ -333,8 +419,15 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
     if auth.is_bot || auth.is_guest {
         return Err(AppError::Forbidden("Sign in with your member account to connect an AI".into()));
     }
-    let connection = live_connection(state, id).await?
-        .ok_or_else(|| AppError::NotFound("This AI connection was removed. Ask for a new invitation".into()))?;
+    let gone = || AppError::NotFound("This AI connection was removed. Ask for a new invitation".into());
+    let connection = live_connection(state, id).await?.ok_or_else(gone)?;
+    if connection.reach == Reach::OwnAi {
+        match standing(state, connection.bot_user_id, auth.user_id).await? {
+            Standing::Works => {}
+            Standing::Stopped(why) => return Err(AppError::Conflict(why)),
+            Standing::NotTheirs => return Err(gone()),
+        }
+    }
     let stale = || AppError::BadRequest("This sign-in is not complete. Start it again in your AI app".into());
     let (client, uris) = open_client(state, id, &request.client_id).ok_or_else(stale)?;
     let place = place_for(connection.app, &request.redirect_uri).ok_or_else(stale)?;
@@ -349,9 +442,18 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
     {
         return Err(stale());
     }
-    let channel = crate::channel_access::require_access(state, auth.user_id, &connection.channel_id).await
-        .map_err(|_| AppError::Forbidden("You are not in this Project. Ask to be added, then try again".into()))?;
-    Ok(Checked { connection, client, place, project: channel.name })
+    let project = match &connection.reach {
+        Reach::Project(id) => {
+            let channel = crate::channel_access::require_access(state, auth.user_id, id).await
+                .map_err(|_| AppError::Forbidden("You are not in this Project. Ask to be added, then try again".into()))?;
+            // Allow would promise reading and writing that the bot does not have here.
+            super::bots::refuse_human_space(state, &channel).await?;
+            Some(channel.name)
+        }
+        // Any member may: the AI gets no room they cannot open themselves.
+        Reach::WholeServer | Reach::OwnAi => None,
+    };
+    Ok(Checked { connection, client, place, project })
 }
 
 fn back(request: &SignIn, issuer: &str, answer: (&str, &str)) -> String {
@@ -364,9 +466,25 @@ fn back(request: &SignIn, issuer: &str, answer: (&str, &str)) -> String {
 }
 
 async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    state.member_ais.refresh();
     let checked = check(&state, &auth, &id, &request).await?;
+    // What the AI would reach with this member today, by name: rooms they can
+    // open. Not asked in `allow`, which already holds the member's credential.
+    let rooms = match checked.connection.reach {
+        Reach::Project(_) => Value::Null,
+        Reach::WholeServer | Reach::OwnAi => super::bots::rooms_shared_by(&state, checked.connection.bot_user_id as i64, auth.user_id).await?
+            .into_iter().map(|room| room["name"].clone()).collect(),
+    };
     Ok(Json(json!({
         "project": checked.project,
+        "wholeServer": checked.connection.reach == Reach::WholeServer,
+        // For one's own AI Allow also needs `X-Stepup-Token`.
+        "ownAi": checked.connection.reach == Reach::OwnAi,
+        // Whether its keeper let more than themselves and their own AIs call it.
+        "openToOthers": checked.connection.reach == Reach::OwnAi
+            && matches!(state.member_ais.of(checked.connection.bot_user_id), Ok(Some(ai)) if ai.wake.people || ai.wake.other_members_ais),
+        "rooms": rooms,
+        "botName": bot_username(&state, &checked.connection).await?,
         "app": checked.connection.app,
         "place": checked.place,
         "returnAddress": request.redirect_uri,
@@ -375,29 +493,36 @@ async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pa
     })))
 }
 
-async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, headers: HeaderMap, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    state.member_ais.refresh();
     // The sign-in was checked before the body arrived. Check it again and hold it
     // until the approval has its time, or a sign-out in between would look older
     // than the approval and leave it alive.
-    let _credential = auth.admit_current(&state).await?;
+    let credential = auth.admit_current(&state).await?;
     let checked = check(&state, &auth, &id, &request).await?;
+    if checked.connection.reach == Reach::OwnAi {
+        confirm(&state, &credential, auth.user_id, &headers).await?;
+    }
     let code = state.ai_connections.approve(Approval {
         connection_id: id,
         user_id: auth.user_id,
         client: checked.client,
         redirect_uri: request.redirect_uri.clone(),
         challenge: request.code_challenge.clone(),
-        approved_at: now(),
+        // Not before a sign-out whose time lies ahead of the clock, as after a restore:
+        // the approval would count as ended by it.
+        approved_at: now().max(i64::try_from(credential.sign_out_cutoff(auth.user_id)).unwrap_or(i64::MAX)),
     }).map_err(|_| AppError::TooManyRequests("Too many sign-ins are waiting. Try again in a minute".into()))?;
-    state.bot_policy.record(AuditEvent::new(checked.connection.bot_user_id, "ai_allowed")
-        .channel(&checked.connection.channel_id).actor(auth.user_id)).await;
+    // The log may be busy, and a sign-out waits for the credential.
+    drop(credential);
+    state.bot_policy.record_repeatable(about(&checked.connection, "ai_allowed", auth.user_id)).await;
     Ok(Json(json!({ "returnUrl": back(&request, &checked.connection.issuer(), ("code", &code)) })))
 }
 
 // ── For the AI app ──────────────────────────────────────────────────────────
 
 /// The bot exists, is enabled and still has the key the connection began with.
-async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
+pub(super) async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
     Ok(state.bot_registry.admit_fingerprint(connection.bot_user_id, &connection.bot_key).await.is_some())
 }
 
@@ -408,15 +533,92 @@ async fn live_connection(state: &AppState, id: &str) -> Result<Option<Connection
     }
 }
 
-/// A session reaches no further than the member who allowed it does now.
-async fn member_still_allowed(state: &AppState, connection: &Connection, session: &Session) -> bool {
-    !state.is_token_revoked("ai-session", session.user_id, session.approved_at).await
-        && ensure_human_principal(state, session.user_id).await.is_ok()
-        && match state.get_blacklist().await {
-            Some(list) => list.is_user_banned(session.user_id).await.is_none(),
-            None => false,
+/// `live_connection` for the AI app.
+async fn served_connection(state: &AppState, id: &str, headers: &HeaderMap) -> Result<Option<Connection>> {
+    Ok(live_connection(state, id).await?.filter(|connection| !asked_elsewhere(connection, headers)))
+}
+
+/// The person an AI works for in one call, and when they pressed Allow.
+#[derive(Clone, Copy)]
+pub(super) struct Member {
+    pub(super) id: i64,
+    approved_at: i64,
+    /// The AI account, when it is their own.
+    pub(super) keeps: Option<u64>,
+}
+
+impl Member {
+    pub(super) fn of(connection: &Connection, session: &Session) -> Self {
+        let keeps = (connection.reach == Reach::OwnAi).then_some(connection.bot_user_id);
+        Self { id: session.user_id, approved_at: session.approved_at, keeps }
+    }
+
+    pub(super) async fn is_allowed(&self, state: &AppState) -> bool {
+        !state.is_token_revoked("ai-session", self.id, self.approved_at).await && self.stands(state).await
+    }
+
+    /// `require_allowed` by somebody who holds a lock that others wait for while they
+    /// hold a sign-in. `None`: somebody is signing in or out, so this would wait.
+    pub(super) async fn try_require_allowed(&self, state: &AppState) -> Option<Result<()>> {
+        let ended = state.revocations.try_read().ok()?.is_revoked("ai-session", self.id, self.approved_at);
+        Some(if !ended && self.stands(state).await { Ok(()) } else { Err(AppError::Unauthorized("This sign-in has ended".into())) })
+    }
+
+    /// Everything but the sign-in.
+    async fn stands(&self, state: &AppState) -> bool {
+        ensure_human_principal(state, self.id).await.is_ok()
+            && match state.get_blacklist().await {
+                Some(list) => list.is_user_banned(self.id).await.is_none(),
+                None => false,
+            }
+            // A pause is no reason to end the sign-in: the tools say so instead.
+            && match self.keeps {
+                Some(bot) => matches!(standing(state, bot, self.id).await, Ok(Standing::Works | Standing::Stopped(_))),
+                None => true,
+            }
+    }
+
+    /// Asked once more after a call has waited for the membership gate: a ban,
+    /// or signing out everywhere, may have come meanwhile. Not to be called
+    /// while a bot credential is held: a sign-out takes the revocations first.
+    pub(super) async fn require_allowed(&self, state: &AppState) -> Result<()> {
+        if self.is_allowed(state).await {
+            Ok(())
+        } else {
+            Err(AppError::Unauthorized("This sign-in has ended".into()))
         }
-        && crate::channel_access::require_access(state, session.user_id, &connection.channel_id).await.is_ok()
+    }
+}
+
+/// A session reaches no further than the member who allowed it does now. For the
+/// whole server the rooms are asked at each tool call instead (`ai_tools`).
+async fn member_still_allowed(state: &AppState, connection: &Connection, session: &Session) -> bool {
+    Member::of(connection, session).is_allowed(state).await
+        && match &connection.reach {
+            Reach::Project(channel) => crate::channel_access::require_access(state, session.user_id, channel).await.is_ok(),
+            Reach::WholeServer | Reach::OwnAi => true,
+        }
+}
+
+/// The answer to an app that asks for tokens while its AI is paused. Not
+/// `invalid_grant`: the app would throw its sign-in away.
+async fn stopped_reply(state: &AppState, connection: &Connection, session: &Session) -> Result<Option<Response>> {
+    if connection.reach != Reach::OwnAi {
+        return Ok(None);
+    }
+    Ok(match standing(state, connection.bot_user_id, session.user_id).await? {
+        Standing::Stopped(why) => Some(oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", &why)),
+        _ => None,
+    })
+}
+
+/// The answer to an app whose member is only kept out while the server misses a settings
+/// file. Its sign-in is not over: told so, the app would throw it away and the member would
+/// have to allow it again.
+async fn come_again(state: &AppState, session: &Session) -> Option<Response> {
+    let waits = state.get_blacklist().await.is_some_and(|list| list.only_the_owner_gets_in());
+    (waits && !state.is_token_revoked("ai-session", session.user_id, session.approved_at).await)
+        .then(|| oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", crate::blacklist::LIST_UNKNOWN))
 }
 
 fn oauth_error(status: StatusCode, error: &str, words: &str) -> Response {
@@ -427,20 +629,20 @@ fn gone() -> Response {
     oauth_error(StatusCode::NOT_FOUND, "not_found", "This AI connection does not exist")
 }
 
-pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response> {
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let issuer = connection.issuer();
     Ok(Json(json!({
         "resource": issuer,
         "authorization_servers": [issuer],
-        "scopes_supported": SCOPE.split(' ').collect::<Vec<_>>(),
+        "scopes_supported": scope(&connection).split(' ').collect::<Vec<_>>(),
         "bearer_methods_supported": ["header"],
         "resource_name": "Wabi",
     })).into_response())
 }
 
-pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response> {
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let issuer = connection.issuer();
     Ok(Json(json!({
         "issuer": issuer,
@@ -453,13 +655,13 @@ pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id)
         "token_endpoint_auth_methods_supported": ["none"],
         "revocation_endpoint_auth_methods_supported": ["none"],
         "code_challenge_methods_supported": ["S256"],
-        "scopes_supported": SCOPE.split(' ').collect::<Vec<_>>(),
+        "scopes_supported": scope(&connection).split(' ').collect::<Vec<_>>(),
         "authorization_response_iss_parameter_supported": true,
     })).into_response())
 }
 
-pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(request): Json<Value>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, Json(request): Json<Value>) -> Result<Response> {
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let uris: Vec<String> = request["redirect_uris"].as_array().into_iter().flatten()
         .filter_map(|v| v.as_str().map(str::to_owned)).collect();
     let all_known = request["redirect_uris"].as_array().is_some_and(|given| given.len() == uris.len());
@@ -481,22 +683,23 @@ pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<
         "token_endpoint_auth_method": "none",
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "scope": SCOPE,
+        "scope": scope(&connection),
     }))).into_response())
 }
 
-fn token_reply(tokens: Tokens) -> Response {
+fn token_reply(connection: &Connection, tokens: Tokens) -> Response {
     Json(json!({
         "access_token": tokens.access,
         "refresh_token": tokens.refresh,
         "token_type": "Bearer",
         "expires_in": ACCESS_SECONDS,
-        "scope": SCOPE,
+        "scope": scope(connection),
     })).into_response()
 }
 
-pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
+    state.member_ais.refresh();
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or("");
     let refused = || oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "Sign in again");
     if form.get("resource").is_some_and(|r| *r != connection.issuer()) {
@@ -523,17 +726,35 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
             if !member_still_allowed(&state, &connection, &probe).await {
                 return Ok(refused());
             }
-            Ok(token_reply(state.ai_connections.open(approval).await.map_err(internal)?))
+            if let Some(reply) = stopped_reply(&state, &connection, &probe).await? {
+                return Ok(reply);
+            }
+            match state.ai_connections.open(approval).await {
+                Ok(tokens) => Ok(token_reply(&connection, tokens)),
+                // Ended in this very moment.
+                Err(_) if state.ai_connections.connection(&id).await.is_none() => Ok(refused()),
+                Err(error) => Err(internal(error)),
+            }
         }
         "refresh_token" => {
             let old = field("refresh_token");
-            let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return Ok(refused()) };
+            // A used one may end the sign-in it came from; the answer is the same.
+            let used = || async {
+                if let Some(member) = state.ai_connections.refuse_used(&id, old).await.map_err(internal)? {
+                    tracing::warn!(member, bot = connection.bot_user_id, "an AI app's sign-in was ended: a refresh token that was already used came again");
+                }
+                Ok(refused())
+            };
+            let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return used().await };
             if !member_still_allowed(&state, &connection, &session).await {
-                return Ok(refused());
+                return Ok(come_again(&state, &session).await.unwrap_or_else(refused));
+            }
+            if let Some(reply) = stopped_reply(&state, &connection, &session).await? {
+                return Ok(reply);
             }
             Ok(match state.ai_connections.renew(&id, old).await.map_err(internal)? {
-                Some(tokens) => token_reply(tokens),
-                None => refused(),
+                Some(tokens) => token_reply(&connection, tokens),
+                None => return used().await,
             })
         }
         _ => Ok(oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type", "Use authorization_code or refresh_token")),
@@ -548,29 +769,40 @@ pub(crate) async fn revoke(State(state): State<Arc<AppState>>, Path(id): Path<St
 }
 
 pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+    state.member_ais.refresh();
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
     let session = match token {
         Some(token) => state.ai_connections.by_access(&id, token).await,
         None => None,
     };
     let member = match &session {
-        Some(session) if member_still_allowed(&state, &connection, session).await => Some(session.user_id),
+        Some(session) if member_still_allowed(&state, &connection, session).await => Some(Member::of(&connection, session)),
         _ => None,
     };
     let Some(member) = member else {
+        if let Some(session) = &session {
+            if let Some(reply) = come_again(&state, session).await { return Ok(reply); }
+        }
         let mut response = oauth_error(StatusCode::UNAUTHORIZED, "invalid_token", "Sign in to Wabi");
-        let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp/{id}\", scope=\"{SCOPE}\"", connection.origin);
+        let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp/{id}\", scope=\"{}\"", connection.origin, scope(&connection));
         response.headers_mut().insert(header::WWW_AUTHENTICATE, challenge.parse().map_err(|_| AppError::Internal("invalid connection address".into()))?);
         return Ok(response);
     };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Send one JSON-RPC message"));
     };
+    // Counted before a tool asks about the pause: a pause either refuses the
+    // tool or waits for this answer.
+    let _running = state.bot_requests.enter();
+    if member.keeps.is_some() && matches!(standing(&state, connection.bot_user_id, member.id).await?, Standing::Works) {
+        state.member_ai_use.note(connection.bot_user_id);
+    }
     // The tools act as the connection's bot, never as the member.
     let bot = AuthUser {
         user_id: connection.bot_user_id as i64,
-        username: String::new(),
+        // Shown beside what it writes in chat.
+        username: bot_username(&state, &connection).await?,
         is_guest: false,
         jti: connection.bot_key.clone(),
         exp: i64::MAX,
@@ -637,8 +869,10 @@ mod tests {
 
     #[test]
     fn a_bot_is_named_after_its_project() {
-        assert_eq!(bot_name(AiApp::Codex, "Garden club!", 0), "codex-garden-club");
-        assert_eq!(bot_name(AiApp::Claude, "Garden club", 1), "claude-garden-club-2");
-        assert_eq!(bot_name(AiApp::Other, "สวน", 0), "ai-project");
+        assert_eq!(bot_name(AiApp::Codex, Some("Garden club!"), 0), "codex-garden-club");
+        assert_eq!(bot_name(AiApp::Claude, Some("Garden club"), 1), "claude-garden-club-2");
+        assert_eq!(bot_name(AiApp::Other, Some("สวน"), 0), "ai-project");
+        assert_eq!(bot_name(AiApp::Codex, None, 0), "codex");
+        assert_eq!(bot_name(AiApp::Other, None, 1), "ai-2");
     }
 }

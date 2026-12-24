@@ -15,7 +15,7 @@
 	let hubView: 'overview' | 'people' = 'overview';
 	export let welcome = false;
 
-	const dispatch = createEventDispatcher<{ back: void; browse: void; openRoom: void; messages: void; members: void; settings: void; profileSettings: void; manage: void; complete: void }>();
+	const dispatch = createEventDispatcher<{ openRoom: void; settings: void; manage: void; complete: void }>();
 	$: serverName = $currentSavedServer?.effectiveName || (() => {
 		try { return new URL(getServerUrl()).hostname; } catch { return $_('server_hub.this_server'); }
 	})();
@@ -31,7 +31,7 @@
 		<div class="server-hub-top">
 			<h2 id="server-hub-title" class="server-hub-title">{welcome ? $_('server_hub.welcome') : $_('server_hub.server_home')}</h2>
 			<div class="server-tools">
-				<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('settings')}>{$_('server_hub.server_settings')}</button>
+				<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('settings')}>{$_('hub.your_settings')}</button>
 				{#if canManage}<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('manage')}>{$_('server_hub.manage_server')}</button>{/if}
 				{#if welcome}<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={finishWelcome}>{$_('server_hub.explore_server')}</button>{/if}
 			</div>
@@ -47,7 +47,7 @@
 		{#if welcome || hubView === 'overview'}
 			<ReceptionBoard mode={welcome ? 'welcome' : 'desk'} on:openRoom={() => { finishWelcome(); dispatch('openRoom'); }} />
 		{:else}
-			<div class="hub-people"><UserListTab on:openSettings={() => dispatch('profileSettings')} /></div>
+			<div class="hub-people"><UserListTab /></div>
 		{/if}
 	</div>
 </section>
@@ -149,6 +149,8 @@
 	}
 	@media (max-width: 600px) {
 		.server-hub-mast {
+			/* The buttons wrap under the title: the tabs go below them, never over them. */
+			grid-template-rows: auto auto;
 			height: auto;
 			min-height: var(--w-mast);
 			padding: env(safe-area-inset-top, 0px) 16px 0;
@@ -156,6 +158,9 @@
 		.server-hub-top {
 			flex-wrap: wrap;
 			padding-block: 8px;
+		}
+		.hub-tab {
+			min-height: 44px;
 		}
 		.server-hub-content {
 			padding: 16px;

@@ -11,6 +11,13 @@ import {
 } from './layoutSchema';
 
 describe('docking layoutSchema', () => {
+	test('every panel pinned side by side is kept, and a layout saved before that still loads', () => {
+		const state = createDefaultLayoutState();
+		state.workspaces.default.panelDock.docked = ['users', 'notes'];
+		expect(deserializeLayoutState(serializeLayoutState(state)).workspaces.default.panelDock.docked).toEqual(['users', 'notes']);
+		expect(normalizePanelDock({ stacks: [] }).docked).toBeUndefined();
+	});
+
 	test('serialize/deserialize keeps schema v1 state', () => {
 		const state = createDefaultLayoutState();
 		const encoded = serializeLayoutState(state);

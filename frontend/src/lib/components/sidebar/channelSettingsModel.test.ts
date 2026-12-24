@@ -10,19 +10,25 @@ import {
 	channelSettingsNote,
 	channelSettingsTabs,
 	channelSettingsTitle,
+	effectiveEntryMode,
+	effectiveListenOnlySpeakers,
+	entryModeChoices,
 	hasChannelGate,
 	isChatLikeKind,
+	listenOnlySpeakerChoices,
 	nextTab,
 	persistToggleTab,
 	retentionChoiceFor,
 	retentionOptions,
+	retentionProblem,
 	retentionValue,
 	type ChannelDraft,
 	type ChannelDraftBaseline
 } from './channelSettingsModel';
 import en from '../../i18n/locales/en.json';
 import type { Translate } from '../../i18n/translate';
-const tr: Translate = (id) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id);
+const tr: Translate = (id, options) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id)
+	.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const modalSource = readFileSync(join(here, 'ChannelSettingsModal.svelte'), 'utf8');
@@ -35,8 +41,11 @@ const base: ChannelDraftBaseline = {
 	persistMessages: false,
 	voiceUserLimit: '',
 	voiceForceSolo: false,
+	voiceEntryMode: 'open',
+	voiceListenOnlySpeakers: 'admins',
 	renderWindow: 250,
 	gate: '',
+	aiSpace: '',
 	afkAnnounce: true
 };
 const draft = (patch: Partial<ChannelDraft> = {}): ChannelDraft => ({ ...base, retention: undefined, liveFields: [], ...patch });
@@ -145,6 +154,9 @@ describe('channel settings save rules', () => {
 		expect(channelDraftDirty(draft({ gate: null }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ gate: 'admin' }), { ...base, gate: null })).toBe(false);
 		expect(channelDraftDirty(draft({ gate: 'admin' }), base)).toBe(true);
+		expect(channelDraftDirty(draft({ aiSpace: null }), base)).toBe(false);
+		expect(channelDraftDirty(draft({ aiSpace: 'human' }), { ...base, aiSpace: null })).toBe(false);
+		expect(channelDraftDirty(draft({ aiSpace: 'human' }), base)).toBe(true);
 	});
 
 	test('the section list moves with arrows, Home and End', () => {
@@ -222,5 +234,60 @@ describe('ChannelSettingsModal frame (§7.13, §8.9)', () => {
 		expect(modalSource).toMatch(/<Switch labelledby="\{uid\}-afk-label"[^>]*bind:checked=\{tempAfkAnnounce\} disabled \/>/);
 		expect(modalSource).toContain("{$_('chset.afk_hint')}");
 		expect(tr('chset.afk_hint')).toContain("Always on for now: this server doesn't keep a per-room choice yet.");
+	});
+});
+
+describe('a lifetime that could not be read', () => {
+	test('a room the person has not opened yet is said to be so', () => {
+		expect(retentionProblem(403, 'Channel access denied', false)).toBe('unopened');
+	});
+	test('other refusals and failures are not blamed on that', () => {
+		expect(retentionProblem(403, 'Banned from this channel', false)).toBe('failed');
+		expect(retentionProblem(403, 'Channel access denied', true)).toBe('failed');
+		expect(retentionProblem(500, 'Channel access denied', false)).toBe('failed');
+	});
+	test('the screen has its own words for it', () => {
+		expect(modalSource).toContain("$_('chset.unopened_title')");
+		expect(modalSource).toContain("$_('chset.unopened_text')");
+	});
+});
+
+describe('listen-only speaker choices', () => {
+	const values = (options: { value: string; disabled?: boolean }[]) => options.map((option) => [option.value, Boolean(option.disabled)]);
+
+	test('reads a room the way the server does', () => {
+		for (const settings of [undefined, null, {}, { entryMode: 'open' }, { entryMode: 'muted' }]) {
+			expect(effectiveListenOnlySpeakers(settings)).toBe('admins');
+		}
+		// Listen-only with no saved choice: a room from before the setting, which stays strict.
+		expect(effectiveListenOnlySpeakers({ entryMode: 'listen_only' })).toBe('owner');
+		expect(effectiveListenOnlySpeakers({ entryMode: 'listen_only', listenOnlySpeakers: 'everyone' })).toBe('owner');
+		for (const chosen of ['owner', 'admins', 'moderators']) {
+			expect(effectiveListenOnlySpeakers({ entryMode: 'listen_only', listenOnlySpeakers: chosen })).toBe(chosen as never);
+		}
+		expect(effectiveEntryMode({ entryMode: 'somewhere' })).toBe('open');
+	});
+
+	test('"only the owner" is the owner\'s to choose and to leave', () => {
+		expect(listenOnlySpeakerChoices(tr, true, 'owner').map((option) => option.label)).toEqual(['Only the owner', 'The owner and admins', 'The owner, admins and moderators']);
+		expect(values(listenOnlySpeakerChoices(tr, true, 'owner'))).toEqual([['owner', false], ['admins', false], ['moderators', false]]);
+		expect(values(listenOnlySpeakerChoices(tr, false, 'admins'))).toEqual([['owner', true], ['admins', false], ['moderators', false]]);
+		expect(values(listenOnlySpeakerChoices(tr, false, 'owner'))).toEqual([['owner', true], ['admins', true], ['moderators', true]]);
+	});
+
+	test('an admin cannot start or end listen-only while "only the owner" is saved', () => {
+		expect(values(entryModeChoices(tr, false, { entryMode: 'open', listenOnlySpeakers: 'owner' }))).toEqual([['open', false], ['muted', false], ['listen_only', true]]);
+		expect(values(entryModeChoices(tr, false, { entryMode: 'listen_only' }))).toEqual([['open', true], ['muted', true], ['listen_only', true]]);
+		expect(values(entryModeChoices(tr, false, { entryMode: 'listen_only', listenOnlySpeakers: 'admins' }))).toEqual([['open', false], ['muted', false], ['listen_only', false]]);
+		expect(values(entryModeChoices(tr, true, { entryMode: 'listen_only' }))).toEqual([['open', false], ['muted', false], ['listen_only', false]]);
+	});
+
+	test('changing only one of them can be saved, and only what changed is sent', () => {
+		expect(channelDraftDirty(draft({ voiceListenOnlySpeakers: 'moderators' }), base)).toBe(true);
+		expect(channelDraftDirty(draft({ voiceEntryMode: 'listen_only' }), base)).toBe(true);
+		const build = modalSource.match(/function buildDraftVoiceSettings[\s\S]*?\n\t\}/)?.[0] ?? '';
+		expect(build).toContain('if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings))');
+		expect(build).toContain('next.listenOnlySpeakers = tempSpeakers');
+		expect(build).toContain('next.entryMode = tempEntryMode');
 	});
 });

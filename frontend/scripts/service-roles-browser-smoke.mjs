@@ -5,13 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import { resizeWindow } from './smoke-shell.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url)), scratch = await mkdtemp(join(tmpdir(), 'wabi-service-roles-ui-'));
 const report = { assertions: [], screenshots: [], pageErrors: [] };
 let browser, vite;
-const entry = `import {mount} from 'svelte'; import Panel from '/src/lib/components/admin/ServiceRolesPanel.svelte'; import {setConfiguredServerUrl} from '/src/lib/serverUrl.ts'; import {setAuthToken} from '/src/lib/authSession.ts'; import {currentUser,connected} from 'service-fixture-socket'; import '/src/styles/tokens.css'; import {initializeTheme} from '/src/lib/theme/initTheme.ts'; await initializeTheme(false);
+const entry = `import '${appPage}'; import {mount} from 'svelte'; import Panel from '/src/lib/components/admin/ServiceRolesPanel.svelte'; import {setConfiguredServerUrl} from '/src/lib/serverUrl.ts'; import {setAuthToken} from '/src/lib/authSession.ts'; import {currentUser,connected} from 'service-fixture-socket'; import '/src/styles/tokens.css'; import {initializeTheme} from '/src/lib/theme/initTheme.ts'; await initializeTheme(false);
 setConfiguredServerUrl('http://127.0.0.1:19999',true); setAuthToken('fixture-access','http://127.0.0.1:19999'); currentUser.set({dbUserId:1,highestRole:'owner'});connected.set(true);window.fixture={currentUser,connected};mount(Panel,{target:document.querySelector('#app')});`;
 const plugin = { name:'service-fixture', enforce:'pre', resolveId(id, importer) {
     if(id==='/__entry.js')return '\0entry';
@@ -53,7 +54,7 @@ try {
     await row.getByLabel('Services for Support team').click(); // inspect services after reload
     await row.getByRole('button',{name:'Delete',exact:true}).click();await row.getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(snapshot.access.roles.length,7);report.assertions.push('Delete requires local confirmation and can be cancelled');
     const shot=join(scratch,'desktop.png');await page.screenshot({path:shot,fullPage:true});report.screenshots.push(shot);
-    await page.setViewportSize({width:390,height:844});await row.getByLabel('Services for Support team').click();
+    await resizeWindow(page,{width:390,height:844});await row.getByLabel('Services for Support team').click();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const mobile=join(scratch,'mobile.png');await page.screenshot({path:mobile,fullPage:true});report.screenshots.push(mobile);report.assertions.push('Mobile rows and open service picker have no horizontal overflow');
     await row.getByLabel('Services for Support team').click();await row.getByRole('button',{name:'Delete',exact:true}).click();await row.getByRole('button',{name:'Delete role',exact:true}).click();await page.getByText('Role deleted; its service grants and memberships were removed.',{exact:true}).waitFor();assert.equal(snapshot.access.roles.length,6);report.assertions.push('Confirmed delete removes the role');

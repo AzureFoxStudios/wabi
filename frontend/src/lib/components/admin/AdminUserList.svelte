@@ -4,6 +4,7 @@
 	import type { User, UserBadge } from '$lib/socket';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { getDmDirectoryKey } from '$lib/dmUserDirectory';
+	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import type { AdminBadgeMutationState } from '$lib/adminBadgeMutation';
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
@@ -52,7 +53,7 @@
 	$effect(() => { void refreshRoleHolders(); });
 </script>
 
-<section class="admin-people" aria-label="Server members">
+<section class="admin-people" aria-label={$_('aul.region')}>
 	<div class="admin-search-wrap">
 		<input
 			type="text"
@@ -69,6 +70,7 @@
 	{#if canManageRoles && !badgeControlsOnline}<p class="admin-badge-status">{$_('aul.reconnect_badges')}</p>{/if}
 	<div class="admin-user-list">
 		{#each sortedUsers as user (user.id)}
+			{@const offeredRoles = rolesOfferedTo(user, manageableUserRoleOptions)}
 			<div class="admin-user-item">
 				<div class="admin-user-meta">
 					<span class="admin-user-name">{user.username}</span>
@@ -94,7 +96,7 @@
 							<select
 								class="admin-select admin-user-role-select"
 								value={user.highestRole === 'owner' ? 'owner' : user.isRegistered === false ? 'guest' : getManagedUserRole(user)}
-								disabled={!canChangeTargetRole(user) || roleBusyUserIds.includes(user.dbUserId ?? 0)}
+								disabled={!canChangeTargetRole(user) || (user.isBot === true && offeredRoles.length < 2) || roleBusyUserIds.includes(user.dbUserId ?? 0)}
 								aria-label={$_('aul.role_for', { values: { username: user.username } })}
 								onchange={(event) => {
 									const select = event.currentTarget;
@@ -106,7 +108,7 @@
 								{#if user.highestRole === 'owner'}<option value="owner">{getRoleLabel('owner')}</option>{/if}
 								{#if user.isRegistered === false}<option value="guest">{getRoleLabel('guest')}</option>{/if}
 								{#if user.highestRole !== 'owner' && user.isRegistered !== false && getManagedUserRole(user) === 'admin' && !manageableUserRoleOptions.includes('admin')}<option value="admin">{getRoleLabel('admin')}</option>{/if}
-								{#each manageableUserRoleOptions as roleName (roleName)}
+								{#each offeredRoles as roleName (roleName)}
 									<option value={roleName}>{getRoleLabel(roleName)}</option>
 								{/each}
 							</select>
@@ -193,33 +195,165 @@
 </section>
 
 <style>
-	.admin-people { display: grid; gap: 1rem; min-width: 0; }
-	.admin-badge-feedback, .admin-badge-pending, .admin-badge-status { margin: 0; color: var(--w-mute); font-size: 0.875rem; line-height: 1.6; overflow-wrap: anywhere; }
-	.admin-badge-feedback { padding: 0.75rem 1rem; color: color-mix(in srgb, var(--w-text) 70%, var(--w-danger)); background: var(--accent-danger-soft); border-inline-start: 3px solid var(--w-danger); border-radius: calc(10px * var(--w-rs, 1)); }
-	.admin-people .admin-search { width: 100%; min-height: 40px; padding: 0.5rem 0.75rem; font: inherit; font-size: .95rem; }
-	@media (hover: none) { .admin-people .admin-person-action, .admin-people .admin-select { min-height: 44px; } }
-	.admin-people .admin-user-list { display: grid; gap: 0; min-width: 0; border-top: var(--w-bw, 1px) solid var(--w-line); }
-	.admin-people .admin-user-item { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; min-width: 0; padding: .7rem .25rem; border: 0; border-bottom: var(--w-bw, 1px) solid var(--w-line); border-radius: 0; background: transparent; }
-	.admin-people .admin-user-item:hover { background: var(--w-accent-soft); }
-	.admin-people .admin-user-meta { display: flex; flex-wrap: wrap; align-items: center; flex: 1 1 12rem; gap: 0.5rem; min-width: 0; }
-	.admin-people .admin-user-name { max-width: 100%; font: 600 1rem/1.4 var(--w-serif); line-height: 1.5; overflow-wrap: anywhere; }
-	.admin-people .admin-payment-block-badge { height: auto; padding: 0.2rem 0.45rem; font-size: 0.75rem; line-height: 1.4; }
-	.admin-people .admin-actions { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 0.625rem; min-width: 0; }
-	.admin-people .admin-person-action { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 34px; min-height: 34px; border-radius: calc(8px * var(--w-rs, 1)); height: auto; padding: 0.55rem 0.7rem; background: var(--w-raise); color: var(--w-text); border: 1px solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); font: inherit; font-size: 0.875rem; line-height: 1.4; cursor: pointer; white-space: normal; }
-	.admin-people .admin-person-action:not(:disabled):hover { background: var(--w-raise); }
-	.admin-people .admin-person-action:disabled { opacity: 0.5; cursor: not-allowed; }
-	.admin-message-action svg { flex: 0 0 18px; }
-	.admin-people .admin-role-control { display: flex; flex-direction: row; align-items: center; gap: 0.5rem; margin: 0; color: var(--w-mute); font-size: 0.875rem; }
-	.admin-people .admin-select { min-height: 34px; height: auto; max-width: 100%; padding: 0.55rem 0.65rem; background: var(--w-sink); color: var(--w-text); border: 1px solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); font: inherit; font-size: 0.875rem; line-height: 1.4; }
-	.admin-people .admin-select:disabled { opacity: 0.65; cursor: not-allowed; }
-	.admin-person-status { color: var(--w-mute); font-size: 0.875rem; line-height: 1.5; }
-	.admin-person-badges { width: 100%; min-width: 0; }
-	.admin-role-check { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 34px; padding: 0 0.6rem; border: 1px solid var(--w-line); border-radius: calc(8px * var(--w-rs, 1)); font-size: 0.875rem; color: var(--w-text); }
-	.admin-person-badges summary { width: fit-content; min-height: 44px; padding: 0.65rem 0.25rem; box-sizing: border-box; color: var(--w-mute); font-size: 0.875rem; line-height: 1.5; cursor: pointer; }
-	.admin-person-badges summary:hover { color: var(--w-text); }
-	.admin-badge-count { margin-inline-start: 0.5rem; font-variant-numeric: tabular-nums; }
-	.admin-people .admin-badge-control { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.25rem; min-width: 0; }
-	.admin-people .admin-badge-chip { background: var(--w-sink); }
-	.admin-people :is(button, input, select, summary):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 3px; }
-	@media (max-width: 600px) { .admin-people .admin-user-meta, .admin-people .admin-actions { width: 100%; flex-basis: 100%; } }
+	/* A name on the left; its controls in columns on the right, so the same control sits at the
+	   same place in every row whether or not a person has all of them. */
+	.admin-people {
+		display: grid;
+		gap: 12px;
+		min-width: 0;
+	}
+	.admin-people .admin-search {
+		width: 100%;
+		max-width: 420px;
+		height: 38px;
+	}
+	.admin-badge-feedback,
+	.admin-badge-pending,
+	.admin-badge-status {
+		margin: 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		overflow-wrap: anywhere;
+	}
+	.admin-badge-feedback {
+		padding: 8px 12px;
+		border-left: 2px solid var(--w-danger);
+		color: var(--w-danger);
+	}
+	.admin-people .admin-user-list {
+		display: grid;
+		gap: 0;
+		min-width: 0;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.admin-people .admin-user-item {
+		display: grid;
+		grid-template-columns: minmax(144px, 1fr) minmax(0, max-content);
+		align-items: start;
+		gap: 4px 24px;
+		min-width: 0;
+		padding: 8px 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.admin-people .admin-user-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		min-width: 0;
+		min-height: 32px;
+	}
+	.admin-people .admin-user-name {
+		max-width: 100%;
+		color: var(--w-text);
+		font: var(--w-t-subhead);
+		overflow-wrap: anywhere;
+	}
+	.admin-payment-block-badge {
+		color: var(--w-danger);
+		font: var(--w-t-caption);
+	}
+	.admin-people .admin-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 4px 8px;
+		min-width: 0;
+	}
+	.admin-message-action svg {
+		flex: none;
+		width: 16px;
+		height: 16px;
+	}
+	.admin-people .admin-role-control {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.admin-people .admin-user-role-select {
+		width: 136px;
+	}
+	.admin-people .admin-reset-password {
+		min-width: 128px;
+	}
+	.admin-people .admin-pay-toggle {
+		min-width: 136px;
+	}
+	.admin-person-status {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.admin-person-badges {
+		min-width: 0;
+	}
+	.admin-person-badges[open] {
+		flex-basis: 100%;
+	}
+	.admin-person-badges summary {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 4px;
+		list-style: none;
+	}
+	.admin-person-badges summary::after {
+		width: 5px;
+		height: 5px;
+		border-right: 1.5px solid;
+		border-bottom: 1.5px solid;
+		transform: translateY(-2px) rotate(45deg);
+		content: '';
+	}
+	.admin-person-badges[open] summary::after {
+		transform: translateY(1px) rotate(225deg);
+	}
+	.admin-badge-count {
+		color: var(--w-faint);
+		font: var(--w-t-mono);
+	}
+	.admin-people .admin-badge-control {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		padding: 4px 0;
+	}
+	.admin-badge-chip-icon {
+		line-height: 1;
+	}
+	.admin-badge-chip-x {
+		color: var(--w-faint);
+	}
+	.admin-people .admin-badge-chip:hover:not(:disabled) .admin-badge-chip-x {
+		color: var(--w-danger);
+	}
+	.admin-role-check {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 32px;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+	}
+	@media (max-width: 900px) {
+		.admin-people .admin-user-item {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.admin-people .admin-actions {
+			justify-content: flex-start;
+		}
+	}
+	@media (max-width: 640px), (pointer: coarse) {
+		.admin-people .admin-search,
+		.admin-person-badges summary,
+		.admin-role-check {
+			min-height: 44px;
+		}
+	}
 </style>

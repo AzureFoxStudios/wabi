@@ -15,6 +15,9 @@ import {
 	sfuMediaActive
 } from './callingStateStores';
 import { getLivekitRoom, getLivekitChannelId } from './callingLivekit';
+import { _ } from './i18n';
+import { getVoiceAdmission } from './voiceAdmissionState';
+import { voiceRestrictionText } from './voiceRestrictionText';
 import { getScreenShareQualityProfile } from './mediaRuntime';
 import { prefetchTurnCredentials } from './turnConfig';
 // Keep transport selection before the display picker, within user activation.
@@ -197,6 +200,11 @@ export function stopScreenShare(_socket: Socket): void {
 	if (shareOwner) stopOwnedShare(shareOwner, true);
 }
 
+/** The call this screen was shown in is over: the next call with the same person starts without it. */
+export function stopEndedScreenShare(): void {
+	if (shareOwner && !shareOwner.scope.current()) stopOwnedShare(shareOwner, false);
+}
+
 export function cancelChannelScreenShare(channelId: string): void {
 	if (shareOwner?.scope.channelId === channelId) stopOwnedShare(shareOwner, false);
 }
@@ -208,8 +216,10 @@ export function screenShareTargetsCurrent(requestId?: string): boolean {
 
 export function rejectScreenShare(requestId: string): void {
 	if (shareOwner?.id === requestId) {
+		const channelId = shareOwner.scope.channelId;
 		stopOwnedShare(shareOwner, false);
-		showToast('Screen sharing was refused because this call is no longer available.', 'warning');
+		const why = channelId ? voiceRestrictionText(channelId, getVoiceAdmission(channelId), get(_)) : '';
+		showToast(why || 'Screen sharing was refused because this call is no longer available.', 'warning');
 	}
 }
 
@@ -220,7 +230,7 @@ export async function createScreenShareOffer(socket: Socket, targetId: string, r
 	if (!owner.scope.channelId && !directAllowed(targetId)) return;
 	await prefetchTurnCredentials();
 	if (!ownerCurrent(owner)) return;
-	const key = getConnectionKey(targetId, 'screen');
+	const key = getConnectionKey(targetId, 'screen-out');
 	const previous = peerConnections.get(key);
 	if (previous && previous.channelId !== owner.scope.channelId) return;
 	const pc = createPeerConnection(targetId, '', 'screen-share-outbound', socket, { channelId: owner.scope.channelId, mediaRequestId: owner.id });
@@ -254,7 +264,7 @@ export async function handleScreenShareOffer(
 	const current = () => scope.current() && socket.connected && socket.id === socketId;
 	await prefetchTurnCredentials();
 	if (!current()) return;
-	const key = getConnectionKey(senderId, 'screen');
+	const key = getConnectionKey(senderId, 'screen-in');
 	const previous = peerConnections.get(key);
 	if (previous && previous.channelId !== channelId) return;
 	const pc = createPeerConnection(senderId, username, 'screen-share-inbound', socket, { channelId, mediaRequestId: requestId });
@@ -278,7 +288,7 @@ export async function handleScreenShareOffer(
 export async function handleScreenShareAnswer(senderId: string, answer: RTCSessionDescriptionInit, channelId?: string, requestId?: string) {
 	const { peerConnections, receiveScope } = requireDeps();
 
-	const key = getConnectionKey(senderId, 'screen');
+	const key = getConnectionKey(senderId, 'screen-out');
 	const state = peerConnections.get(key);
 	const scope = receiveScope(channelId, senderId);
 	if (!state || state.channelId !== channelId || state.mediaRequestId !== requestId || !scope?.current()) return;
@@ -296,7 +306,9 @@ export async function handleScreenShareAnswer(senderId: string, answer: RTCSessi
 export async function handleScreenShareIceCandidate(senderId: string, candidate: RTCIceCandidateInit, channelId?: string, requestId?: string) {
 	const { peerConnections, receiveScope } = requireDeps();
 
-	const key = getConnectionKey(senderId, 'screen');
+	// The share they answer is mine, or it is theirs that I receive.
+	const mine = getConnectionKey(senderId, 'screen-out');
+	const key = requestId && peerConnections.get(mine)?.mediaRequestId === requestId ? mine : getConnectionKey(senderId, 'screen-in');
 	const scope = receiveScope(channelId, senderId);
 	if (!scope?.current()) return;
 	queuePendingIceCandidate(peerConnections, key, candidate,

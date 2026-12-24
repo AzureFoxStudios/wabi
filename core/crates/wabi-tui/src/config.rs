@@ -19,10 +19,14 @@ pub struct Config {
     /// Overridable via `WABI_TUI_POLL_SECS`.
     #[serde(default = "default_poll_secs")]
     pub poll_secs: f32,
-    /// Color theme. One of: indigo (default), ember, forest, mono, slate,
-    /// violet.
+    /// Color theme, one of `theme::THEMES`; empty is `ink`. `:theme` writes it.
     #[serde(default)]
     pub theme: String,
+    /// The server's note that this device has signed in before. It opens
+    /// nothing; sent with a sign-in, it keeps a stranger's wrong passwords from
+    /// making this device wait. Kept after signing out, for this server only.
+    #[serde(default)]
+    pub device_proof: Option<String>,
 }
 
 fn default_fps() -> f32 {
@@ -42,6 +46,7 @@ impl Default for Config {
             fps: default_fps(),
             poll_secs: default_poll_secs(),
             theme: String::new(),
+            device_proof: None,
         }
     }
 }

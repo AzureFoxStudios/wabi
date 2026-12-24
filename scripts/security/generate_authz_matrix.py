@@ -38,11 +38,7 @@ METHODS = ("get", "post", "put", "delete", "patch", "head", "options", "any")
 # in (or wired in a way the walk does not understand) is noticed.
 #
 # Files under `src/api/` whose routes are deliberately not in the table:
-UNREACHED_API_FILES = {
-    # Not declared in api/mod.rs, so not compiled: /api/mesh/* falls through
-    # to the API 404 (guard-model primer Part 5, sharp edge 9).
-    "core/crates/wabi-server/src/api/mesh.rs": "not compiled (no `mod mesh` in api/mod.rs)",
-}
+UNREACHED_API_FILES = {}
 # Route declarations inside a `#[cfg(test)]` module are test-fixture routers
 # (for example the redirect/echo servers in api/preview.rs tests); they are
 # never mounted in production and are skipped by `in_test_module`.

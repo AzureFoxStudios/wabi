@@ -28,7 +28,25 @@ export type AdminPolicyKey =
 	| 'community_node_access'
 	| 'frontend_app_metadata'
 	| 'translator_assist'
-	| 'staff_peer_actions';
+	| 'staff_peer_actions'
+	| 'upload_links'
+	| 'ai_space_marking'
+	| 'channel_deletion'
+	| 'account_names'
+	| 'bot_activity_log'
+	| 'bot_wake'
+	| 'member_ai_placement'
+	| 'ai_conversation_limits'
+	| 'bot_surface_limits'
+	| 'call_helper_machines'
+	| 'safety_rules_for_admins'
+	| 'guest_profile_images'
+	| 'guest_access_opening'
+	| 'bot_blob_downloads'
+	| 'erase_deleted_message_files'
+	| 'guest_default_media'
+	| 'report_handling'
+	| 'reference_desk_visibility';
 
 export async function listAdminRelays(token: string | null | undefined): Promise<AdminRelayNode[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/relays/admin`, {
@@ -161,7 +179,7 @@ export async function getAdminPolicy<T>(token: string, key: AdminPolicyKey): Pro
 		});
 		if (!res.ok) {
 			const error = (await safeJsonParse(res)) as Record<string, any>;
-			throw new Error(error.error || `Failed to load policy: ${key}`);
+			throw Object.assign(new Error(error.error || `Failed to load policy: ${key}`), { status: res.status });
 		}
 		return await res.json();
 	} finally {
@@ -169,11 +187,38 @@ export async function getAdminPolicy<T>(token: string, key: AdminPolicyKey): Pro
 	}
 }
 
-export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string): Promise<T> {
+/**
+ * Save who can join, closing the server to guests, with what the admin chose for the guests inside.
+ * The answer says what really happened to them: nothing if guests were shut out already.
+ */
+export async function closeToGuests<T>(token: string, config: T, query: string): Promise<{ config: T; departure: unknown }> {
+	let departure: unknown;
+	const saved = await saveAdminPolicy<T>(token, 'auth_policy', config, undefined, query, (answer) => { departure = answer.guestDeparture; });
+	return { config: saved, departure };
+}
+
+/** `query` carries what belongs to this one save and is not stored with the setting (guestDeparture.ts). */
+export type NameClashGroup = { accounts: { userId: number; username: string; handle: string | null; isActive: boolean }[] };
+
+/** Existing accounts whose names look alike, in groups. The server answers only the owner; a refusal throws. */
+export async function listNameClashes(token: string): Promise<NameClashGroup[]> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/admin/users/name-clashes`, {
+		method: 'GET',
+		headers: { Authorization: `Bearer ${token}` },
+		credentials: 'include'
+	});
+	const data = (await safeJsonParse(res)) as { groups?: NameClashGroup[]; error?: string } | null;
+	if (!res.ok || !Array.isArray(data?.groups)) {
+		throw Object.assign(new Error(data?.error || 'Look-alike names could not be loaded'), { status: res.status });
+	}
+	return data.groups;
+}
+
+export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string, query = '', onAnswer?: (answer: any) => void): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 8000);
 	try {
-		const res = await fetch(`${getApiBase()}/api/admin/policies/${encodeURIComponent(key)}`, {
+		const res = await fetch(`${getApiBase()}/api/admin/policies/${encodeURIComponent(key)}${query}`, {
 			method: 'POST',
 			headers: {
 				Authorization: `Bearer ${token}`,
@@ -191,6 +236,7 @@ export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, con
 		}
 		try {
 			const data = await res.json();
+			onAnswer?.(data);
 			return data.config;
 		} catch {
 			throw new Error(`Invalid response from server while saving policy: ${key}`);

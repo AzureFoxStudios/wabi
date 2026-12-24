@@ -169,12 +169,14 @@
 					<button
 						type="button"
 						class={actionClass(action)}
-						aria-label={action.accessibleName}
+						class:stage-a__folds={action.folds && action.icon}
+						title={action.folds ? action.label : undefined}
+						aria-label={action.accessibleName ?? (action.folds ? action.label : undefined)}
 						aria-pressed={action.pressed}
 						disabled={action.disabled}
 						onclick={(event) => action.onSelect(event.currentTarget)}
 					>
-						{#if action.icon}<Icon name={action.icon} size={16} />{/if}{action.label}
+						{#if action.icon}<Icon name={action.icon} size={16} />{/if}{#if action.folds}<span class="stage-a__word">{action.label}</span>{:else}{action.label}{/if}
 					</button>
 				{/if}
 			{/each}

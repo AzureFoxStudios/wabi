@@ -37,7 +37,7 @@
 		<div>
 			<h2>{$_('mps.places')}</h2>
 		</div>
-		<button class="ghost-button" type="button" aria-label={$_('mps.refresh')} title={$_('mps.refresh')} on:click={() => dispatch('refresh')} disabled={loading || $placeRegistryLoading}>
+		<button class="w-btn w-btn--sm" type="button" aria-label={$_('mps.refresh')} title={$_('mps.refresh')} on:click={() => dispatch('refresh')} disabled={loading || $placeRegistryLoading}>
 			{loading || $placeRegistryLoading ? $_('donation_config.refreshing') : '↻'}
 		</button>
 	</div>
@@ -49,9 +49,9 @@
 
 	{#if canManagePlaces && variant !== 'compact'}
 		<div class="admin-actions">
-			<button class="ghost-button" type="button" on:click={() => dispatch('newPlace')}>{$_('mps.new_place')}</button>
+			<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('newPlace')}>{$_('mps.new_place')}</button>
 			{#if activePlace}
-				<button class="ghost-button" type="button" on:click={() => dispatch('editPlace')}>{$_('mps.edit_place')}</button>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('editPlace')}>{$_('mps.edit_place')}</button>
 			{/if}
 		</div>
 	{/if}
@@ -70,11 +70,6 @@
 	{:else if visiblePlaces.length === 0}
 		<div class="state-message">
 			<div>{normalizedQuery ? $_('mps.no_match') : $_('mps.none_configured')}</div>
-			{#if canManagePlaces && !normalizedQuery}
-				<div class="admin-actions">
-					<button class="ghost-button" type="button" on:click={() => dispatch('newPlace')}>{$_('mps.create_first')}</button>
-				</div>
-			{/if}
 		</div>
 	{:else}
 		<div class="place-list" role="list">

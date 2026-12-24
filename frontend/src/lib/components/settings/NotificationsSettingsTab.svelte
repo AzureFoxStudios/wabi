@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { pushFailureMessage } from '$lib/pwa/pushDiagnostics';
+	import { backgroundPushView } from '$lib/pwa/pushSwitch';
 	import { onDestroy, onMount } from 'svelte';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { areBackgroundFollowAlertsEnabled } from '$lib/notificationSettings';
@@ -37,6 +38,7 @@
 	import Switch from '../ui/Switch.svelte';
 	import Select from '../ui/Select.svelte';
 	import Icon from '../ui/Icon.svelte';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import { brandName } from '$lib/branding';
 
 	/** "Classic Bell" → "Classic bell": option words in sentence case (§9.6). */
@@ -88,7 +90,11 @@
 	let callRingtonePreviewTimeout: number | null = null;
 	let callRingtoneSynthEditorExpanded = false;
 	let pushPermission: NotificationPermission | 'unsupported' = 'default';
+	/** Alerts reach this device while the app is closed: the browser and the server both say so. */
 	let pushSubscribed = false;
+	let pushHeldByBrowser = false;
+	let pushServerDropped = false;
+	let pushUnchecked = false;
 	let pushBusy = false;
 	let pushStatus = '';
 	// Per-channel message push: opt-in, so every channel row starts off until
@@ -128,8 +134,12 @@
 
 	async function refreshPushState(): Promise<void> {
 		const state = await getPushSubscriptionState();
+		const view = backgroundPushView({ ...state, browserSubscribed: state.subscribed && state.permission === 'granted' });
 		pushPermission = state.permission;
-		pushSubscribed = state.subscribed;
+		pushHeldByBrowser = state.subscribed;
+		pushSubscribed = view.on;
+		pushServerDropped = view.serverDropped;
+		pushUnchecked = view.unchecked;
 		pushPreferences = await getPushPreferences();
 		const enabled = await getPushChannelPrefs();
 		pushChannelsError = enabled === null;
@@ -444,6 +454,8 @@
 		return notificationsEnabled && (isTauriRuntime() || pushPermission === 'granted');
 	}
 
+	$: desktopOn = notificationsEnabled && (isTauriRuntime() || pushPermission === 'granted');
+
 	async function toggleDesktopNotifications(): Promise<void> {
 		if (pushBusy) return;
 		pushBusy = true;
@@ -454,12 +466,13 @@
 				localStorage.setItem('notificationsEnabled', 'false');
 				// Master switch: opting out also drops background push so the
 				// server stops delivering to this device.
+				let told = true;
 				if (!isTauriRuntime()) {
 					setPushOptOut(true);
-					if (pushSubscribed) await unsubscribeWebPush();
+					if (pushHeldByBrowser) told = await unsubscribeWebPush();
 				}
 				await refreshPushState();
-				pushStatus = $_('notif.off_device');
+				pushStatus = told ? $_('notif.off_device') : $_('notif.off_unconfirmed', { values: { brand: brandName } });
 				return;
 			}
 			if (!isTauriRuntime() && !('Notification' in window)) {
@@ -502,9 +515,9 @@
 		try {
 			if (pushSubscribed) {
 				setPushOptOut(true);
-				await unsubscribeWebPush();
+				const told = await unsubscribeWebPush();
 				await refreshPushState();
-				pushStatus = $_('notif.closed_nothing', { values: { brand: brandName } });
+				pushStatus = $_(told ? 'notif.closed_nothing' : 'notif.off_unconfirmed', { values: { brand: brandName } });
 			} else {
 				setPushOptOut(false);
 				const result = await subscribeWebPush();
@@ -513,6 +526,16 @@
 					? $_('notif.closed_alerts', { values: { brand: brandName } })
 					: pushFailureMessage('reason' in result ? result.reason : 'failed');
 			}
+		} finally {
+			pushBusy = false;
+		}
+	}
+
+	async function checkPushAgain(): Promise<void> {
+		pushBusy = true;
+		pushStatus = '';
+		try {
+			await refreshPushState();
 		} finally {
 			pushBusy = false;
 		}
@@ -598,7 +621,7 @@
 				</p>
 			</div>
 			<div class="w-srow__control">
-				<button type="button" class="w-switch" role="switch" aria-labelledby="notif-desktop-label" aria-describedby="notif-desktop-hint" aria-checked={desktopNotificationsOn()} disabled={pushBusy || (!isTauriRuntime() && pushPermission === 'unsupported')} on:click={toggleDesktopNotifications}></button>
+				<button type="button" class="w-switch" role="switch" aria-labelledby="notif-desktop-label" aria-describedby="notif-desktop-hint" aria-checked={desktopOn} disabled={pushBusy || (!isTauriRuntime() && pushPermission === 'unsupported')} on:click={toggleDesktopNotifications}></button>
 			</div>
 		</div>
 
@@ -610,7 +633,7 @@
 				</div>
 				<div class="w-srow__control">
 					<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={pushBusy || !pushSubscribed} on:click={handleTestPush}>{$_('notif.send_test')}</button>
-					<button type="button" class="w-switch" role="switch" aria-labelledby="notif-background-label" aria-checked={pushSubscribed} disabled={pushBusy} on:click={togglePushSubscription}></button>
+					<button type="button" class="w-switch" role="switch" aria-labelledby="notif-background-label" aria-checked={pushSubscribed} disabled={pushBusy || pushUnchecked} on:click={togglePushSubscription}></button>
 				</div>
 			</div>
 		{/if}
@@ -651,7 +674,7 @@
 					<ul class="notif-channels" aria-label={$_('notif.channels_alert')}>
 						{#each pushChannelRows as row (row.id)}
 							<li class="notif-channel">
-								<Icon name={row.type === 'voice' ? 'voice' : row.type === 'forum' ? 'forum' : row.type === 'wiki' ? 'book' : 'hash'} size={16} />
+								<Icon name={channelGlyph(row.type) ?? 'hash'} size={16} />
 								<span class="notif-channel__name" id={`notif-push-${row.id}`}>{row.label}</span>
 								<button type="button" class="w-switch" role="switch" aria-labelledby={`notif-push-${row.id}`} aria-checked={pushChannelsEnabled.includes(row.id)} disabled={pushBusy} on:click={() => togglePushChannel(row.id)}></button>
 							</li>
@@ -662,6 +685,11 @@
 				{/if}
 			</div>
 		{/if}
+	{/if}
+	{#if !isTauriRuntime() && pushUnchecked}
+		<p class="notif-note" role="status" data-note="push-server">{$_('notif.server_unchecked', { values: { brand: brandName } })} <button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={pushBusy} on:click={checkPushAgain}>{$_('notif.check_again')}</button></p>
+	{:else if !isTauriRuntime() && desktopOn && pushServerDropped}
+		<p class="notif-note" role="status" data-note="push-server">{$_(isPwaStandalone ? 'notif.server_dropped_installed' : 'notif.server_dropped_tab', { values: { brand: brandName } })}</p>
 	{/if}
 	{#if pushStatus}<p class="notif-note notif-status" role="status">{pushStatus}</p>{/if}
 </section>

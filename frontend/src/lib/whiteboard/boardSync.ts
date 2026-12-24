@@ -24,65 +24,63 @@ export const boardSyncError = writable<string | null>(null);
 // ---------------------------------------------------------------------------
 // Patch emission
 //
-// element:update patches are coalesced: rapid updates to the same element
-// within a 50ms window (move/resize drags) merge into a single patch. The
-// buffer flushes on its per-element timer, on flushSnapshotSave, or is dropped
-// on disconnect/conflict (the server doc wins there).
+// element:update patches are coalesced: whatever moves within 50ms goes out as one
+// event, also a selection of hundreds of things. The server counts events and leaves
+// out what moves too fast; the saved board puts that right. The buffer goes out on its
+// timer or with flushSnapshotSave, or is dropped on disconnect/conflict (the server doc
+// wins there).
 // ---------------------------------------------------------------------------
 
 const PATCH_COALESCE_MS = 50;
+/** The server refuses a live event over 128 KB. */
+const PATCH_MAX_CHARS = 48_000;
 
-interface PendingUpdate {
-	changes: Record<string, unknown>;
+interface PendingUpdates {
+	changes: Map<string, Record<string, unknown>>;
 	timer: ReturnType<typeof setTimeout>;
 }
 
-const pendingUpdates = new Map<string, Map<string, PendingUpdate>>();
+const pendingUpdates = new Map<string, PendingUpdates>();
 
 export function emitCreatePatch(boardId: string, el: BoardElement): void {
 	sendWhiteboardPatch(boardId, { op: 'create', element: toTransportElement(el) });
 }
 
 export function emitUpdatePatch(boardId: string, id: string, changes: Record<string, unknown>): void {
-	let inner = pendingUpdates.get(boardId);
-	if (!inner) {
-		inner = new Map();
-		pendingUpdates.set(boardId, inner);
+	let pending = pendingUpdates.get(boardId);
+	if (!pending) {
+		pending = { changes: new Map(), timer: setTimeout(() => flushPendingUpdates(boardId), PATCH_COALESCE_MS) };
+		pendingUpdates.set(boardId, pending);
 	}
-	const existing = inner.get(id);
-	if (existing) {
-		existing.changes = { ...existing.changes, ...changes };
-		return;
-	}
-	const entry: PendingUpdate = {
-		changes: { ...changes },
-		timer: setTimeout(() => flushPendingUpdate(boardId, id), PATCH_COALESCE_MS)
-	};
-	inner.set(id, entry);
-}
-
-function flushPendingUpdate(boardId: string, id: string): void {
-	const inner = pendingUpdates.get(boardId);
-	if (!inner) return;
-	const entry = inner.get(id);
-	if (!entry) return;
-	inner.delete(id);
-	if (inner.size === 0) pendingUpdates.delete(boardId);
-	sendWhiteboardPatch(boardId, { op: 'update', id, changes: entry.changes });
+	pending.changes.set(id, { ...pending.changes.get(id), ...changes });
 }
 
 function flushPendingUpdates(boardId: string): void {
-	const inner = pendingUpdates.get(boardId);
-	if (!inner) return;
-	for (const id of [...inner.keys()]) {
-		flushPendingUpdate(boardId, id);
+	const pending = pendingUpdates.get(boardId);
+	if (!pending) return;
+	clearPendingUpdates(boardId);
+	let batch: Array<{ id: string; changes: Record<string, unknown> }> = [];
+	let chars = 0;
+	const send = () => {
+		const [first, ...more] = batch;
+		// An older app moves the first one and gets the others with the saved board.
+		if (first) sendWhiteboardPatch(boardId, { op: 'update', ...first, ...(more.length > 0 ? { more } : {}) });
+		batch = [];
+		chars = 0;
+	};
+	for (const [id, changes] of pending.changes) {
+		const size = JSON.stringify(changes).length + id.length;
+		if (chars + size > PATCH_MAX_CHARS) send();
+		batch.push({ id, changes });
+		chars += size;
 	}
+	send();
 }
 
 function clearPendingUpdates(boardId: string): void {
-	const inner = pendingUpdates.get(boardId);
-	if (!inner) return;
-	for (const entry of inner.values()) clearTimeout(entry.timer);
+	const pending = pendingUpdates.get(boardId);
+	if (!pending) return;
+	clearTimeout(pending.timer);
 	pendingUpdates.delete(boardId);
 }
 
@@ -130,6 +128,9 @@ export function applyRemotePatch(payload: { patch: any }): void {
 		}
 		case 'update': {
 			boardStore.updateElementSilent(patch.id, patch.changes || {});
+			for (const one of Array.isArray(patch.more) ? patch.more : []) {
+				if (typeof one?.id === 'string') boardStore.updateElementSilent(one.id, one.changes || {});
+			}
 			break;
 		}
 		case 'delete': {
@@ -286,6 +287,9 @@ function handleSyncError(
 				rejoinWhiteboardBoard(boardId);
 			}
 			break;
+		case 'RATE_LIMITED':
+			// boardSocket.ts kept the board and saves it again.
+			return;
 		case 'DESKTOP_REQUIRED':
 			boardSyncError.set('This whiteboard is desktop-only. Open the desktop app to edit it.');
 			break;

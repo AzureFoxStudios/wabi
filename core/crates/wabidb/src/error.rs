@@ -51,6 +51,13 @@ pub enum WabiError {
         /// What was not found.
         what: String,
     },
+    /// SQLite could not read or write the projection read model: a full disk,
+    /// an I/O or permission fault, a damaged file. It says nothing about the
+    /// record being applied, which stays in the log.
+    ReadModelStorage {
+        /// What SQLite reported.
+        detail: String,
+    },
     /// A stream segment was truncated and recovery could not find a valid prefix.
     SegmentUnrecoverable {
         /// The stream id.
@@ -81,8 +88,11 @@ pub enum WabiError {
         /// The commit_seq that was attempted.
         attempted_commit_seq: u64,
     },
-    /// The engine was opened with the wrong root key (passphrase prompt failed).
-    WrongRootKey,
+    /// The root key opens none of the stored records: it is not the key of this data.
+    WrongRootKey {
+        /// For the operator: what that means and what to do. Never the key.
+        explanation: String,
+    },
     /// OS keychain integration was requested but is not available.
     KeychainUnavailable,
 
@@ -244,6 +254,7 @@ impl fmt::Display for WabiError {
                 write!(f, "bad magic: expected {expected}, found {found}")
             }
             Self::NotFound { what } => write!(f, "not found: {what}"),
+            Self::ReadModelStorage { detail } => write!(f, "projection read model: {detail}"),
             Self::SegmentUnrecoverable { stream_id, offset } => {
                 write!(f, "segment for stream {stream_id} unrecoverable at offset {offset}")
             }
@@ -259,7 +270,7 @@ impl fmt::Display for WabiError {
                     "key {key_id} used outside allowed range: min={min_commit_seq}, attempted={attempted_commit_seq}"
                 )
             }
-            Self::WrongRootKey => write!(f, "wrong root key (passphrase mismatch)"),
+            Self::WrongRootKey { explanation } => write!(f, "{explanation}"),
             Self::KeychainUnavailable => write!(f, "OS keychain integration unavailable"),
             Self::EngineBusy { retry_after_ms } => {
                 write!(f, "engine busy, retry after {retry_after_ms}ms")
@@ -380,11 +391,12 @@ impl WabiError {
             | Self::Corrupt { .. }
             | Self::UnsupportedFormatVersion { .. }
             | Self::BadMagic { .. }
+            | Self::ReadModelStorage { .. }
             | Self::SegmentUnrecoverable { .. } => ErrorCategory::Storage,
             Self::UnknownStreamKey { .. }
             | Self::AuthTagMismatch { .. }
             | Self::KeyRangeViolation { .. }
-            | Self::WrongRootKey
+            | Self::WrongRootKey { .. }
             | Self::KeychainUnavailable
             | Self::PrekeyAlreadyConsumed
             | Self::DeviceRevoked
@@ -430,6 +442,12 @@ impl WabiError {
             Self::Backpressure { .. } => true,
             _ => false,
         }
+    }
+
+    /// Whether the storage underneath failed rather than a stored record: the
+    /// cure is a disk repair and another start, never skipping a commit.
+    pub fn is_storage_fault(&self) -> bool {
+        matches!(self, Self::Io(_) | Self::ReadModelStorage { .. })
     }
 
     /// Whether this error indicates the engine is in a degraded state
