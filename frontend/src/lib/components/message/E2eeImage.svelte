@@ -13,8 +13,9 @@
 	 * Image from an E2EE room, decrypted in the browser for display: the
 	 * server only ever holds ciphertext and the room key never leaves the
 	 * client. It starts when the picture comes near the screen, shows a
-	 * loading state while the file downloads + decrypts, and falls back to an honest "can't decrypt" card when the key or the
-	 * metadata is unavailable on this device.
+	 * loading state while the file downloads + decrypts, and falls back to an
+	 * honest "can't decrypt" card when the key or the metadata is unavailable
+	 * on this device.
 	 */
 	export let channelId: string;
 	export let url: string;
