@@ -1593,6 +1593,26 @@ plain links are on or off.
 - A download that has begun runs to its end, and copies people have already saved
   are theirs.
 
+**Copies the app keeps on a device** (branch `claude/faster-chat-photos` only, 24 December 2026; code:
+`frontend/static/sw.js`, `frontend/src/lib/fileLinks/mediaCopies.ts`; tests: `scripts/tests/revocable-media-sw.test.mjs`,
+`mediaCopies.test.ts`). Until then the web app threw every file away after showing it and loaded it again each time. Now it
+keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
+
+- **A copy is shown only after the server has said, for that very request, that the file may still be opened and is
+  unchanged** (304). A file that was closed, whose link ran out, or that asks for a sign-in the request does not have is
+  refused as before, and the refusal deletes the copy. Without a connection no copy is shown.
+- Copies are also deleted when the message is deleted while the app is open, when a channel is cleared, at a sign-out
+  in that browser, and with every update of the app.
+- **What this does not do:** a photo that is removed while the app is closed keeps its copy on the device until the app
+  asks for it again, somebody signs out, the app is updated, or newer copies push it out (after a week at the latest, once
+  a new copy is made). The app does not show it in that time, but somebody with access to the browser's files, or to its
+  developer tools on that device, can take it out. A sign-in that ends while the app is closed leaves copies in the same way.
+- A picture from an encrypted room is stored as it is on the server, scrambled. Its decrypted form stays in the memory of
+  the open window (96 MB at most) and is never written to storage by this.
+- Files from before the server recorded their digest are never kept (`no-store`). Nor are parts of a film.
+- The desktop app talks to its server without this worker. There the web view's own cache has followed the server's
+  `private, no-cache` since the digests came: it asks each time too, but the app cannot delete from it.
+
 **A deleted room closes its files too** (on the audit branch only, 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.

@@ -87,3 +87,11 @@ export function whenNear(node: Element, reached: () => void) {
 	observer.observe(node);
 	return { destroy: () => observer.disconnect() };
 }
+
+/**
+ * For `<img loading="lazy">` in a room. Browsers differ in how early they load a picture inside a
+ * scroller, some only once it shows; this starts it in time everywhere.
+ */
+export function loadWhenNear(image: HTMLImageElement) {
+	return whenNear(image, () => { image.loading = 'eager'; });
+}

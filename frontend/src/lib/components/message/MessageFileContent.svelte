@@ -26,7 +26,7 @@
 		type AlbumAnnouncement
 	} from './messageItemUtils';
 	import E2eeImage from './E2eeImage.svelte';
-	import { holdPhotoSpace } from './photoSpace';
+	import { holdPhotoSpace, loadWhenNear } from './photoSpace';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	export let message: Message;
@@ -210,6 +210,7 @@
 										<img
 											loading="lazy"
 											decoding="async"
+											use:loadWhenNear
 											src={getFileUrl(fileAttachment.fileUrl)}
 											alt={fileAttachment.fileName}
 											class="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
@@ -388,6 +389,7 @@
 							<img
 								loading="lazy"
 								decoding="async"
+								use:loadWhenNear
 								use:holdPhotoSpace={plainFileUrl(message.fileUrl)}
 								src={getFileUrl(message.fileUrl)}
 								alt={message.fileName}
