@@ -43,7 +43,8 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
+import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
@@ -1168,6 +1169,7 @@ export class SocketManager {
 		});
 		on('message-deleted', (payload: { channelId?: string; messageId?: string }) => {
 			if (!payload?.channelId || !payload.messageId) return;
+			forgetFilesOfMessage(payload.channelId, payload.messageId);
 			settlePendingDelete(payload.messageId);
 			_removeOptimisticMessage(payload.channelId, payload.messageId);
 			_noteHistoryChange(payload.channelId, payload.messageId, 'gone');
@@ -1177,6 +1179,7 @@ export class SocketManager {
 		on('channel-messages-cleared', (payload: { channelId?: string }) => {
 			if (!payload?.channelId) return;
 			const channelId = payload.channelId;
+			forgetMediaCopies();
 			channelMessages.update((state) => inRuns(state, runsOf(channelId), () => []));
 			_historyCleared(channelId);
 			_setPins(channelId, []);
