@@ -109,8 +109,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     let mut author: Option<i64> = None;
 
     // Session cache identity check covers live messages. Authorship is the
-    // account id only (`user-<id>` from socket sends, the bare id from REST
-    // live sends); display names are reusable and never prove authorship.
+    // account id only (`user-<id>` or bare); display names are reusable and
+    // never prove authorship.
     {
         let session = state.app.session_messages.read().await;
         if let Some(msgs) = session.get(&channel_id) {

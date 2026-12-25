@@ -230,3 +230,81 @@ async fn a_new_room_with_a_lowest_role_does_not_ask_for_the_upload_gate() {
         anna.first(&["dm-deleted"]).await;
     }).await.expect("they wait for each other for good");
 }
+
+// ── A message sent over HTTP ────────────────────────────────────────────────
+
+async fn send(s: &Server, who: u64, room: &str, text: &str) -> Value {
+    let (status, answer) = s.call("POST", "/messages", who, json!({"channel_id": room, "content": text})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    answer
+}
+
+async fn woken(who: u64, kind: PushKind, room: &str) -> bool {
+    for _ in 0..50 {
+        if woken_recently(who as i64, kind, room) { return true; }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// The terminal client sends this way. Its message arrives like one from the web app, once.
+#[tokio::test]
+async fn a_message_sent_over_http_reaches_open_apps_and_phones() {
+    let s = Server::start().await;
+    let lounge = room(&s, "lounge", ChannelKind::Text, &[s.anna, s.ben]).await;
+    let live = room(&s, "live", ChannelKind::Text, &[s.anna, s.ben]).await;
+    assert_eq!(s.call("PUT", &format!("/channels/{live}/retention"), s.owner, json!({"retention": "live"})).await.0, StatusCode::OK);
+    let dm = s.dm(s.anna, s.ben).await;
+    let device = wabi_server::push_store::PushSubscriptionRecord {
+        user_id: s.ben as i64, device_id: "phone".into(), endpoint: "https://push.invalid/ben".into(), p256dh: "fixture".into(),
+        auth: "fixture".into(), platform: "web".into(), user_agent: None, updated_at_ms: 1, session_jti: "fixture".into(), session_iat: 1,
+    };
+    s.state.push_store.upsert(device, 4).await.unwrap();
+    s.state.push_store.set_push_channels(s.ben as i64, [lounge.clone()].into()).await.unwrap();
+    // Anna's web app is open beside her terminal.
+    let (mut anna, mut ben, mut outsider) = (s.socket(s.anna).await, s.socket(s.ben).await, s.socket(s.outsider).await);
+    for client in [&mut anna, &mut ben] {
+        for place in [&lounge, &live] { client.ask("join-channel", json!(place), &["channel-messages"]).await; }
+        client.drain().await;
+    }
+    for place in [&lounge, &live, &dm] {
+        let sent = send(&s, s.anna, place, "from the terminal").await;
+        for client in [&mut anna, &mut ben] {
+            let heard = client.heard("message").await;
+            assert_eq!(heard.len(), 1, "{heard:?}");
+            assert_eq!(heard[0]["channelId"], *place);
+            let shown = &heard[0]["message"];
+            for (key, value) in [("id", &sent["id"]), ("text", &json!("from the terminal")), ("userId", &json!(user(s.anna))),
+                ("senderStableId", &json!(user(s.anna))), ("user", &sent["username"]), ("timestamp", &sent["created_at"]), ("type", &json!("text"))] {
+                assert_eq!(&shown[key], value, "{key}: {shown}");
+            }
+        }
+        assert!(outsider.heard("message").await.is_empty());
+    }
+    assert!(woken(s.ben, PushKind::DirectMessage, &dm).await && woken(s.ben, PushKind::ChannelMessage, &lounge).await);
+    assert!(!woken_recently(s.anna as i64, PushKind::DirectMessage, &dm), "her own message");
+}
+
+/// Who may not have it over the socket does not get it this way either.
+#[tokio::test]
+async fn a_message_sent_over_http_passes_by_who_deleted_the_chat_or_is_banned() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
+    delete(&mut ben, &dm).await;
+    ben.drain().await;
+    send(&s, s.anna, &dm, "gone for him").await;
+    assert_eq!(anna.heard("message").await.len(), 1);
+    assert!(ben.heard("message").await.is_empty());
+    assert!(!woken(s.ben, PushKind::DirectMessage, &dm).await);
+
+    let other = s.dm(s.anna, s.outsider).await;
+    let mut outsider = s.socket(s.outsider).await;
+    ban(&s, &other, s.outsider).await;
+    send(&s, s.anna, &other, "not for them").await;
+    assert_eq!(anna.heard("message").await.len(), 1);
+    assert!(outsider.heard("message").await.is_empty());
+    assert!(!woken(s.outsider, PushKind::DirectMessage, &other).await);
+    assert_ne!(s.call("POST", "/messages", s.outsider, json!({"channel_id": other, "content": "let me"})).await.0, StatusCode::OK);
+    assert!(anna.heard("message").await.is_empty());
+}

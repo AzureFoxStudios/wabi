@@ -2,7 +2,8 @@
 //!
 //! GET /api/messages/{channel_id}  — WDB history (session cache merge skipped for v1):
 //!                                  the latest hundred, or with `?after=` the ones after a message
-//! POST /api/messages              — synchronous WDB write (WDB is in-process, no async fire needed)
+//! POST /api/messages              — synchronous WDB write (WDB is in-process, no async fire needed),
+//!                                  then delivered like a message from the live connection
 
 use axum::{
     extract::{Path, Query, State},
@@ -303,17 +304,20 @@ async fn send_message(
             state.wdb.send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[]).await?
         };
 
+        // As the apps get it over the live connection (`on_message`).
+        let stable_id = format!("user-{sender_id}");
+        let view = json!({
+            "id": &message_id, "user": &sender_username, "userId": &stable_id, "senderStableId": &stable_id,
+            "color": "#98D8C8", "text": &req.content, "timestamp": created_at_micros / 1000, "bornAt": created_at_micros / 1000,
+            "type": &message_type, "isSpoiler": is_spoiler, "encrypted": e2ee, "files": [],
+        });
         if is_live {
             let cap = state.live_channel_cap.read().await.get(&req.channel_id).copied().unwrap_or(1000);
             let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
             let mut session = state.session_messages.write().await;
             let msgs = session.entry(req.channel_id.clone()).or_default();
             if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
-            msgs.push(json!({
-                "id": message_id.clone(), "user": sender_username.clone(), "userId": sender_id.to_string(),
-                "text": req.content.clone(), "timestamp": created_at_micros / 1000, "bornAt": created_at_micros / 1000,
-                "type": message_type.clone(), "isSpoiler": is_spoiler, "encrypted": e2ee,
-            }));
+            msgs.push(view.clone());
         }
         drop(retention_guard);
 
@@ -332,6 +336,10 @@ async fn send_message(
                 },
             ).await;
             emit_steam_join_events(&state, &req.channel_id, &message_id, &sender_username, sender_id, &req.content).await;
+        }
+        if let Some(io) = state.socket_io() {
+            let is_dm = channel_kind.as_deref() == Some("dm");
+            crate::socketio::deliver_message(&state, &io, &blacklist, &req.channel_id, is_dm, auth.user_id, &sender_username, view).await;
         }
 
         Ok(Json(MessageResponse {
