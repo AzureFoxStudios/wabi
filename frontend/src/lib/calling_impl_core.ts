@@ -2180,6 +2180,7 @@ export async function leaveVoiceChannel(socket: Socket | null, channelId: string
 		activeVoiceChannel.set(null);
 	}
 	listeningVoiceChannels.update(ids => ids.filter(id => id !== channelId));
+	if (!activeVoiceChannelId && !get(listeningVoiceChannels).length) keepRoomMute(null);
 	pushVoiceChannelNotice(options.notice ?? `Left voice: ${channelId}`);
 	playCallActionSound('leave', sessionSoundOptionsFor(channelId));
 

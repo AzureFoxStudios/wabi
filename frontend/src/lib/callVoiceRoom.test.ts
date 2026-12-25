@@ -92,6 +92,20 @@ describe('a call taken from a voice room', () => {
 			expect(await heardIn(socket)).toContain('channel:room');
 		});
 
+		// A group call is let in again by the server first; audio-browser-smoke looks at that.
+		if (what !== 'a group call') test(`${what}: a lost connection brings back both, and the microphone goes where it was`, async () => {
+			const before = await room();
+			await begin(before);
+			const heard = await heardIn(before);
+			lose(before);
+			const socket = await reconnect();
+			expect(socket.all('join-wabidb-call').map(join => join.sessionId).sort()).toEqual(['channel:room', ...heard].sort());
+			expect(await heardIn(socket)).toEqual(heard);
+			calling.endCall(socket as never);
+			expect(await heardIn(socket)).toEqual(['channel:room']);
+			expect(liveTracks('audio')).toBe(1);
+		});
+
 		test(`${what}: after hanging up nothing of the microphone or the camera goes there`, async () => {
 			const socket = await room();
 			await begin(socket, true);
@@ -116,7 +130,7 @@ describe('a call taken from a voice room', () => {
 
 describe('the own mute in a voice room, and a call taken from it', () => {
 	/** What the server holds for this person in the voice room. */
-	const told = (socket: FixtureSocket) => (socket.all('voice-self-state').at(-1) ?? socket.all('voice-channel-join').at(-1)).muted;
+	const told = (socket: FixtureSocket) => socket.sent.filter(([event]) => ['voice-self-state', 'voice-channel-join', 'voice-channel-subscribe'].includes(event)).at(-1)![1].muted;
 
 	for (const [what, begin] of Object.entries(ways)) {
 		test(`${what}: muted before it, muted again after it, and the server knows`, async () => {
@@ -177,6 +191,15 @@ describe('the own mute in a voice room, and a call taken from it', () => {
 		expect(get(calling.isMuted)).toBe(false);
 		calling.endCall(socket as never);
 		expect(get(calling.isMuted)).toBe(true);
+	});
+
+	test('the room is left during the call: its mute goes with it, that of the call stays', async () => {
+		const socket = await room();
+		calling.toggleMute();
+		await ways['a call I make'](socket);
+		await calling.leaveVoiceChannel(socket as never, 'room');
+		await calling.joinVoiceChannel(socket as never, 'room-2');
+		expect([told(socket), get(calling.isMuted), await heardIn(socket)]).toEqual([false, false, ['dm:user-1:user-2']]);
 	});
 
 	test('a connection lost in the call: the room gets its own mute, not that of the call', async () => {
