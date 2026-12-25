@@ -2,10 +2,12 @@
 //!
 //! GET /api/messages/{channel_id}  — WDB history (session cache merge skipped for v1):
 //!                                  the latest hundred, or with `?after=` the ones after a message
-//! POST /api/messages              — synchronous WDB write (WDB is in-process, no async fire needed)
+//! POST /api/messages              — synchronous WDB write (WDB is in-process, no async fire needed),
+//!                                  then delivered like a message from the live connection
 
 use axum::{
     extract::{Path, Query, State},
+    http::StatusCode,
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -207,6 +209,10 @@ async fn send_message(
             "Bots post through /api/bot/send-message".into(),
         ));
     }
+    let refusal = crate::message_content::text_refusal;
+    if let Some((code, message)) = refusal(&req.content).or_else(|| refusal(req.message_type.as_deref()?)) {
+        return Err(AppError::TooMuch { status: StatusCode::BAD_REQUEST, code, message });
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -241,7 +247,7 @@ async fn send_message(
         let is_private_conversation = matches!(channel_kind.as_deref(), Some("dm" | "group"));
         let mut safety_flag = None;
         if !is_private_conversation && !state.is_owner(auth.user_id).await {
-            let needs_ack = crate::api::server_center::rules_required_for_post(&state.config.data_dir, auth.user_id)
+            let needs_ack = crate::api::server_center::rules_required_for_post(&state, auth.user_id).await
                 .map_err(|error| AppError::Internal(format!("Server rules could not be checked; message refused: {error}")))?;
             if needs_ack { return Err(AppError::Forbidden("Read and acknowledge this server's current rules before posting".into())); }
         }
@@ -249,8 +255,8 @@ async fn send_message(
         let treatment = crate::api::server_center::safety_treatment(&state, auth.user_id, true).await;
         if !e2ee && treatment != SafetyTreatment::Skip {
             if let Some(rule) = crate::api::server_center::evaluate_safety_rules(
-                &state.config.data_dir, &req.content, is_private_conversation,
-            ).map_err(|error| AppError::Internal(format!("Safety policy is unreadable; message refused: {error}")))? {
+                &state, &req.content, is_private_conversation,
+            ).await.map_err(|error| AppError::Internal(format!("Safety policy is unreadable; message refused: {error}")))? {
                 let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
                 match &rule.action {
                     crate::api::server_center::SafetyAction::Flag => {
@@ -303,17 +309,20 @@ async fn send_message(
             state.wdb.send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[]).await?
         };
 
+        // As the apps get it over the live connection (`on_message`).
+        let stable_id = format!("user-{sender_id}");
+        let view = json!({
+            "id": &message_id, "user": &sender_username, "userId": &stable_id, "senderStableId": &stable_id,
+            "color": "#98D8C8", "text": &req.content, "timestamp": created_at_micros / 1000, "bornAt": created_at_micros / 1000,
+            "type": &message_type, "isSpoiler": is_spoiler, "encrypted": e2ee, "files": [],
+        });
         if is_live {
             let cap = state.live_channel_cap.read().await.get(&req.channel_id).copied().unwrap_or(1000);
             let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
             let mut session = state.session_messages.write().await;
             let msgs = session.entry(req.channel_id.clone()).or_default();
             if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
-            msgs.push(json!({
-                "id": message_id.clone(), "user": sender_username.clone(), "userId": sender_id.to_string(),
-                "text": req.content.clone(), "timestamp": created_at_micros / 1000, "bornAt": created_at_micros / 1000,
-                "type": message_type.clone(), "isSpoiler": is_spoiler, "encrypted": e2ee,
-            }));
+            msgs.push(view.clone());
         }
         drop(retention_guard);
 
@@ -332,6 +341,10 @@ async fn send_message(
                 },
             ).await;
             emit_steam_join_events(&state, &req.channel_id, &message_id, &sender_username, sender_id, &req.content).await;
+        }
+        if let Some(io) = state.socket_io() {
+            let is_dm = channel_kind.as_deref() == Some("dm");
+            crate::socketio::deliver_message(&state, &io, &blacklist, &req.channel_id, is_dm, auth.user_id, &sender_username, view).await;
         }
 
         Ok(Json(MessageResponse {

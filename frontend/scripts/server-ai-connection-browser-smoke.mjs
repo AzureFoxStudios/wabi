@@ -208,7 +208,7 @@ try {
 		await panel.getByText(`Connected by: helper`).waitFor();
 		await panel.getByRole('button', { name: 'Choose its rooms' }).click();
 		const rooms = page.locator('.bot-rooms');
-		await rooms.getByLabel('#Kitchen table', { exact: true }).uncheck();
+		await rooms.getByRole('checkbox', { name: '#Kitchen table', exact: true }).uncheck();
 		assert.equal(await rooms.locator('select').evaluate((select) => select.selectedOptions[0].textContent), 'codex');
 		await page.screenshot({ path: `${shots}/6-change-rooms.png` });
 		await rooms.getByRole('button', { name: 'Save', exact: true }).click();

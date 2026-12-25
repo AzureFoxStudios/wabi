@@ -24,7 +24,7 @@ import { isWabiServerMediaUrl, remoteAttachmentUrls } from './remoteMedia';
 import { needsLinkPreviewComponent, planLinkEmbeds } from '../components/message/linkEmbedPolicy';
 import { addMessageAttachmentsToAlbum, getMessageAttachmentActionItems } from '../components/message/messageAttachmentActions';
 import { serverReadableActionBlock, shouldFetchPromotes, translationRoomKey } from '../components/message/messageListGuards';
-import { DISCLOSED_SNAPSHOT_MAX_CHARS, planReportRequest } from '../components/reportMessageRequest';
+import { DISCLOSED_SNAPSHOT_MAX_CHARS, planReportRequest, reportRefusalKey } from '../components/reportMessageRequest';
 import { clearAutoTranslationState, requestAutoTranslation } from '../addons/translatorAuto';
 import { autoTranslationSkip } from '../addons/translatorAutoPolicy';
 import { addMediaAlbumItem, listMediaAlbums } from '../api/albums';
@@ -366,7 +366,8 @@ describe('report', () => {
 
 	test('a long disclosure is cut on a code-point boundary at the server’s limit, and says so', () => {
 		// Reviewer probe: never end on a lone surrogate.
-		const text = 'a'.repeat(11_999) + '😀' + 'tail';
+		// As many as a message may have.
+		const text = 'a'.repeat(19_999) + '😀' + 'tail';
 		const plan = planReportRequest({ channelId: 'dm-1', message: markE2eeObserved({ id: 'm', text }), reason: 'Spam', comment: '', disclosureConfirmed: true });
 		expect(plan.kind).toBe('send');
 		const snapshot = plan.kind === 'send' ? plan.body.disclosedSnapshot ?? '' : '';
@@ -374,5 +375,12 @@ describe('report', () => {
 		expect(Array.from(snapshot).length).toBe(DISCLOSED_SNAPSHOT_MAX_CHARS);
 		expect(snapshot.endsWith('😀')).toBe(true);
 		expect(plan.kind === 'send' && plan.truncated).toBe(true);
+	});
+
+	test('somebody with many open reports is not told to try again', () => {
+		expect(reportRefusalKey(429, { error: 'You have 100 reports that staff have not closed yet.' })).toBe('report.too_many_open');
+		// The server's limit for requests in a moment is another one, and trying again helps.
+		expect(reportRefusalKey(429, { type: 'RateLimitExceeded', error: 'Rate limit exceeded. Please slow down.' })).toBe('report.server_rejected');
+		expect(reportRefusalKey(404, { error: 'Message is no longer available to report' })).toBe('report.server_rejected');
 	});
 });

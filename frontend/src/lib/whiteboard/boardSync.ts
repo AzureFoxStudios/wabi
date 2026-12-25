@@ -7,12 +7,15 @@ import {
 	sendWhiteboardPatch,
 	sendWhiteboardCursor,
 	subscribeWhiteboardEvents,
-	type WhiteboardAckPayload
+	type WhiteboardAckPayload,
+	type WhiteboardJoinedPayload
 } from './boardSocket';
 import { getChannelBoardId, type WhiteboardDocument, type WhiteboardErrorPayload } from './boardTypes';
 import { boardStore, isDirty, setPatchListener } from './boardStore';
+import { clearRasterLayerCache, commitUnsentLayers, hasUnstoredPaint } from './rasterLayers';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
 import { currentUser } from '$lib/socket-manager';
+import { getServerUrl } from '$lib/serverUrl';
 
 // ---------------------------------------------------------------------------
 // Sync status signals
@@ -27,8 +30,8 @@ export const boardSyncError = writable<string | null>(null);
 // element:update patches are coalesced: whatever moves within 50ms goes out as one
 // event, also a selection of hundreds of things. The server counts events and leaves
 // out what moves too fast; the saved board puts that right. The buffer goes out on its
-// timer or with flushSnapshotSave, or is dropped on disconnect/conflict (the server doc
-// wins there).
+// timer or with flushSnapshotSave, or is dropped on disconnect/conflict (the board is
+// put together again and saved there).
 // ---------------------------------------------------------------------------
 
 const PATCH_COALESCE_MS = 50;
@@ -42,8 +45,14 @@ interface PendingUpdates {
 
 const pendingUpdates = new Map<string, PendingUpdates>();
 
+function sendChange(boardId: string, patch: unknown): void {
+	const board = openBoards.get(boardId);
+	if (board) board.changes += 1;
+	sendWhiteboardPatch(boardId, patch);
+}
+
 export function emitCreatePatch(boardId: string, el: BoardElement): void {
-	sendWhiteboardPatch(boardId, { op: 'create', element: toTransportElement(el) });
+	sendChange(boardId, { op: 'create', element: toTransportElement(el) });
 }
 
 export function emitUpdatePatch(boardId: string, id: string, changes: Record<string, unknown>): void {
@@ -64,7 +73,7 @@ function flushPendingUpdates(boardId: string): void {
 	const send = () => {
 		const [first, ...more] = batch;
 		// An older app moves the first one and gets the others with the saved board.
-		if (first) sendWhiteboardPatch(boardId, { op: 'update', ...first, ...(more.length > 0 ? { more } : {}) });
+		if (first) sendChange(boardId, { op: 'update', ...first, ...(more.length > 0 ? { more } : {}) });
 		batch = [];
 		chars = 0;
 	};
@@ -85,31 +94,31 @@ function clearPendingUpdates(boardId: string): void {
 }
 
 export function emitDeletePatch(boardId: string, ids: string[]): void {
-	sendWhiteboardPatch(boardId, { op: 'delete', ids });
+	sendChange(boardId, { op: 'delete', ids });
 }
 
 export function emitReorderPatch(boardId: string, id: string, dir: string): void {
-	sendWhiteboardPatch(boardId, { op: 'reorder', id, dir });
+	sendChange(boardId, { op: 'reorder', id, dir });
 }
 
 export function emitLayerCreatePatch(boardId: string, layer: unknown): void {
-	sendWhiteboardPatch(boardId, { op: 'layer:create', layer });
+	sendChange(boardId, { op: 'layer:create', layer });
 }
 
 export function emitLayerUpdatePatch(boardId: string, id: string, changes: Record<string, unknown>): void {
-	sendWhiteboardPatch(boardId, { op: 'layer:update', id, changes });
+	sendChange(boardId, { op: 'layer:update', id, changes });
 }
 
 export function emitLayerDeletePatch(boardId: string, id: string): void {
-	sendWhiteboardPatch(boardId, { op: 'layer:delete', id });
+	sendChange(boardId, { op: 'layer:delete', id });
 }
 
 export function emitLayerReorderPatch(boardId: string, id: string, dir: string): void {
-	sendWhiteboardPatch(boardId, { op: 'layer:reorder', id, dir });
+	sendChange(boardId, { op: 'layer:reorder', id, dir });
 }
 
 export function emitLayerSelectPatch(boardId: string, id: string): void {
-	sendWhiteboardPatch(boardId, { op: 'layer:select', id });
+	sendChange(boardId, { op: 'layer:select', id });
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +190,7 @@ export function applyRemotePatch(payload: { patch: any }): void {
 export function applyRemoteSnapshot(payload: { document: WhiteboardDocument }): void {
 	const doc = payload.document;
 	if (!doc) return;
-	boardStore.setDocument(doc);
+	boardStore.takeDocument(doc);
 }
 
 // ---------------------------------------------------------------------------
@@ -201,18 +210,49 @@ export function scheduleSnapshotSave(boardId: string): void {
 	}, SNAPSHOT_DEBOUNCE_MS));
 }
 
+interface OpenBoard {
+	/** The server has given the board on this connection. Until then a save would be refused or lost. */
+	joined: boolean;
+	/** Give the board up. One left with something unsaved stays joined until the server has it. */
+	end: () => void;
+	/** The oldest save the server has not confirmed. While `wait` runs its answer is awaited, and nothing else is saved. */
+	sent: { document: WhiteboardDocument; through: number; wait?: ReturnType<typeof setTimeout> } | null;
+	/** Live changes the server has not answered. */
+	changes: number;
+}
+
+const openBoards = new Map<string, OpenBoard>();
+/** After this long without an answer to a save the server is asked for the board, which says whether the save is in it. */
+const SAVE_ANSWER_MS = 10_000;
+
+/** On a slow connection the question waits behind the save. So it is not put again and again, but each time after twice as long. */
+function awaitAnswer(boardId: string, board: OpenBoard, ms = SAVE_ANSWER_MS): void {
+	if (!board.sent) return;
+	board.sent.wait = setTimeout(() => {
+		awaitAnswer(boardId, board, ms * 2);
+		rejoinWhiteboardBoard(boardId);
+	}, ms);
+}
+
+function stopWaiting({ sent }: OpenBoard): void {
+	if (!sent) return;
+	clearTimeout(sent.wait);
+	sent.wait = undefined;
+}
+
 export function flushSnapshotSave(boardId: string): void {
-	const existing = snapshotTimers.get(boardId);
-	if (existing) {
-		clearTimeout(existing);
-		snapshotTimers.delete(boardId);
-	}
+	cancelSnapshotSave(boardId);
 	flushPendingUpdates(boardId);
-	if (!get(isDirty)) return;
-	const doc = boardStore.getSnapshotDocument();
-	if (!doc.boardId || doc.boardId !== boardId) return;
-	saveWhiteboardSnapshot(boardId, doc);
-	boardStore.markClean();
+	const board = openBoards.get(boardId);
+	if (!board?.joined || !boardStore.hasUnsaved(boardId)) return;
+	if (board.sent?.wait) return scheduleSnapshotSave(boardId);
+	const document = boardStore.getSnapshotDocument(boardId);
+	// An earlier save with this version may still arrive, and the server takes one of the two. What
+	// it confirms then is what both hold: the earlier one.
+	if (board.sent?.document.version !== document.version) board.sent = { document, through: boardStore.ownAt(boardId) };
+	awaitAnswer(boardId, board);
+	boardStore.told(boardId);
+	saveWhiteboardSnapshot(boardId, document);
 }
 
 export function cancelSnapshotSave(boardId: string): void {
@@ -248,22 +288,22 @@ export interface SyncSession {
 	destroy: () => void;
 }
 
-// VERSION_CONFLICT recovery re-joins the board so the server re-pulls the doc
-// (server doc wins). Guard against a re-join loop: at most 3 re-joins within a
-// 10s window, after which we surface a persistent error and stop.
+// After VERSION_CONFLICT the board is joined again: the server gives it as it is now, and what
+// is not saved goes back on top. More than 3 times within 10 s that waits, so that boards many
+// people draw on do not ask in a loop.
 const REJOIN_LIMIT = 3;
 const REJOIN_WINDOW_MS = 10000;
 let conflictRejoinAt: number[] = [];
 
-function canRejoinAfterConflict(): boolean {
+function rejoinAfterConflict(boardId: string): void {
 	const now = Date.now();
 	conflictRejoinAt = conflictRejoinAt.filter((t) => now - t < REJOIN_WINDOW_MS);
 	if (conflictRejoinAt.length >= REJOIN_LIMIT) {
-		boardSyncError.set('Sync failed — reload the board.');
-		return false;
+		setTimeout(() => { if (openBoards.has(boardId)) rejoinWhiteboardBoard(boardId); }, REJOIN_WINDOW_MS);
+		return;
 	}
 	conflictRejoinAt.push(now);
-	return true;
+	rejoinWhiteboardBoard(boardId);
 }
 
 function handleSyncError(
@@ -277,15 +317,10 @@ function handleSyncError(
 	const code = payload.code;
 	switch (code) {
 		case 'VERSION_CONFLICT':
-			// Server doc wins: drop any pending outbound patches and the debounced
-			// save timer so stale local state is never re-persisted after re-pull.
+			// Somebody else saved first. Theirs comes with the join, and this person's is saved on top.
 			clearPendingUpdates(boardId);
 			cancelSnapshotSave(boardId);
-			boardStore.markClean();
-			if (canRejoinAfterConflict()) {
-				boardSyncError.set('Your changes conflicted with a newer version — re-syncing.');
-				rejoinWhiteboardBoard(boardId);
-			}
+			rejoinAfterConflict(boardId);
 			break;
 		case 'RATE_LIMITED':
 			// boardSocket.ts kept the board and saves it again.
@@ -303,6 +338,19 @@ function handleSyncError(
 	handlers.onError?.(payload);
 }
 
+/** Whose unsaved changes a board holds: on another server the same room name is another board. */
+const boardOwners = new Map<string, string>();
+
+function boardOwner(): string {
+	const user = get(currentUser);
+	return `${getServerUrl()} ${user?.dbUserId ?? user?.id ?? ''}`;
+}
+
+function forgetBoard(boardId: string): void {
+	boardStore.forget(boardId);
+	clearRasterLayerCache();
+}
+
 export function createSyncSession(
 	channelId: string,
 	handlers: {
@@ -311,15 +359,20 @@ export function createSyncSession(
 		onPresence?: (payload: any) => void;
 		onError?: (payload: any) => void;
 		onReady?: () => void;
+		/** This person and somebody else changed the same things; both versions are on the board. */
+		onKeptBoth?: (count: number) => void;
 	} = {}
 ): SyncSession {
 	const boardId = getChannelBoardId(channelId);
+	const owner = boardOwner();
+	const before = openBoards.get(boardId);
+	before?.end();
+	if (boardOwners.has(boardId) && boardOwners.get(boardId) !== owner) forgetBoard(boardId);
+	boardOwners.set(boardId, owner);
 	boardStore.setBoardId(boardId);
 	boardSyncReady.set(false);
 	boardSyncError.set(null);
 	const localUser = get(currentUser);
-	const localStableId =
-		typeof localUser?.dbUserId === 'number' ? `user-${localUser.dbUserId}` : (localUser?.id || '');
 	let hasHydratedFromSnapshot = false;
 
 	// Guests carry no JWT identity — the server rejects whiteboard:join with
@@ -332,80 +385,136 @@ export function createSyncSession(
 		handlers.onReady?.();
 		return {
 			destroy() {
+				boardStore.forget(boardId);
 				boardSyncReady.set(false);
 				boardSyncError.set(null);
 			}
 		};
 	}
 
+	const board: OpenBoard = { joined: false, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, changes: 0, end };
+	openBoards.set(boardId, board);
+	/** Nobody has seen what was done here since the server last gave the board. */
+	let away = true;
+	/** The person has gone elsewhere; only what is not saved keeps the board. */
+	let left = false;
+	const allSaved = () => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
+	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
+	const savePaint = () => commitUnsentLayers(boardId, left).then(() => {
+		if (!left || !board.joined || openBoards.get(boardId) !== board) return;
+		if (allSaved()) end();
+		else flushSnapshotSave(boardId);
+	});
+
+	const onBoard = (payload: WhiteboardJoinedPayload) => {
+		if (payload.boardId !== boardId) return;
+		if (left && boardOwner() !== owner) {
+			end();
+			forgetBoard(boardId);
+			return;
+		}
+		const both = boardStore.takeDocument(payload.document, boardId, away);
+		const canWrite = typeof payload.capability !== 'object' || payload.capability.write;
+		board.joined = true;
+		board.changes = 0;
+		stopWaiting(board);
+		away = false;
+		if (canWrite) flushSnapshotSave(boardId);
+		if (left) {
+			if (!canWrite || allSaved()) end();
+			else void savePaint();
+			return;
+		}
+		if (canWrite) void savePaint();
+		if (!hasHydratedFromSnapshot) {
+			hasHydratedFromSnapshot = true;
+			handlers.onReady?.();
+		}
+		boardSyncReady.set(true);
+		boardSyncError.set(canWrite ? null : 'This board is read-only for your role or device.');
+		if (both > 0) handlers.onKeptBoth?.(both);
+	};
+
 	// Subscribe to remote events
 	const unsubEvents = subscribeWhiteboardEvents({
-		onJoined: (payload) => {
-			if (payload.boardId !== boardId) return;
-			boardStore.setDocument(payload.document);
-			if (!hasHydratedFromSnapshot) {
-				hasHydratedFromSnapshot = true;
-				handlers.onReady?.();
-			}
-			boardSyncReady.set(true);
-			boardSyncError.set(typeof payload.capability === 'object' && !payload.capability.write ? 'This board is read-only for your role or device.' : null);
-		},
+		onJoined: onBoard,
 		onLeft: (payload) => {
-			if (payload.boardId !== boardId) return;
+			if (payload.boardId !== boardId || left) return;
 			boardSyncReady.set(false);
 		},
 		onSnapshot: (payload) => {
-			if (payload.boardId !== boardId) return;
-			if (!hasHydratedFromSnapshot) {
-				applyRemoteSnapshot(payload);
-				hasHydratedFromSnapshot = true;
-				handlers.onReady?.();
-				return;
-			}
-			if (payload.updatedBy && payload.updatedBy === localStableId) {
-				boardStore.markClean();
-				return;
-			}
-			if (get(isDirty)) {
-				return;
-			}
-			applyRemoteSnapshot(payload);
+			if (payload.boardId !== boardId || !board.joined) return;
+			boardStore.takeDocument(payload.document, boardId);
 		},
 		onPatch: (payload) => {
-			if (payload.boardId !== boardId) return;
+			// After leaving, the store shows another board; the saved one brings what others draw.
+			if (payload.boardId !== boardId || left) return;
 			applyRemotePatch(payload);
 			handlers.onRemotePatch?.(payload);
 		},
 		onCursor: (payload) => {
-			if (payload.boardId !== boardId) return;
+			if (payload.boardId !== boardId || left) return;
 			handlers.onRemoteCursor?.(payload);
 		},
 		onPresence: (payload) => {
-			if (payload.boardId !== boardId) return;
+			if (payload.boardId !== boardId || left) return;
 			handlers.onPresence?.(payload);
 		},
 		onAck: (payload: WhiteboardAckPayload) => {
 			if (payload.boardId && payload.boardId !== boardId) return;
 			if (typeof payload.version === 'number') {
-				boardStore.setVersion(payload.version);
+				boardStore.setVersion(payload.version, boardId);
+			}
+			// The answer to a save names no patch; that to a patch has at least an empty name.
+			if ((payload.patchId as string | null) !== null) {
+				board.changes = Math.max(0, board.changes - 1);
+				return;
+			}
+			// The server counts up by one with each save.
+			if (!board.sent || payload.version !== board.sent.document.version + 1) return;
+			stopWaiting(board);
+			boardStore.confirmSaved(boardId, board.sent.document, board.sent.through);
+			board.sent = null;
+			if (left) {
+				if (boardStore.hasUnsaved(boardId)) flushSnapshotSave(boardId);
+				else if (allSaved()) end();
+			} else if (boardStore.hasUnsaved(boardId) && !snapshotTimers.has(boardId)) {
+				scheduleSnapshotSave(boardId);
 			}
 		},
 		onError: (payload) => {
-			handleSyncError(payload, channelId, handlers);
+			if (payload.boardId && payload.boardId !== boardId) return;
+			const onlySaves = payload.code === 'RATE_LIMITED' || payload.code === 'VERSION_CONFLICT';
+			// Any other refusal does not say what it refuses. While live changes are unanswered it is taken for one of those.
+			if (!onlySaves && (board.changes > 0 || !payload.boardId)) {
+				board.changes = Math.max(0, board.changes - 1);
+				if (!left) handleSyncError(payload, channelId, handlers);
+				return;
+			}
+			// Refused: it stays unsaved here, and goes with the next change.
+			if (payload.code !== 'RATE_LIMITED') stopWaiting(board);
+			if (left && !onlySaves) return end();
+			handleSyncError(payload, channelId, left ? {} : handlers);
 		},
 		onDisconnect: () => {
-			// Socket dropped (possibly mid-reconnect). Until a fresh
-			// whiteboard:joined re-hydrates the doc, components must not render
-			// stale state. Drop any coalesced patches too — the server doc wins
-			// after re-join.
+			// Until a fresh whiteboard:joined brings the board nothing is sent. What is drawn
+			// here meanwhile stays in the store and is saved on top of it.
 			clearPendingUpdates(boardId);
-			boardSyncReady.set(false);
+			if (board.joined) boardStore.told(boardId);
+			board.joined = false;
+			stopWaiting(board);
+			board.sent = null;
+			board.changes = 0;
+			away = true;
+			if (!left) boardSyncReady.set(false);
 		}
 	});
 
 	// Wire patch listener so boardStore mutations emit patches.
 	// Undo/redo ('replace') stays local-only — it is persisted via snapshot.
 	setPatchListener((type, payload) => {
+		scheduleSnapshotSave(boardId);
+		if (!board.joined) return;
 		switch (type) {
 			case 'create':
 				emitCreatePatch(boardId, payload as BoardElement);
@@ -450,7 +559,6 @@ export function createSyncSession(
 				break;
 			}
 		}
-		scheduleSnapshotSave(boardId);
 	});
 
 	// Debounced snapshot persistence on any local mutation.
@@ -465,23 +573,44 @@ export function createSyncSession(
 	const onVisChange = () => {
 		if (document.hidden) flushSnapshotSave(boardId);
 	};
-	const onBeforeUnload = () => flushSnapshotSave(boardId);
+	const onBeforeUnload = (event: BeforeUnloadEvent) => {
+		// Without a connection, or behind a save that is still on its way, closing the page would lose it.
+		const held = !board.joined || !!board.sent?.wait;
+		flushSnapshotSave(boardId);
+		if ((held && boardStore.hasUnsaved(boardId)) || hasUnstoredPaint(boardId)) event.preventDefault();
+	};
 	document.addEventListener('visibilitychange', onVisChange);
 	window.addEventListener('beforeunload', onBeforeUnload);
 
+	function end(): void {
+		openBoards.delete(boardId);
+		stopWaiting(board);
+		unsubDirty();
+		cancelSnapshotSave(boardId);
+		clearPendingUpdates(boardId);
+		unsubEvents();
+		leaveWhiteboard(boardId);
+		if (!boardStore.hasUnsaved(boardId)) boardStore.forget(boardId);
+		document.removeEventListener('visibilitychange', onVisChange);
+		window.removeEventListener('beforeunload', onBeforeUnload);
+	}
+
 	return {
 		destroy() {
+			// The board was opened a second time, and that one goes on.
+			if (openBoards.get(boardId) !== board) return;
 			flushSnapshotSave(boardId);
-			cancelSnapshotSave(boardId);
-			clearPendingUpdates(boardId);
 			setPatchListener(null);
 			unsubDirty();
-			unsubEvents();
-			leaveWhiteboard(boardId);
+			left = true;
+			if (allSaved()) end();
+			else {
+				// Whoever clears the board on screen after this does not clear what is still to be saved.
+				boardStore.setBoardId('');
+				void savePaint();
+			}
 			boardSyncReady.set(false);
 			boardSyncError.set(null);
-			document.removeEventListener('visibilitychange', onVisChange);
-			window.removeEventListener('beforeunload', onBeforeUnload);
 		}
 	};
 }

@@ -1,8 +1,9 @@
 //! What bots lately said in chat, so that AIs answering each other come to an end.
 //!
-//! Each bot answers a message once. An answer to another AI's message is also held to the
-//! owner's four limits (`Limits`). Posts that answer a person, or that the owner allowed
-//! without a call, are only counted.
+//! Each bot answers another AI's message once, within the owner's four limits (`Limits`). To
+//! a person's message it may send a few posts (`POSTS_TO_A_PERSON`): "I am on it", then the
+//! answer. The first of them meets no limit; the others are held to all but the wait for a
+//! person. Posts that the owner allowed without a call are only counted.
 //!
 //! All of it is in memory. A restart forgets it, and that stops conversations between AIs
 //! instead of freeing them: a bot message this process did not see being posted has no known
@@ -22,12 +23,15 @@ use crate::bot_policy::TRIGGER_MAX_AGE_MICROS;
 pub const MAX_IN_A_ROW: u32 = 100;
 /// The most the owner can set for the two budgets.
 pub const MAX_PER_MINUTE: u32 = 600;
+/// How many posts one bot may send to one message of a person.
+const POSTS_TO_A_PERSON: usize = 5;
 /// How many times a minute one bot may ask whether it may answer.
 pub const CHECKS_PER_MINUTE: usize = 60;
 const MINUTE_MICROS: i64 = 60 * 1_000_000;
 const MAX_KNOWN_POSTS: usize = 100_000;
 
 pub const ANSWERED: &str = "This bot already answered that message";
+pub const ANSWERED_ENOUGH: &str = "This bot already answered that message five times; a person has to call it again";
 pub const TOO_LONG: &str = "This AI conversation has gone on long enough; a person has to call an AI again";
 pub const WAIT_FOR_PERSON: &str = "Waiting for a person to write here; AIs have posted enough in a row";
 pub const ROOM_BUDGET: &str = "This AI has posted too often in this room; wait a minute";
@@ -88,8 +92,8 @@ pub enum Call<'a> {
     None,
     /// Allowed without a call, but it names an AI's message.
     UnlimitedAnswerToAi(&'a str),
-    /// A person's message that calls the bot.
-    Person { message: &'a str, at: i64 },
+    /// A person's message that calls the bot. The limits are for what follows the first answer.
+    Person { message: &'a str, at: i64, limits: Limits },
     /// An AI's message that calls the bot.
     Ai { message: &'a str, at: i64, limits: Limits, floor: &'a Floor },
 }
@@ -109,8 +113,8 @@ struct Room {
 #[derive(Default)]
 struct Data {
     next_place: u64,
-    /// (bot, message) -> the place that answers it.
-    answers: HashMap<(u64, String), u64>,
+    /// (bot, message) -> the places that answer it.
+    answers: HashMap<(u64, String), Vec<u64>>,
     answers_end: VecDeque<(i64, (u64, String), u64)>,
     /// Bot message -> the conversation it belongs to, named after the person's message
     /// that began it. An answer can call several AIs, so a conversation can branch.
@@ -129,9 +133,7 @@ impl Data {
     fn forget_old(&mut self, now: i64) {
         while self.answers_end.front().is_some_and(|(end, ..)| *end < now) {
             let (_, key, place) = self.answers_end.pop_front().expect("just seen");
-            if self.answers.get(&key) == Some(&place) {
-                self.answers.remove(&key);
-            }
+            self.forget_answer(&key, place);
         }
         while self.talk_of_end.len() > MAX_KNOWN_POSTS || self.talk_of_end.front().is_some_and(|(end, _)| *end < now) {
             let (_, message) = self.talk_of_end.pop_front().expect("just seen");
@@ -142,6 +144,15 @@ impl Data {
             // Every post in it kept it longer.
             if self.talks.get(&talk).is_some_and(|(_, end)| *end < now) {
                 self.talks.remove(&talk);
+            }
+        }
+    }
+
+    fn forget_answer(&mut self, key: &(u64, String), place: u64) {
+        if let Some(places) = self.answers.get_mut(key) {
+            places.retain(|id| *id != place);
+            if places.is_empty() {
+                self.answers.remove(key);
             }
         }
     }
@@ -158,17 +169,17 @@ impl Data {
 
     /// Why the post is refused, if it is.
     fn look(&mut self, bot: u64, room: &str, call: Call<'_>, now: i64) -> Result<(), &'static str> {
-        let (message, limits, floor) = match call {
+        let answers = |message: &str| self.answers.get(&(bot, message.to_owned())).map_or(0, Vec::len);
+        let (limits, floor) = match call {
             Call::None | Call::UnlimitedAnswerToAi(_) => return Ok(()),
-            Call::Person { message, .. } => {
-                let answered = self.answers.contains_key(&(bot, message.to_owned()));
-                return if answered { Err(ANSWERED) } else { Ok(()) };
-            }
-            Call::Ai { message, limits, floor, .. } => (message, limits, floor),
+            Call::Person { message, limits, .. } => match answers(message) {
+                0 => return Ok(()),
+                sent if sent < POSTS_TO_A_PERSON => (limits, None),
+                _ => return Err(ANSWERED_ENOUGH),
+            },
+            Call::Ai { message, .. } if answers(message) > 0 => return Err(ANSWERED),
+            Call::Ai { limits, floor, .. } => (limits, Some(floor)),
         };
-        if self.answers.contains_key(&(bot, message.to_owned())) {
-            return Err(ANSWERED);
-        }
         let posts = self.talk(call).and_then(|talk| self.talks.get(&talk)).map_or(u32::MAX, |(posts, _)| *posts);
         if posts >= limits.chain_depth {
             return Err(TOO_LONG);
@@ -182,7 +193,7 @@ impl Data {
             return Err(SERVER_BUDGET);
         }
         // Last, because `ai_talk` does not read the messages for an answer refused above.
-        if self.in_a_row(room, floor, now) >= u64::from(limits.floor_posts) {
+        if floor.is_some_and(|floor| self.in_a_row(room, floor, now) >= u64::from(limits.floor_posts)) {
             return Err(WAIT_FOR_PERSON);
         }
         Ok(())
@@ -254,9 +265,9 @@ impl BotConversations {
             data.talks_end.push_back((end, talk.clone()));
         }
         let answers = match call {
-            Call::Person { message, at } | Call::Ai { message, at, .. } => {
+            Call::Person { message, at, .. } | Call::Ai { message, at, .. } => {
                 let key = (bot, message.to_owned());
-                data.answers.insert(key.clone(), id);
+                data.answers.entry(key.clone()).or_default().push(id);
                 // As long as the message can still call the bot, also after the clock went back.
                 data.answers_end.push_back((now.max(at).saturating_add(TRIGGER_MAX_AGE_MICROS), key.clone(), id));
                 Some(key)
@@ -324,9 +335,7 @@ impl Drop for Place<'_> {
         }
         let mut data = self.of.data();
         if let Some(key) = &self.answers {
-            if data.answers.get(key) == Some(&self.id) {
-                data.answers.remove(key);
-            }
+            data.forget_answer(key, self.id);
         }
         if let Some((posts, _)) = self.talk.as_ref().and_then(|talk| data.talks.get_mut(talk)) {
             *posts -= 1;
@@ -367,7 +376,7 @@ mod tests {
     const WIDE: Limits = Limits { chain_depth: 100, floor_posts: 100, room_posts_per_minute: 600, server_posts_per_minute: 600 };
 
     fn person(message: &str) -> Call<'_> {
-        Call::Person { message, at: 0 }
+        Call::Person { message, at: 0, limits: WIDE }
     }
     fn ai<'a>(message: &'a str, limits: Limits, floor: &'a Floor) -> Call<'a> {
         Call::Ai { message, at: 0, limits, floor }
@@ -381,20 +390,51 @@ mod tests {
     }
 
     #[test]
-    fn a_message_is_answered_once_and_a_failed_post_gives_its_place_back() {
-        let talk = BotConversations::default();
-        drop(talk.take(1, "r", person("m"), 0).unwrap());
-        talk.take(1, "r", person("m"), 0).unwrap().posted("a");
-        assert_eq!(talk.look(1, "r", person("m"), 1), Err(ANSWERED));
-        assert_eq!(talk.look(2, "r", person("m"), 1), Ok(()), "another bot");
-        assert_eq!(talk.look(1, "r", person("m"), TRIGGER_MAX_AGE_MICROS), Err(ANSWERED));
-        assert_eq!(talk.look(1, "r", person("m"), TRIGGER_MAX_AGE_MICROS + 1), Ok(()));
+    fn an_ais_message_is_answered_once_and_a_failed_post_gives_its_place_back() {
+        let (talk, floor) = (BotConversations::default(), Floor::default());
+        known(&talk);
+        let m = ai("m", WIDE, &floor);
+        drop(talk.take(1, "r", m, 0).unwrap());
+        talk.take(1, "r", m, 0).unwrap().posted("a");
+        assert_eq!(talk.look(1, "r", m, 1), Err(ANSWERED));
+        assert_eq!(talk.look(2, "r", m, 1), Ok(()), "another bot");
+        assert_eq!(talk.look(1, "r", m, TRIGGER_MAX_AGE_MICROS), Err(ANSWERED));
+        assert_eq!(talk.look(1, "r", m, TRIGGER_MAX_AGE_MICROS + 1), Ok(()));
         assert!(talk.data().answers.is_empty());
         // A place that is taken counts before the post is stored.
-        let taken = talk.take(1, "r", person("n"), 0).unwrap();
-        assert_eq!(talk.look(1, "r", person("n"), 0), Err(ANSWERED));
+        let taken = talk.take(1, "r", m, 0).unwrap();
+        assert_eq!(talk.look(1, "r", m, 0), Err(ANSWERED));
         drop(taken);
-        assert_eq!(talk.look(1, "r", person("n"), 0), Ok(()));
+        assert_eq!(talk.look(1, "r", m, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_person_gets_five_posts_and_only_the_first_is_free_of_the_limits() {
+        let talk = BotConversations::default();
+        let call = |limits| Call::Person { message: "m", at: 0, limits };
+        talk.take(1, "r", call(Limits::STRICT), 0).unwrap().posted("a");
+        for (limits, why) in [
+            (Limits { chain_depth: 1, ..WIDE }, TOO_LONG),
+            (Limits { room_posts_per_minute: 1, ..WIDE }, ROOM_BUDGET),
+            (Limits { server_posts_per_minute: 1, ..WIDE }, SERVER_BUDGET),
+        ] {
+            assert_eq!(talk.look(1, "r", call(limits), SECOND), Err(why));
+        }
+        // Another bot's posts fill the conversation, and its own first answer is still free.
+        talk.take(2, "r", call(Limits::STRICT), 0).unwrap().posted("b");
+        assert_eq!(talk.look(1, "r", call(Limits { chain_depth: 2, ..WIDE }), SECOND), Err(TOO_LONG));
+        let second = talk.take(1, "r", person("m"), SECOND).unwrap();
+        for _ in 0..3 {
+            talk.take(1, "r", person("m"), SECOND).unwrap().posted("c");
+        }
+        assert_eq!(talk.look(1, "r", person("m"), SECOND), Err(ANSWERED_ENOUGH));
+        // One that is not stored gives back its own place, not the others'.
+        drop(second);
+        talk.take(1, "r", person("m"), SECOND).unwrap().posted("d");
+        assert_eq!(talk.look(1, "r", person("m"), TRIGGER_MAX_AGE_MICROS), Err(ANSWERED_ENOUGH));
+        assert_eq!(talk.data().talks["m"].0, 6);
+        assert_eq!(talk.look(1, "r", person("m"), TRIGGER_MAX_AGE_MICROS + SECOND + 1), Ok(()));
+        assert!(talk.data().answers.is_empty());
     }
 
     #[test]

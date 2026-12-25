@@ -8,7 +8,7 @@ import {
 	type WhiteboardViewport
 } from './boardTypes';
 import type { BoardElement } from './elementTypes';
-import { DEFAULT_STYLE, fromTransportElement, toTransportElement } from './elementTypes';
+import { DEFAULT_STYLE, fromTransportElement, generateElementId, toTransportElement } from './elementTypes';
 import {
 	cloneWhiteboardLayers,
 	createDefaultWhiteboardLayer,
@@ -25,6 +25,7 @@ import {
 	stepChanges,
 	type BoardDocument
 } from './boardUndo';
+import { confirmOwn, mergeOwn, noteOthers, noteOwn, tellOwn, type OwnChanges, type SharedBoard } from './boardOwn';
 import * as elemOps from './boardElements';
 import * as layerOps from './boardLayerOps';
 import * as selOps from './boardSelection';
@@ -60,7 +61,11 @@ export interface BoardState {
 	selection: Set<string>;
 	undoStack: UndoEntry[];
 	redoStack: UndoEntry[];
+	/** Something here is not confirmed by the server; `own` says what. */
 	isDirty: boolean;
+	own: OwnChanges;
+	/** Counts this person's changes, so that a confirmed save says which of them it held. */
+	ownAt: number;
 	canvasBgColor?: string;
 }
 
@@ -84,6 +89,8 @@ function defaultState(): BoardState {
 		undoStack: [],
 		redoStack: [],
 		isDirty: false,
+		own: new Map(),
+		ownAt: 0,
 		canvasBgColor: '#e6e6e6'
 	};
 }
@@ -143,50 +150,94 @@ function fromState(s: BoardState, partial: Partial<BoardState>): BoardState {
 	return { ...s, ...partial };
 }
 
+/** A change this person makes. It is kept apart until the server has confirmed it. */
+function change(make: (s: BoardState) => BoardState, store = activeStore()): void {
+	store.update((s) => {
+		const next = make(s);
+		const own = noteOwn(s.own, s, next, s.ownAt + 1);
+		return next === s ? s : { ...next, own, ownAt: s.ownAt + 1, isDirty: own.size > 0 };
+	});
+}
+
 function loadDocument(doc: BoardDocument): void {
 	const state = buildBoardStateFromDocument({
 		...doc,
 		viewport: doc.viewport || { x: 0, y: 0, zoom: 1 }
 	});
-	activeStore().update((s) => ({ ...s, ...state, viewport: state.viewport || { x: 0, y: 0, zoom: 1 } } as BoardState));
+	activeStore().update((s) => ({ ...s, ...state, own: new Map(), viewport: state.viewport || { x: 0, y: 0, zoom: 1 } } as BoardState));
 }
 
+/** Show this board and nothing else. */
 function setDocument(doc: WhiteboardDocument): void {
-	activeStore().update((s) => {
-		const layers = normalizeWhiteboardLayers(doc.layers || [], [createDefaultWhiteboardLayer()]);
-		const activeLayerId = resolveWhiteboardLayerId(layers, typeof doc.activeLayerId === 'string' ? doc.activeLayerId : layers[0]?.id || '');
-		const elements = normalizeElements((doc.elements || []).map(fromTransportElement), layers);
-		for (const layer of layers) {
-			if (layer.mode === 'raster' && layer.assetUrl) {
-				void import('./rasterLayers').then(({ hydrateRasterLayer }) => hydrateRasterLayer(layer.id, layer.assetUrl!)).catch(() => undefined);
-			}
-		}
+	activeStore().update((s) => ({ ...s, own: new Map() }));
+	takeDocument(doc);
+}
+
+/**
+ * The board as the server has it. What this person did and the server has not confirmed is put back
+ * on. `away`: the connection was gone, so the others did not see it. The answer is how many things
+ * both had changed, of which both versions are now there.
+ */
+function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false): number {
+	let both = 0;
+	getStore(boardId).update((s) => {
+		const theirLayers = normalizeWhiteboardLayers(doc.layers || [], [createDefaultWhiteboardLayer()]);
+		const theirs: SharedBoard = {
+			elements: normalizeElements((doc.elements || []).map(fromTransportElement), theirLayers),
+			layers: theirLayers,
+			canvasBgColor: typeof doc.canvasBgColor === 'string' && doc.canvasBgColor ? doc.canvasBgColor : '#e6e6e6',
+			policy: doc.policy ? { ...doc.policy } : { ...DEFAULT_WHITEBOARD_POLICY }
+		};
+		const sameBoard = s.boardId === (doc.boardId || s.boardId);
+		const unsaved = sameBoard && s.own.size > 0;
+		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
+		both = merged.both;
+		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
+		const elements = normalizeElements(merged.elements, layers);
+		const { canvasBgColor, policy } = merged;
+		const own = unsaved ? noteOwn(new Map(), theirs, { elements, layers, canvasBgColor, policy }, s.ownAt + 1) : new Map();
+		showPictures(boardId, layers);
 		return {
 			...s,
 			boardId: doc.boardId || s.boardId,
 			version: typeof doc.version === 'number' ? doc.version : 0,
-			policy: doc.policy ? { ...doc.policy } : { ...DEFAULT_WHITEBOARD_POLICY },
+			policy,
 			meta: doc.meta ? { ...doc.meta } : { updatedAt: 0, updatedBy: 0 },
-			canvasBgColor: typeof doc.canvasBgColor === 'string' && doc.canvasBgColor ? doc.canvasBgColor : '#e6e6e6',
+			canvasBgColor,
 			elements,
 			layers,
-			activeLayerId,
-			viewport: {
+			activeLayerId: resolveWhiteboardLayerId(layers, unsaved ? s.activeLayerId : typeof doc.activeLayerId === 'string' ? doc.activeLayerId : layers[0]?.id || ''),
+			// Somebody in the middle of drawing stays where they are.
+			viewport: unsaved ? s.viewport : {
 				x: Number.isFinite(doc.viewport?.x) ? doc.viewport!.x : 0,
 				y: Number.isFinite(doc.viewport?.y) ? doc.viewport!.y : 0,
 				zoom: Number.isFinite(doc.viewport?.zoom) ? doc.viewport!.zoom : 1
 			},
-			selection: new Set<string>(),
+			selection: new Set<string>(unsaved ? elements.filter((one) => s.selection.has(one.id)).map((one) => one.id) : []),
 			// The same board as others left it: this person's own steps can still be taken back.
-			undoStack: s.boardId === (doc.boardId || s.boardId) ? carryOthersChanges(s.undoStack, s, { elements, layers }) : [],
-			redoStack: s.boardId === (doc.boardId || s.boardId) ? carryOthersChanges(s.redoStack, s, { elements, layers }) : [],
-			isDirty: false
+			undoStack: sameBoard ? carryOthersChanges(s.undoStack, s, { elements, layers }) : [],
+			redoStack: sameBoard ? carryOthersChanges(s.redoStack, s, { elements, layers }) : [],
+			own,
+			ownAt: s.ownAt + 1,
+			isDirty: own.size > 0
 		};
 	});
+	return both;
+}
+
+/** Paint layers are pictures, which come on screen when they are here. */
+function showPictures(boardId: string, layers: WhiteboardLayer[]): void {
+	for (const layer of layers) {
+		if (layer.mode === 'raster') void import('./rasterLayers').then(({ hydrateRasterLayer }) => hydrateRasterLayer(boardId, layer)).catch(() => undefined);
+	}
 }
 
 function reset(): void {
 	activeStore().set(defaultState());
+}
+
+function forget(boardId: string): void {
+	getStore(boardId).set({ ...defaultState(), boardId });
 }
 
 function setBoardId(id: string): void {
@@ -209,11 +260,13 @@ function setStyle(partial: Partial<BoardStyle>): void {
 }
 
 function setCanvasBgColor(color: string | undefined): void {
-	activeStore().update((s) => ({ ...s, canvasBgColor: color, isDirty: true }));
+	change((s) => ({ ...s, canvasBgColor: color }));
+	notifyPatch('replace', { document: null });
 }
 
 function setWhiteboardPolicy(policy: WhiteboardPolicy): void {
-	activeStore().update((s) => ({ ...s, policy: { ...policy }, isDirty: true }));
+	change((s) => ({ ...s, policy: { ...policy } }));
+	notifyPatch('replace', { document: null });
 }
 
 function pushHistoryCheckpoint(): void {
@@ -221,39 +274,44 @@ function pushHistoryCheckpoint(): void {
 }
 
 function addElement(el: BoardElement): void {
-	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch)));
+	change((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch)));
 }
 
 /** Put a pasted or dropped element on the layer made for it. Those layers are locked from the start. */
 function placeImport(el: BoardElement): void {
-	activeStore().update((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch, true)));
+	change((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch, true)));
 }
 
 function updateElement(id: string, partial: Partial<BoardElement>, options: elemOps.UpdateElementOptions = {}): void {
-	activeStore().update((s) => fromState(s, elemOps.updateElement(toState(s), id, partial, options, notifyPatch)));
+	change((s) => fromState(s, elemOps.updateElement(toState(s), id, partial, options, notifyPatch)));
 }
 
 function updateElementsBatch(entries: Array<{ id: string; partial: Partial<BoardElement> }>, options: elemOps.UpdateElementOptions = {}): void {
 	if (entries.length === 0) return;
-	activeStore().update((s) => fromState(s, elemOps.updateElementsBatch(toState(s), entries, options, notifyPatch)));
+	change((s) => fromState(s, elemOps.updateElementsBatch(toState(s), entries, options, notifyPatch)));
 }
 
 function deleteElements(ids: string[]): void {
-	activeStore().update((s) => fromState(s, elemOps.deleteElements(toState(s), ids, notifyPatch)));
+	change((s) => fromState(s, elemOps.deleteElements(toState(s), ids, notifyPatch)));
 }
 
 function reorderElement(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
-	activeStore().update((s) => fromState(s, elemOps.reorderElement(toState(s), id, dir, notifyPatch)));
+	change((s) => fromState(s, elemOps.reorderElement(toState(s), id, dir, notifyPatch)));
 }
 
 function duplicateElements(ids: string[]): void {
-	activeStore().update((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
+	change((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
 }
 
 /** A change that came from somebody else: it stays when this person steps back. */
 function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
-	const next = fromState(s, partial);
+	const next = theirChange(s, fromState(s, partial));
 	return { ...next, undoStack: carryOthersChanges(s.undoStack, s, next), redoStack: carryOthersChanges(s.redoStack, s, next) };
+}
+
+function theirChange(s: BoardState, next: BoardState): BoardState {
+	const own = noteOthers(s.own, s, next);
+	return { ...next, own, isDirty: own.size > 0 };
 }
 
 function addElementSilent(el: BoardElement): void {
@@ -270,7 +328,7 @@ function deleteElementsSilent(ids: string[]): void {
 
 function ensureLayer(layer: Partial<WhiteboardLayer> & { id?: string; name?: string }): WhiteboardLayer {
 	let created: WhiteboardLayer | null = null;
-	activeStore().update((s) => {
+	change((s) => {
 		const result = layerOps.ensureLayer(toState(s), layer, notifyPatch);
 		created = result.created;
 		return fromState(s, result.state);
@@ -283,14 +341,15 @@ function ensureLayerSilent(layer: Partial<WhiteboardLayer> & { id?: string; name
 	activeStore().update((s) => {
 		const result = layerOps.ensureLayer(toState(s), layer, null);
 		created = result.created;
-		return fromState(s, result.state);
+		return fromOthers(s, result.state);
 	});
+	if (created) showPictures(_activeBoardId, [created]);
 	return created || createDefaultWhiteboardLayer();
 }
 
 function addLayer(partial: Partial<WhiteboardLayer>): WhiteboardLayer {
 	let created: WhiteboardLayer | null = null;
-	activeStore().update((s) => {
+	change((s) => {
 		const result = layerOps.addLayer(toState(s), partial, notifyPatch);
 		created = result.created;
 		return fromState(s, result.state);
@@ -300,7 +359,7 @@ function addLayer(partial: Partial<WhiteboardLayer>): WhiteboardLayer {
 
 function addRasterLayer(name = 'Paint'): WhiteboardLayer {
 	let created: WhiteboardLayer | null = null;
-	activeStore().update((s) => {
+	change((s) => {
 		const result = layerOps.addRasterLayer(toState(s), name, notifyPatch);
 		created = result.created;
 		return fromState(s, result.state);
@@ -309,31 +368,43 @@ function addRasterLayer(name = 'Paint'): WhiteboardLayer {
 }
 
 function updateLayer(id: string, partial: Partial<WhiteboardLayer>): void {
-	activeStore().update((s) => fromState(s, layerOps.updateLayer(toState(s), id, partial, notifyPatch)));
+	change((s) => fromState(s, layerOps.updateLayer(toState(s), id, partial, notifyPatch)));
 }
 
 function updateLayerSilent(id: string, partial: Partial<WhiteboardLayer>): void {
-	activeStore().update((s) => fromState(s, layerOps.updateLayerSilent(toState(s), id, partial)));
+	activeStore().update((s) => fromOthers(s, layerOps.updateLayerSilent(toState(s), id, partial)));
+	showPictures(_activeBoardId, get(activeStore()).layers.filter((layer) => layer.id === id));
+}
+
+function getLayer(boardId: string, id: string): WhiteboardLayer | undefined {
+	return get(getStore(boardId)).layers.find((layer) => layer.id === id);
+}
+
+/** What was painted is stored as this picture. Strokes have steps of their own, so a step back in the drawing keeps it. */
+function setLayerPicture(boardId: string, id: string, picture: Partial<WhiteboardLayer>): void {
+	const withPicture = (steps: UndoEntry[]) => steps.map((entry) => ({ ...entry, layers: entry.layers.map((layer) => layer.id === id ? { ...layer, ...picture } : layer) }));
+	change((s) => ({ ...fromState(s, layerOps.updateLayerSilent(toState(s), id, picture)), undoStack: withPicture(s.undoStack), redoStack: withPicture(s.redoStack) }), getStore(boardId));
+	if (boardId === _activeBoardId) notifyPatch('layer:update', { id, changes: picture });
 }
 
 function deleteLayer(id: string): void {
-	activeStore().update((s) => fromState(s, layerOps.deleteLayer(toState(s), id, notifyPatch)));
+	change((s) => fromState(s, layerOps.deleteLayer(toState(s), id, notifyPatch)));
 }
 
 function deleteLayerSilent(id: string): void {
-	activeStore().update((s) => fromState(s, layerOps.deleteLayerSilent(toState(s), id)));
+	activeStore().update((s) => fromOthers(s, layerOps.deleteLayerSilent(toState(s), id)));
 }
 
 function reorderLayer(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
-	activeStore().update((s) => fromState(s, layerOps.reorderLayer(toState(s), id, dir, notifyPatch)));
+	change((s) => fromState(s, layerOps.reorderLayer(toState(s), id, dir, notifyPatch)));
 }
 
 function moveLayerToIndex(id: string, targetIndex: number): void {
-	activeStore().update((s) => fromState(s, layerOps.moveLayerToIndex(toState(s), id, targetIndex, notifyPatch)));
+	change((s) => fromState(s, layerOps.moveLayerToIndex(toState(s), id, targetIndex, notifyPatch)));
 }
 
 function reorderLayerSilent(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
-	activeStore().update((s) => fromState(s, layerOps.reorderLayerSilent(toState(s), id, dir)));
+	activeStore().update((s) => fromOthers(s, layerOps.reorderLayerSilent(toState(s), id, dir)));
 }
 
 function setActiveLayerId(id: string): void {
@@ -361,7 +432,7 @@ function renameLayer(id: string, name: string): void {
 }
 
 function assignSelectionToLayer(layerId: string): void {
-	activeStore().update((s) => fromState(s, layerOps.assignSelectionToLayer(toState(s), layerId, notifyPatch)));
+	change((s) => fromState(s, layerOps.assignSelectionToLayer(toState(s), layerId, notifyPatch)));
 }
 
 function select(ids: string[]): void {
@@ -402,7 +473,7 @@ function tellStep(before: BoardElement[], after: BoardElement[]): void {
 }
 
 function undo(): void {
-	activeStore().update((s) => {
+	change((s) => {
 		if (s.undoStack.length === 0) return s;
 		const stack = [...s.undoStack];
 		const entry = stack.pop()!;
@@ -413,12 +484,12 @@ function undo(): void {
 			estimatedBytes: 0
 		};
 		tellStep(s.elements, entry.elements);
-		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: stack, redoStack: [...s.redoStack, redoEntry], isDirty: true };
+		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: stack, redoStack: [...s.redoStack, redoEntry] };
 	});
 }
 
 function redo(): void {
-	activeStore().update((s) => {
+	change((s) => {
 		if (s.redoStack.length === 0) return s;
 		const stack = [...s.redoStack];
 		const entry = stack.pop()!;
@@ -429,7 +500,7 @@ function redo(): void {
 			estimatedBytes: 0
 		};
 		tellStep(s.elements, entry.elements);
-		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: [...s.undoStack, undoEntry], redoStack: stack, isDirty: true };
+		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: [...s.undoStack, undoEntry], redoStack: stack };
 	});
 }
 
@@ -445,8 +516,8 @@ function getDocument(): BoardDocument {
 	};
 }
 
-function getSnapshotDocument(): WhiteboardDocument {
-	const s = get(activeStore());
+function getSnapshotDocument(boardId = _activeBoardId): WhiteboardDocument {
+	const s = get(getStore(boardId));
 	return {
 		boardId: s.boardId,
 		version: s.version,
@@ -461,8 +532,26 @@ function getSnapshotDocument(): WhiteboardDocument {
 	};
 }
 
-function markClean(): void {
-	activeStore().update((s) => ({ ...s, isDirty: false }));
+/** Which of this person's changes a document made now holds, for `confirmSaved`. */
+function ownAt(boardId = _activeBoardId): number {
+	return get(getStore(boardId)).ownAt;
+}
+
+/** From now on others can have seen what is not confirmed: it was sent, or the connection broke. */
+function told(boardId: string): void {
+	getStore(boardId).update((s) => ({ ...s, own: tellOwn(s.own, s) }));
+}
+
+/** The server has `saved`, which held this person's changes until `through`. */
+function confirmSaved(boardId: string, saved: WhiteboardDocument, through: number): void {
+	getStore(boardId).update((s) => {
+		const own = confirmOwn(s.own, { elements: saved.elements.map(fromTransportElement), layers: saved.layers ?? [], canvasBgColor: saved.canvasBgColor, policy: saved.policy ?? s.policy }, through);
+		return { ...s, own, isDirty: own.size > 0 };
+	});
+}
+
+function hasUnsaved(boardId = _activeBoardId): boolean {
+	return get(getStore(boardId)).isDirty;
 }
 
 /** Draw the board again when a picture it was waiting for has loaded. Nothing in it changed. */
@@ -474,8 +563,8 @@ function repaint(): void {
  * The version is the server's. A save repeats the number it last gave and is refused with any
  * other, so nothing here may count it up.
  */
-function setVersion(version: number): void {
-	activeStore().update((s) => ({ ...s, version }));
+function setVersion(version: number, boardId = _activeBoardId): void {
+	getStore(boardId).update((s) => ({ ...s, version }));
 }
 
 export const elements = deriveActiveStore((s) => s.elements);
@@ -496,7 +585,9 @@ export const boardStore = {
 	subscribe: subscribeActiveStore,
 	loadDocument,
 	setDocument,
+	takeDocument,
 	reset,
+	forget,
 	setBoardId,
 	setTool,
 	setStyle,
@@ -519,6 +610,8 @@ export const boardStore = {
 	addRasterLayer,
 	updateLayer,
 	updateLayerSilent,
+	getLayer,
+	setLayerPicture,
 	deleteLayer,
 	deleteLayerSilent,
 	reorderLayer,
@@ -542,7 +635,10 @@ export const boardStore = {
 	redo,
 	getDocument,
 	getSnapshotDocument,
-	markClean,
+	ownAt,
+	told,
+	confirmSaved,
+	hasUnsaved,
 	repaint,
 	setVersion
 };

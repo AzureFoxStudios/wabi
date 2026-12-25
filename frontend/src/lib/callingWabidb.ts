@@ -303,6 +303,8 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 	wabidbConnectInflight.delete(targetChannelId);
 	const relay = wabidbMediaRelays.get(targetChannelId);
 	if (relay) {
+		// The watchdog knows a direct call by its session id, not by the person.
+		const watched = activeWatchdogSessionId !== null && wabidbMediaRelays.get(activeWatchdogSessionId) === relay;
 		try { relay.stop?.(); } catch (_) {}
 		wabidbMediaRelays.delete(targetChannelId);
 		// Phase 3: drop the graph/session-id alias if it points at this relay.
@@ -311,7 +313,7 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 		}
 		if (wabidbMediaRelays.size === 0) noteRelayCallLive(false);
 		// Phase 2.5: if the watchdog served this session, it no longer does.
-		if (activeWatchdogSessionId === targetChannelId && !preserveRecovery) {
+		if (watched && !preserveRecovery) {
 			activeWatchdogSessionId = null;
 			transportWatchdog.stop();
 		}
@@ -334,6 +336,11 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 	if (notifyServer && targetSessionId && oldState) {
 		try { await oldState.leaveSession(targetSessionId, departingUser, '', { membershipRevision: revision ?? undefined }); } catch (_) {}
 	}
+}
+
+/** Tells the other side of a direct call, past the server, that this side hangs up. */
+export function wabidbSayGone(peerId: string): void {
+	wabidbMediaRelays.get(peerId)?.sayGone();
 }
 
 /**
@@ -599,7 +606,14 @@ async function doConnectWabidbCall(
 					if (relay) selectRelayAudio(relay, audioSessionId, fromUserId, false);
 				},
 				...(isDirectCall
-					? { kind: 'dm' as const, peerStableUserId: peerUserId }
+					? {
+						kind: 'dm' as const, peerStableUserId: peerUserId,
+						onPeerGone: (said: boolean) => {
+							void import('./calling_impl_core').then(({ handleDirectPeerGone }) => {
+								if (wabidbMediaRelays.get(targetChannelId) === relay) handleDirectPeerGone(peerUserId!, said);
+							});
+						}
+					}
 					: {}),
 				// "All listening channels" broadcast captures into every
 				// subscribed channel session, not just the primary one.

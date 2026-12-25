@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { _ } from '$lib/i18n';
+	import { dmRefusalKey } from '$lib/guestAccount';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
@@ -137,7 +139,7 @@
 		join: joinChannel,
 		openNotes: () => layoutStore.openNotes(),
 		leaveAdmin: () => layoutStore.setCenterPanelView('chat'),
-		changed: ({ pendingUserId, error }) => { messagePendingUserId = pendingUserId; messageActionError = error; }
+		changed: ({ pendingUserId, error }) => { messagePendingUserId = pendingUserId; const refusal = dmRefusalKey(error); messageActionError = refusal ? $_(refusal) : error; }
 	});
 	let roleBusyUserIds: number[] = $state([]);
 	let roleActionError = $state('');

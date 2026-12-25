@@ -3,6 +3,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
 import { getServerUrl } from '$lib/serverUrl';
 import { groupMembership } from './groupAccess';
+import { limitRefusalText } from './limitRefusal';
 import { serverMembers, users, type User } from '$lib/socket';
 
 export interface WikiPage {
@@ -35,7 +36,7 @@ export interface WikiRevision {
 export type WikiRefusal = { status: number; reason: string };
 async function refusalOf(res: Response): Promise<WikiRefusal> {
 	const answer = await res.json().catch(() => null) as { error?: unknown } | null;
-	return { status: res.status, reason: typeof answer?.error === 'string' ? answer.error : '' };
+	return { status: res.status, reason: limitRefusalText(answer) ?? (typeof answer?.error === 'string' ? answer.error : '') };
 }
 
 export function createWikiWorkspace() {

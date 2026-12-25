@@ -17,6 +17,32 @@ const MAX_FILE_NAME: usize = 1024;
 pub(crate) const MAX_FILES: usize = 500;
 const MAX_ENTITIES: usize = 200;
 const MAX_ENTITIES_JSON: usize = 64 * 1024;
+/// The longest text of a message: what the app's own field takes. The same on every way in,
+/// and only for new words: a longer one from before is still read and deleted.
+pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
+/// An encrypted message carries its text, files and marked places in one piece, and longer than
+/// they were. A text of 20,000 characters fits in any script, with hundreds of files.
+const MAX_ENCRYPTED_BYTES: usize = 256 * 1024;
+/// All parts of a send together. The rooms' latest messages are kept in memory as they came.
+const MAX_SEND_BYTES: usize = 1024 * 1024;
+
+/// Why nobody may write a message this long, or change one to it: a code, by which the app
+/// finds its own words, and the reason in English.
+pub fn text_refusal(text: &str) -> Option<(&'static str, &'static str)> {
+    if crate::api::e2ee::is_ciphertext(text) {
+        return (text.len() > MAX_ENCRYPTED_BYTES)
+            .then_some(("encrypted_message_too_long", "This encrypted message is too long. Write less in one message, or attach fewer files"));
+    }
+    (text.chars().count() > MAX_TEXT_CHARS)
+        .then_some(("message_too_long", "A message can have at most 20,000 characters. Send the rest in a second one, or as a file"))
+}
+
+/// `text_refusal` for a whole send of the app.
+pub fn send_refusal(command: &Value) -> Option<(&'static str, &'static str)> {
+    text_refusal(command.get("text").and_then(Value::as_str).unwrap_or("")).or_else(|| {
+        (command.to_string().len() > MAX_SEND_BYTES).then_some(("send_too_large", "This message is too large. Send its files and links in several"))
+    })
+}
 
 fn attachment(value: &Value) -> Option<FileAttachmentRecord> {
     let text = |camel: &str, snake: &str| value.get(camel).or_else(|| value.get(snake)).and_then(Value::as_str);
@@ -236,6 +262,33 @@ mod tests {
             assert!(attachments(&json!({"files": files})).is_err(), "{files}");
         }
         assert!(attachments(&json!({"type": "file", "fileUrl": "/uploads/a.png"})).is_err(), "one file without a name");
+    }
+
+    /// The longest text and hundreds of files, encrypted as the app does it.
+    #[test]
+    fn an_encrypted_message_says_as_much_as_a_readable_one() {
+        use base64::Engine;
+        let sealed = |letters: usize, files: usize| {
+            let file = json!({"fileUrl": format!("/uploads/{}.bin", "0".repeat(36)), "fileName": "holiday picture 0001.jpg", "fileSize": 12_345_678,
+                "attachmentEncryption": {"scheme": "dm-e2ee-v1", "iv": "0123456789abcdef", "mimeType": "image/jpeg"}});
+            let inside = json!({"v": 1, "text": "ก".repeat(letters), "type": "text", "options": {"files": vec![file; files]}}).to_string();
+            let ciphertext = base64::engine::general_purpose::STANDARD.encode(inside);
+            format!("wabi-e2ee-v1:{}", json!({"v": 1, "room": "dm-user-1-user-2", "iv": "0123456789abcdef", "ciphertext": ciphertext, "signature": "0".repeat(88)}))
+        };
+        let (readable, encrypted) = ("ก".repeat(MAX_TEXT_CHARS), sealed(MAX_TEXT_CHARS, 500));
+        assert_eq!((text_refusal(&readable), text_refusal(&encrypted)), (None, None), "{} bytes", encrypted.len());
+        assert!(text_refusal(&format!("{readable}a")).unwrap().1.contains("20,000"));
+        assert!(text_refusal(&sealed(MAX_TEXT_CHARS * 4, 0)).unwrap().1.contains("encrypted"));
+    }
+
+    /// What else is in a send stays in memory with it.
+    #[test]
+    fn the_other_parts_of_a_send_are_bounded_too() {
+        let files = vec![json!({"fileUrl": "/uploads/a.png", "fileName": "ก".repeat(255), "fileSize": 5}); MAX_FILES];
+        assert_eq!(send_refusal(&json!({"channelId": "ch_1", "text": "all of them", "files": files})), None);
+        for part in ["iv", "type", "emojiName", "clientMessageId", "anything"] {
+            assert!(send_refusal(&json!({"channelId": "ch_1", "text": "hi", part: "a".repeat(MAX_SEND_BYTES)})).is_some(), "{part}");
+        }
     }
 
     #[test]

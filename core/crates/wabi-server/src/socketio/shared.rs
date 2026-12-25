@@ -198,7 +198,7 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
             let mut groups = sessions.write().await;
             groups.get(channel_id)
                 .is_some_and(|session| session.connected_participants.contains(&stable)
-                    || session.invited_participants.contains(&stable))
+                    || session.invited_participants.contains_key(&stable))
                 .then(|| remove_group_call_participant(&mut groups, channel_id, &stable))
         }
         None => None,
@@ -366,7 +366,6 @@ pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
     let Some(io) = io else { return };
     for (channel, gone) in &left {
         announce_voice_roster_evictions(&io, state, channel, gone).await;
-        stop_shares_of(&io, state, channel, &stable).await;
     }
 }
 
@@ -405,8 +404,9 @@ async fn stop_shares_of(io: &SocketIo, state: &AppState, channel_id: &str, targe
 }
 
 /// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
-/// and withdraw a channel recording the slot announced in the room so its REC
-/// badge does not outlive the eviction.
+/// end the person's browser-to-browser shares there, and withdraw a channel
+/// recording the slot announced in the room so its REC badge does not outlive
+/// the eviction.
 async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channel_id: &str, removed: &[VoiceParticipant]) {
     for participant in removed {
         emit_voice_roster(io, state, &[channel_id], None, "voice-channel-user-left", &json!({
@@ -427,6 +427,10 @@ async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channe
             }
             broadcast_recording_presence(io, &entry, false, rooms).await;
         }
+    }
+    let people: HashSet<&str> = removed.iter().map(|participant| participant.stable_id.as_str()).collect();
+    for person in people {
+        stop_shares_of(io, state, channel_id, person).await;
     }
 }
 
@@ -484,11 +488,20 @@ pub async fn emit_to_who_sees(
             return;
         }
     };
+    let Some(blacklist) = app.get_blacklist().await else {
+        warn!("[sio] {event} in {channel_id} not sent: channel restrictions could not be checked");
+        return;
+    };
     let Ok(members) = app.wdb.list_channel_members(channel_id).await else { return; };
-    let rooms = members.iter()
-        .filter(|member| marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros))
-        .map(|member| format!("user-{}", member.user_id))
-        .collect();
+    let mut rooms = Vec::new();
+    for member in members {
+        // A channel ban keeps the member row, as for new messages.
+        if marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros)
+            && blacklist.is_channel_banned(channel_id, member.user_id as i64).await.is_none()
+        {
+            rooms.push(format!("user-{}", member.user_id));
+        }
+    }
     let _ = emit_to_rooms_nonempty(io, rooms, event, payload).await;
 }
 
@@ -902,7 +915,8 @@ pub struct GroupCallSession {
     pub is_video_call: bool,
     pub has_ever_established: bool,
     pub last_invite_sender_id: String,
-    pub invited_participants: HashSet<String>,
+    /// Whom it still rings for.
+    pub invited_participants: HashMap<String, OpenRing>,
     pub connected_participants: GroupCallParticipants,
 }
 
@@ -3128,8 +3142,8 @@ mod tests {
     async fn sweep_removes_empty_group_call_sessions() {
         let groups = test_group_sessions();
         // Session with no connected participants — should be removed
-        let mut invited = HashSet::new();
-        invited.insert("user-1".to_string());
+        let mut invited = HashMap::new();
+        invited.insert("user-1".to_string(), OpenRing::new(json!({})));
         groups.write().await.insert(
             "ch-dead".to_string(),
             GroupCallSession {
@@ -3155,7 +3169,7 @@ mod tests {
                 is_video_call: false,
                 has_ever_established: true,
                 last_invite_sender_id: "user-2".to_string(),
-                invited_participants: HashSet::from(["user-2".to_string()]),
+                invited_participants: HashMap::from([("user-2".to_string(), OpenRing::new(json!({})))]),
                 connected_participants: connected,
             },
         );

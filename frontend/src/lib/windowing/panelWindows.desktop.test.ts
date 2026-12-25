@@ -14,13 +14,19 @@ type Heard = { event: string; target: unknown; handler: (event: { payload: unkno
 const heard: Heard[] = [];
 const asked: unknown[] = [];
 const sent: Array<{ target: unknown; payload: any }> = [];
+/** What listens to the window being closed. As long as something does, it stays open. */
+const closing = new Set<(event: { preventDefault(): void }) => Promise<void>>();
 let answer: () => Promise<unknown> = async () => 'detached-1';
 const listen = async (event: string, handler: Heard['handler'], options?: { target: unknown }) => { heard.push({ event, handler, target: options?.target }); return () => {}; };
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => true, isTauriRuntime: () => true }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: (command: string, args: unknown) => { asked.push([command, args]); return answer(); } }));
 mock.module('@tauri-apps/api/event', () => ({ listen, once: listen, emit: async () => {}, emitTo: async (target: unknown, _event: string, payload: unknown) => { sent.push({ target, payload }); } }));
-mock.module('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setFocus: async () => { asked.push('main forward'); } }), Window: { getByLabel: async (label: string) => ({ unminimize: async () => {}, setFocus: async () => { asked.push(`${label} forward`); } }) } }));
+mock.module('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+	setFocus: async () => { asked.push('main forward'); },
+	close: async () => { if (closing.size) for (const run of [...closing]) await run({ preventDefault: () => { asked.push('kept open'); } }); else asked.push('closed'); },
+	onCloseRequested: async (run: (event: { preventDefault(): void }) => Promise<void>) => { closing.add(run); return async () => { closing.delete(run); }; }
+}), Window: { getByLabel: async (label: string) => ({ unminimize: async () => {}, setFocus: async () => { asked.push(`${label} forward`); } }) } }));
 const { openWindow, startPanelWindows, isWindowed } = await import('./panelWindows');
 const { setConfiguredServerUrl } = await import('$lib/serverUrl');
 
@@ -76,4 +82,26 @@ test('the main window opens the save window for a panel window it knows, and for
 	answer = async () => { throw 'Cannot use /home/someone'; };
 	expect((await save('detached-3', 3)).at(-1)).toEqual({ type: 'saved', request: 3, result: null });
 	stop();
+});
+
+test('closing a window asks while something in it is not sent, and closes it after that', async () => {
+	const { askBeforeClosing, closeSelf } = await import('./windowLink');
+	asked.length = 0;
+	let unsent = true, yes = false;
+	askBeforeClosing(() => unsent, async () => { asked.push('asked'); return yes; });
+	await Bun.sleep(5);
+	await closeSelf();
+	expect(asked).toEqual(['kept open', 'asked']);
+	asked.length = 0;
+	yes = true;
+	await closeSelf();
+	expect(asked).toEqual(['kept open', 'asked', 'closed']);
+
+	asked.length = 0;
+	unsent = false;
+	const stop = askBeforeClosing(() => unsent, async () => { asked.push('asked'); return yes; });
+	await Bun.sleep(5);
+	await closeSelf();
+	expect(asked).toEqual(['kept open', 'closed']);
+	await stop();
 });

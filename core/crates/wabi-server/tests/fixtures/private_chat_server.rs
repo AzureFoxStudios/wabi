@@ -263,6 +263,11 @@ impl Socket {
         client
     }
 
+    /// The connection ends, as when an app is closed.
+    pub async fn close(self) {
+        Self::transport(&self.app, Method::POST, &self.path(), "41".into()).await;
+    }
+
     pub async fn emit(&self, event: &str, data: Value) {
         Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([event, data]))).await;
     }

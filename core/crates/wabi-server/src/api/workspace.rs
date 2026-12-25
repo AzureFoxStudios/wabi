@@ -1,7 +1,7 @@
 //! Shared Documents and optional office artifacts. Server-owned ACLs and
 //! protected ranges never live in the editor-controlled CRDT.
 use super::workspace_crdt as crdt;
-use crate::{auth_extractor::AuthUser, channel_access, error::AppError, state::AppState};
+use crate::{auth_extractor::AuthUser, call_access::SessionLocks, channel_access, error::AppError, state::AppState};
 use axum::{
     extract::{Path, State},
     routing::get,
@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use wabidb::{
     engine::wabi_store::WabiStore,
     projections::workspace::{WorkspaceDelta, WorkspaceRecord},
@@ -80,7 +80,6 @@ pub(super) struct Capabilities {
     pub present: bool,
 }
 pub(super) struct Runtime {
-    pub gate: Mutex<()>,
     pub instance: String,
     budget: Mutex<BTreeMap<i64, (Instant, u32)>>,
     pub presentations: Mutex<BTreeMap<String, super::workspace_present::Presence>>,
@@ -122,7 +121,6 @@ pub fn routes(app: Arc<AppState>) -> Router<Arc<AppState>> {
     let state = WorkspaceState {
         app,
         runtime: Arc::new(Runtime {
-            gate: Mutex::new(()),
             instance: uuid::Uuid::new_v4().to_string(),
             budget: Mutex::new(BTreeMap::new()),
             presentations: Mutex::new(BTreeMap::new()),
@@ -147,7 +145,44 @@ impl axum::extract::FromRef<WorkspaceState> for Arc<AppState> {
         state.app.clone()
     }
 }
+/// A turn to read and change one document, one presentation or the settings.
+pub(super) struct Turn {
+    _account: MutexGuard<'static, ()>,
+    _thing: MutexGuard<'static, ()>,
+}
+
+/// Wait for the turn at `thing`. Before `admit_mutation`, never after it: whoever waits here
+/// holds up no ban and no sign-out, and is checked once their turn has come (`registered`).
+///
+/// A big document keeps a processor busy for a while, so each account has one turn at a time.
+/// The account comes first. Its locks are not those of the things: with one set for both, two
+/// that happen to share a lock would wait for themselves.
+pub(super) async fn turn(state: &WorkspaceState, auth: &AuthUser, thing: &str) -> Result<Turn> {
+    static ACCOUNTS: OnceLock<SessionLocks> = OnceLock::new();
+    static THINGS: OnceLock<SessionLocks> = OnceLock::new();
+    admit(state, auth).await?;
+    Ok(Turn {
+        _account: ACCOUNTS.get_or_init(Default::default).lock(&auth.user_id.to_string()).await,
+        _thing: THINGS.get_or_init(Default::default).lock(thing).await,
+    })
+}
 pub(super) async fn admit(state: &WorkspaceState, auth: &AuthUser) -> Result<()> {
+    registered(state, auth).await?;
+    let mut budget = state.runtime.budget.lock().await;
+    budget.retain(|_, (start, _)| start.elapsed().as_secs() < 60);
+    if budget.len() >= 4096 && !budget.contains_key(&auth.user_id) {
+        return Err(AppError::TooManyRequests("Workspace is busy".into()));
+    }
+    let entry = budget.entry(auth.user_id).or_insert((Instant::now(), 0));
+    if entry.1 >= 600 {
+        return Err(AppError::TooManyRequests(
+            "Workspace request budget exceeded".into(),
+        ));
+    }
+    entry.1 += 1;
+    Ok(())
+}
+pub(super) async fn registered(state: &WorkspaceState, auth: &AuthUser) -> Result<()> {
     if auth.user_id <= 0 || auth.is_guest || auth.is_bot {
         return Err(AppError::Forbidden(
             "A registered account is required to share work".into(),
@@ -162,18 +197,6 @@ pub(super) async fn admit(state: &WorkspaceState, auth: &AuthUser) -> Result<()>
     if !user.is_active || user.password_hash.is_empty() {
         return Err(missing());
     }
-    let mut budget = state.runtime.budget.lock().await;
-    budget.retain(|_, (start, _)| start.elapsed().as_secs() < 60);
-    if budget.len() >= 4096 && !budget.contains_key(&auth.user_id) {
-        return Err(AppError::TooManyRequests("Workspace is busy".into()));
-    }
-    let entry = budget.entry(auth.user_id).or_insert((Instant::now(), 0));
-    if entry.1 >= 600 {
-        return Err(AppError::TooManyRequests(
-            "Workspace request budget exceeded".into(),
-        ));
-    }
-    entry.1 += 1;
     Ok(())
 }
 pub(super) fn caps(state: &WorkspaceState) -> Result<Capabilities> {
@@ -294,11 +317,12 @@ async fn set_capabilities(
     auth: AuthUser,
     Json(capabilities): Json<Capabilities>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, "settings").await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
-    admit(&state,&auth).await?;if !state.app.is_admin(auth.user_id).await{return Err(AppError::Forbidden("Server administrator required".into()));}
-    let _lock=state.runtime.gate.lock().await;let old=state.app.wdb.workspace_get("settings")?;
+    let _turn=turn;registered(&state,&auth).await?;if !state.app.is_admin(auth.user_id).await{return Err(AppError::Forbidden("Server administrator required".into()));}
+    let old=state.app.wdb.workspace_get("settings")?;
     state.app.wdb.workspace_put(auth.user_id as u64,"settings",old.as_ref().map_or(0,|row|row.revision),old.as_ref().map_or(auth.user_id as u64,|row|row.owner_user_id),serialize(&capabilities)?).await?;
     Ok(Json(json!({"documents":true,"sheets":capabilities.sheets,"present":capabilities.present,"officeConversion":capabilities.present&&conversion::configured(),"admin":true})))
 
@@ -313,7 +337,6 @@ async fn list_artifacts(
     authorization
         .run(&operation_state, async move {
             admit(&state, &auth).await?;
-            let _lock = state.runtime.gate.lock().await;
             let mut result = Vec::new();
             for row in state.app.wdb.workspace_list("artifact:")? {
                 let artifact: Artifact = deserialize(row.value.clone())?;
@@ -340,12 +363,13 @@ async fn create_artifact(
     auth: AuthUser,
     Json(payload): Json<Create>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &payload.id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
-    admit(&state,&auth).await?;valid_id(&payload.id)?;
+    let _turn=turn;registered(&state,&auth).await?;valid_id(&payload.id)?;
     if !["snapshot","live"].contains(&payload.mode.as_str())||!["text","markdown","html","code","native"].contains(&payload.format.as_str()){return Err(bad("Unsupported document format or mode"));}
-    let _lock=state.runtime.gate.lock().await;require_cap(&state,&payload.kind)?;
+    require_cap(&state,&payload.kind)?;
     if let Some(row)=state.app.wdb.workspace_get(&key(&payload.id))?{
         let artifact:Artifact=deserialize(row.value.clone())?;if artifact.owner_user_id!=auth.user_id as u64{return Err(missing());}
         if artifact.kind!=payload.kind||artifact.format!=payload.format{return Err(bad("Workspace identity already has a different content type"));}
@@ -378,10 +402,11 @@ async fn sync_artifact(
     Path(id): Path<String>,
     Json(payload): Json<Sync>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
-    admit(&state,&auth).await?;let _lock=state.runtime.gate.lock().await;
+    let _turn=turn;registered(&state,&auth).await?;
     let (mut row,mut artifact)=artifact(&state,&id)?;let rights=role(&state,&artifact,auth.user_id).await.ok_or_else(missing)?;
     if payload.update.is_some(){
         require_edit_participation(&state,&artifact,&auth).await?;
@@ -421,10 +446,11 @@ async fn set_access(
     Path(id): Path<String>,
     Json(payload): Json<Access>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
-    admit(&state,&auth).await?;let _lock=state.runtime.gate.lock().await;
+    let _turn=turn;registered(&state,&auth).await?;
     let(row,mut artifact)=artifact(&state,&id)?;if artifact.owner_user_id!=auth.user_id as u64{return Err(missing());}require_cap(&state,&artifact.kind)?;
     if payload.expected_revision!=artifact.access_revision{return Err(AppError::Conflict("Sharing changed elsewhere. Reload the access list before saving".into()));}
     if payload.grants.len()>100||payload.grants.values().any(|role|*role==Role::Owner)||payload.channel_role==Role::Owner||!["live","snapshot"].contains(&payload.mode.as_str()){return Err(bad("Invalid sharing options"));}
@@ -447,12 +473,13 @@ async fn set_protection(
     Path(id): Path<String>,
     Json(payload): Json<Protection>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
-            let _lock = state.runtime.gate.lock().await;
+            let _turn = turn;
+            registered(&state, &auth).await?;
             let (row, mut artifact) = artifact(&state, &id)?;
             if artifact.owner_user_id != auth.user_id as u64 {
                 return Err(missing());
@@ -500,13 +527,14 @@ async fn review(
     Path(id): Path<String>,
     Json(payload): Json<ReviewAction>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            let _turn = turn;
+            registered(&state, &auth).await?;
             valid_id(&payload.id)?;
-            let _lock = state.runtime.gate.lock().await;
             let (row, mut artifact) = artifact(&state, &id)?;
             let rights = role(&state, &artifact, auth.user_id)
                 .await
@@ -656,8 +684,7 @@ mod integration_security_tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use yrs::{Doc, ReadTxn, StateVector, Text, Transact};
 
-    #[tokio::test]
-    async fn workspace_cancelled_request_retains_admission_until_artifact_commit() {
+    async fn office() -> (tempfile::TempDir, Arc<AppState>, WorkspaceState) {
         let directory = tempfile::tempdir().unwrap();
         let app = Arc::new(
             AppState::new(ServerConfig {
@@ -691,64 +718,122 @@ mod integration_security_tests {
             .await
             .unwrap(),
         );
-        let uid = app
-            .wdb
-            .create_user("cancelled-office-owner", None, "hash")
-            .await
-            .unwrap();
+        let state = WorkspaceState {
+            app: app.clone(),
+            runtime: Arc::new(Runtime {
+                instance: uuid::Uuid::new_v4().to_string(),
+                budget: Mutex::new(BTreeMap::new()),
+                presentations: Mutex::new(BTreeMap::new()),
+            }),
+        };
+        (directory, app, state)
+    }
+
+    async fn account(app: &AppState, name: &str) -> AuthUser {
+        let uid = app.wdb.create_user(name, None, "hash").await.unwrap();
         let now = chrono::Utc::now().timestamp();
-        let claims = JwtClaims {
+        AuthUser::from_claims(JwtClaims {
             sub: uid.to_string(),
-            username: "cancelled-office-owner".into(),
+            username: name.into(),
             is_guest: false,
             exp: now + 3600,
             iat: now,
             jti: uuid::Uuid::new_v4().to_string(),
             stepup: false,
             token_type: "access".into(),
-        };
-        let revoke_jti = claims.jti.clone();
-        let revoke_exp = claims.exp;
-        let auth = AuthUser::from_claims(claims).unwrap();
-        let state = WorkspaceState {
-            app: app.clone(),
-            runtime: Arc::new(Runtime {
-                gate: Mutex::new(()),
-                instance: uuid::Uuid::new_v4().to_string(),
-                budget: Mutex::new(BTreeMap::new()),
-                presentations: Mutex::new(BTreeMap::new()),
-            }),
-        };
-        let runtime = state.runtime.clone();
-        let pause = runtime.gate.lock().await;
+        })
+        .unwrap()
+    }
+
+    fn written(title: &str, body: &str) -> String {
         let doc = Doc::new();
-        doc.get_or_insert_text("title")
-            .insert(&mut doc.transact_mut(), 0, "Retained work");
-        doc.get_or_insert_text("body").insert(
-            &mut doc.transact_mut(),
-            0,
-            "Committed after disconnect",
-        );
-        let id = uuid::Uuid::new_v4().to_string();
-        let key = key(&id);
-        let payload = Create {
-            id,
+        doc.get_or_insert_text("title").insert(&mut doc.transact_mut(), 0, title);
+        doc.get_or_insert_text("body").insert(&mut doc.transact_mut(), 0, body);
+        let update = doc.transact().encode_state_as_update_v1(&StateVector::default());
+        STANDARD.encode(update)
+    }
+
+    fn document(id: &str, title: &str, body: &str) -> Create {
+        Create {
+            id: id.into(),
             kind: "document".into(),
             format: "markdown".into(),
             mode: "live".into(),
-            update: STANDARD.encode(
-                doc.transact()
-                    .encode_state_as_update_v1(&StateVector::default()),
-            ),
-        };
+            update: written(title, body),
+        }
+    }
+
+    fn saved(app: &AppState, id: &str) -> Artifact {
+        deserialize(app.wdb.workspace_get(&key(id)).unwrap().unwrap().value).unwrap()
+    }
+
+    fn save_of(state: &WorkspaceState, auth: &AuthUser, id: &str) -> tokio::task::JoinHandle<Result<Json<Value>>> {
+        let update = Sync { vector: String::new(), update: Some(written("", "more ")), generation: Some(1), publish: false, base_sequence: None };
+        tokio::spawn(sync_artifact(State(state.clone()), auth.clone(), Path(id.into()), Json(update)))
+    }
+
+    const SOON: std::time::Duration = std::time::Duration::from_secs(5);
+    /// Two documents and accounts that share no lock by chance.
+    const DOCUMENTS: [&str; 2] = ["7a1f0c52-0000-4000-8000-000000000001", "7a1f0c52-0000-4000-8000-000000000002"];
+
+    #[tokio::test]
+    async fn a_save_that_waits_for_its_document_holds_up_no_ban_and_no_sign_out() {
+        let (_directory, app, state) = office().await;
+        let (owner, other) = (account(&app, "waiting-owner").await, account(&app, "somebody-else").await);
+        let _ = create_artifact(State(state.clone()), owner.clone(), Json(document(DOCUMENTS[0], "Plan", "Words"))).await.unwrap();
+        let pause = turn(&state, &other, DOCUMENTS[0]).await.unwrap();
+        let waiting = save_of(&state, &owner, DOCUMENTS[0]);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished());
+        drop(tokio::time::timeout(SOON, app.membership_gate.write()).await.expect("a ban waits for the document"));
+        // Signed out while it waited: it comes to its turn and writes nothing.
+        tokio::time::timeout(SOON, app.revoke_token_with_exp(owner.jti.clone(), owner.exp)).await.expect("a sign-out waits for the document").unwrap();
+        drop(pause);
+        let refused = tokio::time::timeout(SOON, waiting).await.unwrap().unwrap();
+        assert!(matches!(refused, Err(AppError::Unauthorized(_))), "{refused:?}");
+        assert_eq!(saved(&app, DOCUMENTS[0]).sequence, 1);
+    }
+
+    #[tokio::test]
+    async fn a_document_waits_for_nobody_elses_and_an_account_saves_one_at_a_time() {
+        let (_directory, app, state) = office().await;
+        let (owner, other) = (account(&app, "first-owner").await, account(&app, "second-owner").await);
+        let _ = create_artifact(State(state.clone()), owner.clone(), Json(document(DOCUMENTS[0], "One", "Words"))).await.unwrap();
+        let _ = create_artifact(State(state.clone()), other.clone(), Json(document(DOCUMENTS[1], "Two", "Words"))).await.unwrap();
+        let pause = turn(&state, &owner, DOCUMENTS[0]).await.unwrap();
+        let saved_at_once = tokio::time::timeout(SOON, save_of(&state, &other, DOCUMENTS[1])).await.expect("one document waits for another");
+        assert!(saved_at_once.unwrap().is_ok());
+        assert_eq!(saved(&app, DOCUMENTS[1]).sequence, 2);
+        // The other document is free now, but the account is not.
+        let share = Access { expected_revision: 1, grants: BTreeMap::from([(owner.user_id as u64, Role::Editor)]), channel_id: None, channel_role: Role::Viewer, mode: "live".into() };
+        assert!(set_access(State(state.clone()), other.clone(), Path(DOCUMENTS[1].into()), Json(share)).await.is_ok());
+        let second = save_of(&state, &owner, DOCUMENTS[1]);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!second.is_finished());
+        drop(pause);
+        assert!(tokio::time::timeout(SOON, second).await.unwrap().unwrap().is_ok());
+        assert_eq!(saved(&app, DOCUMENTS[1]).sequence, 3);
+    }
+
+    #[tokio::test]
+    async fn workspace_cancelled_request_retains_admission_until_artifact_commit() {
+        let (_directory, app, state) = office().await;
+        let auth = account(&app, "cancelled-office-owner").await;
+        let (revoke_jti, revoke_exp) = (auth.jti.clone(), auth.exp);
+        // The document's turn has come, the request is admitted, and only the write waits.
+        let pause = crate::adapter::workspace::WRITES.lock().await;
+        let id = uuid::Uuid::new_v4().to_string();
+        let key = key(&id);
+        let payload = document(&id, "Retained work", "Committed after disconnect");
         let pending = tokio::spawn(create_artifact(State(state), auth, Json(payload)));
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while !runtime.budget.lock().await.contains_key(&(uid as i64)) {
+            while app.revocations.try_write().is_ok() {
                 tokio::task::yield_now().await;
             }
         })
         .await
         .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         pending.abort();
         let _ = pending.await;
         assert!(

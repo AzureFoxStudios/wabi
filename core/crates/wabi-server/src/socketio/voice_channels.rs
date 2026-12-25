@@ -724,6 +724,7 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
             "socketId":  p.socket_id,
         })).await;
     }
+    stop_shares_of(&io, &state.app, &channel_id, &target_user_id).await;
 
     let members: Vec<Value> = {
         let voice = state.voice_channels.read().await;

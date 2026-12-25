@@ -32,10 +32,13 @@
 //!
 //! **Locks**, in this order: `closing` (one close or erase at a time), then the
 //! `gate` of `UploadWrites`, then for a moment each `session_messages`, the
-//! registry's own lock and the database. The Server Center store is read with
-//! `closing` held and the gate free. Nothing here takes the membership gate, and
-//! nobody may wait for `closing` while holding it, the Server Center store or
-//! the settings.
+//! registry's own lock and the database. The Server Center store comes after the
+//! gate: a report takes it with the gate held, and a close reads it with
+//! `closing` held and the gate free. So nobody may ask for the gate while holding
+//! that store. Making a room with a lowest role writes to the database with the
+//! store held, and does not ask: `begin` is not called for a new room.
+//! Nothing here takes the membership gate, and nobody may wait for `closing`
+//! while holding it, the Server Center store or the settings.
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},

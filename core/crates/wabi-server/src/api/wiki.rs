@@ -9,6 +9,7 @@ use crate::bot_surface_limits::admit_write;
 use crate::bot_work_log::{self, Target};
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
 
 pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
@@ -133,6 +134,9 @@ pub(super) async fn create_page(
     bot_work_log::run(&log_state, &caller, authorization, &room, "wiki_page_created", target, async move {
         let _encryption_policy =
             crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
+        let names = [Some(&payload.title), payload.slug.as_ref(), payload.parent_page_id.as_ref()];
+        let words = Words { names: names.into_iter().flatten().map(String::as_str).collect(), body: &payload.body };
+        writing_limits::admit(&state, auth.user_id, words, None).await?;
         admit_write(&state, &auth, &channel_id).await?;
         let page_id = state
             .wdb
@@ -211,6 +215,11 @@ pub(super) async fn update_page(
         let _encryption_policy =
             crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
         require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
+        let now = state.wdb.get_wiki_page(&channel_id, &page_id).await?;
+        let now = now.as_ref().map(|page| Words { names: vec![&page.title, &page.slug, &page.parent_page_id], body: &page.body });
+        let names = [Some(&payload.title), payload.slug.as_ref(), payload.parent_page_id.as_ref()];
+        let words = Words { names: names.into_iter().flatten().map(String::as_str).collect(), body: &payload.body };
+        writing_limits::admit(&state, auth.user_id, words, now).await?;
         admit_write(&state, &auth, &channel_id).await?;
         state
             .wdb

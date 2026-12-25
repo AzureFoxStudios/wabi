@@ -5,12 +5,15 @@
  */
 import { isDesktopTauri } from '$lib/tauri-platform';
 import type { NativeExportInput } from '$lib/workspaces/fileExportCore';
+import type { WindowDrafts } from './windowDrafts';
 
 export type ToMain =
 	/** `account`: whose window it is, once it has a token. */
 	| { type: 'hello'; id: string; panelId: string; server: string; account?: string | null }
 	| { type: 'token'; id: string; request: number; server: string; refused: string }
 	| { type: 'dock'; id: string }
+	/** Told to close, with something typed: it goes along, and the main window says close again. */
+	| { type: 'drafts'; id: string; drafts: WindowDrafts }
 	/** Something in the window opens in center stage (a conversation, a channel, a note), which is here. */
 	| { type: 'navigate'; id: string; detail: { view: string; channelId?: string; scopeId?: string; noteId?: string } }
 	/** Desktop: ask for the save window. Only the main window may (own_page.rs), and the person still picks the place. */
@@ -25,7 +28,10 @@ export type ToWindow =
 	| { type: 'saved'; request: number; result: unknown }
 	/** The main window shows another server. */
 	| { type: 'elsewhere' }
-	| { type: 'close' };
+	/** `taken`: the main window has what was typed. */
+	| { type: 'close'; taken?: true }
+	/** It could not take that: another wiki page is being written there, or it is not signed in to the same account. */
+	| { type: 'kept'; why: 'busy' | 'other_account' };
 export type Reply = (message: ToWindow) => void;
 
 const EVENT = 'wabi-window';
@@ -110,6 +116,33 @@ export async function connectToMain(handle: (message: ToWindow) => void, onRollC
 			channel?.close();
 		}
 	};
+}
+
+/**
+ * Ask before the person closes this window with `unsaved` things in it. A browser asks in its own
+ * words; `ask` is for the desktop, which asks nothing by itself. The answer stops the asking.
+ */
+export function askBeforeClosing(unsaved: () => boolean, ask: () => Promise<boolean>): () => Promise<void> {
+	if (!isDesktopTauri()) {
+		const onLeave = (event: BeforeUnloadEvent): void => { if (unsaved()) event.preventDefault(); };
+		window.addEventListener('beforeunload', onLeave);
+		return async () => window.removeEventListener('beforeunload', onLeave);
+	}
+	let asking = false;
+	// As long as something listens here, the window waits to be closed from here.
+	const listening = import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(async (event) => {
+		event.preventDefault();
+		if (asking) return;
+		asking = true;
+		const go = !unsaved() || await ask();
+		asking = false;
+		if (!go) return;
+		await stop();
+		await closeSelf();
+	}));
+	listening.catch((error) => console.warn('[windowLink] Closing will not ask:', error));
+	const stop = async (): Promise<void> => { await (await listening.catch(() => null))?.(); };
+	return stop;
 }
 
 /** Close this window (a script may close a pop-up it was opened as; the desktop needs asking). */

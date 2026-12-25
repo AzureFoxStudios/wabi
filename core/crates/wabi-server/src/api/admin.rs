@@ -1750,7 +1750,12 @@ async fn save_policy(
         Ok(Json(input)) => input,
         Err(rejection) => return rejection.into_response(),
     };
-    // Again after the body: the ownership may have moved while it arrived.
+    // Again after the body: a ban, a sign-out, another role or a new owner may
+    // have come while it arrived.
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
     if owner_only && !state.is_owner(actor).await {
         return json_error(StatusCode::FORBIDDEN, "Only the server owner can change this setting");
     }

@@ -59,7 +59,7 @@ or pipe mutation is implied. See [contracts, migration and limits](../features/S
 
 ### Socket layer (`src/socketio/`)
 
-`init` payload keys: `channels`, `users` (**online-only** presence map), `serverMembers` (**all** registered users — from `state.app.wdb.list_users()` → `UsersProjection` with `UsersFilter::default()`), `emotes`, `emojis`, `roleDefinitions`, `voiceState`, `messagePurgeVersion`. The frontend renders `offlineUsers = serverMembers − online`; an empty `serverMembers` = the "Offline" section silently disappears.
+`init` payload keys: `channels`, `users` (**online-only** presence map), `serverMembers` (**all** registered users — from `state.app.wdb.list_users()` → `UsersProjection` with `UsersFilter::default()`), `emotes`, `emojis`, `roleDefinitions`, `voiceState`, `messagePurgeVersion`, `ringing` (the calls that still ring for this account, each as `call-incoming` said it; a list also when there are none, so that an app can tell an older server). The frontend renders `offlineUsers = serverMembers − online`; an empty `serverMembers` = the "Offline" section silently disappears.
 
 Handlers are wired in `socketio/wiring.rs` (e.g. `socket.on("message", on_message)` — the `#[allow(dead_code)]` is lint suppression only, it IS the live handler).
 

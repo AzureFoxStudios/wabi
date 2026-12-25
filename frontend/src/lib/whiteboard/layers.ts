@@ -169,6 +169,7 @@ export function normalizeWhiteboardLayer(
 		pixelHeight: Number.isFinite(candidate.pixelHeight as number) ? Number(candidate.pixelHeight) : undefined,
 		assetOffsetX: Number.isFinite(candidate.assetOffsetX as number) ? Number(candidate.assetOffsetX) : undefined,
 		assetOffsetY: Number.isFinite(candidate.assetOffsetY as number) ? Number(candidate.assetOffsetY) : undefined,
+		holds: Array.isArray(candidate.holds) ? candidate.holds.filter((one) => typeof one === 'string') : undefined,
 		revision: Number.isFinite(candidate.revision as number) ? Number(candidate.revision) : 0
 	};
 }

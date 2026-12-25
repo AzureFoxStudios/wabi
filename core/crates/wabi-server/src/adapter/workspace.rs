@@ -2,7 +2,7 @@
 use super::*;
 use crate::error::{AppError, Result as ApiResult};
 use wabidb::projections::workspace::{self, WorkspaceDelta, WorkspaceRecord};
-static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl WdbAdapter {
     pub fn workspace_get(&self, key: &str) -> ApiResult<Option<WorkspaceRecord>> {

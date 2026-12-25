@@ -29,6 +29,11 @@ export function caseActionChoices(role: string | null | undefined, channelId = '
 	return CHOICES.filter((choice) => choice.adminOnly ? canManageServer(role) : !isPrivate).map(({ kind, labelKey }) => ({ kind, labelKey }));
 }
 
+/** What a word filter's report is about. A bot's refused post was never in the room, so its report names no message. */
+export function flaggedKeys(messageId: string): { title: string; text: string } {
+	return messageId ? { title: 'mod.flagged_message', text: 'mod.no_snapshot' } : { title: 'mod.refused_post', text: 'mod.refused_no_copy' };
+}
+
 /** The room a report is about, by name. A room the reader cannot see is said in words, never as an internal id. */
 export function reportRoomLabel(channelId: string, rooms: ReadonlyArray<Room>, t: Translate): string {
 	const room = rooms.find((entry) => entry.id === channelId);
