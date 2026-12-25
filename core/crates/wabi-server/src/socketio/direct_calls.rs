@@ -395,6 +395,10 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
 #[derive(Clone)]
 struct Ringing(String);
 
+/// Whose call this device took. The other devices of the account are not in it.
+#[derive(Clone)]
+struct Answered(String);
+
 /// One device of this account took or declined the call: the account's other devices stop ringing.
 /// The device that acted is left out, so its own call is never taken for a cancelled one.
 async fn stop_ringing_elsewhere(socket: &SocketRef, stable_id: &str, caller_id: &str, channel_id: Option<&str>) {
@@ -512,6 +516,15 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             );
             return;
         }
+        // An earlier call of these two may have been taken on another device.
+        for (person, peer) in [(&my_stable_id, &caller_id), (&caller_id, &my_stable_id)] {
+            for device in io.within(person.clone()).sockets() {
+                if device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == *peer) {
+                    device.extensions.remove::<Answered>();
+                }
+            }
+        }
+        socket.extensions.insert(Answered(caller_id.clone()));
         stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await;
         for device in io.within(caller_id.clone()).sockets() {
             device.extensions.remove::<Ringing>();
@@ -603,14 +616,20 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         // SEC-3: the call is over — drop the ring and the signaling consent link.
         let rang = dm_ring_forget(&caller_id, &my_stable_id);
         let linked = dm_link_exists(&my_stable_id, &caller_id);
-        if !rang && !linked { return; }
+        // A phone that missed that another device took the call rings on. Its late "no" ends
+        // nothing: only the device in the call does.
+        let in_call = linked && socket.extensions.get::<Answered>().is_some_and(|answered| answered.0 == caller_id);
+        if !rang && !in_call { return; }
+        let reason = data.get("reason").and_then(Value::as_str).unwrap_or("declined");
         // These two are on a call already, and another device of the caller rang. The app
-        // answers "busy" by itself: only that device hears it, and the call goes on.
-        if rang && linked && data.get("reason").and_then(Value::as_str) == Some("busy") {
+        // answers "busy" by itself, or somebody declines on a device that is not in the call:
+        // only the device that rang hears it, and the call goes on.
+        if rang && linked && (reason == "busy" || !in_call) {
+            if reason != "busy" { stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await; }
             for device in io.within(caller_id).sockets() {
                 if device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == my_stable_id) {
                     device.extensions.remove::<Ringing>();
-                    let _ = device.emit("call-rejected", &json!({ "userId": my_stable_id, "reason": "busy" }));
+                    let _ = device.emit("call-rejected", &json!({ "userId": my_stable_id, "reason": reason }));
                 }
             }
             return;
@@ -624,7 +643,7 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
                 "call-rejected",
                 &json!({
                     "userId": my_stable_id,
-                    "reason": data.get("reason").and_then(Value::as_str).unwrap_or("declined")
+                    "reason": reason
                 }),
             )
             .await;

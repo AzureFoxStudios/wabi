@@ -308,3 +308,39 @@ async fn a_message_sent_over_http_passes_by_who_deleted_the_chat_or_is_banned() 
     assert_ne!(s.call("POST", "/messages", s.outsider, json!({"channel_id": other, "content": "let me"})).await.0, StatusCode::OK);
     assert!(anna.heard("message").await.is_empty());
 }
+
+// ── Calls ───────────────────────────────────────────────────────────────────
+
+/// A phone that missed that the computer took the call goes on ringing. Its "no" is late.
+#[tokio::test]
+async fn a_late_no_on_another_device_does_not_end_the_call() {
+    let s = Server::start().await;
+    let (mut ben, mut second) = (s.socket(s.ben).await, s.socket(s.ben).await);
+    let (mut computer, mut phone) = (s.socket(s.anna).await, s.socket(s.anna).await);
+    let ring = json!({"targetUserId": user(s.anna), "requestId": "c"});
+    let no = json!({"callerId": user(s.ben)});
+    let linked = || wabi_server::socketio::dm_link_exists(&user(s.anna), &user(s.ben));
+    ben.emit("call-initiate", ring.clone()).await;
+    for device in [&mut computer, &mut phone] { device.first(&["call-incoming"]).await; }
+    computer.emit("call-answer", no.clone()).await;
+    ben.first(&["call-accepted"]).await;
+
+    phone.emit("call-reject", no.clone()).await;
+    phone.drain().await;
+    assert!(ben.heard("call-rejected").await.is_empty(), "the caller's app would hang up");
+    assert!(linked());
+
+    // Ben's other device rings while they talk. Anna declines that on the phone.
+    second.drain().await;
+    second.emit("call-initiate", ring).await;
+    phone.first(&["call-incoming"]).await;
+    phone.emit("call-reject", no.clone()).await;
+    assert_eq!(second.first(&["call-rejected"]).await.1["reason"], "declined");
+    assert!(ben.heard("call-rejected").await.is_empty());
+    assert!(linked());
+
+    // The device that is in the call ends it.
+    computer.emit("call-reject", no).await;
+    ben.first(&["call-rejected"]).await;
+    assert!(!linked());
+}
