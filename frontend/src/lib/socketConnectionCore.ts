@@ -31,6 +31,7 @@ import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
+import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
@@ -1164,6 +1165,7 @@ export class SocketManager {
 		on('message-error', (raw: unknown) => {
 			const failure = parseMessageFailure(raw);
 			if (!failure) return;
+			failure.error = sendRefusalText(raw) ?? failure.error;
 			messageDeliveries.settle(sock, failure);
 			_updateOptimisticMessage(failure.channelId,
 				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
@@ -1264,8 +1266,9 @@ export class SocketManager {
 
 		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
+			const error = editRefusalText(payload) ?? payload?.error;
 			// No pending edit (a queued edit sent on reconnect): still say it was refused.
-			if (!payload?.messageId || !rejectPendingEdit(payload.messageId, payload.error)) surfaceSocketError('edit-error', payload);
+			if (!payload?.messageId || !rejectPendingEdit(payload.messageId, error)) surfaceSocketError('edit-error', { error });
 		});
 
 		on('delete-error', (payload: { messageId?: string; error?: string }) => {
@@ -1302,7 +1305,7 @@ export class SocketManager {
 
 		// Backend rejection surfaces — avoid silent no-ops for channel/moderation ops.
 		const surfaceSocketError = (event: string, payload: { error?: string } | undefined) => {
-			const msg = payload?.error || event;
+			const msg = limitRefusalText(payload) || payload?.error || event;
 			console.warn(`[socket] ${event}`, msg);
 			if (typeof window !== 'undefined') {
 				// Lightweight user-facing signal without a toast dependency.

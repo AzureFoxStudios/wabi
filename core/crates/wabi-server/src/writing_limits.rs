@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use axum::http::StatusCode;
+
 use crate::{
     error::{AppError, Result},
     state::AppState,
@@ -26,10 +28,15 @@ const BYTES_AN_HOUR: usize = 20_000_000;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
 
-const LONG_TITLE: &str = "A title, address or tag can have at most 300 characters";
-const MANY_TAGS: &str = "A post can have at most 100 tags";
-const LONG_BODY: &str = "A page or post can have at most 200,000 characters. Divide it into several";
-const ENOUGH: &str = "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again";
+const LONG_TITLE: AppError = too_long("title_too_long", "A title, address or tag can have at most 300 characters");
+const MANY_TAGS: AppError = too_long("too_many_tags", "A post can have at most 100 tags");
+const LONG_BODY: AppError = too_long("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
+const ENOUGH: AppError = AppError::TooMuch { status: StatusCode::TOO_MANY_REQUESTS, code: "too_much_written",
+    message: "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again" };
+
+const fn too_long(code: &'static str, message: &'static str) -> AppError {
+    AppError::TooMuch { status: StatusCode::BAD_REQUEST, code, message }
+}
 
 /// A page or a post as it is or will be: its text, and its title, tags and the like.
 pub struct Words<'a> {
@@ -79,19 +86,19 @@ pub async fn admit(state: &AppState, account: i64, words: Words<'_>, before: Opt
     }
     let there = |name: &&str| before.as_ref().is_some_and(|before| before.names.contains(name));
     if words.names.iter().any(|name| name.chars().count() > MAX_TITLE_CHARS && !there(name)) {
-        return Err(AppError::BadRequest(LONG_TITLE.into()));
+        return Err(LONG_TITLE);
     }
     // With the title and the category.
     if words.names.len() > before.as_ref().map_or(0, |before| before.names.len()).max(MAX_TAGS + 2) {
-        return Err(AppError::BadRequest(MANY_TAGS.into()));
+        return Err(MANY_TAGS);
     }
     let longest = before.as_ref().map_or(0, |before| before.body.chars().count()).max(MAX_BODY_CHARS);
     if words.body.chars().count() > longest {
-        return Err(AppError::BadRequest(LONG_BODY.into()));
+        return Err(LONG_BODY);
     }
     let bytes = words.bytes() + before.as_ref().map_or(0, Words::bytes);
     if !state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), Instant::now()) {
-        return Err(AppError::TooManyRequests(ENOUGH.into()));
+        return Err(ENOUGH);
     }
     Ok(())
 }

@@ -220,8 +220,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         fail("invalid_request", "rejected", "Enter a message before sending.");
         return;
     }
-    if let Some(error) = crate::message_content::send_refusal(&cmd) {
-        fail("message_too_long", "rejected", error);
+    if let Some((code, error)) = crate::message_content::send_refusal(&cmd) {
+        fail(code, "rejected", error);
         return;
     }
 

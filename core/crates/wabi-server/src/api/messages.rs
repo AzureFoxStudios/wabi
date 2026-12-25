@@ -7,6 +7,7 @@
 
 use axum::{
     extract::{Path, Query, State},
+    http::StatusCode,
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -209,8 +210,8 @@ async fn send_message(
         ));
     }
     let refusal = crate::message_content::text_refusal;
-    if let Some(why) = refusal(&req.content).or_else(|| refusal(req.message_type.as_deref()?)) {
-        return Err(AppError::BadRequest(why.into()));
+    if let Some((code, message)) = refusal(&req.content).or_else(|| refusal(req.message_type.as_deref()?)) {
+        return Err(AppError::TooMuch { status: StatusCode::BAD_REQUEST, code, message });
     }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();

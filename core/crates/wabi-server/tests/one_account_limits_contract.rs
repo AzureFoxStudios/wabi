@@ -1,8 +1,10 @@
 //! How much one account may ask of the server: open reports, the length of a message, and
 //! what it writes in wikis and forums.
 use axum::http::StatusCode;
+use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use tokio_tungstenite::tungstenite::Message;
 use wabi_server::api::server_center::validate_sidecar;
 use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
 
@@ -23,6 +25,33 @@ async fn room(s: &Server, name: &str, kind: ChannelKind) -> String {
 async fn send(client: &mut Socket, room: &str, text: &str) -> (String, Value) {
     let message = json!({"channelId": room, "clientMessageId": uuid::Uuid::new_v4(), "text": text});
     client.ask("message", message, &["message-accepted", "message-error"]).await
+}
+
+type Lines = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The live connection as the app has it. A single request carries less than 100,000 bytes.
+async fn websocket(s: &Server, who: u64) -> Lines {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = s.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (mut lines, _) = tokio_tungstenite::connect_async(format!("ws://{address}/socket.io/?EIO=4&transport=websocket")).await.unwrap();
+    lines.send(Message::Text(format!("40{}", json!({"token": s.token(who)})).into())).await.unwrap();
+    while !lines.next().await.unwrap().unwrap().to_text().unwrap().starts_with("40") {}
+    lines.send(Message::Text(format!("42{}", json!(["join", "name"])).into())).await.unwrap();
+    next(&mut lines, "init").await;
+    lines
+}
+
+/// What the server says next by this name.
+async fn next(lines: &mut Lines, name: &str) -> Value {
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(20), lines.next()).await.expect("nothing came").expect("the line was cut").unwrap();
+        let event: Value = line.to_text().ok().and_then(|text| serde_json::from_str(text.strip_prefix("42")?).ok()).unwrap_or_default();
+        if event[0] == name {
+            return event[1].clone();
+        }
+    }
 }
 
 // ── Reports ─────────────────────────────────────────────────────────────────
@@ -293,6 +322,11 @@ async fn a_rule_holds_from_its_save_and_a_damaged_file_stops_messages() {
 
 const TOO_LONG: &str = "A message can have at most 20,000 characters. Send the rest in a second one, or as a file";
 
+/// An app shows its own words for the code, and the reason is there for the others.
+fn refused(answer: (StatusCode, Value), status: StatusCode, code: &str, why: &str) {
+    assert_eq!((answer.0, &answer.1["code"], &answer.1["error"]), (status, &json!(code), &json!(why)), "{}", answer.1["type"]);
+}
+
 #[tokio::test]
 async fn every_way_to_write_a_message_has_the_same_longest_length() {
     let s = Server::start().await;
@@ -309,13 +343,11 @@ async fn every_way_to_write_a_message_has_the_same_longest_length() {
 
     let rest = |text: String| s.call("POST", "/messages", s.anna, json!({"channel_id": hall, "content": text}));
     assert_eq!(rest(longest.clone()).await.0, StatusCode::OK);
-    let (status, answer) = rest(too_long.clone()).await;
-    assert_eq!((status, &answer["error"]), (StatusCode::BAD_REQUEST, &json!(TOO_LONG)));
+    refused(rest(too_long.clone()).await, StatusCode::BAD_REQUEST, "message_too_long", TOO_LONG);
 
     let call = s.say(&hall, s.anna, "@helper-bot tell me everything").await;
     let bot = |text: String| s.call("POST", "/bot/send-message", s.bot, json!({"channel_id": hall, "content": text, "replyTo": call}));
-    let (status, answer) = bot(too_long.clone()).await;
-    assert_eq!((status, &answer["error"]), (StatusCode::BAD_REQUEST, &json!(TOO_LONG)));
+    refused(bot(too_long.clone()).await, StatusCode::BAD_REQUEST, "message_too_long", TOO_LONG);
     let (status, answer) = bot(longest.clone()).await;
     assert_eq!(status, StatusCode::OK, "{}", answer["error"]);
 
@@ -328,6 +360,19 @@ async fn every_way_to_write_a_message_has_the_same_longest_length() {
     assert_eq!(s.state.wdb.get_message_typed(&message).await.unwrap().unwrap().content, "short");
     assert_eq!(anna.ask("edit-message", edit(&message, &longest), &answers).await.0, "message-edited");
 
+    // What else is too long says so by its own code.
+    let encrypted = format!("wabi-e2ee-v1:{}", "a".repeat(256 * 1024));
+    let large = json!({"channelId": hall, "clientMessageId": "large", "text": "hi", "color": "a".repeat(1024 * 1024)});
+    let mut lines = websocket(&s, s.anna).await;
+    for (event, data, refusal, code) in [
+        ("message", json!({"channelId": hall, "clientMessageId": "sealed", "text": encrypted}), "message-error", "encrypted_message_too_long"),
+        ("edit-message", edit(&message, &encrypted), "edit-error", "encrypted_message_too_long"),
+        ("message", large, "message-error", "send_too_large"),
+    ] {
+        lines.send(Message::Text(format!("42{}", json!([event, data])).into())).await.unwrap();
+        assert_eq!(next(&mut lines, refusal).await["code"], code);
+    }
+
     // One from before the limit is still read, changed to something shorter, and deleted.
     let old = s.say(&hall, s.anna, &"a".repeat(30_000)).await;
     let (status, history) = s.get(&format!("/messages/{hall}"), s.anna).await;
@@ -339,8 +384,9 @@ async fn every_way_to_write_a_message_has_the_same_longest_length() {
 
 // ── Wikis and forums ────────────────────────────────────────────────────────
 
-const TITLE: &str = "A title, address or tag can have at most 300 characters";
-const BODY: &str = "A page or post can have at most 200,000 characters. Divide it into several";
+const TITLE: (&str, &str) = ("title_too_long", "A title, address or tag can have at most 300 characters");
+const TAGS: (&str, &str) = ("too_many_tags", "A post can have at most 100 tags");
+const BODY: (&str, &str) = ("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
 const HOUR: &str = "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again";
 
 #[tokio::test]
@@ -350,7 +396,7 @@ async fn a_page_and_a_post_have_a_longest_length() {
     let (pages, threads) = (format!("/wiki/{wiki}/pages"), format!("/forum/{forum}/threads"));
     let (title, body) = ("t".repeat(300), "ก".repeat(200_000));
     let (long_title, long_body) = (format!("{title}t"), format!("{body}ก"));
-    let refused = |(status, answer): (StatusCode, Value), why: &str| assert_eq!((status, &answer["error"]), (StatusCode::BAD_REQUEST, &json!(why)));
+    let refused = |answer: (StatusCode, Value), (code, why): (&str, &str)| refused(answer, StatusCode::BAD_REQUEST, code, why);
 
     let (status, page) = s.call("POST", &pages, s.anna, json!({"title": title, "body": body})).await;
     assert_eq!(status, StatusCode::OK, "{}", page["error"]);
@@ -368,7 +414,7 @@ async fn a_page_and_a_post_have_a_longest_length() {
     refused(s.call("POST", &threads, s.anna, json!({"title": long_title, "body": "b"})).await, TITLE);
     refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "tags": ["ok", long_title]})).await, TITLE);
     refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "category": long_title})).await, TITLE);
-    refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "tags": vec!["a"; 101]})).await, "A post can have at most 100 tags");
+    refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "tags": vec!["a"; 101]})).await, TAGS);
     refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": long_body})).await, BODY);
     let posts = format!("{threads}/{}/posts", thread["post_id"].as_str().unwrap());
     refused(s.call("POST", &posts, s.anna, json!({"body": long_body})).await, BODY);
@@ -408,20 +454,19 @@ async fn one_account_writes_so_much_in_wikis_and_forums_in_an_hour() {
     let edit = json!({"expectedUpdatedAtMicros": first["updatedAtMicros"], "title": "t", "body": "short"});
     let (status, edited) = s.call("PUT", &path, s.anna, edit).await;
     assert_eq!(status, StatusCode::OK, "{edited}");
-    let (status, answer) = page(s.anna).await;
-    assert_eq!((status, &answer["error"]), (StatusCode::TOO_MANY_REQUESTS, &json!(HOUR)));
+    refused(page(s.anna).await, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
     // The forum counts with the wiki, in the older way to begin a thread too.
     assert_eq!(s.call("POST", &threads, s.anna, json!({"body": big})).await.0, StatusCode::TOO_MANY_REQUESTS);
     let mut anna = s.socket(s.anna).await;
     let mut started = 0;
-    let refused = loop {
+    let answer = loop {
         let (event, answer) = anna.ask("create-thread", json!({"parentChannelId": forum, "name": "a"}), &["thread-created", "create-thread-error"]).await;
         if event == "create-thread-error" { break answer; }
         started += 1;
         assert!(started < 100, "threads without end");
         anna.drain().await;
     };
-    assert_eq!(refused["error"], HOUR);
+    assert_eq!((&answer["code"], &answer["error"]), (&json!("too_much_written"), &json!(HOUR)));
 
     // Nothing that is there is kept from anybody, and nobody else waits.
     let at = edited["updatedAtMicros"].clone();

@@ -4,6 +4,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
 import { getServerUrl } from '$lib/serverUrl';
 import { groupMembership } from './groupAccess';
+import { limitRefusalText } from './limitRefusal';
 import type { User } from './socket-types';
 import { forumAuthors } from './forumIdentity';
 
@@ -49,6 +50,8 @@ export type ForumCategory = string;
 async function refusalReason(res: Response, fallback: string): Promise<string> {
 	try {
 		const body = await res.json();
+		const limit = limitRefusalText(body);
+		if (limit) return limit;
 		if (typeof body?.error === 'string' && body.error.trim()) return body.error;
 	} catch {
 		// Not JSON: keep the fallback.

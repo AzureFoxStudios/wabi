@@ -37,10 +37,10 @@ async fn on_create_thread(socket: SocketRef, data: Value, state: SioState, io: S
             }
         };
     let words = crate::writing_limits::Words { names: Vec::new(), body: &name };
-    if let Err(crate::error::AppError::BadRequest(why) | crate::error::AppError::TooManyRequests(why)) =
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) =
         crate::writing_limits::admit(&state.app, user_id, words, None).await
     {
-        let _ = socket.emit("create-thread-error", &json!({"channelId": channel_id, "error": why}));
+        let _ = socket.emit("create-thread-error", &json!({"channelId": channel_id, "code": code, "error": message}));
         return;
     }
     let created = state.app.wdb.create_forum_thread(&channel_id, &name, user_id as u64, None, None, None).await;

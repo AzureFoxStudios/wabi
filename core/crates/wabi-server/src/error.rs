@@ -36,6 +36,11 @@ pub enum AppError {
     #[error("{message}")]
     Restricted { code: &'static str, message: String, until: Option<String> },
 
+    /// Longer than one message, page or post may be, or more than one account writes in an
+    /// hour. An app finds its own words by `code`; `message` says it in English.
+    #[error("{message}")]
+    TooMuch { status: StatusCode, code: &'static str, message: &'static str },
+
     #[error("Not found: {0}")]
     #[allow(dead_code)]
     NotFound(String),
@@ -151,8 +156,12 @@ impl IntoResponse for AppError {
             )
                 .into_response();
         }
+        if let Self::TooMuch { status, code, message } = self {
+            let error_type = if status == StatusCode::TOO_MANY_REQUESTS { "TooManyRequests" } else { "BadRequest" };
+            return (status, Json(json!({ "error": message, "type": error_type, "code": code }))).into_response();
+        }
         let error_type = match &self {
-            Self::BadRequest(_) => "BadRequest",
+            Self::BadRequest(_) | Self::TooMuch { .. } => "BadRequest",
             Self::Unauthorized(_) => "Unauthorized",
             Self::TooManyRequests(_) => "TooManyRequests",
             Self::TooManyAttempts { .. } => "TooManyAttempts",

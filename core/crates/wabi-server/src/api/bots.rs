@@ -33,7 +33,7 @@
 //! Bots authenticate with `Authorization: Bot <token>` (see auth_extractor).
 //! The token is high-entropy and stored only as a hash in the bot registry.
 
-use axum::{extract::State, Json, Router};
+use axum::{extract::State, http::StatusCode, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashSet, sync::Arc};
@@ -1084,8 +1084,8 @@ async fn authorize_bot_post<'a>(
     member: Option<Member>,
 ) -> Result<Admitted<'a>> {
     let channel_id = answer.channel_id;
-    if let Some(why) = answer.text.and_then(crate::message_content::text_refusal) {
-        return Err(AppError::BadRequest(why.into()));
+    if let Some((code, message)) = answer.text.and_then(crate::message_content::text_refusal) {
+        return Err(AppError::TooMuch { status: StatusCode::BAD_REQUEST, code, message });
     }
     let own_chat = in_own_chat(auth.user_id as u64, channel_id, member);
     let mut flag = None;

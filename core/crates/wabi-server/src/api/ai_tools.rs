@@ -110,6 +110,7 @@ fn words(error: AppError) -> String {
         AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => format!("Access refused. {why}"),
         AppError::Unauthorized(_) => "Access refused. This connection has ended.".into(),
         AppError::BadRequest(why) | AppError::NotFound(why) | AppError::TooManyRequests(why) => why,
+        AppError::TooMuch { message, .. } => message.into(),
         other => {
             tracing::warn!(error = %other, "AI connection tool failed");
             "Wabi could not finish this. For a write, read the card or page before trying again.".into()
@@ -537,6 +538,12 @@ fn validate(tool: &Value, args: &Value) -> std::result::Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ai_is_told_what_is_too_long() {
+        let (code, message) = crate::message_content::text_refusal(&"a".repeat(20_001)).unwrap();
+        assert_eq!(words(AppError::TooMuch { status: axum::http::StatusCode::BAD_REQUEST, code, message }), message);
+    }
 
     #[test]
     fn the_bundled_texts_are_the_helpers_own() {

@@ -8566,6 +8566,7 @@
     "session_ended": "Tu sesión en este servidor ha terminado. No se envió nada.",
     "not_sent": "No se pudo enviar el informe",
     "server_rejected": "El servidor no lo aceptó. Inténtalo de nuevo o avisa directamente a un moderador.",
+    "too_many_open": "Has enviado muchos informes que el personal aún no ha cerrado. Espera a que atienda algunos o avisa directamente a un moderador.",
     "unreachable": "No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
     "reason_spam": "Spam",
     "reason_harassment": "Acoso",
@@ -9866,7 +9867,18 @@
     "check_history": "Revisa el historial de esta conversación antes de volver a enviar.",
     "take_back": "Volver al cuadro de mensaje",
     "remove": "Quitar",
-    "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí."
+    "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
+    "not_sent": "No enviado: {reason}",
+    "edit_not_saved": "No se guardó el cambio. {reason}"
+  },
+  "limit_refusal": {
+    "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",
+    "encrypted_message_too_long": "Este mensaje cifrado es demasiado largo. Escribe menos en un mensaje o adjunta menos archivos.",
+    "send_too_large": "Este mensaje es demasiado grande. Envía sus archivos y enlaces en varios mensajes.",
+    "title_too_long": "Un título, una dirección o una etiqueta puede tener como máximo 300 caracteres.",
+    "too_many_tags": "Una publicación puede tener como máximo 100 etiquetas.",
+    "body_too_long": "Una página o publicación puede tener como máximo 200.000 caracteres. Divídela en varias.",
+    "too_much_written": "Has escrito muchísimo en wikis y foros durante la última hora. Espera un rato y vuelve a guardar."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"

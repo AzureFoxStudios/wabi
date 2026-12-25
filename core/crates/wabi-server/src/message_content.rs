@@ -26,20 +26,21 @@ const MAX_ENCRYPTED_BYTES: usize = 256 * 1024;
 /// All parts of a send together. The rooms' latest messages are kept in memory as they came.
 const MAX_SEND_BYTES: usize = 1024 * 1024;
 
-/// Why nobody may write a message this long, or change one to it.
-pub fn text_refusal(text: &str) -> Option<&'static str> {
+/// Why nobody may write a message this long, or change one to it: a code, by which the app
+/// finds its own words, and the reason in English.
+pub fn text_refusal(text: &str) -> Option<(&'static str, &'static str)> {
     if crate::api::e2ee::is_ciphertext(text) {
         return (text.len() > MAX_ENCRYPTED_BYTES)
-            .then_some("This encrypted message is too long. Write less in one message, or attach fewer files");
+            .then_some(("encrypted_message_too_long", "This encrypted message is too long. Write less in one message, or attach fewer files"));
     }
     (text.chars().count() > MAX_TEXT_CHARS)
-        .then_some("A message can have at most 20,000 characters. Send the rest in a second one, or as a file")
+        .then_some(("message_too_long", "A message can have at most 20,000 characters. Send the rest in a second one, or as a file"))
 }
 
 /// `text_refusal` for a whole send of the app.
-pub fn send_refusal(command: &Value) -> Option<&'static str> {
+pub fn send_refusal(command: &Value) -> Option<(&'static str, &'static str)> {
     text_refusal(command.get("text").and_then(Value::as_str).unwrap_or("")).or_else(|| {
-        (command.to_string().len() > MAX_SEND_BYTES).then_some("This message is too large. Send its files and links in several")
+        (command.to_string().len() > MAX_SEND_BYTES).then_some(("send_too_large", "This message is too large. Send its files and links in several"))
     })
 }
 
@@ -276,8 +277,8 @@ mod tests {
         };
         let (readable, encrypted) = ("ก".repeat(MAX_TEXT_CHARS), sealed(MAX_TEXT_CHARS, 500));
         assert_eq!((text_refusal(&readable), text_refusal(&encrypted)), (None, None), "{} bytes", encrypted.len());
-        assert!(text_refusal(&format!("{readable}a")).unwrap().contains("20,000"));
-        assert!(text_refusal(&sealed(MAX_TEXT_CHARS * 4, 0)).unwrap().contains("encrypted"));
+        assert!(text_refusal(&format!("{readable}a")).unwrap().1.contains("20,000"));
+        assert!(text_refusal(&sealed(MAX_TEXT_CHARS * 4, 0)).unwrap().1.contains("encrypted"));
     }
 
     /// What else is in a send stays in memory with it.

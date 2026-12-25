@@ -42,8 +42,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         Some(t) => crate::upload_uses::plain_upload_text(t),
         None => return,
     };
-    if let Some(error) = crate::message_content::text_refusal(&new_text) {
-        let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "message_too_long", "error": error}));
+    if let Some((code, error)) = crate::message_content::text_refusal(&new_text) {
+        let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": code, "error": error}));
         return;
     }
 

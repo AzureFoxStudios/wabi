@@ -8566,6 +8566,7 @@
     "session_ended": "Your session on this server has ended. Nothing was sent.",
     "not_sent": "The report was not sent",
     "server_rejected": "The server did not accept it. Try again, or tell a moderator directly.",
+    "too_many_open": "You have sent many reports that staff have not closed yet. Wait until they have dealt with some of them, or tell a moderator directly.",
     "unreachable": "The server could not be reached. Check your connection and try again.",
     "reason_spam": "Spam",
     "reason_harassment": "Harassment",
@@ -9866,7 +9867,18 @@
     "check_history": "Check this conversation’s history before sending again.",
     "take_back": "Back to the message box",
     "remove": "Remove",
-    "box_closed": "The message box cannot take it right now. The text stays here."
+    "box_closed": "The message box cannot take it right now. The text stays here.",
+    "not_sent": "Not sent: {reason}",
+    "edit_not_saved": "The edit was not saved. {reason}"
+  },
+  "limit_refusal": {
+    "message_too_long": "A message can have at most 20,000 characters. Send the rest in a second one, or as a file.",
+    "encrypted_message_too_long": "This encrypted message is too long. Write less in one message, or attach fewer files.",
+    "send_too_large": "This message is too large. Send its files and links in several.",
+    "title_too_long": "A title, address or tag can have at most 300 characters.",
+    "too_many_tags": "A post can have at most 100 tags.",
+    "body_too_long": "A page or post can have at most 200,000 characters. Divide it into several.",
+    "too_much_written": "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"

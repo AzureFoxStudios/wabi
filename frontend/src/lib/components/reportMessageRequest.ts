@@ -70,3 +70,9 @@ export function disclosedText(raw: string): { text: string; truncated: boolean }
 	if (points.length <= DISCLOSED_SNAPSHOT_MAX_CHARS) return { text: trimmed, truncated: false };
 	return { text: points.slice(0, DISCLOSED_SNAPSHOT_MAX_CHARS).join('').trimEnd(), truncated: true };
 }
+
+/** Why a report was not taken. A 429 is this person's own number of open reports, unless it is the server's limit for requests in a moment. */
+export function reportRefusalKey(status: number, answer: unknown): string {
+	const tooManyOpen = status === 429 && (answer as { type?: unknown } | null)?.type !== 'RateLimitExceeded';
+	return tooManyOpen ? 'report.too_many_open' : 'report.server_rejected';
+}
