@@ -119,9 +119,9 @@ the secret coturn and the server share. They also write
 With `127.0.0.1`, a private or CGNAT address, or something that is not an IP,
 the relay stays off and the script says so.
 
-What `launch.sh` does on later runs (an ordinary run, also one that finds
-`frontend/.env` missing and writes only that file; the last item covers
-`--reconfigure` and a missing or empty `.env`):
+What `launch.sh` does on later runs (an ordinary run; the last item covers
+`--reconfigure` and a missing or empty `.env`). When only `frontend/.env` is missing
+or empty, it writes that file and does not write `.env` again.
 
 - It does not change a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
   `WABI_TURN_SECRET` line you set yourself, with one exception: after a run
@@ -189,7 +189,8 @@ What `launch.sh` does on later runs (an ordinary run, also one that finds
   There is a new `JWT_SECRET`, which signs everyone out, unless you set `WABI_JWT_KEY`.
   The copy holds your keys: delete it when you no longer need it.
   With a version from before 25 December 2026 most lines of your own are only in the copy, and a missing
-  `frontend/.env` rewrites `.env` as well. Before 22 December 2026 there is no copy either: make one yourself first.
+  `frontend/.env` rewrites `.env` as well. Before 22 December 2026 there is no copy either.
+  Copy `.env` first yourself if you run an earlier version.
 
 `scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the
 `wabi-server` service, and by default it starts or updates coturn only when

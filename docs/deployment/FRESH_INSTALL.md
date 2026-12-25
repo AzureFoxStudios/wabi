@@ -145,8 +145,8 @@ With `scripts/launch.sh` instead: put `WABI_FRONT_DOOR=proxy` and `WABI_PROXY_DO
 `.env` (or `FRONT_DOOR=proxy` and `DOMAIN` in `wabi.config`) and run `bash scripts/launch.sh`.
 It keeps the choice, also with `--reconfigure`, and stops before starting anything if port
 3001 would be open to everybody. `scripts/deploy-clean.sh` follows the same lines. When
-`frontend/.env` does not exist yet, `launch.sh` writes that file and leaves your `.env`
-as it is. Only `--reconfigure`, or a missing or empty `.env`, makes it write `.env` again. Then it
+`frontend/.env` does not exist yet, `launch.sh` writes only that file and does not write
+your `.env` again. Only `--reconfigure`, or a missing or empty `.env`, makes it write `.env` again. Then it
 saves your old file as `.env.bak-<time>`, keeps the lines you added yourself, and names what
 it kept, wrote anew or could not keep.
 
