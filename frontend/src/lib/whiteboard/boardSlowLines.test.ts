@@ -16,7 +16,7 @@ async function play(seed: number, names: string[], lines: Lines, steps: number, 
 		await all.pass(all.chance() ** 2 * 12_000);
 		const person = all.one(people), what = all.chance(), { boardStore } = person.app;
 		if (what < 0.88 && !person.onBoard) continue;
-		const own = person.board().elements.map(({ id }: Any) => id).filter((id: string) => things.get(id)?.owner === person);
+		const own: string[] = person.board().elements.map(({ id }: Any) => id).filter((id: string) => things.get(id)?.owner === person);
 		if (what < 0.35) {
 			const id = `${person.name} ${step}`;
 			things.set(id, { x: 0, owner: person });
