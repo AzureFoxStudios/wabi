@@ -40,6 +40,11 @@ describe('putting unconfirmed changes back on the board of the server', () => {
 		expect(merge(own, board([]), board([at(0, { text: 'theirs' })])).elements).toEqual([at(0, { text: 'theirs' })] as Any);
 	});
 
+	test('what the others saw from here and is back as it was counts as changed', () => {
+		const seen = board([at(5)]), back = tellOwn(noteOwn(tellOwn(noteOwn(none, saved, seen, 1), seen), seen, saved, 2), saved);
+		for (const away of [true, false]) expect(merge(back, saved, seen, away).elements).toEqual([at(0)] as Any);
+	});
+
 	const layer = (more = {}) => ({ id: 'l', name: 'Paint', mode: 'raster', order: 0, opacity: 1, locked: false, ...more });
 	const picture = (name: string, assetOffsetY: number, pixelHeight: number, holds?: string[]) =>
 		({ assetId: name, assetUrl: `/${name}`, assetOffsetX: 10, assetOffsetY, pixelWidth: 190, pixelHeight, holds });

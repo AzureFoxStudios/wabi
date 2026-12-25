@@ -159,6 +159,29 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(dirty()).toBe(false);
 	}, 20_000);
 
+	test('the board as it was before a save is not the answer to it, when it was asked for earlier', async () => {
+		connect();
+		await open('late', [rect('old')]);
+		server.slow = true;
+		boardStore.addElement(rect('one'));
+		await wait(12_200);
+		// The app has asked for the board. The save is done, and the board is still on its way.
+		server.later.find(([event]) => event === 'whiteboard:snapshot')![1]();
+		server.later = server.later.filter(([event]) => event === 'whiteboard:join');
+		expect(server.later).toHaveLength(1);
+		boardStore.addElement(rect('two'));
+		boardStore.updateElement('one', { x: 5 } as Any);
+		await wait(2100);
+		expect(saves()).toBe(2);
+		boardStore.deleteElements(['two']);
+		boardStore.updateElement('one', { x: 0 } as Any);
+		catchUp();
+		await wait(2200);
+		expect(ids()).toEqual(['old', 'one']);
+		expect(kept('late').elements.map(({ id, x }: Any) => [id, x])).toEqual([['old', 0], ['one', 0]]);
+		expect(dirty()).toBe(false);
+	}, 20_000);
+
 	test('a live change that is refused does not count as an answer to a save', async () => {
 		connect();
 		await open('live', [rect('old')]);

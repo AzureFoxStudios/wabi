@@ -274,7 +274,8 @@ describe('a paint layer two people paint on', () => {
 	test.each([
 		['', ['ann', 'ben'], { message: 300, upload: 2000 }, 150, []],
 		[', on slow lines', ['ann', 'ben'], { message: 8000, upload: 15_000 }, 100, [4284, 4696]],
-		[', and a third one', ['ann', 'ben', 'carl'], { message: 2000, upload: 4000 }, 50, [369, 719]]
+		[', and a third one', ['ann', 'ben', 'carl'], { message: 2000, upload: 4000 }, 50, [369, 719]],
+		[', while the server refuses or drops some of it', ['ann', 'ben'], { message: 8000, upload: 15_000, refused: 0.1, dropped: 0.1 }, 100, []]
 	] as Array<[string, string[], Lines, number, number[]]>)('in any order: painting, taking back, erasing, breaks, leaving and coming back%s', async (_, names, lines, seeds, more) => {
 		const found: Array<[number, string[]]> = [];
 		for (const seed of [...Array.from({ length: seeds }, (_, n) => n + 1), ...more]) {
