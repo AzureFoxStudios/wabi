@@ -232,7 +232,7 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
 /// share one entry there, and nothing tells that they were.
 async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut usize, looked: Option<&ChatFiles<'_>>) -> Result<bool> {
     let folder = Path::new(&state.config.uploads_dir);
-    let (mut open, mut going) = (Vec::new(), Vec::new());
+    let (mut open, mut unsaved, mut going) = (Vec::new(), Vec::new(), Vec::new());
     let mut all = true;
     for file in state.upload_registry.by_channel(channel_id).await {
         // The registry only holds names it made, but this deletes: look again.
@@ -240,7 +240,8 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
             continue;
         }
         let revoked = state.upload_registry.is_revoked(&file.filename).await;
-        if revoked && !folder.join(&file.filename).exists() {
+        let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine());
+        if saved && !folder.join(&file.filename).exists() {
             continue;
         }
         let outside = looked.map_or(OutsideUse::Unknown, |looked| looked.about(&file.filename));
@@ -251,7 +252,13 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
             all = false;
             break;
         }
-        if revoked { going.push(file.filename) } else { open.push(file.filename) }
+        if saved { going.push(file.filename) } else if revoked { unsaved.push(file.filename) } else { open.push(file.filename) }
+    }
+    // Closed in memory only, by a closing that could not be saved. A start that finds a
+    // file neither closed nor on the disk refuses to go on, so that is saved first.
+    if !unsaved.is_empty() {
+        state.upload_registry.revoke_all(&unsaved, state.wdb.engine(), actor).await?;
+        going.extend(unsaved);
     }
     if let Some(looked) = looked {
         if !open.is_empty() && state.seen_files.is_waiting() {
