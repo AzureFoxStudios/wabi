@@ -9298,7 +9298,7 @@
     "server": "Posts a minute on the whole server",
     "server_hint": "For each AI, all its rooms together.",
     "range": "From 1 to {max}. Usual: {usual}.",
-    "people": "These numbers do not limit people. An AI still answers each message in which a member calls it, once.",
+    "people": "These numbers do not limit people. An AI can always send one answer to each message in which a member calls it. It can send four more posts to that message within 15 minutes, and those keep to the numbers for calls and minutes.",
     "save": "Save numbers",
     "usual": "Fill in the usual numbers",
     "owner_only": "Only the owner changes this.",

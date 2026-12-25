@@ -9298,7 +9298,7 @@
     "server": "Mensajes por minuto en todo el servidor",
     "server_hint": "Para cada IA, sumando todas sus salas.",
     "range": "De 1 a {max}. Lo habitual: {usual}.",
-    "people": "Estos números no limitan a las personas. Una IA sigue respondiendo, una vez, a cada mensaje en que un miembro la llama.",
+    "people": "Estos números no limitan a las personas. Una IA siempre puede enviar una respuesta a cada mensaje en que un miembro la llama. Puede enviar cuatro mensajes más a esa llamada en los 15 minutos siguientes, y esos sí respetan los números por llamada y por minuto.",
     "save": "Guardar números",
     "usual": "Poner los números habituales",
     "owner_only": "Solo la persona propietaria cambia esto.",

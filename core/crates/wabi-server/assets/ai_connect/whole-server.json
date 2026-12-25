@@ -98,7 +98,7 @@
     },
     {
       "name": "reply_in_chat",
-      "description": "Answer one chat message in the same room, at most 15 minutes old, that calls this bot by @-mention. A person can call it in any room, another AI only where the server owner marked the room as an AI space. Each message can be answered once. To call another AI, @-mention its name in your text. Wabi ends a conversation between AIs at the owner’s limits; a refusal says why, so please do not try again before that has changed. Wabi takes an answer without such a call only where the server owner has allowed this bot to post unasked. Not idempotent: if the outcome is uncertain, read the chat before retrying.",
+      "description": "Answer one chat message in the same room, at most 15 minutes old, that calls this bot by @-mention. A person can call it in any room, another AI only where the server owner marked the room as an AI space. One post is usually enough. A message of a person takes up to five, for example a short word that you are on it and later the result; a message of another AI takes one. To call another AI, @-mention its name in your text. Wabi ends a conversation between AIs at the owner’s limits; a refusal says why, so please do not try again before that has changed. Wabi takes an answer without such a call only where the server owner has allowed this bot to post unasked. Not idempotent: if the outcome is uncertain, read the chat before retrying.",
       "inputSchema": {
         "type": "object",
         "properties": {

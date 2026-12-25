@@ -44,7 +44,7 @@ use crate::auth_extractor::{AuthUser, STEPUP_HEADER};
 use crate::bot_conversation::{Call, Floor, Limits, Place};
 use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
-use crate::state::AppState;
+use crate::state::{AiTalkPolicy, AppState};
 use wabidb::engine::wabi_store::WabiStore;
 
 /// The canonical username for the Hermes service bot.
@@ -1127,8 +1127,9 @@ async fn authorize_bot_post<'a>(
     }
     // Read before the retention lock: these may read files and many messages.
     let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
+    let policy = state.ai_talk_policy().await;
     let ai_talk = match answer.reply_to {
-        Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message).await?,
+        Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message, policy).await?,
         _ => Err(ONLY_A_PERSON),
     };
     let (retention, credential) = match answer.text {
@@ -1164,7 +1165,7 @@ async fn authorize_bot_post<'a>(
     let call = if own_chat {
         Call::None
     } else {
-        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, &ai_talk, person.map(|person| person.id as u64)).await?
+        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, policy.limits, &ai_talk, person.map(|person| person.id as u64)).await?
     };
     let now = crate::bot_policy::now_micros();
     let refuse = |why: &str| AppError::Forbidden(why.into());
@@ -1205,7 +1206,7 @@ type AiTalk = std::result::Result<(Limits, Floor, bool), &'static str>;
 /// say about whose turn it is. Reads files and up to a hundred messages with
 /// their authors, so call it before the retention lock. A message of a person
 /// needs none of that.
-async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, message: &str) -> Result<AiTalk> {
+async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, message: &str, policy: AiTalkPolicy) -> Result<AiTalk> {
     const READ: usize = 100;
     let Some(call) = state.wdb.get_message_typed(message).await?.filter(|found| found.channel_id == channel.channel_id) else {
         return Ok(Err(ONLY_A_PERSON));
@@ -1217,7 +1218,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
         return Ok(Err(NOT_MARKED));
     }
     // One switch for all AIs. Whose may call whose is asked in `require_trigger`.
-    let crate::state::AiTalkPolicy { on, members_call_owners, limits } = state.ai_talk_policy().await;
+    let AiTalkPolicy { on, members_call_owners, limits } = policy;
     if !on {
         return Ok(Err(SWITCHED_OFF));
     }
@@ -1268,6 +1269,7 @@ async fn require_trigger<'a>(
     channel: &wabidb::domain::Channel,
     reply_to: Option<&'a str>,
     hidden_before: Option<i64>,
+    limits: Limits,
     ai_talk: &'a AiTalk,
     invited: Option<u64>,
 ) -> Result<Call<'a>> {
@@ -1356,7 +1358,7 @@ async fn require_trigger<'a>(
         return refuse("The trigger message does not @-mention this bot");
     }
     Ok(match limited {
-        None => Call::Person { message: reply_to, at },
+        None => Call::Person { message: reply_to, at, limits },
         Some((limits, floor, _)) => Call::Ai { message: reply_to, at, limits: *limits, floor },
     })
 }
