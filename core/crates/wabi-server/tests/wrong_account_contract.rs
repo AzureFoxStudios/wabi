@@ -80,6 +80,12 @@ const ROUTES: &[Line] = &[
     (Moderator, "POST", "/server-center/members/{user_id}/timeouts/lift", "{}"),
     (Admin, "PUT", "/server-center/reaction-roles/{message_id}", r#"{"channelId":"ROOM","rules":[]}"#),
     (Owner, "POST", "/server-center/owner-setup/done", "{}"),
+    // Building a community from a blueprint.
+    (Owner, "GET", "/server-center/community-setup", ""),
+    (Owner, "POST", "/server-center/community-setup/preview", r#"{"blueprint":{"version":1,"name":"Shop","rooms":[{"key":"news","kind":"text","name":"News","access":{"who":"members"}}]}}"#),
+    (Owner, "POST", "/server-center/community-setup/apply", r#"{"digest":"none","blueprint":{"version":1,"name":"Shop","rooms":[{"key":"news","kind":"text","name":"News","access":{"who":"members"}}]}}"#),
+    (Owner, "POST", "/server-center/community-setup/resume", "{}"),
+    (Owner, "POST", "/server-center/community-setup/abandon", "{}"),
     (Admin, "GET", "/server-center/ai-spaces", ""),
     (Admin, "GET", "/server-center/ai-spaces-changes", ""),
     // The owner can take this from admins; ai_space_mark_contract.

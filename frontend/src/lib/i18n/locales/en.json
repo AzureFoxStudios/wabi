@@ -10396,6 +10396,7 @@
     "preview": "What {name} makes",
     "counts": "{folders} folders, {rooms} rooms and {roles} roles are added. The {kept} rooms you have stay as they are.",
     "staff_note": "Moderators, admins and you can open every room that needs a role. A role itself gives no power over the server.",
+    "retention_note": "That is this server's setting for new rooms. To change it, go to {place} first, then look at the plan again.",
     "who_opens": "Who can open {name}",
     "as_folder": "Same as its folder",
     "who_everyone": "Everyone, guests too",

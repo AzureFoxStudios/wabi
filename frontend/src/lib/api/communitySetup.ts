@@ -13,6 +13,8 @@ export interface SetupRun { id: string; name: string; step: string; startedAt: s
 export interface SetupPreview {
 	digest: string;
 	name: string;
+	/** How long the new rooms keep messages: "24h", "forever", … */
+	retention: string;
 	counts: { folders: number; rooms: number; roles: number };
 	kept: { rooms: number; roles: number };
 	roles: PlannedRole[];

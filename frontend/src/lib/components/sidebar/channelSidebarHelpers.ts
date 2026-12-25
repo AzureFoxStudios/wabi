@@ -395,6 +395,18 @@ export function unfoldedRoot(items: MixedRootItem[], collapsed: ReadonlySet<stri
 	return items.filter((item) => item.kind !== 'folder' || !item.within.some((folder) => collapsed.has(folder)));
 }
 
+/**
+ * Without the folders that hold no room this person can open, at any depth. For people who cannot
+ * put a room in a folder: to them an empty one is a name that leads nowhere.
+ */
+export function withoutEmptyFolders(items: MixedRootItem[]): MixedRootItem[] {
+	const filled = new Set<string>();
+	for (const item of items) {
+		if (item.kind === 'folder' && item.children.length) [item.id, ...item.within].forEach((id) => filled.add(id));
+	}
+	return items.filter((item) => item.kind !== 'folder' || filled.has(item.id));
+}
+
 export function filterMixedRoot(items: MixedRootItem[], query: string): MixedRootItem[] {
 	const needle = query.trim().toLowerCase();
 	if (!needle) return items;

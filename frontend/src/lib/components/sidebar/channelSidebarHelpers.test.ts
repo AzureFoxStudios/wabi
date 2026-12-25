@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
 	buildMixedRoot,
 	unfoldedRoot,
+	withoutEmptyFolders,
 	filterMixedRoot,
 	resolveDropGap,
 	FOLDER_EDGE_BAND_PX,
@@ -83,6 +84,13 @@ describe('buildMixedRoot', () => {
 		expect(mixed.map((item) => item.kind === 'folder' && item.within)).toEqual([[], ['year'], [], []]);
 		expect(unfoldedRoot(mixed, new Set(['year'])).map((item) => item.id)).toEqual(['year', 'lost', 'loop']);
 		expect(unfoldedRoot(mixed, new Set(['class']))).toHaveLength(4);
+	});
+
+	test('folders without a room are left out, and those on the way to one are not', () => {
+		const folder = (id: string, position: number, parentId?: string) => ch({ id, name: id, type: 'category', position, parentId });
+		const room = ch({ id: 'english', name: 'English', parentId: 'class', position: 0 });
+		const mixed = buildMixedRoot([folder('year', 0), folder('class', 1, 'year'), folder('next-year', 2), room], [room]);
+		expect(withoutEmptyFolders(mixed).map((item) => item.id)).toEqual(['year', 'class']);
 	});
 
 	test('filterMixedRoot keeps a folder when a child matches', () => {

@@ -392,6 +392,17 @@ async fn a_community_that_is_there_stays_as_it_is() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(s.state.wdb.list_channels(None).await.unwrap().len(), 4);
 
+    // So is how long the new rooms keep messages, which the preview says.
+    let shown = s.preview(&plan).await;
+    assert_eq!(shown["retention"], "24h");
+    let (_, privacy) = s.call(s.owner, "GET", "/server-center/privacy", &Value::Null).await;
+    let mut policy = privacy["policy"].clone();
+    policy["defaultRetention"] = json!("forever");
+    let (status, body) = s.call(s.owner, "PUT", "/server-center/privacy", &policy).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(s.apply(&plan, shown["digest"].as_str().unwrap()).await.0, StatusCode::CONFLICT);
+    assert_eq!(s.preview(&plan).await["retention"], "forever");
+
     let shown = s.build(&plan).await;
     let all = s.state.wdb.list_channels(None).await.unwrap();
     assert_eq!(all.len(), 4 + 101);

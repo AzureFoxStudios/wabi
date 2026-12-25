@@ -10396,6 +10396,7 @@
     "preview": "Lo que crea {name}",
     "counts": "Se añaden {folders} carpetas, {rooms} salas y {roles} roles. Las {kept} salas que tienes quedan como están.",
     "staff_note": "Los moderadores, los administradores y tú podéis abrir todas las salas que piden un rol. Un rol por sí mismo no da poder sobre el servidor.",
+    "retention_note": "Es el ajuste de este servidor para las salas nuevas. Para cambiarlo, ve antes a {place} y vuelve a mirar el plan.",
     "who_opens": "Quién puede abrir {name}",
     "as_folder": "Igual que su carpeta",
     "who_everyone": "Todos, también invitados",

@@ -68,7 +68,7 @@ struct PreviewInput { blueprint: Value }
 #[derive(Deserialize)]
 struct ApplyInput { blueprint: Value, digest: String }
 
-struct Compared { plan: Plan, digest: String, now: AccessNow }
+struct Compared { plan: Plan, digest: String, now: AccessNow, retention: String }
 
 /// The plan for this blueprint on this server as it is now.
 async fn compare(state: &AppState, blueprint: &Blueprint) -> Result<std::result::Result<Compared, Vec<Remark>>> {
@@ -85,13 +85,15 @@ async fn compare(state: &AppState, blueprint: &Blueprint) -> Result<std::result:
         channels,
     };
     let plan = match setup::check(blueprint, &existing) { Ok(plan) => plan, Err(problems) => return Ok(Err(problems)) };
+    // How long the new rooms keep messages is part of what the owner is shown.
+    let retention = server_center::privacy_default_retention(&state.config.data_dir)?;
     let seen = json!({
-        "blueprint": blueprint,
+        "blueprint": blueprint, "retention": retention,
         "channels": existing.channels.iter().map(|c| json!([c.channel_id, c.name, c.channel_kind as u8, c.parent_id, c.position])).collect::<Vec<_>>(),
         "roles": existing.roles, "revision": now.revision, "minRoles": now.min_roles, "listedRoles": now.listed_roles,
     });
     let digest = hex::encode(Sha256::digest(serde_json::to_vec(&seen).map_err(anyhow::Error::from)?));
-    Ok(Ok(Compared { plan, digest, now }))
+    Ok(Ok(Compared { plan, digest, now, retention }))
 }
 
 fn run_json(run: &Run) -> Value {
@@ -120,6 +122,7 @@ async fn preview(State(state): State<Arc<AppState>>, auth: AuthUser, Json(input)
     let mut answer = compared.plan.as_json();
     answer["digest"] = json!(compared.digest);
     answer["name"] = json!(blueprint.name.trim());
+    answer["retention"] = json!(compared.retention);
     let rooms = state.wdb.list_channels(None).await?.into_iter().filter(|channel| !crate::channel_access::is_conversation(channel.channel_kind)).count();
     answer["kept"] = json!({ "rooms": rooms, "roles": compared.now.roles.len() });
     answer["running"] = json!(journal.running.as_ref().map(run_json));

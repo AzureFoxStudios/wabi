@@ -9,6 +9,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { applySetup, abandonSetup, previewSetup, resumeSetup, setupStatus, SetupError, type SetupPreview, type SetupRemark, type SetupStatus } from '$lib/api/communitySetup';
 	import { blueprintFromForm, blueprintPrompt, emptyForm, FORM_EXAMPLES, readBlueprintText, ROOM_KINDS, type Access, type Blueprint, type CommunityForm, type FormRoom } from '$lib/communityBlueprint';
+	import { retentionTitle } from '$lib/privacy/privacyState';
 	import Notice from '../ui/Notice.svelte';
 
 	const server = get(activeServerUrl);
@@ -206,6 +207,7 @@
 			<p>{$_('community_setup.counts', { values: { ...shown.counts, kept: shown.kept.rooms } })}</p>
 			{#if shown.warnings.length}<ul class="warnings">{#each shown.warnings as warning (warning.code)}<li>{words(warning)}</li>{/each}</ul>{/if}
 			<p class="staff">{$_('community_setup.staff_note')}</p>
+			<p class="kept"><strong>{retentionTitle(shown.retention, $_)}</strong> {$_('community_setup.retention_note', { values: { place: $_('rules_overview.home_admin_privacy') } })}</p>
 			<div class="table" role="table" aria-label={$_('community_setup.preview', { values: { name: shown.name } })}>
 				{#each rows as room (room.key)}
 					{@const planned = inPlan.get(room.key)}
