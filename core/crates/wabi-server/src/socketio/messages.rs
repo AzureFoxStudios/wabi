@@ -26,9 +26,7 @@ async fn apply_safety_rules(
     use crate::api::server_center::SafetyTreatment;
     let treatment = crate::api::server_center::safety_treatment(&state.app, user_id_num, own_message).await;
     if treatment == SafetyTreatment::Skip { return Ok(None); }
-    let safety_rule = match crate::api::server_center::evaluate_safety_rules(
-        &state.app.config.data_dir, text, is_private_conversation,
-    ) {
+    let safety_rule = match crate::api::server_center::evaluate_safety_rules(&state.app, text, is_private_conversation).await {
         Ok(rule) => rule,
         Err(error) => {
             warn!("[safety] policy unreadable; refused message: {error}");
@@ -222,6 +220,10 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         fail("invalid_request", "rejected", "Enter a message before sending.");
         return;
     }
+    if let Some(error) = crate::message_content::send_refusal(&cmd) {
+        fail("message_too_long", "rejected", error);
+        return;
+    }
 
     let Some(identity) = resolve_identity(&socket, &state).await else {
         fail("authentication_required", "rejected", "Sign in before sending a message.");
@@ -274,7 +276,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     if restricted().await { return; }
     if !matches!(channel_kind.as_deref(), Some("dm" | "group")) && !state.app.is_owner(user_id_num).await {
-        match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
+        match crate::api::server_center::rules_required_for_post(&state.app, user_id_num).await {
             Ok(true) => { fail("rules_ack_required", "rejected", "Read and acknowledge this server's current rules before posting."); return; }
             Ok(false) => {}
             Err(error) => {

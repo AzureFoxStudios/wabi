@@ -42,6 +42,10 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         Some(t) => crate::upload_uses::plain_upload_text(t),
         None => return,
     };
+    if let Some(error) = crate::message_content::text_refusal(&new_text) {
+        let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "message_too_long", "error": error}));
+        return;
+    }
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "edit-error").await else { return; };
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "edit_message") {

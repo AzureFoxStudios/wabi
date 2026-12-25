@@ -968,7 +968,8 @@ async fn require_unfiltered(state: &AppState, member: i64, content: &str, privat
     {
         return Ok(None);
     }
-    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
+    let rule = super::server_center::evaluate_safety_rules(state, content, private)
+        .await
         .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
     match rule {
         Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
@@ -998,7 +999,8 @@ async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Chan
         return Ok(None);
     }
     let private = crate::channel_access::is_conversation(channel.channel_kind);
-    let Some(rule) = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
+    let Some(rule) = super::server_center::evaluate_safety_rules(state, content, private)
+        .await
         .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?
     else {
         return Ok(None);
@@ -1095,6 +1097,9 @@ async fn authorize_bot_post<'a>(
     member: Option<Member>,
 ) -> Result<Admitted<'a>> {
     let channel_id = answer.channel_id;
+    if let Some(why) = answer.text.and_then(crate::message_content::text_refusal) {
+        return Err(AppError::BadRequest(why.into()));
+    }
     let own_chat = in_own_chat(auth.user_id as u64, channel_id, member);
     let mut flag = None;
     // A member's own AI is asked about as a bot with its own key: its keeper is part

@@ -208,6 +208,10 @@ async fn send_message(
             "Bots post through /api/bot/send-message".into(),
         ));
     }
+    let refusal = crate::message_content::text_refusal;
+    if let Some(why) = refusal(&req.content).or_else(|| refusal(req.message_type.as_deref()?)) {
+        return Err(AppError::BadRequest(why.into()));
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -242,7 +246,7 @@ async fn send_message(
         let is_private_conversation = matches!(channel_kind.as_deref(), Some("dm" | "group"));
         let mut safety_flag = None;
         if !is_private_conversation && !state.is_owner(auth.user_id).await {
-            let needs_ack = crate::api::server_center::rules_required_for_post(&state.config.data_dir, auth.user_id)
+            let needs_ack = crate::api::server_center::rules_required_for_post(&state, auth.user_id).await
                 .map_err(|error| AppError::Internal(format!("Server rules could not be checked; message refused: {error}")))?;
             if needs_ack { return Err(AppError::Forbidden("Read and acknowledge this server's current rules before posting".into())); }
         }
@@ -250,8 +254,8 @@ async fn send_message(
         let treatment = crate::api::server_center::safety_treatment(&state, auth.user_id, true).await;
         if !e2ee && treatment != SafetyTreatment::Skip {
             if let Some(rule) = crate::api::server_center::evaluate_safety_rules(
-                &state.config.data_dir, &req.content, is_private_conversation,
-            ).map_err(|error| AppError::Internal(format!("Safety policy is unreadable; message refused: {error}")))? {
+                &state, &req.content, is_private_conversation,
+            ).await.map_err(|error| AppError::Internal(format!("Safety policy is unreadable; message refused: {error}")))? {
                 let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
                 match &rule.action {
                     crate::api::server_center::SafetyAction::Flag => {

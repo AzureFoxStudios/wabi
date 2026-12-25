@@ -215,18 +215,47 @@ struct MemberAction {
 }
 const MAX_MEMBER_ACTIONS: usize = 1000;
 
-pub(crate) struct ServerCenterStore { path: PathBuf, data: ServerCenterData }
+pub(crate) struct ServerCenterStore {
+    path: PathBuf,
+    data: ServerCenterData,
+    /// The file that `data` was read from or saved to.
+    file: Option<FileStamp>,
+}
+
+/// Tells whether a file is still the same one, without reading it: its size, when it was
+/// changed, and its number on the disk, which each save of this server changes.
+#[derive(Debug, PartialEq, Eq)]
+struct FileStamp { len: u64, changed: Option<std::time::SystemTime>, number: u64 }
+impl FileStamp {
+    fn of(file: &std::fs::Metadata) -> Self {
+        #[cfg(unix)] let number = std::os::unix::fs::MetadataExt::ino(file);
+        #[cfg(not(unix))] let number = 0;
+        Self { len: file.len(), changed: file.modified().ok(), number }
+    }
+}
+
 impl ServerCenterStore {
     pub(crate) fn load(path: PathBuf) -> Self {
+        let file = std::fs::metadata(&path).ok().as_ref().map(FileStamp::of);
         let data = match std::fs::read(&path) {
             Ok(bytes) => parse_data(&bytes)
                 .expect("Server Center data is damaged; preserve server_center.json and restore a matching backup"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => ServerCenterData::default(),
             Err(error) => panic!("Server Center data is unreadable; preserve server_center.json and restore a matching backup: {error}"),
         };
-        Self { path, data }
+        Self { path, data, file }
     }
-    fn persist(&self) -> anyhow::Result<()> {
+
+    /// Whether the file is the one in memory. Not when somebody changed or damaged it by
+    /// hand while the server runs.
+    fn is_what_the_file_says(&self) -> bool {
+        match std::fs::metadata(&self.path) {
+            Ok(file) => self.file.as_ref() == Some(&FileStamp::of(&file)),
+            Err(error) => self.file.is_none() && error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    fn persist(&mut self) -> anyhow::Result<()> {
         // Readers wait for this store until the change is complete.
         crate::room_news::changed();
         crate::seen_files::before_a_save(&self.path)?;
@@ -239,12 +268,16 @@ impl ServerCenterStore {
         options.write(true).create_new(true);
         #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
         let mut file = options.open(&temporary)?;
-        let result = (|| -> anyhow::Result<()> {
-            file.write_all(&bytes)?; file.sync_all()?; drop(file);
-            std::fs::rename(&temporary, &self.path)?; Ok(())
+        let result = (|| -> anyhow::Result<FileStamp> {
+            file.write_all(&bytes)?; file.sync_all()?;
+            let stamp = FileStamp::of(&file.metadata()?);
+            drop(file);
+            std::fs::rename(&temporary, &self.path)?; Ok(stamp)
         })();
-        if result.is_err() { let _ = std::fs::remove_file(&temporary); }
-        result
+        match result {
+            Ok(stamp) => { self.file = Some(stamp); Ok(()) }
+            Err(error) => { let _ = std::fs::remove_file(&temporary); Err(error) }
+        }
     }
 
     fn expire_evidence(&mut self) -> anyhow::Result<usize> {
@@ -594,8 +627,8 @@ fn needs_rules_acknowledgement(data: &ServerCenterData, user_id: i64) -> bool {
         && data.rules_acknowledged.get(&user_id).copied().unwrap_or(0) < data.community_rules.revision
 }
 
-pub fn rules_required_for_post(data_dir: &str, user_id: i64) -> anyhow::Result<bool> {
-    Ok(needs_rules_acknowledgement(&read_server_center_data(data_dir)?, user_id))
+pub async fn rules_required_for_post(state: &AppState, user_id: i64) -> anyhow::Result<bool> {
+    as_it_is_now(state, |data| needs_rules_acknowledgement(data, user_id)).await
 }
 
 async fn get_community_rules(
@@ -1714,6 +1747,20 @@ struct CreateReportInput {
     disclosed_snapshot: Option<String>,
 }
 
+/// How many reports one person may have that staff have not closed yet.
+const MAX_OPEN_REPORTS: usize = 100;
+/// How much of a message a report keeps. All of an ordinary one.
+const MAX_REPORTED_CHARS: usize = 12_000;
+
+/// The words a report keeps. "[…]" at the end says that the message went on.
+fn kept_words(mut text: String) -> String {
+    if let Some((end, _)) = text.char_indices().nth(MAX_REPORTED_CHARS) {
+        text.truncate(end);
+        text.push_str("\n[…]");
+    }
+    text
+}
+
 struct ReportEvidence {
     created_at_micros: i64,
     snapshot: String,
@@ -1793,7 +1840,7 @@ async fn create_report(
         // decryption of that ciphertext. Preserve and label it as disclosure,
         // never as server-verified plaintext.
         let disclosed = input.disclosed_snapshot
-            .map(|s| s.trim().chars().take(12_000).collect::<String>())
+            .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
         let Some(disclosed) = disclosed else {
             return json_error(StatusCode::BAD_REQUEST, "Reporting an E2EE message requires explicit plaintext disclosure from your client");
@@ -1807,7 +1854,7 @@ async fn create_report(
     let report = ModerationReport {
         id: uuid::Uuid::new_v4().to_string(), source: source.into(),
         channel_id: input.channel_id, message_id: input.message_id,
-        message_snapshot: evidence.snapshot, evidence_deleted_at: None,
+        message_snapshot: kept_words(evidence.snapshot), evidence_deleted_at: None,
         evidence_expires_at: store.read().await.data.privacy.report_evidence_days
             .map(|days| (chrono::Utc::now() + chrono::Duration::days(i64::from(days))).to_rfc3339()),
         message_was_deleted: evidence.deleted,
@@ -1820,6 +1867,20 @@ async fn create_report(
     // Unread, the report goes without them: they are then looked for when one would be erased.
     let files = crate::upload_uses::names_in_message(&state, &report.channel_id, &report.message_id).await.ok();
     let mut guard = store.write().await;
+    let open = |other: &&ModerationReport| other.source.starts_with("user_report") && other.reporter_user_id == auth.user_id
+        && matches!(other.status, ReportStatus::Open | ReportStatus::Reviewing);
+    if let Some(first) = guard.data.reports.iter().filter(open)
+        .find(|other| other.channel_id == report.channel_id && other.message_id == report.message_id)
+    {
+        // Without what staff added to it: that is not the reporter's to read.
+        let first = ModerationReport { assigned_to_user_id: None, assigned_to_username: None, resolution: None,
+            staff_comments: Vec::new(), actions: Vec::new(), ..first.clone() };
+        return Json(json!({ "report": first })).into_response();
+    }
+    if guard.data.reports.iter().filter(open).count() >= MAX_OPEN_REPORTS {
+        return json_error(StatusCode::TOO_MANY_REQUESTS, &format!("You have {MAX_OPEN_REPORTS} reports that staff have not closed yet. \
+            Wait until they have dealt with some of them, or write to them directly"));
+    }
     let before = guard.data.clone();
     guard.data.reports.push(report.clone());
     if let Some(files) = files { guard.data.report_files.insert(report.id.clone(), files); }
@@ -2741,6 +2802,19 @@ async fn delete_storage_file(
     Json(json!({ "success": true, "filename": filename, "removedFromDisk": removed, "revoked": true })).into_response()
 }
 
+/// Ask the rules and filters what every message asks them. From memory: the file also holds
+/// all reports, so reading it for each message would take ever longer. Every save changes the
+/// memory and the file under the store's writer, so nobody meets yesterday's rules. A file that
+/// somebody else changed is read as at a start, and one that is damaged is an error.
+///
+/// It waits for the store and for nothing else, as `channel_min_role` does.
+async fn as_it_is_now<T>(state: &AppState, ask: impl FnOnce(&ServerCenterData) -> T) -> anyhow::Result<T> {
+    let store = state.server_center.read().await;
+    if store.is_what_the_file_says() { return Ok(ask(&store.data)); }
+    drop(store);
+    Ok(ask(&read_server_center_data(&state.config.data_dir)?))
+}
+
 fn read_server_center_data(data_dir: &str) -> anyhow::Result<ServerCenterData> {
     let path = PathBuf::from(data_dir).join("server_center.json");
     match std::fs::read(path) {
@@ -2843,11 +2917,14 @@ pub(crate) fn every_field() -> Value {
     serde_json::to_value(ServerCenterData::default()).unwrap()
 }
 
-pub fn evaluate_safety_rules(data_dir: &str, content: &str, private_conversation: bool) -> anyhow::Result<Option<SafetyRule>> {
-    let data = read_server_center_data(data_dir)?;
-    if !data.safety.enabled { return Ok(None); }
-    if private_conversation && !data.privacy.private_content_automation { return Ok(None); }
-    Ok(data.safety.rules.into_iter().find(|rule| {
+pub async fn evaluate_safety_rules(state: &AppState, content: &str, private_conversation: bool) -> anyhow::Result<Option<SafetyRule>> {
+    as_it_is_now(state, |data| matching_rule(data, content, private_conversation).cloned()).await
+}
+
+fn matching_rule<'a>(data: &'a ServerCenterData, content: &str, private_conversation: bool) -> Option<&'a SafetyRule> {
+    if !data.safety.enabled { return None; }
+    if private_conversation && !data.privacy.private_content_automation { return None; }
+    data.safety.rules.iter().find(|rule| {
         if !rule.enabled || rule.pattern.is_empty() { return false; }
         let (haystack, needle) = if rule.case_sensitive { (content.to_string(), rule.pattern.clone()) }
             else { (content.to_lowercase(), rule.pattern.to_lowercase()) };
@@ -2855,7 +2932,7 @@ pub fn evaluate_safety_rules(data_dir: &str, content: &str, private_conversation
             SafetyMatch::Contains => haystack.contains(&needle), SafetyMatch::Equals => haystack == needle,
             SafetyMatch::StartsWith => haystack.starts_with(&needle), SafetyMatch::EndsWith => haystack.ends_with(&needle),
         }
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -2881,17 +2958,12 @@ mod tests {
     }
     #[test]
     fn deterministic_rule_matching_is_literal_and_predictable() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("server_center.json"), serde_json::to_vec(&rule_data(false)).unwrap()).unwrap();
-        assert!(evaluate_safety_rules(dir.path().to_str().unwrap(), "banme", false).unwrap().is_some());
-        assert!(evaluate_safety_rules(dir.path().to_str().unwrap(), "banme please", false).unwrap().is_none());
+        assert!(matching_rule(&rule_data(false), "banme", false).is_some());
+        assert!(matching_rule(&rule_data(false), "banme please", false).is_none());
     }
     #[test]
     fn private_automation_is_opt_in() {
-        let dir = tempfile::tempdir().unwrap(); let path = dir.path().join("server_center.json");
-        std::fs::write(&path, serde_json::to_vec(&rule_data(false)).unwrap()).unwrap();
-        assert!(evaluate_safety_rules(dir.path().to_str().unwrap(), "banme", true).unwrap().is_none());
-        std::fs::write(&path, serde_json::to_vec(&rule_data(true)).unwrap()).unwrap();
-        assert!(evaluate_safety_rules(dir.path().to_str().unwrap(), "banme", true).unwrap().is_some());
+        assert!(matching_rule(&rule_data(false), "banme", true).is_none());
+        assert!(matching_rule(&rule_data(true), "banme", true).is_some());
     }
 }
