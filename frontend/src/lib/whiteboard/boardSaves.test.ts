@@ -95,4 +95,34 @@ describe('boards under load', () => {
 		boardStore.redo();
 		expect(layers()).toEqual([['paint', '/three'], ['hers', null]]);
 	});
+
+	test('no picture stays here that does not go on from the saved one', () => {
+		const picture = (...holds: string[]) => ({ mode: 'raster' as const, assetId: holds.at(-1), assetUrl: `/${holds.at(-1)}`, holds });
+		const shown = () => boardStore.getLayer('channel:d', 'paint')?.assetUrl;
+		const live = (...holds: string[]) => applyRemotePatch({ patch: { op: 'layer:update', id: 'paint', changes: picture(...holds) } });
+		const saved = (version: number, ...holds: string[]) => ({ boardId: 'channel:d', version, layers: [{ id: 'main', name: 'Main', order: 0 }, { id: 'paint', name: 'Paint', order: 1, ...picture(...holds) }], elements: [] }) as never;
+		boardStore.setBoardId('channel:d');
+		boardStore.takeDocument(saved(1, 'one'));
+		boardStore.addElement({ id: 'mine', type: 'rect', x: 0, y: 0, width: 1, height: 1 } as never);
+		live('one', 'theirs');
+		expect(shown()).toBe('/theirs');
+		live('other');
+		expect(shown()).toBe('/theirs');
+		boardStore.confirmSaved('channel:d', saved(2, 'one', 'mine'), boardStore.ownAt('channel:d'));
+		expect(shown()).toBe('/mine');
+		boardStore.undo();
+		expect(shown()).toBe('/mine');
+		// Its layer was erased here, and somebody else painted on it before they heard of that.
+		boardStore.deleteLayer('paint');
+		boardStore.takeDocument(saved(3, 'one', 'mine', 'later'));
+		expect(shown()).toBeUndefined();
+		boardStore.undo();
+		expect(shown()).toBe('/later');
+	});
+
+	test('a new paint layer of somebody else is a paint layer here at once', () => {
+		boardStore.setBoardId('channel:e');
+		applyRemotePatch({ patch: { op: 'layer:create', layer: { id: 'hers', name: 'Hers', order: 1, mode: 'raster', lockAlpha: true } } });
+		expect(boardStore.getLayer('channel:e', 'hers')).toMatchObject({ mode: 'raster', lockAlpha: true });
+	});
 });

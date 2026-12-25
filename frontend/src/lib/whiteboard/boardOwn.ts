@@ -1,5 +1,6 @@
 import type { WhiteboardLayer, WhiteboardPolicy } from './boardTypes';
 import type { BoardElement } from './elementTypes';
+import { goesOnFrom, withPictureOf } from './layers';
 
 /** The parts of a board everybody on it shares. */
 export interface SharedBoard {
@@ -19,7 +20,7 @@ type List = 'elements' | 'layers';
  */
 export type OwnChanges = Map<string, { was: Thing | null; at: number; told?: Thing[] }>;
 
-/** Two versions are kept of what was drawn or painted. Where it lies in the pile, and the settings of a layer, are the last one's. */
+/** Two versions are kept of what was drawn. Where it lies in the pile, and the settings of a layer, are the last one's. */
 const drawn = (list: List, field: string): boolean =>
 	list === 'layers' ? field === 'assetUrl' : !['updatedAt', 'zIndex', 'layerId'].includes(field);
 
@@ -117,15 +118,21 @@ function together(list: List, there: Thing, now: Thing, known: Thing[]): Thing |
  * `theirs`, the board as the server has it, with this person's unconfirmed changes put back on. What
  * somebody else drew stays, what they erased stays away. Where both changed the same part of one
  * element while this person was `away`, theirs stays and this person's is put next to it; `both`
- * counts those.
+ * counts those. A paint layer is never there twice: of its two pictures the one that goes on from
+ * the other is taken, else theirs, and rasterLayers.ts puts this person's strokes on it.
  */
 export function mergeOwn(own: OwnChanges, mine: SharedBoard, theirs: SharedBoard, away: boolean, newId: () => string): SharedBoard & { both: number } {
 	let both = 0;
 	const merge = <T extends { id: string }>(list: List): T[] => {
 		const held = byId(mine[list]), there = byId(theirs[list]);
 		const merged = [...there].flatMap(([id, one]) => {
-			const change = own.get(`${list}:${id}`), now = held.get(id);
+			const change = own.get(`${list}:${id}`);
+			let now = held.get(id);
 			if (!change) return [one];
+			if (now && list === 'layers') {
+				const picture = goesOnFrom(now, one) ? now : one;
+				[one, now] = [withPictureOf(one, picture), withPictureOf(now, picture)];
+			}
 			const known = [...(change.was ? [change.was] : []), ...(change.told ?? [])];
 			// Erased here. What somebody else drew on it meanwhile is theirs and stays.
 			if (!now) return away && known.length && byOthers(one, known).some((field) => drawn(list, field)) ? [one] : [];

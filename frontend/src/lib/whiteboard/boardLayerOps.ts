@@ -28,6 +28,7 @@ export function ensureLayer(
 	const now = Date.now();
 	const normalized = normalizeWhiteboardLayer(
 		{
+			...layer,
 			id: layer.id || createLayerId(layer.name || 'Layer'),
 			name: layer.name || 'Layer',
 			kind: layer.kind || 'content',

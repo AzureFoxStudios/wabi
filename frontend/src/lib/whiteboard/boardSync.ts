@@ -12,7 +12,7 @@ import {
 } from './boardSocket';
 import { getChannelBoardId, type WhiteboardDocument, type WhiteboardErrorPayload } from './boardTypes';
 import { boardStore, isDirty, setPatchListener } from './boardStore';
-import { clearRasterLayerCache, commitUnsentLayers, hasUnstoredPaint } from './rasterLayers';
+import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint } from './rasterLayers';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
 import { currentUser } from '$lib/socket-manager';
 import { getServerUrl } from '$lib/serverUrl';
@@ -399,6 +399,12 @@ export function createSyncSession(
 	/** The person has gone elsewhere; only what is not saved keeps the board. */
 	let left = false;
 	const allSaved = () => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
+	/** The board as the server has it. */
+	const take = (document: WhiteboardDocument) => {
+		const both = boardStore.takeDocument(document, boardId, away);
+		confirmPaint(boardId);
+		return both;
+	};
 	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
 	const savePaint = () => commitUnsentLayers(boardId, left).then(() => {
 		if (!left || !board.joined || openBoards.get(boardId) !== board) return;
@@ -413,7 +419,7 @@ export function createSyncSession(
 			forgetBoard(boardId);
 			return;
 		}
-		const both = boardStore.takeDocument(payload.document, boardId, away);
+		const both = take(payload.document);
 		const canWrite = typeof payload.capability !== 'object' || payload.capability.write;
 		board.joined = true;
 		board.changes = 0;
@@ -444,7 +450,8 @@ export function createSyncSession(
 		},
 		onSnapshot: (payload) => {
 			if (payload.boardId !== boardId || !board.joined) return;
-			boardStore.takeDocument(payload.document, boardId);
+			take(payload.document);
+			if (left) void savePaint();
 		},
 		onPatch: (payload) => {
 			// After leaving, the store shows another board; the saved one brings what others draw.
@@ -474,10 +481,11 @@ export function createSyncSession(
 			if (!board.sent || payload.version !== board.sent.document.version + 1) return;
 			stopWaiting(board);
 			boardStore.confirmSaved(boardId, board.sent.document, board.sent.through);
+			confirmPaint(boardId);
 			board.sent = null;
 			if (left) {
 				if (boardStore.hasUnsaved(boardId)) flushSnapshotSave(boardId);
-				else if (allSaved()) end();
+				else void savePaint();
 			} else if (boardStore.hasUnsaved(boardId) && !snapshotTimers.has(boardId)) {
 				scheduleSnapshotSave(boardId);
 			}

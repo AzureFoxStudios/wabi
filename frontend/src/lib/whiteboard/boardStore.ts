@@ -12,8 +12,11 @@ import { DEFAULT_STYLE, fromTransportElement, generateElementId, toTransportElem
 import {
 	cloneWhiteboardLayers,
 	createDefaultWhiteboardLayer,
+	goesOnFrom,
 	normalizeWhiteboardLayers,
-	resolveWhiteboardLayerId
+	onSavedPicture,
+	resolveWhiteboardLayerId,
+	withPictureOf
 } from './layers';
 import {
 	cloneElements,
@@ -66,6 +69,8 @@ export interface BoardState {
 	own: OwnChanges;
 	/** Counts this person's changes, so that a confirmed save says which of them it held. */
 	ownAt: number;
+	/** The layers of the saved board this one goes on from, which is that of `version`. */
+	saved: WhiteboardLayer[];
 	canvasBgColor?: string;
 }
 
@@ -91,6 +96,7 @@ function defaultState(): BoardState {
 		isDirty: false,
 		own: new Map(),
 		ownAt: 0,
+		saved: [],
 		canvasBgColor: '#e6e6e6'
 	};
 }
@@ -219,6 +225,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			redoStack: sameBoard ? carryOthersChanges(s.redoStack, s, { elements, layers }) : [],
 			own,
 			ownAt: s.ownAt + 1,
+			saved: theirLayers,
 			isDirty: own.size > 0
 		};
 	});
@@ -372,12 +379,20 @@ function updateLayer(id: string, partial: Partial<WhiteboardLayer>): void {
 }
 
 function updateLayerSilent(id: string, partial: Partial<WhiteboardLayer>): void {
-	activeStore().update((s) => fromOthers(s, layerOps.updateLayerSilent(toState(s), id, partial)));
+	activeStore().update((s) => {
+		// Whoever made this picture did not have the saved one. When it reaches them they put their strokes on that.
+		if (partial.holds && !goesOnFrom(partial, s.saved.find((layer) => layer.id === id))) return s;
+		return fromOthers(s, layerOps.updateLayerSilent(toState(s), id, partial));
+	});
 	showPictures(_activeBoardId, get(activeStore()).layers.filter((layer) => layer.id === id));
 }
 
 function getLayer(boardId: string, id: string): WhiteboardLayer | undefined {
 	return get(getStore(boardId)).layers.find((layer) => layer.id === id);
+}
+
+function getSavedLayer(boardId: string, id: string): WhiteboardLayer | undefined {
+	return get(getStore(boardId)).saved.find((layer) => layer.id === id);
 }
 
 /** What was painted is stored as this picture. Strokes have steps of their own, so a step back in the drawing keeps it. */
@@ -472,6 +487,12 @@ function tellStep(before: BoardElement[], after: BoardElement[]): void {
 	notifyPatch('replace', { document: null });
 }
 
+/** What is painted has steps of its own. A layer that comes back does so with what others painted on it. */
+const withPictures = (layers: WhiteboardLayer[], s: BoardState): WhiteboardLayer[] => layers.map((layer) => {
+	const now = s.layers.find(({ id }) => id === layer.id);
+	return now ? withPictureOf(layer, now) : onSavedPicture(layer, s.saved);
+});
+
 function undo(): void {
 	change((s) => {
 		if (s.undoStack.length === 0) return s;
@@ -484,8 +505,9 @@ function undo(): void {
 			estimatedBytes: 0
 		};
 		tellStep(s.elements, entry.elements);
-		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: stack, redoStack: [...s.redoStack, redoEntry] };
+		return { ...s, elements: entry.elements, layers: withPictures(entry.layers, s), activeLayerId: entry.activeLayerId, undoStack: stack, redoStack: [...s.redoStack, redoEntry] };
 	});
+	showPictures(_activeBoardId, get(activeStore()).layers);
 }
 
 function redo(): void {
@@ -500,8 +522,9 @@ function redo(): void {
 			estimatedBytes: 0
 		};
 		tellStep(s.elements, entry.elements);
-		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: [...s.undoStack, undoEntry], redoStack: stack };
+		return { ...s, elements: entry.elements, layers: withPictures(entry.layers, s), activeLayerId: entry.activeLayerId, undoStack: [...s.undoStack, undoEntry], redoStack: stack };
 	});
+	showPictures(_activeBoardId, get(activeStore()).layers);
 }
 
 function getDocument(): BoardDocument {
@@ -546,8 +569,11 @@ function told(boardId: string): void {
 function confirmSaved(boardId: string, saved: WhiteboardDocument, through: number): void {
 	getStore(boardId).update((s) => {
 		const own = confirmOwn(s.own, { elements: saved.elements.map(fromTransportElement), layers: saved.layers ?? [], canvasBgColor: saved.canvasBgColor, policy: saved.policy ?? s.policy }, through);
-		return { ...s, own, isDirty: own.size > 0 };
+		// A picture that somebody else made without the saved one can have come meanwhile.
+		const layers = s.layers.map((layer) => onSavedPicture(layer, saved.layers ?? []));
+		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], layers };
 	});
+	showPictures(boardId, get(getStore(boardId)).layers);
 }
 
 function hasUnsaved(boardId = _activeBoardId): boolean {
@@ -611,6 +637,7 @@ export const boardStore = {
 	updateLayer,
 	updateLayerSilent,
 	getLayer,
+	getSavedLayer,
 	setLayerPicture,
 	deleteLayer,
 	deleteLayerSilent,

@@ -2,6 +2,7 @@ import { fetchUpload } from '../fileLinks/fetchSigned';
 import { derived, get, writable } from 'svelte/store';
 import { activeLayerId, boardStore } from './boardStore';
 import type { WhiteboardLayer } from './boardTypes';
+import { picturesIn } from './layers';
 import { uploadWhiteboardImage } from './imageImports';
 import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
@@ -42,9 +43,10 @@ interface Stroke {
 	/** Its area without it and with it, as long as it can be taken back. */
 	before?: ImageData;
 	after?: ImageData;
-	/** The pictures it was stored in, and when the last one was. Without `storedAt` it waits. */
+	/** Several that became one: the colour of every point in the area, or `AS_IT_IS`. */
+	colours?: Uint32Array;
+	/** The pictures made here of which it is the last stroke. Those before it are in them as well. */
 	pictures: string[];
-	storedAt?: number;
 }
 
 /**
@@ -57,18 +59,21 @@ interface PaintLayer {
 	/** The area of the stored picture together with every stroke since. */
 	used: Rect | null;
 	assetUrl?: string;
-	/** The layer without the strokes that wait. Null while none does. */
-	stored: Part | null;
-	/** The strokes that wait, and for a moment those that are stored. */
+	/**
+	 * This person's strokes that are not in the saved board. Until then a picture can come that lacks
+	 * them, and they are painted on it. A picture holds all of them up to one of them.
+	 */
 	strokes: Stroke[];
+	/** How many of these came with a picture of somebody else. */
+	brought: number;
+	/** The layer without the other ones. Null when there are none. */
+	without: Part | null;
 	/** They could not be stored, or not be put on the stored picture because that did not load. */
 	failed?: boolean;
 }
 
 const paintLayers = new Map<string, PaintLayer>();
 
-/** For so long a picture of somebody else can come that was made before they knew of a stroke stored here. */
-const CROSSING_MS = 10_000;
 /** How many earlier pictures one names. */
 const NAMED_PICTURES = 40;
 
@@ -79,12 +84,18 @@ function paintLayer(boardId: string, layerId: string): PaintLayer {
 	bitmap.width = RASTER_WIDTH;
 	bitmap.height = RASTER_HEIGHT;
 	bitmap.dataset.whiteboardRasterLayer = layerId;
-	paint = { boardId, bitmap, used: null, stored: null, strokes: [] };
+	paint = { boardId, bitmap, used: null, strokes: [], brought: 0, without: null };
 	paintLayers.set(layerId, paint);
 	return paint;
 }
 
-const waiting = (paint: PaintLayer): Stroke[] => paint.strokes.filter(({ storedAt }) => !storedAt);
+/** How many of this person's strokes are in the picture of this layer. */
+function strokesIn(paint: PaintLayer, layer: WhiteboardLayer | undefined): number {
+	const pictures = picturesIn(layer);
+	return paint.strokes.findLastIndex((stroke) => stroke.pictures.some((one) => pictures.includes(one))) + 1;
+}
+/** Something is painted that the picture of the layer lacks. */
+const waits = (layerId: string, paint: PaintLayer): boolean => strokesIn(paint, boardStore.getLayer(paint.boardId, layerId)) < paint.strokes.length;
 const openStroke = (layerId: string): Stroke | undefined => paintLayers.get(layerId)?.strokes.find(({ under }) => under);
 
 function grown(rect: Rect | null, more: Rect | null): Rect | null {
@@ -110,6 +121,16 @@ function cut(from: Part, rect: Rect | null): Part {
 	return { canvas, rect };
 }
 
+/** With these strokes on it. */
+function painted(part: Part, strokes: Stroke[]): Part {
+	const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!;
+	canvas.width = RASTER_WIDTH;
+	canvas.height = RASTER_HEIGHT;
+	draw(ctx, part);
+	for (const { dabs } of strokes) for (const dab of dabs) dab(ctx);
+	return cut({ canvas, rect: WHOLE }, strokes.reduce((rect, stroke) => grown(rect, stroke.rect), part.rect));
+}
+
 const wholeOf = ({ bitmap }: PaintLayer): Part => ({ canvas: bitmap, rect: WHOLE });
 const copyOf = (paint: PaintLayer): Part => cut(wholeOf(paint), paint.used);
 
@@ -128,6 +149,10 @@ function pixels(from: Part, rect: Rect): ImageData {
 
 const MAX_RASTER_UNDO_ENTRIES = 30;
 const MAX_RASTER_UNDO_BYTES = 32 * 1024 * 1024;
+/** So much is kept of the strokes of one layer that are not saved: what can be taken back, and some 50,000 dabs. */
+const MAX_STROKE_BYTES = MAX_RASTER_UNDO_BYTES + 10_000_000;
+const DAB_BYTES = 200;
+const pixelBytes = ({ before }: Stroke): number => 2 * (before?.data.byteLength ?? 0);
 
 const rasterSteps = writable<{ undo: Stroke[]; redo: Stroke[] }>({ undo: [], redo: [] });
 export const rasterCanUndo = derived([activeLayerId, rasterSteps], ([id, { undo }]) => undo.some(({ layerId }) => layerId === id));
@@ -138,7 +163,7 @@ export function beginRasterStroke(layerId: string): void {
 	endStroke(layerId);
 	const paint = paintLayer(get(boardStore).boardId, layerId);
 	const under = copyOf(paint);
-	paint.stored ??= under;
+	paint.without ??= under;
 	paint.strokes.push({ layerId, rect: null, dabs: [], under, pictures: [] });
 }
 
@@ -150,21 +175,51 @@ function endStroke(layerId: string): void {
 	if (!rect) {
 		// Nothing was painted, for example on a locked layer.
 		paint.strokes = paint.strokes.filter((one) => one !== stroke);
-		if (!waiting(paint).length) paint.stored = null;
+		if (paint.strokes.length === paint.brought) paint.without = null;
 		return;
 	}
 	stroke.before = pixels(under, rect);
 	stroke.after = pixels(wholeOf(paint), rect);
+	const unsaved = paint.strokes.slice(paint.brought).reduce((sum, one) => sum + pixelBytes(one) + one.dabs.length * DAB_BYTES, 0);
+	if (unsaved > MAX_STROKE_BYTES) joinStrokes(layerId, paint);
 	rasterSteps.update(({ undo, redo }) => {
-		const kept = [...undo, stroke], size = ({ before }: Stroke) => 2 * (before?.data.byteLength ?? 0);
-		let total = kept.reduce((sum, one) => sum + size(one), 0);
+		const kept = [...undo, stroke];
+		let total = kept.reduce((sum, one) => sum + pixelBytes(one), 0);
 		while (kept.length > MAX_RASTER_UNDO_ENTRIES || (total > MAX_RASTER_UNDO_BYTES && kept.length > 1)) {
 			const gone = kept.shift()!;
-			total -= size(gone);
+			total -= pixelBytes(gone);
 			gone.before = gone.after = undefined;
 		}
 		return { undo: kept, redo: redo.filter((one) => one.layerId !== layerId) };
 	});
+}
+
+/** Nothing to see, and yet a colour: no point of a canvas is that. */
+const AS_IT_IS = 1;
+
+/**
+ * Too much is kept: the strokes become one, which gives every point they changed the colour it has now.
+ * Also a point that one of them changed and another one changed back: a picture can hold only the first.
+ */
+function joinStrokes(layerId: string, paint: PaintLayer): void {
+	const strokes = paint.strokes.splice(paint.brought), rect = strokes.reduce<Rect | null>((all, one) => grown(all, one.rect), null)!;
+	const { canvas } = cut(paint.without!, WHOLE), width = rect.maxX - rect.minX;
+	const points = (from: HTMLCanvasElement, area: Rect) => new Uint32Array(pixels({ canvas: from, rect: WHOLE }, area).data.buffer);
+	const colours = new Uint32Array(width * (rect.maxY - rect.minY)).fill(AS_IT_IS);
+	for (const { rect: area, dabs, colours: joined } of strokes) {
+		if (!area) continue;
+		const was = points(canvas, area), at = (area.minY - rect.minY) * width + area.minX - rect.minX, across = area.maxX - area.minX;
+		for (const dab of dabs) dab(canvas.getContext('2d')!);
+		points(canvas, area).forEach((colour, i) => {
+			if (colour !== was[i] || (joined && joined[i] !== AS_IT_IS)) colours[at + Math.floor(i / across) * width + i % across] = colour;
+		});
+	}
+	const dab: Dab = (ctx) => {
+		const now = pixels({ canvas: ctx.canvas, rect: WHOLE }, rect), is = new Uint32Array(now.data.buffer);
+		for (let i = 0; i < is.length; i += 1) if (colours[i] !== AS_IT_IS) is[i] = colours[i];
+		ctx.putImageData(now, rect.minX, rect.minY);
+	};
+	paint.strokes.push({ layerId, rect, dabs: [dab], colours, pictures: strokes.at(-1)!.pictures });
 }
 
 /** Where the layer looks as in `from`, it looks as in `to` afterwards. What was painted over it since stays. */
@@ -186,7 +241,7 @@ function step(kind: 'undo' | 'redo'): boolean {
 	const other = kind === 'undo' ? 'redo' : 'undo';
 	rasterSteps.update((steps) => ({ ...steps, [kind]: steps[kind].filter((one) => one !== stroke), [other]: [...steps[other], stroke] }));
 	const dab: Dab = (ctx) => kind === 'undo' ? exchange(ctx, rect, stroke.after, stroke.before) : exchange(ctx, rect, stroke.before, stroke.after);
-	paint.stored ??= copyOf(paint);
+	paint.without ??= copyOf(paint);
 	dab(paint.bitmap.getContext('2d')!);
 	paint.strokes.push({ layerId, rect, dabs: [dab], pictures: [] });
 	boardStore.repaint();
@@ -342,7 +397,7 @@ export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Pro
 		const paint = paintLayer(boardId, id);
 		place(paint, now, picture);
 		boardStore.repaint();
-		if (waiting(paint).length) void store(boardId, id);
+		if (waits(id, paint)) void store(boardId, id);
 	};
 	if (!url) {
 		show(null);
@@ -350,7 +405,11 @@ export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Pro
 	}
 	const under = loading.get(id);
 	if (under?.url === url) return under.done;
-	const done = loadPicture(url).then(show).finally(() => {
+	const done = loadPicture(url).then(show).catch((error) => {
+		const paint = paintLayers.get(id);
+		if (paint && waits(id, paint)) tell(paint, true);
+		throw error;
+	}).finally(() => {
 		if (loading.get(id)?.url === url) loading.delete(id);
 	});
 	loading.set(id, { url, done });
@@ -360,18 +419,17 @@ export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Pro
 /** The layer as it is stored, and on top of it this person's strokes that the stored picture does not hold. */
 function place(paint: PaintLayer, layer: WhiteboardLayer, picture: HTMLImageElement | null): void {
 	const { assetId, holds, assetOffsetX, assetOffsetY, pixelWidth = RASTER_WIDTH, pixelHeight = RASTER_HEIGHT } = layer;
-	// An older app sends only the area of its last stroke, and leaves `holds` as it was.
+	// An older app stores only the area of its last stroke, and leaves `holds` out or as it was.
 	const complete = !picture || (!!holds && holds.at(-1) === assetId);
-	const missing = paint.strokes.filter(({ pictures, storedAt }) => complete
-		? !pictures.some((one) => holds?.includes(one)) && (!storedAt || storedAt > Date.now() - CROSSING_MS)
-		: !storedAt);
-	const stored = paint.stored ?? copyOf(paint);
+	const without = paint.without ?? copyOf(paint);
+	if (complete) paint.brought = strokesIn(paint, layer);
+	const missing = paint.strokes.slice(paint.brought);
 	const ctx = paint.bitmap.getContext('2d')!;
 	ctx.clearRect(0, 0, RASTER_WIDTH, RASTER_HEIGHT);
 	paint.used = null;
 	if (!complete) {
-		draw(ctx, stored);
-		paint.used = stored.rect;
+		draw(ctx, without);
+		paint.used = without.rect;
 	}
 	if (picture) {
 		const area = typeof assetOffsetX === 'number' && typeof assetOffsetY === 'number' && (pixelWidth < RASTER_WIDTH || pixelHeight < RASTER_HEIGHT)
@@ -383,15 +441,26 @@ function place(paint: PaintLayer, layer: WhiteboardLayer, picture: HTMLImageElem
 		paint.used = grown(paint.used, area);
 	}
 	paint.assetUrl = layer.assetUrl;
-	paint.strokes = missing;
-	paint.stored = missing.length ? copyOf(paint) : null;
+	paint.without = missing.length ? copyOf(paint) : null;
 	for (const stroke of missing) {
-		stroke.storedAt = undefined;
 		if (stroke.under) stroke.under = copyOf(paint);
 		if (stroke.before) stroke.before = pixels(wholeOf(paint), stroke.rect!);
 		for (const dab of stroke.dabs) dab(ctx);
 		if (stroke.after) stroke.after = pixels(wholeOf(paint), stroke.rect!);
 		paint.used = grown(paint.used, stroke.rect);
+	}
+}
+
+/** This person's strokes that are in the saved board are safe, and no longer kept. */
+export function confirmPaint(boardId: string): void {
+	for (const [layerId, paint] of paintLayers) {
+		const safe = paint.boardId === boardId ? strokesIn(paint, boardStore.getSavedLayer(boardId, layerId)) : 0;
+		if (!safe) continue;
+		const now = paint.strokes.slice(paint.brought, safe);
+		paint.strokes = paint.strokes.slice(safe);
+		paint.brought = Math.max(0, paint.brought - safe);
+		if (paint.strokes.length === paint.brought) paint.without = null;
+		else if (now.length) paint.without = painted(paint.without!, now);
 	}
 }
 
@@ -424,29 +493,25 @@ function store(boardId: string, layerId: string): Promise<void> {
 async function storePicture(boardId: string, layerId: string): Promise<void> {
 	for (;;) {
 		const paint = paintLayers.get(layerId), layer = boardStore.getLayer(boardId, layerId);
-		const strokes = paint ? waiting(paint) : [];
-		if (!paint || !layer || !strokes.length || openStroke(layerId)) return;
+		if (!paint || !layer || !waits(layerId, paint) || openStroke(layerId)) return;
 		if (layer.assetUrl !== paint.assetUrl) {
 			// Without the stored picture under it this one would lack what that holds.
 			await hydrateRasterLayer(boardId, layer);
 			continue;
 		}
-		const picture = copyOf(paint), rect = picture.rect!;
+		const picture = copyOf(paint), rect = picture.rect!, last = paint.strokes.at(-1)!;
 		const blob = await new Promise<Blob | null>((resolve) => picture.canvas.toBlob(resolve, 'image/png'));
 		if (!blob) throw new Error('The picture could not be made');
 		const upload = await uploadWhiteboardImage(boardId, new File([blob], `${layerId}.png`, { type: 'image/png' }));
 		const now = boardStore.getLayer(boardId, layerId);
 		if (!now || paintLayers.get(layerId) !== paint) return;
 		// Somebody else's came meanwhile, and this one lacks what it holds.
-		if (now.assetUrl !== layer.assetUrl) continue;
-		const holds = [...new Set([...(now.holds ?? []), ...strokes.flatMap(({ pictures }) => pictures), upload.fileId])].slice(-NAMED_PICTURES);
-		for (const stroke of strokes) {
-			stroke.pictures.push(upload.fileId);
-			stroke.storedAt = Date.now();
-		}
-		paint.strokes = paint.strokes.filter(({ storedAt }) => !storedAt || storedAt > Date.now() - CROSSING_MS);
+		if (now.assetUrl !== layer.assetUrl || paint.assetUrl !== layer.assetUrl) continue;
+		// The saved one is always named: others take no picture that does not go on from it.
+		const pictures = [...picturesIn(now), upload.fileId], saved = boardStore.getSavedLayer(boardId, layerId)?.assetId;
+		const holds = pictures.filter((one, index) => one === saved || index >= pictures.length - NAMED_PICTURES);
+		last.pictures.push(upload.fileId);
 		paint.assetUrl = upload.fileUrl;
-		paint.stored = waiting(paint).length ? picture : null;
 		boardStore.setLayerPicture(boardId, layerId, {
 			mode: 'raster',
 			assetId: upload.fileId,
@@ -464,12 +529,12 @@ async function storePicture(boardId: string, layerId: string): Promise<void> {
 
 /** Whether something was painted on this board that is not stored. */
 export function hasUnstoredPaint(boardId: string): boolean {
-	return [...paintLayers].some(([layerId, paint]) => paint.boardId === boardId && waiting(paint).length > 0 && !!boardStore.getLayer(boardId, layerId));
+	return [...paintLayers].some(([layerId, paint]) => paint.boardId === boardId && waits(layerId, paint) && !!boardStore.getLayer(boardId, layerId));
 }
 
 /** Store what waits on this board: the connection is back, or the person has `left` and goes on with no stroke. */
 export async function commitUnsentLayers(boardId: string, left = false): Promise<void> {
-	await Promise.all([...paintLayers].filter(([, paint]) => paint.boardId === boardId && waiting(paint).length > 0)
+	await Promise.all([...paintLayers].filter(([layerId, paint]) => paint.boardId === boardId && waits(layerId, paint))
 		.map(([layerId]) => left ? commitRasterLayer(boardId, layerId) : store(boardId, layerId)));
 }
 
