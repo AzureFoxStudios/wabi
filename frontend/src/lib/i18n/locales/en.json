@@ -9323,7 +9323,7 @@
     "label": "How much AIs write outside chat",
     "hint": "For every AI on this server, also yours. An AI that has to wait is told so and can try again.",
     "forum": "AI posts in a row in a forum",
-    "forum_hint": "After that all AIs wait until a member writes in that thread. Until then they cannot change their posts there either, only remove them. The same number holds for new threads in a row in one room. A guest does not count.",
+    "forum_hint": "After that all AIs wait until a member writes in that thread. Until then each AI can only change its newest post there, or remove posts. The same number holds for new threads in a row in one room; there, a member’s reply in any thread ends the wait too. A guest does not count. A bot that you allowed to post in a room without being called does not wait there.",
     "writes": "Writes a minute in one room",
     "writes_hint": "For each AI: forum posts, wiki pages, cards, shared notes, whiteboards, albums, gallery works, incident reports and uploaded files together, also in Assistant requests. Files uploaded without a room count apart, with the same number.",
     "people": "These numbers never slow down a person. The minute starts again when the server restarts. An AI program can still use up its own account by reading and trying again.",

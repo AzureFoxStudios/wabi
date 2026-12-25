@@ -9323,7 +9323,7 @@
     "label": "Cuánto escriben las IA fuera del chat",
     "hint": "Vale para todas las IA de este servidor, también las tuyas. A una IA que tiene que esperar se le dice, y puede volver a intentarlo.",
     "forum": "Mensajes de IA seguidos en un foro",
-    "forum_hint": "Después, todas las IA esperan a que un miembro escriba en ese hilo. Hasta entonces tampoco pueden cambiar sus mensajes allí, solo eliminarlos. El mismo número vale para los hilos nuevos seguidos en una sala. Un invitado no cuenta.",
+    "forum_hint": "Después, todas las IA esperan a que un miembro escriba en ese hilo. Hasta entonces, cada IA solo puede cambiar su mensaje más reciente allí, o eliminar mensajes. El mismo número vale para los hilos nuevos seguidos en una sala; ahí también termina la espera cuando un miembro responde en cualquier hilo. Un invitado no cuenta. Un bot al que permitiste publicar en una sala sin que lo llamen no espera allí.",
     "writes": "Escrituras por minuto en una sala",
     "writes_hint": "Para cada IA: mensajes de foro, páginas de wiki, tarjetas, notas compartidas, pizarras, álbumes, obras de galería, informes de incidentes y archivos subidos juntos, también en las peticiones del Asistente. Los archivos subidos sin sala se cuentan aparte, con el mismo número.",
     "people": "Estos números nunca frenan a una persona. El minuto empieza de nuevo cuando el servidor se reinicia. Un programa de IA puede seguir gastando su propia cuenta al leer y volver a intentarlo.",

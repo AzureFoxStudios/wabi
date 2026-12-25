@@ -140,7 +140,7 @@ pub(super) async fn create_thread(
         writing_limits::admit(&state, auth.user_id, new, None).await?;
         // AIs start threads one after the other, so that two cannot both take the last turn.
         let _order = if auth.is_bot { Some(thread_locks().lock(&format!("{channel_id}:new-thread")).await) } else { None };
-        admit_forum_post(&state, &auth, &channel_id, None).await?;
+        admit_forum_post(&state, &auth, &channel, None).await?;
         let post_id = state
             .wdb
             .create_forum_thread(
@@ -212,7 +212,7 @@ pub(super) async fn create_post(
             .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
         let new = words(&payload.body, None, None, payload.tags.as_deref().unwrap_or_default());
         writing_limits::admit(&state, auth.user_id, new, None).await?;
-        admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+        admit_forum_post(&state, &auth, &channel, Some(&thread_id)).await?;
         let post_id = state
             .wdb
             .create_forum_post(
@@ -285,10 +285,15 @@ async fn update_post(
         let only_sorts = existing.author_user_id != auth.user_id as u64
             && payload.body == existing.body
             && payload.title.as_deref().is_none_or(|title| title == existing.title);
-        if only_sorts {
+        // Nor does an AI that keeps its newest post there up to date add anything to it.
+        let own_newest = auth.is_bot && state.wdb.list_forum_posts(&channel_id, &thread_id).await?.iter()
+            .filter(|post| post.author_user_id == auth.user_id as u64)
+            .max_by_key(|post| post.created_at_micros)
+            .is_some_and(|newest| newest.post_id == post_id);
+        if only_sorts || own_newest {
             admit_write(&state, &auth, &channel_id).await?;
         } else {
-            admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+            admit_forum_post(&state, &auth, &channel, Some(&thread_id)).await?;
         }
         state
             .wdb
