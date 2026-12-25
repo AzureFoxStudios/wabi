@@ -93,7 +93,7 @@ function serverKindToType(kind: unknown): string {
 
 type Sent = { status: 'ok'; body: unknown } | { status: 'failed'; reason: BotRoomReason } | { status: 'stopped' };
 
-async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: string; allow: boolean } | null, stepupToken?: string): Promise<Sent> {
+async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: string; allow: boolean } | null, stepupToken?: string, route = 'channel-access'): Promise<Sent> {
 	const { origin, botUserId, isCurrent } = scope;
 	for (let attempt = 1; ; attempt++) {
 		// Costs nothing until the sign-in token is about to expire; a long save can outlive one.
@@ -106,7 +106,7 @@ async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: str
 		let response: Response;
 		try {
 			response = change
-				? await deps.fetch(`${origin}/api/bot/channel-access`, { method: 'POST', headers, body: JSON.stringify({ botUserId, ...change }) })
+				? await deps.fetch(`${origin}/api/bot/${route}`, { method: 'POST', headers, body: JSON.stringify({ botUserId, ...change }) })
 				: await deps.fetch(`${origin}/api/bot/channel-access?botUserId=${botUserId}`, { method: 'GET', headers });
 		} catch {
 			return isCurrent() ? { status: 'failed', reason: 'network' } : { status: 'stopped' };
@@ -201,6 +201,18 @@ export async function saveBotRooms(
 		.filter(({ channelId, allow }) => saved.access.rooms.has(channelId) !== allow)
 		.map(({ channelId, allow }) => ({ id: channelId, wanted: allow, reason: reasons.get(channelId) ?? 'refused' as const }));
 	return { kind: 'done', access: saved.access, failed };
+}
+
+/** Let the bot post in one of its rooms without being called, or no longer. The server asks for no password here. */
+export async function saveUnprompted(input: Scope & { channelId: string; allow: boolean }, deps: BotRoomDeps): Promise<BotRoomSave> {
+	const { channelId, allow } = input;
+	const answer = await request(input, deps, { channelId, allow }, undefined, 'unprompted');
+	if (answer.status === 'stopped') return { kind: 'stopped' };
+	const saved = await loadBotRooms(input, deps);
+	if (saved.kind === 'stopped') return saved;
+	if (saved.kind === 'failed') return { kind: 'unread', reason: saved.reason };
+	const asChosen = (saved.access.rooms.get(channelId)?.unprompted ?? false) === allow;
+	return { kind: 'done', access: saved.access, failed: asChosen ? [] : [{ id: channelId, wanted: allow, reason: answer.status === 'failed' ? answer.reason : 'refused' }] };
 }
 
 export type BotAccount = { id: number; name: string };
