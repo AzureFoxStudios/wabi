@@ -7779,6 +7779,8 @@
     "status_resolved": "แก้ไขแล้ว",
     "status_dismissed": "ปัดตกแล้ว",
     "flagged_message": "ข้อความที่ถูกแจ้ง",
+    "refused_post": "โพสต์ที่ถูกปฏิเสธ",
+    "refused_no_copy": "โพสต์ของบอทถูกปฏิเสธ จึงไม่อยู่ในช่อง และไม่ได้เก็บสำเนาไว้",
     "reported_message": "ข้อความที่ถูกรายงาน",
     "by_author": "โดย",
     "safety_rule": "กฎความปลอดภัย",

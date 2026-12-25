@@ -80,7 +80,9 @@ An Assistant step over the budget leaves the run as it was; the worker programs 
 One line, ids only, for each forum, wiki and card write of a bot and for each new bot. Written after the
 locks are gone, and also when the caller has hung up. In a DM or group the line is `workspace_write` as before, now written after the write, and a refusal by a limit is a `write_refused`; neither names the chat to the owner. Refusals by a limit get five lines an hour for each bot, then a count, so they cannot push the rest out.
 
-Word filters: a bot with its own key now meets them like a member, timeout and ban included. An AI
+Word filters: a bot with its own key now meets them like a member, timeout and ban included. (Since 25
+December not those two: any member can get a bot to repeat a word, and that shut it out for everybody. The post
+is refused, and staff get one report until they close it.) An AI
 that works for a member (an AI invite) keeps the rule built on 22 December: its text is refused and nobody is
 timed out for it, because one bot serves many people there. A "flag" rule now opens a report for both.
 

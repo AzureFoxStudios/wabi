@@ -972,26 +972,29 @@ async fn require_unfiltered(state: &AppState, member: i64, content: &str, privat
         .await
         .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
     match rule {
-        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
-            // In the words the member would get (`messages::send_message`): the
-            // name of a rule may be a note for staff.
-            Err(AppError::Forbidden(match rule.reason {
-                Some(reason) if !matches!(rule.action, SafetyAction::Delete) => reason,
-                None if !matches!(rule.action, SafetyAction::Delete) => format!("Safety rule: {}", rule.name),
-                _ => format!("Message blocked by server safety rule: {}", rule.name),
-            }))
-        }
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => Err(stopped_by(rule)),
         flag => Ok(flag),
     }
 }
 
-/// The word filters for a bot that posts with its own key: as for a member's
-/// message, whoever made the bot. Gives back the rule of a post that is only
-/// flagged. A timeout or ban is the bot's own; staff end the timeout like a person's.
+/// What a bot hears when a word filter stops its post, in the words a member would
+/// get (`messages::send_message`): the name of a rule may be a note for staff.
+fn stopped_by(rule: SafetyRule) -> AppError {
+    AppError::Forbidden(match rule.reason {
+        Some(reason) if !matches!(rule.action, SafetyAction::Delete) => reason,
+        None if !matches!(rule.action, SafetyAction::Delete) => format!("Safety rule: {}", rule.name),
+        _ => format!("Message blocked by server safety rule: {}", rule.name),
+    })
+}
+
+/// The word filters for a bot that posts with its own key, whoever made the bot.
+/// Gives back the rule of a post that is only flagged. Any other rule refuses the
+/// post and opens a report. None times the bot out or bans it: anybody can get a
+/// bot to repeat a word, and that would shut it out for everybody.
 ///
-/// Call it before the bot's credential is held: ending what the bot has open asks
-/// more than that allows. A room the server cannot read is never looked at.
-async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: i64, content: &str) -> Result<Option<SafetyRule>> {
+/// Call it before the bot's credential is held: a report is saved to disk. A room
+/// the server cannot read is never looked at.
+async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: &AuthUser, content: &str) -> Result<Option<SafetyRule>> {
     let room = channel.channel_id.as_str();
     if super::e2ee::room_blocks_server_content(&state.config.data_dir, room)
         .map_err(|error| AppError::Internal(format!("Encryption state could not be checked; bot post refused: {error}")))?
@@ -999,32 +1002,16 @@ async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Chan
         return Ok(None);
     }
     let private = crate::channel_access::is_conversation(channel.channel_kind);
-    let Some(rule) = super::server_center::evaluate_safety_rules(state, content, private)
+    let rule = super::server_center::evaluate_safety_rules(state, content, private)
         .await
-        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?
-    else {
-        return Ok(None);
+        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
+    let rule = match rule {
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => rule,
+        flag => return Ok(flag),
     };
-    let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
-    let restrict = async |until: Option<u64>| {
-        let list = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-        list.restrict_channel_by_rule(room, bot, &reason, until).await
-            .map_err(|error| AppError::Internal(format!("safety restriction could not be saved: {error}")))
-    };
-    Err(AppError::Forbidden(match rule.action {
-        SafetyAction::Flag => return Ok(Some(rule)),
-        SafetyAction::Delete => format!("Message blocked by server safety rule: {}", rule.name),
-        SafetyAction::Warn => reason,
-        SafetyAction::Timeout => {
-            let minutes = super::server_center::safety_timeout_minutes(&rule);
-            restrict(Some(chrono::Utc::now().timestamp() as u64 + minutes * 60)).await?;
-            format!("Timed out for {minutes} minute(s): {reason}")
-        }
-        SafetyAction::Ban => {
-            restrict(None).await?;
-            format!("Banned from this channel: {reason}")
-        }
-    }))
+    super::server_center::record_refused_bot_post(state, room, bot.user_id, &bot.username, &rule).await
+        .map_err(|error| AppError::Internal(format!("Bot post refused by a safety rule, but its report could not be saved: {error}")))?;
+    Err(stopped_by(rule))
 }
 
 /// A post as `authorize_bot_post` looks at it. `text` is `None` for a bot that
@@ -1123,7 +1110,7 @@ async fn authorize_bot_post<'a>(
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
     if let (None, Some(text)) = (person, answer.text) {
-        flag = apply_bot_word_filters(state, &channel, auth.user_id, text).await?;
+        flag = apply_bot_word_filters(state, &channel, auth, text).await?;
     }
     // Read before the retention lock: these may read files and many messages.
     let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;

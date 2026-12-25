@@ -7779,6 +7779,8 @@
     "status_resolved": "resolved",
     "status_dismissed": "dismissed",
     "flagged_message": "Flagged message",
+    "refused_post": "Refused post",
+    "refused_no_copy": "The bot’s post was refused, so it is not in the channel, and no copy was kept.",
     "reported_message": "Reported message",
     "by_author": "by",
     "safety_rule": "Safety rule",

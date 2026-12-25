@@ -7779,6 +7779,8 @@
     "status_resolved": "resuelto",
     "status_dismissed": "descartado",
     "flagged_message": "Mensaje marcado",
+    "refused_post": "Mensaje rechazado",
+    "refused_no_copy": "El mensaje del bot fue rechazado, así que no está en el canal, y no se guardó ninguna copia.",
     "reported_message": "Mensaje informado",
     "by_author": "de",
     "safety_rule": "Regla de seguridad",

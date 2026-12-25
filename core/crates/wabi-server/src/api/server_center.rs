@@ -1950,7 +1950,31 @@ pub async fn record_safety_flag(
     state: &AppState, channel_id: &str, message_id: &str,
     author_user_id: i64, author_username: &str, rule: &SafetyRule,
 ) -> anyhow::Result<()> {
+    let comment = format!("Matched safety rule '{}' after the message was accepted. No message snapshot was retained by this flag.", rule.name);
+    open_safety_report(state, channel_id, message_id, author_user_id, author_username, rule, comment).await
+}
+
+/// The same for a post of a bot that a rule refused. There is no message, so the
+/// report names none. A bot may try again and again: one open report for this bot,
+/// room and rule says it.
+pub async fn record_refused_bot_post(
+    state: &AppState, channel_id: &str, bot: i64, name: &str, rule: &SafetyRule,
+) -> anyhow::Result<()> {
+    let comment = format!("Matched safety rule '{}'. The bot's post was refused and not kept. A rule does not time out or ban a bot.", rule.name);
+    open_safety_report(state, channel_id, "", bot, name, rule, comment).await
+}
+
+async fn open_safety_report(
+    state: &AppState, channel_id: &str, message_id: &str,
+    author_user_id: i64, author_username: &str, rule: &SafetyRule, comment: String,
+) -> anyhow::Result<()> {
     let mut guard = state.server_center.write().await;
+    if message_id.is_empty() && guard.data.reports.iter().any(|open| open.source == SAFETY_FLAG && open.message_id.is_empty()
+        && open.author_user_id as i64 == author_user_id && open.channel_id == channel_id && open.comment.as_ref() == Some(&comment)
+        && matches!(open.status, ReportStatus::Open | ReportStatus::Reviewing))
+    {
+        return Ok(());
+    }
     let before = guard.data.clone();
     let report = ModerationReport {
         id: uuid::Uuid::new_v4().to_string(), source: SAFETY_FLAG.into(),
@@ -1960,7 +1984,7 @@ pub async fn record_safety_flag(
         author_user_id: u64::try_from(author_user_id)?, author_username: author_username.into(),
         reporter_user_id: 0, reporter_username: "Safety rule".into(),
         reason: rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name)),
-        comment: Some(format!("Matched safety rule '{}' after the message was accepted. No message snapshot was retained by this flag.", rule.name)),
+        comment: Some(comment),
         created_at: chrono::Utc::now().to_rfc3339(), status: ReportStatus::Open,
         assigned_to_user_id: None, assigned_to_username: None, resolution: None,
         staff_comments: Vec::new(), actions: Vec::new(),
