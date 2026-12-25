@@ -226,7 +226,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
             return;
         }
     };
-    let document = normalize_document(document, &board_id);
+    let document = crate::api::whiteboard_policy::without_foreign_files(normalize_document(document, &board_id));
     let document = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
 
     // Policy enforcement.
@@ -370,6 +370,7 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
 
     // Bump, persist, update map, fan out to the room except sender, ack sender.
     let new_version = client_version + 1;
+    let document = crate::api::whiteboard_policy::without_foreign_files(document);
     let mut doc = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
     doc["version"] = json!(new_version);
 
@@ -480,6 +481,7 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", "Invalid live patch operation");
         return;
     }
+    let patch = crate::api::whiteboard_policy::without_foreign_files(patch);
 
     let patch_id = patch
         .get("patchId")

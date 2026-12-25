@@ -2,10 +2,9 @@ import { fetchUpload } from '../fileLinks/fetchSigned';
 import { derived, get, writable } from 'svelte/store';
 import { activeLayerId, boardStore } from './boardStore';
 import type { WhiteboardLayer } from './boardTypes';
-import { picturesIn } from './layers';
+import { boardFile } from './boardFiles';
+import { holdsAfter, picturesIn, saysWhatItHolds } from './layers';
 import { uploadWhiteboardImage } from './imageImports';
-import { getAuthToken, getGuestSessionId } from '$lib/authSession';
-import { getServerUrl } from '$lib/serverUrl';
 
 // Bitmap ceiling for a raster (Paint) layer, in device px.
 // Dropped from 4096 to 2048: 4x less RAM per layer (2048*2048*4 = 16MB vs
@@ -43,6 +42,8 @@ interface Stroke {
 	/** Its area without it and with it, as long as it can be taken back. */
 	before?: ImageData;
 	after?: ImageData;
+	/** Of a step: the stroke that it takes back or does again. It needs the colours of that when it is painted once more. */
+	of?: Stroke;
 	/** Several that became one: the colour of every point in the area, or `AS_IT_IS`. */
 	colours?: Uint32Array;
 	/** The pictures made here of which it is the last stroke. Those before it are in them as well. */
@@ -74,8 +75,8 @@ interface PaintLayer {
 
 const paintLayers = new Map<string, PaintLayer>();
 
-/** How many earlier pictures one names. */
-const NAMED_PICTURES = 40;
+/** Who makes the pictures of this page. The strokes that are looked for in them live no longer than it. */
+const MAKER = Math.random().toString(36).slice(2, 10);
 
 function paintLayer(boardId: string, layerId: string): PaintLayer {
 	let paint = paintLayers.get(layerId);
@@ -182,13 +183,14 @@ function endStroke(layerId: string): void {
 	stroke.after = pixels(wholeOf(paint), rect);
 	const unsaved = paint.strokes.slice(paint.brought).reduce((sum, one) => sum + pixelBytes(one) + one.dabs.length * DAB_BYTES, 0);
 	if (unsaved > MAX_STROKE_BYTES) joinStrokes(layerId, paint);
+	const needed = new Set([...paintLayers.values()].flatMap(({ strokes }) => strokes.map((one) => one.of)));
 	rasterSteps.update(({ undo, redo }) => {
 		const kept = [...undo, stroke];
 		let total = kept.reduce((sum, one) => sum + pixelBytes(one), 0);
 		while (kept.length > MAX_RASTER_UNDO_ENTRIES || (total > MAX_RASTER_UNDO_BYTES && kept.length > 1)) {
 			const gone = kept.shift()!;
 			total -= pixelBytes(gone);
-			gone.before = gone.after = undefined;
+			if (!needed.has(gone)) gone.before = gone.after = undefined;
 		}
 		return { undo: kept, redo: redo.filter((one) => one.layerId !== layerId) };
 	});
@@ -243,7 +245,7 @@ function step(kind: 'undo' | 'redo'): boolean {
 	const dab: Dab = (ctx) => kind === 'undo' ? exchange(ctx, rect, stroke.after, stroke.before) : exchange(ctx, rect, stroke.before, stroke.after);
 	paint.without ??= copyOf(paint);
 	dab(paint.bitmap.getContext('2d')!);
-	paint.strokes.push({ layerId, rect, dabs: [dab], pictures: [] });
+	paint.strokes.push({ layerId, rect, dabs: [dab], of: stroke, pictures: [] });
 	boardStore.repaint();
 	void store(boardId, layerId);
 	return true;
@@ -365,12 +367,9 @@ export function renderRasterLayer(
 const loading = new Map<string, { url: string; done: Promise<void> }>();
 
 async function loadPicture(assetUrl: string): Promise<HTMLImageElement> {
-	const headers: HeadersInit = {};
-	const token = getAuthToken();
-	const sessionId = token ? null : getGuestSessionId();
-	if (token) headers.Authorization = `Bearer ${token}`;
-	if (!token && sessionId) headers['X-Session-Id'] = sessionId;
-	const response = await fetchUpload(new URL(assetUrl, getServerUrl()).href, { headers });
+	const file = boardFile(assetUrl);
+	if (!file) throw new Error('The picture of this layer is not a file of this server');
+	const response = await fetchUpload(file.url, { headers: file.headers });
 	if (!response.ok) throw new Error(`Raster layer asset load failed (${response.status})`);
 	const objectUrl = URL.createObjectURL(await response.blob());
 	try {
@@ -418,9 +417,9 @@ export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Pro
 
 /** The layer as it is stored, and on top of it this person's strokes that the stored picture does not hold. */
 function place(paint: PaintLayer, layer: WhiteboardLayer, picture: HTMLImageElement | null): void {
-	const { assetId, holds, assetOffsetX, assetOffsetY, pixelWidth = RASTER_WIDTH, pixelHeight = RASTER_HEIGHT } = layer;
+	const { assetOffsetX, assetOffsetY, pixelWidth = RASTER_WIDTH, pixelHeight = RASTER_HEIGHT } = layer;
 	// An older app stores only the area of its last stroke, and leaves `holds` out or as it was.
-	const complete = !picture || (!!holds && holds.at(-1) === assetId);
+	const complete = !picture || saysWhatItHolds(layer);
 	const without = paint.without ?? copyOf(paint);
 	if (complete) paint.brought = strokesIn(paint, layer);
 	const missing = paint.strokes.slice(paint.brought);
@@ -508,8 +507,7 @@ async function storePicture(boardId: string, layerId: string): Promise<void> {
 		// Somebody else's came meanwhile, and this one lacks what it holds.
 		if (now.assetUrl !== layer.assetUrl || paint.assetUrl !== layer.assetUrl) continue;
 		// The saved one is always named: others take no picture that does not go on from it.
-		const pictures = [...picturesIn(now), upload.fileId], saved = boardStore.getSavedLayer(boardId, layerId)?.assetId;
-		const holds = pictures.filter((one, index) => one === saved || index >= pictures.length - NAMED_PICTURES);
+		const holds = holdsAfter(now, upload.fileId, MAKER, boardStore.getSavedLayer(boardId, layerId)?.assetId);
 		last.pictures.push(upload.fileId);
 		paint.assetUrl = upload.fileUrl;
 		boardStore.setLayerPicture(boardId, layerId, {

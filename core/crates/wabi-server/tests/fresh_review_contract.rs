@@ -14,6 +14,9 @@ use private_chat_server::{Server, Socket};
 
 fn user(id: u64) -> String { format!("user-{id}") }
 
+/// Several tests here ask what rings for somebody, which another test must not have rung.
+async fn apart() -> Server { Server::start_apart(10).await }
+
 async fn delete(client: &mut Socket, dm: &str) {
     let (event, answer) = client.ask("delete-dm", json!({"channelId": dm}), &["dm-deleted", "dm-error"]).await;
     assert_eq!(event, "dm-deleted", "{answer}");
@@ -40,7 +43,7 @@ async fn ban(s: &Server, room: &str, person: u64) {
 /// The database takes no more writes, as after a full disk, while a chat is erased.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_whose_closing_was_not_saved_keeps_its_bytes() {
-    let s = Server::start().await;
+    let s = apart().await;
     let dm = s.dm(s.anna, s.ben).await;
     let name = s.upload(&dm, s.ben, b"canary").await;
     let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
@@ -63,7 +66,7 @@ async fn a_file_whose_closing_was_not_saved_keeps_its_bytes() {
 /// The same when the database takes writes again without a restart.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closing_that_failed_once_is_saved_before_the_bytes_go() {
-    let s = Server::start().await;
+    let s = apart().await;
     let dm = s.dm(s.anna, s.ben).await;
     let name = s.upload(&dm, s.ben, b"canary").await;
     let registry = &s.state.upload_registry;
@@ -84,7 +87,7 @@ async fn a_closing_that_failed_once_is_saved_before_the_bytes_go() {
 /// no longer to the room a banned person was taken out of.
 #[tokio::test]
 async fn somebody_banned_from_a_reopened_dm_hears_of_no_change_in_it() {
-    let s = Server::start().await;
+    let s = apart().await;
     let dm = s.dm(s.anna, s.ben).await;
     let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
     delete(&mut anna, &dm).await;
@@ -117,7 +120,7 @@ async fn somebody_banned_from_a_reopened_dm_hears_of_no_change_in_it() {
 async fn a_save_begun_before_a_ban_is_not_carried_out_after_it() {
     let path = "/admin/policies/frontend_app_metadata";
     for lost in ["nothing", "banned", "no longer an admin", "signed out"] {
-        let s = Server::start().await;
+        let s = apart().await;
         let before = s.get(path, s.owner).await.1;
         let (send, rest) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
         let body = Body::from_stream(futures::stream::unfold(rest, |mut rest| async move {
@@ -159,7 +162,7 @@ async fn a_save_begun_before_a_ban_is_not_carried_out_after_it() {
 /// The others get on in between, and the new chat holds nothing of the old one.
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_a_chat_that_is_being_erased_does_not_hold_everybody_up() {
-    let s = Server::start().await;
+    let s = apart().await;
     let dm = s.dm(s.anna, s.bot).await;
     for n in 0..800 { s.state.wdb.create_wiki_page(&dm, &format!("p{n}"), "b", s.anna, "", "", 0).await.unwrap(); }
     let mut anna = s.socket(s.anna).await;
@@ -199,7 +202,7 @@ async fn opening_a_chat_that_is_being_erased_does_not_hold_everybody_up() {
 /// here with a delete waiting there and a name that holds an address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_room_with_a_lowest_role_does_not_ask_for_the_upload_gate() {
-    let s = Arc::new(Server::start().await);
+    let s = Arc::new(apart().await);
     let talk = room(&s, "talk", ChannelKind::Text, &[s.anna, s.ben]).await;
     let message = s.say(&talk, s.ben, "rude").await;
     let dm = s.dm(s.anna, s.bot).await;
@@ -250,7 +253,7 @@ async fn woken(who: u64, kind: PushKind, room: &str) -> bool {
 /// The terminal client sends this way. Its message arrives like one from the web app, once.
 #[tokio::test]
 async fn a_message_sent_over_http_reaches_open_apps_and_phones() {
-    let s = Server::start().await;
+    let s = apart().await;
     let lounge = room(&s, "lounge", ChannelKind::Text, &[s.anna, s.ben]).await;
     let live = room(&s, "live", ChannelKind::Text, &[s.anna, s.ben]).await;
     assert_eq!(s.call("PUT", &format!("/channels/{live}/retention"), s.owner, json!({"retention": "live"})).await.0, StatusCode::OK);
@@ -288,7 +291,7 @@ async fn a_message_sent_over_http_reaches_open_apps_and_phones() {
 /// Who may not have it over the socket does not get it this way either.
 #[tokio::test]
 async fn a_message_sent_over_http_passes_by_who_deleted_the_chat_or_is_banned() {
-    let s = Server::start().await;
+    let s = apart().await;
     let dm = s.dm(s.anna, s.ben).await;
     let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
     delete(&mut ben, &dm).await;
@@ -314,7 +317,7 @@ async fn a_message_sent_over_http_passes_by_who_deleted_the_chat_or_is_banned() 
 /// A phone that missed that the computer took the call goes on ringing. Its "no" is late.
 #[tokio::test]
 async fn a_late_no_on_another_device_does_not_end_the_call() {
-    let s = Server::start().await;
+    let s = apart().await;
     let (mut ben, mut second) = (s.socket(s.ben).await, s.socket(s.ben).await);
     let (mut computer, mut phone) = (s.socket(s.anna).await, s.socket(s.anna).await);
     let ring = json!({"targetUserId": user(s.anna), "requestId": "c"});
@@ -364,7 +367,7 @@ async fn arrives(s: &Server, person: u64) -> (Socket, Value) {
 /// to it as the first time. What is over is not.
 #[tokio::test]
 async fn a_device_that_connects_hears_which_direct_call_still_rings() {
-    let s = Server::start().await;
+    let s = apart().await;
     let (mut ben, phone, mut computer) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await);
     let ring = json!({"targetUserId": user(s.anna), "requestId": "c", "isVideoCall": true, "routes": ["wabidb", "p2p"]});
     let (take, cancel) = (json!({"callerId": user(s.ben)}), json!({"targetUserId": user(s.anna)}));
@@ -412,7 +415,7 @@ async fn a_device_that_connects_hears_which_direct_call_still_rings() {
 /// The same for the call of a group.
 #[tokio::test]
 async fn a_device_that_connects_hears_which_group_call_still_rings() {
-    let s = Server::start().await;
+    let s = apart().await;
     let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider, s.guest]).await;
     let (mut ben, phone, mut computer) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await);
     let start = json!({"channelId": group, "requestId": "c", "isVideoCall": true});
@@ -539,7 +542,7 @@ async fn a_group_call_rings_on_for_the_only_device_when_it_comes_back() {
 /// as after a mute.
 #[tokio::test]
 async fn whoever_is_thrown_out_of_a_voice_room_stops_sharing_there() {
-    let s = Server::start().await;
+    let s = apart().await;
     let voice = room(&s, "voice", ChannelKind::Voice, &[s.owner, s.anna, s.ben, s.admin]).await;
     let (mut owner, mut anna) = (s.socket(s.owner).await, s.socket(s.anna).await);
     let enter = json!({"channelId": voice, "requestId": "r"});
