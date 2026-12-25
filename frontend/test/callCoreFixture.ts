@@ -2,7 +2,7 @@
  * The app's real call code in bun:test, with made-up sockets, microphones and peer connections.
  * Import this before the call modules. Nothing leaves the process.
  */
-import { mock } from 'bun:test';
+import { jest, mock } from 'bun:test';
 import { readable } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false, version: '' }));
@@ -108,11 +108,15 @@ export class FixturePeer {
 	becomes(state: string) { this.connectionState = state; this.onconnectionstatechange?.(); }
 }
 
-class FixtureWebSocket {
+/** The app's second connection, for the state of calls. */
+export class FixtureWebSocket {
 	static OPEN = 1;
+	static now: FixtureWebSocket | null = null;
 	readyState = 0;
-	onopen?: () => void; onmessage?: (event: { data: string }) => void; onclose?: () => void; onerror?: () => void;
-	constructor() { queueMicrotask(() => { this.readyState = 1; this.onopen?.(); }); }
+	onopen?: () => void; onmessage?: (event: { data: string }) => void; onclose?: (event: { code: number }) => void; onerror?: () => void;
+	constructor() { FixtureWebSocket.now = this; queueMicrotask(() => { this.readyState = 1; this.onopen?.(); }); }
+	/** The server, or something on the way to it, closes it. */
+	drop() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
 	send(text: string) {
 		if (JSON.parse(text).type === 'authenticate') queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: 'authenticated', user_id: ME, expires_at: Math.floor(Date.now() / 1000) + 86400 }) }));
 	}
@@ -150,7 +154,7 @@ const storage = () => {
 	return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, String(value)); }, removeItem: (key: string) => { kept.delete(key); } };
 };
 Object.assign(page, {
-	window: page, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '' },
+	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '' },
 	addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, MediaStream: FixtureStream, AudioContext: FixtureAudioContext, WebSocket: FixtureWebSocket, RTCPeerConnection: FixturePeer,
 	fetch: (input: unknown) => {
 		const room = String(input).match(/\/api\/channels\/([^/]+)\/join/)?.[1];
@@ -193,6 +197,10 @@ export async function reconnect(uri = SERVER): Promise<FixtureSocket> {
 	void callSocketInitialized(socket as never);
 	await settle();
 	return socket;
+}
+/** Time passes, for a test that has called jest.useFakeTimers(). */
+export async function pass(seconds: number): Promise<void> {
+	for (let second = 0; second < seconds; second++) { jest.advanceTimersByTime(1000); await settle(); }
 }
 /** Lets everything that is under way finish, without letting time pass. */
 export async function settle(): Promise<void> { for (let turn = 0; turn < 300; turn++) await Promise.resolve(); }

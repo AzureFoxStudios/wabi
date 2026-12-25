@@ -303,6 +303,8 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 	wabidbConnectInflight.delete(targetChannelId);
 	const relay = wabidbMediaRelays.get(targetChannelId);
 	if (relay) {
+		// The watchdog knows a direct call by its session id, not by the person.
+		const watched = activeWatchdogSessionId !== null && wabidbMediaRelays.get(activeWatchdogSessionId) === relay;
 		try { relay.stop?.(); } catch (_) {}
 		wabidbMediaRelays.delete(targetChannelId);
 		// Phase 3: drop the graph/session-id alias if it points at this relay.
@@ -311,7 +313,7 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 		}
 		if (wabidbMediaRelays.size === 0) noteRelayCallLive(false);
 		// Phase 2.5: if the watchdog served this session, it no longer does.
-		if (activeWatchdogSessionId === targetChannelId && !preserveRecovery) {
+		if (watched && !preserveRecovery) {
 			activeWatchdogSessionId = null;
 			transportWatchdog.stop();
 		}

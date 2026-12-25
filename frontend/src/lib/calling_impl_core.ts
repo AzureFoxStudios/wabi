@@ -14,7 +14,7 @@ import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, setWabidbSpatialPosition, wabidbStopRemoteVideo } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbStopRemoteVideo } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -290,6 +290,12 @@ const directRoutes = new DirectRouteTracker({
 			: 'Could not connect directly. This call allows direct connections only, so it cannot use the server instead.');
 	}
 });
+
+/** The other person of the direct call that goes on now. */
+function directCallPeer(): string | null {
+	const session = get(activeCallSessionId);
+	return session?.startsWith('direct:') ? session.slice('direct:'.length) : null;
+}
 
 function directCallCurrent(peerId: string): boolean {
 	return get(callMode) === 'direct' && get(activeCallSessionId) === directCallSessionKey(peerId);
@@ -1210,6 +1216,13 @@ function teardownCallSessionOnly(): void {
 		finalizeLocalCallEndState();
 		return;
 	}
+
+	// The voice room keeps the microphone: the way of this call through the server must not.
+	const peerId = directCallPeer();
+	if (peerId) void disconnectWabidbChannel(peerId);
+	wabidbStopVideoSource('camera');
+	const stream = get(localStream);
+	for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
 
 	// Phase 2: end only the DM/group sessions — a surviving connected voice
 	// channel auto-inherits focus from the manager's handoff.
