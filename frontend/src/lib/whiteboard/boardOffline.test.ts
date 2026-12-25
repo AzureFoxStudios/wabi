@@ -8,8 +8,8 @@ const store = (value: Any) => {
 	const listeners = new Set<(value: Any) => void>();
 	return { set(next: Any) { value = next; for (const run of listeners) run(next); }, subscribe(run: (value: Any) => void) { listeners.add(run); run(value); return () => listeners.delete(run); } };
 };
-/** One server with its boards: it takes a save only with the version it last gave. */
-const server = { boards: new Map<string, Any>(), answers: true, refuses: '' };
+/** One server with its boards: it takes a save only with the version it last gave. While it is slow, what comes in waits in `later`. */
+const server = { boards: new Map<string, Any>(), answers: true, refuses: '', slow: false, later: [] as Array<[string, () => void]> };
 let socket: Any = null;
 const socketStore = store(null), connected = store(false), currentUser = store({ id: 's1', dbUserId: 1 });
 mock.module('$lib/socket-manager', () => ({ getSocket: () => socket, socket: socketStore, connected, currentUser }));
@@ -31,8 +31,8 @@ function connect() {
 		emit(event: string, payload: Any) {
 			mine.sent.push([event, structuredClone(payload)]);
 			const { boardId } = payload, board = server.boards.get(boardId);
-			queueMicrotask(() => {
-				if (socket !== mine || !server.answers) return;
+			const answer = (board = server.boards.get(boardId)) => {
+				if (socket !== mine) return;
 				if (event === 'whiteboard:join') mine.say('whiteboard:joined', { boardId, document: board, capability: { read: true, write: true } });
 				if (event === 'whiteboard:patch') mine.say('whiteboard:ack', { boardId, patchId: '', version: board.version });
 				if (event !== 'whiteboard:snapshot') return;
@@ -41,7 +41,9 @@ function connect() {
 				// The store keeps JSON: the order of the fields is not kept.
 				server.boards.set(boardId, sorted({ ...structuredClone(payload.document), version: board.version + 1 }));
 				mine.say('whiteboard:ack', { boardId, patchId: null, version: board.version + 1 });
-			});
+			};
+			if (server.slow) server.later.push([event, answer]);
+			else if (server.answers) queueMicrotask(() => answer(board));
 		}
 	};
 	socket = mine;
@@ -62,6 +64,8 @@ const ids = (elements: Any[] = shown()) => elements.map((one) => one.id).sort();
 const kept = (channel: string) => server.boards.get(`channel:${channel}`);
 const dirty = () => { let value = false; boardStore.subscribe((state) => { value = state.isDirty; })(); return value; };
 const saves = () => (socket?.sent ?? []).filter(([event]: [string]) => event === 'whiteboard:snapshot').length;
+/** The slow server gets to what came in, in turn. */
+const catchUp = () => { for (const [, answer] of server.later) answer(); Object.assign(server, { slow: false, later: [] }); };
 /** Somebody else's saved change, made while this person is away. */
 const others = (channel: string, change: (board: Any) => void) => { const board = structuredClone(kept(channel)); change(board); board.version += 1; server.boards.set(board.boardId, board); };
 
@@ -78,7 +82,7 @@ async function open(channel: string, elements: Any[] = []) {
 
 describe('a whiteboard whose connection goes away and comes back', () => {
 	afterEach(async () => {
-		server.answers = true; server.refuses = '';
+		Object.assign(server, { answers: true, refuses: '', slow: false, later: [] });
 		connect(); await wait();
 		for (const session of sessions) session.destroy();
 		sessions = [];
@@ -129,6 +133,64 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(ids(kept('silent').elements)).toEqual(['mine', 'old']);
 		expect(dirty()).toBe(false);
 	}, 10_000);
+
+	test('a save that takes longer than ten seconds: what is drawn meanwhile is not lost', async () => {
+		connect();
+		await open('slow', [rect('old')]);
+		server.slow = true;
+		boardStore.addElement(rect('one'));
+		await wait(2100);
+		boardStore.addElement(rect('two'));
+		await wait(11_000);
+		expect(saves()).toBe(1);
+		let asked = 0;
+		windowEvents.get('beforeunload')?.({ preventDefault: () => { asked += 1; } });
+		expect(asked).toBe(1);
+		// The app has asked for the board. Here it comes before the save is done, so the save is made a
+		// second time, and the confirmation of the first must not count for the second.
+		server.later.find(([event]) => event === 'whiteboard:join')![1]();
+		boardStore.addElement(rect('three'));
+		server.later = server.later.filter(([event]) => event === 'whiteboard:snapshot');
+		expect(server.later).toHaveLength(2);
+		catchUp();
+		await wait(4400);
+		expect(ids()).toEqual(['old', 'one', 'three', 'two']);
+		expect(ids(kept('slow').elements)).toEqual(['old', 'one', 'three', 'two']);
+		expect(dirty()).toBe(false);
+	}, 20_000);
+
+	test('a live change that is refused does not count as an answer to a save', async () => {
+		connect();
+		await open('live', [rect('old')]);
+		boardStore.addElement(rect('one'));
+		server.slow = true;
+		await wait(2100);
+		boardStore.addElement(rect('two'));
+		server.later = server.later.filter(([event]) => event !== 'whiteboard:patch');
+		socket.say('whiteboard:error', { boardId: 'channel:live', code: 'PAYLOAD_TOO_LARGE', message: 'refused' });
+		await wait(2100);
+		expect(saves()).toBe(1);
+		// Somebody else saves first, so the first save is refused as well.
+		others('live', (board) => board.elements.push(rect('theirs')));
+		catchUp();
+		await wait(2100);
+		expect(ids(kept('live').elements)).toEqual(['old', 'one', 'theirs', 'two']);
+		expect(dirty()).toBe(false);
+	}, 10_000);
+
+	test('a save the server dropped without a word is made again, also with nothing more drawn', async () => {
+		connect();
+		await open('dropped', [rect('old')]);
+		server.answers = false;
+		boardStore.addElement(rect('mine'));
+		await wait(2100);
+		expect(saves()).toBe(1);
+		server.answers = true;
+		await wait(10_100);
+		expect(ids(kept('dropped').elements)).toEqual(['mine', 'old']);
+		await wait(2100);
+		expect(dirty()).toBe(false);
+	}, 20_000);
 
 	test('one saved before the connection broke is not there twice', async () => {
 		connect();
