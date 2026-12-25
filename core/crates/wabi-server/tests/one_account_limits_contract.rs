@@ -30,7 +30,11 @@ async fn send(client: &mut Socket, room: &str, text: &str) -> (String, Value) {
 const REPORTS: &str = "/server-center/reports";
 
 async fn report(s: &Server, who: u64, room: &str, message: &str) -> (StatusCode, Value) {
-    s.call("POST", REPORTS, who, json!({"channelId": room, "messageId": message, "reason": "Spam", "comment": "again"})).await
+    report_for(s, who, room, message, "Spam", Some("again")).await
+}
+
+async fn report_for(s: &Server, who: u64, room: &str, message: &str, reason: &str, note: Option<&str>) -> (StatusCode, Value) {
+    s.call("POST", REPORTS, who, json!({"channelId": room, "messageId": message, "reason": reason, "comment": note})).await
 }
 
 async fn reports(s: &Server) -> Vec<Value> {
@@ -69,6 +73,75 @@ async fn a_second_report_of_a_message_answers_with_the_first() {
 }
 
 #[tokio::test]
+async fn a_report_that_says_something_new_stands_beside_the_first() {
+    let s = Server::start().await;
+    let hall = room(&s, "hall", ChannelKind::Text).await;
+    let message = s.say(&hall, s.ben, "you are silly").await;
+    let id = |answer: &Value| answer["report"]["id"].as_str().unwrap().to_owned();
+    let (_, first) = report_for(&s, s.anna, &hall, &message, "Spam", None).await;
+
+    // Changed to something worse, reported once more, and deleted.
+    let mut ben = s.socket(s.ben).await;
+    ben.emit("join-channel", json!(hall)).await;
+    let edit = json!({"channelId": hall, "messageId": message, "newText": "I will come to your house"});
+    assert_eq!(ben.ask("edit-message", edit, &["message-edited", "edit-error"]).await.0, "message-edited");
+    let (status, words) = report_for(&s, s.anna, &hall, &message, "Spam", None).await;
+    assert_eq!(status, StatusCode::OK, "{words}");
+    let (_, reason) = report_for(&s, s.anna, &hall, &message, "Threat", None).await;
+    let (_, note) = report_for(&s, s.anna, &hall, &message, "Threat", Some("now he threatens me")).await;
+    // Each of them once more, and one that only leaves the note out: nothing new.
+    for (sent, again) in [
+        (&words, report_for(&s, s.anna, &hall, &message, "Spam", None).await),
+        (&reason, report_for(&s, s.anna, &hall, &message, "Threat", None).await),
+        (&note, report_for(&s, s.anna, &hall, &message, "Threat", Some(" now he threatens me ")).await),
+    ] {
+        assert_eq!((again.0, id(&again.1)), (StatusCode::OK, id(sent)));
+    }
+    assert_eq!(ben.ask("delete-message", json!({"channelId": hall, "messageId": message}), &["message-deleted", "delete-error"]).await.0, "message-deleted");
+
+    let mut kept: Vec<_> = reports(&s).await.iter().map(|report| (id(&json!({"report": report})), report["messageSnapshot"].clone(), report["reason"].clone(), report["comment"].clone())).collect();
+    let threat = json!("I will come to your house");
+    let mut wanted = vec![
+        (id(&first), json!("you are silly"), json!("Spam"), Value::Null),
+        (id(&words), threat.clone(), json!("Spam"), Value::Null),
+        (id(&reason), threat.clone(), json!("Threat"), Value::Null),
+        (id(&note), threat, json!("Threat"), json!("now he threatens me")),
+    ];
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    wanted.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(kept, wanted);
+}
+
+#[tokio::test]
+async fn a_message_is_reported_again_after_its_copy_is_gone() {
+    let s = Server::start().await;
+    let hall = room(&s, "hall", ChannelKind::Text).await;
+    let message = s.say(&hall, s.ben, "you are silly").await;
+    let (_, first) = report(&s, s.anna, &hall, &message).await;
+    let first = first["report"]["id"].as_str().unwrap();
+
+    // Staff removed it.
+    let (status, removed) = s.call("DELETE", &format!("{REPORTS}/{first}/evidence"), s.owner, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    let (status, second) = report(&s, s.anna, &hall, &message).await;
+    assert_eq!((status, &second["report"]["messageSnapshot"]), (StatusCode::OK, &json!("you are silly")), "{second}");
+    assert_ne!(second["report"]["id"], first);
+
+    // It ran out, and nothing has cleared it away yet.
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(s.file("server_center.json")).unwrap()).unwrap();
+    for report in stored["reports"].as_array_mut().unwrap() {
+        report["evidenceExpiresAt"] = json!((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
+    }
+    std::fs::write(s.file("server_center.json"), stored.to_string()).unwrap();
+    let s = s.after_a_crash().await;
+    let (status, third) = report(&s, s.anna, &hall, &message).await;
+    assert_eq!((status, &third["report"]["messageSnapshot"]), (StatusCode::OK, &json!("you are silly")), "{third}");
+    assert_ne!(third["report"]["id"], second["report"]["id"]);
+    let kept = reports(&s).await.iter().filter(|report| report["messageSnapshot"] == "you are silly").count();
+    assert_eq!((kept, reports(&s).await.len()), (1, 3));
+}
+
+#[tokio::test]
 async fn somebody_with_many_open_reports_waits_for_staff() {
     let s = Server::start().await;
     let hall = room(&s, "hall", ChannelKind::Text).await;
@@ -80,6 +153,10 @@ async fn somebody_with_many_open_reports_waits_for_staff() {
     let (status, answer) = report(&s, s.anna, &hall, &message).await;
     assert_eq!((status, answer["error"].as_str()), (StatusCode::TOO_MANY_REQUESTS,
         Some("You have 100 reports that staff have not closed yet. Wait until they have dealt with some of them, or write to them directly")));
+    // Neither does another reason for one that is there. The same report again is no new one.
+    let there = reports(&s).await[0]["messageId"].as_str().unwrap().to_owned();
+    assert_eq!(report_for(&s, s.anna, &hall, &there, "Threat", None).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(report(&s, s.anna, &hall, &there).await.0, StatusCode::OK);
     // Nobody else waits for it, and the ones that are there stay.
     assert_eq!(report(&s, s.admin, &hall, &message).await.0, StatusCode::OK);
     let list = reports(&s).await;

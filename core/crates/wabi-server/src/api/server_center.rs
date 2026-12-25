@@ -1869,9 +1869,13 @@ async fn create_report(
     let mut guard = store.write().await;
     let open = |other: &&ModerationReport| other.source.starts_with("user_report") && other.reporter_user_id == auth.user_id
         && matches!(other.status, ReportStatus::Open | ReportStatus::Reviewing);
-    if let Some(first) = guard.data.reports.iter().filter(open)
-        .find(|other| other.channel_id == report.channel_id && other.message_id == report.message_id)
-    {
+    // Said once already: the same words for the same reason, still kept as evidence, and no other note.
+    let now = chrono::Utc::now();
+    if let Some(first) = guard.data.reports.iter().filter(open).find(|other| {
+        other.channel_id == report.channel_id && other.message_id == report.message_id && holds_evidence(other, now)
+            && other.message_snapshot == report.message_snapshot && other.reason == report.reason
+            && (report.comment.is_none() || other.comment == report.comment)
+    }) {
         // Without what staff added to it: that is not the reporter's to read.
         let first = ModerationReport { assigned_to_user_id: None, assigned_to_username: None, resolution: None,
             staff_comments: Vec::new(), actions: Vec::new(), ..first.clone() };
