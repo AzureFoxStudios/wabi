@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, FixtureWebSocket, connect, liveTracks, pass, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
 const { groupMembership } = await import('./groupAccess');
@@ -111,5 +111,87 @@ describe('a call taken from a voice room', () => {
 		await pass(12);
 		expect(socket.all('join-wabidb-call').slice(joins)).toEqual([]);
 		expect(await heardIn(socket)).not.toContain('dm:user-1:user-2');
+	});
+});
+
+describe('the own mute in a voice room, and a call taken from it', () => {
+	/** What the server holds for this person in the voice room. */
+	const told = (socket: FixtureSocket) => (socket.all('voice-self-state').at(-1) ?? socket.all('voice-channel-join').at(-1)).muted;
+
+	for (const [what, begin] of Object.entries(ways)) {
+		test(`${what}: muted before it, muted again after it, and the server knows`, async () => {
+			const socket = await room();
+			calling.toggleMute();
+			await begin(socket);
+			expect(get(calling.isMuted)).toBe(false);
+			calling.endCall(socket as never);
+			expect(get(calling.isMuted)).toBe(true);
+			expect([told(socket), await heardIn(socket)]).toEqual([true, []]);
+		});
+
+		test(`${what}: a mute pressed in it ends with it, and the server knows`, async () => {
+			const socket = await room();
+			await begin(socket);
+			calling.toggleMute();
+			expect([told(socket), await heardIn(socket)]).toEqual([true, []]);
+			calling.endCall(socket as never);
+			expect(get(calling.isMuted)).toBe(false);
+			expect([told(socket), await heardIn(socket)]).toEqual([false, ['channel:room']]);
+		});
+	}
+
+	test('somebody whose voice goes to every room stays muted in this one during the call', async () => {
+		const socket = await room();
+		calling.toggleMute();
+		calling.voiceTransmitMode.set('all-listening');
+		await ways['a call I make'](socket);
+		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
+		// Pressed twice in the call: that is about the call.
+		calling.toggleMute(); calling.toggleMute();
+		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
+	});
+
+	test('a call that fails while it is answered gives the mute and the room back', async () => {
+		const socket = await room();
+		calling.toggleMute();
+		socket.refuses = 'dm:user-1:user-2';
+		await expect(ways['a call I answer'](socket)).rejects.toThrow();
+		expect(get(calling.isMuted)).toBe(true);
+		calling.toggleMute();
+		expect([told(socket), await heardIn(socket)]).toEqual([false, ['channel:room']]);
+	});
+
+	test('deafened in the call: still muted after it', async () => {
+		const socket = await room();
+		await ways['a call I make'](socket);
+		calling.toggleDeafen();
+		calling.endCall(socket as never);
+		expect([get(calling.isDeafened), get(calling.isMuted), told(socket)]).toEqual([true, true, true]);
+	});
+
+	test('muted by staff in the room during the call: the button says so after it', async () => {
+		const socket = await room();
+		await ways['a call I make'](socket);
+		calling.handleVoiceRestrictions(socket as never, { channelId: 'room', serverMuted: true });
+		expect(get(calling.isMuted)).toBe(false);
+		calling.endCall(socket as never);
+		expect(get(calling.isMuted)).toBe(true);
+	});
+
+	test('a connection lost in the call: the room gets its own mute, not that of the call', async () => {
+		for (const mutedInRoom of [true, false]) {
+			const before = await room();
+			if (mutedInRoom) calling.toggleMute();
+			await ways['a group call'](before);
+			if (!mutedInRoom) calling.toggleMute();
+			lose(before);
+			const socket = await reconnect();
+			expect(socket.all('voice-channel-join').map(join => join.muted)).toEqual([mutedInRoom]);
+			expect(get(calling.isMuted)).toBe(!mutedInRoom);
+			calling.endCall(socket as never);
+			expect([get(calling.isMuted), told(socket)]).toEqual([mutedInRoom, mutedInRoom]);
+			calling.cleanupAllConnections();
+			await disconnectWabidbCall();
+		}
 	});
 });

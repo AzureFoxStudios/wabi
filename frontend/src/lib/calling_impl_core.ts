@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
-import { getVoiceAdmission, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
+import { getVoiceAdmission, isMutedByRoom, keepRoomMute, keptRoomMute, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import { voiceRestrictionText } from './voiceRestrictionText';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
@@ -492,6 +492,7 @@ export function revokeGroupCall(channelId: string): void {
 		connectionState.set(callSessionManager.list().some(s => s.lifecycle === 'connected') ? 'connected' : 'connecting');
 	}
 	syncSpatialAudioGraph();
+	if (!get(activeCallSessionId)) giveMicrophoneBack();
 	void syncLocalAudioState();
 }
 
@@ -920,6 +921,8 @@ export function shouldSendAudioToChannel(channelId?: string): boolean {
 	if (get(isMuted)) {
 		return false;
 	}
+	// Muted in the voice room and not muted in the call taken from it.
+	if (channelId && keptRoomMute()?.muted && get(activeGroupCall)?.id !== channelId) return false;
 	return shouldTransmitToChannel(channelId);
 }
 
@@ -956,7 +959,25 @@ async function syncLocalAudioState(): Promise<void> {
 
 /** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
 function giveMicrophoneToCall(): void {
+	if (activeVoiceChannelId && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
+	setMutedByRoom(false);
 	isMuted.set(false);
+	emitVoiceSelfState();
+	void syncLocalAudioState();
+}
+
+/** The call is over: the voice room it was taken from has the microphone again, with the mute of before. */
+function giveMicrophoneBack(): void {
+	const kept = keptRoomMute();
+	keepRoomMute(null);
+	if (!activeVoiceChannelId) return;
+	if (kept) {
+		setMutedByRoom(kept.byRoom);
+		// Deafened during the call: that lasts, and so does the mute that comes with it.
+		isMuted.set(kept.muted || (get(isDeafened) && get(isMuted)));
+	}
+	if (microphoneBlockedReason()) isMuted.set(true); // staff muted this person there meanwhile
+	emitVoiceSelfState();
 	void syncLocalAudioState();
 }
 
@@ -1153,6 +1174,7 @@ function finalizeLocalCallEndState(): void {
 
 	isInCall.set(false);
 	isSharing.set(false);
+	keepRoomMute(null);
 	isMuted.set(false);
 	isDeafened.set(false);
 	isVideoOff.set(false);
@@ -1284,13 +1306,12 @@ function teardownCallSessionOnly(): void {
 	// alive so listen-only voice keeps working, and transmit re-enables.
 	callMode.set('channel');
 	isInCall.set(true);
-	isMuted.set(false);
 	isVideoOff.set(true);
 	if (reopenForSurvivor) {
 		channelCallPanelOpen.set(true);
 	}
 	syncSpatialAudioGraph();
-	void syncLocalAudioState();
+	giveMicrophoneBack();
 }
 
 // ============================================================================
@@ -2360,6 +2381,7 @@ export async function startCall(
 		if (!activeVoiceChannelId) {
 			isInCall.set(false);
 		}
+		giveMicrophoneBack();
 		throw error;
 	}
 }
@@ -2723,7 +2745,8 @@ export async function answerCall(
 								callerId,
 							);
 						} catch (err) {
-							await disconnectWabidbCall();
+							// The voice room this call was to be taken from keeps its own connection.
+							await (activeVoiceChannelId ? disconnectWabidbChannel(callerId) : disconnectWabidbCall());
 							throw err;
 						}
 					}
@@ -2786,6 +2809,7 @@ export async function answerCall(
 			callMode.set(null);
 		} else {
 			callMode.set('channel');
+			giveMicrophoneBack();
 		}
 		throw error;
 	} finally {
@@ -3202,7 +3226,7 @@ function emitVoiceSelfState(): void {
 		const sock = getSocket?.() ?? null;
 		if (!sock) return;
 		sock.emit('voice-self-state', {
-			muted: get(isMuted),
+			muted: get(isMuted) || Boolean(keptRoomMute()?.muted),
 			deafened: get(isDeafened)
 		});
 	} catch {
@@ -3640,6 +3664,7 @@ export function cleanupAllConnections() {
 	groupCallRingingTargets.set([]);
 	isInCall.set(false);
 	isSharing.set(false);
+	keepRoomMute(null);
 	isMuted.set(false);
 	isDeafened.set(false);
 	isVideoOff.set(false);

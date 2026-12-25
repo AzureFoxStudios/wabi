@@ -128,8 +128,8 @@ export class FixtureSocket {
 	connected = true;
 	sent: [string, any][] = [];
 	io: { uri: string };
-	/** Lets nobody into a relay room, as a server that does not answer. */
-	silent = false;
+	/** The relay room of this session is refused. */
+	refuses = '';
 	private listeners = new Map<string, Set<(data: any) => void>>();
 	constructor(public id: string, uri = SERVER) { this.io = { uri }; }
 	on(event: string, fn: (data: any) => void) { this.listeners.set(event, (this.listeners.get(event) ?? new Set()).add(fn)); return this; }
@@ -137,8 +137,7 @@ export class FixtureSocket {
 	emit(event: string, data: any) {
 		if (!this.connected) return this; // the app keeps no queue for a socket that is replaced
 		this.sent.push([event, data]);
-		if (this.silent) return this;
-		if (event === 'join-wabidb-call') queueMicrotask(() => this.receive('wabidb-call-joined', data));
+		if (event === 'join-wabidb-call') queueMicrotask(() => this.receive(data.sessionId === this.refuses ? 'wabidb-call-denied' : 'wabidb-call-joined', data));
 		if (event === 'voice-channel-join' || event === 'voice-channel-subscribe') queueMicrotask(() => this.receive('voice-channel-admitted', data));
 		if (event === 'start-screen-share') queueMicrotask(() => this.receive('screen-share-targets', { ...data, targets: [] }));
 		return this;
@@ -154,7 +153,7 @@ const storage = () => {
 	return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, String(value)); }, removeItem: (key: string) => { kept.delete(key); } };
 };
 Object.assign(page, {
-	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '' },
+	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '', documentElement: { setAttribute() {} } },
 	addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, MediaStream: FixtureStream, AudioContext: FixtureAudioContext, WebSocket: FixtureWebSocket, RTCPeerConnection: FixturePeer,
 	fetch: (input: unknown) => {
 		const room = String(input).match(/\/api\/channels\/([^/]+)\/join/)?.[1];
@@ -180,6 +179,9 @@ setConfiguredServerUrl(SERVER, false);
 setAuthToken(`header.${btoa(JSON.stringify({ sub: String(ME), exp: 4102444800 }))}.fixture`);
 setStoredDbUserId(ME);
 setAudioProcessingMode('studio');
+const { addMessages, init } = await import('svelte-i18n');
+addMessages('en', (await import('../src/lib/i18n/locales/en.json')).default);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 const { callSocketDisconnected, callSocketInitialized } = await import('../src/lib/callSocketLifecycle');
 let connections = 0;
