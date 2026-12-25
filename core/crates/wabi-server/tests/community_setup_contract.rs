@@ -51,6 +51,9 @@ impl Server {
 
     async fn person(&self, name: &str) -> u64 { self.state.wdb.create_user(name, None, "a-password-hash").await.unwrap() }
 
+    /// A guest is an account without a password.
+    async fn guest(&self, name: &str) -> u64 { self.state.wdb.create_user(name, None, "").await.unwrap() }
+
     async fn rank(&self, user: u64, rank: &str) {
         let row = json!({"userId": user, "workspaceId": "default-workspace", "role": rank, "assignedBy": self.owner});
         self.state.wdb.ingest_event("rbac", "assign_role", &row).await.unwrap();
@@ -196,7 +199,7 @@ async fn a_school_of_18_classes_and_nobody_in_the_wrong_one() {
     assert_eq!(shown["kept"], json!({ "rooms": 0, "roles": 0 }));
 
     // While it is built, somebody without a role and somebody without an account keep looking.
-    let (student_c, guest) = (s.person("student-without-a-class").await, s.person("visitor").await);
+    let (student_c, guest) = (s.person("student-without-a-class").await, s.guest("visitor").await);
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watch = |credential: String| {
         let (s, stop) = (s.clone(), stop.clone());
@@ -423,7 +426,7 @@ async fn only_the_owner_in_person_sets_a_community_up() {
     let (key, _) = s.state.bot_registry.create(bot).await.unwrap();
     let before = s.all_there_is().await;
     for (who, credential) in [("admin", s.token(admin, false)), ("moderator", s.token(moderator, false)), ("member", s.token(s.person("member").await, false)),
-        ("guest", s.token(s.person("visitor").await, true)), ("bot", format!("Bot {key}")), ("nobody", "Bearer nothing".into())] {
+        ("guest", s.token(s.guest("visitor").await, true)), ("bot", format!("Bot {key}")), ("nobody", "Bearer nothing".into())] {
         for (method, route) in [("GET", ""), ("POST", "/preview"), ("POST", "/apply"), ("POST", "/resume"), ("POST", "/abandon")] {
             let (status, body) = s.call_as(&credential, method, &format!("{SETUP}{route}"), &json!({ "blueprint": plan, "digest": digest })).await;
             assert!(status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED, "{who} {method} {route}: {status} {body}");
