@@ -499,16 +499,42 @@ if (wanted.includes('secrets')) {
 		if (title !== 'with another root key') await throwAway(copy);
 	}
 	// The old version takes any key and writes with it. Such data has two: the new version has to say so.
-	const mixed = await copyHome(home, join(root, 'keys-mixed'));
-	const stranger = await start(older, mixed, { env: { ...keys, WABIDB_ROOT_KEY: newSecret() } });
-	const again = owner.on(stranger); await again.signIn(); await again.connect(); await again.enter(room.id ?? room.channel.id);
-	await again.say(room.id ?? room.channel.id, 'written with another key'); again.disconnect(); await stop(stranger);
-	const next = await open(newer, mixed, { env: keys });
-	const warned = Boolean(next.origin) && /more than one key/i.test(await logOf(mixed));
-	expect('data the old version wrote with two keys: the new version starts and warns', warned, next.refusal ?? 'it starts without a word');
-	report.files['written with two keys'] = next.refusal ?? `starts; warns: ${warned}`;
-	console.log(`    written with two keys: ${report.files['written with two keys'].slice(-300)}`);
-	if (next.origin) await stop(next);
+	const otherKey = { ...keys, WABIDB_ROOT_KEY: newSecret() }, channel = room.id ?? room.channel.id;
+	for (const [how, end] of [['stopped', stop], ['killed hard', killHard]]) {
+		const title = `written with two keys, then ${how}`;
+		// It can write with another key only once its state is saved, and it does not save it at every stop: until
+		// then it needs the log at the start, and that key does not open the log.
+		let mixed, stranger;
+		for (let attempt = 0; attempt < 30 && !stranger?.origin; attempt++) {
+			if (mixed) { await throwAway(mixed); await stop(await start(older, home, { env: keys })); }
+			mixed = await copyHome(home, join(root, 'keys-mixed'));
+			stranger = await open(older, mixed, { env: otherKey });
+		}
+		assert.ok(stranger.origin, `The old version never saved its state: ${stranger.refusal}`);
+		const again = owner.on(stranger); await again.signIn(); await again.connect(); await again.enter(channel);
+		const later = await again.say(channel, 'written with another key'); again.disconnect(); await end(stranger);
+		let next = await open(newer, mixed, { env: keys });
+		expect(`${title}: the new version warns`, /more than one key/i.test(await logOf(mixed)), next.refusal ?? 'it starts without a word');
+		const refused = next.refusal;
+		expect(`${title}: what was never saved needs the other key`, Boolean(refused) || how === 'stopped', 'it starts');
+		if (refused) {
+			// What came after the last saved state is only in the log, locked with the other key. The way out the
+			// page names: start once with that key, stop, then the right one again.
+			expect(`${title}: refused only for what the right key cannot open`, /not all indexed events could be recovered/.test(refused), refused);
+			await stop(await start(newer, mixed, { env: otherKey }));
+			next = await open(newer, mixed, { env: keys });
+		}
+		expect(`${title}: the new version starts`, Boolean(next.origin), next.refusal);
+		if (next.origin) {
+			const same = owner.on(next); await same.signIn(); await same.connect();
+			const there = (await same.enter(channel)).map(message => message.id);
+			same.disconnect(); await stop(next);
+			expect(`${title}: the messages of both are there`, there.includes(id) && there.includes(later), there.join());
+		}
+		report.files[title] = refused ? `refused at first; after one start with the other key: ${next.origin ? 'starts' : 'does not start'}` : 'starts and warns';
+		console.log(`    ${title}: ${report.files[title]}`);
+		await throwAway(mixed);
+	}
 }
 
 say('how long the server is closed, in milliseconds:');
