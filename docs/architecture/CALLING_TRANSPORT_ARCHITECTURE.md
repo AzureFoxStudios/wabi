@@ -71,8 +71,16 @@ does not block the caller from starting a bounded ring attempt. A direct
 it does not prove that the other device displayed it. The client shows a
 ringing state while waiting and ends an unanswered attempt after 30 seconds
 with an explicit no-answer notice. Declined, busy, disconnected, and rejected
-call starts also surface a visible outcome. Calls to offline devices are not
-stored for later delivery.
+call starts also surface a visible outcome.
+
+The called device rings for 45 seconds at most. While a call rings the Authority
+keeps its invitation in memory, and `init` lists the invitations that still ring
+for the account (`ringing`). So a device whose connection is replaced rings on,
+and one that is opened while it rings begins to; a ring that is not in the list
+stops. A restart of the server forgets them, and after 45 seconds nothing is
+delivered late. A device that is in a call already does not ring. An app and a
+server from before 25 December 2026 work together with a newer one without the
+list.
 
 On final account disconnect, the Authority sends `call-ended` only to that
 account's active direct-call peers. The client also checks the peer identity
@@ -431,9 +439,18 @@ Persisted CallParticipant records remain account-level.
 
 Primary and background voice readmit independently before transport construction;
 recovery preserves microphone ownership, mute, session focus and volume. Explicit
-primary leave removes one session, not all calls. Direct-call reconnect and
-multi-device P2P negotiation still have their separate legacy boundaries; this
-does not claim a generalized multi-device P2P engine.
+primary leave removes one session, not all calls.
+
+A direct call over the WabiDB relay joins the relay again over the new connection,
+with the microphone and camera as they were, and shows reconnecting meanwhile. If it
+is not back after 45 seconds it ends with a notice, and microphone and camera go off.
+The two apps also send each other a sign every ten seconds; after about a minute
+without one the call ends the same way, except when the other app is an older one that
+never sends any. This is what ends a call whose other side hung up after the server
+restarted. When the Authority sees the account's last connection close, it still ends
+the call for the other side at once, as above. A direct call from browser to browser
+does not depend on this. Multi-device P2P negotiation still has its separate legacy
+boundary; this does not claim a generalized multi-device P2P engine.
 
 Sidebar subscribe/unsubscribe now use the same call owners (an explicit
 listen-only join option), not raw presence commands with roster-triggered media.
