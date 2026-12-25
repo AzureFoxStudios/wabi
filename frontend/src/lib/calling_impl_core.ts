@@ -123,6 +123,7 @@ import {
 	type Call,
 	type ScreenShare,
 	type GroupCallRingingTarget,
+	type IncomingCall,
 	type CallConnectionDiagnostics,
 	type ConnectionLifecycleState,
 	type PeerConnectionState,
@@ -2775,7 +2776,7 @@ export async function answerCall(
 	if (plan === null) {
 		// One side is direct-only and the other server-only. Connecting anyway
 		// would break one person's explicit choice, so say why instead.
-		socket.emit('call-reject', { callerId, reason: 'route_mismatch' });
+		decline(socket, ringing, callerId, { reason: 'route_mismatch' });
 		incomingCall.set(null);
 		callOfflineNotice.set(DIRECT_ROUTE_MISMATCH_NOTICE);
 		return null;
@@ -2899,11 +2900,13 @@ export async function answerCall(
 	} catch (error) {
 		endDirectRoute();
 		const out = liveSocket(socket);
-		if (out.connected) out.emit('call-reject', { callerId, reason: 'could_not_answer' });
+		// Without a connection it rings on for the caller, and here again with the next one.
+		if (out.connected) out.emit('call-reject', { callerId, ringId: ringing?.ringId, reason: 'could_not_answer' });
 		console.error('Error answering call:', error);
 		callOfflineNotice.set('Could not answer the call. Check your connection and try again.');
 		handleMediaError(error as DOMException, 'answering');
-		incomingCall.set(null);
+		// The caller can have given up and rung once more while the question for the microphone was open.
+		if (get(incomingCall)?.ringId === ringing?.ringId) incomingCall.set(null);
 		activeCallSessionId.set(null);
 		callSessionManager.unregister(directCallSessionKey(callerId));
 		void disconnectWabidbChannel(callerId);
@@ -2931,16 +2934,22 @@ export async function answerCall(
 	}
 }
 
-export function rejectCall(socket: Socket, callerId: string, options: { channelId?: string } = {}) {
-	if (options.channelId && groupCallRun?.channelId === options.channelId) {
-		socket.emit('group-call-leave', { channelId: options.channelId });
-		revokeGroupCall(options.channelId);
-	}
-	const ring = get(incomingCall);
-	const ringId = ring?.userId === callerId && ring.channelId === options.channelId ? ring.ringId : undefined;
+/** Say no to the call that rang here. */
+function decline(socket: Socket, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
+	const ringId = ring?.userId === callerId && ring.channelId === channelId ? ring.ringId : undefined;
 	// It can get lost: a connection that looks alive may be gone already. Then the next hello still lists the ring.
-	noteDecline(ringId);
-	liveSocket(socket).emit('call-reject', { callerId, channelId: options.channelId, ringId });
+	noteDecline(groupMembership.realm(), ringId);
+	liveSocket(socket).emit('call-reject', { callerId, channelId, ringId, reason });
+}
+
+export function rejectCall(socket: Socket, callerId: string, { channelId }: { channelId?: string } = {}) {
+	const ring = get(incomingCall);
+	if (channelId && groupCallRun?.channelId === channelId) {
+		// It was answered here a moment ago. Leaving it takes the ring away.
+		socket.emit('group-call-leave', { channelId });
+		revokeGroupCall(channelId);
+	}
+	decline(socket, ring, callerId, { channelId });
 	incomingCall.set(null);
 }
 
