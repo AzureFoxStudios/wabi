@@ -1247,6 +1247,7 @@
     "click_forward": "click to bring it forward",
     "move_hint": "Arrow keys move this window. Shift and arrow keys resize it.",
     "window": "Open in its own window",
+    "files_left": "The files you chose in the other window did not move along. Choose them again here.",
     "window_failed": "The window could not be opened. If your browser blocked it, allow pop-ups for this site and try again.",
     "pin": "Pin",
     "unpin": "Unpin",
@@ -7923,6 +7924,8 @@
     "unreachable": "The main window did not answer. This window needs it to stay signed in.",
     "try_again": "Try again",
     "close": "Close window",
+    "close_title": "Close this window?",
+    "close_text": "What you typed here is not sent and will be lost. To keep it, put the panel back beside the page instead.",
     "no_permission": "This panel is not available to your account.",
     "stopped_title": "This window has stopped"
   },

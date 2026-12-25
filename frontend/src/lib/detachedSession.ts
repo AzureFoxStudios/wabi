@@ -11,6 +11,7 @@ import { installAuthKeepAlive } from './authKeepAlive';
 import { getAuthToken, getRememberedWebAuthPair, onAuthSessionCleared, setAuthToken, setTemporaryGuestSession } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import type { NativeExportInput } from './workspaces/fileExportCore';
+import type { WindowDrafts } from './windowing/windowDrafts';
 import { closeSelf, connectToMain, tokenMark, type MainLink, type ToWindow } from './windowing/windowLink';
 
 /** Why this window stopped: the sign-in ended, the main window moved to another server, or it is gone. */
@@ -103,6 +104,20 @@ export function saveThroughMain(input: NativeExportInput): Promise<unknown> {
 	});
 }
 
+/** Set by the page: what is typed here, and how to close without asking about it. */
+let page: { typed: () => WindowDrafts | null; close: () => Promise<void> } | null = null;
+export function holdDrafts(from: NonNullable<typeof page>): () => void {
+	page = from;
+	return () => { if (page === from) page = null; };
+}
+
+/** The main window has this panel now. What is typed goes there first; then it says close again. */
+function closeForMain(line: MainLink, taken: boolean): void {
+	const drafts = taken ? null : page?.typed();
+	if (drafts) line.send({ type: 'drafts', id: line.id, drafts });
+	else void (page?.close ?? closeSelf)();
+}
+
 function endSession(server: string): void {
 	// This window's own copy only: what the browser or the system remembers belongs to the main window.
 	setAuthToken(null, server);
@@ -139,7 +154,7 @@ export async function startDetachedSession(server: string, panelId: string): Pro
 	link = await connectToMain((message) => {
 		if (message.type === 'token') waiting.get(message.request)?.(message);
 		else if (message.type === 'saving' || message.type === 'saved') saves.get(message.request)?.(message);
-		else if (message.type === 'close') void closeSelf();
+		else if (message.type === 'close') { if (link) closeForMain(link, message.taken === true); }
 		else if (message.type === 'elsewhere') stopFor('other_server');
 		else if (normalizeServerUrl(message.server) === base) endSession(base);
 	}, hello);

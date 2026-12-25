@@ -1247,6 +1247,7 @@
     "click_forward": "haz clic para traerlo al frente",
     "move_hint": "Las teclas de flecha mueven esta ventana. Mayús y las flechas cambian su tamaño.",
     "window": "Abrir en su propia ventana",
+    "files_left": "Los archivos que elegiste en la otra ventana no se movieron. Elígelos de nuevo aquí.",
     "window_failed": "No se pudo abrir la ventana. Si tu navegador la bloqueó, permite las ventanas emergentes de este sitio e inténtalo de nuevo.",
     "pin": "Fijar",
     "unpin": "Desfijar",
@@ -7923,6 +7924,8 @@
     "unreachable": "La ventana principal no respondió. Esta la necesita para mantener la sesión.",
     "try_again": "Reintentar",
     "close": "Cerrar ventana",
+    "close_title": "¿Cerrar esta ventana?",
+    "close_text": "Lo que escribiste aquí no se ha enviado y se perderá. Para conservarlo, devuelve el panel junto a la página.",
     "no_permission": "Este panel no está disponible para tu cuenta.",
     "stopped_title": "Esta ventana se ha detenido"
   },
