@@ -6559,6 +6559,7 @@
     "pending_failed": "No se pudo iniciar la conversación. No se envió nada. Inténtalo de nuevo en un momento.",
     "refused_guest": "Los invitados no pueden iniciar conversaciones privadas. Con una cuenta puedes escribir a las personas de aquí.",
     "refused_target": "Esta persona no puede recibir mensajes privados. Solo pueden los miembros registrados.",
+    "still_clearing": "Este chat todavía se está borrando. Inténtalo de nuevo en un momento.",
     "guest_text": "Las conversaciones privadas son para miembros registrados. Como invitado puedes participar en las salas.",
     "show": "Mostrar",
     "friends_requests_label": "{label}, {count} {noun} de amistad",

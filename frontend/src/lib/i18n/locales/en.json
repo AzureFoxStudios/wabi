@@ -6559,6 +6559,7 @@
     "pending_failed": "Couldn’t start the conversation. Nothing was sent. Try again in a moment.",
     "refused_guest": "Guests cannot start private conversations. With an account you can message people here.",
     "refused_target": "This person cannot receive private messages. Only registered members can.",
+    "still_clearing": "This chat is still being cleared. Try again in a moment.",
     "guest_text": "Private conversations are for registered members. As a guest you can take part in the rooms.",
     "show": "Show",
     "friends_requests_label": "{label}, {count} friend {noun}",

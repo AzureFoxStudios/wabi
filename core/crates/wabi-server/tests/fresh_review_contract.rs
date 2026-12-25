@@ -153,3 +153,41 @@ async fn a_save_begun_before_a_ban_is_not_carried_out_after_it() {
         }
     }
 }
+
+// ── A big private chat opened again while it is erased ──────────────────────
+
+/// The others get on in between, and the new chat holds nothing of the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_chat_that_is_being_erased_does_not_hold_everybody_up() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.bot).await;
+    for n in 0..800 { s.state.wdb.create_wiki_page(&dm, &format!("p{n}"), "b", s.anna, "", "", 0).await.unwrap(); }
+    let mut anna = s.socket(s.anna).await;
+    delete(&mut anna, &dm).await;
+    assert!(!s.state.wdb.list_wiki_pages(&dm).await.unwrap().is_empty(), "the erase was over too soon to tell");
+    let began = Instant::now();
+    let opening = async {
+        for _ in 0..60 {
+            let (event, answer) = open(&mut anna, s.bot).await;
+            if event == "dm-created" { return began.elapsed(); }
+            assert_eq!(answer["error"], "This chat is still being cleared. Try again in a moment.", "{answer}");
+            // With the id of the chat an app would show the chat instead of these words.
+            assert!(answer.get("channelId").is_none(), "{answer}");
+        }
+        panic!("it was never opened");
+    };
+    let others = async {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let asked = Instant::now();
+        let answer = s.call("POST", "/following/poll", s.outsider, json!({"channels": []})).await;
+        assert_eq!(answer.0, StatusCode::OK);
+        asked.elapsed()
+    };
+    let (opened, waited) = tokio::join!(opening, others);
+    assert!(waited * 3 < opened, "somebody else waited {waited:?} of {opened:?}");
+    assert!(s.state.wdb.list_wiki_pages(&dm).await.unwrap().is_empty());
+    let kept = s.state.wdb.create_wiki_page(&dm, "new", "b", s.anna, "", "", 0).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pages = s.state.wdb.list_wiki_pages(&dm).await.unwrap();
+    assert_eq!(pages.iter().map(|page| page.page_id.clone()).collect::<Vec<_>>(), [kept]);
+}
