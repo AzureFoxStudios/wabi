@@ -1197,6 +1197,7 @@
     "other_rooms": "Otras salas",
     "removed_by_moderator": "Un moderador te sacó de la sala de voz {room}.",
     "removed_by_moderator_unnamed": "Un moderador te sacó de la sala de voz.",
+    "ended_no_connection": "La llamada terminó: la conexión con el servidor no volvió.",
     "listen": "Escuchar",
     "join": "Unirse",
     "joining": "Uniéndose…",

@@ -319,10 +319,13 @@ function beginDirectRoute(socket: Socket, peerId: string, plan: DirectRoutePlan,
 	noteDirectRoute(plan.primary, false, plan.primary === 'p2p' ? 'direct_agreed' : 'server_agreed');
 }
 
+/** Goes up with the end of each direct call: work for an earlier one knows by it that it is too late. */
+let directCalls = 0;
 function endDirectRoute(): void {
+	directCalls++;
 	directRoutes.end();
 	directRouteContext = null;
-	relayMoveWaits = null;
+	stopRelayWait();
 }
 
 /**
@@ -348,14 +351,73 @@ export function handleDirectRouteChange(senderId: string, route: unknown): void 
 	if (directCallCurrent(senderId)) directRoutes.peerSwitched(senderId, route);
 }
 
-/** The direct way was lost while the connection to the server was gone too: move once it is back. */
-let relayMoveWaits: string | null = null;
-function finishRelayMove(socket: Socket): void {
-	const peerId = relayMoveWaits;
-	relayMoveWaits = null;
-	if (!peerId || !directCallCurrent(peerId) || directRoutes.routeFor(peerId) !== 'wabidb') return;
-	socket.emit('call-route-change', { targetId: peerId, route: 'wabidb' });
-	void moveDirectCallToRelay(peerId, false);
+/**
+ * The way of a direct call through the server waits for the connection to the server: it was lost with
+ * the earlier one, or the direct way was lost while there was none. It gets this long to come back.
+ */
+const RELAY_WAIT_MS = 45_000;
+const RELAY_RETRY_MS = 3_000;
+type RelayWait = {
+	peerId: string;
+	socket: Socket;
+	/** The call leaves its direct way, rather than coming back to the server. */
+	moves: boolean;
+	/** The connection it is being joined over now. */
+	over: Socket | null;
+	limit: ReturnType<typeof setTimeout>;
+};
+let relayWait: RelayWait | null = null;
+
+/** Whether sound goes from browser to browser now, whatever became of the relay. */
+function directWayOpen(peerId: string): boolean {
+	return peerConnections.get(getConnectionKey(peerId, 'call'))?.pc.connectionState === 'connected';
+}
+
+function waitForRelay(peerId: string, socket: Socket, moves = false): void {
+	if (relayWait) return;
+	if (!directWayOpen(peerId)) {
+		callSessionManager.markReconnecting(directCallSessionKey(peerId));
+		connectionState.set('reconnecting');
+	}
+	const expire = () => {
+		if (directWayOpen(peerId) && relayWait) relayWait.limit = setTimeout(expire, RELAY_WAIT_MS);
+		else endLostDirectCall(peerId, 'calls.ended_no_connection');
+	};
+	relayWait = { peerId, socket, moves, over: null, limit: setTimeout(expire, RELAY_WAIT_MS) };
+}
+
+function stopRelayWait(): void {
+	clearTimeout(relayWait?.limit);
+	relayWait = null;
+}
+
+/** The connection to the server is gone, and with it the way of a direct call that goes through it. */
+function suspendDirectRelay(socket: Socket): void {
+	const peerId = directCallPeer();
+	if (!peerId) return;
+	if (!relayWait && callSessionManager.get(directCallSessionKey(peerId))?.transport !== 'wabidb') return;
+	void disconnectWabidbChannel(peerId, { notifyServer: false });
+	waitForRelay(peerId, socket);
+	if (relayWait) relayWait.over = null;
+}
+
+/** Over this connection, if a direct call waits for its way through the server. */
+function resumeDirectRelay(socket: Socket): void {
+	const wait = relayWait;
+	if (!wait || !socket.connected || wait.over === socket || serverOf(socket) !== serverOf(wait.socket)) return;
+	wait.over = socket;
+	// That the call left its direct way may have been lost with the earlier connection.
+	if (directRoutes.planFor(wait.peerId)?.primary === 'p2p') socket.emit('call-route-change', { targetId: wait.peerId, route: 'wabidb' });
+	if (wait.moves) void moveDirectCallToRelay(wait.peerId, false);
+	else void joinDirectRelay(wait.peerId, socket);
+}
+
+/** The microphone and the camera are off after this, and the other side hears of it. */
+function endLostDirectCall(peerId: string, reason: string): void {
+	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
+	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
+	if (socket) sayCallIsOver(socket, 'call-end', { participants: [peerId] });
+	handleDirectCallFailure(peerId, 'error', get(_)(reason));
 }
 
 /**
@@ -365,33 +427,36 @@ function finishRelayMove(socket: Socket): void {
  */
 async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<void> {
 	const context = directRouteContext;
-	if (!context) return;
-	const { displayName } = context;
+	if (!context || !directCallCurrent(peerId)) return;
 	const socket = liveSocket(context.socket);
-	if (!socket.connected) { relayMoveWaits = directCallCurrent(peerId) ? peerId : null; return; } // finishRelayMove does it
-	const socketId = socket.id;
-	const current = () => directRouteContext === context && directCallCurrent(peerId) &&
-		directRoutes.routeFor(peerId) === 'wabidb' && socket.connected && socket.id === socketId;
-	/** The server connection went away in the middle: try once more over the next one, now or when it comes. */
-	const interrupted = () => {
-		if (directRouteContext !== context || !directCallCurrent(peerId) || directRoutes.routeFor(peerId) !== 'wabidb') return;
-		relayMoveWaits = peerId;
-		const next = liveSocket(context.socket);
-		if (next.connected && (next !== socket || next.id !== socketId)) finishRelayMove(next);
-	};
-	if (!current()) return;
+	if (!socket.connected) return waitForRelay(peerId, context.socket, true); // resumeDirectRelay does it
 	console.warn(`[Calling] Direct route unavailable (${byPeer ? 'the other side moved' : 'no direct connection'}); continuing through the server relay`);
 	cleanupPeerConnection(getConnectionKey(peerId, 'call'));
 	noteDirectRoute('wabidb', true, 'fallback_wabidb_after_p2p');
 	connectionState.set('connecting');
 	pushVoiceChannelNotice('Direct connection unavailable. This call now goes through the server.');
+	await joinDirectRelay(peerId, socket);
+}
+
+/** Connects a running direct call through the server, with the microphone and camera as they are. */
+async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
+	const call = directCalls, socketId = socket.id;
+	const sameCall = () => directCalls === call && directCallCurrent(peerId) && directRoutes.routeFor(peerId) !== 'p2p';
+	const current = () => sameCall() && socket.connected && socket.id === socketId;
+	/** The server connection went away in the middle: go on over the next one, now or when it comes. */
+	const interrupted = () => {
+		if (!sameCall()) return;
+		waitForRelay(peerId, socket);
+		resumeDirectRelay(liveSocket(socket));
+	};
 	try {
-		await connectWabidbCall(socket, peerId, displayName, undefined, peerId);
+		await connectWabidbCall(socket, peerId, directRouteContext?.displayName ?? `${brandName} User`, undefined, peerId);
 		if (!current()) return interrupted();
+		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		const stream = get(localStream);
 		const cameraTracks = stream?.getVideoTracks() ?? [];
-		if (get(isVideoOff) || cameraTracks.length === 0) return;
+		if (get(isVideoOff) || cameraTracks.length === 0 || peerConnections.has(getConnectionKey(peerId, 'call'))) return;
 		const started = wabidbVideoTransportLive(peerId) && await wabidbStartVideo(
 			'camera', new MediaStream(cameraTracks.map(track => track.clone())), peerId, current
 		).catch(() => false);
@@ -401,6 +466,17 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 		pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
 	} catch (error) {
 		if (!current()) return interrupted();
+		const wait = relayWait;
+		if (wait) {
+			// After a restart everybody comes back at once and some are refused: ask again a little later.
+			console.warn('[Calling] The relay did not let this call in yet:', error);
+			setTimeout(() => {
+				if (relayWait !== wait || wait.over !== socket) return;
+				wait.over = null;
+				resumeDirectRelay(liveSocket(socket));
+			}, RELAY_RETRY_MS);
+			return;
+		}
 		console.error('[Calling] Relay fallback failed:', error);
 		await disconnectWabidbChannel(peerId).catch(() => {});
 		if (!current()) return;
@@ -574,8 +650,8 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 }
 
 registerCallSocketOwner({
-	disconnected: socket => { suspendGroupCall(socket); suspendVoiceCalls(socket); },
-	initialized: async socket => { sayWhatIsOver(socket); repeatDirectWords(socket); finishRelayMove(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
+	disconnected: socket => { suspendDirectRelay(socket); suspendGroupCall(socket); suspendVoiceCalls(socket); },
+	initialized: async socket => { sayWhatIsOver(socket); repeatDirectWords(socket); resumeDirectRelay(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
 });
 
 initLivekitDeps({

@@ -1197,6 +1197,7 @@
     "other_rooms": "Other rooms",
     "removed_by_moderator": "A moderator removed you from the voice room {room}.",
     "removed_by_moderator_unnamed": "A moderator removed you from the voice room.",
+    "ended_no_connection": "The call ended: the connection to the server did not come back.",
     "listen": "Listen",
     "join": "Join",
     "joining": "Joining…",

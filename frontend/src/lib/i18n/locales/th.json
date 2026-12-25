@@ -1197,6 +1197,7 @@
     "other_rooms": "ห้องอื่น",
     "removed_by_moderator": "ผู้ดูแลนำคุณออกจากห้องเสียง {room}",
     "removed_by_moderator_unnamed": "ผู้ดูแลนำคุณออกจากห้องเสียง",
+    "ended_no_connection": "สายสิ้นสุดแล้ว: การเชื่อมต่อกับเซิร์ฟเวอร์ไม่กลับมา",
     "listen": "ฟัง",
     "join": "เข้าร่วม",
     "joining": "กำลังเข้าร่วม…",
