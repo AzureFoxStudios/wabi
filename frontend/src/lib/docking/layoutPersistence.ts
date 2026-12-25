@@ -82,17 +82,17 @@ async function mergeOnce(token: string, slot: string, value: unknown): Promise<b
 	let container: Record<string, unknown> = {};
 	try {
 		const res = await fetch(layoutApiUrl(), { headers });
-		if (res.ok) {
-			const body = (await res.json()) as { layoutJson?: string | null };
-			if (body?.layoutJson) {
-				const parsed = JSON.parse(body.layoutJson) as unknown;
-				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-					container = parsed as Record<string, unknown>;
-				}
+		// Without what the server has, a write would throw the other slots away.
+		if (!res.ok) return false;
+		const body = (await res.json()) as { layoutJson?: string | null };
+		if (body?.layoutJson) {
+			const parsed = JSON.parse(body.layoutJson) as unknown;
+			if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+				container = parsed as Record<string, unknown>;
 			}
 		}
 	} catch {
-		// start from an empty container; server tolerates partial containers
+		return false;
 	}
 	container[slot] = value;
 	try {

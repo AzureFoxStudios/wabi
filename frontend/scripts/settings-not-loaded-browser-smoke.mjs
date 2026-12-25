@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { skipOwnerSetup } from './smoke-shell.mjs';
+import { openSettings, skipOwnerSetup } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const RULE = { id: 'fixture-rule', enabled: true, name: 'Fixture rule', pattern: 'spoiler', match: 'contains', caseSensitive: false, action: 'flag', timeoutMinutes: 10, reason: null };
@@ -60,6 +60,43 @@ try {
 	const { policy } = await stored('/server-center/safety');
 	assert.equal(policy.enabled, false);
 	assert.equal(policy.rules[0].name, 'Fixture rule');
+
+	// Alerts while the app is closed: turning off calls leaves the choice about private messages alone.
+	await store('POST', '/server-center/rules/ack', { revision: (await stored('/server-center/rules')).rules.revision });
+	await store('PUT', '/push/preferences', { directMessages: false, calls: true });
+	const phone = await app.device();
+	await phone.addInitScript(() => {
+		Object.defineProperty(window.Notification, 'permission', { get: () => 'granted' });
+		Object.defineProperty(navigator, 'serviceWorker', { value: Object.assign(new EventTarget(), {
+			controller: null, register: () => new Promise(() => {}), getRegistration: async () => undefined, getRegistrations: async () => [],
+			ready: Promise.resolve({ pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example.test/fixture' }) } })
+		}) });
+	});
+	await phone.route('**/api/push/device-status', (route) => route.fulfill({ json: { registered: true, eligible: true } }));
+	await phone.route('**/api/push/preferences', (route) => route.request().method() === 'GET' ? route.fulfill({ status: 503, json: {} }) : route.continue());
+	await phone.route('**/api/server-center/role-holders', (route) => route.fulfill({ status: 503, json: {} }));
+	const alerts = await app.tab(phone, owner);
+	const settings = await openSettings(alerts, 'Notifications');
+	await settings.getByRole('switch', { name: 'Incoming calls', exact: true }).click();
+	await settings.locator('[role="switch"][aria-labelledby="notif-push-calls-label"][aria-checked="false"]:enabled').waitFor();
+	assert.deepEqual(await stored('/push/preferences'), { directMessages: false, calls: false });
+	console.log('- alerts while the app is closed');
+
+	// Role reactions on a message: with the roles unread the empty list says nothing, so it cannot be saved.
+	await alerts.keyboard.press('Escape');
+	await settings.waitFor({ state: 'detached' });
+	await alerts.locator('[data-drop-anchor="channel"]', { hasText: 'general' }).first().click();
+	await alerts.locator('textarea, [contenteditable="true"]').first().click();
+	await alerts.keyboard.type('Pick a role');
+	await alerts.keyboard.press('Enter');
+	const message = alerts.locator('[data-message-id]', { hasText: 'Pick a role' }).first();
+	await message.waitFor();
+	await message.click({ button: 'right' });
+	await alerts.getByText('Role reactions…', { exact: true }).click();
+	const dialog = alerts.getByRole('dialog').filter({ hasText: 'Role reactions' });
+	await dialog.waitFor();
+	assert.equal(await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true, 'role reactions');
+	console.log('- role reactions');
 	console.log('settings not loaded smoke passed');
 } catch (error) {
 	await app.failed();
