@@ -325,7 +325,8 @@ export function sortChannelsByPosition(channels: Channel[]): Channel[] {
 }
 
 export type MixedRootItem =
-	| { kind: 'folder'; id: string; channel: Channel; children: Channel[] }
+	/** `within`: the folders this one stands in, the nearest first. */
+	| { kind: 'folder'; id: string; channel: Channel; children: Channel[]; within: string[] }
 	| { kind: 'channel'; id: string; channel: Channel; isReceptionPinned?: boolean };
 
 /** One root list: folders and uncategorized channels share the same position space. */
@@ -348,6 +349,14 @@ export function buildMixedRoot(all: Channel[], sidebarChannels: Channel[]): Mixe
 		}
 	}
 
+	const parentOf = new Map(folders.map((folder) => [folder.id, folder.parentId]));
+	const foldersAround = (id: string): string[] => {
+		const around: string[] = [];
+		// A loop in the parents ends the walk, not the app.
+		for (let up = parentOf.get(id); up && parentOf.has(up) && up !== id && !around.includes(up); up = parentOf.get(up)) around.push(up);
+		return around;
+	};
+
 	const reception = all.find((channel) => (channel.type as string | undefined) === 'reception');
 	const mixed: MixedRootItem[] = [
 		...(reception
@@ -364,7 +373,8 @@ export function buildMixedRoot(all: Channel[], sidebarChannels: Channel[]): Mixe
 			kind: 'folder' as const,
 			id: folder.id,
 			channel: folder,
-			children: sortChannelsByPosition(childrenByFolder.get(folder.id) ?? [])
+			children: sortChannelsByPosition(childrenByFolder.get(folder.id) ?? []),
+			within: foldersAround(folder.id)
 		})),
 		...sortChannelsByPosition(uncategorized).map((channel) => ({
 			kind: 'channel' as const,
@@ -378,6 +388,11 @@ export function buildMixedRoot(all: Channel[], sidebarChannels: Channel[]): Mixe
 			(a.channel.position ?? 999) - (b.channel.position ?? 999) ||
 			a.channel.name.localeCompare(b.channel.name)
 	);
+}
+
+/** Without the folders that stand in a folder that is folded away. */
+export function unfoldedRoot(items: MixedRootItem[], collapsed: ReadonlySet<string>): MixedRootItem[] {
+	return items.filter((item) => item.kind !== 'folder' || !item.within.some((folder) => collapsed.has(folder)));
 }
 
 export function filterMixedRoot(items: MixedRootItem[], query: string): MixedRootItem[] {

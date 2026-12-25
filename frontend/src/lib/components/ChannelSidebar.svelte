@@ -62,6 +62,7 @@
 	import UnifiedChannelList from './sidebar/UnifiedChannelList.svelte';
 	import {
 		buildMixedRoot,
+		unfoldedRoot,
 		channelNoun,
 		communityUnreadIds,
 		deleteConfirmCopy,
@@ -1350,8 +1351,8 @@
 		</div>
 		{#if isTextSectionExpanded}
 		<div class="section-body" bind:this={channelSectionEl} transition:slide={sectionSlideParams}>
-	{#each mixedRootItems as item (item.id)}
-		<div class="mixed-root-item" animate:flip={rootFlipParams}>
+	{#each unfoldedRoot(mixedRootItems, collapsedCategories) as item (item.id)}
+		<div class="mixed-root-item" style:--folder-depth={item.kind === 'folder' ? Math.min(item.within.length, 3) : 0} animate:flip={rootFlipParams}>
 		{#if item.kind === 'folder'}
 		<div
 			class="category-row"

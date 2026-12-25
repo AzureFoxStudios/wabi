@@ -407,6 +407,10 @@
 }
 
 /* ---------- folders: 28px disclosure rows with a kicker-style name ---------- */
+/* A folder inside a folder stands 12px further in, like the rooms of a folder. */
+:root .channel-sidebar:not(.compact) .mixed-root-item {
+	padding-left: calc(var(--folder-depth, 0) * 12px);
+}
 :root .channel-sidebar .category-row {
 	margin: 6px 8px 0;
 	border-radius: var(--radius-md);

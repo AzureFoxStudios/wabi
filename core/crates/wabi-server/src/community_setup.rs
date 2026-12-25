@@ -205,10 +205,13 @@ pub struct Remark {
     pub code: &'static str,
     pub path: String,
     pub message: String,
+    /// The rooms or roles a warning is about, for an app that says it in its own words.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 fn remark(code: &'static str, path: impl Into<String>, message: impl Into<String>) -> Remark {
-    Remark { code, path: path.into(), message: message.into() }
+    Remark { code, path: path.into(), message: message.into(), names: Vec::new() }
 }
 
 /// What the server has already, as far as a blueprint can clash with it.
@@ -426,7 +429,8 @@ fn warn(roles: &[BlueprintRole], rooms: &[PlannedRoom], existing: &Existing, war
     let by_key: HashMap<&str, &PlannedRoom> = rooms.iter().map(|room| (room.key.as_str(), room)).collect();
     let stands_in = |room: &PlannedRoom| room.parent.as_deref().and_then(|key| by_key.get(key).copied());
     let mut say = |code, path: &str, names: Vec<&str>, message: &dyn Fn(&str) -> String| {
-        if !names.is_empty() { warnings.push(remark(code, path, message(&list(&names)))); }
+        if names.is_empty() { return; }
+        warnings.push(Remark { names: names.iter().map(|name| name.to_string()).collect(), ..remark(code, path, message(&list(&names))) });
     };
     let folder_shows = rooms.iter().filter(|folder| folder.kind == RoomKind::Folder).filter(|folder| {
         let mut within = rooms.iter().filter(|room| room.kind != RoomKind::Folder && {

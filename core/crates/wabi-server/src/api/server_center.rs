@@ -1314,8 +1314,12 @@ async fn put_community_roles(
     if let Err(error) = validate_server_center_data(&candidate) {
         return json_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
+    let mut gone = Vec::new();
     for channel_id in candidate.channel_community_roles.keys() {
         match state.wdb.get_channel(channel_id).await {
+            // The role editor sends back every entry it was given, so that a room its
+            // app does not list keeps its role. One that was deleted needs none.
+            Ok(None) if channel_id.starts_with("ch_") => { gone.push(channel_id.clone()); continue; }
             Ok(Some(channel)) if can_be_gated(channel.channel_kind) => {}
             Ok(_) => return json_error(StatusCode::BAD_REQUEST, "A selected room cannot require a role"),
             Err(error) => { tracing::error!(%error, "community role room lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access could not be checked"); }
@@ -1324,6 +1328,7 @@ async fn put_community_roles(
             return json_error(StatusCode::BAD_REQUEST, "Staff-only rooms cannot also require a listed role");
         }
     }
+    candidate.channel_community_roles.retain(|room, _| !gone.contains(room));
     let affected: std::collections::HashSet<String> = guard.data.channel_community_roles.keys()
         .chain(candidate.channel_community_roles.keys()).cloned().collect();
     let before = std::mem::replace(&mut guard.data, candidate);

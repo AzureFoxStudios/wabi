@@ -63,6 +63,7 @@
 	import MemberAiPlacementRow from './admin/MemberAiPlacementRow.svelte';
 	import BotSurfaceLimitsRow from './admin/BotSurfaceLimitsRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
+	import CommunitySetupPanel from './admin/CommunitySetupPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
 	import CompressionPanel from './admin/CompressionPanel.svelte';
@@ -941,6 +942,7 @@
 			{customChannels}
 			onOpenChannel={openAdminChannel}
 		/>
+		{#if $currentUser?.highestRole === 'owner'}<CommunitySetupPanel />{/if}
 	{/if}
 {:else if section === 'ai'}
 	{#if canManageRoles}

@@ -20,6 +20,8 @@ export interface ListedRole {
 	description: string;
 	/** Members may give themselves this role in Welcome; otherwise only staff give it. */
 	selfAssignable: boolean;
+	/** Its name and holders are shown only to its holders and to staff. */
+	hidden: boolean;
 }
 
 export const listedRoles = writable<ListedRole[]>([]);
@@ -35,7 +37,8 @@ export function normalizeListedRoles(raw: unknown): ListedRole[] {
 			name: typeof role.name === 'string' ? role.name : '',
 			description: typeof role.description === 'string' ? role.description : '',
 			// A server from before the flag sends none: all its roles were self-chosen.
-			selfAssignable: role.selfAssignable !== false
+			selfAssignable: role.selfAssignable !== false,
+			hidden: role.hidden === true
 		}));
 }
 

@@ -56,8 +56,11 @@ CI runs `python3 scripts/check-runtime-files.py` against tracked pathnames. It r
 `channel_access.rs` is shared by REST content and Socket.IO channel helpers.
 Channel existence and persisted `channel_members` determine access; DM-like
 ID strings cannot create membership. Both `Dm` and `GroupDm` have no server
-owner/admin override. Ordinary channels retain the existing admin override;
-there is no persisted ordinary-channel private/min-role policy today.
+owner/admin override. Ordinary channels retain the existing admin override.
+An ordinary channel can ask for a lowest staff rank or for one listed role
+(`server_center.json`; [ROLES.md](architecture/ROLES.md)). A room that a
+community set-up has not opened yet is closed to everybody
+([COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md)).
 
 - Authenticated channel discovery lists ordinary channels and only the caller's
   conversations. Discovery does not grant content access. Self-join is available

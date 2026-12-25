@@ -294,6 +294,10 @@ The follow-up Shared notes feature writes `conversation_notes.json` beside the W
 
 The sidecar holds readable note text for server-readable rooms and signed ciphertext envelopes for experimental encrypted rooms. Treat it and its backups as sensitive. A missing sidecar means no saved shared notes; an unreadable or damaged sidecar is preserved and note operations fail closed rather than silently replacing it. If recovery is needed, keep the damaged file for diagnosis and restore `conversation_notes.json` from a matching stopped backup with the corresponding WabiDB and `e2ee_state.json` state. Recipients still need their client-owned keys to decrypt encrypted notes. Removing a note or room from the live server does not erase earlier backups.
 
+## An unfinished community set-up
+
+On the branch `claude/community-blueprints` only. `community_setup.json` holds the plan of a set-up while it is built. Keep it with the matching database. Rooms that were made and not opened yet are closed to everybody, also after a restore; Admin › Channels offers to go on or to take them back. An older server does not know that they are closed, and does not start when the server has more than 16 listed roles: finish or take back a set-up, and use the backup from before the update, before you go back to an older version.
+
 ## Choices about private chats
 
 On the branch `claude/bold-pasteur-gfch5s` only. Three small files in the data directory hold what people chose about their DMs and groups. None of them holds message text, but `conversation_hidden.json` shows who had a DM with whom, so treat it and its backups as private. Keep all three with the matching database.

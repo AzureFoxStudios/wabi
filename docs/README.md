@@ -15,7 +15,8 @@ The product is deliberately **not a federated network**: one client may know man
 | Reviewing privacy expectations | [PRIVACY_STANCE.md](PRIVACY_STANCE.md) |
 | Reviewing auth/admin security | [SECURITY-MODEL.md](SECURITY-MODEL.md) |
 | Contributing code | [architecture/overview.md](architecture/overview.md), then `../AGENTS.md` |
-| Working on WabiDB | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
+| Working on WabiDB | [architecture/COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md) | Building a community from a plan: format, routes, order of the steps (branch only) |
+| [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
 
 **Status vocabulary:** `Available` means integrated with a real runtime path; `Optional` needs explicit configuration/helper software; `Experimental` is not a production guarantee; `Planned` is design/branch work only. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 

@@ -23,7 +23,9 @@ Rules:
   - Bots and AI connections never contribute there, the owner's own included.
 - An account has one vote on a forum post (on the audit branch only). All AI accounts of one member together count as one more, and in a human space no AI vote counts.
   - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
-- Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
+- Signed-in members can see who holds which role (the profile card lists them). Guests cannot. A role that staff give can be **hidden** (branch `claude/community-blueprints` only): its name and holders are then shown only to its holders and to moderators, admins and the owner.
+- A **folder** can need a role or a staff minimum too (same branch). That decides who sees the folder and its name. It is not passed on to the rooms in it: each room keeps its own.
+- A server has at most 256 listed roles and a person holds at most 64 (16 and 16 before that branch).
 
 ## Admins can act on other admins
 
@@ -168,7 +170,7 @@ Staff can link emoji on a message to listed roles (message menu, "Role reactions
 
 Listed roles were introduced as "community roles", and storage keeps that name so existing servers and older apps keep working. Only the wording changed.
 
-- `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
+- `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`, `hidden`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
 - `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value. A PUT that leaves out a role held by the owner, or by an account the caller does not strictly outrank (other than the caller), is refused with 403 unless the caller is the owner. So is a PUT that would drop role reactions (by removing a linked role or making it staff-given) from a message the caller could not set them on.
 - `PUT /api/server-center/reception/roles` (a member, for themselves): only self-pickable roles; roles staff gave are kept whatever the request says.
 - `PUT /api/server-center/members/{userId}/roles` (admins): set the listed roles of the caller or of an account the caller strictly outranks.
