@@ -268,19 +268,22 @@ export function callWalk(lab, mode) {
 		quiet: (one, why) => state(one, { inCall: false, session: null, incoming: null, outgoing: null, microphone: 0, others: [] }, why),
 		ringing: (one, from) => until(`${one.name} hears it ring`, async () => (await one.state()).incoming === from.stable),
 		decline: (one) => one.incoming.getByRole('button', { name: 'Decline' }).click(),
-		/** The connection of somebody breaks and the app makes a new one. In between they decline what rings, if asked.
+		/** The connection of somebody breaks and the app makes a new one. They decline what rings, if asked: in between
+		 *  ('away'), or before the app has noticed, so that it is lost on the way ('lost').
 		 *  Returns how often the ringing stopped. */
-		reconnects: (one, { declines = false } = {}) => one.page.evaluate(async (declines) => {
+		reconnects: (one, { declines } = {}) => one.page.evaluate(async (declines) => {
 			const { getSocket } = await import('/src/lib/socketConnection.ts'), { groupMembership } = await import('/src/lib/groupAccess.ts');
 			let pauses = 0;
 			const stop = (await import('/src/lib/calling.ts')).incomingCall.subscribe((ring) => { if (!ring) pauses++; });
 			const old = getSocket(), end = Date.now() + 15_000;
+			const decline = () => document.querySelector('.incoming-call-modal .reject-btn').click();
+			if (declines === 'lost') { old.io.engine.write = () => {}; decline(); }
 			old.io.engine.close();
 			while (old.connected) {
 				if (Date.now() > end) throw new Error('the connection did not break');
 				await new Promise((resolve) => setTimeout(resolve));
 			}
-			if (declines) document.querySelector('.incoming-call-modal .reject-btn').click();
+			if (declines === 'away') decline();
 			while (!(getSocket() !== old && getSocket()?.connected && groupMembership.ready())) {
 				if (Date.now() > end) throw new Error('no new connection');
 				await new Promise((resolve) => setTimeout(resolve, 50));

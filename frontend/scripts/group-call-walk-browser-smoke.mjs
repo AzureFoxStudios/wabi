@@ -44,14 +44,20 @@ try {
 		await start(ann);
 		for (const one of [bob, cat, dan]) await ringing(one, ann);
 		assert.equal(await reconnects(bob), 0, 'the ringing paused');
-		await reconnects(cat, { declines: true });
+		await reconnects(cat, { declines: 'away' });
 		await ringing(bob, ann); await quiet(cat, 'after declining without a connection');
 		await until('ann sees that cat declined', () => ann.page.evaluate(async (cat) => {
 			let left; (await import('/src/lib/calling.ts')).groupCallRingingTargets.subscribe((targets) => { left = targets.map((target) => target.stableUserId); })();
 			return !left.includes(cat) || left;
 		}, cat.stable));
 		await bob.answer(); await inCall(bob, 'after answering over a new connection'); await ann.hearsInGroup(bob, true, 'after bob answered over a new connection');
-		await decline(dan); await bob.hangUp(); await ann.hangUp(); await lab.ended(ann, bob);
+		await reconnects(dan, { declines: 'lost' });
+		await until('ann sees that dan declined', () => ann.page.evaluate(async () => {
+			let left; (await import('/src/lib/calling.ts')).groupCallRingingTargets.subscribe((targets) => { left = targets.length; })();
+			return !left || left;
+		}));
+		await quiet(dan, 'after a decline that was lost on the way');
+		await bob.hangUp(); await ann.hangUp(); await lab.ended(ann, bob);
 	});
 	await step('somebody leaves while another one is still asked for the microphone: they do not come back on screen', async () => {
 		await start(ann);

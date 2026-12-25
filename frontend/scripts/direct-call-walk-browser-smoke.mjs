@@ -237,14 +237,19 @@ try {
 		await ann.hangUp(); await lab.ended(ann, bob);
 		await tab.context.close(); await late.context.close();
 	});
-	await step('declined while the connection is away: the caller is told, and it does not ring again', async () => {
-		const tab = await secondTab(bob);
-		await ann.ring(bob); await ringing(bob, ann); await ringing(tab, ann);
-		await reconnects(bob, { declines: true });
-		await state(ann, { notice: /declined/ }, 'after bob declined without a connection');
-		await lab.ended(ann); await quiet(bob, 'after declining without a connection'); await quiet(tab, 'after bob declined');
-		await tab.context.close();
-	});
+	for (const [declines, when] of [['away', 'while the connection is away'], ['lost', 'on a connection that is gone, which the app has not noticed yet']]) {
+		await step(`declined ${when}: the caller is told, and it does not ring again`, async () => {
+			const tab = await secondTab(bob);
+			await ann.ring(bob); await ringing(bob, ann); await ringing(tab, ann);
+			await reconnects(bob, { declines });
+			await state(ann, { notice: /declined/ }, `after bob declined ${when}`);
+			await lab.ended(ann); await quiet(bob, `after declining ${when}`); await quiet(tab, 'after bob declined');
+			// The next call of the same person rings.
+			await ann.ring(bob); await ringing(bob, ann); await ringing(tab, ann);
+			await decline(bob); await lab.ended(ann); await quiet(tab, 'after bob declined the next call');
+			await tab.context.close();
+		});
+	}
 	await step('a guest answers a member, and cannot call', async () => {
 		const open = await lab.api('/admin/policies/auth_policy', { token: ann.account.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } });
 		assert.equal(open.status, 200, 'the owner lets guests in');
