@@ -9,7 +9,7 @@ The [instance recovery inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md
 
 ## Lost password of the owner
 
-On the audit branch, not in `main`.
+In `main` since 24 December 2026.
 
 **Before it happens:** open Admin › People, "Your recovery codes", and press "Make recovery codes" (it asks for your password). You get five codes, shown only once. Print them or put the file on a USB stick, away from the computer you use Wabi on. Whoever has one can take over the server. Making new codes ends all older ones, so do that when a sheet is lost or was seen by somebody else. The page shows how many are unused.
 
@@ -44,13 +44,13 @@ For a normal Docker/Podman deployment, the important host paths are:
 | `plugins/` | Installed runtime plugin packages/configuration if plugin mode is used |
 | optional helper config/certs | TURN, reverse-proxy, tunnel, or other operator-managed files needed by your deployment |
 
-The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file. The version that is live on 23 December 2026 starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)). The audit branch refuses to start instead: see [the wrong root key](#the-wrong-root-key).
+The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file. The version that is live on 23 December 2026 starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)). Since 24 December 2026 `main` refuses to start instead: see [the wrong root key](#the-wrong-root-key).
 
 JWT material is also sensitive. Losing/rotating it is primarily a session/login problem; losing the WabiDB root key is a data-recovery problem. Release builds refuse the known development JWT default and signing keys shorter than 32 bytes, including persisted files and legacy `JWT_SECRET` overrides. Configure a strong random `WABI_JWT_KEY` explicitly when upgrading such an installation; keys are never silently replaced. A signing-key change invalidates existing sessions. First-boot secret publication uses a permanent advisory publication lock and atomically publishes complete synced bytes, including on filesystems without hard-link support.
 
 ### The wrong root key
 
-*On the audit branch only, 23 December 2026.*
+*In `main` since 24 December 2026 (built 23 December 2026).*
 
 Everything in the database is locked with one key: the file `wabidb/root_key` in the data folder, or the line `WABIDB_ROOT_KEY` in `.env`, which wins. At every start, before anything is written, Wabi tries the key on the newest, a middle and the first stored entry. When the key opens none of them and none of up to 64 more, Wabi does not start and says that this is not the key of this data, where the key came from, and what to do. It never prints a key and changes nothing in the database. One damaged entry does not switch the check off; only when too few entries can be read to tell does Wabi start as before.
 
@@ -63,7 +63,7 @@ An empty server, damaged entries, entries set aside by quarantine and entries fr
 
 ### After a full disk
 
-*On the audit branch only, 23 December 2026.*
+*In `main` since 24 December 2026 (built 23 December 2026).*
 
 When the disk is full, Wabi may stop taking messages and changes. It then says so in the log, on the screen of the server (`docker logs`), every ten minutes, and in Admin › Overview under the server's health. Reading still works. **Make room, then restart the server.** It does not start writing again by itself: after a write that broke off half way only a new start can find out what reached the disk. Everything that was confirmed as saved is there after the restart.
 
@@ -71,7 +71,7 @@ Two mistakes around this moment were repaired. In older versions an entry writte
 
 ### A damaged small file
 
-*On the audit branch only, 23 December 2026.*
+*In `main` since 24 December 2026 (built 23 December 2026).*
 
 Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy and never switches something on. Admin › Rules overview names every damaged file to the owner and admins.
 
@@ -127,7 +127,7 @@ Include `channel_retention.json` in the stopped data-directory backup. It distin
 
 Include `server_center.json` in the stopped Authority data-directory backup. It stores community rules and acknowledgments, community role choices, moderation reports and actions, raid posture, and the minimal per-member pending-welcome marker. Restoring a stale copy can roll back rules acknowledgments, role access, moderation state, or first-visit progress. Restore it with the matching WabiDB and policy files; do not delete a damaged copy to make the server start.
 
-On the audit branch only (23 December 2026), not in `main` yet: the file also holds `ownerSetupPending`, whether the owner of a new server has not yet finished or skipped the first-time set-up. A copy made before that offers the set-up to the owner once more after a restore; skipping it changes nothing. A copy made afterwards, or by an older version, does not. **Going back to an older version:** it ignores the field and leaves it out at its next save, so after the next upgrade the set-up does not open by itself; the owner still finds it on Admin › Rules overview. No rule depends on it.
+In `main` since 24 December 2026 (built 23 December 2026): the file also holds `ownerSetupPending`, whether the owner of a new server has not yet finished or skipped the first-time set-up. A copy made before that offers the set-up to the owner once more after a restore; skipping it changes nothing. A copy made afterwards, or by an older version, does not. **Going back to an older version:** it ignores the field and leaves it out at its next save, so after the next upgrade the set-up does not open by itself; the owner still finds it on Admin › Rules overview. No rule depends on it.
 
 ## Admins-on-admins switch
 
@@ -135,13 +135,13 @@ On the audit branch only (23 December 2026), not in `main` yet: the file also ho
 
 ## Who may turn guest access on
 
-On the audit branch only (23 December 2026), not in `main` yet. `admin_policies.json` also holds `guest_access_opening` (`adminsMayOpen`, `changedBy`, `changedAt`): whether admins may let guests in. Only the owner may while the file or the setting is missing, or while either cannot be read. Restoring an older copy, or promoting an experimental standby, can bring "admins too" back. No startup log line names this setting: look at Admin › Rules overview after a restore.
+In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` also holds `guest_access_opening` (`adminsMayOpen`, `changedBy`, `changedAt`): whether admins may let guests in. Only the owner may while the file or the setting is missing, or while either cannot be read. Restoring an older copy, or promoting an experimental standby, can bring "admins too" back. No startup log line names this setting: look at Admin › Rules overview after a restore.
 
 **Going back to an older version:** it ignores the setting and keeps it in the file. Until the next upgrade **every admin can turn guest access on again**.
 
 ## Who handles reports, and the Reference Desk before sign-in
 
-On the branch `claude/bold-pasteur-gfch5s` only (22 December 2026), not in `main` yet. `admin_policies.json` can also hold two more settings, each with who changed it last and when:
+In `main` since 24 December 2026 (built 22 December 2026). `admin_policies.json` can also hold two more settings, each with who changed it last and when:
 
 | Setting | Nothing saved | File or value cannot be read |
 |---|---|---|
@@ -154,7 +154,7 @@ Restoring an older copy, or promoting an experimental standby, can bring an olde
 
 ## Who may add a call helper machine
 
-On the audit branch only (22 December 2026), not in `main` yet. `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
+In `main` since 24 December 2026 (built 22 December 2026). `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
 
 `node_registry.json` holds the paired machines and the pairing codes, and since then also who made each code. Restoring an older copy can bring back machines you removed and codes that were used or cancelled. Check the list of machines after a restore. A code from an old copy works for a day at most after it was made.
 
@@ -162,11 +162,11 @@ On the audit branch only (22 December 2026), not in `main` yet. `admin_policies.
 
 ## Private access devices
 
-`tailcat/keys.json` in the data directory holds the devices registered for private access and which of them are blocked. Without the file nobody has a device registered, and every block is gone. Restoring an older copy can bring back a device you forgot and lose a newer block. On the audit branch (22 December 2026, not in `main` yet) a damaged file is left as it is: only the owner's devices stay on while the server runs, no key can be changed, and after a start with the damaged file no device gets in until it is repaired. An older version reads a damaged file as an empty list and writes over it at the next change.
+`tailcat/keys.json` in the data directory holds the devices registered for private access and which of them are blocked. Without the file nobody has a device registered, and every block is gone. Restoring an older copy can bring back a device you forgot and lose a newer block. In `main` since 24 December 2026 (built 22 December 2026) a damaged file is left as it is: only the owner's devices stay on while the server runs, no key can be changed, and after a start with the damaged file no device gets in until it is repaired. An older version reads a damaged file as an empty list and writes over it at the next change.
 
 ## How safety rules treat admins
 
-On the branch `claude/bold-pasteur-gfch5s` only. `admin_policies.json` also holds the owner's choice under Admin › Safety rules, in the key `safety_rules_for_admins`: `{"mode", "changedBy", "changedAt"}`, where `mode` is `skip`, `block` or `full`.
+In `main` since 24 December 2026. `admin_policies.json` also holds the owner's choice under Admin › Safety rules, in the key `safety_rules_for_admins`: `{"mode", "changedBy", "changedAt"}`, where `mode` is `skip`, `block` or `full`.
 
 | Situation | What Wabi does |
 |---|---|
@@ -177,25 +177,25 @@ On the branch `claude/bold-pasteur-gfch5s` only. `admin_policies.json` also hold
 
 ## Bot download and room marking settings
 
-This part and the next are for a build with human spaces (22 December 2026, on the branch `claude/bold-pasteur-gfch5s`, not in `main` yet).
+This part and the next are for a build with human spaces (22 December 2026, in `main` since 24 December 2026).
 
 The same `admin_policies.json` holds two more owner settings: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy, or promoting an experimental standby, can turn either back on. No startup log line exists for them: check both after a restore.
 
 ## Pause of all bots
 
-The same `admin_policies.json` holds the owner's "Pause all bots" switch under the key `bots_paused`, on the audit branch and not in `main` yet. Bots run when the file or the setting is missing. Restoring an older copy, or promoting an experimental standby, can pause the bots or set them going again: check Admin › Channels after any restore. When the file cannot be read, or the saved value is malformed, every bot is refused; the pause check never refuses a person. While the whole file cannot be read the switch in Admin cannot be changed, because the server never writes over a file it cannot read: repair the file first. A malformed value alone is replaced when the owner resumes with the password. The server logs `bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)` at startup while bots are paused, and one warning when the file becomes unreadable.
+The same `admin_policies.json` holds the owner's "Pause all bots" switch under the key `bots_paused`, in `main` since 24 December 2026. Bots run when the file or the setting is missing. Restoring an older copy, or promoting an experimental standby, can pause the bots or set them going again: check Admin › Channels after any restore. When the file cannot be read, or the saved value is malformed, every bot is refused; the pause check never refuses a person. While the whole file cannot be read the switch in Admin cannot be changed, because the server never writes over a file it cannot read: repair the file first. A malformed value alone is replaced when the owner resumes with the password. The server logs `bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)` at startup while bots are paused, and one warning when the file becomes unreadable.
 
 ## Private chats in the bot log
 
-The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch and not in `main` yet: whether the bot activity log the owner reads keeps the ids of private chats. A missing or unreadable value means they are left out, also after an upgrade. Nothing is removed from `bot_audit.jsonl`. Restoring an older copy can bring the ids back: check Admin › Privacy after a restore.
+The same `admin_policies.json` can hold `bot_activity_log`, in `main` since 24 December 2026: whether the bot activity log the owner reads keeps the ids of private chats. A missing or unreadable value means they are left out, also after an upgrade. Nothing is removed from `bot_audit.jsonl`. Restoring an older copy can bring the ids back: check Admin › Privacy after a restore.
 
 ## AIs that answer each other
 
-On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` can hold two more owner settings: `bot_wake` (may AIs answer each other in rooms marked as an AI space, and may members' own AIs call the server's) and `ai_conversation_limits` (when they have to stop). With nothing saved AIs may answer each other, within the usual limits, and members' AIs may not call the server's. When the file or a value cannot be read they may not, and each limit is 1. Restoring an older copy can bring back older numbers, or turn a switch on again: check Server Center › AI after a restore. An older version of Wabi ignores both keys and keeps them in the file; there no AI answers another. Its Admin screen does not show them. A version that knows only the first switch of `bot_wake` drops the second when it saves, which turns it off. How far a conversation had come is never stored: after any restart a person has to call an AI again.
+In `main` since 24 December 2026. The same `admin_policies.json` can hold two more owner settings: `bot_wake` (may AIs answer each other in rooms marked as an AI space, and may members' own AIs call the server's) and `ai_conversation_limits` (when they have to stop). With nothing saved AIs may answer each other, within the usual limits, and members' AIs may not call the server's. When the file or a value cannot be read they may not, and each limit is 1. Restoring an older copy can bring back older numbers, or turn a switch on again: check Server Center › AI after a restore. An older version of Wabi ignores both keys and keeps them in the file; there no AI answers another. Its Admin screen does not show them. A version that knows only the first switch of `bot_wake` drops the second when it saves, which turns it off. How far a conversation had come is never stored: after any restart a person has to call an AI again.
 
 ## How much AIs write, and who pays for a bot
 
-On the audit branch only, not in `main`.
+In `main` since 24 December 2026.
 
 - `admin_policies.json` can hold `bot_surface_limits`: how many forum posts AIs may write in a row, and how many forum, wiki and card writes one AI may make in a minute in one room. Nothing saved means 10 and 20. When it cannot be read each is 1. An older version of Wabi ignores the key and keeps it in the file; there AIs are not limited outside chat.
 - `bot_ai_sponsors.json` in the data directory holds which member pays for which bot, and the Projects they shared it with. It holds account and room numbers, no names, keys or amounts.
@@ -218,7 +218,7 @@ On the audit branch only, not in `main`.
 
 ## Deleting channels, and look-alike names
 
-On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` holds two more settings that only the owner changes:
+In `main` since 24 December 2026. The same `admin_policies.json` holds two more settings that only the owner changes:
 
 | Key | Value that relaxes it | Missing, unreadable or damaged |
 |---|---|---|
@@ -234,7 +234,7 @@ On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` 
 
 `ai_connections.json` in the data directory holds the AI invites and hashes of their sign-ins. A missing file means no AI connections. A damaged one stops the start: restore it, or remove it, which ends every AI connection. An older copy can bring back an invite you removed since, but not its access if `bots.json` is newer: the bot of a removed invite is switched off there. Restore the two files together, and check Server Center › AI afterwards.
 
-**Going back to a version without whole-server invites** (they are on the branch `claude/bold-pasteur-gfch5s` only): nothing has to be changed first. The older server starts with the same file. Invites for one Project keep working. A whole-server invite is refused there: its AI gets no room and no new sign-in, because the older server takes it for an invite to a room that does not exist. It does not show in the older version's screens. The rooms its bot was let into are kept. After you upgrade again the invite works as before; an AI app that dropped its sign-in meanwhile has to sign in again. If you do not want that, remove the invite before you go back. Rehearsed on 22 December 2026 with two binaries and made-up data: this version, then the one from `d1e2701`, then this version again.
+**Going back to a version without whole-server invites** (they are in `main` since 24 December 2026): nothing has to be changed first. The older server starts with the same file. Invites for one Project keep working. A whole-server invite is refused there: its AI gets no room and no new sign-in, because the older server takes it for an invite to a room that does not exist. It does not show in the older version's screens. The rooms its bot was let into are kept. After you upgrade again the invite works as before; an AI app that dropped its sign-in meanwhile has to sign in again. If you do not want that, remove the invite before you go back. Rehearsed on 22 December 2026 with two binaries and made-up data: this version, then the one from `d1e2701`, then this version again.
 
 ## Guest picture settings
 
@@ -251,7 +251,7 @@ On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` 
 Two files in the data directory hold the rules of voice rooms. Keep them together.
 
 - `voice_policies.json`: capacity, focused audio, and how people come in (open, start muted, listen only).
-- `voice_listen_only_speakers.json`: who may still speak in a room while it is listen-only (`owner`, `admins` or `moderators`). On the branch `claude/bold-pasteur-gfch5s` only.
+- `voice_listen_only_speakers.json`: who may still speak in a room while it is listen-only (`owner`, `admins` or `moderators`). In `main` since 24 December 2026.
 
 What happens when something is missing or broken:
 
@@ -296,7 +296,7 @@ The sidecar holds readable note text for server-readable rooms and signed cipher
 
 ## Choices about private chats
 
-On the branch `claude/bold-pasteur-gfch5s` only. Three small files in the data directory hold what people chose about their DMs and groups. None of them holds message text, but `conversation_hidden.json` shows who had a DM with whom, so treat it and its backups as private. Keep all three with the matching database.
+In `main` since 24 December 2026. Three small files in the data directory hold what people chose about their DMs and groups. None of them holds message text, but `conversation_hidden.json` shows who had a DM with whom, so treat it and its backups as private. Keep all three with the matching database.
 
 | File | What it holds | Missing | Cannot be read |
 |---|---|---|---|
@@ -316,13 +316,13 @@ Include this sidecar in the **stopped** full data-directory backup. A WabiDB-onl
 
 ## Upload registry and revocations
 
-Include `upload_registry.json` in the stopped data-directory backup with the matching configured uploads directory. It contains upload ownership and revoked filenames. New revocation decisions also enter WabiDB events and are merged into the registry at Authority startup; upload metadata and bytes still need their matching stopped copy. A malformed registry blocks Authority startup. A missing registry also blocks startup when the uploads directory is nonempty, because the server cannot tell whether old upload URLs were revoked. An absent or empty uploads directory can start without a registry on a fresh installation. The registry is saved before the first upload writes a byte, so a new server that is stopped during that upload starts again (on the audit branch only; before, it refused).
+Include `upload_registry.json` in the stopped data-directory backup with the matching configured uploads directory. It contains upload ownership and revoked filenames. New revocation decisions also enter WabiDB events and are merged into the registry at Authority startup; upload metadata and bytes still need their matching stopped copy. A malformed registry blocks Authority startup. A missing registry also blocks startup when the uploads directory is nonempty, because the server cannot tell whether old upload URLs were revoked. An absent or empty uploads directory can start without a registry on a fresh installation. The registry is saved before the first upload writes a byte, so a new server that is stopped during that upload starts again (in `main` since 24 December 2026; before, it refused).
 
 If startup reports a missing or damaged registry, keep the Authority stopped. Preserve the current data and uploads trees for diagnosis, then restore the **matching stopped** data and uploads trees, including `upload_registry.json`, from a trusted backup. Do not create an empty registry or copy one from a different point in time to clear the error. If this is a legacy installation that never had a registry, keep its existing uploads out of the served directory while you inventory their ownership and past access policy; do not publish the old URLs as if they were fresh uploads. A valid but stale registry is repaired only for revocations already represented in the matching WabiDB history; older unimported decisions and upload ownership cannot be reconstructed from those events. See the [local persistence check](../testing/UPLOAD_REVOCATION_RECOVERY_2026-09-27.md).
 
 ## How uploaded files open
 
-On the audit branch only (23 December 2026), not in `main` yet. `upload_links.json` in the data directory holds the owner's two settings from Admin › Storage: `plainLinksWork` (do files open from a plain link) and `linkHours` (how long a signed link lasts, 1 to 168), with who changed them last and when. It holds no link and no key. Keep it with the rest of the data.
+In `main` since 24 December 2026 (built 23 December 2026). `upload_links.json` in the data directory holds the owner's two settings from Admin › Storage: `plainLinksWork` (do files open from a plain link) and `linkHours` (how long a signed link lasts, 1 to 168), with who changed them last and when. It holds no link and no key. Keep it with the rest of the data.
 
 | | Files open from a plain link | A signed link lasts |
 |---|---|---|
@@ -335,11 +335,11 @@ If the server had the file before and it is gone at a start, that counts as "can
 
 **Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 
-`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it. On the audit branch only (23 December 2026) it also names deleted rooms whose files are being closed, and closed files that are still to be erased, for example until a report is closed. Without it, or after an older version saved it, those stay on the disk, closed.
+`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it. In `main` since 24 December 2026 (built 23 December 2026) it also names deleted rooms whose files are being closed, and closed files that are still to be erased, for example until a report is closed. Without it, or after an older version saved it, those stay on the disk, closed.
 
 ### Erased files and backups
 
-On the audit branch only (23 December 2026), not in `main` yet. `admin_policies.json` can hold `erase_deleted_message_files` (`eraseFromDisk`, `changedBy`, `changedAt`): whether the files of deleted messages are also erased from the uploads folder. Off while the file or the setting is missing; nothing is erased while either cannot be read. An older version ignores it and erases nothing.
+In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` can hold `erase_deleted_message_files` (`eraseFromDisk`, `changedBy`, `changedAt`): whether the files of deleted messages are also erased from the uploads folder. Off while the file or the setting is missing; nothing is erased while either cannot be read. An older version ignores it and erases nothing.
 
 - **A backup keeps what is erased later.** To be rid of a file altogether, also remove the backups that hold it. How long those are kept is up to you.
 - **Restore the database and the uploads folder from the same backup.** An older database with a newer uploads folder misses files that were erased since, and the server then refuses to start ("published upload bytes are missing or changed"). That already held for "Delete bytes" in Admin › Storage.
@@ -574,14 +574,14 @@ Stream directory names changed on 2026-11-10 (PR 293) and the change is forward-
 
 Messages moved to a SQLite read model (Task 3.5.1, PR 334), then channels (Task 3.5.2, PR 343), then channel members (Task 3.5.3), and each change is forward-only too. `wabidb/projections/read-model.sqlite3` holds the messages, channels and channel_members projections; `snapshot.json` keeps every other projection. The file is derived from the log, is not encrypted (it holds message bodies, channel metadata and who belongs to which channel, as `snapshot.json` did) and is created with mode 0600 (tests: `tests::read_model_messages::deleting_the_read_model_file_changes_no_read`, `tests::read_model_channels::deleting_the_read_model_file_changes_no_channel_read`, `tests::read_model_channel_members::deleting_the_read_model_file_changes_no_member_read`, `tests::read_model_messages::the_read_model_file_is_owner_only_and_messages_leave_the_snapshot`).
 
-- **Message record version 2 (read-model generation 5) is forward-only.** (22 December 2026, on the branch `claude/bold-pasteur-gfch5s`: not in `main` yet.) From this build on, a message that is pinned, answers another message, or carries a GIF, a large emoji or a marked reference is stored in a layout older builds cannot read.
+- **Message record version 2 (read-model generation 5) is forward-only.** (22 December 2026, in `main` since 24 December.) From this build on, a message that is pinned, answers another message, or carries a GIF, a large emoji or a marked reference is stored in a layout older builds cannot read.
   - **Before upgrading a server that matters:** stop it, take a backup, copy the data to another folder and run the new build's `wabidb-cli check <copy>/wabidb` on the copy. Then start the new build on the copy. The check reports a directory recorded as having an incomplete log (`global/incomplete-log.json`): the older build runs on it, the new one refuses it, because its first start would have to rebuild from a log with a hole and drop what the missing commits did. That refusal is deliberate. If the check reports it, stay on the older build and do not upgrade that server until the whole directory is restored from a backup taken before the hole.
   - **Disk space:** the first start deletes `projections/read-model.sqlite3` and rebuilds it from the log. Keep about the size of that file free, roughly 120 MB for every 100,000 short messages; if the file is already gone, twice that. If the disk fills up, the server stops with "database or disk is full". Nothing is lost: free space and start again. Never quarantine a commit for a disk error; quarantine is for a damaged record and drops it for good.
   - **Time:** the port stays closed until the rebuild is done (38 seconds for 100,000 messages in a debug build). `logs/wabi-server.log` says "rebuilding the projection read model" when it starts and "the projection read model is rebuilt" when it ends.
   - **Going back** to the older build works only until the first message of the new layout is written. After that the older build refuses to start ("unknown record version 2; written by a newer build?"). It leaves the log alone but replaces the derived `read-model.sqlite3`, so the newer build, which still opens the directory, rebuilds once more. The older build's `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. Do not follow the older build's advice to quarantine the commit: it would drop the message. Going back then means restoring the backup, which loses everything written since (rehearsal with two binaries: `scripts/authority-message-restart-smoke.mjs --first-binary OLD --binary NEW`).
-- **Going back after somebody added a picture to an album (album item record version 2).** (23 December 2026, on the audit branch only.) From the first item added since the upgrade, an older build, the live `f66c6aa` included, **may not start at all** ("unknown record version 2; written by a newer build?"). That is what it does while the new item is only in the log: after a crash, when `projections/snapshot.json` is missing, and **also after an ordinary stop when anybody was still connected**, because those builds write the last snapshot only when nobody is (seen in the update rehearsal with both; repaired on the audit branch since, so a newer build writes it at every ordinary stop). When a later snapshot already holds the item, the older build starts and does not show the items added since the upgrade. Either way go forward again and every item is back, or restore the backup from before the upgrade. Do not follow its advice to quarantine the commit: that drops the item for good. The older `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. An older build that already closes the files of deleted messages (`67227e6` or later; the live one does not) leaves a file open for good when its message is deleted there and the file was ever in such an item. (Rehearsed with real servers and made-up data: `scripts/authority-album-adder-restart-smoke.mjs --first-binary OLD --binary NEW`, and `scripts/update-rehearsal/` with everything else the newer build stores. An older experimental replication receiver refuses such an item and stops there: update it first.)
-- **Going back from the audit branch when nobody added a picture to an album since:** the live `f66c6aa` starts, after an ordinary stop and after a crash, and shows everything it knows. Rehearsed on 23 December 2026 with every new setting changed and every other new kind of data stored: nothing was lost, and after going forward again the new settings, members' own AIs, hidden chats and closed files were as before, also after people had used the older build in between. What the older build does meanwhile is told in the sections above: every file opens from its plain address, a DM somebody deleted is back in their list, the Reference Desk can be read without signing in, and every rule the older build does not know has no effect.
-- **Forum scores across the update.** (23 December 2026, on the audit branch only.) The first start of the newer build counts saved forum scores once more from the log, so that repeated presses by one account count once; the log itself is never changed. Where the log does not hold the whole history the old scores stay, and the server's log says "the saved counts up to commit N stay as an older version counted them" with the reason. An older build that is put back starts and shows the newer scores; when it has to read its log again (after a crash, or without `projections/snapshot.json`) it can show the old ones instead. It counts every press again, and does not say who voted; going forward again counts everything once more. The old scores themselves only come back with the backup from before the update. **An older build's `wabi-instance-snapshot` refuses a backup made by the newer one** ("invalid inspection projection schema"): check and restore a backup with the tool of the version that made it.
+- **Going back after somebody added a picture to an album (album item record version 2).** (23 December 2026, in `main` since 24 December.) From the first item added since the upgrade, an older build, the live `f66c6aa` included, **may not start at all** ("unknown record version 2; written by a newer build?"). That is what it does while the new item is only in the log: after a crash, when `projections/snapshot.json` is missing, and **also after an ordinary stop when anybody was still connected**, because those builds write the last snapshot only when nobody is (seen in the update rehearsal with both; repaired since, in `main` since 24 December 2026, so a newer build writes it at every ordinary stop). When a later snapshot already holds the item, the older build starts and does not show the items added since the upgrade. Either way go forward again and every item is back, or restore the backup from before the upgrade. Do not follow its advice to quarantine the commit: that drops the item for good. The older `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. An older build that already closes the files of deleted messages (`67227e6` or later; the live one does not) leaves a file open for good when its message is deleted there and the file was ever in such an item. (Rehearsed with real servers and made-up data: `scripts/authority-album-adder-restart-smoke.mjs --first-binary OLD --binary NEW`, and `scripts/update-rehearsal/` with everything else the newer build stores. An older experimental replication receiver refuses such an item and stops there: update it first.)
+- **Going back from the December 2026 build when nobody added a picture to an album since:** the live `f66c6aa` starts, after an ordinary stop and after a crash, and shows everything it knows. Rehearsed on 23 December 2026 with every new setting changed and every other new kind of data stored: nothing was lost, and after going forward again the new settings, members' own AIs, hidden chats and closed files were as before, also after people had used the older build in between. What the older build does meanwhile is told in the sections above: every file opens from its plain address, a DM somebody deleted is back in their list, the Reference Desk can be read without signing in, and every rule the older build does not know has no effect.
+- **Forum scores across the update.** (23 December 2026, in `main` since 24 December.) The first start of the newer build counts saved forum scores once more from the log, so that repeated presses by one account count once; the log itself is never changed. Where the log does not hold the whole history the old scores stay, and the server's log says "the saved counts up to commit N stay as an older version counted them" with the reason. An older build that is put back starts and shows the newer scores; when it has to read its log again (after a crash, or without `projections/snapshot.json`) it can show the old ones instead. It counts every press again, and does not say who voted; going forward again counts everything once more. The old scores themselves only come back with the backup from before the update. **An older build's `wabi-instance-snapshot` refuses a backup made by the newer one** ("invalid inspection projection schema"): check and restore a backup with the tool of the version that made it.
 - **Going back after somebody put an album in order by hand:** nothing has to be changed. An older build, the live `f66c6aa` included, shows the same order, also after a crash. An item added there may land further up instead of at the end; going forward again keeps everything. (Same rehearsal script.)
 - **Directories written before Task 3.5.3 (channel members in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 2, generation 2) is replaced and rebuilt from the log with the memberships, and the `channel_members` and `channel_membership_versions` indexes in its `snapshot.json` are ignored. The legacy repair for snapshots saved before `channel_member_removed` was handled is gone, because memberships no longer come from a snapshot. Not run against a long-lived real data directory; no upgrade path or check is offered.
 - **Directories written before Task 3.5.2 (channels in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 1, generation 1) is replaced and rebuilt from the log with the channels. But its `snapshot.json` still holds the old `channels` index, which nothing reads any more and every later snapshot carries along, so offline inspection and checkpoint verification of that directory are expected to refuse ("replay differs from persisted projection"; read from the code, not tested). No upgrade path or check is offered for it.
@@ -602,7 +602,7 @@ Startup replay is stricter since 2026-11-10 (PR 299). It merges the stream direc
 
 ### What changes by itself with the update of December 2026
 
-On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
+In `main` since 24 December 2026. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
 
 | Who | Before | After the update | Change it back |
 |---|---|---|---|

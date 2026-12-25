@@ -48,7 +48,7 @@ A Media Node does **not** become an Authority merely because it routes a call.
 ### Room records on the Authority
 
 The Authority notes which Media Node carries a chat's call (`media_rooms.json`).
-On the audit branch only, not live: the record of a direct or group chat
+In `main` since 24 December, not live yet: the record of a direct or group chat
 closes by itself once nobody has been in that chat's call for 5 minutes. The
 Authority looks once a minute, so it takes 5 to 7 minutes. "In the call" means
 the Authority's own live call list; it cannot see who is connected to a Media

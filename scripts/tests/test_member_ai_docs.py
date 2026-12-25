@@ -22,7 +22,7 @@ def between(path, start, end):
 class MemberAiDocs(unittest.TestCase):
     def test_security_model(self):
         text = between(SECURITY, "**A member's own AI**", "Contracts: `tests/member_ai_contract.rs`")
-        for words in ("on the audit branch only", "Nobody is given its key, the keeper included", "password from the last two minutes",
+        for words in ("n `main` since 24 December", "Nobody is given its key, the keeper included", "password from the last two minutes",
                       "the owner and admins included", "at every renewal and at every call", "missing or cannot be read",
                       "Allow never switches an AI on", "can turn that off and not on", "A guest never calls it",
                       "calls the owner's bots only after the owner switched that on", "There is no un-retire", "whoever runs the server", "503",
@@ -42,7 +42,7 @@ class MemberAiDocs(unittest.TestCase):
         for words in ("Settings › My AI", "An open request cannot be taken back", "only its keeper, with their password", "at first only the keeper", "the same on every Wabi server"):
             self.assertIn(words, text)
         status = between("docs/PROJECT_STATUS.md", "**Members' own AIs:", "**AIs that answer each other")
-        for words in ("on the audit branch only", "not live", "never used with a real AI", "Settings › My AI", "not on a real phone"):
+        for words in ("n `main` since 24 December", "not live", "never used with a real AI", "Settings › My AI", "not on a real phone"):
             self.assertIn(words, status)
 
     def test_every_event_of_the_log_is_listed(self):

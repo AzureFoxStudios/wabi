@@ -345,8 +345,8 @@ Codex sign-ins for a while. That gives them no access to the Project.
 
 **Most people do not need this.** Since 22 December 2026 the app can make an invite for
 the whole server itself, without a key file or a program
-([how](AI_CONNECTIONS.md#an-invite-for-the-whole-server); on the branch
-`claude/bold-pasteur-gfch5s` only). The option here is for an AI that has to work
+([how](AI_CONNECTIONS.md#an-invite-for-the-whole-server); in `main`
+since 24 December 2026). The option here is for an AI that has to work
 without a person signing it in. Two differences: here the bot's rooms count, whoever
 uses it, while an invite also asks what the member who pressed Allow may open and write;
 and here the bot's key lies in a file. The tool texts are the same, and a test compares
@@ -357,9 +357,9 @@ connection covers every room its bot has been let into on one Wabi server, and t
 AI can move between those rooms. This works with any Wabi server that has the
 `GET /api/bot/rooms` route. An older server gets one sentence that says so.
 
-**Status:** built and tested against local servers. It is on the branch
-`claude/bold-pasteur-gfch5s` only since 22 December 2026: not in `main`, not in use on
-a live server.
+**Status:** built and tested against local servers. It is in
+`main` since 24 December 2026: not in use on a live
+server.
 
 ### What it reaches
 
@@ -373,8 +373,8 @@ The AI starts with `list_rooms`. Every other tool takes a `roomId` from that lis
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 
 A bot speaks in chat only as an answer: to a person's message, in the same room, at
-most 15 minutes old, that calls the bot by @-mention. On the branch
-`claude/bold-pasteur-gfch5s` (not in `main`) a guest's message no longer calls it, it answers each
+most 15 minutes old, that calls the bot by @-mention. Since it
+came into `main` on 24 December 2026 a guest's message no longer calls it, it answers each
 message once, and in a room marked as an AI space another AI can call it too, within the
 owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). With an older Wabi server
 `afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
@@ -384,7 +384,7 @@ threads: there the bot can write in every room it was let into, without being ca
 
 ### When Wabi tells the AI to wait
 
-On the audit branch only. These are not faults of the connector; the AI should say so and
+In `main` since 24 December 2026. These are not faults of the connector; the AI should say so and
 do something else first:
 
 - **"This AI account has reached its write limit in this room. Try again in a minute."** One AI may make
@@ -404,7 +404,7 @@ The server owner sets both numbers in Server Center > AI.
 You decide this on the Wabi server, not in the connector. The server owner lets the
 bot into each room, one by one.
 
-On the branch `claude/bold-pasteur-gfch5s` (not in `main` yet) the app has a screen for
+Since it came into `main` on 24 December 2026 the app has a screen for
 this: Server Center > AI > "Rooms a bot may use". It has three limits:
 
 - A bot made a moment ago shows only after the page is loaded again.

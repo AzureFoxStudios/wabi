@@ -54,7 +54,7 @@ recall bytes someone already downloaded.
 
 ### With signed file links
 
-On the audit branch only (23 December 2026), not in `main` yet: the owner can switch
+In `main` since 24 December 2026 (built 23 December 2026): the owner can switch
 "Files open from a plain link" off, and files then need a sign-in or a signed link that
 runs out ([who can open an uploaded file](../SECURITY-MODEL.md#who-can-open-an-uploaded-file)).
 
