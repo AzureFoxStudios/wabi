@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "name": "Small business",
+  "roles": [
+    {
+      "key": "team",
+      "name": "Managers",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1",
+      "name": "Sales",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2",
+      "name": "Workshop",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3",
+      "name": "Office",
+      "selfAssignable": false,
+      "hidden": true
+    }
+  ],
+  "rooms": [
+    {
+      "key": "shared-r1",
+      "kind": "announcement",
+      "name": "News",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "shared-r2",
+      "kind": "text",
+      "name": "Everyone",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "shared-r3",
+      "kind": "wiki",
+      "name": "How we work",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "team",
+      "kind": "folder",
+      "name": "Managers",
+      "access": {
+        "who": "role",
+        "role": "team"
+      }
+    },
+    {
+      "key": "team-r1",
+      "kind": "text",
+      "name": "Managers",
+      "parent": "team"
+    },
+    {
+      "key": "team-r2",
+      "kind": "planning",
+      "name": "Plans",
+      "parent": "team"
+    },
+    {
+      "key": "g1",
+      "kind": "folder",
+      "name": "Sales",
+      "access": {
+        "who": "role",
+        "role": "g1"
+      }
+    },
+    {
+      "key": "g1-r1",
+      "kind": "text",
+      "name": "Chat",
+      "parent": "g1"
+    },
+    {
+      "key": "g1-r2",
+      "kind": "planning",
+      "name": "Jobs",
+      "parent": "g1"
+    },
+    {
+      "key": "g2",
+      "kind": "folder",
+      "name": "Workshop",
+      "access": {
+        "who": "role",
+        "role": "g2"
+      }
+    },
+    {
+      "key": "g2-r1",
+      "kind": "text",
+      "name": "Chat",
+      "parent": "g2"
+    },
+    {
+      "key": "g2-r2",
+      "kind": "planning",
+      "name": "Jobs",
+      "parent": "g2"
+    },
+    {
+      "key": "g3",
+      "kind": "folder",
+      "name": "Office",
+      "access": {
+        "who": "role",
+        "role": "g3"
+      }
+    },
+    {
+      "key": "g3-r1",
+      "kind": "text",
+      "name": "Chat",
+      "parent": "g3"
+    },
+    {
+      "key": "g3-r2",
+      "kind": "planning",
+      "name": "Jobs",
+      "parent": "g3"
+    }
+  ]
+}

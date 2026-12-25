@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "name": "Community",
+  "roles": [
+    {
+      "key": "team",
+      "name": "Helpers",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "c1",
+      "name": "Games",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "c2",
+      "name": "Drawing",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "c3",
+      "name": "Music",
+      "selfAssignable": false,
+      "hidden": true
+    }
+  ],
+  "rooms": [
+    {
+      "key": "shared-r1",
+      "kind": "announcement",
+      "name": "Announcements",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "shared-r2",
+      "kind": "text",
+      "name": "General",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "shared-r3",
+      "kind": "voice",
+      "name": "Voice",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "shared-r4",
+      "kind": "gallery",
+      "name": "Gallery",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "team",
+      "kind": "folder",
+      "name": "Helpers",
+      "access": {
+        "who": "role",
+        "role": "team"
+      }
+    },
+    {
+      "key": "team-r1",
+      "kind": "text",
+      "name": "Helpers",
+      "parent": "team"
+    },
+    {
+      "key": "circles",
+      "kind": "folder",
+      "name": "Interests",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "c1",
+      "kind": "text",
+      "name": "Games",
+      "parent": "circles",
+      "access": {
+        "who": "role",
+        "role": "c1"
+      }
+    },
+    {
+      "key": "c2",
+      "kind": "text",
+      "name": "Drawing",
+      "parent": "circles",
+      "access": {
+        "who": "role",
+        "role": "c2"
+      }
+    },
+    {
+      "key": "c3",
+      "kind": "text",
+      "name": "Music",
+      "parent": "circles",
+      "access": {
+        "who": "role",
+        "role": "c3"
+      }
+    }
+  ]
+}

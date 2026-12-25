@@ -1,0 +1,835 @@
+{
+  "version": 1,
+  "name": "Middle school",
+  "roles": [
+    {
+      "key": "team",
+      "name": "Teachers",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1-s1",
+      "name": "M1/1",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1-s2",
+      "name": "M1/2",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1-s3",
+      "name": "M1/3",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1-s4",
+      "name": "M1/4",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1-s5",
+      "name": "M1/5",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g1-s6",
+      "name": "M1/6",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2-s1",
+      "name": "M2/1",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2-s2",
+      "name": "M2/2",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2-s3",
+      "name": "M2/3",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2-s4",
+      "name": "M2/4",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2-s5",
+      "name": "M2/5",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g2-s6",
+      "name": "M2/6",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3-s1",
+      "name": "M3/1",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3-s2",
+      "name": "M3/2",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3-s3",
+      "name": "M3/3",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3-s4",
+      "name": "M3/4",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3-s5",
+      "name": "M3/5",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "g3-s6",
+      "name": "M3/6",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "c1",
+      "name": "Art club",
+      "selfAssignable": false,
+      "hidden": true
+    },
+    {
+      "key": "c2",
+      "name": "Football club",
+      "selfAssignable": false,
+      "hidden": true
+    }
+  ],
+  "rooms": [
+    {
+      "key": "shared-r1",
+      "kind": "announcement",
+      "name": "School announcements",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "shared-r2",
+      "kind": "wiki",
+      "name": "School wiki",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "team",
+      "kind": "folder",
+      "name": "Teachers",
+      "access": {
+        "who": "role",
+        "role": "team"
+      }
+    },
+    {
+      "key": "team-r1",
+      "kind": "text",
+      "name": "Staff room",
+      "parent": "team"
+    },
+    {
+      "key": "team-r2",
+      "kind": "planning",
+      "name": "Lesson planning",
+      "parent": "team"
+    },
+    {
+      "key": "g1",
+      "kind": "folder",
+      "name": "M1",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "g1-s1",
+      "kind": "folder",
+      "name": "M1/1",
+      "parent": "g1",
+      "access": {
+        "who": "role",
+        "role": "g1-s1"
+      }
+    },
+    {
+      "key": "g1-s1-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g1-s1"
+    },
+    {
+      "key": "g1-s1-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g1-s1"
+    },
+    {
+      "key": "g1-s1-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g1-s1"
+    },
+    {
+      "key": "g1-s1-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g1-s1"
+    },
+    {
+      "key": "g1-s2",
+      "kind": "folder",
+      "name": "M1/2",
+      "parent": "g1",
+      "access": {
+        "who": "role",
+        "role": "g1-s2"
+      }
+    },
+    {
+      "key": "g1-s2-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g1-s2"
+    },
+    {
+      "key": "g1-s2-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g1-s2"
+    },
+    {
+      "key": "g1-s2-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g1-s2"
+    },
+    {
+      "key": "g1-s2-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g1-s2"
+    },
+    {
+      "key": "g1-s3",
+      "kind": "folder",
+      "name": "M1/3",
+      "parent": "g1",
+      "access": {
+        "who": "role",
+        "role": "g1-s3"
+      }
+    },
+    {
+      "key": "g1-s3-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g1-s3"
+    },
+    {
+      "key": "g1-s3-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g1-s3"
+    },
+    {
+      "key": "g1-s3-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g1-s3"
+    },
+    {
+      "key": "g1-s3-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g1-s3"
+    },
+    {
+      "key": "g1-s4",
+      "kind": "folder",
+      "name": "M1/4",
+      "parent": "g1",
+      "access": {
+        "who": "role",
+        "role": "g1-s4"
+      }
+    },
+    {
+      "key": "g1-s4-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g1-s4"
+    },
+    {
+      "key": "g1-s4-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g1-s4"
+    },
+    {
+      "key": "g1-s4-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g1-s4"
+    },
+    {
+      "key": "g1-s4-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g1-s4"
+    },
+    {
+      "key": "g1-s5",
+      "kind": "folder",
+      "name": "M1/5",
+      "parent": "g1",
+      "access": {
+        "who": "role",
+        "role": "g1-s5"
+      }
+    },
+    {
+      "key": "g1-s5-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g1-s5"
+    },
+    {
+      "key": "g1-s5-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g1-s5"
+    },
+    {
+      "key": "g1-s5-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g1-s5"
+    },
+    {
+      "key": "g1-s5-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g1-s5"
+    },
+    {
+      "key": "g1-s6",
+      "kind": "folder",
+      "name": "M1/6",
+      "parent": "g1",
+      "access": {
+        "who": "role",
+        "role": "g1-s6"
+      }
+    },
+    {
+      "key": "g1-s6-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g1-s6"
+    },
+    {
+      "key": "g1-s6-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g1-s6"
+    },
+    {
+      "key": "g1-s6-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g1-s6"
+    },
+    {
+      "key": "g1-s6-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g1-s6"
+    },
+    {
+      "key": "g2",
+      "kind": "folder",
+      "name": "M2",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "g2-s1",
+      "kind": "folder",
+      "name": "M2/1",
+      "parent": "g2",
+      "access": {
+        "who": "role",
+        "role": "g2-s1"
+      }
+    },
+    {
+      "key": "g2-s1-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g2-s1"
+    },
+    {
+      "key": "g2-s1-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g2-s1"
+    },
+    {
+      "key": "g2-s1-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g2-s1"
+    },
+    {
+      "key": "g2-s1-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g2-s1"
+    },
+    {
+      "key": "g2-s2",
+      "kind": "folder",
+      "name": "M2/2",
+      "parent": "g2",
+      "access": {
+        "who": "role",
+        "role": "g2-s2"
+      }
+    },
+    {
+      "key": "g2-s2-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g2-s2"
+    },
+    {
+      "key": "g2-s2-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g2-s2"
+    },
+    {
+      "key": "g2-s2-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g2-s2"
+    },
+    {
+      "key": "g2-s2-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g2-s2"
+    },
+    {
+      "key": "g2-s3",
+      "kind": "folder",
+      "name": "M2/3",
+      "parent": "g2",
+      "access": {
+        "who": "role",
+        "role": "g2-s3"
+      }
+    },
+    {
+      "key": "g2-s3-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g2-s3"
+    },
+    {
+      "key": "g2-s3-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g2-s3"
+    },
+    {
+      "key": "g2-s3-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g2-s3"
+    },
+    {
+      "key": "g2-s3-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g2-s3"
+    },
+    {
+      "key": "g2-s4",
+      "kind": "folder",
+      "name": "M2/4",
+      "parent": "g2",
+      "access": {
+        "who": "role",
+        "role": "g2-s4"
+      }
+    },
+    {
+      "key": "g2-s4-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g2-s4"
+    },
+    {
+      "key": "g2-s4-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g2-s4"
+    },
+    {
+      "key": "g2-s4-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g2-s4"
+    },
+    {
+      "key": "g2-s4-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g2-s4"
+    },
+    {
+      "key": "g2-s5",
+      "kind": "folder",
+      "name": "M2/5",
+      "parent": "g2",
+      "access": {
+        "who": "role",
+        "role": "g2-s5"
+      }
+    },
+    {
+      "key": "g2-s5-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g2-s5"
+    },
+    {
+      "key": "g2-s5-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g2-s5"
+    },
+    {
+      "key": "g2-s5-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g2-s5"
+    },
+    {
+      "key": "g2-s5-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g2-s5"
+    },
+    {
+      "key": "g2-s6",
+      "kind": "folder",
+      "name": "M2/6",
+      "parent": "g2",
+      "access": {
+        "who": "role",
+        "role": "g2-s6"
+      }
+    },
+    {
+      "key": "g2-s6-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g2-s6"
+    },
+    {
+      "key": "g2-s6-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g2-s6"
+    },
+    {
+      "key": "g2-s6-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g2-s6"
+    },
+    {
+      "key": "g2-s6-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g2-s6"
+    },
+    {
+      "key": "g3",
+      "kind": "folder",
+      "name": "M3",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "g3-s1",
+      "kind": "folder",
+      "name": "M3/1",
+      "parent": "g3",
+      "access": {
+        "who": "role",
+        "role": "g3-s1"
+      }
+    },
+    {
+      "key": "g3-s1-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g3-s1"
+    },
+    {
+      "key": "g3-s1-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g3-s1"
+    },
+    {
+      "key": "g3-s1-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g3-s1"
+    },
+    {
+      "key": "g3-s1-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g3-s1"
+    },
+    {
+      "key": "g3-s2",
+      "kind": "folder",
+      "name": "M3/2",
+      "parent": "g3",
+      "access": {
+        "who": "role",
+        "role": "g3-s2"
+      }
+    },
+    {
+      "key": "g3-s2-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g3-s2"
+    },
+    {
+      "key": "g3-s2-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g3-s2"
+    },
+    {
+      "key": "g3-s2-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g3-s2"
+    },
+    {
+      "key": "g3-s2-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g3-s2"
+    },
+    {
+      "key": "g3-s3",
+      "kind": "folder",
+      "name": "M3/3",
+      "parent": "g3",
+      "access": {
+        "who": "role",
+        "role": "g3-s3"
+      }
+    },
+    {
+      "key": "g3-s3-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g3-s3"
+    },
+    {
+      "key": "g3-s3-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g3-s3"
+    },
+    {
+      "key": "g3-s3-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g3-s3"
+    },
+    {
+      "key": "g3-s3-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g3-s3"
+    },
+    {
+      "key": "g3-s4",
+      "kind": "folder",
+      "name": "M3/4",
+      "parent": "g3",
+      "access": {
+        "who": "role",
+        "role": "g3-s4"
+      }
+    },
+    {
+      "key": "g3-s4-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g3-s4"
+    },
+    {
+      "key": "g3-s4-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g3-s4"
+    },
+    {
+      "key": "g3-s4-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g3-s4"
+    },
+    {
+      "key": "g3-s4-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g3-s4"
+    },
+    {
+      "key": "g3-s5",
+      "kind": "folder",
+      "name": "M3/5",
+      "parent": "g3",
+      "access": {
+        "who": "role",
+        "role": "g3-s5"
+      }
+    },
+    {
+      "key": "g3-s5-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g3-s5"
+    },
+    {
+      "key": "g3-s5-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g3-s5"
+    },
+    {
+      "key": "g3-s5-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g3-s5"
+    },
+    {
+      "key": "g3-s5-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g3-s5"
+    },
+    {
+      "key": "g3-s6",
+      "kind": "folder",
+      "name": "M3/6",
+      "parent": "g3",
+      "access": {
+        "who": "role",
+        "role": "g3-s6"
+      }
+    },
+    {
+      "key": "g3-s6-r1",
+      "kind": "text",
+      "name": "English",
+      "parent": "g3-s6"
+    },
+    {
+      "key": "g3-s6-r2",
+      "kind": "text",
+      "name": "Math",
+      "parent": "g3-s6"
+    },
+    {
+      "key": "g3-s6-r3",
+      "kind": "text",
+      "name": "Science",
+      "parent": "g3-s6"
+    },
+    {
+      "key": "g3-s6-r4",
+      "kind": "forum",
+      "name": "Homework",
+      "parent": "g3-s6"
+    },
+    {
+      "key": "circles",
+      "kind": "folder",
+      "name": "Clubs",
+      "access": {
+        "who": "members"
+      }
+    },
+    {
+      "key": "c1",
+      "kind": "text",
+      "name": "Art club",
+      "parent": "circles",
+      "access": {
+        "who": "role",
+        "role": "c1"
+      }
+    },
+    {
+      "key": "c2",
+      "kind": "text",
+      "name": "Football club",
+      "parent": "circles",
+      "access": {
+        "who": "role",
+        "role": "c2"
+      }
+    }
+  ]
+}

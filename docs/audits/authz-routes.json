@@ -2341,6 +2341,41 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/server-center/community-setup",
+   "handler": "status",
+   "source": "core/crates/wabi-server/src/api/community_setup.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/community-setup/abandon",
+   "handler": "abandon",
+   "source": "core/crates/wabi-server/src/api/community_setup.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/community-setup/apply",
+   "handler": "apply",
+   "source": "core/crates/wabi-server/src/api/community_setup.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/community-setup/preview",
+   "handler": "preview",
+   "source": "core/crates/wabi-server/src/api/community_setup.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/community-setup/resume",
+   "handler": "resume",
+   "source": "core/crates/wabi-server/src/api/community_setup.rs",
+   "gate": null
+  },
+  {
    "method": "PUT",
    "path": "/server-center/members/{user_id}/roles",
    "handler": "put_member_roles",

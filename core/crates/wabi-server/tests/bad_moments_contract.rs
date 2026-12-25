@@ -170,7 +170,7 @@ async fn every_damaged_file_is_named_to_the_owner_and_admins_without_its_content
     let mut names = vec![
         "admin_policies.json", "server_center.json", "ai_spaces.json", "addons.json", "upload_links.json",
         "ai_connections.json", "bot_ai_sponsors.json", "bot_post_policy.json", "bot_requests.json", "bots.json", "channel_retention.json",
-        "conversation_bot_workspace.json", "conversation_hidden.json", "conversation_notes.json", "e2ee_state.json", "field_sessions_v1.json",
+        "community_setup.json", "conversation_bot_workspace.json", "conversation_hidden.json", "conversation_notes.json", "e2ee_state.json", "field_sessions_v1.json",
         "file_offer_policy.json", "job_queue.json", "join-invites-v1.json", "lore_roles.json", "node_registry.json", "owner_handover.json", "service_endpoints.json",
         "staff-password-resets-v1.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json", "voice_listen_only_speakers.json",
         "voice_policies.json", "volunteer_boosters.json", "web_push.json",

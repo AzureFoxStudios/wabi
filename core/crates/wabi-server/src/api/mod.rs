@@ -14,6 +14,7 @@ pub mod cad;
 pub mod calls;
 pub mod channels;
 pub mod community;
+pub(crate) mod community_setup;
 pub mod conversation_bots;
 pub mod conversation_notes;
 pub mod e2ee;

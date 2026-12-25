@@ -212,6 +212,8 @@ pub struct AppState {
     pub membership_gate: Arc<RwLock<()>>,
     /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
     pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
+    /// The community set-up that is being built, and the ones that are done.
+    pub community_setups: crate::community_setup::CommunitySetups,
     /// DMs and groups that let bots change notes, whiteboards and albums.
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
@@ -654,6 +656,7 @@ impl AppState {
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         ).map_err(cannot_read("bots.json"))?;
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
+        let community_setups = crate::community_setup::CommunitySetups::open(&config.data_dir);
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
@@ -957,6 +960,7 @@ impl AppState {
             lore_service: RwLock::new(None),
             membership_gate: Default::default(),
             conversation_hidden,
+            community_setups,
             conversation_bots,
             bot_sponsors,
             owner_handover,

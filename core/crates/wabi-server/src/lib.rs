@@ -30,6 +30,7 @@ pub mod conversation_hidden;
 pub mod domain_modules;
 pub mod config;
 pub mod community_roster;
+pub mod community_setup;
 pub mod device_proof;
 pub mod error;
 pub mod event_budget;

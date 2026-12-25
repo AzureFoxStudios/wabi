@@ -85,8 +85,21 @@ pub struct CommunityRole {
     /// give or take it. Roles stored before this field existed were all
     /// self-chosen, so a missing value means true.
     #[serde(default = "self_assignable_default")] pub self_assignable: bool,
+    /// Its name and holders are shown only to its holders and to staff. A role
+    /// members may pick is never hidden: they have to see it to pick it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub hidden: bool,
 }
 fn self_assignable_default() -> bool { true }
+impl CommunityRole {
+    fn is_hidden(&self) -> bool { self.hidden && !self.self_assignable }
+}
+
+/// Listed roles on one server. A school needs one for each class.
+pub(crate) const MAX_LISTED_ROLES: usize = 256;
+/// Listed roles one person holds.
+const MAX_ROLES_HELD: usize = 64;
+/// Rooms that ask for a listed role.
+pub(crate) const MAX_ROLE_ROOMS: usize = 2048;
 
 /// One emoji on one message that gives a listed role to whoever reacts with it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -313,7 +326,7 @@ fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
     anyhow::ensure!(data.channel_min_roles.iter().all(|(channel, role)|
         !channel.is_empty() && matches!(role.as_str(), "member" | "moderator" | "admin")),
         "Server Center channel role policy is invalid; preserve server_center.json and restore a matching backup");
-    anyhow::ensure!(data.community_roles.len() <= 16, "Too many community roles in Server Center data");
+    anyhow::ensure!(data.community_roles.len() <= MAX_LISTED_ROLES, "Too many community roles in Server Center data");
     let mut role_ids = std::collections::HashSet::new();
     for role in &data.community_roles {
         anyhow::ensure!(role.id.starts_with("community-") && role.id.len() <= 80
@@ -328,7 +341,7 @@ fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
         !channel.is_empty() && role_ids.contains(role.as_str())),
         "Invalid channel community role policy in Server Center data");
     anyhow::ensure!(data.member_community_roles.iter().all(|(user, roles)|
-        *user > 0 && roles.len() <= 16 && roles.iter().all(|role| role_ids.contains(role.as_str()))),
+        *user > 0 && roles.len() <= MAX_ROLES_HELD && roles.iter().all(|role| role_ids.contains(role.as_str()))),
         "Invalid member community roles in Server Center data");
     anyhow::ensure!(data.welcome_pending.iter().all(|user| *user > 0),
         "Invalid welcome marker in Server Center data");
@@ -452,6 +465,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/reception", get(get_reception))
         .route("/reception/complete", post(complete_reception))
         .route("/owner-setup/done", post(finish_owner_setup))
+        .nest("/community-setup", super::community_setup::routes())
         .route("/reception/roles", put(put_my_community_roles))
         .route("/role-holders", get(list_role_holders))
         .route("/members/{user_id}/roles", put(put_member_roles))
@@ -704,9 +718,10 @@ struct ChannelGateInput { min_role: Option<String> }
 /// The lowest roles a room can ask for.
 pub(super) const GATE_ROLES: [&str; 3] = ["member", "moderator", "admin"];
 
+/// A folder too: its gate says who sees the folder and its name. It says nothing
+/// about the rooms in it, which each have their own.
 pub(super) fn can_be_gated(kind: wabidb::domain::ChannelKind) -> bool {
-    !crate::channel_access::is_conversation(kind)
-        && !matches!(kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception)
+    !crate::channel_access::is_conversation(kind) && kind != wabidb::domain::ChannelKind::Reception
 }
 
 /// Store a new room with `make`, together with its lowest role and AI mark. A
@@ -749,6 +764,114 @@ where F: FnOnce(Arc<crate::adapter::WdbAdapter>) -> Fut, Fut: std::future::Futur
     Err(crate::error::AppError::ServiceUnavailable("Who may open the room could not be saved, so it was not made".into()))
 }
 
+// ─── For a community set-up (`api::community_setup`) ────────────────────────
+
+/// What a set-up compares its blueprint with, and what it must find unchanged.
+pub(super) struct AccessNow {
+    pub roles: Vec<CommunityRole>,
+    pub revision: u64,
+    pub min_roles: std::collections::BTreeMap<String, String>,
+    pub listed_roles: std::collections::BTreeMap<String, String>,
+}
+
+pub(super) async fn access_now(state: &AppState) -> AccessNow {
+    let guard = state.server_center.read().await;
+    AccessNow {
+        roles: guard.data.community_roles.clone(),
+        revision: guard.data.community_roles_revision,
+        min_roles: guard.data.channel_min_roles.clone().into_iter().collect(),
+        listed_roles: guard.data.channel_community_roles.clone().into_iter().collect(),
+    }
+}
+
+fn not_saved(error: anyhow::Error) -> crate::error::AppError {
+    tracing::error!(%error, "a community set-up could not save roles or gates");
+    crate::error::AppError::ServiceUnavailable("Roles and access could not be saved. Nothing was opened; try to go on".into())
+}
+
+/// All roles of a set-up in one save. Those that are there already, by id, are
+/// from before an interruption. `expected`: nobody changed the list meanwhile.
+pub(super) async fn add_setup_roles(state: &AppState, roles: Vec<CommunityRole>, expected: Option<u64>) -> Result<(), crate::error::AppError> {
+    let mut guard = state.server_center.write().await;
+    if expected.is_some_and(|revision| revision != guard.data.community_roles_revision) {
+        return Err(crate::error::AppError::Conflict("Roles changed since the preview. Look at a new preview first".into()));
+    }
+    let before = guard.data.clone();
+    for role in roles {
+        if !guard.data.community_roles.iter().any(|there| there.id == role.id) { guard.data.community_roles.push(role); }
+    }
+    if guard.data.community_roles.len() == before.community_roles.len() { return Ok(()); }
+    guard.data.community_roles_revision = guard.data.community_roles_revision.saturating_add(1);
+    let saved = validate_server_center_data(&guard.data).and_then(|()| guard.persist());
+    if let Err(error) = saved { guard.data = before; return Err(not_saved(error)); }
+    Ok(())
+}
+
+/// Who may open a room: its staff minimum and its listed role. Never both.
+pub(super) struct Gate { pub room: String, pub min_role: Option<&'static str>, pub listed_role: Option<String> }
+
+fn set_gates(data: &mut ServerCenterData, gates: &[Gate]) -> bool {
+    let mut changed = false;
+    for gate in gates {
+        let minimum = gate.min_role.map(str::to_owned);
+        if data.channel_min_roles.get(&gate.room) != minimum.as_ref() {
+            match minimum { Some(role) => data.channel_min_roles.insert(gate.room.clone(), role), None => data.channel_min_roles.remove(&gate.room) };
+            changed = true;
+        }
+        if data.channel_community_roles.get(&gate.room) != gate.listed_role.as_ref() {
+            match &gate.listed_role {
+                Some(role) => data.channel_community_roles.insert(gate.room.clone(), role.clone()),
+                None => data.channel_community_roles.remove(&gate.room),
+            };
+            changed = true;
+        }
+    }
+    // An older role editor must not save over it.
+    if changed { data.community_roles_revision = data.community_roles_revision.saturating_add(1); }
+    changed
+}
+
+fn save_gates(guard: &mut ServerCenterStore, gates: &[Gate]) -> Result<(), crate::error::AppError> {
+    let before = guard.data.clone();
+    if !set_gates(&mut guard.data, gates) { return Ok(()); }
+    let saved = validate_server_center_data(&guard.data).and_then(|()| guard.persist());
+    if let Err(error) = saved { guard.data = before; return Err(not_saved(error)); }
+    Ok(())
+}
+
+/// The gates of all new rooms in one save, while every one of them is closed.
+pub(super) async fn save_setup_gates(state: &AppState, gates: &[Gate]) -> Result<(), crate::error::AppError> {
+    save_gates(&mut *state.server_center.write().await, gates)
+}
+
+/// Open one new room with `open`. Its gate is looked at again first and held
+/// until the room is open, so it never opens with another one.
+pub(super) async fn open_setup_room<Fut>(state: &AppState, gate: Gate, open: impl FnOnce() -> Fut) -> Result<(), crate::error::AppError>
+where Fut: std::future::Future<Output = wabidb::error::Result<()>> {
+    let mut guard = state.server_center.write().await;
+    save_gates(&mut guard, std::slice::from_ref(&gate))?;
+    open().await?;
+    Ok(())
+}
+
+/// Take back what a set-up saved for rooms that are gone, and its roles that
+/// nobody holds and no room asks for.
+pub(super) async fn drop_setup_access(state: &AppState, rooms: &[String], roles: &[String]) -> Result<(), crate::error::AppError> {
+    let mut guard = state.server_center.write().await;
+    let before = guard.data.clone();
+    for room in rooms {
+        guard.data.channel_min_roles.remove(room);
+        guard.data.channel_community_roles.remove(room);
+    }
+    let in_use: HashSet<String> = guard.data.channel_community_roles.values()
+        .chain(guard.data.member_community_roles.values().flatten())
+        .chain(guard.data.reaction_roles.values().flat_map(|entry| entry.rules.iter().map(|rule| &rule.role_id))).cloned().collect();
+    guard.data.community_roles.retain(|role| !roles.contains(&role.id) || in_use.contains(&role.id));
+    guard.data.community_roles_revision = guard.data.community_roles_revision.saturating_add(1);
+    if let Err(error) = guard.persist() { guard.data = before; return Err(not_saved(error)); }
+    Ok(())
+}
+
 async fn set_channel_gate(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(channel_id): Path<String>,
@@ -761,10 +884,10 @@ async fn set_channel_gate(
     }
     let channel = match state.wdb.get_channel(&channel_id).await {
         Ok(Some(channel)) if can_be_gated(channel.channel_kind) => channel,
-        Ok(Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
+        Ok(Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations and Welcome use separate access rules"),
         // A missing DM id answers like an existing conversation, so staff
         // cannot learn who has a DM with whom.
-        Ok(None) if channel_id.starts_with("dm-") => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
+        Ok(None) if channel_id.starts_with("dm-") => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations and Welcome use separate access rules"),
         Ok(None) => return json_error(StatusCode::NOT_FOUND, "Channel not found"),
         Err(error) => { tracing::error!(%error, "channel gate lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Channel access could not be checked"); }
     };
@@ -1123,6 +1246,8 @@ struct PutRoleInput {
     /// stored value, so an older admin screen cannot open a staff-given role
     /// to self-choice by saving. A new role without it is self-chosen.
     self_assignable: Option<bool>,
+    /// Omitted: an existing role keeps its stored value here too.
+    hidden: Option<bool>,
 }
 
 async fn put_community_roles(
@@ -1130,7 +1255,7 @@ async fn put_community_roles(
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Json(input): Json<PutCommunityRolesInput>,
 ) -> Response {
     let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
-    if input.channel_roles.len() > 128 { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
+    if input.channel_roles.len() > MAX_ROLE_ROOMS { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
     // Before the settings are locked for writing: the check reads them.
     let io = state.socket_io();
     let mut rooms: Vec<String> = store.read().await.data.channel_community_roles.keys().chain(input.channel_roles.keys()).cloned().collect();
@@ -1145,9 +1270,10 @@ async fn put_community_roles(
     }
     let mut candidate = guard.data.clone();
     candidate.community_roles = input.roles.into_iter().map(|role| {
-        let stored = guard.data.community_roles.iter().find(|existing| existing.id == role.id).map(|existing| existing.self_assignable);
+        let stored = guard.data.community_roles.iter().find(|existing| existing.id == role.id);
         CommunityRole {
-            self_assignable: role.self_assignable.or(stored).unwrap_or(true),
+            self_assignable: role.self_assignable.or(stored.map(|role| role.self_assignable)).unwrap_or(true),
+            hidden: role.hidden.or(stored.map(|role| role.hidden)).unwrap_or(false),
             id: role.id, name: role.name, description: role.description,
         }
     }).collect();
@@ -1190,8 +1316,7 @@ async fn put_community_roles(
     }
     for channel_id in candidate.channel_community_roles.keys() {
         match state.wdb.get_channel(channel_id).await {
-            Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind)
-                && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception) => {}
+            Ok(Some(channel)) if can_be_gated(channel.channel_kind) => {}
             Ok(_) => return json_error(StatusCode::BAD_REQUEST, "A selected room cannot require a role"),
             Err(error) => { tracing::error!(%error, "community role room lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access could not be checked"); }
         }
@@ -1224,9 +1349,11 @@ async fn get_reception(
     State(state): State<Arc<AppState>>, auth: AuthUser,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>,
 ) -> Response {
+    let all_roles = !auth.is_guest && !auth.is_bot && is_staff(&state, auth.user_id).await;
     let guard = store.read().await;
-    let roles = guard.data.community_roles.clone();
     let owned = guard.data.member_community_roles.get(&auth.user_id).cloned().unwrap_or_default();
+    let roles: Vec<CommunityRole> = guard.data.community_roles.iter()
+        .filter(|role| all_roles || !role.is_hidden() || owned.contains(&role.id)).cloned().collect();
     let welcome_pending = guard.data.welcome_pending.contains(&auth.user_id);
     let owner_setup_pending = guard.data.owner_setup_pending;
     let room_roles = guard.data.channel_community_roles.clone();
@@ -1242,9 +1369,9 @@ async fn get_reception(
         if matches!(staff_gates.get(&channel_id).map(String::as_str), Some("moderator" | "admin"))
             || blacklist.is_channel_banned(&channel_id, auth.user_id).await.is_some() { continue; }
         let channel = match state.wdb.get_channel(&channel_id).await {
-            Ok(Some(channel)) => channel,
-            // A deleted room keeps its role entry.
-            Ok(None) => continue,
+            Ok(Some(channel)) if !crate::community_setup::is_unfinished(&channel) => channel,
+            // A deleted room keeps its role entry; one that is being set up is not there yet.
+            Ok(_) => continue,
             Err(error) => {
                 tracing::error!(%error, "welcome: room could not be read");
                 return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
@@ -1345,7 +1472,7 @@ async fn put_my_community_roles(
     if auth.is_guest || auth.is_bot || auth.user_id <= 0 {
         return json_error(StatusCode::FORBIDDEN, "Sign in with a member account to choose roles");
     }
-    if input.role_ids.len() > 16 { return json_error(StatusCode::BAD_REQUEST, "Choose at most 16 roles"); }
+    if input.role_ids.len() > MAX_ROLES_HELD { return json_error(StatusCode::BAD_REQUEST, "Choose at most 64 roles"); }
     match state.wdb.get_user(auth.user_id as u64).await {
         Ok(Some(user)) if user.is_active && !user.password_hash.is_empty() => {}
         _ => return json_error(StatusCode::FORBIDDEN, "Active member account required"),
@@ -1594,10 +1721,19 @@ async fn list_role_holders(
     if auth.is_guest || auth.user_id <= 0 {
         return json_error(StatusCode::FORBIDDEN, "Sign in with a member account to see roles");
     }
+    let all_roles = !auth.is_bot && is_staff(&state, auth.user_id).await;
     let (roles, holders, revision, reactions) = {
         let guard = store.read().await;
-        (guard.data.community_roles.clone(), guard.data.member_community_roles.clone(),
-            guard.data.community_roles_revision, guard.data.reaction_roles.clone())
+        let owned = guard.data.member_community_roles.get(&auth.user_id).cloned().unwrap_or_default();
+        let (roles, kept_back): (Vec<CommunityRole>, Vec<CommunityRole>) = guard.data.community_roles.iter().cloned()
+            .partition(|role| all_roles || !role.is_hidden() || owned.contains(&role.id));
+        let kept_back: HashSet<String> = kept_back.into_iter().map(|role| role.id).collect();
+        let mut holders = guard.data.member_community_roles.clone();
+        if !kept_back.is_empty() {
+            for held in holders.values_mut() { held.retain(|role| !kept_back.contains(role)); }
+            holders.retain(|_, held| !held.is_empty());
+        }
+        (roles, holders, guard.data.community_roles_revision, guard.data.reaction_roles.clone())
     };
     // Role reactions in a room the caller cannot open are not theirs to see.
     let mut reaction_roles = HashMap::new();
@@ -1622,7 +1758,7 @@ async fn put_member_roles(
     Json(input): Json<PutMemberRolesInput>,
 ) -> Response {
     let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
-    if input.role_ids.len() > 16 { return json_error(StatusCode::BAD_REQUEST, "Choose at most 16 roles"); }
+    if input.role_ids.len() > MAX_ROLES_HELD { return json_error(StatusCode::BAD_REQUEST, "Choose at most 64 roles"); }
     match state.wdb.get_user(user_id.max(0) as u64).await {
         Ok(Some(user)) if user_id > 0 && user.is_active && !user.password_hash.is_empty() => {}
         Ok(_) => return json_error(StatusCode::BAD_REQUEST, "Roles are for active member accounts"),

@@ -677,6 +677,12 @@ impl WabiStore for WdbAdapter {
         }
         if let Some(desc) = patch.get("description") {
             let mut desc = desc.clone();
+            // It would close the room for everybody.
+            if desc.as_str().is_some_and(crate::community_setup::is_marker) {
+                return Err(wabidb::error::WabiError::Validation {
+                    command: "update_channel".into(), reason: "this description is kept for set-ups that are not finished".into(),
+                });
+            }
             crate::upload_uses::plain_message_addresses(&mut desc);
             payload.insert("description".to_string(), desc);
         }
@@ -4212,16 +4218,21 @@ impl WdbAdapter {
         force_spoiler: bool,
         parent_id: Option<&str>,
     ) -> Result<String> {
-        use wabidb::domain::Channel;
-        use wabidb::projections::room_placement::{
-            RoomPlacementInitialization, INIT_EVENT, INIT_STREAM,
-        };
-        let mut channel = Channel::new("", name, owner_user_id);
+        let mut channel = wabidb::domain::Channel::new("", name, owner_user_id);
         channel.channel_kind = channel_kind;
         channel.force_spoiler = force_spoiler;
         channel.parent_id = parent_id.map(str::to_owned);
+        self.create_room(channel).await
+    }
+
+    /// Store a new room as it is given, in one event. It gets its number here.
+    pub(crate) async fn create_room(&self, mut channel: wabidb::domain::Channel) -> Result<String> {
+        use wabidb::projections::room_placement::{
+            RoomPlacementInitialization, INIT_EVENT, INIT_STREAM,
+        };
+        let owner_user_id = channel.owner_user_id;
         // L1: Lore channels always carry asset_storage so repo auto-provision fires.
-        if matches!(channel_kind, wabidb::domain::ChannelKind::Lore) {
+        if matches!(channel.channel_kind, wabidb::domain::ChannelKind::Lore) {
             channel.asset_storage = true;
         }
         let initial_placement = RoomPlacementInitialization {

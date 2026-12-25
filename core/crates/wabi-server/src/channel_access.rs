@@ -215,6 +215,10 @@ async fn voice_tree_allows(state: &AppState, user_id: i64, channel_id: &str) -> 
             .get_channel(&current)
             .await?
             .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+        // A set-up made it and did not save yet who may open it: closed to everybody.
+        if crate::community_setup::is_unfinished(&channel) {
+            return Ok(Some(false));
+        }
         if channel.channel_kind != ChannelKind::Voice {
             return Ok(Some(true));
         }

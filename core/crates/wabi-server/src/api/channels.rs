@@ -455,7 +455,7 @@ async fn create_channel(
         return Err(AppError::BadRequest("Choose no gate, member, moderator, or admin".into()));
     }
     if min_role.is_some() && !super::server_center::can_be_gated(channel_kind) {
-        return Err(AppError::BadRequest("Choose an ordinary room; conversations, Welcome, and category folders use separate access rules".into()));
+        return Err(AppError::BadRequest("Choose an ordinary room; conversations and Welcome use separate access rules".into()));
     }
     if req.ai_space.is_some() {
         if !crate::ai_spaces::can_be_marked(channel_kind) {
