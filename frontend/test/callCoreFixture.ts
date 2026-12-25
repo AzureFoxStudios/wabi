@@ -142,6 +142,8 @@ export class FixtureSocket {
 		if (event === 'start-screen-share') queueMicrotask(() => this.receive('screen-share-targets', { ...data, targets: [] }));
 		return this;
 	}
+	removeAllListeners() { this.listeners.clear(); }
+	disconnect() { this.connected = false; }
 	receive(event: string, data?: any) { for (const fn of [...this.listeners.get(event) ?? []]) fn(data); }
 	/** Everything that was sent under this name. */
 	all(event: string) { return this.sent.filter(([name]) => name === event).map(([, data]) => data); }

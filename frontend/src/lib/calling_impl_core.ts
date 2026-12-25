@@ -575,7 +575,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 
 registerCallSocketOwner({
 	disconnected: socket => { suspendGroupCall(socket); suspendVoiceCalls(socket); },
-	initialized: async socket => { repeatDirectWords(socket); finishRelayMove(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
+	initialized: async socket => { sayWhatIsOver(socket); repeatDirectWords(socket); finishRelayMove(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
 });
 
 initLivekitDeps({
@@ -706,12 +706,31 @@ async function flushIceCandidateQueue(key: string): Promise<void> {
 // Peer Connection Management
 // ============================================================================
 
+const serverOf = (socket: Socket) => (socket.io as unknown as { uri?: string } | undefined)?.uri;
+
 /** The app makes a new socket at each reconnect: this is the one to the same server that works now. */
 function liveSocket(socket: Socket): Socket {
 	if (socket.connected) return socket;
 	const now = getSocket();
-	const address = (one: Socket) => (one.io as unknown as { uri?: string } | undefined)?.uri;
-	return now?.connected && address(now) === address(socket) ? now : socket;
+	return now?.connected && serverOf(now) === serverOf(socket) ? now : socket;
+}
+
+/** That a direct call is over, said while nothing was connected. The next connection to that server says it. */
+let endsUnsaid: { event: string; data: object; server: string | undefined; at: number }[] = [];
+const END_UNSAID_MS = 60_000;
+
+function sayCallIsOver(socket: Socket, event: 'call-cancel' | 'call-end', data: object): void {
+	const out = liveSocket(socket);
+	if (out.connected) out.emit(event, data);
+	else endsUnsaid.push({ event, data, server: serverOf(socket), at: Date.now() });
+}
+
+function sayWhatIsOver(socket: Socket): void {
+	const waiting = endsUnsaid;
+	endsUnsaid = [];
+	for (const { event, data, server, at } of waiting) {
+		if (server === serverOf(socket) && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
+	}
 }
 
 function stopNegotiating(state: PeerConnectionState): void {
@@ -1233,6 +1252,12 @@ function endDirectScreens(): void {
 	for (const [key, state] of [...peerConnections]) if (state.type !== 'call' && !state.channelId) cleanupPeerConnection(key);
 }
 
+/** The voice room a call was taken from keeps the microphone, not the camera of the call. */
+function stopCallCamera(): void {
+	const stream = get(localStream);
+	for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+}
+
 // Tears down only the DM/group call session, preserving an active primary voice
 // channel so listen-only (TeamSpeak-style) voice survives the call. Falls back
 // to a full teardown when no voice channel is running, keeping the legacy
@@ -1249,8 +1274,7 @@ function teardownCallSessionOnly(): void {
 	const peerId = directCallPeer();
 	if (peerId) void disconnectWabidbChannel(peerId);
 	wabidbStopVideoSource('camera');
-	const stream = get(localStream);
-	for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+	stopCallCamera();
 
 	// Phase 2: end only the DM/group sessions — a surviving connected voice
 	// channel auto-inherits focus from the manager's handoff.
@@ -2320,6 +2344,7 @@ export async function startCall(
 			routes
 		});
 
+		sayWhatIsOver(socket); // an earlier call to the same person, before this one rings
 		const scope = options.scope ?? 'unknown';
 		const fallbackToP2P = getStoredCallTransportMode() === 'p2p-only';
 		if (!fallbackToP2P) {
@@ -2346,7 +2371,7 @@ export async function startCall(
 		outgoingRingDeadline.arm(requestId, () => {
 			const pending = get(outgoingCall);
 			if (pending?.requestId !== requestId) return;
-			if (socket.connected) socket.emit('call-cancel', { targetUserId });
+			sayCallIsOver(socket, 'call-cancel', { targetUserId });
 			teardownCallSessionOnly();
 			callOfflineNotice.set(pending.status === 'ringing'
 				? noAnswerNotice(pending.username)
@@ -2380,7 +2405,7 @@ export async function startCall(
 		outgoingCall.set(null);
 		if (!activeVoiceChannelId) {
 			isInCall.set(false);
-		}
+		} else stopCallCamera();
 		giveMicrophoneBack();
 		throw error;
 	}
@@ -2775,10 +2800,11 @@ export async function answerCall(
 			callSessionManager.setFocus(directCallSessionKey(callerId));
 		}
 
-		if (!options.channelId) socket.emit('call-answer', {
+		const out = liveSocket(socket);
+		if (!out.connected) throw new Error('The connection to the server was lost');
+		out.emit('call-answer', {
 			callerId,
 			isVideoCall,
-			channelId: options.channelId,
 			// The agreed plan travels back to the caller, who follows it too.
 			...(plan ? { route: plan.primary, fallback: plan.fallback } : {})
 		});
@@ -2789,11 +2815,15 @@ export async function answerCall(
 		return stream;
 	} catch (error) {
 		endDirectRoute();
-		if (socket.connected) socket.emit('call-reject', { callerId, reason: 'could_not_answer' });
+		const out = liveSocket(socket);
+		if (out.connected) out.emit('call-reject', { callerId, reason: 'could_not_answer' });
 		console.error('Error answering call:', error);
 		callOfflineNotice.set('Could not answer the call. Check your connection and try again.');
 		handleMediaError(error as DOMException, 'answering');
+		incomingCall.set(null);
 		activeCallSessionId.set(null);
+		callSessionManager.unregister(directCallSessionKey(callerId));
+		void disconnectWabidbChannel(callerId);
 		groupCallRingingTargets.set([]);
 		if (!activeVoiceChannelId) {
 			// Release the mic/camera acquired for the failed answer. Nulling the
@@ -2809,6 +2839,7 @@ export async function answerCall(
 			callMode.set(null);
 		} else {
 			callMode.set('channel');
+			stopCallCamera();
 			giveMicrophoneBack();
 		}
 		throw error;
@@ -2833,7 +2864,7 @@ export function cancelOutgoingCall(socket: Socket) {
 		if (pending.scope === 'group' && pending.channelId) {
 			socket.emit('call-cancel', { channelId: pending.channelId });
 		} else if (pending.targetUserId) {
-			socket.emit('call-cancel', { targetUserId: pending.targetUserId });
+			sayCallIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
 		}
 	}
 	endCall(socket);
@@ -3095,7 +3126,7 @@ export function endCall(socket: Socket) {
 	// This avoids broadcasting a fake "call ended" event when an outgoing
 	// call never connected or was rejected before peer negotiation started.
 	if ((endingMode === 'channel' || participantIds.size > 0) && endingMode !== 'group') {
-		socket.emit('call-end', {
+		sayCallIsOver(socket, 'call-end', {
 			participants: Array.from(participantIds)
 		});
 	}

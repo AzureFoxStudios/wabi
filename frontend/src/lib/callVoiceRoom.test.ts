@@ -155,8 +155,9 @@ describe('the own mute in a voice room, and a call taken from it', () => {
 		const socket = await room();
 		calling.toggleMute();
 		socket.refuses = 'dm:user-1:user-2';
-		await expect(ways['a call I answer'](socket)).rejects.toThrow();
+		await expect(ways['a call I answer'](socket, true)).rejects.toThrow();
 		expect(get(calling.isMuted)).toBe(true);
+		expect(liveTracks('video')).toBe(0);
 		calling.toggleMute();
 		expect([told(socket), await heardIn(socket)]).toEqual([false, ['channel:room']]);
 	});
