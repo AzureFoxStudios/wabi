@@ -337,7 +337,7 @@ Server Center › AI. Admins read them.
   members may let their own AI into rooms. Turning it on needs the owner's password. It takes no AI out. Who may *call* a member's AI is no server-wide rule:
   its keeper decides that for each AI.
 - `bot_surface_limits` holds in every room, for every AI account, also in Project Assistant requests
-  (in `main` since 24 December 2026). The usual numbers are the builder's choice, not the owner's. What each does is in the
+  (in `main` since 24 December 2026). One exception, since 25 December 2026: a bot that the owner lets post in a room without being called does not wait for a person in its forum. The usual numbers are the builder's choice, not the owner's. What each does is in the
   [security model](../SECURITY-MODEL.md).
 - The other two matter only in a community room that has its **own** mark "AI space". A room that is
   an AI space because it follows the server, or a voice room, is not marked. This is the one

@@ -35,4 +35,4 @@ Account bans are local to this server. Temporary raid controls require invitatio
 
 ## Case evidence
 
-A participant report explicitly stores one selected message snapshot for staff. The owner may remove it, and may choose a 1, 7, 30, or 90 day lifetime for snapshots in **new** reports; the default is manual removal. Automated safety flags store a message reference and rule details without a second content snapshot. Expiry clears the active Server Center snapshot, not old backups, event history, copies made by recipients, or text staff typed into comments. Maintain backup retention separately.
+A participant report explicitly stores one selected message snapshot for staff, up to 20,000 characters, which is as long as a message can be. The owner may remove it, and may choose a 1, 7, 30, or 90 day lifetime for snapshots in **new** reports; the default is manual removal. Automated safety flags store a message reference and rule details without a second content snapshot. Expiry clears the active Server Center snapshot, not old backups, event history, copies made by recipients, or text staff typed into comments. Maintain backup retention separately.

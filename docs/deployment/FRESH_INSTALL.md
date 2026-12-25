@@ -145,9 +145,13 @@ With `scripts/launch.sh` instead: put `WABI_FRONT_DOOR=proxy` and `WABI_PROXY_DO
 `.env` (or `FRONT_DOOR=proxy` and `DOMAIN` in `wabi.config`) and run `bash scripts/launch.sh`.
 It keeps the choice, also with `--reconfigure`, and stops before starting anything if port
 3001 would be open to everybody. `scripts/deploy-clean.sh` follows the same lines. When
-`frontend/.env` does not exist yet, the first run of `launch.sh` writes `.env` again from
-scratch. It keeps the proxy lines, `WABIDB_ROOT_KEY` and `WABI_JWT_KEY`, and saves your old
-file as `.env.bak-<time>`; copy other lines of your own back from there.
+`frontend/.env` does not exist yet, `launch.sh` writes only that file and does not write
+your `.env` again. Only `--reconfigure`, or a missing or empty `.env`, makes it write `.env` again. Then it
+saves your old file as `.env.bak-<time>`, keeps every line that it does not write itself, and names
+what it kept, wrote anew or could not keep. Lines that it does write, such as
+`FRONTEND_URL`, `PUBLIC_URL`, `PLUGINS_ENABLED`, `SFU_PROVIDER`, `LIVEKIT_URL` and
+`WEBHOOK_ALLOWED_HOSTS`, it sets from your domain and `wabi.config`, or else back to the default,
+also when you had filled them in by hand. The old values are in the copy.
 
 If step 4 fails, something hides the visitors before Caddy sees them. Docker does that when it
 runs without root rights, in Docker Desktop on Windows and Mac, and for visitors over IPv6 on

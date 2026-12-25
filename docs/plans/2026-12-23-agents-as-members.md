@@ -16,7 +16,7 @@ The open questions of the card:
 |---|---|
 | Can the gateway serve several programs? | Yes. Each app registers itself and gets a sign-in of its own |
 | Can the agent's owner say where it may go? | Yes. For the server's AIs the owner ticks the rooms; for a member's AI its keeper does, among the rooms they are in |
-| Can a room flood an agent? | An AI answers a message once, AI-to-AI talk ends by itself, and what an AI writes is counted. Calls by people are not limited, because nothing is sent out yet |
+| Can a room flood an agent? | An AI answers a message once (since 25 December 2026 with up to five posts to one of a person), AI-to-AI talk ends by itself, and what an AI writes is counted. Calls by people are not limited, because nothing is sent out yet |
 
 ## The one missing piece: telling an agent that it was called
 

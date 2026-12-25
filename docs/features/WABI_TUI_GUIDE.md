@@ -24,7 +24,7 @@ A **Terminal User Interface (TUI)** is like a GUI, but runs entirely in your ter
 - ✅ Connect to Wabi server
 - ✅ View channel list (left panel)
 - ✅ View messages (right panel)
-- ✅ Send messages (input mode)
+- ✅ Send messages (input mode); a message arrives at once in everybody's open apps and wakes phones, like one sent in the web app
 - ✅ Keyboard navigation (j/k for channels)
 - ✅ Status bar showing connection state
 - ✅ Error display

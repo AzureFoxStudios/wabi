@@ -93,7 +93,8 @@ in `private_chat_choices_contract.rs`.
 - **When everyone in it has deleted it** the content is erased
   (`conversation_erase.rs`), once. The marks go last, so an erase that was cut
   short is repeated at the next start or by the minute sweep, and nobody can
-  open the DM meanwhile. A bot keeps no copy of its own: a DM with a bot is
+  open the DM meanwhile: after about five seconds they are told that it is still being
+  cleared, and nobody else has to wait for it. A bot keeps no copy of its own: a DM with a bot is
   erased when the person deletes it.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
   read the data until it is erased, and the event log and backups keep the
@@ -106,6 +107,11 @@ in `private_chat_choices_contract.rs`.
   two takes its place.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
+- **Somebody banned from a chat** hears nothing more from it: no new messages, and no edits,
+  deletes, reactions or pins of old ones either. The ban takes their devices out of the chat at once.
+  In a DM that somebody has deleted before, the server also asks the list of bans for each such change (since
+  25 December 2026, not live yet). If the list cannot be read, the change is sent to nobody live there; it is
+  stored, and shows when the chat is loaded again.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
   posts, wiki pages, gallery works or incidents, upload a file or start, join, end or
   signal in a call unless the chat's switch is on
@@ -286,7 +292,7 @@ See the membership work record for release and backup details. Existing browser
 tabs need a reload; bundled native clients need a matching client build, which
 is not supplied by a server swap. Persisted call
 participants remain account-level; same-membership explicit leave/rejoin races,
-general multi-device P2P and direct-call reconnect are not claimed solved.
+general multi-device P2P and the reconnect of a direct browser-to-browser call are not claimed solved.
 The album featured endpoint and group avatar upload still return
 501/NOT_IMPLEMENTED, not fake success. Low-level out-of-band WabiDB membership
 writes are not a live group lifecycle API: use the admitted group command path
@@ -432,8 +438,10 @@ sign-in is checked before a request's body arrives, and asked again when the bod
 an upload shows no sign-in: a ban ends the upload, a sign-in that runs out does not. A body that
 is not there after 30 seconds ends the request; one that carries a file may take longer while at
 least 256 KB arrive in every 30 seconds, its sign-in is asked again every second, and a 15-minute
-sign-in that runs out meanwhile stays good for that one request. What the server was already
-writing when the ban was saved is written. Contract: `tests/whole_branch_review_contract.rs`.
+sign-in that runs out meanwhile stays good for that one request. Since 25 December 2026 (not live yet) a setting under `/api/admin/policies` is saved
+only for somebody who may still save it once the whole request is there: a ban, a lost role or a handover
+meanwhile stops it. What the server was already
+writing when the ban was saved is written. Contracts: `tests/whole_branch_review_contract.rs`, `tests/fresh_review_contract.rs`.
 
 **No server ban keeps the owner out (in `main` since 24 December 2026).** A ban line for whoever is the owner now
 does not count. A banned account cannot be made the owner, and its old recovery codes do not
@@ -468,15 +476,17 @@ otherwise; a browser keeps the last desk it was sent.
 **Who handles reports (in `main` since 24 December 2026).** The owner's `report_handling` setting: moderators and
 admins while nothing is saved, admins only when the owner says so or the setting cannot be
 read. The server checks it on taking, resolving, dismissing and acting on a report, and the
-owner and admins are never refused. See [Roles](architecture/ROLES.md#who-handles-reports).
+owner and admins are never refused. See [Roles](architecture/ROLES.md#who-handles-reports), and
+[how many reports one person can have open](#how-much-one-account-can-write-or-report).
 
 **Bot chat posts must answer a call.** `POST /api/bot/send-message` requires
 `replyTo`: a message in the same channel, not deleted, written by a person (not
 a bot; the one exception is the next paragraph), at most 15 minutes old, that
 @-mentions the bot's username or handle.
 A guest's message never counts as a call, nor does one whose author's account is
-gone, and each bot answers a message once (both in `main`
-since 24 December 2026). Bots the owner allowed to post without a call are
+gone (in `main` since 24 December 2026). To one message of a person a bot may send up to five
+posts, so that it can say "I am on it" and then answer (since 25 December 2026, not live yet; `638e0ee9` takes one);
+the message of an AI it answers once. Bots the owner allowed to post without a call are
 not limited by this rule, and could still answer a guest by posting without
 `replyTo`. A message stops being a call at once when whoever wrote it, person or AI, can no longer
 write in the room: banned there or from the server, timed out, muted, taken out of it, or
@@ -487,8 +497,9 @@ Contract: `tests/call_ends_with_ban_contract.rs`.
 answer one that is still under 15 minutes old once more.
 So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
-The owner can allow unprompted posts (e.g. scheduled summaries) per bot and
-granted channel with `POST /api/bot/unprompted`. Such a post needs no
+The owner can allow unprompted posts (e.g. scheduled summaries, a news feed) per bot and
+granted channel, with the switch "May post here without being called" in Server Center › AI › "Rooms a bot may use"
+(since 25 December 2026, not live yet) or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
 `replyTo`; if it has one, it must still name a message of that channel that is
 not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
@@ -499,27 +510,30 @@ a bot's account is refused as well, for example the old sign-in of an account th
 was made a bot later. Every kind of key is tried in `socket_key_kinds_contract.rs`. Writes to forums, wikis and cards need no call: they
 are bounded by the rooms a bot was let into and by the limits below.
 
-**Word filters and bots** (in `main` since 24 December 2026, not live yet). A
-chat post of a bot that uses its own key meets the server's word filters as a member's does, whoever made
-the bot: "delete" and "warn" refuse it, "time out" and "ban" also stop the bot in that channel (a
-timeout in one community channel holds in all of them, and for forum, wiki and card writes too),
-"flag" stores the post and opens a report. Staff end such a timeout as they end a person's; one the owner gave to an AI of the owner only the owner ends.
-Somebody who can call a bot can try to make it say a filtered word. An AI that works for a member
-through an AI invite is only refused or flagged, never timed out or banned, because the same bot account works for
-other members too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
+**Word filters and bots** (in `main` since 24 December 2026, changed 25 December 2026, not live yet). A
+chat post of a bot that uses its own key meets the server's word filters, whoever made
+the bot. "Flag" stores the post and opens a report. Every other rule refuses the post, "time out" and "ban" too, and
+staff get one report for that bot, room and rule until they close it; it says that a post was refused, without its text. A word filter never times out or bans a bot, because
+somebody who can call a bot can try to make it say a filtered word, and would shut it out for everybody (`638e0ee9` still times out and bans, and gives no report). Staff still can,
+[by hand](architecture/ROLES.md#ai-accounts-who-stands-above-them). An AI that works for a member
+through an AI invite is refused in the same way, but without a report; "flag" stores its post and reports it, too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
 encryption never. Forum posts, wiki pages, cards and notes are not filtered, for bots or for people.
 Contract: `tests/bot_chat_guards_contract.rs`.
 
-**How much an AI writes outside chat** (in `main` since 24 December 2026). Two numbers of the owner
+**How much an AI writes outside chat** (in `main` since 24 December 2026, changed 25 December 2026, not live yet). Two numbers of the owner
 (`bot_surface_limits`), asked for every bot key and every AI invite, and for a step of a Project
 Assistant request; never for a person (`bot_surface_limits.rs`):
 
 - *Waiting for a person* (usual 10): after so many posts of AI accounts in a row in one forum thread, or
   so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
-  until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
+  until a registered member writes in that thread. For new threads it ends when a member starts one or replies in any thread of the room. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
-  An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
-  ones. It can still remove them, and sort other people's posts by tag or category if its role allows; both count as a write.
+  An AI that waits can still change its newest post in that thread, but none before it, or two of them could go on talking in old
+  ones. It can also remove its posts, and sort other people's posts by tag or category if its role allows. All of these count as a write.
+  A bot that the owner lets post in that room without being called does not wait there, never in a DM or group. Its posts count for the
+  others, and the writes a minute hold for it too.
+  New since 25 December: the reply in any thread, the change to the newest post, and the bot that does not wait. In `638e0ee9` only a member's new
+  thread ends the wait for new threads, a waiting AI changes no post there, and every bot waits.
 - *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums,
   gallery works with their comments, incident reports and uploaded files, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
@@ -608,11 +622,12 @@ Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.
 `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`, `tests/member_ai_page_contract.rs`; in a browser `frontend/scripts/my-ai-browser-smoke.mjs`.
 
 **AIs that answer each other** (in `main` since 24 December 2026,
-not live yet). A bot's message counts as a call too, but only in a community
+changed 25 December 2026, not live yet). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
-within four limits (`ai_conversation_limits`), which hold neither for answers to people nor for posts without a call: answers of all bots together that
+within four limits (`ai_conversation_limits`): answers of all bots together that
 lead back to one person's message (10), bot posts in the room since a registered member wrote (10), posts of
-one bot in one room (6) and on the whole server (30) in a minute. Only the owner
+one bot in one room (6) and on the whole server (30) in a minute. A bot's first answer to a person's message meets none of them.
+Its second to fifth are held to all but the wait for a person. Posts without a call are not limited, but all posts are counted. Only the owner
 changes them. An unreadable switch is off and an unreadable limit is 1. In every
 other room, private chats and groups included, a bot's message calls nobody.
 
@@ -857,8 +872,8 @@ then the room's rules.
 
 Limits: LiveKit is asked to remove the person when the timeout starts and again every
 30 minutes, because its node forgets a removal after an hour; this was tested against a
-stand-in, not a real LiveKit server. Browser-to-browser shares end because the apps
-close them. Deleting one's own message and taking back one's own reaction stay allowed.
+stand-in, not a real LiveKit server. Browser-to-browser shares end because the server tells
+the apps, which close them. Deleting one's own message and taking back one's own reaction stay allowed.
 
 **Announcement channels, deleting channels and account names** (in `main`
 since 24 December, not live yet).
@@ -902,6 +917,8 @@ started or offered.
 - `voice-self-restrictions` goes only to the devices of the person concerned that
   are in the room. `GET /api/voice-policy/{room}/restrictions/{person}` answers
   staff who can open the room. Neither names a room its reader cannot open.
+- Whoever is kicked or banned from a voice room, or taken out because its lowest role was raised, stops
+  sharing there: the server tells the apps in the room to end their browser-to-browser shares as well.
 
 Limits: the listen-only rule and a person's role are read when they join, so a
 demoted admin keeps speaking until they leave the room. A browser-to-browser share
@@ -946,6 +963,31 @@ would set a rule there is refused.
 "Desktop only" and "drawing on desktop only" are hints for the app, not locks. The app itself says
 whether it is the desktop app, and the server cannot check it. Whoever pretends gets nothing beyond what they
 may do in that room anyway.
+
+### How much one account can write or report
+
+Built 25 December 2026, not live yet. Without these limits one account could fill the server's memory or slow every message down.
+
+| What | Limit | Who is exempt |
+|---|---|---|
+| Open reports of one person | 100; the next answers 429 until staff close some | nobody |
+| Reports of one message by one person | one, as long as the second says nothing new. With another reason, a new note or an edited message it is a report of its own, and so it is once the first no longer holds the message | nobody |
+| Open reports that word filters make | 20 for each person, rule and room; the last one says that more are not listed. For a refused post of a bot, one for each bot, rule and room | nobody |
+| What a report keeps of a message | 20,000 characters; a longer text ends with "[…]" | nobody |
+| A chat message, new or edited | 20,000 characters; encrypted, 256 KB; all of one send together, 1 MB | nobody |
+| A title, address, tag, category or parent in a wiki or forum | 300 characters, and 100 tags | the owner and admins |
+| A wiki page or forum post | 200,000 characters | the owner and admins |
+| All wikis and forums together | 20 MB an hour for each account; a small save counts as 10,000 bytes, and an edit counts the text it replaces too | the owner and admins |
+
+- The limits hold for new words. A longer message or page from before stays readable, and can be deleted and made
+  shorter. A long page can be edited as long as it does not grow.
+- The hour is counted in memory, so a restart begins it again. Bots count here as well as in [their own limits](#3-authorization-model--who-is-admin).
+- A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
+- The rules and reports are answered from memory. A `server_center.json` that is changed by hand is still read
+  again, and a damaged one still stops messages.
+
+Contracts: `tests/one_account_limits_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs` and
+`api/server_center.rs`.
 
 ### The desktop app's door to private access
 

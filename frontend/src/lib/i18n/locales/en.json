@@ -9236,7 +9236,7 @@
     "no_rooms": "This server has no rooms yet.",
     "kind_projects": "Projects",
     "unprompted": "May post here without being called",
-    "unprompted_means": "With “May post here without being called” the bot may write in that room’s chat whenever it wants, and in a forum it may go on posting and starting threads without waiting for a member; your limits per minute still count.",
+    "unprompted_means": "With “May post here without being called” the bot may write in that room’s chat whenever it wants, and in a forum it may go on posting and starting threads without waiting for a member. Your limit per minute holds for forum posts and its other writes, not for messages in the chat.",
     "unprompted_failed": "This was not changed for {room}.",
     "not_saved": "Not saved yet",
     "private_chats": "Private chats this bot is in: {count}. The people in those chats decide that; an AI connected to the server opens one with each person who connected it.",
