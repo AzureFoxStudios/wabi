@@ -602,7 +602,7 @@ Startup replay is stricter since 2026-11-10 (PR 299). It merges the stream direc
 
 ### What changes by itself with the update of December 2026
 
-In `main` since 24 December 2026. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
+In `main` since 24 December 2026, with [the repairs of 25 December](../audits/2026-12-25-fresh-review.md), which came after `638e0ee9`. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
 
 | Who | Before | After the update | Change it back |
 |---|---|---|---|
@@ -612,7 +612,7 @@ In `main` since 24 December 2026. For a server that runs `f66c6aa` today. Nobody
 | Admins | Turned guest access on | Only the owner. Switching it off is still theirs | Settings, Admin |
 | Admins | Were stopped by word filters | Filters skip what admins write | Admin, Safety |
 | Members in an Announcement room | Could still upload, make albums and more | Read, react, and remove their own things | No setting |
-| Bots * | Were not filtered | A post that matches a word filter is refused and reported to staff. No filter times out or bans a bot | Admin, Safety |
+| Bots * | Were not filtered | A post that matches a word filter is refused and reported to staff; a rule that only flags lets it through and reports it. No filter times out or bans a bot | Admin, Safety |
 | Bots * | Answered one message as often as they liked, guests too | Up to five posts to one message of a person, one to one of another AI, and none to a guest's | No setting |
 | Bots * | No limit outside chat | 20 writes a minute in a room. After 10 forum posts in a row in a thread, or 10 threads in a row in a room, they wait until a member writes there | Server Center, AI |
 | A bot that posts by itself, such as a news feed * | Started as many threads as it liked | Waits for a member after 10 threads in a row by bots. **Posts from before the update count**, so a feed can stop at once | Server Center, AI, "Rooms a bot may use": "May post here without being called", for each room |
@@ -632,7 +632,7 @@ In `main` since 24 December 2026. For a server that runs `f66c6aa` today. Nobody
 | Whoever reports a deleted message | Got its text back | "No longer available" | No setting |
 | Everybody * | No limit but the size of a request | 20,000 characters in a message; 100 open reports for each person. Longer messages from before stay readable | No setting |
 | Everybody but the owner and admins * | No limit in wikis and forums | 200,000 characters in a page or post, 300 in a title, 100 tags, 20 MB an hour | No setting |
-| Whoever paints on a whiteboard in a tab that is still open from before * | | That tab stores only its last stroke of a paint layer | Reload the app |
+| Whoever paints on a whiteboard in a tab that is still open from before * | | That tab stores only its last stroke of a paint layer, and what others painted there can be lost | Reload the app |
 | The owner | A server ban from before counted | None counts | No setting |
 
 What does **not** change: who may read which room, who is an admin, whether guests are let in, plain file links, saved roles, bots' keys and their rooms.

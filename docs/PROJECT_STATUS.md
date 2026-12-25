@@ -236,13 +236,13 @@ and answers in chat. Tried on two local servers with different owners, with a sm
 client and with Codex's own sign-in. Not tried: Claude and ChatGPT, which need a public
 address, an AI model that really uses the tools, and a real phone.
 
-**Guardrails for AI use (22 December, in `main` since 24 December, merged at `a1df3d4`,
+**Guardrails for AI use (22 December, in `main` since 24 December, merged at `a1df3d4`, changed 25 December,
 not live yet, never used with a real AI account or on a phone):** the owner can mark a bot as paid for by a member, and then only that member decides which
 Project may use it for Assistant requests. In chat such a bot answers only that member and their own AIs. Only the member who asked, or staff above them, move
 a request to another bot. In forums AIs wait for a person after ten posts in a row, and one AI
 makes at most 20 forum, wiki and card writes a minute in one room; the owner can change both. A bot that posts by itself, such as a
 news feed, does not wait where the owner switched on "May post here without being called" for it. AIs cannot clear a decision or take
-a card somebody holds. The bot log covers these writes (ids only). A word filter refuses a bot's chat post and reports it to staff; it never times out or bans a bot.
+a card somebody holds. The bot log covers these writes (ids only). A word filter refuses a bot's chat post and reports it to staff; a rule that only flags lets it through and reports it. No filter times out or bans a bot.
 Rules: [security model](SECURITY-MODEL.md); for members: [Project Assistant](features/PROJECT_ASSISTANT.md#whose-ai-pays-and-how-much-it-writes).
 
 **Members' own AIs: the server rules, signing in and the screens (23 December, in `main` since 24 December, not live yet, never used with a real AI):** a registered
@@ -255,7 +255,7 @@ Screens: Server Center › AI has the owner's list (approve, deny, pause, retire
 The member asks for and runs it on Settings › My AI (tried in a browser with a pretend AI app; not on a real phone). The owner can let members' AIs call the server's AIs; that is off at first.
 Rules: [security model](SECURITY-MODEL.md); design: [the plan](plans/2026-12-23-members-own-ai.md).
 
-**AIs that answer each other (22 December, in `main` since 24 December,
+**AIs that answer each other (22 December, in `main` since 24 December, changed 25 December,
 not live yet):** in a room the owner marked as an AI space, one AI can call another
 by @-mention and gets an answer. Wabi ends such a conversation after ten answers to one call of a person,
 after ten AI posts without a word from a member, or when one AI posts too often in a minute.
@@ -553,7 +553,7 @@ This candidate also contains the production-finish entry-page, mobile-panel and 
 
 ### Workspaces and creative review
 
-- Shared whiteboards and wiki/content surfaces. What is drawn while the connection is gone stays as long as the page is open and is saved, beside what others drew, when it is back. A slow save is waited for. A paint layer is saved with all its strokes, not only the last. The board says what is not saved yet.
+- Shared whiteboards and wiki/content surfaces. What is drawn while the connection is gone stays as long as the page is open and is saved, beside what others drew, when it is back. A slow save is waited for, and what was erased meanwhile stays erased. A paint layer is saved with all its strokes, not only the last, also when two people paint on it and one of them leaves the board or loses the connection for a moment. This needs the new app: a tab that is still open from the older version stores only its own last stroke of a layer, and what others painted there can be lost. So everybody should reload the app after the update. The board says what is not saved yet.
 - Dockable center-stage workspaces for communication and non-chat tasks.
 - Long-form Reader workspace with search, outline, bookmarks/notes, continuous/paged reading, focus mode, and supported text/image imports.
 - CAD/model review:
@@ -582,7 +582,7 @@ This candidate also contains the production-finish entry-page, mobile-panel and 
 - Optional coturn, LiveKit, SRT media gateway, Cloudflare tunnel profiles, and other helper services.
 - **The server at a bad moment (23 December, in `main` since 24 December, not live yet):** a server started with the wrong root key does not start and says where the key came from and what to do. A start that a damaged settings file stops names the file, what it holds and the way out, on the screen and in the log. Admin › Rules overview names every damaged file. The owner can start damaged server settings again there, with the strictest values and a copy kept. An empty ban list lets in the owner only, until somebody says that nobody is banned, and a settings file that was there and is gone opens nothing that was closed. When the disk was full, the server says that it has to be restarted; two mistakes that could lose confirmed entries, or keep the server from starting, after a full disk are repaired. See [Backup and recovery](deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key). Reviewed by AI agents only.
 - **Restore clock and set-up scripts (22 December, in `main` since 24 December, not live yet):** the sign-out after a restore also holds when a clock is wrong, the Windows script checks the call relay's address by the server's rule, and neither set-up script writes that address into the app files any more. Tried in a sandbox: the real server and restore tool on Linux, the Windows script under PowerShell 7. Not tried: a machine whose clock is really wrong, Windows, Windows PowerShell 5.1, Docker, a real coturn, a real desktop restore. Design: `docs/plans/2026-12-22-restore-clock-and-setup-scripts.md`.
-- **Hosting without Cloudflare (22 December, in `main` since 24 December 2026, not live yet):** `docker-compose.proxy.yml` with `Caddyfile.proxy` puts Wabi behind its own Caddy, `WABI_FRONT_DOOR=proxy` makes `launch.sh` use it, and a guide shows a home server behind a rented relay over WireGuard. `docker-compose.tunnel-edge.yml` lets people who keep the tunnel see real visitor addresses. A public Cloudflare quick tunnel no longer starts unless it is named, new set-ups leave Google STUN off, and `launch.sh --reconfigure` keeps a copy of the old `.env` and the operator's own lines. Tried in a sandbox with real containers and a locally made certificate: visitors are told apart, forged address headers change nothing, and port 3001 is shut from outside. Built by an AI agent and attacked by one other, whose findings were repaired. A third read the result and tried 25 `.env` files of its own; it found nothing to repair. Not tried: a real domain or certificate, a real rented machine, a real Cloudflare tunnel, a call through any of them, Windows, Mac, a real Podman, IPv6. Design: `docs/plans/2026-12-22-without-cloudflare.md`.
+- **Hosting without Cloudflare (22 December, in `main` since 24 December 2026, not live yet):** `docker-compose.proxy.yml` with `Caddyfile.proxy` puts Wabi behind its own Caddy, `WABI_FRONT_DOOR=proxy` makes `launch.sh` use it, and a guide shows a home server behind a rented relay over WireGuard. `docker-compose.tunnel-edge.yml` lets people who keep the tunnel see real visitor addresses. A public Cloudflare quick tunnel no longer starts unless it is named, new set-ups leave Google STUN off, and `launch.sh --reconfigure` keeps a copy of the old `.env`. Since 25 December it also keeps every line that it does not write itself; those it does write, such as `PLUGINS_ENABLED` or `LIVEKIT_URL`, it sets from `wabi.config`, or else back to the default, and names them. Tried in a sandbox with real containers and a locally made certificate: visitors are told apart, forged address headers change nothing, and port 3001 is shut from outside. Built by an AI agent and attacked by one other, whose findings were repaired. A third read the result and tried 25 `.env` files of its own; it found nothing to repair. Not tried: a real domain or certificate, a real rented machine, a real Cloudflare tunnel, a call through any of them, Windows, Mac, a real Podman, IPv6. Design: `docs/plans/2026-12-22-without-cloudflare.md`.
 - Optional Tailcat private-access transport for supported desktop clients.
 - Plugin package integrity/signing/scanning/audit machinery and runtime loading framework, with plugin mode opt-in.
 - Local visual effects and sprite-sheet emote support.

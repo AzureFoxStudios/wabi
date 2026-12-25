@@ -446,11 +446,14 @@ with the microphone and camera as they were, and shows reconnecting meanwhile. I
 is not back after 45 seconds it ends with a notice, and microphone and camera go off.
 The two apps also send each other a sign every ten seconds; after about a minute
 without one the call ends the same way, except when the other app is an older one that
-never sends any. This is what ends a call whose other side hung up after the server
-restarted. When the Authority sees the account's last connection close, it still ends
-the call for the other side at once, as above. A direct call from browser to browser
-does not depend on this. Multi-device P2P negotiation still has its separate legacy
-boundary; this does not claim a generalized multi-device P2P engine.
+never sends any. The app that hangs up says so over the relay too, so the other side
+ends at once, also when the server was restarted and has forgotten the call. When the
+Authority sees the account's last connection close, it still ends the call for the
+other side at once, as above. A direct call from browser to browser does not depend on
+this while it runs. When its other side hangs up after the server restarted, the app
+that is left moves the call to the relay, if the plan has that route, hears nothing
+there, and ends it after about a minute. Multi-device P2P negotiation still has its
+separate legacy boundary; this does not claim a generalized multi-device P2P engine.
 
 Sidebar subscribe/unsubscribe now use the same call owners (an explicit
 listen-only join option), not raw presence commands with roster-triggered media.

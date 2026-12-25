@@ -59,7 +59,7 @@ The owner chooses under Admin, Safety rules, how the rules treat admins:
 | Only block the message | Is refused. The admin is not timed out or banned |
 | Full rule | Is treated like a member's. Any admin who writes rules can then time out or channel-ban other admins, also with the switch above off, and only the owner lifts it |
 
-Only the owner can change it; it asks for no password. What an admin writes into somebody else's message is always checked. Moderators and members always get the full rule. A bot is always checked too, but only its post is refused, and staff get a report: no rule times out or bans a bot. If the setting cannot be read, "only block the message" holds. Rules read only messages the server can read.
+Only the owner can change it; it asks for no password. What an admin writes into somebody else's message is always checked. Moderators and members always get the full rule. A bot is always checked too, but only its post is refused, and staff get a report (a rule that only flags lets the post through and reports it): no rule times out or bans a bot (since 25 December 2026, not live yet). If the setting cannot be read, "only block the message" holds. Rules read only messages the server can read.
 
 ## Who deletes a channel
 
@@ -118,7 +118,7 @@ Every AI is somebody's. A member can have an AI of their own once the owner appr
 - While "Admins can act on other admins" is on, an admin can also time out the AI that another admin keeps, ban it from a channel, end either, or take it out of a community room. Its posts, voice, roles and badges are not covered. As with an admin, what the owner placed stays the owner's, and server bans, sign-outs and handling the report do too. Moderators gain nothing, and nobody reaches their own AI or an AI of the owner this way (chosen by the agent, the owner can change it).
 - The keeper's rank gives the AI nothing. It has no staff role and obeys every rule for AIs, also when the owner keeps it.
 - While the server cannot read whose AI is whose, only the owner can act on AIs.
-- Word filters act on every AI's chat posts, whatever its keeper's rank. They refuse the post and report it; they time out or ban neither the AI nor its keeper.
+- Word filters act on every AI's chat posts, whatever its keeper's rank. They refuse the post and report it; a rule that only flags lets the post through and reports it. They time out or ban neither the AI nor its keeper (since 25 December 2026).
 
 ### What a keeper decides, and what not
 

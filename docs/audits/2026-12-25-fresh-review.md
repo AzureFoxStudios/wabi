@@ -32,7 +32,7 @@ they found, and others again checked the repairs, twice. **This is a review by A
 | AI-2 | Medium | A forum in which mostly bots write closed to all bots right after the update | no | Repaired with ways out: a member's reply, and a switch of the owner (`b42efcbe`, `4be3703b`). Threads from before the update still count, so [the update](../plans/2026-12-24-update-rehearsal.md#what-to-do-in-order) has a step for it |
 | AI-3 | Medium | AIs begin to answer each other in rooms that are already marked as AI space | no | The owner decides, see below |
 | A | Medium | Erasing a private chat could take a file whose closing was not saved, and then the server did not start | no | Repaired (`79a20914`) |
-| calls-1 | Medium | A direct call through the server went silent after a lost connection and still looked connected | yes | Repaired in the app (`106bc820`, `2fc6b3c1`). After a restart of the server the other side learns of a hang-up only after about a minute |
+| calls-1 | Medium | A direct call through the server went silent after a lost connection and still looked connected | yes | Repaired in the app (`106bc820`, `2fc6b3c1`). After a restart of the server, a hang-up in a call from browser to browser reaches the other side only after about a minute; in a call through the server at once |
 | calls-2 | Medium | A phone could ring for ever after a short loss of connection, and a late "no" could end the call taken on another device | yes | Repaired: 45 seconds at most (`2da65992`, `5357e0fc`) |
 | calls-3 | Medium | After a call taken from a voice room the microphone button there showed the wrong thing | yes | Repaired (`3058f402`), with two faults found on the way: the voice room heard the call, and the microphone stayed on after hanging up (`92ea5042`, `020b7ddb`) |
 | web-4 | Low | Unsent text in a window of its own was lost when the window was put back | not known | Repaired (`8e71a50d`) |
@@ -54,10 +54,16 @@ they found, and others again checked the repairs, twice. **This is a review by A
 - **After the first round, repaired:** a second report of a message was thrown away also when it said something new; reports by word filters had no limit;
   a report kept less of a message than a message can have; the new refusals were only in English; a drawing was lost when saving took long;
   a phone went silent when its connection changed; and on a paint layer of a whiteboard only the last stroke was kept.
-- **After the second round, being repaired when this page was written.** Serious: when two people paint the same layer of a whiteboard and one leaves or loses the
-  connection, strokes can be lost or moved for everybody. Small: something erased on a board can come back after a slow save; a layer can be there twice;
-  a group call stops ringing when the only device loses its connection; a phone rings again after a "no" without a connection; and staff get no hint when
-  20 word filter reports of one person were open before the update already.
+- **After the second round, repaired too.** Serious: when two people painted the same layer of a whiteboard and one left or lost the
+  connection, strokes could be lost or moved for everybody, or the layer was there twice (`07f38ed3`). This needs the new app: a tab that is still open from
+  before the update stores only its own last stroke, so everybody should reload. Small: something erased on a board could come back after
+  a slow save (`847f21dc`); a group call stopped ringing when the only device lost its connection for a moment (`a309dfa6`); a phone rang again
+  after a "no" without a connection, and now a declined call does not ring again (`355c5b38`); and staff got no hint that more is not listed when
+  20 word filter reports of one person were open before the update already. A full list always says it now (`34ac983a`).
+- **Not a fault, but a step after the update:** a bot that writes a news feed in a forum can be refused right after it, until the owner sets a switch.
+  It is in [the update steps](../plans/2026-12-24-update-rehearsal.md#what-to-do-in-order).
+- **Still open:** there is no screen yet for the record of who marked which room as a human space or an AI space. The server keeps the last 500 changes, and
+  the owner and admins can read them only over the API ([how](../architecture/POLICY_SYSTEM.md#human-spaces-and-ai-spaces)).
 - **The documents** still described the behaviour from before. They are corrected.
 
 ## For the owner to decide

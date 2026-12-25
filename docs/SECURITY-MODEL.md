@@ -108,8 +108,10 @@ in `private_chat_choices_contract.rs`.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
 - **Somebody banned from a chat** hears nothing more from it: no new messages, and no edits,
-  deletes, reactions or pins of old ones either. If the list of bans cannot be read, such a change is
-  sent to nobody live; it is stored, and shows when the chat is loaded again.
+  deletes, reactions or pins of old ones either. The ban takes their devices out of the chat at once.
+  In a DM that somebody has deleted before, the server also asks the list of bans for each such change (since
+  25 December 2026, not live yet). If the list cannot be read, the change is sent to nobody live there; it is
+  stored, and shows when the chat is loaded again.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
   posts, wiki pages, gallery works or incidents, upload a file or start, join, end or
   signal in a call unless the chat's switch is on
@@ -436,7 +438,7 @@ sign-in is checked before a request's body arrives, and asked again when the bod
 an upload shows no sign-in: a ban ends the upload, a sign-in that runs out does not. A body that
 is not there after 30 seconds ends the request; one that carries a file may take longer while at
 least 256 KB arrive in every 30 seconds, its sign-in is asked again every second, and a 15-minute
-sign-in that runs out meanwhile stays good for that one request. A setting under `/api/admin/policies` is saved
+sign-in that runs out meanwhile stays good for that one request. Since 25 December 2026 (not live yet) a setting under `/api/admin/policies` is saved
 only for somebody who may still save it once the whole request is there: a ban, a lost role or a handover
 meanwhile stops it. What the server was already
 writing when the ban was saved is written. Contracts: `tests/whole_branch_review_contract.rs`, `tests/fresh_review_contract.rs`.
@@ -483,7 +485,8 @@ a bot; the one exception is the next paragraph), at most 15 minutes old, that
 @-mentions the bot's username or handle.
 A guest's message never counts as a call, nor does one whose author's account is
 gone (in `main` since 24 December 2026). To one message of a person a bot may send up to five
-posts, so that it can say "I am on it" and then answer; the message of an AI it answers once. Bots the owner allowed to post without a call are
+posts, so that it can say "I am on it" and then answer (since 25 December 2026, not live yet; `638e0ee9` takes one);
+the message of an AI it answers once. Bots the owner allowed to post without a call are
 not limited by this rule, and could still answer a guest by posting without
 `replyTo`. A message stops being a call at once when whoever wrote it, person or AI, can no longer
 write in the room: banned there or from the server, timed out, muted, taken out of it, or
@@ -496,7 +499,7 @@ So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
 The owner can allow unprompted posts (e.g. scheduled summaries, a news feed) per bot and
 granted channel, with the switch "May post here without being called" in Server Center › AI › "Rooms a bot may use"
-or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
+(since 25 December 2026, not live yet) or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
 `replyTo`; if it has one, it must still name a message of that channel that is
 not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
@@ -507,17 +510,17 @@ a bot's account is refused as well, for example the old sign-in of an account th
 was made a bot later. Every kind of key is tried in `socket_key_kinds_contract.rs`. Writes to forums, wikis and cards need no call: they
 are bounded by the rooms a bot was let into and by the limits below.
 
-**Word filters and bots** (in `main` since 24 December 2026, not live yet). A
+**Word filters and bots** (in `main` since 24 December 2026, changed 25 December 2026, not live yet). A
 chat post of a bot that uses its own key meets the server's word filters, whoever made
 the bot. "Flag" stores the post and opens a report. Every other rule refuses the post, "time out" and "ban" too, and
 staff get one report for that bot, room and rule until they close it; it says that a post was refused, without its text. A word filter never times out or bans a bot, because
-somebody who can call a bot can try to make it say a filtered word, and would shut it out for everybody. Staff still can,
+somebody who can call a bot can try to make it say a filtered word, and would shut it out for everybody (`638e0ee9` still times out and bans, and gives no report). Staff still can,
 [by hand](architecture/ROLES.md#ai-accounts-who-stands-above-them). An AI that works for a member
-through an AI invite is refused in the same way, without a report. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
+through an AI invite is refused in the same way, but without a report; "flag" stores its post and reports it, too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
 encryption never. Forum posts, wiki pages, cards and notes are not filtered, for bots or for people.
 Contract: `tests/bot_chat_guards_contract.rs`.
 
-**How much an AI writes outside chat** (in `main` since 24 December 2026). Two numbers of the owner
+**How much an AI writes outside chat** (in `main` since 24 December 2026, changed 25 December 2026, not live yet). Two numbers of the owner
 (`bot_surface_limits`), asked for every bot key and every AI invite, and for a step of a Project
 Assistant request; never for a person (`bot_surface_limits.rs`):
 
@@ -529,6 +532,8 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
   ones. It can also remove its posts, and sort other people's posts by tag or category if its role allows. All of these count as a write.
   A bot that the owner lets post in that room without being called does not wait there, never in a DM or group. Its posts count for the
   others, and the writes a minute hold for it too.
+  New since 25 December: the reply in any thread, the change to the newest post, and the bot that does not wait. In `638e0ee9` only a member's new
+  thread ends the wait for new threads, a waiting AI changes no post there, and every bot waits.
 - *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums,
   gallery works with their comments, incident reports and uploaded files, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
@@ -617,7 +622,7 @@ Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.
 `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`, `tests/member_ai_page_contract.rs`; in a browser `frontend/scripts/my-ai-browser-smoke.mjs`.
 
 **AIs that answer each other** (in `main` since 24 December 2026,
-not live yet). A bot's message counts as a call too, but only in a community
+changed 25 December 2026, not live yet). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
 within four limits (`ai_conversation_limits`): answers of all bots together that
 lead back to one person's message (10), bot posts in the room since a registered member wrote (10), posts of

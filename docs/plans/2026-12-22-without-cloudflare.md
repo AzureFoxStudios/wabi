@@ -68,7 +68,7 @@ door lines over. It also carries over `WABI_PORT_OUT` with its
 `WABI_TRUSTED_PROXIES`; losing those would open a port the operator had shut. And it carries
 over `WABIDB_ROOT_KEY` and `WABI_JWT_KEY`: without the first the server refuses to start on
 its own data (found by the independent review). Since 25 December 2026 it carries over every other line
-the operator added as well, and a missing `frontend/.env` no longer makes it write `.env` again.
+that the script does not write itself as well, and a missing `frontend/.env` no longer makes it write `.env` again.
 
 ## 5. Google STUN
 

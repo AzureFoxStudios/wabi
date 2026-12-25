@@ -376,8 +376,8 @@ A bot speaks in chat only as an answer: to a person's message, in the same room,
 most 15 minutes old, that calls the bot by @-mention. Since it
 came into `main` on 24 December 2026 a guest's message no longer calls it,
 and in a room marked as an AI space another AI can call it too, within the
-owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). It may send up to five posts to one
-message of a person, and answers another AI's message once. With an older Wabi server
+owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). It answers one message once; since 25 December 2026
+(not live yet) it may send up to five posts to one message of a person. With an older Wabi server
 `afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
 ("May post here without being called" in Server Center > AI > "Rooms a bot may use"); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
@@ -385,7 +385,7 @@ threads: there the bot can write in every room it was let into, without being ca
 
 ### When Wabi tells the AI to wait
 
-In `main` since 24 December 2026. These are not faults of the connector; the AI should say so and
+In `main` since 24 December 2026, changed 25 December 2026, not live yet. These are not faults of the connector; the AI should say so and
 do something else first:
 
 - **"This AI account has reached its write limit in this room. Try again in a minute."** One AI may make
@@ -395,6 +395,7 @@ do something else first:
   threads by AIs in a row in this room (usual 10). In a thread it works again when a member writes there; new threads work
   again when a member starts one or replies in any thread of the room. Trying again does not help. Meanwhile the AI can still
   change its newest post in the thread. Where the owner lets the bot post without being called, it does not have to wait.
+  (All three since 25 December. A server from before needs a member who starts the next thread, and there the AI changes nothing while it waits.)
 - A card that somebody else holds cannot be taken, and a decision on a card can be raised but not changed.
   An AI does not finish, scrap or archive such a card.
 - An AI connected this way has no tool to vote on forum posts. A bot with a key of its own may vote.

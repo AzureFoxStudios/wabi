@@ -40,7 +40,7 @@ machine, in a network without any way out. Nothing touched the live server.
    Count on about 3 seconds for every 100,000 messages, more on a slow disk. Stopping took less than a tenth of a second. Putting the new program or container in place is not counted.
 6. **If it does not start, read the message.** It names a file or a key and says what to do. Do not delete anything to get past it. The most likely one: the key in `.env` is not the one the data was written with ([the wrong root key](../deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key)).
 7. **Let the bots of step 3 go on:** Server Center › AI › "Rooms a bot may use", choose the bot, and switch on "May post here without being called" for each room it posts in. Only the owner can, and it asks for no password. Without it a feed is refused at its next thread when the last ten threads of the room are all by bots and no member started one or replied since. In chat nothing changes: a bot that you allowed to post there unasked still may.
-8. **Reload the app everywhere,** and tell your people to do the same. A tab that is still open from before works, but on a whiteboard it stores only the last stroke of a paint layer.
+8. **Reload the app everywhere,** and tell your people to do the same. A tab that is still open from before works, but on a whiteboard it stores only the last stroke of a paint layer, and what others painted there can be lost.
 9. **Sign in and look:** open a few rooms, a private chat, a picture, a forum thread.
 10. **Open Admin › Rules overview once.** It lists every rule as it holds now, and names damaged files.
 11. **If a room is marked "AI space", look at Server Center › AI.** AIs answer each other there now, within limits. This can cost money.

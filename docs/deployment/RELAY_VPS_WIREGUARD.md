@@ -137,8 +137,12 @@ This set-up uses only `docker-compose.yml` at home. The compose file for a proxy
 same machine is not for this guide. If you use `scripts/launch.sh`, leave `FRONT_DOOR` out
 and put `CALLS=external_turn` in `wabi.config`, so that it starts no call relay at home. When
 the file `frontend/.env` does not exist yet, it writes only that one. With `--reconfigure` it writes
-`.env` again: it keeps the lines of this guide, your other lines and the server's keys, and saves your
-old file as `.env.bak-<time>`. It makes a new `JWT_SECRET`, so everybody signs in again, unless `WABI_JWT_KEY` is set.
+`.env` again: it keeps every line that it does not write itself, the lines of this guide and the
+server's keys too, and saves your old file as `.env.bak-<time>`. Lines that it does write, such as
+`FRONTEND_URL`, `PUBLIC_URL`, `PLUGINS_ENABLED`, `SFU_PROVIDER`, `LIVEKIT_URL` and
+`WEBHOOK_ALLOWED_HOSTS`, it sets from `wabi.config`, or else back to the default, also when you
+had filled them in by hand. It names them, and the old values are in that copy. It makes a new
+`JWT_SECRET`, so everybody signs in again, unless `WABI_JWT_KEY` is set.
 
 ## 3. On the relay: the firewall
 
@@ -239,8 +243,9 @@ Then prove that it works: [TURN_SETUP.md](TURN_SETUP.md#prove-traffic-not-merely
     it.
   - A web app that you build on the home machine with `VITE_TURN_SERVER` set to your home
     address shows that address to everyone who loads the app. The normal Docker build does
-    not read that setting. `scripts/launch.sh` writes it into `frontend/.env`, so look there
-    before you build the app by hand.
+    not read that setting. Earlier versions of `scripts/launch.sh` wrote it into
+    `frontend/.env`. The script no longer does, and warns when the line is still there. So look
+    there before you build the app by hand.
   - In a direct call, people's own devices show each other their addresses. If you call from
     the same home, that is your home address.
   - Old DNS records of your domain are kept by public archives.

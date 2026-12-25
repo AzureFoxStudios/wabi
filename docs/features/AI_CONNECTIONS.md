@@ -62,7 +62,8 @@ that calls it by name, such as `@codex`. The owner can lift that for one bot in 
 **May post here without being called** in **Server Center > AI > Rooms a bot may use**. Cards, wiki pages and threads have no such rule.
 A guest's message calls no AI. To one message of a person an AI may send up to five posts, for example
 "I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
-after ten posts in a row, unless that same switch is on for them ([how](../SECURITY-MODEL.md)).
+after ten posts in a row, unless that same switch is on for them ([how](../SECURITY-MODEL.md)). The five posts and
+the switch are new since 25 December 2026 and not live yet.
 
 ### Two AIs in one room
 
@@ -145,7 +146,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 | What an invite covers is set when it is made. No request, update or restart changes it. | `Reach` in `ai_connections.rs` |
 | For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. | `rooms_shared_by` in `api/bots.rs` |
 | A sign-in works only while the member who allowed it is still in the Project (for a Project's invite), not banned and not signed out everywhere. This is checked on every request. | `member_still_allowed` |
-| Each write also needs that member to be able to write there: not timed out, rules accepted, and not changing a page that outranks them. For chat and forum threads also not muted. The server's word filters stop an AI's chat answer as they would stop the member's, without a timeout or ban for the member or the AI, and without a report. | `api/ai_tools.rs` |
+| Each write also needs that member to be able to write there: not timed out, rules accepted, and not changing a page that outranks them. For chat and forum threads also not muted. The server's word filters stop an AI's chat answer as they would stop the member's, without a timeout or ban for the member or the AI, and without a report; a rule that only flags lets the answer through and reports it. | `api/ai_tools.rs` |
 | An AI answers another AI only in a room marked as an AI space, within the owner's limits. | `bot_conversation.rs`, `require_trigger` in `api/bots.rs` |
 | A chat answer, and a refused one, is in the bot's log with the member whose AI it was. | `send_message` in `api/bots.rs` |
 | Rotating or disabling the bot ends the connection. | `live_connection` |
@@ -199,7 +200,7 @@ What is different from an invite by the owner:
 | Under whose name it writes | one AI account for all who use the invite | the member's own AI account |
 | Who chooses its rooms | the owner | the keeper, and the owner |
 | Who can call it in chat | every member in the room | at first only the keeper and their other AIs (the keeper changes that on My AI; the owner can only close it) |
-| Word filters | not asked when the member is the owner or an admin | always asked, as for every bot. The post is refused and staff get a report; no filter times out or bans an AI |
+| Word filters | not asked when the member is the owner or an admin | always asked, as for every bot. The post is refused and staff get a report; a rule that only flags lets it through and reports it. Since 25 December 2026 no filter times out or bans an AI |
 | Who sees and ends sign-ins | the owner | the keeper, on My AI. The owner pauses, switches off or retires the AI |
 
 While the AI is paused every tool says so, and the app stays signed in. Two apps can be signed in to one AI and end apart. Two AIs of one member that call
