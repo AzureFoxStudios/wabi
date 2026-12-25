@@ -54,6 +54,17 @@ test('an answer in the forum too; a wiki page that would push another one out st
 	expect(wikiDrafts.all()[0].value.newPageTitle).toBe('Mine');
 });
 
+// It is asked for once more later, and must not arrive twice then.
+test('when one of them has to stay, all of them do', () => {
+	at(composerDrafts, message({ text: 'the plan' }));
+	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Theirs' }));
+	const moved = draftsToMove(false)!;
+	composerDrafts.clear();
+	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Mine' }));
+	expect(takeDrafts(moved)).toBe(false);
+	expect(composerDrafts.all()).toEqual([]);
+});
+
 test('between desktop windows the files stay behind and are counted; another account takes nothing', () => {
 	at(composerDrafts, message({ text: 'the plan', files: [file] }));
 	const moved = draftsToMove(true)!;

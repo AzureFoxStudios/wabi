@@ -175,13 +175,32 @@ describe('the main window lends', () => {
 		await say({ type: 'dock', id: 'detached-1' });
 		await say({ type: 'drafts', id: 'detached-1', drafts: typed('another account') });
 		await Bun.sleep(300);
-		expect(replies).toEqual([{ type: 'close' }]);
+		expect(replies).toEqual([{ type: 'close' }, { type: 'kept', why: 'other_account' }]);
 		expect(composerDrafts.all()).toEqual([]);
+		// Its button asks once more, and nothing is put beside the page a second time.
+		await say({ type: 'dock', id: 'detached-1' });
+		expect(replies.splice(0)).toHaveLength(3);
 		await say({ type: 'drafts', id: 'detached-1', drafts: typed() });
 		await Bun.sleep(50);
-		expect(replies).toEqual([{ type: 'close' }, { type: 'close', taken: true }]);
+		expect(replies).toEqual([{ type: 'close', taken: true }]);
+		expect(docked).toEqual(['channel:c1']);
 		expect(composerDrafts.all()).toEqual([{ channel: 'c1', surface: 'panel', value: draft }]);
 		composerDrafts.clear();
+	});
+
+	test('a wiki page that would push another one out stays in its window, which hears why', async () => {
+		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
+		const { composerDraftRealm } = await import('./composerDraftState');
+		const { wikiDrafts } = await import('./wikiDraftState');
+		const page = (newPageTitle: string) => ({ selectedPageId: null, editMode: false, editTitle: '', editBody: '', editSavedTitle: '', editSavedBody: '', showNewPage: true, newPageTitle, newPageBody: '', newPageParentId: null });
+		wikiDrafts.open('w1', () => true, 'panel').save(page('Mine') as never);
+		await say({ type: 'hello', id: 'detached-1', panelId: 'wiki', server: SERVER });
+		await say({ type: 'dock', id: 'detached-1' });
+		await say({ type: 'drafts', id: 'detached-1', drafts: { realm: composerDraftRealm(), filesLeft: 0, drafts: [{ kind: 'wiki', channel: 'w1', surface: 'panel', draft: page('Theirs') }] } });
+		await Bun.sleep(50);
+		expect(replies).toEqual([{ type: 'close' }, { type: 'kept', why: 'busy' }]);
+		expect(wikiDrafts.all()[0].value.newPageTitle).toBe('Mine');
+		wikiDrafts.clear();
 	});
 });
 

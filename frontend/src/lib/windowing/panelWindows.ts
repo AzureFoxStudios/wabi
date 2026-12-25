@@ -68,9 +68,10 @@ function askToClose(id: string, reply: Reply): void {
 /** What was typed in a window that is about to close. It closes once this window has it. */
 async function takeOver(message: Extract<ToMain, { type: 'drafts' }>, reply: Reply): Promise<void> {
 	if (!leaving.has(message.id)) return;
-	const [{ takeDrafts }, { toast }, { _ }] = await Promise.all([import('./windowDrafts'), import('$lib/toast'), import('$lib/i18n')]);
+	const [{ takeDrafts }, { composerDraftRealm }, { toast }, { _ }] = await Promise.all([import('./windowDrafts'), import('$lib/composerDraftState'), import('$lib/toast'), import('$lib/i18n')]);
 	// Signed out meanwhile: the window keeps them.
-	if (!leaving.has(message.id) || !takeDrafts(message.drafts)) return;
+	if (!leaving.has(message.id)) return;
+	if (!takeDrafts(message.drafts)) return reply({ type: 'kept', why: message.drafts.realm === composerDraftRealm() ? 'busy' : 'other_account' });
 	leaving.delete(message.id);
 	reply({ type: 'close', taken: true });
 	if (message.drafts.filesLeft > 0) toast(get(_)('panels.files_left'), { tone: 'info' });
@@ -155,6 +156,8 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 			askToClose(message.id, reply);
 			dock(panelId);
 		}
+		// It could not give away what was typed before. The panel is here already.
+		else if (message.type === 'dock' && leaving.has(message.id)) reply({ type: 'close' });
 	}).then((off) => { if (stopped) off(); else stop = off; })
 		.catch((error) => console.warn('[panelWindows] Windows of their own are unavailable:', error));
 	const stopEnding = onAuthSessionCleared((server) => {

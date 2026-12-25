@@ -7933,6 +7933,8 @@
     "close": "Close window",
     "close_title": "Close this window?",
     "close_text": "What you typed here is not sent and will be lost. To keep it, put the panel back beside the page instead.",
+    "kept_busy": "This panel stays here because another wiki page is being written in the main window; save or close that one first.",
+    "kept_other_account": "This panel stays here because the main window is not signed in to the same account.",
     "no_permission": "This panel is not available to your account.",
     "stopped_title": "This window has stopped"
   },

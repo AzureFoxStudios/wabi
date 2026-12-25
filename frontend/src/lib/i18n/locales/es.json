@@ -7933,6 +7933,8 @@
     "close": "Cerrar ventana",
     "close_title": "¿Cerrar esta ventana?",
     "close_text": "Lo que escribiste aquí no se ha enviado y se perderá. Para conservarlo, devuelve el panel junto a la página.",
+    "kept_busy": "Este panel se queda aquí porque en la ventana principal se está escribiendo otra página de la wiki; guárdala o ciérrala primero.",
+    "kept_other_account": "Este panel se queda aquí porque la ventana principal no tiene la sesión iniciada con la misma cuenta.",
     "no_permission": "Este panel no está disponible para tu cuenta.",
     "stopped_title": "Esta ventana se ha detenido"
   },
