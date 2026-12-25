@@ -83,11 +83,14 @@ export function draftsToMove(textOnly: boolean): WindowDrafts | null {
 	};
 }
 
-/** Put what was typed in another window where it is typed here. False when something had to stay there. */
+/** Put what was typed in another window where it is typed here. False when something had to stay there; then all of it did. */
 export function takeDrafts({ realm, drafts }: WindowDrafts): boolean {
 	if (realm !== composerDraftRealm()) return false;
-	return drafts.map(({ kind, channel, surface, draft }) => {
+	const moves = drafts.map(({ kind, channel, surface, draft }) => {
 		const { memory, typed, join } = kinds[kind] as Kind<unknown>;
-		return memory.bring(channel, surface, (here) => (here !== undefined && typed(here) ? join(here, draft) : draft));
-	}).every(Boolean);
+		return { memory, channel, surface, put: (here: unknown) => (here !== undefined && typed(here) ? join(here, draft) : draft) };
+	});
+	const fits = ({ memory, channel, surface, put }: (typeof moves)[number]): boolean =>
+		put(memory.all().find((one) => one.channel === channel && one.surface === surface)?.value) !== null;
+	return moves.every(fits) && moves.map(({ memory, channel, surface, put }) => memory.bring(channel, surface, put)).every(Boolean);
 }

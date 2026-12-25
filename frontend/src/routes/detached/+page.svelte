@@ -14,11 +14,12 @@
 	import { channels } from '$lib/channelStore';
 	import { confirmAction } from '$lib/confirm';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import WorkspacePanelHost from '$lib/components/WorkspacePanelHost.svelte';
 	import WorkspacePanelIcon from '$lib/components/WorkspacePanelIcon.svelte';
 	import { readDetachedPanel } from '$lib/detachedPanels';
-	import { detachedEnded, holdDrafts, returnToMain } from '$lib/detachedSession';
+	import { detachedEnded, draftsKept, holdDrafts, returnToMain } from '$lib/detachedSession';
 	// Hears a sign-out in another window, also while no panel here needs notes.
 	import '$lib/notes/scope';
 	import { panelCount } from '$lib/panelStage';
@@ -137,6 +138,9 @@
 				</Tooltip>
 			</div>
 		</header>
+		{#if $draftsKept}
+			<div class="detached__kept"><Notice tone="warn" title={$_(`detached.kept_${$draftsKept}`)} /></div>
+		{/if}
 		{#if ready}
 			<div class="right-panel detached__body">
 				<div class="panel-stack-content"><WorkspacePanelHost {panel} /></div>
@@ -184,6 +188,10 @@
 		width: 18px;
 		height: 18px;
 		color: var(--w-sig);
+	}
+	.detached__kept {
+		flex: none;
+		padding: 0 12px 8px;
 	}
 	.detached__body {
 		flex: 1;

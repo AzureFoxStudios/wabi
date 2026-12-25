@@ -80,4 +80,19 @@ describe('boards under load', () => {
 		expect(ids()).toEqual(['hers']);
 		setPatchListener(null);
 	});
+
+	test('stepping back keeps what was painted since, and the layers of others', () => {
+		const layers = () => boardStore.getSnapshotDocument().layers!.map(({ id, assetUrl }) => [id, assetUrl ?? null]);
+		const picture = (name: string) => ({ mode: 'raster' as const, assetId: name, assetUrl: `/${name}` });
+		boardStore.setBoardId('channel:c');
+		boardStore.setDocument({ boardId: 'channel:c', version: 1, layers: [{ id: 'paint', name: 'Paint', order: 0, ...picture('one') }], elements: [] } as never);
+		boardStore.addElement({ id: 'mine', type: 'rect', x: 0, y: 0, width: 1, height: 1 } as never);
+		boardStore.setLayerPicture('channel:c', 'paint', picture('two'));
+		boardStore.undo();
+		expect(layers()).toEqual([['paint', '/two']]);
+		applyRemotePatch({ patch: { op: 'layer:create', layer: { id: 'hers', name: 'Hers', order: 1 } } });
+		applyRemotePatch({ patch: { op: 'layer:update', id: 'paint', changes: picture('three') } });
+		boardStore.redo();
+		expect(layers()).toEqual([['paint', '/three'], ['hers', null]]);
+	});
 });

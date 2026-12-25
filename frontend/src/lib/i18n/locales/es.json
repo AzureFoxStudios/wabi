@@ -1638,6 +1638,8 @@
     "away_text": "Lo que dibujes se queda en esta pizarra y se guarda cuando vuelva la conexión. Hasta entonces, deja esta página abierta.",
     "kept_both": "Dos versiones de lo mismo",
     "kept_both_text": "{count, plural, one {Tú y otra persona cambiaron lo mismo mientras no tenías conexión. Las dos versiones están en la pizarra.} other {Tú y otra persona cambiaron las mismas # cosas mientras no tenías conexión. Las dos versiones están en la pizarra.}}",
+    "paint_held": "Lo que has pintado aún no se ha guardado",
+    "paint_held_text": "Los demás no lo ven. Hasta que se guarde, deja esta página abierta.",
     "no_channel_title": "Ningún canal seleccionado",
     "no_channel_desc": "Abre un canal y cambia a su pestaña de pizarra para empezar a dibujar juntos.",
     "canvas_label": "Lienzo de la pizarra",
@@ -7931,6 +7933,8 @@
     "close": "Cerrar ventana",
     "close_title": "¿Cerrar esta ventana?",
     "close_text": "Lo que escribiste aquí no se ha enviado y se perderá. Para conservarlo, devuelve el panel junto a la página.",
+    "kept_busy": "Este panel se queda aquí porque en la ventana principal se está escribiendo otra página de la wiki; guárdala o ciérrala primero.",
+    "kept_other_account": "Este panel se queda aquí porque la ventana principal no tiene la sesión iniciada con la misma cuenta.",
     "no_permission": "Este panel no está disponible para tu cuenta.",
     "stopped_title": "Esta ventana se ha detenido"
   },

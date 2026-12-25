@@ -1,5 +1,5 @@
 // What is being typed in a window of its own is not lost: putting the panel back beside the page takes it along,
-// also when the main window does it, and closing the window asks first.
+// also when the main window does it, and closing the window asks first. What cannot go along stays, and the window says why.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
@@ -76,7 +76,8 @@ try {
 	assert.equal(questions.length, 1, 'with nothing typed it does not ask');
 
 	// A page being written in the wiki goes along too.
-	popup = await popOut(() => page.evaluate(async () => (await import('/src/lib/detachedPanels.ts')).openPanelWindow('wiki')), (popup) => popup.getByRole('button', { name: 'New page' }).first());
+	const wikiWindow = () => popOut(() => page.evaluate(async () => (await import('/src/lib/detachedPanels.ts')).openPanelWindow('wiki')), (popup) => popup.getByRole('button', { name: 'New page' }).first());
+	popup = await wikiWindow();
 	popup.on('dialog', (dialog) => { questions.push('wiki'); void dialog.accept(); });
 	await popup.getByRole('button', { name: 'New page' }).first().click();
 	const title = (place) => place.locator('.wiki-title-input');
@@ -85,6 +86,21 @@ try {
 	await closed(popup);
 	await page.waitForFunction(() => [...document.querySelectorAll('.right-panel input')].some(({ value }) => value === 'Firing schedule'));
 	assert.equal(questions.length, 1, 'nothing is lost, so nothing is asked');
+
+	// With that page still being written there, another one cannot go along. Its window says so, and can be put back later.
+	popup = await wikiWindow();
+	await popup.getByRole('button', { name: 'New page' }).first().click();
+	await title(popup).fill('Glaze tests');
+	await dockButton(popup).click();
+	const why = popup.getByText('another wiki page is being written in the main window');
+	await why.waitFor();
+	assert.equal(await title(popup).inputValue(), 'Glaze tests');
+	assert.equal(await title(dock).inputValue(), 'Firing schedule');
+	await app.picture(popup, 'stays-and-says-why');
+	await title(dock).fill('');
+	await dockButton(popup).click();
+	await closed(popup);
+	await page.waitForFunction(() => document.querySelector('.right-panel .wiki-title-input')?.value === 'Glaze tests');
 	console.log('PASS pop-out draft');
 } catch (error) {
 	await app.failed();

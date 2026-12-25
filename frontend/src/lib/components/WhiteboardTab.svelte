@@ -9,6 +9,7 @@
 	} from '$lib/whiteboard/boardTypes';
 	import { createSyncSession, boardSyncError, boardSyncReady, type SyncSession } from '$lib/whiteboard/boardSync';
 	import { boardStore, boardState, policy, selection } from '$lib/whiteboard/boardStore';
+	import { commitUnsentLayers, paintHeld } from '$lib/whiteboard/rasterLayers';
 	import { composerPostingBlocked } from './chat/composerPrivacy';
 	import { boardRoleAllowsDrawing } from '$lib/whiteboard/boardRoleAccess';
 	import { recognizeStrokes } from '$lib/whiteboard/mathRecognition';
@@ -413,6 +414,8 @@
 					<div class="wb-notice"><Notice tone="info" icon="lock" title={$_('wb.view_only')} /></div>
 				{:else if syncReady && !$boardSyncReady}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.away')} text={$_('wb.away_text')} /></div>
+				{:else if $paintHeld.includes(boardId) && typeof $currentUser?.dbUserId === 'number'}
+					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.paint_held')} text={$_('wb.paint_held_text')} onretry={() => void commitUnsentLayers(boardId)} retryLabel={$_('common.retry')} /></div>
 				{:else if keptBoth > 0}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="info" title={$_('wb.kept_both')} text={$_('wb.kept_both_text', { values: { count: keptBoth } })} ondismiss={() => (keptBoth = 0)} dismissLabel={$_('common.dismiss')} /></div>
 				{/if}

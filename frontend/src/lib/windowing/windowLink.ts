@@ -29,7 +29,9 @@ export type ToWindow =
 	/** The main window shows another server. */
 	| { type: 'elsewhere' }
 	/** `taken`: the main window has what was typed. */
-	| { type: 'close'; taken?: true };
+	| { type: 'close'; taken?: true }
+	/** It could not take that: another wiki page is being written there, or it is not signed in to the same account. */
+	| { type: 'kept'; why: 'busy' | 'other_account' };
 export type Reply = (message: ToWindow) => void;
 
 const EVENT = 'wabi-window';

@@ -111,8 +111,12 @@ export function holdDrafts(from: NonNullable<typeof page>): () => void {
 	return () => { if (page === from) page = null; };
 }
 
+/** Why what is typed here could not go to the main window, so that this one stayed open. */
+export const draftsKept = writable<null | Extract<ToWindow, { type: 'kept' }>['why']>(null);
+
 /** The main window has this panel now. What is typed goes there first; then it says close again. */
 function closeForMain(line: MainLink, taken: boolean): void {
+	draftsKept.set(null);
 	const drafts = taken ? null : page?.typed();
 	if (drafts) line.send({ type: 'drafts', id: line.id, drafts });
 	else void (page?.close ?? closeSelf)();
@@ -155,6 +159,7 @@ export async function startDetachedSession(server: string, panelId: string): Pro
 		if (message.type === 'token') waiting.get(message.request)?.(message);
 		else if (message.type === 'saving' || message.type === 'saved') saves.get(message.request)?.(message);
 		else if (message.type === 'close') { if (link) closeForMain(link, message.taken === true); }
+		else if (message.type === 'kept') draftsKept.set(message.why);
 		else if (message.type === 'elsewhere') stopFor('other_server');
 		else if (normalizeServerUrl(message.server) === base) endSession(base);
 	}, hello);
