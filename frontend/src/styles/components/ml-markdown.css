@@ -27,6 +27,12 @@ small.md-subtext strong {
 	color: inherit;
 }
 
+.md-timestamp {
+	padding: 0 3px;
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--w-text) 8%, transparent);
+}
+
 .markdown-content strong {
 	font-weight: 700;
 	color: var(--w-text);

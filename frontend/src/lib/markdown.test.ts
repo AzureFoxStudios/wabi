@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { messageMarked, unknownTagsAsText } from './markdown';
+import { documentMarked, messageMarked, unknownTagsAsText } from './markdown';
 
 test('what only looks like a tag stays readable, and HTML stays HTML', () => {
 	expect(unknownTagsAsText('List<String> of <name>')).toBe('List&lt;String&gt; of &lt;name&gt;');
@@ -28,4 +28,23 @@ test('-# stays as written in mid-line, without its space, and inside code', () =
 	expect(render('-#tag')).toBe('<p>-#tag</p>');
 	expect(render('```\n-# code\n```')).toContain('-# code');
 	expect(render('```\n-# code\n```')).not.toContain('md-subtext');
+});
+
+test('__words__ underline in chat and stay bold in documents', () => {
+	expect(render('__a **b**__')).toBe('<p><u>a <strong>b</strong></u></p>');
+	expect(render('snake__case__')).toBe('<p>snake__case__</p>');
+	expect(render('`__init__`')).toBe('<p><code>__init__</code></p>');
+	expect(String(documentMarked.parse('__a__', { async: false })).trim()).toBe('<p><strong>a</strong></p>');
+});
+
+test('>>> quotes the rest of a chat message', () => {
+	expect(render('hi\n>>> one\n\ntwo')).toBe('<p>hi</p>\n<blockquote>\n<p>one</p>\n<p>two</p>\n</blockquote>');
+});
+
+test('a timestamp shows as a time, and stays as written in code or out of range', () => {
+	expect(render('<t:1735100000:D>')).toContain('class="md-timestamp"');
+	expect(render('<t:1735100000:D>')).toContain('2024');
+	expect(render(`<t:${Math.floor(Date.now() / 1000) + 3 * 86_400 + 60}:R>`)).toContain('in 3 days');
+	expect(render('`<t:1735100000>`')).not.toContain('md-timestamp');
+	expect(render('<t:9999999999999>')).not.toContain('md-timestamp');
 });
