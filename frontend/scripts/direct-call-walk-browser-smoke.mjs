@@ -1,5 +1,6 @@
 // A walk through direct calls: ring, answer, decline, no answer, busy, mute, deafen, other devices, hanging
-// up, closing the tab, reloading, signing out, a guest, and somebody banned during the call.
+// up, a server that restarts, closing the tab, reloading, signing out, a guest, and somebody banned during
+// the call.
 // Real browser pages, made-up cameras and microphones and an empty server of its own.
 //   node scripts/direct-call-walk-browser-smoke.mjs
 // WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
@@ -167,6 +168,29 @@ try {
 			await (call === 1 ? ann : bob).hangUp(); await lab.ended(ann, bob);
 			for (const one of [ann, bob]) await until(`${one.name} has closed every connection`, () => one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')));
 		}
+	});
+	await step('the server restarts while it rings: the ringing stops', async () => {
+		await ann.ring(bob); await ringing(bob, ann);
+		await lab.server.restart();
+		await quiet(bob, 'after the restart'); await lab.ended(ann);
+		await Promise.all([ann, bob, eve].map((one) => one.ready()));
+	});
+	if (mode === 'wabidb') await step('the server restarts during a call through it: the two hear and see each other again, and one hangs up for both', async () => {
+		await lab.connect(ann, bob, true);
+		await lab.server.restart();
+		await Promise.all([ann, bob, eve].map((one) => one.ready()));
+		for (const [one, other] of [[ann, bob], [bob, ann]]) await one.sees(other, { sound: true, camera: 'moving' }, 'after the restart', 40_000);
+		await ann.hangUp(); await lab.ended(ann, bob);
+		assert.equal((await bob.state()).notice, null);
+	});
+	if (mode === 'auto') await step('the server restarts during a direct call and one hangs up: the other is not left alone in it', async () => {
+		await lab.connect(ann, bob);
+		await lab.server.restart();
+		await Promise.all([ann, bob, eve].map((one) => one.ready()));
+		await bob.sees(ann, { sound: true }, 'after the restart');
+		await ann.hangUp(); await lab.ended(ann);
+		await until('bob is told that ann is not there', async () => /no longer answers/.test((await bob.state()).notice ?? ''), 90_000);
+		await lab.ended(bob);
 	});
 	await step('reloading during a call ends it for both', async () => {
 		await lab.connect(ann, bob);

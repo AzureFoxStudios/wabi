@@ -135,7 +135,7 @@ async function passWithAnn(socket: FixtureSocket, seconds: number): Promise<void
 /** Whether one page of microphone sound goes out here. */
 const hears = (socket: FixtureSocket) => { const before = socket.sent.length; speak(); return socket.sent.slice(before).some(([event, data]) => event === 'wabidb-media' && data.sessionId === DM && data.payload); };
 const joins = (socket: FixtureSocket) => socket.all('join-wabidb-call').filter(join => join.sessionId === DM).length;
-const call = () => ({ on: get(calling.isInCall), state: get(calling.connectionState), microphones: liveTracks('audio'), cameras: liveTracks('video') });
+const call = () => ({ on: get(calling.isInCall), state: get(calling.connectionState) as string, microphones: liveTracks('audio'), cameras: liveTracks('video') });
 const over = { on: false, state: 'idle', microphones: 0, cameras: 0 };
 const lasting = { on: true, state: 'connected', microphones: 1, cameras: 0 };
 
