@@ -14,7 +14,7 @@ import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbStopRemoteVideo } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -418,6 +418,12 @@ function endLostDirectCall(peerId: string, reason: string): void {
 	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
 	if (socket) sayCallIsOver(socket, 'call-end', { participants: [peerId] });
 	handleDirectCallFailure(peerId, 'error', get(_)(reason));
+}
+
+/** The relay hears nothing of the other side any more, or that they hang up (`said`). */
+export function handleDirectPeerGone(peerId: string, said: boolean): void {
+	if (!said) endLostDirectCall(peerId, 'calls.ended_alone');
+	else if (directCallCurrent(peerId)) handleRemoteDirectCallEnded(peerId);
 }
 
 /**
@@ -3177,6 +3183,7 @@ export function endCall(socket: Socket) {
 	});
 	if (endingMode === 'direct' && endingCallSessionId?.startsWith('direct:')) {
 		participantIds.add(endingCallSessionId.slice('direct:'.length));
+		wabidbSayGone(endingCallSessionId.slice('direct:'.length));
 	}
 
 	// If this is a channel voice call, explicitly leave/unsubscribe server-side.

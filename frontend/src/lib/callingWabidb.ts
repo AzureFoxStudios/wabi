@@ -338,6 +338,11 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 	}
 }
 
+/** Tells the other side of a direct call, past the server, that this side hangs up. */
+export function wabidbSayGone(peerId: string): void {
+	wabidbMediaRelays.get(peerId)?.sayGone();
+}
+
 /**
  * Re-evaluate outbound capture on every wabidb relay. `shouldCapture` decides
  * per channel (transmit routing mode, mute) so the wabidb transport honors
@@ -601,7 +606,14 @@ async function doConnectWabidbCall(
 					if (relay) selectRelayAudio(relay, audioSessionId, fromUserId, false);
 				},
 				...(isDirectCall
-					? { kind: 'dm' as const, peerStableUserId: peerUserId }
+					? {
+						kind: 'dm' as const, peerStableUserId: peerUserId,
+						onPeerGone: (said: boolean) => {
+							void import('./calling_impl_core').then(({ handleDirectPeerGone }) => {
+								if (wabidbMediaRelays.get(targetChannelId) === relay) handleDirectPeerGone(peerUserId!, said);
+							});
+						}
+					}
 					: {}),
 				// "All listening channels" broadcast captures into every
 				// subscribed channel session, not just the primary one.

@@ -12,6 +12,7 @@ beforeEach(() => { jest.useFakeTimers(); });
 afterEach(async () => {
 	calling.cleanupAllConnections();
 	await disconnectWabidbCall();
+	await reconnect(); // takes what a test has left to be said
 	FixturePeer.all = [];
 	jest.useRealTimers();
 });
@@ -267,5 +268,114 @@ describe('a direct call through the server, and a lost connection', () => {
 		lose(before);
 		await pass(46);
 		expect([get(calling.activeCallSessionId), get(calling.callMode), liveTracks('audio'), liveTracks('video')]).toEqual([null, 'channel', 1, 0]);
+	});
+});
+
+describe('a direct call through the server without the other side', () => {
+	const gone = [over, 'The call ended: the other person’s app no longer answers.'];
+
+	for (const [what, begin] of Object.entries(relayed)) {
+		test(`${what}: nobody ever comes`, async () => {
+			const socket = connect();
+			await begin(socket, true);
+			await pass(50);
+			expect(call().on).toBe(true);
+			await pass(15);
+			expect([call(), get(callOfflineNotice)]).toEqual(gone);
+			expect(socket.all('call-end')).toEqual([{ participants: ['user-2'] }]);
+		});
+	}
+
+	test('somebody who is muted is there: the app answers', async () => {
+		const socket = connect();
+		await relayed['a call I made'](socket);
+		await passWithAnn(socket, 600);
+		expect(call()).toEqual(lasting);
+		await pass(70);
+		expect([call(), get(callOfflineNotice)]).toEqual(gone);
+	});
+
+	test('an older app does not answer: once heard, it is taken to be there', async () => {
+		const before = connect(), old = { sessionId: 'dm:user-1:user-3', userId: '3' };
+		calling.incomingCall.set({ userId: 'user-3', username: 'Bob', isVideoCall: false, routes: ['wabidb'] });
+		await calling.answerCall(before as never, 'user-3');
+		await pass(20);
+		fromAnn(before, { ...voice, ...old });
+		await pass(600);
+		expect(call()).toEqual(lasting);
+		// After a reconnect the server's copy of his first sound is enough: he may be muted now.
+		lose(before);
+		const socket = connect(), emit = socket.emit.bind(socket);
+		socket.emit = (event, data) => { if (event === 'join-wabidb-call') fromAnn(socket, { ...voice, ...old, seq: 1 }); return emit(event, data); };
+		await callSocketInitialized(socket as never);
+		await pass(600);
+		expect(call()).toEqual(lasting);
+	});
+
+	test('what the server kept of her earlier sound is no sign of her', async () => {
+		const before = connect();
+		await relayed['a call I made'](before);
+		await passWithAnn(before, 20);
+		lose(before);
+		const socket = connect();
+		const emit = socket.emit.bind(socket);
+		socket.emit = (event, data) => { if (event === 'join-wabidb-call') fromAnn(socket, { ...voice, seq: 1 }); return emit(event, data); };
+		await callSocketInitialized(socket as never);
+		await pass(65);
+		expect([call(), get(callOfflineNotice)]).toEqual(gone);
+	});
+
+	test('this app answers her, and nobody else', async () => {
+		const socket = connect();
+		await relayed['a call I made'](socket);
+		const said = () => socket.all('wabidb-media').filter(one => one.here === 'yes').length;
+		fromAnn(socket, { here: 'ask' });
+		expect(said()).toBe(1);
+		fromAnn(socket, { here: 'ask', userId: '1', senderSocket: 'my other device' });
+		expect(said()).toBe(1);
+	});
+
+	test('she says that she hangs up: it ends at once, also when the server has forgotten the call', async () => {
+		const socket = connect();
+		await relayed['a call I made'](socket, true);
+		fromAnn(socket, { here: 'gone', userId: '1', senderSocket: 'my other device' });
+		await settle();
+		expect(call().on).toBe(true);
+		fromAnn(socket, { here: 'gone' });
+		await settle();
+		expect([call(), get(callOfflineNotice)]).toEqual([over, null]);
+	});
+
+	test('and so does this app when it hangs up', async () => {
+		const socket = connect();
+		await relayed['a call I made'](socket);
+		calling.endCall(socket as never);
+		expect(socket.all('wabidb-media').at(-1)).toMatchObject({ sessionId: DM, here: 'gone' });
+	});
+
+	test('she hung up a call from browser to browser and nobody said so: it moves to the server and ends there', async () => {
+		const socket = connect();
+		calling.incomingCall.set({ userId: 'user-2', username: 'Ann', isVideoCall: false, routes: ['p2p', 'wabidb'] });
+		await calling.answerCall(socket as never, 'user-2');
+		await calling.handleCallOffer(socket as never, 'user-2', 'Ann', { type: 'offer', sdp: '' });
+		await settle();
+		FixturePeer.all[0].becomes('connected');
+		await pass(300);
+		expect(call()).toMatchObject({ on: true, state: 'connected' });
+		FixturePeer.all[0].becomes('disconnected');
+		await pass(20);
+		expect(joins(socket)).toBe(1);
+		await pass(60);
+		expect([call(), get(callOfflineNotice)]).toEqual(gone);
+	});
+
+	test('a camera or sound that goes from browser to browser is her as well', async () => {
+		const socket = connect();
+		await relayed['a call with an older app'](socket);
+		await calling.handleCallOffer(socket as never, 'user-2', 'Ann', { type: 'offer', sdp: '' });
+		await settle();
+		FixturePeer.all[0].becomes('connected');
+		await pass(300);
+		expect(call()).toMatchObject({ on: true, state: 'connected' });
 	});
 });
