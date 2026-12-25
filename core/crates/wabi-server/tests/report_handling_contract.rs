@@ -309,6 +309,8 @@ async fn nothing_a_moderator_sent_lands_after_admins_only_is_confirmed() {
     };
     for (round, what) in ["status", "comment", "action", "status", "comment"].into_iter().enumerate() {
         assert_eq!(set(&state, &app, r.owner, json!({"moderatorsHandle": true})).await.0, StatusCode::OK);
+        // Two people in turn: one may have a hundred open reports.
+        let r = Ranked { room: r.room.clone(), member_u: [r.member_u, r.mod_n][round % 2], ..r };
         let mut waiting = Vec::new();
         for n in 0..24 {
             let id = report_about(&state, &app, &r, r.member_u, &format!("{round} {n}")).await;
