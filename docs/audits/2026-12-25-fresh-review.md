@@ -58,8 +58,18 @@ they found, and others again checked the repairs, twice. **This is a review by A
   connection, strokes could be lost or moved for everybody, or the layer was there twice (`07f38ed3`). This needs the new app: a tab that is still open from
   before the update stores only its own last stroke, so everybody should reload. Small: something erased on a board could come back after
   a slow save (`847f21dc`); a group call stopped ringing when the only device lost its connection for a moment (`a309dfa6`); a phone rang again
-  after a "no" without a connection, and now a declined call does not ring again (`355c5b38`); and staff got no hint that more is not listed when
+  after a "no" without a connection (`355c5b38`); and staff got no hint that more is not listed when
   20 word filter reports of one person were open before the update already. A full list always says it now (`34ac983a`).
+- **After the third round, repaired too.** When others painted more than 40 strokes on a layer while somebody was away, that person's stroke was painted once
+  more, over everything (`9f0bb00d`). A decline could still get lost on a connection that was gone without anybody noticing, and one that was kept could
+  decline the next call: every ring now has an id, and a decline is only for the ring it names (`49552b04`). The app and the server now both see to it that the
+  files of a board come from the board's own server (`9f0bb00d`).
+- **After the fourth round, repaired too.** The server now accepts only its own way to write the address of a board's file, and a picture without
+  a proper address no longer keeps a board from being drawn (`9f0bb00d`). A stroke that was taken back and done again without a connection was lost when much was
+  painted after it (`9f0bb00d`). When somebody declined a group call and another person signed in on the same page, it did not ring for them; and in a group, Answer and then
+  Decline on a dead connection rang again (`83f9127f`).
+- **Known, and left as it is.** When three people paint within the same seconds over a very slow connection and one of them loses it before the stroke is saved, two strokes at the
+  same place can change their order. None is lost, and everybody sees the same. A decline that got lost rings again when the page is loaded anew within 45 seconds.
 - **Not a fault, but a step after the update:** a bot that writes a news feed in a forum can be refused right after it, until the owner sets a switch.
   It is in [the update steps](../plans/2026-12-24-update-rehearsal.md#what-to-do-in-order).
 - **Still open:** there is no screen yet for the record of who marked which room as a human space or an AI space. The server keeps the last 500 changes, and

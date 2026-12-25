@@ -960,6 +960,10 @@ In a community room the owner sets who may draw. In a DM or group everybody in t
 a board carries: server rank gives no power there (built 24 December 2026; in `main` since 24 December). A save that
 would set a rule there is refused.
 
+The files of a board, which are pictures, paint layers and fonts, come from the server the board is on. The app
+asks no other server for them (`boardFiles.ts`), and the server takes any other address for one out of what it
+stores and hands on (`whiteboard_policy.rs`). An ordinary picture from the web may still stand on a board.
+
 "Desktop only" and "drawing on desktop only" are hints for the app, not locks. The app itself says
 whether it is the desktop app, and the server cannot check it. Whoever pretends gets nothing beyond what they
 may do in that room anyway.
