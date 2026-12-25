@@ -191,3 +191,42 @@ async fn opening_a_chat_that_is_being_erased_does_not_hold_everybody_up() {
     let pages = s.state.wdb.list_wiki_pages(&dm).await.unwrap();
     assert_eq!(pages.iter().map(|page| page.page_id.clone()).collect::<Vec<_>>(), [kept]);
 }
+
+// ── The upload gate and the Server Center store ─────────────────────────────
+
+/// A report asks for the store with the upload gate held, and a new room with a lowest role is
+/// stored with the store held. That goes well as long as the room does not ask for the gate,
+/// here with a delete waiting there and a name that holds an address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_room_with_a_lowest_role_does_not_ask_for_the_upload_gate() {
+    let s = Arc::new(Server::start().await);
+    let talk = room(&s, "talk", ChannelKind::Text, &[s.anna, s.ben]).await;
+    let message = s.say(&talk, s.ben, "rude").await;
+    let dm = s.dm(s.anna, s.bot).await;
+    let mut anna = s.socket(s.anna).await;
+    let call = |path: &'static str, who: u64, body: Value| {
+        let s = s.clone();
+        tokio::spawn(async move { s.call("POST", path, who, body).await })
+    };
+    // The report stops on its way at the messages in memory, and holds the gate.
+    let messages = s.state.session_messages.clone().write_owned().await;
+    let report = call("/server-center/reports", s.anna, json!({"channelId": talk, "messageId": message, "reason": "spam"}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    anna.emit("delete-dm", json!({"channelId": dm})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (wiki, page) = (s.clone(), talk.clone());
+    let write = tokio::spawn(async move { wiki.state.wdb.create_wiki_page(&page, "plan", "/uploads/plan.txt", wiki.ben, "", "", 0).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!report.is_finished() && !write.is_finished(), "the gate is free, so this shows nothing");
+
+    let made = call("/channels", s.owner, json!({"name": "see /uploads/plan.txt", "channel_type": "text", "min_role": "admin"}));
+    let (status, answer) = tokio::time::timeout(Duration::from_secs(10), made).await.expect("the new room waits for the gate").unwrap();
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    drop(messages);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (status, answer) = report.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        write.await.unwrap().unwrap();
+        anna.first(&["dm-deleted"]).await;
+    }).await.expect("they wait for each other for good");
+}
