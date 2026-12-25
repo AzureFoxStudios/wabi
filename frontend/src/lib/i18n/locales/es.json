@@ -9236,7 +9236,7 @@
     "no_rooms": "Este servidor aún no tiene salas.",
     "kind_projects": "Proyectos",
     "unprompted": "Puede publicar aquí sin que lo llamen",
-    "unprompted_means": "Con «Puede publicar aquí sin que lo llamen», el bot puede escribir en el chat de esa sala cuando quiera y, en un foro, seguir publicando y abriendo hilos sin esperar a un miembro; tus límites por minuto siguen valiendo.",
+    "unprompted_means": "Con «Puede publicar aquí sin que lo llamen», el bot puede escribir en el chat de esa sala cuando quiera y, en un foro, seguir publicando y abriendo hilos sin esperar a un miembro. Tu límite por minuto vale para el foro y lo demás que escriba, no para los mensajes del chat.",
     "unprompted_failed": "Esto no se cambió en {room}.",
     "not_saved": "Sin guardar",
     "private_chats": "Chats privados en los que está este bot: {count}. Eso lo deciden las personas de esos chats; una IA conectada al servidor abre uno con cada persona que la conectó.",
