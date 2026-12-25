@@ -113,6 +113,28 @@ export function createBackgroundWhiteboardLayer(name = 'Background', now = Date.
 	};
 }
 
+/** What a paint layer shows is one value: a picture, where it lies and what is in it. */
+const PICTURE = ['assetId', 'assetUrl', 'assetOffsetX', 'assetOffsetY', 'pixelWidth', 'pixelHeight', 'holds', 'revision'] as const;
+
+export function withPictureOf<T extends object>(layer: T, from: Partial<WhiteboardLayer>): T {
+	return { ...layer, ...Object.fromEntries(PICTURE.map((part) => [part, from[part]])), ...(from.assetId && { mode: 'raster' }) };
+}
+
+/** The pictures a paint layer goes on from, and its own. An older app leaves `holds` out or as it was, and then nothing is known but its own. */
+export function picturesIn({ assetId, holds }: Partial<WhiteboardLayer> = {}): string[] {
+	return !assetId ? [] : holds?.at(-1) === assetId ? holds : [assetId];
+}
+
+export function goesOnFrom(layer: Partial<WhiteboardLayer>, earlier: Partial<WhiteboardLayer> | undefined): boolean {
+	return !earlier?.assetId || picturesIn(layer).includes(earlier.assetId);
+}
+
+/** With a picture that goes on from the saved one: when its own does not, with the saved one. */
+export function onSavedPicture(layer: WhiteboardLayer, saved: WhiteboardLayer[]): WhiteboardLayer {
+	const there = saved.find(({ id }) => id === layer.id);
+	return there && !goesOnFrom(layer, there) ? withPictureOf(layer, there) : layer;
+}
+
 export function cloneWhiteboardLayer(layer: WhiteboardLayer): WhiteboardLayer {
 	return { ...layer };
 }

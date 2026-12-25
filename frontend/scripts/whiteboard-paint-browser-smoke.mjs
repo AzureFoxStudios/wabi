@@ -68,6 +68,19 @@ const holdOthers = async (page) => {
 		return () => page.evaluate(() => window.__letOthers());
 	};
 };
+/** Only the live connection of this page is gone; files still go. Call the answer to let it come back. */
+const cut = async (page) => {
+	await page.evaluate(async () => {
+		const { io } = (await import('/src/lib/socket-manager.ts')).getSocket();
+		io.reconnection(false);
+		io.engine.close();
+	});
+	return () => page.evaluate(async () => {
+		const { io } = (await import('/src/lib/socket-manager.ts')).getSocket();
+		io.reconnection(true);
+		io.connect();
+	});
+};
 const saved = async (page) => {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		await page.waitForTimeout(100);
@@ -210,6 +223,58 @@ try {
 	await until(ben, `${without} over older after leaving`, 'it is stored although the person left');
 	await openBoard(ann);
 	await until(ann, `${without} over older after leaving`, 'and there when the person comes back');
+
+	// Two people on one layer, and what one of them paints comes with the saved board only: the picture is stored after
+	// leaving, or while the live connection is gone. Each of the strokes needs a larger picture than the one before.
+	await Promise.all([saved(ann), saved(ben)]);
+	await ann.evaluate(async () => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.addRasterLayer('Shared'));
+	const shared = (page) => page.evaluate(async () => {
+		const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts');
+		const layers = boardStore.getSnapshotDocument().layers.filter(({ mode }) => mode === 'raster');
+		if (layers.at(-1).name === 'Shared') boardStore.setActiveLayerId(layers.at(-1).id);
+		return layers.map(({ name }) => name).join(' ');
+	});
+	const oneLayer = async (message) => {
+		for (const page of [ann, ben]) assert.equal(await shared(page), 'Paint Shared', message);
+	};
+	let now = `${without} over older after leaving low middle`;
+	await paint(ann, 'low', 340, 640, '#a01010');
+	await paint(ann, 'middle', 340, 560, '#10a010');
+	for (const page of [ann, ben]) await until(page, now, 'the second layer is there for both');
+	await saved(ann);
+	await oneLayer('and both paint on it');
+	await paint(ben, 'before', 340, 500, '#1010a0');
+	now += ' before';
+	await until(ann, now, 'the first person sees it');
+	await ann.route(IMAGES, async (route) => { await new Promise((resolve) => setTimeout(resolve, 700)); await route.continue(); });
+	await paint(ann, 'higher', 510, 60, '#a0a010');
+	await openWorkspace(ann, WORKSPACES.chat);
+	now += ' higher';
+	await until(ben, now, 'what was painted just before leaving is there, and nothing has moved');
+	await openBoard(ann);
+	await until(ann, now, 'also when the person comes back');
+	await ann.unroute(IMAGES);
+	await Promise.all([saved(ann), saved(ben)]);
+	await reopen(ben);
+	await until(ben, now, 'and after opening the board again');
+	await oneLayer('it is still one layer');
+
+	for (const [round, [y, name, late]] of [[440, 'soon', false], [380, 'late', true], [320, 'again', false]].entries()) {
+		const back = await cut(ann);
+		await paint(ann, `${name}ann`, 340, y, `#30${round}0c0`);
+		await paint(ben, `${name}ben`, 510, y - 30, `#c0${round}030`);
+		now += ` ${name}ann ${name}ben`;
+		if (late) await saved(ben);
+		await back();
+		for (const page of [ann, ben]) await until(page, now, `the connection was gone for a moment (${name})`);
+		await oneLayer('nobody gets a second one');
+	}
+	await Promise.all([saved(ann), saved(ben)]);
+	for (const page of [ann, ben]) {
+		await reopen(page);
+		await until(page, now, 'all of it is stored at its place');
+	}
+	await oneLayer('one layer is stored');
 	console.log('PASS whiteboard paint');
 } catch (error) {
 	await app.failed();

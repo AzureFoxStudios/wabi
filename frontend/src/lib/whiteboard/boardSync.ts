@@ -12,7 +12,7 @@ import {
 } from './boardSocket';
 import { getChannelBoardId, type WhiteboardDocument, type WhiteboardErrorPayload } from './boardTypes';
 import { boardStore, isDirty, setPatchListener } from './boardStore';
-import { clearRasterLayerCache, commitUnsentLayers, hasUnstoredPaint } from './rasterLayers';
+import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint } from './rasterLayers';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
 import { currentUser } from '$lib/socket-manager';
 import { getServerUrl } from '$lib/serverUrl';
@@ -215,8 +215,14 @@ interface OpenBoard {
 	joined: boolean;
 	/** Give the board up. One left with something unsaved stays joined until the server has it. */
 	end: () => void;
-	/** The oldest save the server has not confirmed. While `wait` runs its answer is awaited, and nothing else is saved. */
-	sent: { document: WhiteboardDocument; through: number; wait?: ReturnType<typeof setTimeout> } | null;
+	/**
+	 * The last save the server has not confirmed. While `wait` runs its answer is awaited, and nothing else is saved.
+	 * `before`: how many boards still come that were asked for before it. `again`: another save with this version was
+	 * sent, and the server takes one of them.
+	 */
+	sent: { document: WhiteboardDocument; through: number; before: number; again: boolean; wait?: ReturnType<typeof setTimeout> } | null;
+	/** How often the server was asked for the board and has not answered. */
+	asked: number;
 	/** Live changes the server has not answered. */
 	changes: number;
 }
@@ -230,8 +236,15 @@ function awaitAnswer(boardId: string, board: OpenBoard, ms = SAVE_ANSWER_MS): vo
 	if (!board.sent) return;
 	board.sent.wait = setTimeout(() => {
 		awaitAnswer(boardId, board, ms * 2);
-		rejoinWhiteboardBoard(boardId);
+		askForBoard(boardId);
 	}, ms);
+}
+
+function askForBoard(boardId: string): void {
+	const board = openBoards.get(boardId);
+	if (!board) return;
+	board.asked += 1;
+	rejoinWhiteboardBoard(boardId);
 }
 
 function stopWaiting({ sent }: OpenBoard): void {
@@ -247,9 +260,9 @@ export function flushSnapshotSave(boardId: string): void {
 	if (!board?.joined || !boardStore.hasUnsaved(boardId)) return;
 	if (board.sent?.wait) return scheduleSnapshotSave(boardId);
 	const document = boardStore.getSnapshotDocument(boardId);
-	// An earlier save with this version may still arrive, and the server takes one of the two. What
-	// it confirms then is what both hold: the earlier one.
-	if (board.sent?.document.version !== document.version) board.sent = { document, through: boardStore.ownAt(boardId) };
+	// An earlier save with this version may still arrive.
+	const again = board.sent?.document.version === document.version;
+	board.sent = { document, through: boardStore.ownAt(boardId), before: board.asked, again };
 	awaitAnswer(boardId, board);
 	boardStore.told(boardId);
 	saveWhiteboardSnapshot(boardId, document);
@@ -299,11 +312,11 @@ function rejoinAfterConflict(boardId: string): void {
 	const now = Date.now();
 	conflictRejoinAt = conflictRejoinAt.filter((t) => now - t < REJOIN_WINDOW_MS);
 	if (conflictRejoinAt.length >= REJOIN_LIMIT) {
-		setTimeout(() => { if (openBoards.has(boardId)) rejoinWhiteboardBoard(boardId); }, REJOIN_WINDOW_MS);
+		setTimeout(() => askForBoard(boardId), REJOIN_WINDOW_MS);
 		return;
 	}
 	conflictRejoinAt.push(now);
-	rejoinWhiteboardBoard(boardId);
+	askForBoard(boardId);
 }
 
 function handleSyncError(
@@ -392,13 +405,19 @@ export function createSyncSession(
 		};
 	}
 
-	const board: OpenBoard = { joined: false, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, changes: 0, end };
+	const board: OpenBoard = { joined: false, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, asked: 0, changes: 0, end };
 	openBoards.set(boardId, board);
 	/** Nobody has seen what was done here since the server last gave the board. */
 	let away = true;
 	/** The person has gone elsewhere; only what is not saved keeps the board. */
 	let left = false;
 	const allSaved = () => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
+	/** The board as the server has it. */
+	const take = (document: WhiteboardDocument) => {
+		const both = boardStore.takeDocument(document, boardId, away);
+		confirmPaint(boardId);
+		return both;
+	};
 	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
 	const savePaint = () => commitUnsentLayers(boardId, left).then(() => {
 		if (!left || !board.joined || openBoards.get(boardId) !== board) return;
@@ -413,11 +432,20 @@ export function createSyncSession(
 			forgetBoard(boardId);
 			return;
 		}
-		const both = boardStore.takeDocument(payload.document, boardId, away);
+		board.asked = Math.max(0, board.asked - 1);
+		// The board as it was before the last save. It brings nothing new, and what was changed back here since
+		// would be taken for saved. Asked for before that save, it does not even say that the server lacks it.
+		const earlier = board.sent?.document.version === payload.document.version;
+		if (earlier && board.sent!.wait && board.sent!.before > 0) {
+			board.sent!.before -= 1;
+			return;
+		}
+		const both = earlier ? 0 : take(payload.document);
 		const canWrite = typeof payload.capability !== 'object' || payload.capability.write;
 		board.joined = true;
 		board.changes = 0;
 		stopWaiting(board);
+		if (!earlier) board.sent = null;
 		away = false;
 		if (canWrite) flushSnapshotSave(boardId);
 		if (left) {
@@ -444,7 +472,8 @@ export function createSyncSession(
 		},
 		onSnapshot: (payload) => {
 			if (payload.boardId !== boardId || !board.joined) return;
-			boardStore.takeDocument(payload.document, boardId);
+			take(payload.document);
+			if (left) void savePaint();
 		},
 		onPatch: (payload) => {
 			// After leaving, the store shows another board; the saved one brings what others draw.
@@ -473,11 +502,18 @@ export function createSyncSession(
 			// The server counts up by one with each save.
 			if (!board.sent || payload.version !== board.sent.document.version + 1) return;
 			stopWaiting(board);
+			if (board.sent.again) {
+				// It does not say which of them it took. The board does.
+				awaitAnswer(boardId, board);
+				askForBoard(boardId);
+				return;
+			}
 			boardStore.confirmSaved(boardId, board.sent.document, board.sent.through);
+			confirmPaint(boardId);
 			board.sent = null;
 			if (left) {
 				if (boardStore.hasUnsaved(boardId)) flushSnapshotSave(boardId);
-				else if (allSaved()) end();
+				else void savePaint();
 			} else if (boardStore.hasUnsaved(boardId) && !snapshotTimers.has(boardId)) {
 				scheduleSnapshotSave(boardId);
 			}
@@ -504,7 +540,7 @@ export function createSyncSession(
 			board.joined = false;
 			stopWaiting(board);
 			board.sent = null;
-			board.changes = 0;
+			board.asked = board.changes = 0;
 			away = true;
 			if (!left) boardSyncReady.set(false);
 		}

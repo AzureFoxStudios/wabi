@@ -40,14 +40,51 @@ describe('putting unconfirmed changes back on the board of the server', () => {
 		expect(merge(own, board([]), board([at(0, { text: 'theirs' })])).elements).toEqual([at(0, { text: 'theirs' })] as Any);
 	});
 
-	test('a layer both painted on is there twice, its other settings are the last one’s', () => {
-		const layer = (more = {}) => ({ id: 'l', name: 'Paint', mode: 'raster', order: 0, assetUrl: '/old', ...more });
-		const before = board([], [layer()]);
-		const named = board([], [layer({ name: 'Mine' })]);
-		expect(merge(noteOwn(none, before, named, 1), named, board([], [layer({ name: 'Theirs', assetUrl: '/theirs' })])).layers).toEqual([layer({ name: 'Mine', assetUrl: '/theirs' })] as Any);
-		const painted = board([], [layer({ assetUrl: '/mine' })]);
-		const merged = merge(noteOwn(none, before, painted, 1), painted, board([], [layer({ assetUrl: '/theirs' })]));
-		expect(merged.layers).toEqual([layer({ assetUrl: '/theirs' }), layer({ id: 'copy', assetUrl: '/mine' })] as Any);
+	test('what the others saw from here and is back as it was counts as changed', () => {
+		const seen = board([at(5)]), back = tellOwn(noteOwn(tellOwn(noteOwn(none, saved, seen, 1), seen), seen, saved, 2), saved);
+		for (const away of [true, false]) expect(merge(back, saved, seen, away).elements).toEqual([at(0)] as Any);
+	});
+
+	const layer = (more = {}) => ({ id: 'l', name: 'Paint', mode: 'raster', order: 0, opacity: 1, locked: false, ...more });
+	const picture = (name: string, assetOffsetY: number, pixelHeight: number, holds?: string[]) =>
+		({ assetId: name, assetUrl: `/${name}`, assetOffsetX: 10, assetOffsetY, pixelWidth: 190, pixelHeight, holds });
+
+	test('a layer both painted on stays one layer, with one of the two pictures as a whole', () => {
+		const before = board([], [layer(picture('old', 240, 40, ['old']))]);
+		const mine = (holds?: string[]) => picture('mine', 240, 188, holds), theirs = (holds?: string[]) => picture('theirs', 50, 378, holds);
+		for (const [here, there, taken] of [
+			[mine(['old', 'mine']), theirs(['old', 'theirs']), 'theirs'], // this person's strokes go on top of it
+			[mine(['old', 'mine']), theirs(['old', 'mine', 'theirs']), 'theirs'],
+			[mine(['old', 'theirs', 'mine']), theirs(['old', 'theirs']), 'mine'],
+			// An older app says nothing of what its picture holds, or leaves there what was said of the one before.
+			[mine(['old', 'mine']), theirs(), 'theirs'],
+			[mine(['old', 'mine']), theirs(['old', 'mine']), 'theirs'],
+			[mine(['old', 'theirs', 'mine']), theirs(['old']), 'mine'],
+			[mine(['old', 'theirs']), theirs(['old', 'theirs']), 'theirs']
+		] as const) {
+			const painted = board([], [layer({ ...here, name: 'Mine', locked: true })]);
+			for (const away of [true, false]) {
+				const merged = merge(noteOwn(none, before, painted, 1), painted, board([], [layer({ ...there, name: 'Theirs', opacity: 0.5 })]), away);
+				// Of the settings the last one's count, and what only one of them changed.
+				expect(merged.layers).toEqual([layer({ ...(taken === 'mine' ? here : there), name: 'Mine', locked: true, opacity: 0.5 })] as Any);
+				expect(merged.both).toBe(0);
+			}
+		}
+	});
+
+	test('a layer with a picture stays a paint layer, also when somebody else saved it before they knew of one', () => {
+		const painted = board([], [layer(picture('mine', 240, 188, ['mine']))]);
+		const own = tellOwn(noteOwn(none, board([]), painted, 1), painted);
+		expect(merge(own, painted, board([], [layer({ mode: 'vector', name: 'Theirs' })])).layers).toMatchObject([{ mode: 'raster', name: 'Theirs', assetId: 'mine' }] as Any);
+	});
+
+	test('a layer whose settings alone were changed here has the picture of the others', () => {
+		const before = board([], [layer(picture('old', 240, 40, ['old']))]), named = board([], [layer({ ...picture('old', 240, 40, ['old']), name: 'Mine' })]);
+		const theirs = picture('theirs', 50, 378, ['old', 'theirs']);
+		expect(merge(noteOwn(none, before, named, 1), named, board([], [layer({ ...theirs, name: 'Theirs' })])).layers).toEqual([layer({ ...theirs, name: 'Mine' })] as Any);
+		// Erased while away: what somebody else painted on it since stays.
+		expect(merge(noteOwn(none, before, board([]), 1), board([]), board([], [layer(theirs)])).layers).toEqual([layer(theirs)] as Any);
+		expect(merge(noteOwn(none, before, board([]), 1), board([]), before).layers).toEqual([]);
 	});
 
 	test('what others change is not taken for one’s own, and a confirmed save leaves only what came after it', () => {

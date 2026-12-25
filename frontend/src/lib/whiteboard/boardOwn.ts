@@ -1,5 +1,6 @@
 import type { WhiteboardLayer, WhiteboardPolicy } from './boardTypes';
 import type { BoardElement } from './elementTypes';
+import { goesOnFrom, withPictureOf } from './layers';
 
 /** The parts of a board everybody on it shares. */
 export interface SharedBoard {
@@ -19,7 +20,7 @@ type List = 'elements' | 'layers';
  */
 export type OwnChanges = Map<string, { was: Thing | null; at: number; told?: Thing[] }>;
 
-/** Two versions are kept of what was drawn or painted. Where it lies in the pile, and the settings of a layer, are the last one's. */
+/** Two versions are kept of what was drawn. Where it lies in the pile, and the settings of a layer, are the last one's. */
 const drawn = (list: List, field: string): boolean =>
 	list === 'layers' ? field === 'assetUrl' : !['updatedAt', 'zIndex', 'layerId'].includes(field);
 
@@ -96,13 +97,16 @@ export function confirmOwn(own: OwnChanges, saved: SharedBoard, through: number)
 const byOthers = (there: Thing, known: Thing[]): string[] =>
 	changedFields(known[0], there).filter((field) => !known.some((one) => equal(one[field], there[field])));
 
+/** The fields this person changed, also those that are back as they were: the server can have what was told between. */
+const changedHere = (known: Thing[], now: Thing): string[] => [...new Set([...known, now].flatMap((one) => changedFields(known[0], one)))];
+
 /**
  * One thing both have: `there` as the server has it, `now` as it is here, `known` as others can have
  * seen it from here. Null when both changed the same part of it.
  */
 function together(list: List, there: Thing, now: Thing, known: Thing[]): Thing | null {
 	const theirs = byOthers(there, known), seen = known[known.length - 1], merged = { ...there };
-	for (const field of new Set([...changedFields(known[0], now), ...changedFields(known[0], seen)])) {
+	for (const field of changedHere(known, now)) {
 		if (theirs.includes(field)) {
 			// They changed it after they saw it as it is here.
 			if (equal(seen[field], now[field])) continue;
@@ -117,21 +121,27 @@ function together(list: List, there: Thing, now: Thing, known: Thing[]): Thing |
  * `theirs`, the board as the server has it, with this person's unconfirmed changes put back on. What
  * somebody else drew stays, what they erased stays away. Where both changed the same part of one
  * element while this person was `away`, theirs stays and this person's is put next to it; `both`
- * counts those.
+ * counts those. A paint layer is never there twice: of its two pictures the one that goes on from
+ * the other is taken, else theirs, and rasterLayers.ts puts this person's strokes on it.
  */
 export function mergeOwn(own: OwnChanges, mine: SharedBoard, theirs: SharedBoard, away: boolean, newId: () => string): SharedBoard & { both: number } {
 	let both = 0;
 	const merge = <T extends { id: string }>(list: List): T[] => {
 		const held = byId(mine[list]), there = byId(theirs[list]);
 		const merged = [...there].flatMap(([id, one]) => {
-			const change = own.get(`${list}:${id}`), now = held.get(id);
+			const change = own.get(`${list}:${id}`);
+			let now = held.get(id);
 			if (!change) return [one];
+			if (now && list === 'layers') {
+				const picture = goesOnFrom(now, one) ? now : one;
+				[one, now] = [withPictureOf(one, picture), withPictureOf(now, picture)];
+			}
 			const known = [...(change.was ? [change.was] : []), ...(change.told ?? [])];
 			// Erased here. What somebody else drew on it meanwhile is theirs and stays.
 			if (!now) return away && known.length && byOthers(one, known).some((field) => drawn(list, field)) ? [one] : [];
 			if (!known.length || (!away && !change.was)) return [now];
 			// With everybody connected each change is seen at once, and the last one counts.
-			if (!away) return [{ ...one, ...Object.fromEntries(changedFields(known[0], now).map((field) => [field, now[field]])) }];
+			if (!away) return [{ ...one, ...Object.fromEntries(changedHere(known, now).map((field) => [field, now[field]])) }];
 			const result = together(list, one, now, known);
 			if (result) return [result];
 			both += 1;
