@@ -2898,6 +2898,11 @@ export function handleVoiceParticipantLeft(userId: string, channelId?: string): 
 		// socket disconnect). Scoped to channels we actually listen to so a
 		// user leaving one shared channel keeps their tiles in another.
 		wabidbStopRemoteVideo(userId, channelId);
+		// A screen from browser to browser ends here in both directions: theirs, and mine to them.
+		// An altered app of somebody who was removed would keep it open.
+		for (const [key, state] of peerConnections) {
+			if (channelId && state.channelId === channelId && state.targetId === userId) cleanupPeerConnection(key);
+		}
 	}
 	const label = resolveVoiceParticipantLabel(userId);
 	if (label) {
