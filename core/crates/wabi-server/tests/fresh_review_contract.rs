@@ -108,3 +108,48 @@ async fn somebody_banned_from_a_reopened_dm_hears_of_no_change_in_it() {
     *s.state.blacklist.write().await = bans;
     assert!(anna.heard("message-edited").await.is_empty());
 }
+
+// ── A setting that was on its way ───────────────────────────────────────────
+
+/// An admin sends the head of a save and half of its body, and the rest after they lost what
+/// the save needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_begun_before_a_ban_is_not_carried_out_after_it() {
+    let path = "/admin/policies/frontend_app_metadata";
+    for lost in ["nothing", "banned", "no longer an admin", "signed out"] {
+        let s = Server::start().await;
+        let before = s.get(path, s.owner).await.1;
+        let (send, rest) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
+        let body = Body::from_stream(futures::stream::unfold(rest, |mut rest| async move {
+            Some((Ok::<_, std::io::Error>(rest.recv().await?), rest))
+        }));
+        let request = Request::post(path).header("authorization", format!("Bearer {}", s.token(s.admin)))
+            .header("content-type", "application/json").body(body).unwrap();
+        send.send(r#"{"launchPageFallbackEnabled": true, "displayName": "Taken "#).unwrap();
+        let save = tokio::spawn(s.app.clone().oneshot(request));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!save.is_finished());
+        match lost {
+            "banned" => s.state.get_blacklist().await.unwrap().add_user(s.admin as i64, "left in anger", None).await.unwrap(),
+            "no longer an admin" => {
+                let role = json!({"userId": s.admin, "workspaceId": "default-workspace", "role": "Admin"});
+                s.state.wdb.ingest_event("rbac", "remove_role", &role).await.unwrap();
+            }
+            "signed out" => { s.state.revoke_user(s.admin as i64).await.unwrap(); }
+            _ => {}
+        }
+        send.send(r#"over"}"#).unwrap();
+        drop(send);
+        let answer = save.await.unwrap().unwrap();
+        let status = answer.status();
+        let words = String::from_utf8(to_bytes(answer.into_body(), 65536).await.unwrap().to_vec()).unwrap();
+        let after = s.get(path, s.owner).await.1;
+        if lost == "nothing" {
+            assert_eq!(status, StatusCode::OK, "{words}");
+            assert_ne!(after, before);
+        } else {
+            assert!([StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN].contains(&status), "{lost}: {status} {words}");
+            assert_eq!(after, before, "{lost}");
+        }
+    }
+}
