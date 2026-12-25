@@ -1967,27 +1967,38 @@ pub async fn record_refused_bot_post(
     open_safety_report(state, channel_id, "", bot, name, rule, comment).await
 }
 
-/// How many open flags one account may have from one rule in one room. The last one says
+/// How many open flags one account may have from one rule in one room. The newest one says
 /// that more are not listed.
 const MAX_OPEN_FLAGS: usize = 20;
+const MORE_FLAGS: &str = "More messages of theirs that match it here are not listed until staff close some of them.";
 
 async fn open_safety_report(
     state: &AppState, channel_id: &str, message_id: &str,
     author_user_id: i64, author_username: &str, rule: &SafetyRule, mut comment: String,
 ) -> anyhow::Result<()> {
     let mut guard = state.server_center.write().await;
-    // The comment names the rule. That of the last flag goes on after it.
-    let listed = guard.data.reports.iter().filter(|open| open.source == SAFETY_FLAG
+    // The comment names the rule. What a flag says of more goes on after it.
+    let listed: Vec<usize> = guard.data.reports.iter().enumerate().filter(|(_, open)| open.source == SAFETY_FLAG
         && open.author_user_id as i64 == author_user_id && open.channel_id == channel_id
         && open.comment.as_deref().is_some_and(|said| said.starts_with(&comment))
-        && matches!(open.status, ReportStatus::Open | ReportStatus::Reviewing)).count();
-    let refused = message_id.is_empty();
-    if listed >= if refused { 1 } else { MAX_OPEN_FLAGS } {
+        && matches!(open.status, ReportStatus::Open | ReportStatus::Reviewing)).map(|(at, _)| at).collect();
+    let more = |open: usize| format!(" This person has {open} open flags of this rule in this room. {MORE_FLAGS}");
+    if message_id.is_empty() {
+        if !listed.is_empty() { return Ok(()); }
+    } else if listed.len() >= MAX_OPEN_FLAGS {
+        if listed.iter().any(|at| guard.data.reports[*at].comment.as_deref().is_some_and(|said| said.ends_with(MORE_FLAGS))) {
+            return Ok(());
+        }
+        // An older version stored as many as came and said nothing, or staff closed the one that says it.
+        let newest = listed[listed.len() - 1];
+        let before = guard.data.reports[newest].comment.replace(comment + &more(listed.len()));
+        if let Err(error) = guard.persist() {
+            guard.data.reports[newest].comment = before;
+            return Err(error);
+        }
         return Ok(());
-    }
-    if !refused && listed + 1 == MAX_OPEN_FLAGS {
-        comment.push_str(&format!(" This person has {MAX_OPEN_FLAGS} open flags of this rule in this room. \
-            More messages of theirs that match it here are not listed until staff close some of them."));
+    } else if listed.len() + 1 == MAX_OPEN_FLAGS {
+        comment.push_str(&more(MAX_OPEN_FLAGS));
     }
     let before = guard.data.clone();
     let report = ModerationReport {

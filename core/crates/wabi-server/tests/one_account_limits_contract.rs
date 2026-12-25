@@ -254,6 +254,46 @@ async fn a_filter_lists_so_many_messages_of_one_person_in_a_room() {
     assert_eq!(listed().await, (24, vec![0, 4]));
 }
 
+/// A server of before that limit has stored more, and none of them says that more are not listed.
+#[tokio::test]
+async fn more_flags_than_the_limit_from_before_say_that_more_are_not_listed() {
+    let s = Server::start().await;
+    let hall = room(&s, "hall", ChannelKind::Text).await;
+    let rules = json!({"enabled": true, "rules": [{"id": "a", "enabled": true, "name": "apples", "pattern": "apple",
+        "match": "contains", "caseSensitive": false, "action": "flag", "timeoutMinutes": null}]});
+    assert_eq!(s.call("PUT", "/server-center/safety", s.admin, rules).await.0, StatusCode::OK);
+    let apple = json!({"channel_id": hall, "content": "an apple"});
+    assert_eq!(s.call("POST", "/messages", s.ben, apple.clone()).await.0, StatusCode::OK);
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(s.file("server_center.json")).unwrap()).unwrap();
+    kept["reports"] = (10..35).map(|at| {
+        let mut flag = kept["reports"][0].clone();
+        (flag["id"], flag["createdAt"]) = (json!(format!("flag-{at}")), json!(format!("2026-01-01T00:00:{at}+00:00")));
+        flag
+    }).collect();
+    std::fs::write(s.file("server_center.json"), kept.to_string()).unwrap();
+    let s = &s.after_a_crash().await;
+
+    // The newest first: each that says it, and of how many.
+    let said = || async {
+        reports(s).await.iter().map(|flag| {
+            let comment = flag["comment"].as_str().unwrap();
+            let end = " open flags of this rule in this room. More messages of theirs that match it here are not listed until staff close some of them.";
+            comment.strip_suffix(end).map(|start| start.rsplit(' ').next().unwrap().to_owned())
+        }).collect::<Vec<_>>()
+    };
+    let listed = |first: &[&str]| {
+        (0..25).map(|at| first.get(at).map(|open| open.to_string())).collect::<Vec<_>>()
+    };
+    assert_eq!(said().await, listed(&[]));
+    for _ in 0..3 { assert_eq!(s.call("POST", "/messages", s.ben, apple.clone()).await.0, StatusCode::OK); }
+    assert_eq!(said().await, listed(&["25"]));
+
+    // Staff close the one that says it: the newest that is open says it.
+    assert_eq!(s.call("PUT", &format!("{REPORTS}/flag-34/status"), s.owner, json!({"status": "dismissed"})).await.0, StatusCode::OK);
+    for _ in 0..3 { assert_eq!(s.call("POST", "/messages", s.ben, apple.clone()).await.0, StatusCode::OK); }
+    assert_eq!(said().await, listed(&["25", "24"]));
+}
+
 // ── The rules and filters each message meets ────────────────────────────────
 
 /// Reports share a file with the rules and the word filters.
