@@ -239,7 +239,7 @@ What happens in the version that is live now when that line suddenly holds anoth
 
 So nothing is lost at once, but the way to recover is gone, and nobody is told. It can happen by adding `WABIDB_ROOT_KEY` to the `.env` of a server that already runs with its own key file, or by starting it with the `.env` of another server.
 
-**What to do:** never add or change `WABIDB_ROOT_KEY` on a server that already has data. If the line was never there, leave it out. The new version refuses a key that opens nothing, and writes a warning to the log when the data was already written with two keys: [the wrong root key](../deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key). The repair came from `claude/bad-moments`, and it was tried in this rehearsal.
+**What to do:** never add or change `WABIDB_ROOT_KEY` on a server that already has data. If the line was never there, leave it out. The new version refuses a key that opens nothing, and writes a warning to the log when the data was already written with two keys. It can also refuse such data right after the change of key; that page has the way out: [the wrong root key](../deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key). The repair came from `claude/bad-moments`, and it was tried in this rehearsal.
 
 **If the new version refuses to start after the update with this message,** the key in `.env` is not the one this data was written with. Take the line out of `.env`, or put the old value back. Do not go back to the old version to get past the message.
 

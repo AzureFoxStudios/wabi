@@ -4,9 +4,9 @@
 
 24 December 2026. From the version that runs on the live server (`f66c6aa`) to
 the audit branch at `50d45c96`, and back; then once more, shorter, with the newest state of that
-branch (`dce03f76`). The first rehearsal was a day earlier: [23 December](2026-12-23-update-rehearsal.md).
+branch (`dce03f76`), and [a third time on 25 December](#a-third-time-with-the-repairs-of-25-december). The first rehearsal was a day earlier: [23 December](2026-12-23-update-rehearsal.md).
 What it explains in detail (missing files, keys) is not repeated here.
-The repairs of [25 December](../audits/2026-12-25-fresh-review.md) came later: steps 3, 7 and 8 are because of them, and they were not rehearsed.
+Steps 3, 7 and 8 are because of the repairs of [25 December](../audits/2026-12-25-fresh-review.md).
 Everything was done by an AI agent with made-up people and made-up content on a test
 machine, in a network without any way out. Nothing touched the live server.
 
@@ -208,6 +208,19 @@ of old messages one page every 30 ms. Nothing is dropped, it waits its turn.
 **After a restart everybody's app connects at once.** One address may open 200 connections in one go, then 20 a second. Behind a
 proxy that `WABI_TRUSTED_PROXIES` does not name, everybody together may open 2,000, then 200 a second. Apps that are
 turned away try again by themselves. This is read from the code and its tests, not tried with so many people.
+
+## A third time, with the repairs of 25 December
+
+From `f66c6aa` to the newest state of 25 December 2026, with the power-cut repairs of the database and the repairs of
+[the fresh review](../audits/2026-12-25-fresh-review.md) in it. Again the short rehearsal (`--messages 2000`), all parts, there and back.
+
+- **Nothing was lost.** 1,103,358 answers were compared, and everything stored, there and back. 442 of 442 messages accepted before a hard kill were there.
+- **One new meant difference:** with the sign-in comes the list of calls that ring for you. It is empty when nobody calls, and the older version has none.
+- **After a restore the guests were gone,** two of them, with their places in rooms. That is how both versions treat a guest who is signed out and does not come back; the messages stay. The runbook says it now.
+- **The one case where the old version does not start is still the same:** a crash right after somebody added a picture to an album. The new version starts again after it.
+- **The version of `f66c6aa` does not always save its state when it is stopped.** The next start then reads the rest from the log, and nothing is lost. The new version always saves it.
+- **Speed,** both release programs by turns, five rounds, 20,000 messages, with the power-cut repairs in the new one: the same picture as before. Twenty people, eight of them writing, get through 603 messages a second (old: 238); with 500 people it is 256 (old: 178). Opening a room, reading back and connecting are the same. Slower are deleting a message with a file (18 ms, old: 1.7), the list of 40 forum threads (2.3 ms, old: 1.6) and probably the start (0.36 s, old: 0.33). Memory after the start: 54 MB (old: 50). The disk was that of the test machine; on a slow disk saving can cost more than here.
+- **One sentence of the runbook was too short.** Data that was just written with another key can be refused, not only warned about, when that state was not saved. [The way out](../deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key) is in the runbook now, and the rehearsal walks it every time.
 
 ## What was not rehearsed
 
