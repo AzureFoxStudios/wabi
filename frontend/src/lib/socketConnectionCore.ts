@@ -260,8 +260,6 @@ export class SocketManager {
 	private typingClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private lastConnectStartedAt = 0;
 	private fastReconnectCount = 0;
-	/** The connection that brought the call ringing here. */
-	private ringsOver: Socket | null = null;
 
 	constructor() {
 		this.heartbeat = new SocketHeartbeat(() => this.socketInstance?.disconnect());
@@ -763,16 +761,30 @@ export class SocketManager {
 			if (!controls.has(event) && typeof id === 'string' && !groupMembership.acceptsContent(id)) return;
 			listener(...args);
 		});
+		type Ring = { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown };
+		const sameCall = (one: Ring, other: Ring) => one.channelId === other.channelId && (Boolean(one.channelId) || one.userId === other.userId);
+		const startRinging = (call: Ring) => {
+			const ring = {
+				userId: call.userId!,
+				username: call.username || 'User',
+				isVideoCall: Boolean(call.isVideoCall),
+				channelId: call.channelId,
+				channelName: call.channelName,
+				// Direct calls only: the caller's route offer for the handshake.
+				routes: call.channelId ? undefined : parseDirectRoutes(call.routes) ?? undefined
+			};
+			incomingCall.set(ring);
+			// The word that the caller has given up may never get here.
+			setTimeout(() => { if (get(incomingCall) === ring) incomingCall.set(null); }, INCOMING_RING_LIMIT_MS);
+		};
 		on('init', (payload: {
 			channels?: Channel[];
 			users?: User[] | Record<string, User>;
 			serverMembers?: User[] | Record<string, User>;
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
+			ringing?: Ring[];
 		}) => {
-			// Nobody knows what became of a ring that an earlier connection brought. If it still rings,
-			// the server says so with `call-incoming` on this one.
-			if (this.ringsOver !== sock) incomingCall.set(null);
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
@@ -783,6 +795,19 @@ export class SocketManager {
 				const known = new Set([...groupMembership.knownGroups(), ...get(channels).filter(channel => channel.type === 'group').map(channel => channel.id)]);
 				for (const id of known) if (!present.has(id)) groupMembership.revoke(id, null, realm);
 				groupMembership.finishInit(realm);
+			}
+			// What became of a ring that an earlier connection brought: the server says here what still
+			// rings. An older one does not; there the ring goes on until its limit.
+			if (Array.isArray(payload?.ringing)) {
+				const still = payload.ringing.filter(call => call?.userId && (!call.channelId || groupMembership.acceptsContent(call.channelId)));
+				const ringing = get(incomingCall);
+				const again = ringing && still.find(call => sameCall(call, ringing));
+				if (again) startRinging(again);
+				else {
+					incomingCall.set(null);
+					// Nobody is told "busy" here: it may be the call this device is just answering.
+					if (still[0] && !get(outgoingCall) && !get(activeCallSessionId)) startRinging(still[0]);
+				}
 			}
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
 			channels.set(nextChannels);
@@ -1702,28 +1727,15 @@ export class SocketManager {
 		// =====================================================================
 		// P2P / DM / Group call signaling
 		// =====================================================================
-		on('call-incoming', (payload: { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown }) => {
+		on('call-incoming', (payload: Ring) => {
 			if (!payload?.userId) return;
-			// The same call said once more, for example after a reconnect, is not a second one.
+			// The same call said once more is not a second one.
 			const ringing = get(incomingCall);
-			const another = ringing && (ringing.channelId !== payload.channelId || (!payload.channelId && ringing.userId !== payload.userId));
-			if (another || get(outgoingCall) || get(activeCallSessionId)) {
+			if ((ringing && !sameCall(ringing, payload)) || get(outgoingCall) || get(activeCallSessionId)) {
 				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, reason: 'busy' });
 				return;
 			}
-			const ring = {
-				userId: payload.userId,
-				username: payload.username || 'User',
-				isVideoCall: Boolean(payload.isVideoCall),
-				channelId: payload.channelId,
-				channelName: payload.channelName,
-				// Direct calls only: the caller's route offer for the handshake.
-				routes: payload.channelId ? undefined : parseDirectRoutes(payload.routes) ?? undefined
-			};
-			this.ringsOver = sock;
-			incomingCall.set(ring);
-			// The word that the caller has given up may never get here.
-			setTimeout(() => { if (get(incomingCall) === ring) incomingCall.set(null); }, INCOMING_RING_LIMIT_MS);
+			startRinging(payload);
 		});
 
 		on('call-ringing', (payload: { targetUserId?: string; requestId?: string }) => {

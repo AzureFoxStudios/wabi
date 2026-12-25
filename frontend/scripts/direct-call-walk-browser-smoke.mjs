@@ -224,6 +224,32 @@ try {
 		await lab.ended(ann); await quiet(bob, 'after the other device declined'); await quiet(other, 'after declining');
 		await other.context.close();
 	});
+	await step('the connection of a phone is replaced while it rings, and another device is opened: both ring, and it can be answered', async () => {
+		// Another tab keeps bob present, as his old connection does until the server notices.
+		const tab = await secondTab(bob);
+		await ann.ring(bob); await ringing(bob, ann);
+		const pauses = await bob.page.evaluate(async () => {
+			const { getSocket } = await import('/src/lib/socketConnection.ts'), { groupMembership } = await import('/src/lib/groupAccess.ts');
+			let pauses = 0;
+			const stop = (await import('/src/lib/calling.ts')).incomingCall.subscribe((ring) => { if (!ring) pauses++; });
+			const old = getSocket();
+			old.io.engine.close();
+			for (const end = Date.now() + 15_000; !(getSocket() !== old && getSocket()?.connected && groupMembership.ready());) {
+				if (Date.now() > end) throw new Error('no new connection');
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			stop();
+			return pauses;
+		});
+		assert.equal(pauses, 0, 'the ringing paused');
+		const late = await secondTab(bob);
+		await ringing(late, ann); await ringing(bob, ann);
+		await bob.answer();
+		await ann.sees(bob, { sound: true }, 'answered over a new connection'); await bob.sees(ann, { sound: true }, 'answered over a new connection');
+		await quiet(tab, 'after bob answered'); await quiet(late, 'after bob answered');
+		await ann.hangUp(); await lab.ended(ann, bob);
+		await tab.context.close(); await late.context.close();
+	});
 	await step('a guest answers a member, and cannot call', async () => {
 		const open = await lab.api('/admin/policies/auth_policy', { token: ann.account.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } });
 		assert.equal(open.status, 200, 'the owner lets guests in');

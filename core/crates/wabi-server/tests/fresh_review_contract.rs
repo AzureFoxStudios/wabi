@@ -345,6 +345,110 @@ async fn a_late_no_on_another_device_does_not_end_the_call() {
     assert!(!linked());
 }
 
+/// A device of this person connects: it, and the calls that ring for it by what the server says.
+async fn arrives(s: &Server, person: u64) -> (Socket, Value) {
+    let (mut device, _) = Socket::knock(&s.app, &s.token(person)).await;
+    let init = device.ask("join", json!("name"), &["init"]).await.1;
+    // A second `call-incoming` is "busy" to an app of before that rings already, which ends the call.
+    assert!(device.heard("call-incoming").await.is_empty());
+    (device, init["ringing"].clone())
+}
+
+/// A phone changes its connection while it rings, or an app is opened: what still rings is said
+/// to it as the first time. What is over is not.
+#[tokio::test]
+async fn a_device_that_connects_hears_which_direct_call_still_rings() {
+    let s = Server::start().await;
+    let (mut ben, phone, mut computer) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await);
+    let ring = json!({"targetUserId": user(s.anna), "requestId": "c", "isVideoCall": true, "routes": ["wabidb", "p2p"]});
+    let (take, cancel) = (json!({"callerId": user(s.ben)}), json!({"targetUserId": user(s.anna)}));
+
+    ben.emit("call-initiate", ring.clone()).await;
+    let said = computer.first(&["call-incoming"]).await.1;
+    assert_eq!(said, json!({"userId": user(s.ben), "username": "ben", "isVideoCall": true, "routes": ["wabidb", "p2p"]}));
+    // The new connection of the phone is there before the old one is gone.
+    let (mut phone_again, ringing) = arrives(&s, s.anna).await;
+    assert_eq!(ringing, json!([said]));
+    phone.close().await;
+    // It rings for nobody else, and not for the caller.
+    for person in [s.outsider, s.ben] {
+        let (device, ringing) = arrives(&s, person).await;
+        assert_eq!(ringing, json!([]), "{person}");
+        device.close().await;
+    }
+
+    // Taken over the new connection. The devices that come now do not ring.
+    phone_again.emit("call-answer", take.clone()).await;
+    assert_eq!(ben.first(&["call-accepted"]).await.1["userId"], user(s.anna));
+    computer.first(&["call-cancelled"]).await;
+    assert_eq!(arrives(&s, s.anna).await.1, json!([]), "taken");
+    ben.emit("call-end", json!({"participants": [user(s.anna)]})).await;
+    phone_again.first(&["call-ended"]).await;
+
+    for (way, event, word, heard) in [("declined", "call-reject", &take, "call-rejected"), ("cancelled", "call-cancel", &cancel, "call-cancelled")] {
+        ben.emit("call-initiate", ring.clone()).await;
+        computer.first(&["call-incoming"]).await;
+        assert_eq!(arrives(&s, s.anna).await.1, json!([said]), "{way}");
+        let (from, to) = if way == "declined" { (&mut computer, &mut ben) } else { (&mut ben, &mut computer) };
+        from.emit(event, word.clone()).await;
+        to.first(&[heard]).await;
+        assert_eq!(arrives(&s, s.anna).await.1, json!([]), "{way}");
+    }
+    // The caller is gone.
+    computer.drain().await;
+    ben.emit("call-initiate", ring).await;
+    computer.first(&["call-incoming"]).await;
+    ben.close().await;
+    computer.first(&["call-ended"]).await;
+    assert_eq!(arrives(&s, s.anna).await.1, json!([]), "the caller is gone");
+}
+
+/// The same for the call of a group.
+#[tokio::test]
+async fn a_device_that_connects_hears_which_group_call_still_rings() {
+    let s = Server::start().await;
+    let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider, s.guest]).await;
+    let (mut ben, phone, mut computer) = (s.socket(s.ben).await, s.socket(s.anna).await, s.socket(s.anna).await);
+    let start = json!({"channelId": group, "requestId": "c", "isVideoCall": true});
+    let word = json!({"channelId": group, "callerId": user(s.ben), "requestId": "a"});
+
+    ben.emit("call-initiate", start.clone()).await;
+    let said = computer.first(&["call-incoming"]).await.1;
+    assert_eq!(said, json!({"userId": user(s.ben), "username": "ben", "isVideoCall": true, "channelId": group, "channelName": "Trip"}));
+    let (mut phone_again, ringing) = arrives(&s, s.anna).await;
+    assert_eq!(ringing, json!([said]));
+    phone.close().await;
+    // As the first time: a guest is rung, and a timeout stops no private call.
+    s.restrict(&group, s.guest).await;
+    assert_eq!(arrives(&s, s.guest).await.1, json!([said]));
+    // Who may not open the group any more is not rung, and who starts the call is in it.
+    ban(&s, &group, s.outsider).await;
+    for person in [s.outsider, s.admin, s.ben] { assert_eq!(arrives(&s, person).await.1, json!([]), "{person}"); }
+
+    phone_again.emit("call-answer", word.clone()).await;
+    phone_again.first(&["group-call-admitted"]).await;
+    computer.first(&["call-cancelled"]).await;
+    assert_eq!(arrives(&s, s.anna).await.1, json!([]), "taken");
+    for device in [&ben, &phone_again] { device.emit("group-call-leave", json!({"channelId": group})).await; }
+    for device in [&mut ben, &mut phone_again, &mut computer] { device.drain().await; }
+
+    for way in ["declined", "cancelled"] {
+        ben.emit("call-initiate", start.clone()).await;
+        computer.first(&["call-incoming"]).await;
+        assert_eq!(arrives(&s, s.anna).await.1, json!([said]), "{way}");
+        if way == "declined" {
+            computer.emit("call-reject", word.clone()).await;
+            ben.first(&["group-call-invite-cleared"]).await;
+        } else {
+            ben.emit("call-cancel", json!({"channelId": group})).await;
+            computer.first(&["call-cancelled"]).await;
+        }
+        assert_eq!(arrives(&s, s.anna).await.1, json!([]), "{way}");
+        ben.emit("group-call-leave", json!({"channelId": group})).await;
+        ben.drain().await;
+    }
+}
+
 /// Who is taken out of a voice room shares no screen there any more: the others' apps are told,
 /// as after a mute.
 #[tokio::test]

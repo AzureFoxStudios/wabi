@@ -198,7 +198,7 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
             let mut groups = sessions.write().await;
             groups.get(channel_id)
                 .is_some_and(|session| session.connected_participants.contains(&stable)
-                    || session.invited_participants.contains(&stable))
+                    || session.invited_participants.contains_key(&stable))
                 .then(|| remove_group_call_participant(&mut groups, channel_id, &stable))
         }
         None => None,
@@ -915,7 +915,8 @@ pub struct GroupCallSession {
     pub is_video_call: bool,
     pub has_ever_established: bool,
     pub last_invite_sender_id: String,
-    pub invited_participants: HashSet<String>,
+    /// Whom it still rings for.
+    pub invited_participants: HashMap<String, OpenRing>,
     pub connected_participants: GroupCallParticipants,
 }
 
@@ -3141,8 +3142,8 @@ mod tests {
     async fn sweep_removes_empty_group_call_sessions() {
         let groups = test_group_sessions();
         // Session with no connected participants — should be removed
-        let mut invited = HashSet::new();
-        invited.insert("user-1".to_string());
+        let mut invited = HashMap::new();
+        invited.insert("user-1".to_string(), OpenRing::new(json!({})));
         groups.write().await.insert(
             "ch-dead".to_string(),
             GroupCallSession {
@@ -3168,7 +3169,7 @@ mod tests {
                 is_video_call: false,
                 has_ever_established: true,
                 last_invite_sender_id: "user-2".to_string(),
-                invited_participants: HashSet::from(["user-2".to_string()]),
+                invited_participants: HashMap::from([("user-2".to_string(), OpenRing::new(json!({})))]),
                 connected_participants: connected,
             },
         );

@@ -32,7 +32,7 @@ async fn enter_group_call(s: &Server, chat: &str) {
     connected_participants.join(&person(s.member), "device");
     calls(s).write().await.insert(chat.into(), GroupCallSession {
         channel_id: chat.into(), channel_name: "call".into(), initiator_stable_id: person(s.member), is_video_call: false,
-        has_ever_established: true, last_invite_sender_id: "device".into(), invited_participants: HashSet::new(),
+        has_ever_established: true, last_invite_sender_id: "device".into(), invited_participants: Default::default(),
         connected_participants,
     });
 }
@@ -104,7 +104,7 @@ async fn private_chat_media_rooms_close_after_the_call_stays_empty() {
     // A ring, in either direction, counts as well.
     let ringing = media_room(&s, &dm).await;
     for (caller, callee) in [(&a, &b), (&b, &a)] {
-        dm_ring_remember(caller, callee);
+        dm_ring_remember(caller, callee, json!({}));
         assert!(pass(&s.state, t1 + 3 * PERIOD).await.is_empty());
         assert!(pass(&s.state, t1 + 9 * PERIOD).await.is_empty());
         dm_ring_forget(caller, callee);

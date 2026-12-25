@@ -3,18 +3,17 @@ import { get } from 'svelte/store';
 import { FixtureSocket, pass, settle } from '../../test/callCoreFixture';
 
 const { SocketManager } = await import('./socketConnectionCore');
-const { incomingCall } = await import('./callingStateStores');
+const { incomingCall, activeCallSessionId } = await import('./callingStateStores');
 
 const manager = new SocketManager() as any;
 let made = 0;
-/** The app's next connection. `ringsAgain` is what the server says after `init` about calls that still ring. */
-async function connection(...ringsAgain: object[]): Promise<FixtureSocket> {
+/** The app's next connection. In `init` the server says what still rings; an older one says nothing about it. */
+async function connection(ringing?: object[]): Promise<FixtureSocket> {
 	const socket = new FixtureSocket(`ring-${++made}`);
 	manager.destroySocket();
 	manager.socketInstance = socket;
 	manager.bindStateEventListeners(socket);
-	socket.receive('init', { channels: [], users: [], serverMembers: [] });
-	for (const ring of ringsAgain) socket.receive('call-incoming', ring);
+	socket.receive('init', { channels: [], users: [], serverMembers: [], ringing });
 	await settle();
 	return socket;
 }
@@ -23,7 +22,7 @@ const rings = () => get(incomingCall)?.userId ?? null;
 
 describe('a call rings here', () => {
 	beforeEach(() => { jest.useFakeTimers(); });
-	afterEach(() => { incomingCall.set(null); jest.useRealTimers(); });
+	afterEach(() => { incomingCall.set(null); activeCallSessionId.set(null); jest.useRealTimers(); });
 
 	test('it stops by itself when nothing is heard of the caller any more', async () => {
 		const socket = await connection();
@@ -38,23 +37,55 @@ describe('a call rings here', () => {
 		expect([rings(), socket.all('call-reject')]).toEqual(['user-3', []]);
 	});
 
-	test('a new connection ends it: what happened to the call meanwhile was not heard', async () => {
-		const before = await connection();
+	test('a new connection, and the call is over meanwhile: it stops at once', async () => {
+		const before = await connection([]);
 		before.receive('call-incoming', ann);
-		const socket = await connection();
+		const socket = await connection([]);
 		expect(rings()).toBeNull();
 		// This device declined nothing.
 		expect([before.all('call-reject'), socket.all('call-reject')]).toEqual([[], []]);
 	});
 
-	test('it goes on when the server says after the reconnect that it still rings', async () => {
+	test('a new connection, and the call still rings: it rings on without a break', async () => {
+		const before = await connection([]);
+		before.receive('call-incoming', ann);
+		const heard: (string | null)[] = [];
+		const stop = incomingCall.subscribe(ring => heard.push(ring && `${ring.userId}:${ring.isVideoCall}`));
+		const socket = await connection([bob, ann]);
+		stop();
+		// The ringtone starts anew only for another call.
+		expect(new Set(heard)).toEqual(new Set(['user-2:false']));
+		expect([before.all('call-reject'), socket.all('call-reject')]).toEqual([[], []]);
+	});
+
+	test('a new connection to an older server, which does not say what rings: the limit ends it', async () => {
 		const before = await connection();
 		before.receive('call-incoming', ann);
-		const socket = await connection(ann);
-		expect([rings(), socket.all('call-reject')]).toEqual(['user-2', []]);
-		// The same connection says hello again: nothing changes.
-		socket.receive('init', { channels: [], users: [], serverMembers: [] });
+		await pass(20);
+		const socket = await connection();
 		expect(rings()).toBe('user-2');
+		await pass(24);
+		expect(rings()).toBe('user-2');
+		await pass(2);
+		expect([rings(), socket.all('call-reject')]).toEqual([null, []]);
+	});
+
+	test('an app that is opened while it rings joins in, with the whole call', async () => {
+		await connection([{ ...ann, isVideoCall: true, routes: ['wabidb', 'p2p'] }]);
+		expect(get(incomingCall)).toEqual({ userId: 'user-2', username: 'Ann', isVideoCall: true, channelId: undefined, channelName: undefined, routes: ['wabidb', 'p2p'] });
+		await pass(46);
+		expect(rings()).toBeNull();
+		await connection([{ ...ann, channelId: 'ch_trip', channelName: 'Trip' }]);
+		expect([get(incomingCall)?.channelId, get(incomingCall)?.channelName]).toEqual(['ch_trip', 'Trip']);
+		// A group this app does not know is not offered.
+		await connection([{ ...ann, channelId: 'group-unknown', channelName: 'Unknown' }]);
+		expect(rings()).toBeNull();
+	});
+
+	test('a device in a call keeps still, or the call would end that it just answered', async () => {
+		activeCallSessionId.set('dm:user-1:user-2');
+		const socket = await connection([ann]);
+		expect([rings(), socket.all('call-reject')]).toEqual([null, []]);
 	});
 
 	test('the same person rings once more: that ring counts, and nobody else gets through', async () => {

@@ -193,7 +193,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             return;
         }
 
-        let (invitees, existing_connected, is_video, ch_name, rang, initiator) = {
+        let (invitees, existing_connected, is_video, ch_name, call, rang, initiator) = {
             let mut sessions = state.group_call_sessions.write().await;
             if !voice_intent_current(&socket, &channel_id, false, intent) { return; }
             if is_guest && sessions.get(&channel_id).is_none_or(|call| call.connected_participants.is_empty()) {
@@ -210,7 +210,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                     is_video_call,
                     has_ever_established: rejoining,
                     last_invite_sender_id: socket.id.to_string(),
-                    invited_participants: HashSet::new(),
+                    invited_participants: HashMap::new(),
                     connected_participants: GroupCallParticipants::default(),
                 });
 
@@ -226,7 +226,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             // Existing peers must negotiate with this newly consenting member.
             let existing_connected: Vec<String> = session.connected_participants.iter()
                 .filter(|id| *id != &my_stable_id).cloned().collect();
-            let rang = session.invited_participants.remove(&my_stable_id);
+            let rang = session.invited_participants.remove(&my_stable_id).is_some();
             {
                 session.connected_participants.join(&my_stable_id, &socket.id.to_string());
                 // A call that drops and comes back between two minute passes
@@ -242,7 +242,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                     .filter(|id| {
                         *id != &my_stable_id
                             && !session.connected_participants.contains(*id)
-                            && !session.invited_participants.contains(*id)
+                            && !session.invited_participants.contains_key(*id)
                     })
                     .cloned()
                     .collect() };
@@ -265,8 +265,15 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 return;
             }
 
+            let call = json!({
+                "userId": my_stable_id,
+                "username": my_username,
+                "isVideoCall": session.is_video_call,
+                "channelId": channel_id,
+                "channelName": session.channel_name
+            });
             for id in &invitees {
-                session.invited_participants.insert(id.clone());
+                session.invited_participants.insert(id.clone(), OpenRing::new(call.clone()));
             }
             if !invitees.is_empty() {
                 session.last_invite_sender_id = socket.id.to_string();
@@ -277,6 +284,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 existing_connected,
                 session.is_video_call,
                 session.channel_name.clone(),
+                call,
                 rang,
                 session.initiator_stable_id.clone(),
             )
@@ -304,19 +312,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                     my_username.clone(), channel_id.clone(),
                 );
             }
-            let _ = io
-                .to(invitee_id)
-                .emit(
-                    "call-incoming",
-                    &json!({
-                        "userId": my_stable_id,
-                        "username": my_username,
-                        "isVideoCall": is_video,
-                        "channelId": channel_id,
-                        "channelName": ch_name
-                    }),
-                )
-                .await;
+            let _ = io.to(invitee_id).emit("call-incoming", &call).await;
         }
     } else if let Some(target_id) = data
         .get("targetUserId")
@@ -361,7 +357,15 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
 
         // SEC-3: a ring is not signalling consent. Only the callee's answer
         // links the pair; until then nothing but the ring reaches the callee.
-        dm_ring_remember(&my_stable_id, &target_id);
+        let mut call = json!({
+            "userId": my_stable_id,
+            "username": my_username,
+            "isVideoCall": is_video_call
+        });
+        if let Some(routes) = direct_call_route_offer(data.get("routes")) {
+            call["routes"] = json!(routes);
+        }
+        dm_ring_remember(&my_stable_id, &target_id, call.clone());
         socket.extensions.insert(Ringing(target_id.clone()));
         // The same for a DM stored under its standard id. One stored under
         // another id is still covered by the minute pass.
@@ -379,15 +383,29 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
                 my_username.clone(), my_stable_id.clone(),
             );
         }
-        let mut invite = json!({
-            "userId": my_stable_id,
-            "username": my_username,
-            "isVideoCall": is_video_call
-        });
-        if let Some(routes) = direct_call_route_offer(data.get("routes")) {
-            invite["routes"] = json!(routes);
-        }
-        let _ = io.to(target_id).emit("call-incoming", &invite).await;
+        let _ = io.to(target_id).emit("call-incoming", &call).await;
+    }
+}
+
+/// Send `init`, with every call that still rings for this account, each as
+/// `call-incoming` said it. A second `call-incoming` would be wrong: an older
+/// app that rings already answers it with "busy", and that ends the call.
+/// `rooms` are the rooms in `init`: a group call in any other does not ring.
+async fn emit_init(socket: &SocketRef, state: &SioState, stable_id: &str, rooms: &HashSet<String>, mut init: Value) {
+    // Both are held until init is out: the word that a call is over comes after it.
+    let groups = state.group_call_sessions.read().await;
+    let direct = dm_call_rings().read().expect("dm ring lock");
+    let now = std::time::Instant::now();
+    init["ringing"] = direct.iter()
+        .filter(|((_, callee), _)| callee == stable_id)
+        .filter_map(|(_, ring)| ring.call_at(now))
+        .chain(groups.values()
+            .filter(|session| rooms.contains(&session.channel_id))
+            .filter_map(|session| session.invited_participants.get(stable_id)?.call_at(now)))
+        .cloned()
+        .collect();
+    if let Err(e) = socket.emit("init", &init) {
+        warn!("[sio] init emit failed: {}", e);
     }
 }
 
@@ -455,7 +473,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                 }
             };
 
-            let rang = session.invited_participants.remove(&my_stable_id);
+            let rang = session.invited_participants.remove(&my_stable_id).is_some();
             {
                 session.connected_participants.join(&my_stable_id, &socket.id.to_string());
                 if session.connected_participants.len() > 1 {
@@ -561,7 +579,7 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
                 None => return,
             };
 
-            if !session.invited_participants.remove(&my_stable_id) {
+            if session.invited_participants.remove(&my_stable_id).is_none() {
                 return;
             }
 
@@ -677,7 +695,7 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
             let last_device = session.connected_participants.leave_socket(&socket.id.to_string())
                 .is_some_and(|(_, last)| last);
             if last_device {
-                let invitees: Vec<String> = session.invited_participants.iter().cloned().collect();
+                let invitees: Vec<String> = session.invited_participants.keys().cloned().collect();
                 sessions.remove(&channel_id);
                 invitees
             } else { Vec::new() }
