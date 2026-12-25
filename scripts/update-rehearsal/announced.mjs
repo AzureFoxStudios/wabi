@@ -70,6 +70,7 @@ const update = [
 const mirrored = ({ text, doc, applies }) => ({ text: `going back takes away: ${text}`, doc, applies: (entry, world) => applies({ ...entry, was: entry.now, now: entry.was }, world) });
 const back = [
 	...bySelf, ...update.slice(bySelf.length).map(mirrored),
+	rule('the calls that ring for you come with the sign-in only in the new version', 'docs/architecture/CALLING_TRANSPORT_ARCHITECTURE.md', /^live$/, /^init\.ringing$/, { was: value => Array.isArray(value) && !value.length, now: nothing }),
 	rule('somebody who deleted a DM sees it again', 'docs/deployment/BACKUP_AND_RECOVERY.md, choices about private chats', /./, /./, { who: /^member_05$/, room: rooms => [rooms.dm_staff], shows: true }),
 	rule('somebody who deleted a DM sees it again', 'docs/deployment/BACKUP_AND_RECOVERY.md, choices about private chats', /^live$/, /^rooms\.dm_staff\./, { who: /^member_05$/, shows: true }),
 	{ text: 'somebody who deleted a DM sees it again', doc: 'docs/deployment/BACKUP_AND_RECOVERY.md, choices about private chats', applies: ({ door, where, who, was, now }) => /^(live|\/api\/channels)$/.test(door) && /channels\.\(how many\)$/.test(where) && who === 'member_05' && now === was + 1 },
