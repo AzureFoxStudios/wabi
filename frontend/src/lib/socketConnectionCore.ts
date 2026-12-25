@@ -166,7 +166,7 @@ import {
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
 import { getStoredPresence, restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
-import { INCOMING_RING_LIMIT_MS, takeUnheardDecline } from './callRinging';
+import { INCOMING_RING_LIMIT_MS, wasDeclined } from './callRinging';
 import { parseDirectRoutePlan, parseDirectRoutes, planWithinOffer } from './callRouteHandshake';
 
 /**
@@ -761,10 +761,11 @@ export class SocketManager {
 			if (!controls.has(event) && typeof id === 'string' && !groupMembership.acceptsContent(id)) return;
 			listener(...args);
 		});
-		type Ring = { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown };
+		type Ring = { ringId?: string; userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown };
 		const sameCall = (one: Ring, other: Ring) => one.channelId === other.channelId && (Boolean(one.channelId) || one.userId === other.userId);
 		const startRinging = (call: Ring) => {
 			const ring = {
+				ringId: call.ringId,
 				userId: call.userId!,
 				username: call.username || 'User',
 				isVideoCall: Boolean(call.isVideoCall),
@@ -799,11 +800,10 @@ export class SocketManager {
 			// What became of a ring that an earlier connection brought: the server says here what still
 			// rings. An older one does not; there the ring goes on until its limit.
 			if (Array.isArray(payload?.ringing)) {
-				const declined = takeUnheardDecline(realm);
 				const still = payload.ringing.filter(call => {
 					if (!call?.userId || (call.channelId && !groupMembership.acceptsContent(call.channelId))) return false;
-					if (!declined || !sameCall(call, declined)) return true;
-					sock.emit('call-reject', { callerId: declined.userId, channelId: declined.channelId });
+					if (!wasDeclined(call.ringId)) return true;
+					sock.emit('call-reject', { callerId: call.userId, channelId: call.channelId, ringId: call.ringId });
 					return false;
 				});
 				const ringing = get(incomingCall);
@@ -1738,7 +1738,7 @@ export class SocketManager {
 			// The same call said once more is not a second one.
 			const ringing = get(incomingCall);
 			if ((ringing && !sameCall(ringing, payload)) || get(outgoingCall) || get(activeCallSessionId)) {
-				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, reason: 'busy' });
+				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, ringId: payload.ringId, reason: 'busy' });
 				return;
 			}
 			startRinging(payload);

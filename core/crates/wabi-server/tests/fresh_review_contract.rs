@@ -339,6 +339,12 @@ async fn a_late_no_on_another_device_does_not_end_the_call() {
     assert!(ben.heard("call-rejected").await.is_empty());
     assert!(linked());
 
+    // A "no" to a ring that is over ends nothing, on the device in the call either.
+    computer.emit("call-reject", json!({"callerId": user(s.ben), "ringId": "over"})).await;
+    computer.drain().await;
+    assert!(ben.heard("call-rejected").await.is_empty());
+    assert!(linked());
+
     // The device that is in the call ends it.
     computer.emit("call-reject", no).await;
     ben.first(&["call-rejected"]).await;
@@ -365,7 +371,7 @@ async fn a_device_that_connects_hears_which_direct_call_still_rings() {
 
     ben.emit("call-initiate", ring.clone()).await;
     let said = computer.first(&["call-incoming"]).await.1;
-    assert_eq!(said, json!({"userId": user(s.ben), "username": "ben", "isVideoCall": true, "routes": ["wabidb", "p2p"]}));
+    assert_eq!(said, json!({"ringId": said["ringId"], "userId": user(s.ben), "username": "ben", "isVideoCall": true, "routes": ["wabidb", "p2p"]}));
     // The new connection of the phone is there before the old one is gone.
     let (mut phone_again, ringing) = arrives(&s, s.anna).await;
     assert_eq!(ringing, json!([said]));
@@ -387,7 +393,7 @@ async fn a_device_that_connects_hears_which_direct_call_still_rings() {
 
     for (way, event, word, heard) in [("declined", "call-reject", &take, "call-rejected"), ("cancelled", "call-cancel", &cancel, "call-cancelled")] {
         ben.emit("call-initiate", ring.clone()).await;
-        computer.first(&["call-incoming"]).await;
+        let said = computer.first(&["call-incoming"]).await.1;
         assert_eq!(arrives(&s, s.anna).await.1, json!([said]), "{way}");
         let (from, to) = if way == "declined" { (&mut computer, &mut ben) } else { (&mut ben, &mut computer) };
         from.emit(event, word.clone()).await;
@@ -414,7 +420,7 @@ async fn a_device_that_connects_hears_which_group_call_still_rings() {
 
     ben.emit("call-initiate", start.clone()).await;
     let said = computer.first(&["call-incoming"]).await.1;
-    assert_eq!(said, json!({"userId": user(s.ben), "username": "ben", "isVideoCall": true, "channelId": group, "channelName": "Trip"}));
+    assert_eq!(said, json!({"ringId": said["ringId"], "userId": user(s.ben), "username": "ben", "isVideoCall": true, "channelId": group, "channelName": "Trip"}));
     let (mut phone_again, ringing) = arrives(&s, s.anna).await;
     assert_eq!(ringing, json!([said]));
     phone.close().await;
@@ -434,7 +440,7 @@ async fn a_device_that_connects_hears_which_group_call_still_rings() {
 
     for way in ["declined", "cancelled"] {
         ben.emit("call-initiate", start.clone()).await;
-        computer.first(&["call-incoming"]).await;
+        let said = computer.first(&["call-incoming"]).await.1;
         assert_eq!(arrives(&s, s.anna).await.1, json!([said]), "{way}");
         if way == "declined" {
             computer.emit("call-reject", word.clone()).await;
@@ -446,6 +452,41 @@ async fn a_device_that_connects_hears_which_group_call_still_rings() {
         assert_eq!(arrives(&s, s.anna).await.1, json!([]), "{way}");
         ben.emit("group-call-leave", json!({"channelId": group})).await;
         ben.drain().await;
+    }
+}
+
+/// A "no" that arrives late names its ring: the next call of the same person or group rings on.
+/// Without a name, from an older app, it is for whatever rings.
+#[tokio::test]
+async fn a_no_is_for_the_ring_it_names() {
+    let s = Server::start().await;
+    let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
+    let (mut ben, mut anna) = (s.socket(s.ben).await, s.socket(s.anna).await);
+    for (ring, cancel, no, heard) in [
+        (json!({"targetUserId": user(s.anna), "requestId": "c"}), json!({"targetUserId": user(s.anna)}), json!({"callerId": user(s.ben)}), "call-rejected"),
+        (json!({"channelId": group, "requestId": "c"}), json!({"channelId": group}), json!({"callerId": user(s.ben), "channelId": group}), "group-call-invite-cleared"),
+    ] {
+        let naming = |said: &Value| { let mut no = no.clone(); no["ringId"] = said["ringId"].clone(); no };
+        ben.emit("call-initiate", ring.clone()).await;
+        let first = anna.first(&["call-incoming"]).await.1;
+        assert!(first["ringId"].as_str().is_some_and(|id| id.len() == 36), "{first}");
+        ben.emit("call-cancel", cancel).await;
+        anna.first(&["call-cancelled"]).await;
+
+        for named in [true, false] {
+            ben.emit("call-initiate", ring.clone()).await;
+            let second = anna.first(&["call-incoming"]).await.1;
+            assert_ne!(first["ringId"], second["ringId"]);
+            anna.emit("call-reject", naming(&first)).await;
+            anna.drain().await;
+            assert!(ben.heard(heard).await.is_empty(), "{heard}");
+            assert_eq!(arrives(&s, s.anna).await.1, json!([second]), "{heard}");
+            anna.emit("call-reject", if named { naming(&second) } else { no.clone() }).await;
+            ben.first(&[heard]).await;
+            assert_eq!(arrives(&s, s.anna).await.1, json!([]), "{heard}");
+            ben.emit("group-call-leave", json!({"channelId": group})).await;
+            for device in [&mut ben, &mut anna] { device.drain().await; }
+        }
     }
 }
 

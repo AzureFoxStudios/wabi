@@ -352,6 +352,11 @@ impl OpenRing {
     fn call_at(&self, now: std::time::Instant) -> Option<&Value> {
         (now.duration_since(self.since) < RING_LIMIT).then_some(&self.call)
     }
+
+    /// A decline names the ring it is for, since it can arrive after the next one began. An older app names none.
+    fn is_meant_by(&self, decline: &Value) -> bool {
+        decline.get("ringId").map_or(true, |id| self.call.get("ringId") == Some(id))
+    }
 }
 
 impl GroupCallSession {
@@ -395,6 +400,13 @@ pub fn dm_ring_forget(caller: &str, callee: &str) -> bool {
         .expect("dm ring lock")
         .remove(&(caller.to_string(), callee.to_string()))
         .is_some()
+}
+
+/// The callee's decline: forget the ring it is meant for; true when it still rang.
+fn dm_ring_decline(caller: &str, callee: &str, decline: &Value) -> bool {
+    let mut rings = dm_call_rings().write().expect("dm ring lock");
+    let pair = (caller.to_string(), callee.to_string());
+    rings.get(&pair).is_some_and(|ring| ring.is_meant_by(decline)) && rings.remove(&pair).is_some()
 }
 
 /// The callee's answer: consume the ring and link the pair in one step, so a

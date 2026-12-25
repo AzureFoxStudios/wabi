@@ -267,6 +267,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             }
 
             let call = json!({
+                "ringId": uuid::Uuid::new_v4(),
                 "userId": my_stable_id,
                 "username": my_username,
                 "isVideoCall": session.is_video_call,
@@ -359,6 +360,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         // SEC-3: a ring is not signalling consent. Only the callee's answer
         // links the pair; until then nothing but the ring reaches the callee.
         let mut call = json!({
+            "ringId": uuid::Uuid::new_v4(),
             "userId": my_stable_id,
             "username": my_username,
             "isVideoCall": is_video_call
@@ -580,9 +582,10 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
                 None => return,
             };
 
-            if session.invited_participants.remove(&my_stable_id).is_none() {
+            if !session.invited_participants.get(&my_stable_id).is_some_and(|ring| ring.is_meant_by(&data)) {
                 return;
             }
+            session.invited_participants.remove(&my_stable_id);
 
             let recipients: Vec<String> = session.connected_participants.iter().cloned().collect();
             let initiator = session.initiator_stable_id.clone();
@@ -633,12 +636,13 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
     {
         // DM call reject
         // SEC-3: the call is over — drop the ring and the signaling consent link.
-        let rang = dm_ring_forget(&caller_id, &my_stable_id);
+        let rang = dm_ring_decline(&caller_id, &my_stable_id, &data);
         let linked = dm_link_exists(&my_stable_id, &caller_id);
         // A phone that missed that another device took the call rings on. Its late "no" ends
         // nothing: only the device in the call does.
         let in_call = linked && socket.extensions.get::<Answered>().is_some_and(|answered| answered.0 == caller_id);
-        if !rang && !in_call { return; }
+        // Nor does a "no" to a ring that is over.
+        if !rang && (!in_call || data.get("ringId").is_some()) { return; }
         let reason = data.get("reason").and_then(Value::as_str).unwrap_or("declined");
         // These two are on a call already, and another device of the caller rang. The app
         // answers "busy" by itself, or somebody declines on a device that is not in the call:

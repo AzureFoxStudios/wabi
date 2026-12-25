@@ -7,7 +7,7 @@ import { voiceRestrictionText } from './voiceRestrictionText';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
-import { OutgoingRingDeadline, declineLater, noAnswerNotice } from './callRinging';
+import { OutgoingRingDeadline, noAnswerNotice, noteDecline } from './callRinging';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { ensureChannelMembership } from './api/channelAccess';
 import { untilAborted } from './apiRequest';
@@ -2936,10 +2936,11 @@ export function rejectCall(socket: Socket, callerId: string, options: { channelI
 		socket.emit('group-call-leave', { channelId: options.channelId });
 		revokeGroupCall(options.channelId);
 	}
-	const out = liveSocket(socket);
-	if (out.connected) out.emit('call-reject', { callerId, channelId: options.channelId });
-	// Until the server has said hello it may still list this call: the hello is answered with the decline.
-	if (!out.connected || !groupMembership.ready()) declineLater(groupMembership.realm(), callerId, options.channelId);
+	const ring = get(incomingCall);
+	const ringId = ring?.userId === callerId && ring.channelId === options.channelId ? ring.ringId : undefined;
+	// It can get lost: a connection that looks alive may be gone already. Then the next hello still lists the ring.
+	noteDecline(ringId);
+	liveSocket(socket).emit('call-reject', { callerId, channelId: options.channelId, ringId });
 	incomingCall.set(null);
 }
 
