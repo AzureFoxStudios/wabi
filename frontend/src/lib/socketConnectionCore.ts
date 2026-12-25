@@ -802,7 +802,7 @@ export class SocketManager {
 			if (Array.isArray(payload?.ringing)) {
 				const still = payload.ringing.filter(call => {
 					if (!call?.userId || (call.channelId && !groupMembership.acceptsContent(call.channelId))) return false;
-					if (!wasDeclined(call.ringId)) return true;
+					if (!wasDeclined(realm, call.ringId)) return true;
 					sock.emit('call-reject', { callerId: call.userId, channelId: call.channelId, ringId: call.ringId });
 					return false;
 				});

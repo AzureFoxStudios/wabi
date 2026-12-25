@@ -1,25 +1,27 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixtureSocket, pass, settle } from '../../test/callCoreFixture';
+import { FixtureSocket, ME, pass, settle } from '../../test/callCoreFixture';
 
 const { SocketManager } = await import('./socketConnectionCore');
 const { incomingCall, activeCallSessionId } = await import('./callingStateStores');
-const { rejectCall } = await import('./calling_impl_core');
+const { answerCall, rejectCall } = await import('./calling_impl_core');
+const { setAuthToken } = await import('./authSession');
 
 const manager = new SocketManager() as any;
 let made = 0;
 /** The app's next connection. In `init` the server says what still rings; an older one says nothing about it. */
-async function connection(ringing?: object[]): Promise<FixtureSocket> {
+async function connection(ringing?: object[], channels: object[] = []): Promise<FixtureSocket> {
 	const socket = new FixtureSocket(`ring-${++made}`);
 	manager.destroySocket();
 	manager.socketInstance = socket;
 	manager.bindStateEventListeners(socket);
-	socket.receive('init', { channels: [], users: [], serverMembers: [], ringing });
+	socket.receive('init', { channels, users: [], serverMembers: [], ringing });
 	await settle();
 	return socket;
 }
 const ann = { userId: 'user-2', username: 'Ann', isVideoCall: false }, bob = { userId: 'user-3', username: 'Bob', isVideoCall: false };
 const rings = () => get(incomingCall)?.userId ?? null;
+const signIn = (account: number) => setAuthToken(`header.${btoa(JSON.stringify({ sub: String(account), exp: 4102444800 }))}.fixture`);
 
 describe('a call rings here', () => {
 	beforeEach(() => { jest.useFakeTimers(); });
@@ -139,6 +141,17 @@ describe('a call rings here', () => {
 			expect(socket.all('call-reject')).toEqual([{ ...no, ringId: next.ringId }]);
 		});
 
+		test(`the next person signs in on the same page while a declined ${kind} call rings: it rings for them`, async () => {
+			await declined(false);
+			signIn(ME + 1);
+			try {
+				const socket = await connection([call]);
+				expect([rings(), socket.all('call-reject')]).toEqual(['user-2', []]);
+			} finally { signIn(ME); }
+			// And it stays declined for who declined it.
+			expect([(await connection([call])).all('call-reject'), rings()]).toEqual([[no], null]);
+		});
+
 		test(`an older server names no ring: a no to a ${kind} call goes out at once, as before, and the next call rings`, async () => {
 			const old = { ...ann, ...room };
 			expect(await declined(true, old)).toEqual([{ callerId: 'user-2', ...room }]);
@@ -162,7 +175,53 @@ describe('a call rings here', () => {
 		expect([get(incomingCall)?.isVideoCall, socket.all('call-reject')]).toEqual([true, []]);
 		await pass(30);
 		expect(rings()).toBe('user-2');
-		socket.receive('call-incoming', bob);
-		expect(socket.all('call-reject')).toEqual([{ callerId: 'user-3', reason: 'busy' }]);
+		socket.receive('call-incoming', { ...bob, ringId: 'bobs' });
+		expect(socket.all('call-reject')).toEqual([{ callerId: 'user-3', ringId: 'bobs', reason: 'busy' }]);
+	});
+
+	test('a group call that was answered on a connection that is gone, and then declined, does not ring again', async () => {
+		const call = { ...ann, channelId: 'ch_trip', ringId: 'the-trip' }, no = { callerId: 'user-2', channelId: 'ch_trip', ringId: 'the-trip' };
+		const trip = [{ id: 'ch_trip', name: 'Trip', type: 'group', membershipRevision: '1', ownerId: 'user-1', members: ['user-1', 'user-2'] }];
+		const said: [string, object][] = [], before = await connection([], trip);
+		before.receive('call-incoming', call);
+		before.emit = (event: string, data: object) => { said.push([event, data]); return before; };
+		const answer = answerCall(before as never, 'user-2', false, { channelId: 'ch_trip', localDisplayName: 'Me' }).then(() => 'answered', () => 'given up');
+		await settle();
+		rejectCall(before as never, 'user-2', { channelId: 'ch_trip' });
+		expect(await answer).toBe('given up');
+		expect(said.slice(-2)).toEqual([['group-call-leave', { channelId: 'ch_trip' }], ['call-reject', no]]);
+		const socket = await connection([call], trip);
+		expect([rings(), socket.all('call-reject')]).toEqual([null, [no]]);
+	});
+
+	test('no common way for the call: the no names the ring, and it does not ring again when that got lost', async () => {
+		const before = await connection([]), call = { ...ann, ringId: 'no-way', routes: ['p2p'] };
+		const offered = globalThis.RTCPeerConnection;
+		before.receive('call-incoming', call);
+		// This device can only take calls that go through the server.
+		globalThis.RTCPeerConnection = undefined as never;
+		try { expect(await answerCall(before as never, 'user-2')).toBeNull(); } finally { globalThis.RTCPeerConnection = offered; }
+		expect(before.all('call-reject')).toEqual([{ callerId: 'user-2', ringId: 'no-way', reason: 'route_mismatch' }]);
+		await connection([call]);
+		expect(rings()).toBeNull();
+	});
+
+	test('the caller rings once more while the question for the microphone is open, and it is refused: the new ring goes on', async () => {
+		const socket = await connection([]), first = { ...ann, ringId: 'first' }, second = { ...ann, ringId: 'second' };
+		const { mediaDevices } = navigator, { getUserMedia } = mediaDevices;
+		let refuse = () => {};
+		mediaDevices.getUserMedia = () => new Promise((_, no) => { refuse = () => no(new DOMException('no', 'NotAllowedError')); });
+		try {
+			socket.receive('call-incoming', first);
+			const answer = answerCall(socket as never, 'user-2').then(() => 'answered', () => 'failed');
+			await settle();
+			socket.receive('call-cancelled', { userId: 'user-2' });
+			await settle();
+			socket.receive('call-incoming', second);
+			refuse();
+			expect(await answer).toBe('failed');
+		} finally { mediaDevices.getUserMedia = getUserMedia; }
+		expect(socket.all('call-reject')).toEqual([{ callerId: 'user-2', ringId: 'first', reason: 'could_not_answer' }]);
+		expect(get(incomingCall)?.ringId).toBe('second');
 	});
 });
