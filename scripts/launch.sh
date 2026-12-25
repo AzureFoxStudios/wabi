@@ -97,6 +97,7 @@ Options:
   --mode <authority|anchor>   Override WABI_MODE.
   --runtime <rust>            Override WABI_RUNTIME.
   --reconfigure            Regenerate .env and frontend/.env using setup defaults.
+                           Saves a copy of both and keeps your own lines in .env.
   --no-turn-profile        Do not deploy coturn profile.
   --srt-gateway            Force deploy media-gateway profile.
   --no-srt-gateway         Force skip media-gateway profile.
@@ -950,6 +951,9 @@ load_wabi_config() {
         ;;
     esac
   done < "$WABI_CONFIG_FILE"
+  # Compose fills these in; without a line in .env it looks in the environment.
+  export WABI_SERVER_INSTANCE_ID WABI_SERVER_REGION WABI_SERVER_ROLE WABI_MESH_INSTANCE_URL_TEMPLATE \
+    WABI_MESH_INGRESS_URL CLOUDFLARE_TUNNEL_TOKEN
 }
 
 enforce_profile_lock() {
@@ -1065,14 +1069,166 @@ keep_copy() {
   echo "[launch] Saved the old ${file#"$ROOT_DIR/"} as ${copy#"$ROOT_DIR/"}. Lines you added by hand are in that copy. It holds your keys; delete it when you no longer need it."
 }
 
-# The lines that keep the server's port shut, for the .env that
-# configure_defaults writes from scratch. They go to FRONT_DOOR_LINES.
-front_door_lines_to_keep() {
-  local key value line named="" shut_port='^(\[[0-9A-Fa-f:]+\]|[0-9]+\.[0-9.]+):.+$'
+# The names configure_defaults writes to .env, read from the function itself.
+template_names() {
+  declare -f configure_defaults | LC_ALL=C sed -nE 's/^([A-Z0-9_]+)=.*/\1/p'
+}
+
+QUOTED_ENV_VALUE='^("([^"\\]|\\.)*"|'\''[^'\'']*'\'')'
+
+# Writes one setting of .env (TEXT; quotes can hold several lines) so that bash,
+# which runs .env further down, reads it as Compose does and runs no word of it.
+# A setting that is fine stays as written. ABOVE is what stands before it in the
+# file. The answer is in ENV_SETTING. Returns 1 when this cannot be done for sure.
+env_setting_for_bash() {
+  local LC_ALL=C above="$1" text="$2" head value rest=""
+  [[ "$text" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*[=:] ]] || return 1
+  head="${BASH_REMATCH[2]}="
+  value="${text:${#BASH_REMATCH[0]}}"
+  if [[ "$text" =~ ^(export[[:blank:]]+)?[A-Za-z_][A-Za-z0-9_]*= ]]; then
+    head="${BASH_REMATCH[0]}"
+  fi
+  if [[ ! "$value" =~ ^([[:blank:]]+#.*|[[:blank:]]*)$ ]]; then
+    value="${value#"${value%%[![:space:]]*}"}"
+    if [[ "$value" == [\"\']* ]]; then
+      [[ "$value" =~ $QUOTED_ENV_VALUE ]] || return 1
+      rest="${value:${#BASH_REMATCH[0]}}"
+      value="${BASH_REMATCH[0]}"
+      # For Compose a quote behind a backslash does not close the value.
+      [[ "$value" != \'*\\\' && "$value" != \"*\`* && "$value" != \"*'$('* ]] || return 1
+      # Compose drops what follows the closing quote; bash would join it on.
+      [[ "$rest" =~ ^[[:blank:]]*$ || "$rest" =~ ^[[:blank:]]+# ]] || rest=""
+    else
+      # For Compose a space and a # start a note.
+      rest="$value"
+      value="${value%% #*}"
+      value="${value%"${value##*[![:space:]]}"}"
+      rest="${rest:${#value}}"
+      if [[ "$value" != *[[:space:]\;\&\|\<\>\(\)\`\"\']* && "$value" != *\\ ]]; then
+        :
+      elif [[ "$value" != *[\'\$]* && "$value" != *\\ ]]; then
+        value="'$value'"
+      elif [[ "$value" != *[\"\\\`]* && "$value" != *'$('* ]]; then
+        value="\"$value\""
+      else
+        return 1
+      fi
+    fi
+  fi
+  ENV_SETTING="$head$value$rest"
+  bash -aeuo pipefail <<< "$above$ENV_SETTING" > /dev/null 2>&1
+}
+
+# Whether this script wrote the relay lines in .env and nobody changed them since.
+relay_lines_are_ours() {
+  local host
+  host="$(turn_relay_host_from_external_ip "$(call_relay_read_value TURN_EXTERNAL_IP "$ENV_FILE")")"
+  [[ -n "$host" && "$(call_relay_read_value WABI_TURN_URI "$ENV_FILE")" == "turn:$host:3478" ]] || return 1
+  call_relay_read "$ENV_FILE" WABI_TURN_SECRET
+  [[ "$RELAY_PRESENT" == "no" ]] || return 1
+  case "$(call_relay_read_value LAUNCH_CALL_RELAY_SWITCH "$ENV_FILE"):$(call_relay_read_value WABI_TURN_ENABLED "$ENV_FILE")" in
+    on:true|paused:false) return 0 ;;
+  esac
+  return 1
+}
+
+# Collects in OWN_LINES what the operator has in .env and the template does not
+# write, comments too. SKIP names the settings somebody else takes care of. A line
+# is named by its number when its name may be no name but part of a wrapped key.
+own_lines_to_keep() {
+  local LC_ALL=C skip=" $1 " above index next line text key value shown gap="" names
+  local relay="" relay_names="" relay_whole=true
+  local -a lines=()
+  names="$(template_names | tr '\n' ' ')"
+  # shellcheck disable=SC2086
+  above="$(printf '%s=x\n' $names)"$'\n'
+  mapfile -t lines < <(LC_ALL=C tr '\000' '\001' < "$ENV_FILE")
+  lines[0]="${lines[0]#$'\xef\xbb\xbf'}"
+  for (( index = 0; index < ${#lines[@]}; index++ )); do
+    line="${lines[index]%$'\r'}"
+    if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+      if [[ -z "${BASH_REMATCH[1]}" ]]; then
+        [[ -z "$OWN_LINES" ]] || gap=$'\n'
+      elif [[ "$line" != "$KEPT_LINES_TITLE" && "$line" != "# Generated by scripts/launch.sh" ]]; then
+        OWN_LINES+="$gap$line"$'\n'
+        gap=""
+      fi
+      continue
+    fi
+    text="$line"
+    key=""
+    shown="line $((index + 1))"
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*[=:][[:space:]]*(.*)$ ]]; then
+      key="${BASH_REMATCH[2]}"
+      value="${BASH_REMATCH[3]}"
+      [[ ! "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || shown="$key"
+      if [[ "$value" == [\"\']* ]]; then
+        next="$index"
+        until [[ "$value" =~ $QUOTED_ENV_VALUE ]] || (( ++next >= ${#lines[@]} )); do
+          value+=$'\n'"${lines[next]%$'\r'}"
+          text+=$'\n'"${lines[next]%$'\r'}"
+        done
+        if (( next < ${#lines[@]} )); then index="$next"; else text="$line"; fi
+      fi
+    fi
+    if [[ -n "$key" && " $names" == *" $key "* ]]; then
+      OLD_TEMPLATE_LINES["$key"]="$text"
+      continue
+    elif [[ -n "$key" && "$skip" == *" $key "* ]]; then
+      continue
+    fi
+    case "$key" in
+      WABI_TURN_ENABLED|WABI_TURN_URI|WABI_TURN_SECRET|LAUNCH_CALL_RELAY_SWITCH)
+        [[ " $relay_names " == *" $key "* ]] || relay_names+=" $key"
+        if env_setting_for_bash "$above$OWN_LINES$relay" "$text"; then
+          relay+="$ENV_SETTING"$'\n'
+        else
+          relay_whole=false
+        fi
+        continue
+        ;;
+    esac
+    if env_setting_for_bash "$above$OWN_LINES" "$text"; then
+      OWN_LINES+="$gap$ENV_SETTING"$'\n'
+      gap=""
+      [[ ", $KEPT_NAMES," == *", $shown,"* ]] || KEPT_NAMES+="${KEPT_NAMES:+, }$shown"
+    else
+      NOT_KEPT_NAMES+="${NOT_KEPT_NAMES:+, }$shown"
+    fi
+  done
+
+  # The relay lines stay or go together: half of them can stop the server.
+  [[ -n "$relay_names" ]] || return 0
+  relay_names="${relay_names# }"
+  relay_names="${relay_names// /, }"
+  call_relay_verdict "$ENV_FILE"
+  if relay_lines_are_ours; then
+    RELAY_NOTE="Taken out of .env, because this script wrote them: $relay_names. It writes them again when it starts coturn at a public address."
+  elif [[ "$CALL_RELAY_STATE" == "refused" ]]; then
+    RELAY_NOTE="Not kept from the old .env, because the server refuses to start with them: $relay_names."
+  elif [[ "$relay_whole" == "false" ]]; then
+    NOT_KEPT_NAMES+="${NOT_KEPT_NAMES:+, }$relay_names"
+  else
+    OWN_LINES+="$relay"
+    KEPT_NAMES+="${KEPT_NAMES:+, }$relay_names"
+    # The relay these lines name may check passwords with this key.
+    if front_door_value TURN_HMAC_KEY "$ENV_FILE" && [[ "$FRONT_DOOR_VALUE" =~ ^[A-Za-z0-9+/=_.:@%-]+$ \
+      && "$FRONT_DOOR_VALUE" != REPLACE_ME* && "$FRONT_DOOR_VALUE" != replace_with* ]]; then
+      turn_secret="$FRONT_DOOR_VALUE"
+      KEPT_NAMES+=", TURN_HMAC_KEY"
+    fi
+  fi
+}
+
+# What stays of the old .env in the one configure_defaults writes from scratch: the
+# operator's own lines, and the lines that keep the server's port shut and its keys.
+# They go to KEPT_LINES.
+lines_to_keep() {
+  local key value line above shut_port='^(\[[0-9A-Fa-f:]+\]|[0-9]+\.[0-9.]+):.+$'
+  local OWN_LINES="" RELAY_NOTE="" front_door_lines=""
   local -a keys=()
-  FRONT_DOOR_LINES=""
   if [[ "$FRONT_DOOR" == "proxy" ]]; then
-    FRONT_DOOR_LINES=$'\n\n'"WABI_FRONT_DOOR=proxy"$'\n'"WABI_PROXY_DOMAIN=$PROXY_DOMAIN"
+    front_door_lines="WABI_FRONT_DOOR=proxy"$'\n'"WABI_PROXY_DOMAIN=$PROXY_DOMAIN"$'\n'
     keys+=(WABI_EDGE_PREFIX WABI_PROXY_LOCAL_PORT WABI_TRUSTED_PROXIES)
   fi
   front_door_value COMPOSE_FILE "$ENV_FILE" || true
@@ -1084,32 +1240,43 @@ front_door_lines_to_keep() {
   if [[ "$FRONT_DOOR_VALUE" =~ $shut_port ]]; then
     keys+=(WABI_PORT_OUT)
     [[ " ${keys[*]} " == *" WABI_TRUSTED_PROXIES "* ]] || keys+=(WABI_TRUSTED_PROXIES)
-    # A home server behind a rented relay: the call relay there has its own key.
-    front_door_value WABI_TURN_SECRET "$ENV_FILE" || true
-    [[ -z "$FRONT_DOOR_VALUE" ]] || keys+=(WABI_TURN_ENABLED WABI_TURN_URI WABI_TURN_SECRET)
   fi
   # The server refuses to start when its data was made with a key it no longer has.
   keys+=(WABIDB_ROOT_KEY WABI_JWT_KEY)
+  if [[ -s "$ENV_FILE" ]]; then
+    value="${keys[*]}"
+    [[ "$FRONT_DOOR" != "proxy" ]] || value+=" WABI_FRONT_DOOR WABI_PROXY_DOMAIN"
+    [[ "$FRONT_DOOR_SAVED" != "proxy" ]] || value+=" WABI_FRONT_DOOR"
+    own_lines_to_keep "$value"
+  fi
+  # shellcheck disable=SC2046
+  above="$(printf '%s=x\n' $(template_names))"$'\n'"$OWN_LINES"
   for key in "${keys[@]}"; do
+    line=""
     if ! front_door_value "$key" "$ENV_FILE" || [[ "$FRONT_DOOR_VALUE" == *[!][A-Za-z0-9._/:\;,\ +=@-]* ]]; then
-      case "$key" in
-        WABI_PORT_OUT|WABI_TRUSTED_PROXIES|WABI_TURN_*|WABI_JWT_KEY)
-          # As it is written: whoever read the old line reads this one the same.
-          line="$(LC_ALL=C grep -aE "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=" "$ENV_FILE" | tail -n 1 || true)"
-          [[ -n "$line" ]] || continue
-          FRONT_DOOR_LINES+=$'\n'"${line%$'\r'}"
-          named+=" $key"
-          continue
-          ;;
-      esac
+      # As it is written: whoever read the old line reads this one the same.
+      line="$(LC_ALL=C grep -aE "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*[=:]" "$ENV_FILE" | tail -n 1 || true)"
+      line="${line%$'\r'}"
+      if [[ "$key" == "WABI_JWT_KEY" && ! "$line" =~ ^[^:]*= ]]; then
+        NOT_KEPT_NAMES+="${NOT_KEPT_NAMES:+, }$key"
+        continue
+      fi
+    elif [[ "$RELAY_PRESENT" != "no" ]]; then
+      line="$key=${FRONT_DOOR_VALUE// /}"
+    else
+      continue
+    fi
+    if ! env_setting_for_bash "$above$front_door_lines" "$line"; then
       front_door_stop "launch.sh would keep the $key line in the new .env, but it cannot be sure what the line says. Write it as $key=value with nothing before or behind it, and run again."
     fi
-    value="${FRONT_DOOR_VALUE// /}"
-    [[ -n "$value" ]] || continue
-    FRONT_DOOR_LINES+=$'\n'"$key=$value"
-    named+=" $key"
+    front_door_lines+="$ENV_SETTING"$'\n'
+    KEPT_NAMES+="${KEPT_NAMES:+, }$key"
   done
-  [[ -z "$named" ]] || echo "[launch] Kept from the old .env:$named."
+  [[ -z "$OWN_LINES" ]] || KEPT_LINES=$'\n\n'"$KEPT_LINES_TITLE"$'\n'"${OWN_LINES%$'\n'}"
+  [[ -z "$front_door_lines" ]] || KEPT_LINES+=$'\n\n'"${front_door_lines%$'\n'}"
+  [[ -z "$KEPT_NAMES" ]] || echo "[launch] Kept from the old .env: $KEPT_NAMES."
+  [[ -z "$RELAY_NOTE" ]] || echo "[launch] $RELAY_NOTE"
+  [[ -z "$NOT_KEPT_NAMES" ]] || echo "[launch] Not kept from the old .env: $NOT_KEPT_NAMES. This script runs .env in bash and cannot be sure that bash reads these as Compose does. They are in the copy named below. Put back what you need as NAME='value'."
 }
 
 # Puts the choice in .env, where deploy-clean.sh and the next run look for it.
@@ -1134,9 +1301,24 @@ save_front_door() {
   done
 }
 
+write_frontend_env() {
+  local giphy_key google_stun=false video_compression_metrics
+  giphy_key="${GIPHY_KEY:-${VITE_GIPHY_API_KEY:-}}"
+  video_compression_metrics="$(normalize_bool "${WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED:-${VITE_VIDEO_COMPRESSION_CLIENT_METRICS:-false}}" "false")"
+  # Google STUN stays on only where it already was.
+  front_door_value VITE_ENABLE_GOOGLE_STUN "$FRONTEND_ENV_FILE" || true
+  [[ "$FRONT_DOOR_VALUE" != "true" ]] || google_stun=true
+  cat > "$FRONTEND_ENV_FILE" <<EOF
+VITE_SOCKET_URL=
+VITE_GIPHY_API_KEY=$giphy_key
+VITE_ENABLE_GOOGLE_STUN=$google_stun
+VITE_VIDEO_COMPRESSION_CLIENT_METRICS=$video_compression_metrics
+EOF
+}
+
 configure_defaults() {
   local domain mode runtime public_ip frontend_url public_url turn_realm turn_secret jwt_secret
-  local db_mode giphy_key
+  local db_mode
   local plugins_enabled plugins_allow_install srt_gateway_enabled sfu_provider
   local state_outbox_path state_outbox_redact_sensitive state_outbox_max_bytes state_outbox_truncate_min_bytes
   local state_plane_schema_version state_plane_schema_auto_apply
@@ -1147,13 +1329,14 @@ configure_defaults() {
   local video_compression_metrics
   local livekit_url livekit_api_key livekit_api_secret
   local use_tunnel_profile tunnel_connector cloudflare_tunnel_token
-  local FRONT_DOOR_LINES="" google_stun=false
+  local KEPT_LINES="" KEPT_NAMES="" NOT_KEPT_NAMES="" key replaced=""
+  local KEPT_LINES_TITLE="# Kept from the .env before this one"
+  local -A OLD_TEMPLATE_LINES=()
 
   domain="$(normalize_domain "${WABI_DOMAIN:-localhost}")"
   [[ "$FRONT_DOOR" != "proxy" ]] || domain="$PROXY_DOMAIN"
   mode="${WABI_MODE:-authority}"
   runtime="${WABI_RUNTIME:-rust}"
-  giphy_key="${GIPHY_KEY:-${VITE_GIPHY_API_KEY:-}}"
   video_compression_metrics="$(normalize_bool "${WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED:-${VITE_VIDEO_COMPRESSION_CLIENT_METRICS:-false}}" "false")"
   plugins_enabled="$(normalize_bool "${PLUGINS_ENABLED:-false}" "false")"
   plugins_allow_install="$(normalize_bool "${PLUGINS_ALLOW_INSTALL:-false}" "false")"
@@ -1241,16 +1424,12 @@ configure_defaults() {
   jwt_secret="$(generate_secret)"
   turn_secret="$(generate_secret)"
 
-  # Google STUN stays on only where it already was.
-  front_door_value VITE_ENABLE_GOOGLE_STUN "$FRONTEND_ENV_FILE" || true
-  [[ "$FRONT_DOOR_VALUE" != "true" ]] || google_stun=true
-
-  front_door_lines_to_keep
+  lines_to_keep
   # Said before anything is written. The server signs with WABI_JWT_KEY when there
   # is one, and a WABI_JWT_KEY=value line is kept. It signs with its own file when
   # .env has no key, and data this script cannot look into may hold that file.
   local own_key="$ROOT_DIR/data/wabi-server/jwt_secret"
-  if ! LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?WABI_JWT_KEY[[:space:]]*=[[:space:]]*['\''"]?[^[:space:]'\''"]' "$ENV_FILE" 2>/dev/null; then
+  if ! LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?WABI_JWT_KEY[[:space:]]*=[[:space:]]*['\''"]?[^[:space:]'\''"]' <<< "$KEPT_LINES"; then
     if LC_ALL=C grep -aqE '^[[:space:]]*(export[[:space:]]+)?(WABI_JWT_KEY|JWT_SECRET)([[:space:]]*[=:][[:space:]]*[^[:space:]]|[[:space:]]*$)' "$ENV_FILE" 2>/dev/null; then
       echo "[launch] The new .env gets a new sign-in key (JWT_SECRET): everyone signs in again once the server runs with it. The old key stays in the copy of .env below."
     elif [[ -e "$own_key" || -L "$own_key" ]] || { [[ -d "${own_key%/*}" ]] && [[ ! -x "${own_key%/*}" ]]; }; then
@@ -1325,16 +1504,15 @@ USE_TUNNEL_PROFILE=$use_tunnel_profile
 TUNNEL_CONNECTOR=$tunnel_connector
 CLOUDFLARE_TUNNEL_TOKEN=$cloudflare_tunnel_token
 
-OPENMOJI_VERSION=15.1.0$FRONT_DOOR_LINES
+OPENMOJI_VERSION=15.1.0$KEPT_LINES
 EOF
+  write_frontend_env
 
-  cat > "$FRONTEND_ENV_FILE" <<EOF
-VITE_SOCKET_URL=
-VITE_GIPHY_API_KEY=$giphy_key
-VITE_ENABLE_GOOGLE_STUN=$google_stun
-VITE_VIDEO_COMPRESSION_CLIENT_METRICS=$video_compression_metrics
-EOF
-
+  for key in $(template_names); do
+    [[ -n "${OLD_TEMPLATE_LINES[$key]+set}" && ", $KEPT_NAMES," != *", $key,"* ]] || continue
+    LC_ALL=C grep -aqxF -- "${OLD_TEMPLATE_LINES[$key]}" "$ENV_FILE" || replaced+="${replaced:+, }$key"
+  done
+  [[ -z "$replaced" ]] || echo "[launch] Written anew, the old values are only in the copy: $replaced."
   echo "[launch] Generated config:"
   echo "  - $ENV_FILE"
   echo "  - $FRONTEND_ENV_FILE"
@@ -1351,15 +1529,34 @@ warn_relay_address_in_app_env() {
   return 0
 }
 
-is_config_missing() {
-  [[ ! -s "$ENV_FILE" || ! -s "$FRONTEND_ENV_FILE" ]]
+# True when the server has data and its own sign-in key is certainly not there. It
+# makes one only on a first start (secrets.rs), and does not start here.
+server_misses_its_sign_in_key() {
+  local data="$ROOT_DIR/data/wabi-server" file
+  [[ -x "$data" && ! -e "$data/jwt_secret" && ! -L "$data/jwt_secret" ]] || return 1
+  for file in "$data"/wabidb/* "$data"/wabidb/.[!.]*; do
+    case "${file##*/}" in
+      .lock|.wabi-secret-*) ;;
+      *) [[ ! -e "$file" ]] || return 0 ;;
+    esac
+  done
+  return 1
 }
 
 validate_security_config() {
-  local errors=()
+  local errors=() key=WABI_JWT_KEY value
 
-  if [[ -z "${JWT_SECRET:-}" || "${JWT_SECRET}" == "replace_with_long_random_jwt_secret" || "${JWT_SECRET}" == "dev-secret-change-in-production" ]]; then
-    errors+=("JWT_SECRET must be set to a strong non-placeholder value.")
+  # The key the server signs with: WABI_JWT_KEY, else JWT_SECRET, else its own. It
+  # refuses the development key itself.
+  value="$(trim "${WABI_JWT_KEY:-}")"
+  if [[ -z "$value" ]]; then
+    key=JWT_SECRET
+    value="$(trim "${JWT_SECRET:-}")"
+  fi
+  if [[ "$key=$value" == "JWT_SECRET=replace_with_long_random_jwt_secret" || "$value" == "dev-secret-change-in-production" ]]; then
+    errors+=("$key must be set to a strong non-placeholder value.")
+  elif [[ -z "$value" ]] && server_misses_its_sign_in_key; then
+    errors+=("The server has data but no sign-in key, in .env or in data/wabi-server/jwt_secret, and does not start like that. Put JWT_SECRET back from a copy of .env (for example a .env.bak- file).")
   fi
 
   if [[ "$USE_TURN_PROFILE" == "true" ]]; then
@@ -1454,9 +1651,13 @@ validate_prereqs
 
 settle_front_door
 
-if [[ "$RECONFIGURE" == "true" ]] || is_config_missing; then
+if [[ "$RECONFIGURE" == "true" || ! -s "$ENV_FILE" ]]; then
   echo "[launch] First run or reconfigure requested. Bootstrapping defaults..."
   configure_defaults
+elif [[ ! -s "$FRONTEND_ENV_FILE" ]]; then
+  # An install made with docker compose never has this file.
+  write_frontend_env
+  echo "[launch] frontend/.env was missing, so this script wrote frontend/.env with defaults. The lines in your .env stay."
 fi
 warn_relay_address_in_app_env
 
@@ -1521,23 +1722,32 @@ if [[ -f "$ENV_FILE" ]]; then
   exec 2> >(hide_env_line_text >&"$launch_stderr")
   hide_env_line_text_pid="${!-}"
   trap 'exec 2>&-; wait_for_env_messages' EXIT
+  # A blank line with a Windows line ending is a command of this name to bash. Behind
+  # NAME=value and a space it would swallow the setting, so there bash still stops.
+  if ! LC_ALL=C grep -aqE $'^[[:blank:]]*[^#[:space:]].*[[:blank:]]\r$' "$ENV_FILE"; then
+    eval $'\r() { :; }'
+  fi
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
+  unset -f $'\r' || true
   trap - EXIT
   exec 2>&"$launch_stderr" {launch_stderr}>&-
   wait_for_env_messages
 fi
 
-# With Windows line endings bash leaves a CR behind these, and Compose would get
-# it from this script's environment.
-for front_door_key in COMPOSE_FILE COMPOSE_PROFILES WABI_PORT_OUT WABI_TRUSTED_PROXIES WABI_PROXY_LOCAL_PORT \
-  WABI_EDGE_PREFIX WABI_TUNNEL_EDGE_PREFIX WABI_FRONT_DOOR WABI_PROXY_DOMAIN; do
-  if [[ "${!front_door_key:-}" == *$'\r' ]]; then
-    printf -v "$front_door_key" '%s' "${!front_door_key%$'\r'}"
+# With Windows line endings bash leaves a CR behind every value, and Compose would
+# get it from this script's environment. The relay step looks at the two for coturn.
+while IFS= read -r env_name; do
+  if [[ "$env_name" != TURN_HMAC_KEY && "$env_name" != TURN_EXTERNAL_IP && "${!env_name:-}" == *$'\r' ]]; then
+    printf -v "$env_name" '%s' "${!env_name%$'\r'}"
   fi
-done
+done < <(LC_ALL=C sed -nE $'s/^(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*\r$/\\2/p' "$ENV_FILE" 2>/dev/null)
+
+# Words of earlier versions; the server reads neither line.
+case "${WABI_MODE:-}" in starter|normal|community) WABI_MODE=authority ;; esac
+case "${WABI_RUNTIME:-}" in node|bun) WABI_RUNTIME=rust ;; esac
 
 if [[ -n "$CLI_WABI_MODE" ]]; then
   WABI_MODE="$CLI_WABI_MODE"
@@ -1728,9 +1938,9 @@ validate_security_config
 enforce_profile_lock
 
 compose_files=("$COMPOSE_FILE")
-if [[ "$COMPOSE_FILE" == *:* && ! -f "$COMPOSE_FILE" ]]; then
-  # A list, as Compose itself accepts it.
-  IFS=: read -r -a compose_files <<<"$COMPOSE_FILE"
+if [[ "$COMPOSE_FILE" == *[:\;]* && ! -f "$COMPOSE_FILE" ]]; then
+  # A list, as Compose itself accepts it (on Windows with ;).
+  IFS=':;' read -r -a compose_files <<<"$COMPOSE_FILE"
 fi
 if [[ "$FRONT_DOOR" == "proxy" && " ${compose_files[*]##*/} " != *" $FRONT_DOOR_PROXY_FILE "* ]]; then
   compose_files+=("$(front_door_beside "${compose_files[0]}" "$FRONT_DOOR_PROXY_FILE")")
