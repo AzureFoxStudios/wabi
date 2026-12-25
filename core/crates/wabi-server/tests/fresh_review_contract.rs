@@ -449,6 +449,51 @@ async fn a_device_that_connects_hears_which_group_call_still_rings() {
     }
 }
 
+/// The phone is the only device, and the server notices that its connection is gone before the next
+/// one is there. The call goes on without it, so it rings on.
+#[tokio::test]
+async fn a_group_call_rings_on_for_the_only_device_when_it_comes_back() {
+    let s = Server::start().await;
+    let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
+    let mut ben = s.socket(s.ben).await;
+    let word = json!({"channelId": group, "callerId": user(s.ben), "requestId": "a"});
+
+    for way in ["answered", "declined", "stopped", "over"] {
+        let mut phone = s.socket(s.anna).await;
+        ben.drain().await;
+        ben.emit("call-initiate", json!({"channelId": group, "requestId": "c"})).await;
+        let said = phone.first(&["call-incoming"]).await.1;
+        phone.close().await;
+        ben.first(&["user-left"]).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        match way {
+            "stopped" => ben.emit("group-call-stop-ringing", json!({"channelId": group, "targetUserId": user(s.anna)})).await,
+            "over" => ben.emit("group-call-leave", json!({"channelId": group})).await,
+            _ => {}
+        }
+
+        let (mut phone, ringing) = arrives(&s, s.anna).await;
+        assert_eq!(ringing, if ["stopped", "over"].contains(&way) { json!([]) } else { json!([said]) }, "{way}");
+        // Nobody heard that she left a call she was not in.
+        assert!(ben.heard("group-call-participant-left").await.is_empty(), "{way}");
+        if way == "answered" {
+            phone.emit("call-answer", word.clone()).await;
+            phone.first(&["group-call-admitted"]).await;
+            assert_eq!(ben.first(&["group-call-participant-joined"]).await.1["userId"], user(s.anna));
+        } else if way == "declined" {
+            phone.emit("call-reject", word.clone()).await;
+            assert_eq!(ben.first(&["group-call-invite-cleared"]).await.1["stableUserId"], user(s.anna));
+        }
+        let (another, ringing) = arrives(&s, s.anna).await;
+        assert_eq!(ringing, json!([]), "{way}, and one more device");
+        another.close().await;
+        phone.emit("group-call-leave", json!({"channelId": group})).await;
+        ben.emit("group-call-leave", json!({"channelId": group})).await;
+        for device in [&mut phone, &mut ben] { device.drain().await; }
+        phone.close().await;
+    }
+}
+
 /// Who is taken out of a voice room shares no screen there any more: the others' apps are told,
 /// as after a mute.
 #[tokio::test]

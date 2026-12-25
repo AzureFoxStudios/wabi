@@ -227,6 +227,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             let existing_connected: Vec<String> = session.connected_participants.iter()
                 .filter(|id| *id != &my_stable_id).cloned().collect();
             let rang = session.invited_participants.remove(&my_stable_id).is_some();
+            session.forget_who_left(std::time::Instant::now());
             {
                 session.connected_participants.join(&my_stable_id, &socket.id.to_string());
                 // A call that drops and comes back between two minute passes

@@ -336,6 +336,8 @@ pub fn dm_link_clear_user(stable_id: &str) {
 pub struct OpenRing {
     since: std::time::Instant,
     call: Value,
+    /// Their last device went away while it rang.
+    left: bool,
 }
 
 /// The app rings no longer than this (INCOMING_RING_LIMIT_MS in callRinging.ts).
@@ -344,11 +346,26 @@ const RING_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 
 impl OpenRing {
     pub fn new(call: Value) -> Self {
-        Self { since: std::time::Instant::now(), call }
+        Self { since: std::time::Instant::now(), call, left: false }
     }
 
     fn call_at(&self, now: std::time::Instant) -> Option<&Value> {
         (now.duration_since(self.since) < RING_LIMIT).then_some(&self.call)
+    }
+}
+
+impl GroupCallSession {
+    /// The last device of somebody is gone. While it rings for them the invitation stays, because a
+    /// phone that changes its connection is back in a moment: `init` tells it. True when it ends here.
+    fn invited_left(&mut self, account: &str, now: std::time::Instant) -> bool {
+        let Some(ring) = self.invited_participants.get_mut(account) else { return false };
+        ring.left = true;
+        ring.call_at(now).is_none() && self.invited_participants.remove(account).is_some()
+    }
+
+    /// Whoever did not come back while it rang is invited no more, and can be rung again.
+    fn forget_who_left(&mut self, now: std::time::Instant) {
+        self.invited_participants.retain(|_, ring| !ring.left || ring.call_at(now).is_some());
     }
 }
 
@@ -827,6 +844,22 @@ mod call_security_tests {
         let after = |seconds| ring.call_at(ring.since + std::time::Duration::from_secs(seconds));
         assert_eq!(after(44), Some(&json!({"userId": "user-30"})));
         assert_eq!(after(45), None);
+    }
+
+    #[test]
+    fn who_went_away_while_it_rang_can_be_rung_again_once_that_ring_has_run_out() {
+        let mut session = empty_group("g");
+        for account in ["user-31", "user-32"] {
+            session.invited_participants.insert(account.to_string(), OpenRing::new(json!({})));
+        }
+        let after = |seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        assert!(!session.invited_left("user-31", after(10)) && !session.invited_left("user-33", after(10)));
+        session.forget_who_left(after(40));
+        assert_eq!(session.invited_participants.len(), 2, "it still rings");
+        // Who is there and lets it ring is not rung again by each person who joins.
+        session.forget_who_left(after(46));
+        assert!(session.invited_participants.keys().eq(["user-32"]));
+        assert!(session.invited_left("user-32", after(46)) && session.invited_participants.is_empty());
     }
 
     #[test]

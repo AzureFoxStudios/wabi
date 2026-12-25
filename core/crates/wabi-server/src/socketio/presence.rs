@@ -831,11 +831,12 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         let mut sessions = state.group_call_sessions.write().await;
         let mut lefts = Vec::new();
         let mut to_remove = Vec::new();
+        let now = std::time::Instant::now();
 
         for (channel_id, session) in sessions.iter_mut() {
             let last_device_left = session.connected_participants.leave_socket(&socket_id)
                 .is_some_and(|(_, last)| last);
-            let invitation_left = !account_still_connected && session.invited_participants.remove(&departed_stable).is_some();
+            let invitation_left = !account_still_connected && session.invited_left(&departed_stable, now);
             let was_in = last_device_left || invitation_left;
             if !was_in {
                 continue;
