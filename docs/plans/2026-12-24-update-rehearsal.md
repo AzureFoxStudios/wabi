@@ -1,9 +1,12 @@
 # Rehearsal of the next update, second time
 
+**The sure way back to the older version is the backup made right before the update, and then everything written since the update is lost.** After an ordinary stop the older version also starts on the newer data, but not after every crash, and not with everything as it was: see [what going back costs](#what-going-back-costs).
+
 24 December 2026. From the version that runs on the live server (`f66c6aa`) to
 the audit branch at `50d45c96`, and back; then once more, shorter, with the newest state of that
 branch (`dce03f76`). The first rehearsal was a day earlier: [23 December](2026-12-23-update-rehearsal.md).
 What it explains in detail (missing files, keys) is not repeated here.
+The repairs of [25 December](../audits/2026-12-25-fresh-review.md) came later: steps 3, 7 and 8 are because of them, and they were not rehearsed.
 Everything was done by an AI agent with made-up people and made-up content on a test
 machine, in a network without any way out. Nothing touched the live server.
 
@@ -24,8 +27,9 @@ machine, in a network without any way out. Nothing touched the live server.
    - Is `WABIDB_ROOT_KEY` in your `.env`? Then leave it exactly as it is. If it is not there, do not add it.
    - Are there old rooms that new members or guests should not read back to the beginning? Set who may enter them, or how long they keep messages, now.
 2. **Write down which version runs now.** You need it to go back.
-3. **Stop the server and copy its data**, all of it, never single files: [the stopped backup](../deployment/BACKUP_AND_RECOVERY.md#safest-supported-backup-stop-copy-start). This takes longer than the update.
-4. **Put the new version in place and start it.** Give the first start time, and do not stop it:
+3. **Write down which bots post by themselves,** without being called: a news feed in a forum, a daily summary. They need step 7 right after the update.
+4. **Stop the server and copy its data**, all of it, never single files: [the stopped backup](../deployment/BACKUP_AND_RECOVERY.md#safest-supported-backup-stop-copy-start). This takes longer than the update.
+5. **Put the new version in place and start it.** Give the first start time, and do not stop it:
 
    | Messages on the server | First start | Every later start | Old version |
    |---|---|---|---|
@@ -34,12 +38,14 @@ machine, in a network without any way out. Nothing touched the live server.
    | 100,000, and the server has to read its whole log again (the longest it can take) | 6.0 s | | |
 
    Count on about 3 seconds for every 100,000 messages, more on a slow disk. Stopping took less than a tenth of a second. Putting the new program or container in place is not counted.
-5. **If it does not start, read the message.** It names a file or a key and says what to do. Do not delete anything to get past it. The most likely one: the key in `.env` is not the one the data was written with ([the wrong root key](../deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key)).
-6. **Sign in and look:** open a few rooms, a private chat, a picture, a forum thread.
-7. **Open Admin › Rules overview once.** It lists every rule as it holds now, and names damaged files.
-8. **If a room is marked "AI space", look at Server Center › AI.** AIs answer each other there now, within limits. This can cost money.
-9. **If the server ever had another owner,** look through the invitations. One that the earlier owner made before this update still works. From now on they end with a handover.
-10. **Keep the backup** until you are sure that you stay.
+6. **If it does not start, read the message.** It names a file or a key and says what to do. Do not delete anything to get past it. The most likely one: the key in `.env` is not the one the data was written with ([the wrong root key](../deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key)).
+7. **Let the bots of step 3 go on:** Server Center › AI › "Rooms a bot may use", choose the bot, and switch on "May post here without being called" for each room it posts in. Only the owner can, and it asks for no password. Without it a feed is refused at its next thread when the last ten threads of the room are all by bots and no member started one or replied since. In chat nothing changes: a bot that you allowed to post there unasked still may.
+8. **Reload the app everywhere,** and tell your people to do the same. A tab that is still open from before works, but on a whiteboard it stores only the last stroke of a paint layer.
+9. **Sign in and look:** open a few rooms, a private chat, a picture, a forum thread.
+10. **Open Admin › Rules overview once.** It lists every rule as it holds now, and names damaged files.
+11. **If a room is marked "AI space", look at Server Center › AI.** AIs answer each other there now, within limits. This can cost money.
+12. **If the server ever had another owner,** look through the invitations. One that the earlier owner made before this update still works. From now on they end with a handover.
+13. **Keep the backup** until you are sure that you stay.
 
 ## What is different right after the update
 
