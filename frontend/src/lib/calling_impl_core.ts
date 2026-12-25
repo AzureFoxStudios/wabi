@@ -954,6 +954,12 @@ async function syncLocalAudioState(): Promise<void> {
 
 }
 
+/** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
+function giveMicrophoneToCall(): void {
+	isMuted.set(false);
+	void syncLocalAudioState();
+}
+
 /** How long an answer may take before the offer is sent again, and how often that is tried. */
 const ANSWER_WAIT_MS = 6000;
 const OFFER_REPEATS = 2;
@@ -2272,7 +2278,7 @@ export async function startCall(
 		}
 		activeGroupCall.set(null);
 		activeCallSessionId.set(directCallSessionKey(targetUserId));
-		isMuted.set(false);
+		giveMicrophoneToCall();
 		isVideoOff.set(!isVideoCall);
 		connectionState.set('signaling');
 		const requestId = `direct-${Date.now()}-${++nextDirectCallRequest}`;
@@ -2389,7 +2395,7 @@ async function enterEstablishedGroupCall(
 			direction: 'transmit'
 		});
 		connectionState.set('signaling');
-		isMuted.set(false);
+		giveMicrophoneToCall();
 		isVideoOff.set(!Boolean(stream?.getVideoTracks()[0]));
 		if (stream) {
 			startLocalSpeakingMonitor(stream);
@@ -2681,7 +2687,7 @@ export async function answerCall(
 				direction: 'transmit'
 			});
 			connectionState.set('signaling');
-			isMuted.set(false);
+			giveMicrophoneToCall();
 			isVideoOff.set(!isVideoCall);
 			startLocalSpeakingMonitor(stream);
 			startPerformanceGuard();

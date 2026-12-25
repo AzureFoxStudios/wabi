@@ -83,6 +83,15 @@ async function heardIn(socket: FixtureSocket): Promise<string[]> {
 
 describe('a call taken from a voice room', () => {
 	for (const [what, begin] of Object.entries(ways)) {
+		test(`${what}: the room does not hear it`, async () => {
+			const socket = await room();
+			expect(await heardIn(socket)).toEqual(['channel:room']);
+			await begin(socket);
+			expect(await heardIn(socket)).toEqual([what === 'a group call' ? 'channel:group' : 'dm:user-1:user-2']);
+			calling.endCall(socket as never);
+			expect(await heardIn(socket)).toContain('channel:room');
+		});
+
 		test(`${what}: after hanging up nothing of the microphone or the camera goes there`, async () => {
 			const socket = await room();
 			await begin(socket, true);
