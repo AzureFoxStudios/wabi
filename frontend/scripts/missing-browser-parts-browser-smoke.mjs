@@ -8,7 +8,7 @@ import { startApp } from './signed-in-page.mjs';
 import { openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
 
 // Browsers trust 127.0.0.1 like https, so plain http needs another address: it leads to this machine too.
-const HOME_NETWORK = '100.64.0.7';
+const HOME_NETWORK = '100.64.0.1';
 const app = await startApp(chromium, {}, ['--no-proxy-server', `--host-resolver-rules=MAP ${HOME_NETWORK} 127.0.0.1`]);
 const nothing = () => {};
 /**
