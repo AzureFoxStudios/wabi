@@ -1,6 +1,7 @@
 <script lang="ts">
  import { onMount } from 'svelte';
- import { elements } from '$lib/whiteboard/boardStore';
+ import { get } from 'svelte/store';
+ import { boardStore, elements } from '$lib/whiteboard/boardStore';
  import { renderElements } from '$lib/whiteboard/boardRenderer';
  import { getSelectionBBox } from '$lib/whiteboard/coords';
  import { renderRasterLayer, hydrateRasterLayer } from '$lib/whiteboard/rasterLayers';
@@ -22,7 +23,7 @@
   else renderElements(ctx, content, view, [{ ...layer, visible: true, opacity: 1 }]);
  }
  $: $elements, layer, ready, draw();
- $: if (ready && layer.mode === 'raster' && layer.assetUrl) void hydrateRasterLayer(layer.id, layer.assetUrl).then(draw).catch(() => {});
+ $: if (ready && layer.mode === 'raster') void hydrateRasterLayer(get(boardStore).boardId, layer).then(draw).catch(() => {});
  onMount(() => {
   ready = true;
   // Repaint hydrated image/math assets and live paint without changing board state.

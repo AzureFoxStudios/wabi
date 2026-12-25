@@ -12,14 +12,13 @@
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
 	import { getToolHandler, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
 	import { broadcastCursor } from '$lib/whiteboard/boardSync';
-	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
+	import { getRasterStrokeDirtyBounds, rasterRedo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { createWhiteboardImageElement, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
 	import { resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
 	import { planPaste, stripDangerousClipboardText, suggestPasteLayerName } from '$lib/whiteboard/codePaste';
 	import { buildCodeElement, buildTextElement } from '$lib/whiteboard/textMetrics';
 	import { loadFontsForBoard, onFontsLoaded, setActiveFontScope } from '$lib/whiteboard/fontAssets';
-import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	import './WhiteboardCanvas.css';
 
 	export let remoteCursors: Array<{ userId: string; username: string; color: string; x: number; y: number }> = [];
@@ -374,6 +373,8 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	}
 	function handlePointerCancel(e: PointerEvent) {
 		if (!currentInteraction) return;
+		// Paint is on the layer already, so the others get it as well.
+		if (rasterStrokeActive) currentInteraction.onPointerUp(makeToolEvent(e));
 		currentInteraction = null;
 		rasterStrokeActive = false;
 		if (interactionCanvas.hasPointerCapture(e.pointerId)) interactionCanvas.releasePointerCapture(e.pointerId);
@@ -461,19 +462,11 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 		if (ctrl && e.key.toLowerCase() === 'z') {
 			if (readOnly) return;
 			e.preventDefault();
-			// Raster layers have their own pixel-level undo stack; route to it when
-			// the active layer is a Paint layer and it has entries to pop.
-			const bs = get(boardStore);
-			const activeLayer = bs.layers.find((layer) => layer.id === bs.activeLayerId);
-			if (activeLayer?.mode === 'raster' && rasterCanUndo()) {
-				rasterUndo();
-				requestRender();
-				return;
-			}
-			if (e.shiftKey) boardStore.redo(); else boardStore.undo();
+			// A Paint layer has steps of its own, which come first while it is chosen.
+			if (e.shiftKey) rasterRedo() || boardStore.redo(); else rasterUndo() || boardStore.undo();
 			return;
 		}
-		if (ctrl && e.key.toLowerCase() === 'y') { if (readOnly) return; e.preventDefault(); boardStore.redo(); return; }
+		if (ctrl && e.key.toLowerCase() === 'y') { if (readOnly) return; e.preventDefault(); rasterRedo() || boardStore.redo(); return; }
 		if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); boardStore.selectAll(); return; }
 		if (ctrl && e.key.toLowerCase() === 'd') { if (readOnly) return; const sel = get(selection); if (sel.size > 0) { e.preventDefault(); boardStore.duplicateElements([...sel]); } return; }
 		if (e.key === 'Escape') { boardStore.clearSelection(); boardStore.setTool('select'); return; }

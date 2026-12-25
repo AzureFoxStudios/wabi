@@ -12,6 +12,7 @@ import {
 } from './boardSocket';
 import { getChannelBoardId, type WhiteboardDocument, type WhiteboardErrorPayload } from './boardTypes';
 import { boardStore, isDirty, setPatchListener } from './boardStore';
+import { clearRasterLayerCache, commitUnsentLayers, hasUnstoredPaint } from './rasterLayers';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
 import { currentUser } from '$lib/socket-manager';
 import { getServerUrl } from '$lib/serverUrl';
@@ -347,7 +348,7 @@ function boardOwner(): string {
 
 function forgetBoard(boardId: string): void {
 	boardStore.forget(boardId);
-	void import('./rasterLayers').then(({ clearRasterLayerCache }) => clearRasterLayerCache()).catch(() => undefined);
+	clearRasterLayerCache();
 }
 
 export function createSyncSession(
@@ -397,6 +398,13 @@ export function createSyncSession(
 	let away = true;
 	/** The person has gone elsewhere; only what is not saved keeps the board. */
 	let left = false;
+	const allSaved = () => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
+	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
+	const savePaint = () => commitUnsentLayers(boardId, left).then(() => {
+		if (!left || !board.joined || openBoards.get(boardId) !== board) return;
+		if (allSaved()) end();
+		else flushSnapshotSave(boardId);
+	});
 
 	const onBoard = (payload: WhiteboardJoinedPayload) => {
 		if (payload.boardId !== boardId) return;
@@ -413,10 +421,11 @@ export function createSyncSession(
 		away = false;
 		if (canWrite) flushSnapshotSave(boardId);
 		if (left) {
-			if (!canWrite || !boardStore.hasUnsaved(boardId)) end();
+			if (!canWrite || allSaved()) end();
+			else void savePaint();
 			return;
 		}
-		if (canWrite) void import('./rasterLayers').then(({ commitUnsentLayers }) => commitUnsentLayers(boardId)).catch(() => undefined);
+		if (canWrite) void savePaint();
 		if (!hasHydratedFromSnapshot) {
 			hasHydratedFromSnapshot = true;
 			handlers.onReady?.();
@@ -468,7 +477,7 @@ export function createSyncSession(
 			board.sent = null;
 			if (left) {
 				if (boardStore.hasUnsaved(boardId)) flushSnapshotSave(boardId);
-				else end();
+				else if (allSaved()) end();
 			} else if (boardStore.hasUnsaved(boardId) && !snapshotTimers.has(boardId)) {
 				scheduleSnapshotSave(boardId);
 			}
@@ -568,7 +577,7 @@ export function createSyncSession(
 		// Without a connection, or behind a save that is still on its way, closing the page would lose it.
 		const held = !board.joined || !!board.sent?.wait;
 		flushSnapshotSave(boardId);
-		if (held && boardStore.hasUnsaved(boardId)) event.preventDefault();
+		if ((held && boardStore.hasUnsaved(boardId)) || hasUnstoredPaint(boardId)) event.preventDefault();
 	};
 	document.addEventListener('visibilitychange', onVisChange);
 	window.addEventListener('beforeunload', onBeforeUnload);
@@ -594,9 +603,12 @@ export function createSyncSession(
 			setPatchListener(null);
 			unsubDirty();
 			left = true;
-			if (!boardStore.hasUnsaved(boardId)) end();
-			// Whoever clears the board on screen after this does not clear what is still to be saved.
-			else boardStore.setBoardId('');
+			if (allSaved()) end();
+			else {
+				// Whoever clears the board on screen after this does not clear what is still to be saved.
+				boardStore.setBoardId('');
+				void savePaint();
+			}
 			boardSyncReady.set(false);
 			boardSyncError.set(null);
 		}

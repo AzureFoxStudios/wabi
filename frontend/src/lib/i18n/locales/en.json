@@ -1638,6 +1638,8 @@
     "away_text": "What you draw stays on this board and is saved when the connection is back. Until then, keep this page open.",
     "kept_both": "Two versions of the same things",
     "kept_both_text": "{count, plural, one {You and somebody else changed the same thing while you were not connected. Both versions are on the board.} other {You and somebody else changed the same # things while you were not connected. Both versions are on the board.}}",
+    "paint_held": "What you painted is not saved yet",
+    "paint_held_text": "The others do not see it. Until it is saved, keep this page open.",
     "no_channel_title": "No Channel Selected",
     "no_channel_desc": "Open a channel and switch to its whiteboard tab to start drawing together.",
     "canvas_label": "Whiteboard canvas",

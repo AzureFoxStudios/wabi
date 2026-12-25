@@ -1638,6 +1638,8 @@
     "away_text": "Lo que dibujes se queda en esta pizarra y se guarda cuando vuelva la conexión. Hasta entonces, deja esta página abierta.",
     "kept_both": "Dos versiones de lo mismo",
     "kept_both_text": "{count, plural, one {Tú y otra persona cambiaron lo mismo mientras no tenías conexión. Las dos versiones están en la pizarra.} other {Tú y otra persona cambiaron las mismas # cosas mientras no tenías conexión. Las dos versiones están en la pizarra.}}",
+    "paint_held": "Lo que has pintado aún no se ha guardado",
+    "paint_held_text": "Los demás no lo ven. Hasta que se guarde, deja esta página abierta.",
     "no_channel_title": "Ningún canal seleccionado",
     "no_channel_desc": "Abre un canal y cambia a su pestaña de pizarra para empezar a dibujar juntos.",
     "canvas_label": "Lienzo de la pizarra",

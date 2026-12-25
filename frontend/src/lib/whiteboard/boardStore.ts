@@ -151,8 +151,8 @@ function fromState(s: BoardState, partial: Partial<BoardState>): BoardState {
 }
 
 /** A change this person makes. It is kept apart until the server has confirmed it. */
-function change(make: (s: BoardState) => BoardState): void {
-	activeStore().update((s) => {
+function change(make: (s: BoardState) => BoardState, store = activeStore()): void {
+	store.update((s) => {
 		const next = make(s);
 		const own = noteOwn(s.own, s, next, s.ownAt + 1);
 		return next === s ? s : { ...next, own, ownAt: s.ownAt + 1, isDirty: own.size > 0 };
@@ -196,13 +196,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const elements = normalizeElements(merged.elements, layers);
 		const { canvasBgColor, policy } = merged;
 		const own = unsaved ? noteOwn(new Map(), theirs, { elements, layers, canvasBgColor, policy }, s.ownAt + 1) : new Map();
-		for (const layer of layers) {
-			if (layer.mode === 'raster' && layer.assetUrl) {
-				// A picture that is there already is not drawn again: it would cover what was painted on it since.
-				const shown = s.layers.some((one) => one.id === layer.id && one.assetUrl === layer.assetUrl);
-				void import('./rasterLayers').then(({ hydrateRasterLayer, hasRasterBitmap }) => shown && hasRasterBitmap(layer.id) ? undefined : hydrateRasterLayer(layer.id, layer.assetUrl!)).catch(() => undefined);
-			}
-		}
+		showPictures(boardId, layers);
 		return {
 			...s,
 			boardId: doc.boardId || s.boardId,
@@ -229,6 +223,13 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		};
 	});
 	return both;
+}
+
+/** Paint layers are pictures, which come on screen when they are here. */
+function showPictures(boardId: string, layers: WhiteboardLayer[]): void {
+	for (const layer of layers) {
+		if (layer.mode === 'raster') void import('./rasterLayers').then(({ hydrateRasterLayer }) => hydrateRasterLayer(boardId, layer)).catch(() => undefined);
+	}
 }
 
 function reset(): void {
@@ -340,8 +341,9 @@ function ensureLayerSilent(layer: Partial<WhiteboardLayer> & { id?: string; name
 	activeStore().update((s) => {
 		const result = layerOps.ensureLayer(toState(s), layer, null);
 		created = result.created;
-		return theirChange(s, fromState(s, result.state));
+		return fromOthers(s, result.state);
 	});
+	if (created) showPictures(_activeBoardId, [created]);
 	return created || createDefaultWhiteboardLayer();
 }
 
@@ -370,7 +372,19 @@ function updateLayer(id: string, partial: Partial<WhiteboardLayer>): void {
 }
 
 function updateLayerSilent(id: string, partial: Partial<WhiteboardLayer>): void {
-	activeStore().update((s) => theirChange(s, fromState(s, layerOps.updateLayerSilent(toState(s), id, partial))));
+	activeStore().update((s) => fromOthers(s, layerOps.updateLayerSilent(toState(s), id, partial)));
+	showPictures(_activeBoardId, get(activeStore()).layers.filter((layer) => layer.id === id));
+}
+
+function getLayer(boardId: string, id: string): WhiteboardLayer | undefined {
+	return get(getStore(boardId)).layers.find((layer) => layer.id === id);
+}
+
+/** What was painted is stored as this picture. Strokes have steps of their own, so a step back in the drawing keeps it. */
+function setLayerPicture(boardId: string, id: string, picture: Partial<WhiteboardLayer>): void {
+	const withPicture = (steps: UndoEntry[]) => steps.map((entry) => ({ ...entry, layers: entry.layers.map((layer) => layer.id === id ? { ...layer, ...picture } : layer) }));
+	change((s) => ({ ...fromState(s, layerOps.updateLayerSilent(toState(s), id, picture)), undoStack: withPicture(s.undoStack), redoStack: withPicture(s.redoStack) }), getStore(boardId));
+	if (boardId === _activeBoardId) notifyPatch('layer:update', { id, changes: picture });
 }
 
 function deleteLayer(id: string): void {
@@ -378,7 +392,7 @@ function deleteLayer(id: string): void {
 }
 
 function deleteLayerSilent(id: string): void {
-	activeStore().update((s) => theirChange(s, fromState(s, layerOps.deleteLayerSilent(toState(s), id))));
+	activeStore().update((s) => fromOthers(s, layerOps.deleteLayerSilent(toState(s), id)));
 }
 
 function reorderLayer(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
@@ -390,7 +404,7 @@ function moveLayerToIndex(id: string, targetIndex: number): void {
 }
 
 function reorderLayerSilent(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {
-	activeStore().update((s) => theirChange(s, fromState(s, layerOps.reorderLayerSilent(toState(s), id, dir))));
+	activeStore().update((s) => fromOthers(s, layerOps.reorderLayerSilent(toState(s), id, dir)));
 }
 
 function setActiveLayerId(id: string): void {
@@ -596,6 +610,8 @@ export const boardStore = {
 	addRasterLayer,
 	updateLayer,
 	updateLayerSilent,
+	getLayer,
+	setLayerPicture,
 	deleteLayer,
 	deleteLayerSilent,
 	reorderLayer,

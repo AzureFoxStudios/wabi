@@ -14,7 +14,7 @@ import {
 	type BBox
 } from './coords';
 import { resolveWritableWhiteboardLayerId } from './layers';
-import { beginRasterStroke, commitRasterLayer, paintRasterDab, paintRasterSegment, rasterCanUndo, rasterUndo } from './rasterLayers';
+import { beginRasterStroke, commitRasterLayer, paintRasterDab, paintRasterSegment } from './rasterLayers';
 import { measureMathElement, preloadMathElement } from './mathRender';
 
 // ---------------------------------------------------------------------------
