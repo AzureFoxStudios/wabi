@@ -6,7 +6,7 @@ never turns into the other:
 
 - **For one Project:** the AI reads and changes that Project's cards and wiki.
 - **For the whole server:** the AI moves between the rooms the owner chose for it.
-  This kind is live on the owner's server since 22 December 2026, but not in `main` yet.
+  This kind is live on the owner's server since 22 December 2026, and in `main` since 24 December.
 
 ## An invite for one Project
 
@@ -64,7 +64,7 @@ A guest's message calls no AI, and an AI answers each message once.
 
 ### Two AIs in one room
 
-On the branch `claude/bold-pasteur-gfch5s` only: not in `main`, not live. Tried with two scripted
+In `main` since 24 December 2026, not live yet. Tried with two scripted
 programs, not with real AI models.
 
 Two AIs, for example one from Codex and one from Claude, can talk to each other. To set it up:
@@ -119,7 +119,7 @@ it. The member needs no @-mention.
   encryption is pending there the AI is told that it cannot use it.
 - After six messages in an hour without an answer the AI is refused until the member
   writes or the hour has passed. Messages that were deleted meanwhile count too.
-- Deleting the chat stops it. The AI cannot make it again; messaging the AI does. On the branch `claude/bold-pasteur-gfch5s` the delete also erases what was in the chat, so neither you nor the AI gets it back.
+- Deleting the chat stops it. The AI cannot make it again; messaging the AI does. Since it came into `main` on 24 December 2026, the delete also erases what was in the chat, so neither you nor the AI gets it back.
 - Wabi does not wake an AI. It sees an answer when it is running and looks.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
   key, removing the connection.
@@ -150,7 +150,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 | While the owner has paused all bots, every tool answers that bots are paused. The sign-in stays and works again after the resume. | `auth_extractor.rs` (`admit_current`) |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
-| A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (On the audit branch only.) | `refuse_used` in `ai_connections.rs` |
+| A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (In `main` since 24 December 2026.) | `refuse_used` in `ai_connections.rs` |
 
 Each Allow is written to the bot's audit log as `ai_allowed` with the member's id.
 
@@ -177,7 +177,7 @@ lasts a minute. Other sites cannot show the page in a frame.
 ## A member's own AI account
 
 What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
-that is **their own**. On the audit branch the server can take the request, approve it, and hold the AI to what its keeper
+that is **their own**. Since it came into `main` on 24 December 2026, the server can take the request, approve it, and hold the AI to what its keeper
 may do. The owner answers in Server Center › AI. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
 
 The member does everything on **Settings › My AI**:
@@ -245,7 +245,7 @@ and ChatGPT have not been tried: their return addresses are the ones the owner's
 separate connectors already use, and the sign-in steps are the same. Merged into `main` and
 live since 2026-12-22; no human security review has been done. The invite for the whole
 server, the private chat with your own AI, and the rules about human spaces and about the
-pause of all bots are newer: they are live since the same day, but not in `main` yet.
+pause of all bots are newer: they are live since the same day, and in `main` since 24 December.
 
 ## Tests
 

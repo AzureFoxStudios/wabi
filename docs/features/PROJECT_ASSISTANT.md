@@ -59,7 +59,7 @@ Reply-only permits `complete`/`fail`. Work permits at most twelve Project tools 
 
 Tools are executed by the Authority through existing durable board/wiki paths. The worker cannot select another channel or pass another actor identity. Card and wiki updates require the current edit revision. Linked cards must be from the same Project. Human estimates are not returned through bot card APIs, cannot be set or cleared by a bot, and are preserved when shared fields change. Estimate history is human-only. A card claim takes an unassigned unfinished card as the authenticated actor and marks it in progress; it cannot silently replace an existing assignee. Explicit reassignment uses the ordinary assignee field.
 
-On the audit branch only: the assistant can raise a decision on a card that has none, but cannot change or clear one. It cannot take or hand on a card somebody else holds, or finish, scrap or archive such a card or one that waits for a decision, and `update_card` for such a card must send its current `assigneeUserId`; leaving it out is refused instead of quietly taking the card from its holder. A refused tool ends the run as failed, as before.
+In `main` since 24 December 2026: the assistant can raise a decision on a card that has none, but cannot change or clear one. It cannot take or hand on a card somebody else holds, or finish, scrap or archive such a card or one that waits for a decision, and `update_card` for such a card must send its current `assigneeUserId`; leaving it out is refused instead of quietly taking the card from its holder. A refused tool ends the run as failed, as before.
 
 Before each tool, a pending intent is durably recorded. After the tool, its result is durably recorded and the lease renewed. An acknowledged operation ID can be replayed without repeating its side effect. If the server stops between intent and result, the outcome is **uncertain**: no automatic retry or lease-expiry takeover occurs. Inspect the Project, then cancel or take over. Safe paused/expired runs without a pending action can be explicitly requeued by a human; a new attempt reuses recorded results. Step budget remains cumulative.
 
@@ -83,7 +83,7 @@ operator action.
 
 ## Whose AI pays, and how much it writes
 
-On the audit branch only: not in `main`, not live.
+In `main` since 24 December 2026, not live yet.
 
 A worker program uses the AI account of whoever runs it. The owner can mark its bot as **paid for by a member**, on this page. Then:
 
@@ -92,9 +92,9 @@ A worker program uses the AI account of whoever runs it. The owner can mark its 
 - this is asked for a new request, each backup computer, resume, claim and recovery, and again while a run goes on. The person who resumes must be allowed to use the bot too: nobody else starts that member's own request again, and staff cannot send it on to that member's bot. A run that may not go on is **paused** with the reason, before its program's next AI call. So is every run, on any bot, whose requester left the Project, was banned or timed out there, or was banned from the server. (Not begun yet, a request of somebody who is timed out or banned there stays in the queue until that is over or somebody cancels it.) An AI call that is already on its way cannot be called back. A refused recovery is not counted, and another chosen backup can still take the run;
 - nobody but the owner and that member sees who it is. Others see the bot as not available, with the reason.
 
-A **member's own AI** (on the audit branch only; the member runs it on Settings › My AI) always counts as paid for by the member who keeps it: it works for its keeper, and for Projects the keeper shares it with. The owner cannot give it to somebody else. A retired one works for nobody.
+A **member's own AI** (in `main` since 24 December 2026; the member runs it on Settings › My AI) always counts as paid for by the member who keeps it: it works for its keeper, and for Projects the keeper shares it with. The owner cannot give it to somebody else. A retired one works for nobody.
 
-On the audit branch (not in `main`), a request for an AI that can never begin it is refused at once (409, with the reason) and nothing is saved. Work here needs a program that runs with the AI's own key. Nobody has ever seen the key of a member's own AI or of a connected AI app, and such an app has no tool for these requests; before, they waited until somebody cancelled them. A bot whose key was renewed, and so shown to the owner, is taken as before.
+Since it came into `main` on 24 December 2026, a request for an AI that can never begin it is refused at once (409, with the reason) and nothing is saved. Work here needs a program that runs with the AI's own key. Nobody has ever seen the key of a member's own AI or of a connected AI app, and such an app has no tool for these requests; before, they waited until somebody cancelled them. A bot whose key was renewed, and so shown to the owner, is taken as before.
 
 In chat rooms a marked bot answers only that member and their own AIs when it is called with @, also in a Project it is shared with. The mark does **not** cover an AI invite (that works for, and answers, the member who pressed Allow, because their app does the work), or webhooks. Wabi sees no bill: the mark decides who may start work, not what it costs.
 
@@ -102,15 +102,15 @@ A step that writes a card or a wiki page counts for the room's write limit (usua
 
 ## Human spaces
 
-Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s` only: not in `main` yet.
+Built on 22 December 2026, in `main` since 24 December 2026.
 
 A Project that is marked a human space refuses the assistant: a new request for a bot is refused with the reason, and a run that was waiting or already going is refused at its next claim or step. People still see the Project, its cards, its wiki and the run. When the Project is an AI space again, a waiting request can be picked up. A run that had already started usually needs a person to press resume. Rules and limits: [security model](../SECURITY-MODEL.md).
 
-## While all bots are paused (on branch `claude/bold-pasteur-gfch5s`, not in `main`)
+## While all bots are paused (in `main` since 24 December 2026)
 
 The server's owner can pause every bot at once ([security model](../SECURITY-MODEL.md)).
 
-- **Requests wait.** Members can still send requests. They are saved as queued and do not expire. A request for one chosen computer waits too, although no computer can report during a pause. The run list carries `botsPaused`, and the Assistant page says that bots are paused, that requests wait and that they can be cancelled. Each waiting request says why it waits, also when it waits behind a run that still shows as running (both on the audit branch only).
+- **Requests wait.** Members can still send requests. They are saved as queued and do not expire. A request for one chosen computer waits too, although no computer can report during a pause. The run list carries `botsPaused`, and the Assistant page says that bots are paused, that requests wait and that they can be cancelled. Each waiting request says why it waits, also when it waits behind a run that still shows as running (both in `main` since 24 December 2026).
 - **Requests can be cancelled**, as at any time: by the requester or any other registered member who takes part in the Project and is not timed out there. Staff who can only see the Project because they are staff must outrank the requester.
 - **At the resume the server starts nothing itself.** A request can start once a worker program for its bot is running and connected. That program takes the oldest queued request of its Project, one at a time. Different Projects can work at the same time. Each AI call uses the provider key set in that worker program.
 - **Workers wait.** The helper and the JavaScript worker ask again every 30 seconds during a pause and go on by themselves after it. A worker that was stopped, or an older version that quit at the refusal, has to be started again by whoever runs it.

@@ -63,7 +63,7 @@ time it joins.
 
 No screen makes the code. It takes one signed-in request to that Wabi server, by its owner, or by an
 admin while the owner allows it (see "Who may add a call helper machine" in
-[NETWORKING.md](../NETWORKING.md); that choice is on the audit branch only).
+[NETWORKING.md](../NETWORKING.md); that choice is in `main` since 24 December 2026).
 Use an access token of that account, and do not share the answer: whoever has the code can pair a
 machine with it.
 
@@ -160,7 +160,7 @@ not copied into the controller's persisted state.
 ## 4a. Community binding
 
 Status: experimental. The first version of this check is in `main` since 22 December 2026. The repairs of 22
-December are on the branch `claude/bold-pasteur-gfch5s` only: the rule for the form of a
+December are in `main` since 24 December 2026: the rule for the form of a
 `roomId`, the refusal of a community that another pairing holds, and
 `--clear-community`. Not tried on a real shared node or against a real LiveKit server.
 
@@ -288,8 +288,8 @@ with the same community. It keeps serving both until you clear one.
 
 ## 4b. Pair a Wabi server again
 
-Status: on the branch `claude/bold-pasteur-gfch5s` only since 22 December 2026, not in
-`main` yet, and not tried against a real Wabi server, Docker or Podman.
+Status: built on 22 December 2026, in `main` since 24
+December, and not tried against a real Wabi server, Docker or Podman.
 
 The controller uses a saved pairing for as long as it has one. A new
 `pairingToken` in the config is then not used, and the node log says so at start.
@@ -350,14 +350,14 @@ group chat are private to its members: either person can close the room of a
 direct chat, and only the group's owner that of a group. This paragraph was read
 in the server's code, not tried.
 
-On the audit branch only, not live: the room record of a direct or group chat
+In `main` since 24 December, not live yet: the room record of a direct or group chat
 also closes by itself after about 5 minutes without anybody in that chat's call.
 The Media Node is not told. Community voice rooms never close this way.
 
 ## 4c. Who has to leave a LiveKit call
 
-Status: experimental, on the branch `claude/bold-pasteur-gfch5s` only since 22
-December 2026: not in `main`, not on a live server. LiveKit itself stays off in a normal
+Status: experimental, built on 22 December 2026, in
+`main` since 24 December: not on a live server. LiveKit itself stays off in a normal
 build. It was not tried against a real LiveKit server: the tests run the real
 Wabi server and this program against a small stand-in that answers LiveKit's
 requests.
@@ -448,7 +448,7 @@ app, and the sign-out of everybody after a backup is restored. Somebody who was 
 call before the Wabi server was updated has an older device name; a ban or an
 account-wide sign-out finds it, the sign-out of one sign-in does not.
 
-A timeout (on the branch `claude/bold-pasteur-gfch5s` only) takes the person
+A timeout (in `main` since 24 December 2026) takes the person
 out of all voice rooms with the same request as a voice kick. The Media Node watches a
 kick for one hour, so Wabi asks again every 30 minutes while the timeout lasts, and once
 when the Wabi server starts. Nothing has to be undone when the timeout ends: the next
@@ -524,7 +524,7 @@ The Authority's LiveKit token endpoint currently verifies:
 - current per-channel server mute/deafen state;
 - no current channel timeout: a timeout removes the publish grant, also for a
   member already in the call (rechecked after the mint job and on permission
-  refresh; fixed in December 2026). On the branch `claude/bold-pasteur-gfch5s` only,
+  refresh; fixed in December 2026). In `main` since 24 December 2026,
   a timed-out person gets no token at all and is taken out of the call;
 - the token name is always the caller's account name; a `displayName` in the
   request is ignored (same change).
@@ -579,8 +579,8 @@ Entry-policy edits affect subsequent admissions. A listen-only room lets the
 owner and admins speak unless the room says otherwise (only the owner, or the
 owner, admins and moderators); a room made listen-only before that setting lets
 only the owner speak. The choice is in `voice_listen_only_speakers.json`. A
-staff mute still applies, and a timed-out person cannot join at all (branch
-`claude/bold-pasteur-gfch5s` only). If
+staff mute still applies, and a timed-out person cannot join at all (in
+`main` since 24 December 2026). If
 either file is malformed, every voice room refuses joins and the settings screen
 cannot repair it: see [Voice room rules](BACKUP_AND_RECOVERY.md#voice-room-rules).
 A staff mute or deafen also queues a permission update for each room under the

@@ -516,7 +516,7 @@ credential.
 
 ## How long a relay password lasts
 
-On the audit branch only (23 December 2026), not in `main` yet; before, it was 24
+In `main` since 24 December 2026 (built 23 December 2026); before, it was 24
 hours. A password opens new relay connections for **two hours** after the server gave it
 out. Nobody can take it back earlier, so a person you ban can still use the relay for
 up to two hours, and longer over a connection that is open by then.

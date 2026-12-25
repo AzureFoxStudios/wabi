@@ -1,6 +1,6 @@
 # A home server behind a small rented relay
 
-**Status:** new, on the branch only (22 December 2026). The Caddy, WireGuard and Wabi
+**Status:** new, in `main` since 24 December 2026 (built 22 December 2026). The Caddy, WireGuard and Wabi
 settings below were tried together on one Linux machine with separate network spaces.
 Nobody has followed this guide on a real rented machine yet, and no call was made.
 
