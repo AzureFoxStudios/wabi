@@ -484,11 +484,20 @@ pub async fn emit_to_who_sees(
             return;
         }
     };
+    let Some(blacklist) = app.get_blacklist().await else {
+        warn!("[sio] {event} in {channel_id} not sent: channel restrictions could not be checked");
+        return;
+    };
     let Ok(members) = app.wdb.list_channel_members(channel_id).await else { return; };
-    let rooms = members.iter()
-        .filter(|member| marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros))
-        .map(|member| format!("user-{}", member.user_id))
-        .collect();
+    let mut rooms = Vec::new();
+    for member in members {
+        // A channel ban keeps the member row, as for new messages.
+        if marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros)
+            && blacklist.is_channel_banned(channel_id, member.user_id as i64).await.is_none()
+        {
+            rooms.push(format!("user-{}", member.user_id));
+        }
+    }
     let _ = emit_to_rooms_nonempty(io, rooms, event, payload).await;
 }
 

@@ -77,3 +77,34 @@ async fn a_closing_that_failed_once_is_saved_before_the_bytes_go() {
     assert!(registry.is_closed_for_good(&name, s.state.wdb.engine()));
     s.after_a_crash().await;
 }
+
+// ── Banned from a private chat ──────────────────────────────────────────────
+
+/// Once somebody deleted a private chat and opened it again, news of it goes to accounts and
+/// no longer to the room a banned person was taken out of.
+#[tokio::test]
+async fn somebody_banned_from_a_reopened_dm_hears_of_no_change_in_it() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
+    delete(&mut anna, &dm).await;
+    assert_eq!(open(&mut anna, s.ben).await.0, "dm-created");
+    let message = s.say(&dm, s.anna, "first").await;
+    let edit = |text: &str| json!({"channelId": dm, "messageId": message, "newText": text});
+    let answers = ["message-edited", "edit-error"];
+    assert_eq!(anna.ask("edit-message", edit("second"), &answers).await.0, "message-edited");
+    assert_eq!(ben.heard("message-edited").await.len(), 1);
+
+    ban(&s, &dm, s.ben).await;
+    assert_eq!(anna.ask("edit-message", edit("not for him"), &answers).await.0, "message-edited");
+    anna.ask("add-emoji-reaction", json!({"channelId": dm, "messageId": message, "emojiId": "1F34C"}), &["emoji-reaction-added", "reaction-error"]).await;
+    let heard = ben.drain().await;
+    assert!(!json!(heard).to_string().contains(&message), "{heard:?}");
+
+    // Nobody can say who is banned: nobody is told.
+    let bans = s.state.blacklist.write().await.take();
+    let io = s.state.socket_io().unwrap();
+    wabi_server::socketio::emit_to_who_sees(&io, &s.state, &dm, i64::MAX, "message-edited", &edit("third")).await;
+    *s.state.blacklist.write().await = bans;
+    assert!(anna.heard("message-edited").await.is_empty());
+}
