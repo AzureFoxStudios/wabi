@@ -77,6 +77,7 @@ git clone https://github.com/AzureFoxStudios/wabi.git
 cd wabi
 cd frontend
 npm ci --no-audit --no-fund
+sh scripts/fetch-openmoji.sh   # emoji pictures; not in Git
 npm run build:static
 cd ..
 cargo build --locked --release -p wabi-server
