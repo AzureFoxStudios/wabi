@@ -36,6 +36,13 @@ async fn on_create_thread(socket: SocketRef, data: Value, state: SioState, io: S
                 return;
             }
         };
+    let words = crate::writing_limits::Words { names: Vec::new(), body: &name };
+    if let Err(crate::error::AppError::BadRequest(why) | crate::error::AppError::TooManyRequests(why)) =
+        crate::writing_limits::admit(&state.app, user_id, words, None).await
+    {
+        let _ = socket.emit("create-thread-error", &json!({"channelId": channel_id, "error": why}));
+        return;
+    }
     let created = state.app.wdb.create_forum_thread(&channel_id, &name, user_id as u64, None, None, None).await;
     drop(encryption_policy);
 

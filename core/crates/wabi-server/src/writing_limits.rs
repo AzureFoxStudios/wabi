@@ -1,0 +1,116 @@
+//! How much one account writes in wikis and forums. Every page and post is kept in memory, and
+//! so are the old versions of a page.
+//!
+//! The owner and admins are never asked: they bring in whole wikis. For everybody else a title
+//! and a text have a longest length, and there is so much to write in an hour, in all rooms
+//! together. Counted like the writes of AIs (`crate::bot_surface_limits`): in memory, so a
+//! restart begins the hour again. What is there stays as it is, however long: it is read,
+//! sorted, made shorter and deleted as ever.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use crate::{
+    error::{AppError, Result},
+    state::AppState,
+};
+
+const MAX_TITLE_CHARS: usize = 300;
+const MAX_TAGS: usize = 100;
+const MAX_BODY_CHARS: usize = 200_000;
+const HOUR: Duration = Duration::from_secs(3600);
+const BYTES_AN_HOUR: usize = 20_000_000;
+/// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
+const LEAST_BYTES: usize = 10_000;
+
+const LONG_TITLE: &str = "A title, address or tag can have at most 300 characters";
+const MANY_TAGS: &str = "A post can have at most 100 tags";
+const LONG_BODY: &str = "A page or post can have at most 200,000 characters. Divide it into several";
+const ENOUGH: &str = "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again";
+
+/// A page or a post as it is or will be: its text, and its title, tags and the like.
+pub struct Words<'a> {
+    pub names: Vec<&'a str>,
+    pub body: &'a str,
+}
+
+impl Words<'_> {
+    fn bytes(&self) -> usize {
+        self.names.iter().map(|name| name.len()).sum::<usize>() + self.body.len()
+    }
+}
+
+/// What each account wrote in the last hour, in bytes.
+#[derive(Default)]
+pub struct WritingBudget(Mutex<HashMap<u64, VecDeque<(Instant, usize)>>>);
+
+impl WritingBudget {
+    /// Check and count in one step, so many requests at once cannot share the rest.
+    fn take(&self, account: u64, bytes: usize, now: Instant) -> bool {
+        let mut accounts = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        accounts.retain(|_, writes| {
+            writes.retain(|(at, _)| now.saturating_duration_since(*at) < HOUR);
+            !writes.is_empty()
+        });
+        let writes = accounts.entry(account).or_default();
+        if writes.iter().map(|(_, bytes)| bytes).sum::<usize>() + bytes > BYTES_AN_HOUR {
+            return false;
+        }
+        writes.push_back((now, bytes));
+        true
+    }
+
+    /// Tests only: everything counted so far is an hour older.
+    #[doc(hidden)]
+    pub fn pass_an_hour_for_tests(&self) {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+    }
+}
+
+/// Ask right before a page or post is stored, after the checks of who may write there.
+/// `before` is what it says until now. An edit counts that too, because a page keeps it as an
+/// old version. The amount is used up even when the write then fails.
+pub async fn admit(state: &AppState, account: i64, words: Words<'_>, before: Option<Words<'_>>) -> Result<()> {
+    if state.is_admin(account).await {
+        return Ok(());
+    }
+    let there = |name: &&str| before.as_ref().is_some_and(|before| before.names.contains(name));
+    if words.names.iter().any(|name| name.chars().count() > MAX_TITLE_CHARS && !there(name)) {
+        return Err(AppError::BadRequest(LONG_TITLE.into()));
+    }
+    // With the title and the category.
+    if words.names.len() > before.as_ref().map_or(0, |before| before.names.len()).max(MAX_TAGS + 2) {
+        return Err(AppError::BadRequest(MANY_TAGS.into()));
+    }
+    let longest = before.as_ref().map_or(0, |before| before.body.chars().count()).max(MAX_BODY_CHARS);
+    if words.body.chars().count() > longest {
+        return Err(AppError::BadRequest(LONG_BODY.into()));
+    }
+    let bytes = words.bytes() + before.as_ref().map_or(0, Words::bytes);
+    if !state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), Instant::now()) {
+        return Err(AppError::TooManyRequests(ENOUGH.into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_hour_holds_so_much_for_each_account() {
+        let budget = WritingBudget::default();
+        let start = Instant::now();
+        for _ in 0..BYTES_AN_HOUR / LEAST_BYTES {
+            assert!(budget.take(1, LEAST_BYTES, start));
+        }
+        assert!(!budget.take(1, 1, start + Duration::from_secs(3599)));
+        assert!(budget.take(2, BYTES_AN_HOUR, start), "another account has its own");
+        assert!(!budget.take(2, 1, start));
+        assert!(budget.take(1, BYTES_AN_HOUR, start + HOUR));
+        assert_eq!(budget.0.lock().unwrap().len(), 1, "what is over is forgotten");
+    }
+}

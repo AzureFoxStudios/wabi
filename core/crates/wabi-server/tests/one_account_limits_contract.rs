@@ -215,3 +215,104 @@ async fn every_way_to_write_a_message_has_the_same_longest_length() {
     let old = s.say(&hall, s.anna, &"a".repeat(30_000)).await;
     assert_eq!(anna.ask("delete-message", json!({"channelId": hall, "messageId": old}), &["message-deleted", "delete-error"]).await.0, "message-deleted");
 }
+
+// ── Wikis and forums ────────────────────────────────────────────────────────
+
+const TITLE: &str = "A title, address or tag can have at most 300 characters";
+const BODY: &str = "A page or post can have at most 200,000 characters. Divide it into several";
+const HOUR: &str = "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again";
+
+#[tokio::test]
+async fn a_page_and_a_post_have_a_longest_length() {
+    let s = Server::start().await;
+    let (wiki, forum) = (room(&s, "wiki", ChannelKind::Wiki).await, room(&s, "forum", ChannelKind::Forum).await);
+    let (pages, threads) = (format!("/wiki/{wiki}/pages"), format!("/forum/{forum}/threads"));
+    let (title, body) = ("t".repeat(300), "ก".repeat(200_000));
+    let (long_title, long_body) = (format!("{title}t"), format!("{body}ก"));
+    let refused = |(status, answer): (StatusCode, Value), why: &str| assert_eq!((status, &answer["error"]), (StatusCode::BAD_REQUEST, &json!(why)));
+
+    let (status, page) = s.call("POST", &pages, s.anna, json!({"title": title, "body": body})).await;
+    assert_eq!(status, StatusCode::OK, "{}", page["error"]);
+    refused(s.call("POST", &pages, s.anna, json!({"title": long_title, "body": "b"})).await, TITLE);
+    refused(s.call("POST", &pages, s.anna, json!({"title": "t", "body": "b", "slug": long_title})).await, TITLE);
+    refused(s.call("POST", &pages, s.anna, json!({"title": "t", "body": "b", "parentPageId": long_title})).await, TITLE);
+    refused(s.call("POST", &pages, s.anna, json!({"title": "t", "body": long_body})).await, BODY);
+    let page_path = format!("{pages}/{}", page["pageId"].as_str().unwrap());
+    let at = &page["updatedAtMicros"];
+    refused(s.call("PUT", &page_path, s.anna, json!({"expectedUpdatedAtMicros": at, "title": "t", "body": long_body})).await, BODY);
+    refused(s.call("PUT", &page_path, s.anna, json!({"expectedUpdatedAtMicros": at, "title": long_title, "body": "b"})).await, TITLE);
+
+    let (status, thread) = s.call("POST", &threads, s.anna, json!({"title": title, "body": body, "tags": ["one"], "category": "c"})).await;
+    assert_eq!(status, StatusCode::OK, "{}", thread["error"]);
+    refused(s.call("POST", &threads, s.anna, json!({"title": long_title, "body": "b"})).await, TITLE);
+    refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "tags": ["ok", long_title]})).await, TITLE);
+    refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "category": long_title})).await, TITLE);
+    refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": "b", "tags": vec!["a"; 101]})).await, "A post can have at most 100 tags");
+    refused(s.call("POST", &threads, s.anna, json!({"title": "t", "body": long_body})).await, BODY);
+    let posts = format!("{threads}/{}/posts", thread["post_id"].as_str().unwrap());
+    refused(s.call("POST", &posts, s.anna, json!({"body": long_body})).await, BODY);
+    refused(s.call("POST", &posts, s.anna, json!({"body": "b", "tags": [long_title]})).await, TITLE);
+    let (status, post) = s.call("POST", &posts, s.anna, json!({"body": "short"})).await;
+    assert_eq!(status, StatusCode::OK, "{post}");
+    refused(s.call("PUT", &format!("{posts}/{}", post["post_id"].as_str().unwrap()), s.anna, json!({"body": long_body})).await, BODY);
+    refused(s.call("POST", &pages, s.bot, json!({"title": "t", "body": long_body})).await, BODY);
+
+    // The owner and admins bring in what they have, whole.
+    for who in [s.owner, s.admin] {
+        let (status, page) = s.call("POST", &pages, who, json!({"title": long_title, "body": "a".repeat(900_000)})).await;
+        assert_eq!(status, StatusCode::OK, "{}", page["error"]);
+        // Such a page, or one from before the limit, is still sorted, corrected and made shorter by the others.
+        let path = format!("{pages}/{}", page["pageId"].as_str().unwrap());
+        let mut at = page["updatedAtMicros"].clone();
+        for (body, expected) in [("b".repeat(900_000), StatusCode::OK), ("b".repeat(900_001), StatusCode::BAD_REQUEST), ("b".repeat(300_000), StatusCode::OK)] {
+            let (status, saved) = s.call("PUT", &path, s.anna, json!({"expectedUpdatedAtMicros": at, "title": long_title, "body": body})).await;
+            assert_eq!(status, expected, "{}", saved["error"]);
+            if status == StatusCode::OK { at = saved["updatedAtMicros"].clone(); }
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_account_writes_so_much_in_wikis_and_forums_in_an_hour() {
+    let s = Server::start().await;
+    let (wiki, forum) = (room(&s, "wiki", ChannelKind::Wiki).await, room(&s, "forum", ChannelKind::Forum).await);
+    let (pages, threads) = (format!("/wiki/{wiki}/pages"), format!("/forum/{forum}/threads"));
+    let big = "🙂".repeat(200_000);
+    let page = |who: u64| s.call("POST", &pages, who, json!({"title": "t", "body": big}));
+
+    // 0.8 MB each: 25 of them are 20 MB. The last edit counts what the page keeps as its old version too.
+    let (_, first) = page(s.anna).await;
+    for n in 1..23 { assert_eq!(page(s.anna).await.0, StatusCode::OK, "{n}"); }
+    let path = format!("{pages}/{}", first["pageId"].as_str().unwrap());
+    let edit = json!({"expectedUpdatedAtMicros": first["updatedAtMicros"], "title": "t", "body": "short"});
+    let (status, edited) = s.call("PUT", &path, s.anna, edit).await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (status, answer) = page(s.anna).await;
+    assert_eq!((status, &answer["error"]), (StatusCode::TOO_MANY_REQUESTS, &json!(HOUR)));
+    // The forum counts with the wiki, in the older way to begin a thread too.
+    assert_eq!(s.call("POST", &threads, s.anna, json!({"body": big})).await.0, StatusCode::TOO_MANY_REQUESTS);
+    let mut anna = s.socket(s.anna).await;
+    let mut started = 0;
+    let refused = loop {
+        let (event, answer) = anna.ask("create-thread", json!({"parentChannelId": forum, "name": "a"}), &["thread-created", "create-thread-error"]).await;
+        if event == "create-thread-error" { break answer; }
+        started += 1;
+        assert!(started < 100, "threads without end");
+        anna.drain().await;
+    };
+    assert_eq!(refused["error"], HOUR);
+
+    // Nothing that is there is kept from anybody, and nobody else waits.
+    let at = edited["updatedAtMicros"].clone();
+    assert_eq!(s.get(&path, s.anna).await.0, StatusCode::OK);
+    assert_eq!(s.call("DELETE", &format!("{path}?expectedUpdatedAtMicros={at}"), s.anna, Value::Null).await.0, StatusCode::OK);
+    assert_eq!(page(s.ben).await.0, StatusCode::OK);
+    s.state.writing_budget.pass_an_hour_for_tests();
+    assert_eq!(page(s.anna).await.0, StatusCode::OK);
+
+    // A whole wiki that an admin brings in comes in at once.
+    let whole = "a".repeat(1_900_000);
+    for n in 0..11 {
+        assert_eq!(s.call("POST", &pages, s.admin, json!({"title": "t", "body": whole})).await.0, StatusCode::OK, "{n}");
+    }
+}
