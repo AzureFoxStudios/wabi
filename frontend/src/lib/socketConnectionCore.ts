@@ -166,7 +166,7 @@ import {
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
 import { getStoredPresence, restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
-import { INCOMING_RING_LIMIT_MS } from './callRinging';
+import { INCOMING_RING_LIMIT_MS, takeUnheardDecline } from './callRinging';
 import { parseDirectRoutePlan, parseDirectRoutes, planWithinOffer } from './callRouteHandshake';
 
 /**
@@ -799,7 +799,13 @@ export class SocketManager {
 			// What became of a ring that an earlier connection brought: the server says here what still
 			// rings. An older one does not; there the ring goes on until its limit.
 			if (Array.isArray(payload?.ringing)) {
-				const still = payload.ringing.filter(call => call?.userId && (!call.channelId || groupMembership.acceptsContent(call.channelId)));
+				const declined = takeUnheardDecline(realm);
+				const still = payload.ringing.filter(call => {
+					if (!call?.userId || (call.channelId && !groupMembership.acceptsContent(call.channelId))) return false;
+					if (!declined || !sameCall(call, declined)) return true;
+					sock.emit('call-reject', { callerId: declined.userId, channelId: declined.channelId });
+					return false;
+				});
 				const ringing = get(incomingCall);
 				const again = ringing && still.find(call => sameCall(call, ringing));
 				if (again) startRinging(again);

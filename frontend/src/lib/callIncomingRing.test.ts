@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixtureSocket, pass, settle } from '../../test/callCoreFixture';
+import { FixtureSocket, SERVER, pass, settle } from '../../test/callCoreFixture';
 
 const { SocketManager } = await import('./socketConnectionCore');
 const { incomingCall, activeCallSessionId } = await import('./callingStateStores');
+const { rejectCall } = await import('./calling_impl_core');
+const { setConfiguredServerUrl } = await import('./serverUrl');
 
 const manager = new SocketManager() as any;
 let made = 0;
@@ -81,6 +83,65 @@ describe('a call rings here', () => {
 		await connection([{ ...ann, channelId: 'group-unknown', channelName: 'Unknown' }]);
 		expect(rings()).toBeNull();
 	});
+
+	for (const [kind, call] of [['direct', ann], ['group', { ...ann, channelId: 'ch_trip' }]] as [string, typeof ann & { channelId?: string }][]) {
+		const no = { callerId: 'user-2', channelId: call.channelId };
+		/** It rings, the connection goes away, and the person says no. */
+		const declinedAway = async () => {
+			const before = await connection([]);
+			before.receive('call-incoming', call);
+			before.connected = false;
+			rejectCall(before as never, 'user-2', { channelId: call.channelId });
+			expect(rings()).toBeNull();
+		};
+
+		test(`declined while the connection is away, a ${kind} call: the server hears it, and it does not ring again`, async () => {
+			await declinedAway();
+			const heard: (string | null)[] = [];
+			const stop = incomingCall.subscribe(ring => heard.push(ring?.userId ?? null));
+			let socket = await connection([call]);
+			expect([new Set(heard), socket.all('call-reject')]).toEqual([new Set([null]), [no]]);
+			stop();
+			// That was this call. The next one rings.
+			socket.receive('call-incoming', call);
+			expect(rings()).toBe('user-2');
+			socket = await connection([call]);
+			expect([rings(), socket.all('call-reject')]).toEqual(['user-2', []]);
+		});
+
+		test(`the same when the server was about to say hello, and says nothing of a ${kind} call that is over`, async () => {
+			const before = await connection([]);
+			before.receive('call-incoming', call);
+			const socket = new FixtureSocket('ring-early');
+			manager.destroySocket();
+			manager.socketInstance = socket;
+			manager.bindStateEventListeners(socket);
+			rejectCall(socket as never, 'user-2', { channelId: call.channelId });
+			expect(socket.all('call-reject')).toEqual([no]);
+			socket.receive('init', { channels: [], users: [], serverMembers: [], ringing: [call] });
+			expect([rings(), socket.all('call-reject')]).toEqual([null, [no, no]]);
+
+			await declinedAway();
+			expect((await connection([])).all('call-reject')).toEqual([]);
+			expect([(await connection([call])).all('call-reject'), rings()]).toEqual([[], 'user-2']);
+		});
+
+		test(`somebody else rings meanwhile, or the same person much later, or on another server: that ${kind} call rings`, async () => {
+			await declinedAway();
+			let socket = await connection([call, bob]);
+			expect([rings(), socket.all('call-reject')]).toEqual(['user-3', [no]]);
+			incomingCall.set(null);
+			await declinedAway();
+			await pass(46);
+			socket = await connection([call]);
+			expect([rings(), socket.all('call-reject')]).toEqual(['user-2', []]);
+			incomingCall.set(null);
+			await declinedAway();
+			setConfiguredServerUrl('https://two.example', false);
+			try { socket = await connection([call]); } finally { setConfiguredServerUrl(SERVER, false); }
+			expect([rings(), socket.all('call-reject')]).toEqual(['user-2', []]);
+		});
+	}
 
 	test('a device in a call keeps still, or the call would end that it just answered', async () => {
 		activeCallSessionId.set('dm:user-1:user-2');

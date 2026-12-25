@@ -7,7 +7,7 @@ import { voiceRestrictionText } from './voiceRestrictionText';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
-import { OutgoingRingDeadline, noAnswerNotice } from './callRinging';
+import { OutgoingRingDeadline, declineLater, noAnswerNotice } from './callRinging';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { ensureChannelMembership } from './api/channelAccess';
 import { untilAborted } from './apiRequest';
@@ -2936,7 +2936,10 @@ export function rejectCall(socket: Socket, callerId: string, options: { channelI
 		socket.emit('group-call-leave', { channelId: options.channelId });
 		revokeGroupCall(options.channelId);
 	}
-	socket.emit('call-reject', { callerId, channelId: options.channelId });
+	const out = liveSocket(socket);
+	if (out.connected) out.emit('call-reject', { callerId, channelId: options.channelId });
+	// Until the server has said hello it may still list this call: the hello is answered with the decline.
+	if (!out.connected || !groupMembership.ready()) declineLater(groupMembership.realm(), callerId, options.channelId);
 	incomingCall.set(null);
 }
 

@@ -10,7 +10,7 @@ import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
 const lab = await startCallLab(chromium, { mode });
-const { step, person, state, quiet, ringing, decline, silenced, end } = callWalk(lab, mode);
+const { step, person, state, quiet, ringing, decline, reconnects, silenced, end } = callWalk(lab, mode);
 /** Another tab of the same person, signed in the same way. */
 const secondTab = (one) => person(one.name, { account: one.account });
 
@@ -228,20 +228,7 @@ try {
 		// Another tab keeps bob present, as his old connection does until the server notices.
 		const tab = await secondTab(bob);
 		await ann.ring(bob); await ringing(bob, ann);
-		const pauses = await bob.page.evaluate(async () => {
-			const { getSocket } = await import('/src/lib/socketConnection.ts'), { groupMembership } = await import('/src/lib/groupAccess.ts');
-			let pauses = 0;
-			const stop = (await import('/src/lib/calling.ts')).incomingCall.subscribe((ring) => { if (!ring) pauses++; });
-			const old = getSocket();
-			old.io.engine.close();
-			for (const end = Date.now() + 15_000; !(getSocket() !== old && getSocket()?.connected && groupMembership.ready());) {
-				if (Date.now() > end) throw new Error('no new connection');
-				await new Promise((resolve) => setTimeout(resolve, 50));
-			}
-			stop();
-			return pauses;
-		});
-		assert.equal(pauses, 0, 'the ringing paused');
+		assert.equal(await reconnects(bob), 0, 'the ringing paused');
 		const late = await secondTab(bob);
 		await ringing(late, ann); await ringing(bob, ann);
 		await bob.answer();
@@ -249,6 +236,14 @@ try {
 		await quiet(tab, 'after bob answered'); await quiet(late, 'after bob answered');
 		await ann.hangUp(); await lab.ended(ann, bob);
 		await tab.context.close(); await late.context.close();
+	});
+	await step('declined while the connection is away: the caller is told, and it does not ring again', async () => {
+		const tab = await secondTab(bob);
+		await ann.ring(bob); await ringing(bob, ann); await ringing(tab, ann);
+		await reconnects(bob, { declines: true });
+		await state(ann, { notice: /declined/ }, 'after bob declined without a connection');
+		await lab.ended(ann); await quiet(bob, 'after declining without a connection'); await quiet(tab, 'after bob declined');
+		await tab.context.close();
 	});
 	await step('a guest answers a member, and cannot call', async () => {
 		const open = await lab.api('/admin/policies/auth_policy', { token: ann.account.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } });

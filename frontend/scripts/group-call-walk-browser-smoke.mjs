@@ -9,7 +9,7 @@ import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
 const lab = await startCallLab(chromium, { mode });
-const { step, person, everybody, state, quiet, ringing, decline, silenced, end } = callWalk(lab, mode);
+const { step, person, everybody, state, quiet, ringing, decline, reconnects, silenced, end } = callWalk(lab, mode);
 
 try {
 	const ann = await person('team_ann'), bob = await person('team_bob'), cat = await person('team_cat'), dan = await person('team_dan');
@@ -39,6 +39,19 @@ try {
 		await state(bob, { incoming: ann.stable }, 'who still rings');
 		await ann.hangUp(); await lab.ended(ann);
 		for (const one of [bob, cat]) await quiet(one, 'after ann hung up');
+	});
+	await step('the connection of a phone breaks while the group rings: it rings on, unless they declined meanwhile', async () => {
+		await start(ann);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		assert.equal(await reconnects(bob), 0, 'the ringing paused');
+		await reconnects(cat, { declines: true });
+		await ringing(bob, ann); await quiet(cat, 'after declining without a connection');
+		await until('ann sees that cat declined', () => ann.page.evaluate(async (cat) => {
+			let left; (await import('/src/lib/calling.ts')).groupCallRingingTargets.subscribe((targets) => { left = targets.map((target) => target.stableUserId); })();
+			return !left.includes(cat) || left;
+		}, cat.stable));
+		await bob.answer(); await inCall(bob, 'after answering over a new connection'); await ann.hearsInGroup(bob, true, 'after bob answered over a new connection');
+		await decline(dan); await bob.hangUp(); await ann.hangUp(); await lab.ended(ann, bob);
 	});
 	await step('somebody leaves while another one is still asked for the microphone: they do not come back on screen', async () => {
 		await start(ann);
