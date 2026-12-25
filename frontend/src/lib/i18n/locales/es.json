@@ -8584,7 +8584,7 @@
     "unreadable": "Este dispositivo no pudo descifrar este mensaje, así que desde aquí no hay texto que informar. Pide a alguien que pueda leerlo que lo informe, o avisa directamente a un moderador.",
     "nothing_to_disclose": "Este mensaje no tiene texto que revelar. Los archivos adjuntos no se envían con un informe. Avisa directamente a un moderador si el problema son los archivos.",
     "disclose_body": "Wabi envió o recibió este mensaje con cifrado experimental (no verificado de forma independiente). Al informar, se envía su texto descifrado, mostrado arriba, a los moderadores de este servidor, y se guarda en el caso de moderación.",
-    "truncated": "Solo se envían los primeros 12.000 caracteres; el servidor no guarda más que eso.",
+    "truncated": "Solo se envían los primeros 20.000 caracteres; el servidor no guarda más que eso.",
     "disclose_quiet": "El servidor lo registra como tu revelación; no puede compararlo con el original cifrado. La instantánea permanece hasta la caducidad que haya elegido el servidor o hasta que el propietario la elimine; las copias de seguridad pueden durar más. Solo se revela este mensaje.",
     "disclose_checkbox": "Revelar el texto descifrado de este mensaje a los moderadores",
     "preserve_title": "Este informe conserva pruebas",

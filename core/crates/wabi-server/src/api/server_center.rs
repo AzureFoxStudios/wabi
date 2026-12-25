@@ -1749,12 +1749,11 @@ struct CreateReportInput {
 
 /// How many reports one person may have that staff have not closed yet.
 const MAX_OPEN_REPORTS: usize = 100;
-/// How much of a message a report keeps. All of an ordinary one.
-const MAX_REPORTED_CHARS: usize = 12_000;
 
-/// The words a report keeps. "[…]" at the end says that the message went on.
+/// The words a report keeps: as many as a message may have, so all but those of an older, longer
+/// one. "[…]" at the end says that it went on.
 fn kept_words(mut text: String) -> String {
-    if let Some((end, _)) = text.char_indices().nth(MAX_REPORTED_CHARS) {
+    if let Some((end, _)) = text.char_indices().nth(crate::message_content::MAX_TEXT_CHARS) {
         text.truncate(end);
         text.push_str("\n[…]");
     }

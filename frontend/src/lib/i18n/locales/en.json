@@ -8584,7 +8584,7 @@
     "unreadable": "This device could not decrypt this message, so there is no text to report from here. Ask someone who can read it to report it, or tell a moderator directly.",
     "nothing_to_disclose": "This message has no text to disclose. Attachments are not sent with a report. Tell a moderator directly if the files are the problem.",
     "disclose_body": "Wabi sent or received this message with experimental encryption (not independently verified). Reporting sends its decrypted text, shown above, to this server’s moderators, and it is kept in the moderation case.",
-    "truncated": "Only the first 12,000 characters are sent; the server keeps no more than that.",
+    "truncated": "Only the first 20,000 characters are sent; the server keeps no more than that.",
     "disclose_quiet": "The server records it as your disclosure; it cannot check it against the encrypted original. The snapshot remains until the server’s chosen expiry or the owner removes it; backups may last longer. Only this message is disclosed.",
     "disclose_checkbox": "Disclose this message’s decrypted text to the moderators",
     "preserve_title": "This report preserves evidence",

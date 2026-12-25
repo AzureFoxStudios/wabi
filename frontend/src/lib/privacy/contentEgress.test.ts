@@ -366,7 +366,8 @@ describe('report', () => {
 
 	test('a long disclosure is cut on a code-point boundary at the server’s limit, and says so', () => {
 		// Reviewer probe: never end on a lone surrogate.
-		const text = 'a'.repeat(11_999) + '😀' + 'tail';
+		// As many as a message may have.
+		const text = 'a'.repeat(19_999) + '😀' + 'tail';
 		const plan = planReportRequest({ channelId: 'dm-1', message: markE2eeObserved({ id: 'm', text }), reason: 'Spam', comment: '', disclosureConfirmed: true });
 		expect(plan.kind).toBe('send');
 		const snapshot = plan.kind === 'send' ? plan.body.disclosedSnapshot ?? '' : '';

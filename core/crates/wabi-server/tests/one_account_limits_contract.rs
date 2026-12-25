@@ -166,18 +166,24 @@ async fn somebody_with_many_open_reports_waits_for_staff() {
     assert_eq!(report(&s, s.anna, &hall, &message).await.0, StatusCode::OK);
 }
 
+/// As much as a message may have, so that nobody hides the worst behind filler.
 #[tokio::test]
-async fn a_report_keeps_the_beginning_of_a_very_long_message() {
+async fn a_report_keeps_the_whole_message_and_the_beginning_of_an_older_longer_one() {
     let s = Server::start().await;
     let hall = room(&s, "hall", ChannelKind::Text).await;
-    let (whole, longer) = ("ก".repeat(12_000), "ก".repeat(500_000));
-    for (text, kept) in [(&whole, whole.clone()), (&longer, format!("{whole}\n[…]"))] {
-        let message = s.say(&hall, s.ben, text).await;
-        let (status, answer) = report(&s, s.anna, &hall, &message).await;
-        assert_eq!(status, StatusCode::OK);
-        let stored = &reports(&s).await[0];
-        assert_eq!(stored["id"], answer["report"]["id"]);
-        assert!(stored["messageSnapshot"] == json!(kept), "{} bytes kept", stored["messageSnapshot"].as_str().unwrap().len());
+    let (whole, longer) = (format!("{}I will hurt you", "ก".repeat(19_985)), "ก".repeat(500_000));
+    let cut = format!("{}\n[…]", "ก".repeat(20_000));
+    for (text, kept) in [(&whole, &whole), (&longer, &cut)] {
+        // Readable, and as its reader discloses it.
+        for (stored, disclosed) in [(text.as_str(), Value::Null), ("wabi-e2ee-v1:{}", json!(text))] {
+            let message = s.say(&hall, s.ben, stored).await;
+            let (status, answer) = s.call("POST", REPORTS, s.anna,
+                json!({"channelId": hall, "messageId": message, "reason": "Threat", "disclosedSnapshot": disclosed})).await;
+            assert_eq!(status, StatusCode::OK, "{}", answer["error"]);
+            let stored = &reports(&s).await[0];
+            assert_eq!(stored["id"], answer["report"]["id"]);
+            assert!(stored["messageSnapshot"] == json!(kept), "{} characters kept", stored["messageSnapshot"].as_str().unwrap().chars().count());
+        }
     }
 }
 

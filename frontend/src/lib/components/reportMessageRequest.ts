@@ -13,8 +13,8 @@ import type { Message } from '$lib/socket-types';
 import { messageUnderExperimentalEncryption } from '$lib/privacy/contentEgress';
 import { E2EE_MESSAGE_PREFIX } from '$lib/e2eeEnvelope';
 
-/** The server keeps at most this many characters (Unicode scalar values, Rust `chars()`) of a disclosed snapshot. */
-export const DISCLOSED_SNAPSHOT_MAX_CHARS = 12_000;
+/** The server keeps at most this many characters (Unicode scalar values, Rust `chars()`) of a disclosed snapshot: as many as a message may have (`MAX_TEXT_CHARS`). */
+export const DISCLOSED_SNAPSHOT_MAX_CHARS = 20_000;
 
 export type ReportRequestBody = {
 	channelId: string;

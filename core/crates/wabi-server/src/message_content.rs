@@ -19,7 +19,7 @@ const MAX_ENTITIES: usize = 200;
 const MAX_ENTITIES_JSON: usize = 64 * 1024;
 /// The longest text of a message: what the app's own field takes. The same on every way in,
 /// and only for new words: a longer one from before is still read and deleted.
-const MAX_TEXT_CHARS: usize = 20_000;
+pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
 /// An encrypted message carries its text, files and marked places in one piece, and longer than
 /// they were. A text of 20,000 characters fits in any script, with hundreds of files.
 const MAX_ENCRYPTED_BYTES: usize = 256 * 1024;
