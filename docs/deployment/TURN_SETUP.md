@@ -119,8 +119,9 @@ the secret coturn and the server share. They also write
 With `127.0.0.1`, a private or CGNAT address, or something that is not an IP,
 the relay stays off and the script says so.
 
-What `launch.sh` does on later runs (an ordinary run; the last item covers
-`--reconfigure` and a run with `.env` or `frontend/.env` missing):
+What `launch.sh` does on later runs (an ordinary run, also one that finds
+`frontend/.env` missing and writes only that file; the last item covers
+`--reconfigure` and a missing or empty `.env`):
 
 - It does not change a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
   `WABI_TURN_SECRET` line you set yourself, with one exception: after a run
@@ -171,18 +172,24 @@ What `launch.sh` does on later runs (an ordinary run; the last item covers
   trailing comment may reach coturn and the server as two different keys, so the
   script does not switch the relay on from it and never calls that key shared;
   it warns instead.
-- The exception: `launch.sh --reconfigure`, or a run when `.env` or
-  `frontend/.env` is missing or empty, writes `.env` again from scratch. Since
+- The exception: `launch.sh --reconfigure`, or a run when `.env` is missing or
+  empty, writes `.env` again. Since
   22 December 2026 it first saves the old file as `.env.bak-<UTC time>` (and
   `frontend/.env` in the same way) and prints the name; earlier versions keep
   no copy. This happens before the relay step, with or without coturn.
-  It drops the relay lines you wrote (`WABI_TURN_ENABLED`, `WABI_TURN_URI`,
-  `WABI_TURN_SECRET` and `LAUNCH_CALL_RELAY_SWITCH`), generates a new
-  `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
-  The front door lines, `WABIDB_ROOT_KEY`, `WABI_JWT_KEY` and a `WABI_PORT_OUT` that
-  names an address are carried over; with such a `WABI_PORT_OUT` also the three
-  `WABI_TURN_*` lines, when `WABI_TURN_SECRET` is one of them. The copy holds your keys: delete it when you no longer need it.
-  Copy `.env` first yourself if you run an earlier version.
+  Every line and comment of yours that the script does not write itself is carried over,
+  `WABIDB_ROOT_KEY`, `WABI_JWT_KEY`, `WABI_PORT_OUT` and the front door lines too. The script
+  names what it kept, what it wrote anew, and a line it could not keep because bash and Compose may read it
+  differently; that one is only in the copy.
+  The relay lines (`WABI_TURN_ENABLED`, `WABI_TURN_URI`, `WABI_TURN_SECRET` and
+  `LAUNCH_CALL_RELAY_SWITCH`) stay or go together. Yours stay, and `TURN_HMAC_KEY` with them. The ones
+  the script had written are taken out, and written again when it starts coturn at a public
+  address. Lines the server would refuse are left out. Without relay lines of yours
+  there is a new `TURN_HMAC_KEY`.
+  There is a new `JWT_SECRET`, which signs everyone out, unless you set `WABI_JWT_KEY`.
+  The copy holds your keys: delete it when you no longer need it.
+  With a version from before 25 December 2026 most lines of your own are only in the copy, and a missing
+  `frontend/.env` rewrites `.env` as well. Before 22 December 2026 there is no copy either: make one yourself first.
 
 `scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the
 `wabi-server` service, and by default it starts or updates coturn only when

@@ -136,8 +136,9 @@ The last command must answer `{"engine":"ready","status":"ok"}`.
 This set-up uses only `docker-compose.yml` at home. The compose file for a proxy on the
 same machine is not for this guide. If you use `scripts/launch.sh`, leave `FRONT_DOOR` out
 and put `CALLS=external_turn` in `wabi.config`, so that it starts no call relay at home. When
-the file `frontend/.env` does not exist yet, its first run writes `.env` again: it keeps the
-lines of this guide and the server's keys, and saves your old file as `.env.bak-<time>`.
+the file `frontend/.env` does not exist yet, it writes only that one. With `--reconfigure` it writes
+`.env` again: it keeps the lines of this guide, your other lines and the server's keys, and saves your
+old file as `.env.bak-<time>`. It makes a new `JWT_SECRET`, so everybody signs in again, unless `WABI_JWT_KEY` is set.
 
 ## 3. On the relay: the firewall
 
