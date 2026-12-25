@@ -57,6 +57,7 @@
 		type DeletionCountdownMode
 	} from '$lib/accessibility';
 	import '$lib/prism-theme.css';
+	import { spoilerKeepsClick } from './message/spoilerClick';
 	import { longpress } from '$lib/actions/longpress';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
@@ -1954,6 +1955,8 @@
 		if (!target) return;
 		const spoiler = target.closest('.spoiler[data-spoiler="true"]');
 		if (!(spoiler instanceof HTMLElement)) return;
+		const revealAll = canUseRevealAllSpoilers() && (event.ctrlKey || event.metaKey);
+		if (spoilerKeepsClick(spoiler, revealAll)) return;
 		toggleSpoiler(spoiler, event);
 		event.preventDefault();
 		event.stopPropagation();

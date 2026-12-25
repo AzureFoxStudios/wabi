@@ -26,6 +26,7 @@
 		type AlbumAnnouncement
 	} from './messageItemUtils';
 	import E2eeImage from './E2eeImage.svelte';
+	import { isOpenedSpoiler } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	export let message: Message;
@@ -256,7 +257,7 @@
 											data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
 											on:click={(e) => {
 												if (e.button !== 0) return;
-												if (mediaIsSpoiled) { spoilerRevealed = true; return; }
+												if (mediaIsSpoiled && !isOpenedSpoiler(e.currentTarget)) { spoilerRevealed = true; return; }
 												onEnlargeVideo(plainFileUrl(fileAttachment.fileUrl));
 											}}
 											title={$_('messages.media.click_enlarge')}
@@ -389,7 +390,7 @@
 								data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
 								on:click={(e) => {
 									if (e.button !== 0 || !message.fileUrl) return;
-									if (mediaIsSpoiled) { spoilerRevealed = true; return; }
+									if (mediaIsSpoiled && !isOpenedSpoiler(e.currentTarget)) { spoilerRevealed = true; return; }
 									onEnlargeImage(plainFileUrl(message.fileUrl));
 								}}
 								on:contextmenu={(e) => onImageContextMenu(e, message)}
@@ -412,8 +413,8 @@
 								imgClass="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
 								spoiled={mediaIsSpoiled}
 								title={$_('messages.media.click_enlarge_with_options')}
-								onActivate={(objectUrl) => {
-									if (mediaIsSpoiled) { spoilerRevealed = true; return; }
+								onActivate={(objectUrl, opened) => {
+									if (mediaIsSpoiled && !opened) { spoilerRevealed = true; return; }
 									onEnlargeImage(objectUrl);
 								}}
 								onContextMenu={(e) => onImageContextMenu(e, message)}
@@ -442,7 +443,7 @@
 								data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
 								on:click={(e) => {
 									if (e.button === 0 && message.fileUrl) {
-										if (mediaIsSpoiled) { spoilerRevealed = true; return; }
+										if (mediaIsSpoiled && !isOpenedSpoiler(e.currentTarget)) { spoilerRevealed = true; return; }
 										onEnlargeVideo(plainFileUrl(message.fileUrl));
 									}
 								}}
