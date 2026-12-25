@@ -181,6 +181,44 @@ async fn a_report_keeps_the_beginning_of_a_very_long_message() {
     }
 }
 
+/// A word filter that only flags adds a report of its own for each message.
+#[tokio::test]
+async fn a_filter_lists_so_many_messages_of_one_person_in_a_room() {
+    let s = Server::start().await;
+    let (hall, yard) = (room(&s, "hall", ChannelKind::Text).await, room(&s, "yard", ChannelKind::Text).await);
+    let rule = |id: &str, name: &str, word: &str| json!({"id": id, "enabled": true, "name": name, "pattern": word,
+        "match": "contains", "caseSensitive": false, "action": "flag", "timeoutMinutes": null});
+    let rules = json!({"enabled": true, "rules": [rule("a", "apples", "apple"), rule("b", "pears", "pear")]});
+    assert_eq!(s.call("PUT", "/server-center/safety", s.admin, rules).await.0, StatusCode::OK);
+    let (s, hall, yard) = (&s, hall.as_str(), yard.as_str());
+    let post = |who: u64, room: &'static str, text: &'static str| async move {
+        let room = if room == "hall" { hall } else { yard };
+        let (status, answer) = s.call("POST", "/messages", who, json!({"channel_id": room, "content": text})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    };
+    // The newest first, as staff see them: how many there are, and which say that more are not listed.
+    let listed = || async {
+        let list = reports(s).await;
+        let said: Vec<_> = (0..list.len()).filter(|at| list[*at]["comment"].as_str().unwrap()
+            .ends_with("This person has 20 open flags of this rule in this room. More messages of theirs that match it here are not listed until staff close some of them.")).collect();
+        (list.len(), said)
+    };
+
+    for _ in 0..25 { post(s.ben, "hall", "an apple").await; }
+    assert_eq!(listed().await, (20, vec![0]));
+    // Another rule, another room and another person count for themselves.
+    post(s.ben, "hall", "a pear").await;
+    post(s.ben, "yard", "an apple").await;
+    post(s.anna, "hall", "an apple").await;
+    assert_eq!(listed().await, (23, vec![3]));
+
+    // Staff close one: the next is listed, and is the last one again.
+    let one = reports(s).await[10]["id"].as_str().unwrap().to_owned();
+    assert_eq!(s.call("PUT", &format!("{REPORTS}/{one}/status"), s.owner, json!({"status": "dismissed"})).await.0, StatusCode::OK);
+    for _ in 0..3 { post(s.ben, "hall", "an apple").await; }
+    assert_eq!(listed().await, (24, vec![0, 4]));
+}
+
 // ── The rules and filters each message meets ────────────────────────────────
 
 /// Reports share a file with the rules and the word filters.

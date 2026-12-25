@@ -1968,16 +1968,27 @@ pub async fn record_refused_bot_post(
     open_safety_report(state, channel_id, "", bot, name, rule, comment).await
 }
 
+/// How many open flags one account may have from one rule in one room. The last one says
+/// that more are not listed.
+const MAX_OPEN_FLAGS: usize = 20;
+
 async fn open_safety_report(
     state: &AppState, channel_id: &str, message_id: &str,
-    author_user_id: i64, author_username: &str, rule: &SafetyRule, comment: String,
+    author_user_id: i64, author_username: &str, rule: &SafetyRule, mut comment: String,
 ) -> anyhow::Result<()> {
     let mut guard = state.server_center.write().await;
-    if message_id.is_empty() && guard.data.reports.iter().any(|open| open.source == SAFETY_FLAG && open.message_id.is_empty()
-        && open.author_user_id as i64 == author_user_id && open.channel_id == channel_id && open.comment.as_ref() == Some(&comment)
-        && matches!(open.status, ReportStatus::Open | ReportStatus::Reviewing))
-    {
+    // The comment names the rule. That of the last flag goes on after it.
+    let listed = guard.data.reports.iter().filter(|open| open.source == SAFETY_FLAG
+        && open.author_user_id as i64 == author_user_id && open.channel_id == channel_id
+        && open.comment.as_deref().is_some_and(|said| said.starts_with(&comment))
+        && matches!(open.status, ReportStatus::Open | ReportStatus::Reviewing)).count();
+    let refused = message_id.is_empty();
+    if listed >= if refused { 1 } else { MAX_OPEN_FLAGS } {
         return Ok(());
+    }
+    if !refused && listed + 1 == MAX_OPEN_FLAGS {
+        comment.push_str(&format!(" This person has {MAX_OPEN_FLAGS} open flags of this rule in this room. \
+            More messages of theirs that match it here are not listed until staff close some of them."));
     }
     let before = guard.data.clone();
     let report = ModerationReport {
