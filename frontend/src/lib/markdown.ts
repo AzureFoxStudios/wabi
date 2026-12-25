@@ -1,5 +1,5 @@
 import { shownUrl } from './fileLinks/uploadLinkStore';
-import { marked } from 'marked';
+import { marked, Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).
 import Prism from '$lib/prism';
@@ -137,6 +137,32 @@ const renderer = {
 };
 
 marked.use({ renderer });
+
+/** `-# words` at the start of a line is small, quiet text under or between the rest. */
+const subtext: TokenizerAndRendererExtension = {
+  name: 'subtext',
+  level: 'block',
+  // Lets the line end the paragraph above it, with no blank line between.
+  start(src: string) {
+    const match = /\n {0,3}-#[ \t]+\S/.exec(src);
+    return match ? match.index : undefined;
+  },
+  tokenizer(src: string) {
+    const match = /^ {0,3}-#[ \t]+(\S[^\n]*)(?:\n|$)/.exec(src);
+    if (!match) return undefined;
+    return { type: 'subtext', raw: match[0], tokens: this.lexer.inlineTokens(match[1].trimEnd()) };
+  },
+  renderer(token: Tokens.Generic) {
+    return `<small class="md-subtext">${this.parser.parseInline(token.tokens ?? [])}</small>\n`;
+  }
+};
+
+/**
+ * The parser for parseMessage. It is separate from the shared `marked`, which the Word export
+ * also reads tokens from and would not know a subtext token.
+ */
+export const messageMarked = new Marked({ breaks: true, gfm: true });
+messageMarked.use({ renderer }, { extensions: [subtext] });
 
 /**
  * Parse markdown and replace emotes
@@ -398,7 +424,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	let html: string;
 	try {
 		drawsTables = options.allowTables === true;
-		const result = marked.parse(text, { async: false });
+		const result = messageMarked.parse(text, { async: false });
 		html = typeof result === 'string' ? result : String(result);
 	} catch (e) {
 		console.error('Markdown parse error:', e);
@@ -450,7 +476,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 			'h5',
 			'h6',
 			'hr',
-			'span'
+			'span',
+			'small'
 		],
 		ALLOWED_ATTR: [
 			'href',
