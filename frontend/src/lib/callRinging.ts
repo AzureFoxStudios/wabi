@@ -1,5 +1,7 @@
 /** A ring attempt is bounded even when the other account has no live socket. */
 export const CALL_ANSWER_TIMEOUT_MS = 30_000;
+/** How long it rings on the called side. The caller gives up earlier; this is for a call nobody ended here. */
+export const INCOMING_RING_LIMIT_MS = 45_000;
 
 export class OutgoingRingDeadline {
 	private timer: ReturnType<typeof setTimeout> | null = null;

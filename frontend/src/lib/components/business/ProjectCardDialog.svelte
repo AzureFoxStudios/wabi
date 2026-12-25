@@ -96,7 +96,7 @@
 		// Nothing in the app brings an archived card back.
 		if (await confirmAction({ title: $_('spb.archive_title', { values: { title: draft.title } }), body: $_('spb.archive_body'), confirm: $_('spb.archive'), danger: true })) onarchive(fields('archived'));
 	}
-	const fields = (next?: TodoStatus) => cardFields($state.snapshot(draft), next);
+	const fields = (next?: TodoStatus) => cardFields($state.snapshot(draft), next, card);
 </script>
 
 <BaseModal isOpen onClose={() => void close()} size="md" padded title={card ? $_('spb.edit_card') : $_('spb.new_card')} initialFocus="#card-title" panelClass="project-card-dialog">

@@ -164,6 +164,25 @@ describe('the main window lends', () => {
 		expect(focusPanelWindow('users')).toBe(false);
 		expect(isWindowed('users')).toBe(false);
 	});
+
+	test('what is typed in a window it told to close comes here before that window goes', async () => {
+		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
+		const { composerDraftRealm, composerDrafts } = await import('./composerDraftState');
+		const draft = { text: 'not sent yet', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null };
+		const typed = (realm = composerDraftRealm()) => ({ realm, filesLeft: 0, drafts: [{ kind: 'chat', channel: 'c1', surface: 'panel', draft }] });
+		await say({ type: 'hello', id: 'detached-1', panelId: 'channel:c1', server: SERVER });
+		await say({ type: 'drafts', id: 'detached-1', drafts: typed() }); // nobody asked it to close
+		await say({ type: 'dock', id: 'detached-1' });
+		await say({ type: 'drafts', id: 'detached-1', drafts: typed('another account') });
+		await Bun.sleep(300);
+		expect(replies).toEqual([{ type: 'close' }]);
+		expect(composerDrafts.all()).toEqual([]);
+		await say({ type: 'drafts', id: 'detached-1', drafts: typed() });
+		await Bun.sleep(50);
+		expect(replies).toEqual([{ type: 'close' }, { type: 'close', taken: true }]);
+		expect(composerDrafts.all()).toEqual([{ channel: 'c1', surface: 'panel', value: draft }]);
+		composerDrafts.clear();
+	});
 });
 
 // Last: once a window borrows, it borrows for good.
@@ -201,6 +220,18 @@ describe('a detached window borrows', () => {
 		expect([one, two]).toEqual([true, true]);
 		expect(asked.filter((message) => message.type === 'token')).toHaveLength(2);
 		expect(auth.getAuthToken(SERVER)).toBe(token);
+
+		// Told to close with something typed: that goes to the main window, which says close again.
+		const { holdDrafts } = await import('./detachedSession');
+		const typed = { realm: 'here', drafts: [], filesLeft: 0 };
+		let closed = 0;
+		const stopHolding = holdDrafts({ typed: () => typed, close: async () => { closed += 1; } });
+		const told = async (message: Record<string, unknown>) => { win.fire('message', { data: { 'wabi-window': message }, origin: win.location.origin, source: main }); await settle(); };
+		await told({ type: 'close' });
+		expect([asked.at(-1), closed]).toEqual([{ type: 'drafts', id: 'detached-9', drafts: typed }, 0]);
+		await told({ type: 'close', taken: true });
+		expect(closed).toBe(1);
+		stopHolding();
 
 		token = null;
 		expect(await refresh.tryRefresh(SERVER)).toBe(false);

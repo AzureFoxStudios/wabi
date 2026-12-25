@@ -165,6 +165,7 @@ import {
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
 import { getStoredPresence, restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
+import { INCOMING_RING_LIMIT_MS } from './callRinging';
 import { parseDirectRoutePlan, parseDirectRoutes, planWithinOffer } from './callRouteHandshake';
 
 /**
@@ -258,6 +259,8 @@ export class SocketManager {
 	private typingClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private lastConnectStartedAt = 0;
 	private fastReconnectCount = 0;
+	/** The connection that brought the call ringing here. */
+	private ringsOver: Socket | null = null;
 
 	constructor() {
 		this.heartbeat = new SocketHeartbeat(() => this.socketInstance?.disconnect());
@@ -766,6 +769,9 @@ export class SocketManager {
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
 		}) => {
+			// Nobody knows what became of a ring that an earlier connection brought. If it still rings,
+			// the server says so with `call-incoming` on this one.
+			if (this.ringsOver !== sock) incomingCall.set(null);
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
@@ -1695,11 +1701,14 @@ export class SocketManager {
 		// =====================================================================
 		on('call-incoming', (payload: { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown }) => {
 			if (!payload?.userId) return;
-			if (get(incomingCall) || get(outgoingCall) || get(activeCallSessionId)) {
+			// The same call said once more, for example after a reconnect, is not a second one.
+			const ringing = get(incomingCall);
+			const another = ringing && (ringing.channelId !== payload.channelId || (!payload.channelId && ringing.userId !== payload.userId));
+			if (another || get(outgoingCall) || get(activeCallSessionId)) {
 				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, reason: 'busy' });
 				return;
 			}
-			incomingCall.set({
+			const ring = {
 				userId: payload.userId,
 				username: payload.username || 'User',
 				isVideoCall: Boolean(payload.isVideoCall),
@@ -1707,7 +1716,11 @@ export class SocketManager {
 				channelName: payload.channelName,
 				// Direct calls only: the caller's route offer for the handshake.
 				routes: payload.channelId ? undefined : parseDirectRoutes(payload.routes) ?? undefined
-			});
+			};
+			this.ringsOver = sock;
+			incomingCall.set(ring);
+			// The word that the caller has given up may never get here.
+			setTimeout(() => { if (get(incomingCall) === ring) incomingCall.set(null); }, INCOMING_RING_LIMIT_MS);
 		});
 
 		on('call-ringing', (payload: { targetUserId?: string; requestId?: string }) => {

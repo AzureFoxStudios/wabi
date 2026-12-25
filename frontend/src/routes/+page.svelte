@@ -229,7 +229,8 @@
 			startupMeasure('page:to-ui-unblocked', 'page:onMount:start', 'page:ui:unblocked');
 
 			const notificationsEnabled = localStorage.getItem('notificationsEnabled') !== 'false';
-			if (notificationsEnabled && Notification.permission === 'default') {
+			// An iPhone browser tab and many in-app browsers have no `Notification`.
+			if (notificationsEnabled && 'Notification' in window && Notification.permission === 'default') {
 				scheduleNonCritical(() => {
 					requestNotificationPermission().catch(() => {
 						// No-op: permission prompts are best-effort.
@@ -460,7 +461,13 @@
 			isBootstrapping = false;
 			dismissDocumentBootShell();
 			isInitialLoad = false;
-		})();
+		})().catch((error) => {
+			// Whatever went wrong, the start screen must not stay for ever.
+			console.error('[Startup] The page did not start as it should:', error);
+			isBootstrapping = false;
+			dismissDocumentBootShell();
+			isInitialLoad = false;
+		});
 
 		window.addEventListener('keydown', handleKeyDown);
 		// Another tab signed this sign-in out: what is stored is gone, so this screen must go too.

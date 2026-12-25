@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
-import { getVoiceAdmission, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
+import { getVoiceAdmission, isMutedByRoom, keepRoomMute, keptRoomMute, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import { voiceRestrictionText } from './voiceRestrictionText';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
@@ -14,7 +14,7 @@ import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, setWabidbSpatialPosition, wabidbStopRemoteVideo } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -291,6 +291,12 @@ const directRoutes = new DirectRouteTracker({
 	}
 });
 
+/** The other person of the direct call that goes on now. */
+function directCallPeer(): string | null {
+	const session = get(activeCallSessionId);
+	return session?.startsWith('direct:') ? session.slice('direct:'.length) : null;
+}
+
 function directCallCurrent(peerId: string): boolean {
 	return get(callMode) === 'direct' && get(activeCallSessionId) === directCallSessionKey(peerId);
 }
@@ -313,10 +319,13 @@ function beginDirectRoute(socket: Socket, peerId: string, plan: DirectRoutePlan,
 	noteDirectRoute(plan.primary, false, plan.primary === 'p2p' ? 'direct_agreed' : 'server_agreed');
 }
 
+/** Goes up with the end of each direct call: work for an earlier one knows by it that it is too late. */
+let directCalls = 0;
 function endDirectRoute(): void {
+	directCalls++;
 	directRoutes.end();
 	directRouteContext = null;
-	relayMoveWaits = null;
+	stopRelayWait();
 }
 
 /**
@@ -342,14 +351,79 @@ export function handleDirectRouteChange(senderId: string, route: unknown): void 
 	if (directCallCurrent(senderId)) directRoutes.peerSwitched(senderId, route);
 }
 
-/** The direct way was lost while the connection to the server was gone too: move once it is back. */
-let relayMoveWaits: string | null = null;
-function finishRelayMove(socket: Socket): void {
-	const peerId = relayMoveWaits;
-	relayMoveWaits = null;
-	if (!peerId || !directCallCurrent(peerId) || directRoutes.routeFor(peerId) !== 'wabidb') return;
-	socket.emit('call-route-change', { targetId: peerId, route: 'wabidb' });
-	void moveDirectCallToRelay(peerId, false);
+/**
+ * The way of a direct call through the server waits for the connection to the server: it was lost with
+ * the earlier one, or the direct way was lost while there was none. It gets this long to come back.
+ */
+const RELAY_WAIT_MS = 45_000;
+const RELAY_RETRY_MS = 3_000;
+type RelayWait = {
+	peerId: string;
+	socket: Socket;
+	/** The call leaves its direct way, rather than coming back to the server. */
+	moves: boolean;
+	/** The connection it is being joined over now. */
+	over: Socket | null;
+	limit: ReturnType<typeof setTimeout>;
+};
+let relayWait: RelayWait | null = null;
+
+/** Whether sound goes from browser to browser now, whatever became of the relay. */
+function directWayOpen(peerId: string): boolean {
+	return peerConnections.get(getConnectionKey(peerId, 'call'))?.pc.connectionState === 'connected';
+}
+
+function waitForRelay(peerId: string, socket: Socket, moves = false): void {
+	if (relayWait) return;
+	if (!directWayOpen(peerId)) {
+		callSessionManager.markReconnecting(directCallSessionKey(peerId));
+		connectionState.set('reconnecting');
+	}
+	const expire = () => {
+		if (directWayOpen(peerId) && relayWait) relayWait.limit = setTimeout(expire, RELAY_WAIT_MS);
+		else endLostDirectCall(peerId, 'calls.ended_no_connection');
+	};
+	relayWait = { peerId, socket, moves, over: null, limit: setTimeout(expire, RELAY_WAIT_MS) };
+}
+
+function stopRelayWait(): void {
+	clearTimeout(relayWait?.limit);
+	relayWait = null;
+}
+
+/** The connection to the server is gone, and with it the way of a direct call that goes through it. */
+function suspendDirectRelay(socket: Socket): void {
+	const peerId = directCallPeer();
+	if (!peerId) return;
+	if (!relayWait && callSessionManager.get(directCallSessionKey(peerId))?.transport !== 'wabidb') return;
+	void disconnectWabidbChannel(peerId, { notifyServer: false });
+	waitForRelay(peerId, socket);
+	if (relayWait) relayWait.over = null;
+}
+
+/** Over this connection, if a direct call waits for its way through the server. */
+function resumeDirectRelay(socket: Socket): void {
+	const wait = relayWait;
+	if (!wait || !socket.connected || wait.over === socket || serverOf(socket) !== serverOf(wait.socket)) return;
+	wait.over = socket;
+	// That the call left its direct way may have been lost with the earlier connection.
+	if (directRoutes.planFor(wait.peerId)?.primary === 'p2p') socket.emit('call-route-change', { targetId: wait.peerId, route: 'wabidb' });
+	if (wait.moves) void moveDirectCallToRelay(wait.peerId, false);
+	else void joinDirectRelay(wait.peerId, socket);
+}
+
+/** The microphone and the camera are off after this, and the other side hears of it. */
+function endLostDirectCall(peerId: string, reason: string): void {
+	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
+	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
+	if (socket) sayCallIsOver(socket, 'call-end', { participants: [peerId] });
+	handleDirectCallFailure(peerId, 'error', get(_)(reason));
+}
+
+/** The relay hears nothing of the other side any more, or that they hang up (`said`). */
+export function handleDirectPeerGone(peerId: string, said: boolean): void {
+	if (!said) endLostDirectCall(peerId, 'calls.ended_alone');
+	else if (directCallCurrent(peerId)) handleRemoteDirectCallEnded(peerId);
 }
 
 /**
@@ -359,33 +433,36 @@ function finishRelayMove(socket: Socket): void {
  */
 async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<void> {
 	const context = directRouteContext;
-	if (!context) return;
-	const { displayName } = context;
+	if (!context || !directCallCurrent(peerId)) return;
 	const socket = liveSocket(context.socket);
-	if (!socket.connected) { relayMoveWaits = directCallCurrent(peerId) ? peerId : null; return; } // finishRelayMove does it
-	const socketId = socket.id;
-	const current = () => directRouteContext === context && directCallCurrent(peerId) &&
-		directRoutes.routeFor(peerId) === 'wabidb' && socket.connected && socket.id === socketId;
-	/** The server connection went away in the middle: try once more over the next one, now or when it comes. */
-	const interrupted = () => {
-		if (directRouteContext !== context || !directCallCurrent(peerId) || directRoutes.routeFor(peerId) !== 'wabidb') return;
-		relayMoveWaits = peerId;
-		const next = liveSocket(context.socket);
-		if (next.connected && (next !== socket || next.id !== socketId)) finishRelayMove(next);
-	};
-	if (!current()) return;
+	if (!socket.connected) return waitForRelay(peerId, context.socket, true); // resumeDirectRelay does it
 	console.warn(`[Calling] Direct route unavailable (${byPeer ? 'the other side moved' : 'no direct connection'}); continuing through the server relay`);
 	cleanupPeerConnection(getConnectionKey(peerId, 'call'));
 	noteDirectRoute('wabidb', true, 'fallback_wabidb_after_p2p');
 	connectionState.set('connecting');
 	pushVoiceChannelNotice('Direct connection unavailable. This call now goes through the server.');
+	await joinDirectRelay(peerId, socket);
+}
+
+/** Connects a running direct call through the server, with the microphone and camera as they are. */
+async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
+	const call = directCalls, socketId = socket.id;
+	const sameCall = () => directCalls === call && directCallCurrent(peerId) && directRoutes.routeFor(peerId) !== 'p2p';
+	const current = () => sameCall() && socket.connected && socket.id === socketId;
+	/** The server connection went away in the middle: go on over the next one, now or when it comes. */
+	const interrupted = () => {
+		if (!sameCall()) return;
+		waitForRelay(peerId, socket);
+		resumeDirectRelay(liveSocket(socket));
+	};
 	try {
-		await connectWabidbCall(socket, peerId, displayName, undefined, peerId);
+		await connectWabidbCall(socket, peerId, directRouteContext?.displayName ?? `${brandName} User`, undefined, peerId);
 		if (!current()) return interrupted();
+		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		const stream = get(localStream);
 		const cameraTracks = stream?.getVideoTracks() ?? [];
-		if (get(isVideoOff) || cameraTracks.length === 0) return;
+		if (get(isVideoOff) || cameraTracks.length === 0 || peerConnections.has(getConnectionKey(peerId, 'call'))) return;
 		const started = wabidbVideoTransportLive(peerId) && await wabidbStartVideo(
 			'camera', new MediaStream(cameraTracks.map(track => track.clone())), peerId, current
 		).catch(() => false);
@@ -395,6 +472,17 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 		pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
 	} catch (error) {
 		if (!current()) return interrupted();
+		const wait = relayWait;
+		if (wait) {
+			// After a restart everybody comes back at once and some are refused: ask again a little later.
+			console.warn('[Calling] The relay did not let this call in yet:', error);
+			setTimeout(() => {
+				if (relayWait !== wait || wait.over !== socket) return;
+				wait.over = null;
+				resumeDirectRelay(liveSocket(socket));
+			}, RELAY_RETRY_MS);
+			return;
+		}
 		console.error('[Calling] Relay fallback failed:', error);
 		await disconnectWabidbChannel(peerId).catch(() => {});
 		if (!current()) return;
@@ -486,6 +574,7 @@ export function revokeGroupCall(channelId: string): void {
 		connectionState.set(callSessionManager.list().some(s => s.lifecycle === 'connected') ? 'connected' : 'connecting');
 	}
 	syncSpatialAudioGraph();
+	if (!get(activeCallSessionId)) giveMicrophoneBack();
 	void syncLocalAudioState();
 }
 
@@ -567,8 +656,8 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 }
 
 registerCallSocketOwner({
-	disconnected: socket => { suspendGroupCall(socket); suspendVoiceCalls(socket); },
-	initialized: async socket => { repeatDirectWords(socket); finishRelayMove(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
+	disconnected: socket => { suspendDirectRelay(socket); suspendGroupCall(socket); suspendVoiceCalls(socket); },
+	initialized: async socket => { sayWhatIsOver(socket); repeatDirectWords(socket); resumeDirectRelay(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
 });
 
 initLivekitDeps({
@@ -699,12 +788,31 @@ async function flushIceCandidateQueue(key: string): Promise<void> {
 // Peer Connection Management
 // ============================================================================
 
+const serverOf = (socket: Socket) => (socket.io as unknown as { uri?: string } | undefined)?.uri;
+
 /** The app makes a new socket at each reconnect: this is the one to the same server that works now. */
 function liveSocket(socket: Socket): Socket {
 	if (socket.connected) return socket;
 	const now = getSocket();
-	const address = (one: Socket) => (one.io as unknown as { uri?: string } | undefined)?.uri;
-	return now?.connected && address(now) === address(socket) ? now : socket;
+	return now?.connected && serverOf(now) === serverOf(socket) ? now : socket;
+}
+
+/** That a direct call is over, said while nothing was connected. The next connection to that server says it. */
+let endsUnsaid: { event: string; data: object; server: string | undefined; at: number }[] = [];
+const END_UNSAID_MS = 60_000;
+
+function sayCallIsOver(socket: Socket, event: 'call-cancel' | 'call-end', data: object): void {
+	const out = liveSocket(socket);
+	if (out.connected) out.emit(event, data);
+	else endsUnsaid.push({ event, data, server: serverOf(socket), at: Date.now() });
+}
+
+function sayWhatIsOver(socket: Socket): void {
+	const waiting = endsUnsaid;
+	endsUnsaid = [];
+	for (const { event, data, server, at } of waiting) {
+		if (server === serverOf(socket) && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
+	}
 }
 
 function stopNegotiating(state: PeerConnectionState): void {
@@ -914,6 +1022,8 @@ export function shouldSendAudioToChannel(channelId?: string): boolean {
 	if (get(isMuted)) {
 		return false;
 	}
+	// Muted in the voice room and not muted in the call taken from it.
+	if (channelId && keptRoomMute()?.muted && get(activeGroupCall)?.id !== channelId) return false;
 	return shouldTransmitToChannel(channelId);
 }
 
@@ -946,6 +1056,30 @@ async function syncLocalAudioState(): Promise<void> {
 		await Promise.allSettled(tasks);
 	}
 
+}
+
+/** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
+function giveMicrophoneToCall(): void {
+	if (activeVoiceChannelId && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
+	setMutedByRoom(false);
+	isMuted.set(false);
+	emitVoiceSelfState();
+	void syncLocalAudioState();
+}
+
+/** The call is over: the voice room it was taken from has the microphone again, with the mute of before. */
+function giveMicrophoneBack(): void {
+	const kept = keptRoomMute();
+	keepRoomMute(null);
+	if (!activeVoiceChannelId) return;
+	if (kept) {
+		setMutedByRoom(kept.byRoom);
+		// Deafened during the call: that lasts, and so does the mute that comes with it.
+		isMuted.set(kept.muted || (get(isDeafened) && get(isMuted)));
+	}
+	if (microphoneBlockedReason()) isMuted.set(true); // staff muted this person there meanwhile
+	emitVoiceSelfState();
+	void syncLocalAudioState();
 }
 
 /** How long an answer may take before the offer is sent again, and how often that is tried. */
@@ -1141,6 +1275,7 @@ function finalizeLocalCallEndState(): void {
 
 	isInCall.set(false);
 	isSharing.set(false);
+	keepRoomMute(null);
 	isMuted.set(false);
 	isDeafened.set(false);
 	isVideoOff.set(false);
@@ -1199,6 +1334,12 @@ function endDirectScreens(): void {
 	for (const [key, state] of [...peerConnections]) if (state.type !== 'call' && !state.channelId) cleanupPeerConnection(key);
 }
 
+/** The voice room a call was taken from keeps the microphone, not the camera of the call. */
+function stopCallCamera(): void {
+	const stream = get(localStream);
+	for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+}
+
 // Tears down only the DM/group call session, preserving an active primary voice
 // channel so listen-only (TeamSpeak-style) voice survives the call. Falls back
 // to a full teardown when no voice channel is running, keeping the legacy
@@ -1210,6 +1351,12 @@ function teardownCallSessionOnly(): void {
 		finalizeLocalCallEndState();
 		return;
 	}
+
+	// The voice room keeps the microphone: the way of this call through the server must not.
+	const peerId = directCallPeer();
+	if (peerId) void disconnectWabidbChannel(peerId);
+	wabidbStopVideoSource('camera');
+	stopCallCamera();
 
 	// Phase 2: end only the DM/group sessions — a surviving connected voice
 	// channel auto-inherits focus from the manager's handoff.
@@ -1265,13 +1412,12 @@ function teardownCallSessionOnly(): void {
 	// alive so listen-only voice keeps working, and transmit re-enables.
 	callMode.set('channel');
 	isInCall.set(true);
-	isMuted.set(false);
 	isVideoOff.set(true);
 	if (reopenForSurvivor) {
 		channelCallPanelOpen.set(true);
 	}
 	syncSpatialAudioGraph();
-	void syncLocalAudioState();
+	giveMicrophoneBack();
 }
 
 // ============================================================================
@@ -2034,6 +2180,7 @@ export async function leaveVoiceChannel(socket: Socket | null, channelId: string
 		activeVoiceChannel.set(null);
 	}
 	listeningVoiceChannels.update(ids => ids.filter(id => id !== channelId));
+	if (!activeVoiceChannelId && !get(listeningVoiceChannels).length) keepRoomMute(null);
 	pushVoiceChannelNotice(options.notice ?? `Left voice: ${channelId}`);
 	playCallActionSound('leave', sessionSoundOptionsFor(channelId));
 
@@ -2259,7 +2406,7 @@ export async function startCall(
 		}
 		activeGroupCall.set(null);
 		activeCallSessionId.set(directCallSessionKey(targetUserId));
-		isMuted.set(false);
+		giveMicrophoneToCall();
 		isVideoOff.set(!isVideoCall);
 		connectionState.set('signaling');
 		const requestId = `direct-${Date.now()}-${++nextDirectCallRequest}`;
@@ -2280,6 +2427,7 @@ export async function startCall(
 			routes
 		});
 
+		sayWhatIsOver(socket); // an earlier call to the same person, before this one rings
 		const scope = options.scope ?? 'unknown';
 		const fallbackToP2P = getStoredCallTransportMode() === 'p2p-only';
 		if (!fallbackToP2P) {
@@ -2306,7 +2454,7 @@ export async function startCall(
 		outgoingRingDeadline.arm(requestId, () => {
 			const pending = get(outgoingCall);
 			if (pending?.requestId !== requestId) return;
-			if (socket.connected) socket.emit('call-cancel', { targetUserId });
+			sayCallIsOver(socket, 'call-cancel', { targetUserId });
 			teardownCallSessionOnly();
 			callOfflineNotice.set(pending.status === 'ringing'
 				? noAnswerNotice(pending.username)
@@ -2340,7 +2488,8 @@ export async function startCall(
 		outgoingCall.set(null);
 		if (!activeVoiceChannelId) {
 			isInCall.set(false);
-		}
+		} else stopCallCamera();
+		giveMicrophoneBack();
 		throw error;
 	}
 }
@@ -2376,7 +2525,7 @@ async function enterEstablishedGroupCall(
 			direction: 'transmit'
 		});
 		connectionState.set('signaling');
-		isMuted.set(false);
+		giveMicrophoneToCall();
 		isVideoOff.set(!Boolean(stream?.getVideoTracks()[0]));
 		if (stream) {
 			startLocalSpeakingMonitor(stream);
@@ -2668,7 +2817,7 @@ export async function answerCall(
 				direction: 'transmit'
 			});
 			connectionState.set('signaling');
-			isMuted.set(false);
+			giveMicrophoneToCall();
 			isVideoOff.set(!isVideoCall);
 			startLocalSpeakingMonitor(stream);
 			startPerformanceGuard();
@@ -2704,7 +2853,8 @@ export async function answerCall(
 								callerId,
 							);
 						} catch (err) {
-							await disconnectWabidbCall();
+							// The voice room this call was to be taken from keeps its own connection.
+							await (activeVoiceChannelId ? disconnectWabidbChannel(callerId) : disconnectWabidbCall());
 							throw err;
 						}
 					}
@@ -2733,10 +2883,11 @@ export async function answerCall(
 			callSessionManager.setFocus(directCallSessionKey(callerId));
 		}
 
-		if (!options.channelId) socket.emit('call-answer', {
+		const out = liveSocket(socket);
+		if (!out.connected) throw new Error('The connection to the server was lost');
+		out.emit('call-answer', {
 			callerId,
 			isVideoCall,
-			channelId: options.channelId,
 			// The agreed plan travels back to the caller, who follows it too.
 			...(plan ? { route: plan.primary, fallback: plan.fallback } : {})
 		});
@@ -2747,11 +2898,15 @@ export async function answerCall(
 		return stream;
 	} catch (error) {
 		endDirectRoute();
-		if (socket.connected) socket.emit('call-reject', { callerId, reason: 'could_not_answer' });
+		const out = liveSocket(socket);
+		if (out.connected) out.emit('call-reject', { callerId, reason: 'could_not_answer' });
 		console.error('Error answering call:', error);
 		callOfflineNotice.set('Could not answer the call. Check your connection and try again.');
 		handleMediaError(error as DOMException, 'answering');
+		incomingCall.set(null);
 		activeCallSessionId.set(null);
+		callSessionManager.unregister(directCallSessionKey(callerId));
+		void disconnectWabidbChannel(callerId);
 		groupCallRingingTargets.set([]);
 		if (!activeVoiceChannelId) {
 			// Release the mic/camera acquired for the failed answer. Nulling the
@@ -2767,6 +2922,8 @@ export async function answerCall(
 			callMode.set(null);
 		} else {
 			callMode.set('channel');
+			stopCallCamera();
+			giveMicrophoneBack();
 		}
 		throw error;
 	} finally {
@@ -2790,7 +2947,7 @@ export function cancelOutgoingCall(socket: Socket) {
 		if (pending.scope === 'group' && pending.channelId) {
 			socket.emit('call-cancel', { channelId: pending.channelId });
 		} else if (pending.targetUserId) {
-			socket.emit('call-cancel', { targetUserId: pending.targetUserId });
+			sayCallIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
 		}
 	}
 	endCall(socket);
@@ -2898,6 +3055,11 @@ export function handleVoiceParticipantLeft(userId: string, channelId?: string): 
 		// socket disconnect). Scoped to channels we actually listen to so a
 		// user leaving one shared channel keeps their tiles in another.
 		wabidbStopRemoteVideo(userId, channelId);
+		// A screen from browser to browser ends here in both directions: theirs, and mine to them.
+		// An altered app of somebody who was removed would keep it open.
+		for (const [key, state] of peerConnections) {
+			if (channelId && state.channelId === channelId && state.targetId === userId) cleanupPeerConnection(key);
+		}
 	}
 	const label = resolveVoiceParticipantLabel(userId);
 	if (label) {
@@ -3022,6 +3184,7 @@ export function endCall(socket: Socket) {
 	});
 	if (endingMode === 'direct' && endingCallSessionId?.startsWith('direct:')) {
 		participantIds.add(endingCallSessionId.slice('direct:'.length));
+		wabidbSayGone(endingCallSessionId.slice('direct:'.length));
 	}
 
 	// If this is a channel voice call, explicitly leave/unsubscribe server-side.
@@ -3047,7 +3210,7 @@ export function endCall(socket: Socket) {
 	// This avoids broadcasting a fake "call ended" event when an outgoing
 	// call never connected or was rejected before peer negotiation started.
 	if ((endingMode === 'channel' || participantIds.size > 0) && endingMode !== 'group') {
-		socket.emit('call-end', {
+		sayCallIsOver(socket, 'call-end', {
 			participants: Array.from(participantIds)
 		});
 	}
@@ -3178,7 +3341,7 @@ function emitVoiceSelfState(): void {
 		const sock = getSocket?.() ?? null;
 		if (!sock) return;
 		sock.emit('voice-self-state', {
-			muted: get(isMuted),
+			muted: get(isMuted) || Boolean(keptRoomMute()?.muted),
 			deafened: get(isDeafened)
 		});
 	} catch {
@@ -3616,6 +3779,7 @@ export function cleanupAllConnections() {
 	groupCallRingingTargets.set([]);
 	isInCall.set(false);
 	isSharing.set(false);
+	keepRoomMute(null);
 	isMuted.set(false);
 	isDeafened.set(false);
 	isVideoOff.set(false);

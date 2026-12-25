@@ -2,6 +2,7 @@
  * Shared project cards: the card as the server sends it, the draft the card editor works on, and
  * the fields a save sends back. Pure, so the round trip is tested without a browser.
  */
+import { calendarDay } from './plannerBoard';
 import type { Todo, TodoStatus } from './types';
 
 export type CardPriority = Todo['priority'];
@@ -52,8 +53,17 @@ export interface CardDraft {
 	relatedTaskIds: string[];
 }
 
-const dayInput = (millis: number | null | undefined): string => (millis == null ? '' : new Date(millis).toISOString().slice(0, 10));
-const dayMillis = (day: string): number | null => (day ? new Date(`${day}T12:00:00`).getTime() : null);
+/** The day the board names on the card. The UTC day would be the day before at UTC+13, so every save there would move the date. */
+const dayInput = (millis: number | null | undefined): string => {
+	if (millis == null) return '';
+	const at = new Date(calendarDay(millis));
+	return `${String(at.getFullYear()).padStart(4, '0')}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+};
+/** Noon of the day picked. A day nobody changed keeps its stored time: noon here can be another day where a teammate lives. */
+const dayMillis = (day: string, stored?: number | null): number | null => {
+	if (stored != null && dayInput(stored) === day) return stored;
+	return day ? new Date(`${day}T12:00:00`).getTime() : null;
+};
 
 /** The draft for a card, or for a new card in `status`. */
 export function cardDraft(card: ProjectCard | null, status: TodoStatus = 'todo'): CardDraft {
@@ -76,15 +86,15 @@ export function cardDraft(card: ProjectCard | null, status: TodoStatus = 'todo')
 	};
 }
 
-/** The fields a save sends. `status` overrides the draft's (archiving keeps every other edit). */
-export function cardFields(draft: CardDraft, status: TodoStatus = draft.status) {
+/** The fields a save sends. `status` overrides the draft's (archiving keeps every other edit); `card` is the one on the board now. */
+export function cardFields(draft: CardDraft, status: TodoStatus = draft.status, card: ProjectCard | null = null) {
 	const question = draft.decisionQuestion.trim();
 	return {
 		title: draft.title.trim(),
 		description: draft.description,
 		status,
 		priority: draft.priority,
-		dueDateMillis: dayMillis(draft.dueDate),
+		dueDateMillis: dayMillis(draft.dueDate, card?.dueDateMillis),
 		assigneeUserId: draft.assigneeUserId ? Number(draft.assigneeUserId) : null,
 		notes: draft.notes,
 		checklist: draft.checklist,
@@ -93,7 +103,7 @@ export function cardFields(draft: CardDraft, status: TodoStatus = draft.status) 
 		blockedReason: draft.blockedReason.trim() || null,
 		decision:
 			draft.needsDecision && question
-				? { question, fallback: draft.decisionFallback.trim(), deadlineMillis: dayMillis(draft.decisionDeadline) }
+				? { question, fallback: draft.decisionFallback.trim(), deadlineMillis: dayMillis(draft.decisionDeadline, card?.decision?.deadlineMillis) }
 				: null
 	};
 }
