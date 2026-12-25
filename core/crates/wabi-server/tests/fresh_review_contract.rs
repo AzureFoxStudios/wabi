@@ -344,3 +344,33 @@ async fn a_late_no_on_another_device_does_not_end_the_call() {
     ben.first(&["call-rejected"]).await;
     assert!(!linked());
 }
+
+/// Who is taken out of a voice room shares no screen there any more: the others' apps are told,
+/// as after a mute.
+#[tokio::test]
+async fn whoever_is_thrown_out_of_a_voice_room_stops_sharing_there() {
+    let s = Server::start().await;
+    let voice = room(&s, "voice", ChannelKind::Voice, &[s.owner, s.anna, s.ben, s.admin]).await;
+    let (mut owner, mut anna) = (s.socket(s.owner).await, s.socket(s.anna).await);
+    let enter = json!({"channelId": voice, "requestId": "r"});
+    let answers = ["voice-channel-admitted", "voice-channel-error"];
+    assert_eq!(owner.ask("voice-channel-join", enter.clone(), &answers).await.0, "voice-channel-admitted");
+    for way in ["kick", "ban", "role"] {
+        let (event, answer) = anna.ask("voice-channel-join", enter.clone(), &answers).await;
+        assert_eq!(event, "voice-channel-admitted", "{way}: {answer}");
+        owner.drain().await;
+        match way {
+            "kick" => owner.emit("voice-channel-kick", json!({"channelId": voice, "targetUserId": user(s.anna)})).await,
+            "ban" => wabi_server::socketio::evict_channel_user(&s.state.socket_io().unwrap(), &s.state, &voice, s.anna as i64).await,
+            _ => {
+                let (status, answer) = s.call("PUT", &format!("/server-center/channel-gates/{voice}"), s.owner, json!({"minRole": "admin"})).await;
+                assert_eq!(status, StatusCode::OK, "{answer}");
+            }
+        }
+        owner.first(&["voice-channel-user-left"]).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let stopped = owner.heard("screen-share-stopped").await;
+        assert_eq!(stopped.len(), 1, "{way}: {stopped:?}");
+        assert_eq!((&stopped[0]["senderId"], &stopped[0]["channelId"]), (&json!(user(s.anna)), &json!(voice)), "{way}");
+    }
+}

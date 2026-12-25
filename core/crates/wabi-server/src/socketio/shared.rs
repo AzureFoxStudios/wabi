@@ -366,7 +366,6 @@ pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
     let Some(io) = io else { return };
     for (channel, gone) in &left {
         announce_voice_roster_evictions(&io, state, channel, gone).await;
-        stop_shares_of(&io, state, channel, &stable).await;
     }
 }
 
@@ -405,8 +404,9 @@ async fn stop_shares_of(io: &SocketIo, state: &AppState, channel_id: &str, targe
 }
 
 /// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
-/// and withdraw a channel recording the slot announced in the room so its REC
-/// badge does not outlive the eviction.
+/// end the person's browser-to-browser shares there, and withdraw a channel
+/// recording the slot announced in the room so its REC badge does not outlive
+/// the eviction.
 async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channel_id: &str, removed: &[VoiceParticipant]) {
     for participant in removed {
         emit_voice_roster(io, state, &[channel_id], None, "voice-channel-user-left", &json!({
@@ -427,6 +427,10 @@ async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channe
             }
             broadcast_recording_presence(io, &entry, false, rooms).await;
         }
+    }
+    let people: HashSet<&str> = removed.iter().map(|participant| participant.stable_id.as_str()).collect();
+    for person in people {
+        stop_shares_of(io, state, channel_id, person).await;
     }
 }
 
