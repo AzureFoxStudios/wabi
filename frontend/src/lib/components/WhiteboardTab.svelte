@@ -7,7 +7,7 @@
 		getChannelBoardId,
 		type WhiteboardPresenceUser
 	} from '$lib/whiteboard/boardTypes';
-	import { createSyncSession, boardSyncError, type SyncSession } from '$lib/whiteboard/boardSync';
+	import { createSyncSession, boardSyncError, boardSyncReady, type SyncSession } from '$lib/whiteboard/boardSync';
 	import { boardStore, boardState, policy, selection } from '$lib/whiteboard/boardStore';
 	import { composerPostingBlocked } from './chat/composerPrivacy';
 	import { boardRoleAllowsDrawing } from '$lib/whiteboard/boardRoleAccess';
@@ -70,6 +70,8 @@
 	let syncSession: SyncSession | null = null;
 	let cursorCleanupTimer: ReturnType<typeof setInterval> | null = null;
 	let syncReady = false;
+	/** How many things this person and somebody else both changed while the connection was away. */
+	let keptBoth = 0;
 	let mounted = false;
 	let activeChannelId = '';
 	let activeChannel: { id: string; name: string; type?: string } | null = null;
@@ -99,11 +101,8 @@
 	$: roleCanDraw = boardRoleAllowsDrawing($policy, $currentUser)
 		&& !composerPostingBlocked($channels.find((channel) => channel.id === channelId)?.type, $currentUser?.highestRole);
 	$: readOnly = !roleCanDraw || !isDesktopClient && (($policy?.writeAccess === 'desktop') || (!!boardSyncErrorText && boardSyncErrorText.includes('read-only')));
-	// The sync store carries real failures ("Sync failed — reload the board",
-	// conflict re-sync notices) that were previously set but never displayed
-	// anywhere (only desktop/read-only were consumed). Surface them in the
-	// banner unless they are the desktop/read-only gates (those render their
-	// own full-screen UI).
+	// The sync store carries real failures. Surface them in the banner unless they are
+	// the desktop/read-only gates (those render their own full-screen UI).
 	$: syncErrorToShow = !desktopRequired && boardSyncErrorText && !boardSyncErrorText.includes('read-only') ? boardSyncErrorText : '';
 
 	$: selectedStrokeCount = (() => {
@@ -150,6 +149,7 @@
 		presence = [];
 		remoteCursors = [];
 		syncReady = false;
+		keptBoth = 0;
 		errorMessage = '';
 	}
 
@@ -188,6 +188,9 @@
 				syncReady = true;
 				errorMessage = '';
 			},
+			onKeptBoth(count) {
+				keptBoth = count;
+			},
 			onRemoteCursor(payload) {
 				const cursor = payload.cursor as { x?: number; y?: number; username?: string; color?: string } | null;
 				if (!cursor || typeof cursor.x !== 'number' || typeof cursor.y !== 'number') return;
@@ -214,7 +217,7 @@
 				errorMessage = '';
 			},
 			onError(payload) {
-				// The line above the board says that one in words; the message only holds two numbers.
+				// That one is put right without anybody having to know.
 				if (payload.code !== 'VERSION_CONFLICT') showTransientError(payload.message || 'Whiteboard error');
 			}
 		});
@@ -408,6 +411,10 @@
 					<div class="wb-notice"><Notice title={errorMessage || syncErrorToShow || ''} ondismiss={errorMessage ? dismissError : undefined} dismissLabel={$_('wb.dismiss_error')} /></div>
 				{:else if readOnly}
 					<div class="wb-notice"><Notice tone="info" icon="lock" title={$_('wb.view_only')} /></div>
+				{:else if syncReady && !$boardSyncReady}
+					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.away')} text={$_('wb.away_text')} /></div>
+				{:else if keptBoth > 0}
+					<div class="wb-notice wb-notice--drawing"><Notice tone="info" title={$_('wb.kept_both')} text={$_('wb.kept_both_text', { values: { count: keptBoth } })} ondismiss={() => (keptBoth = 0)} dismissLabel={$_('common.dismiss')} /></div>
 				{/if}
 				<WhiteboardCanvas
 					{remoteCursors}
@@ -589,6 +596,10 @@
 		justify-items: center;
 		pointer-events: none;
 	}
+	/* Said while somebody draws: it leaves the tool's options free. */
+	.wb-notice--drawing {
+		inset-block: auto 12px;
+	}
 	.wb-notice > :global(*) {
 		background-color: var(--w-bg);
 		pointer-events: auto;
@@ -610,6 +621,9 @@
 	@container wb (max-width: 560px) {
 		.wb-notice {
 			inset-inline: 12px;
+		}
+		.wb-notice--drawing {
+			inset-block: 12px auto;
 		}
 	}
 </style>

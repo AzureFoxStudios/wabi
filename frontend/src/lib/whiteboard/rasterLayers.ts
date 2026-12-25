@@ -284,9 +284,18 @@ export function hydrateRasterLayer(layerId: string, assetUrl: string): Promise<v
 	return task;
 }
 
+/** Painted layers whose picture has not arrived, and their board. */
+const unsentLayers = new Map<string, string>();
+
+/** The connection is back: send what was painted without it. */
+export async function commitUnsentLayers(boardId: string): Promise<void> {
+	for (const [layerId, board] of [...unsentLayers]) if (board === boardId) await commitRasterLayer(boardId, layerId);
+}
+
 export async function commitRasterLayer(boardId: string, layerId: string): Promise<void> {
 	const bitmap = layerBitmaps.get(layerId);
 	if (!bitmap || !boardId) return;
+	unsentLayers.set(layerId, boardId);
 
 	let sx = 0;
 	let sy = 0;
@@ -321,6 +330,7 @@ export async function commitRasterLayer(boardId: string, layerId: string): Promi
 	const state = get(boardStore);
 	const layer = state.layers.find((candidate) => candidate.id === layerId);
 	if (!layer) return;
+	unsentLayers.delete(layerId);
 	boardStore.updateLayer(layerId, {
 		mode: 'raster',
 		assetId: upload.fileId,
@@ -337,6 +347,8 @@ export async function commitRasterLayer(boardId: string, layerId: string): Promi
 export function clearRasterLayerCache(layerId?: string): void {
 	if (layerId) layerBitmaps.delete(layerId);
 	else layerBitmaps.clear();
+	if (layerId) unsentLayers.delete(layerId);
+	else unsentLayers.clear();
 }
 
 export const RASTER_BITMAP_SIZE = { width: RASTER_WIDTH, height: RASTER_HEIGHT } as const;
