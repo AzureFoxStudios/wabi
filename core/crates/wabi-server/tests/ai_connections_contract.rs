@@ -937,7 +937,8 @@ async fn an_ai_moves_between_the_rooms_with_one_sign_in() {
 #[tokio::test]
 async fn a_bot_speaks_in_chat_only_when_a_person_calls_it() {
     let r = rooms().await;
-    let plain = r.w.say(&r.chat, r.w.member, "nothing for you here").await;
+    // Not from the member: their last message called the bot, so theirs would follow it.
+    let plain = r.w.say(&r.chat, r.w.owner, "nothing for you here").await;
     let elsewhere = r.w.room("Attic", ChannelKind::Text, &[r.w.owner, r.w.member]).await;
     let other = r.w.say(&elsewhere, r.w.member, "@codex hello").await;
     for (message, why) in [(&plain, "@-mention"), (&other, "not in this channel"), (&"none".to_string(), "not in this channel")] {
@@ -964,6 +965,28 @@ async fn a_bot_speaks_in_chat_only_when_a_person_calls_it() {
     let (status, _) = r.w.json(Method::POST, "/api/bot/unprompted", &owner, json!({"botUserId": r.bot, "channelId": r.chat, "allow": true})).await;
     assert_eq!(status, StatusCode::OK);
     r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": plain, "text": "Hi"})).await;
+}
+
+/// After a call the same person goes on without one, in that room, until they call somebody else.
+#[tokio::test]
+async fn a_person_who_called_the_bot_goes_on_without_calling_again() {
+    let r = rooms().await;
+    let answer = |room: &str, message: &str| json!({"roomId": room, "messageId": message, "text": "Soup"});
+    let next = r.w.say(&r.chat, r.w.member, "and tomorrow?").await;
+    let other_person = r.w.say(&r.chat, r.w.owner, "I would like cake").await;
+    r.tool("reply_in_chat", answer(&r.chat, &next)).await;
+    // The bot's own answer in between changes nothing.
+    let later = r.w.say(&r.chat, r.w.member, "with bread?").await;
+    r.tool("reply_in_chat", answer(&r.chat, &later)).await;
+    assert!(r.refused("reply_in_chat", &answer(&r.chat, &other_person)).await.contains("@-mention"));
+
+    let to_another = r.w.say(&r.chat, r.w.member, "@chatgpt what do you say?").await;
+    let after = r.w.say(&r.chat, r.w.member, "go on").await;
+    for message in [&to_another, &after] {
+        assert!(r.refused("reply_in_chat", &answer(&r.chat, message)).await.contains("@-mention"));
+    }
+    // What was said while the bot was called can still be answered.
+    r.tool("reply_in_chat", answer(&r.chat, &later)).await;
 }
 
 /// The overlap: open to the bot and open to the member. Everything else is one answer.
