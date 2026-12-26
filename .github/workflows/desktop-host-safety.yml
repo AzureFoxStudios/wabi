@@ -16,6 +16,12 @@ on:
       - 'frontend/src/routes/join/**'
   workflow_dispatch:
 
+# A newer push to a pull request stops the older run of this workflow for it. Any other run
+# (main, a tag, the schedule, by hand) is alone in its group, so it is never stopped or skipped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
