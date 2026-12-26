@@ -48,6 +48,9 @@ const EXCLUDED = {
 	'pwa-production-smoke.mjs': { workflow: 'build.yml' },
 	'office-workspace-browser-smoke.mjs': { workflow: 'office-workspace-checks.yml' }, // needs its Rust test host and converter
 	'office-worker-browser.mjs': { workflow: 'office-worker-resources.yml' }, // also needs Firefox and its scale fixture
+	'ai-guardrails-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
+	'paused-ai-note-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
+	'project-ai-connection-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
 	'showcase-screenshots.mjs': { reason: 'takes the showcase pictures; it is not a check of the app' },
 	'theme-token-dump.mjs': { reason: 'prints theme values for a person to read; it asserts nothing' },
 	'volunteer-boosters-field.mjs': { reason: 'a field trial that needs a configuration file naming a second machine' }
