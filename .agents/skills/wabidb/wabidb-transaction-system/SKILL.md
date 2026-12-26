@@ -102,6 +102,8 @@ migration. This completion change required no encoded-record changes.
 
 - `cargo test -p wabidb --lib`
 - `cargo test -p wabidb --features test-harness --lib tests::write_completion`
+- `cargo test -p wabidb --lib tests::fake_disk` after any change to a file write,
+  an fsync or their order (simulated power cut, Linux only)
 - `cargo test -p wabi-server --test write_visibility_contract`
 
 Use gates/acknowledgments to prove pending state rather than sleeps that make a

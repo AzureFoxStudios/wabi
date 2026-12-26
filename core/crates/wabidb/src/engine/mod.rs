@@ -35,7 +35,7 @@ use crate::projections::handler::DispatchTable;
 use crate::replication::{new_noop_transport, SyncTransport};
 use crate::sequencer::run_command::{run_command as submit_command_inner, CommitSequencer};
 use crate::sequencer::types::{CommandCommit, CommandOutcome};
-use crate::storage::fsync::fsync_dir;
+use crate::storage::fsync::{create_dir_durable, fsync_dir};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -631,9 +631,7 @@ impl WabiDbEngine {
 
         // 8. Create commit-index batcher
         let commit_index_dir = data_dir.join("global").join("commit-index");
-        tokio::fs::create_dir_all(&commit_index_dir)
-            .await
-            .map_err(WabiError::Io)?;
+        create_dir_durable(data_dir, &commit_index_dir).await?;
         let (batcher, batcher_fut) = new_batcher(commit_index_dir, None, None);
         let replication_batcher = Some(batcher.clone());
 
@@ -1148,7 +1146,7 @@ impl WabiDbEngine {
         for ((_, _, _, data), (seg_dir, seg_path, existing_len, exists)) in
             segments.iter().zip(writes)
         {
-            tokio::fs::create_dir_all(&seg_dir).await?;
+            create_dir_durable(&self.data_dir, &seg_dir).await?;
             if existing_len == data.len() {
                 continue;
             }
@@ -2639,6 +2637,12 @@ mod tests {
             .ingest_replicated_commit(first_entry.clone(), vec![first])
             .await
             .unwrap();
+        for folder in ["", "streams", "streams/channel"] {
+            assert!(
+                crate::storage::fsync::call_log::count(&replica_dir.path().join(folder)) > 0,
+                "the name of a new folder in ./{folder} was not fsynced"
+            );
+        }
         assert_eq!(replica.barrier().current(), first_entry.commit_seq);
         assert_eq!(
             replica

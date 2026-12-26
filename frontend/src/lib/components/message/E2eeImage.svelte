@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOpenedSpoiler } from './spoilerClick';
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { dropDecrypted, keepDecrypted, keptDecrypted, mediaCopiesForgotten } from '$lib/fileLinks/mediaCopies';
@@ -25,7 +26,8 @@
 	export let imgClass = '';
 	export let spoiled = false;
 	export let title: string | undefined = undefined;
-	export let onActivate: (objectUrl: string) => void = () => {};
+	/** `opened`: the picture was a spoiler and a click has already shown it. */
+	export let onActivate: (objectUrl: string, opened: boolean) => void = () => {};
 	export let onContextMenu: ((event: MouseEvent) => void) | undefined = undefined;
 
 	let objectUrl = '';
@@ -82,7 +84,7 @@
 
 	function handleClick(event: MouseEvent) {
 		if (event.button !== 0 || failed || !objectUrl) return;
-		onActivate(objectUrl);
+		onActivate(objectUrl, isOpenedSpoiler(event.currentTarget));
 	}
 </script>
 

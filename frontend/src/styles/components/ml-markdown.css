@@ -14,6 +14,25 @@
 	margin-top: 6px;
 }
 
+/* `-# words`: subtext. A <small>, so the chat rule that resets paragraph fonts leaves it small.
+   No .markdown-content, so wiki, forum and journal bodies get it too. */
+small.md-subtext {
+	display: block;
+	margin: 2px 0;
+	color: var(--w-mute);
+	font-size: 0.8em;
+	line-height: 1.4;
+}
+small.md-subtext strong {
+	color: inherit;
+}
+
+.md-timestamp {
+	padding: 0 3px;
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--w-text) 8%, transparent);
+}
+
 .markdown-content strong {
 	font-weight: 700;
 	color: var(--w-text);
