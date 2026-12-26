@@ -586,6 +586,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	onMount(() => {
 		const openDesktopSettings = (event: Event) => {
+			// Tells whoever asked that Settings opens here (settingsCommandRun.ts).
+			event.preventDefault();
 			openSettings();
 			const tab = (event as CustomEvent<{ tab?: typeof requestedSettingsTab }>).detail?.tab;
 			// Settings itself drops names it does not know (resolveSettingsRequest).

@@ -3,8 +3,8 @@ import { writable } from 'svelte/store';
 
 const ACCESSIBILITY_SETTINGS_KEY = 'accessibilitySettings';
 const INTERFACE_SCALE_STORAGE_KEY = 'accessibilityInterfaceScale';
-const MIN_INTERFACE_SCALE = 0.85;
-const MAX_INTERFACE_SCALE = 1.5;
+export const MIN_INTERFACE_SCALE = 0.85;
+export const MAX_INTERFACE_SCALE = 1.5;
 const DEFAULT_INTERFACE_SCALE = 1;
 const MIN_SATURATION = 0.6;
 const MAX_SATURATION = 1.8;

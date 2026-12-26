@@ -532,6 +532,7 @@ Sidebar, top to bottom:
 - **Notes:** row A "Notes" + "New note" icon button; row B search. List rows 44px (title + date mono). The open note edits inline with the prose style 15/26; the floating "Open workspace" bar is removed (row A has the open-in-stage button). Locality tag "Only you · this device" once in row A's subline.
 - **Wiki / Forum:** with one channel of that kind, open it directly; with several, a 40px picker using the real kind glyphs. Reading uses `.w-prose` at 15/26 inside the panel.
 - **Scratchpad** tray per §7.21. Ctrl Shift N or `/scratch` floats it over the page with the caret in it, and Ctrl Shift N puts it away again (`lib/scratchpadPanel.ts`).
+- **Settings commands** in any message box: `/settings [page]`, `/appearance [-look]`, `/appearance -background <name>`, `/font [13…22]` and `/ui size [-small … -xxbig]`. They use the stores and saves of the Settings pages, answer with a toast that has Undo, and are never sent, mistyped ones included (`lib/commands/settingsCommands.ts`). `/font` and `/ui size` both set Text size. What people change often has a command of its own, like `/density -compact`, `/sound 40`, `/language -thai` or `/mute` (`lib/commands/quickSettings.ts`); one typed alone opens its page. Passwords, sign-in, recovery, deleting and permissions get no command beyond `/settings <page>`.
 - **Stacked mode** per §7.21. Right-click and focus never swap the pinned panel (§7.22).
 
 ### 8.5 Calls (voice)

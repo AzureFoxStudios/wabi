@@ -18,6 +18,8 @@
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
 	import { getMatchingCommands, type Command } from '$lib/commands';
+	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
+	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
 	import { authSessionGeneration, getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
@@ -148,6 +150,8 @@ import type { MediaAlbum } from '$lib/api';
 	let showCommandPalette = $state(false);
 	let commandPaletteSelectedIndex = $state(0);
 	let commandPalette: CommandPalette = $state();
+	/** The arrows were used on the list, so Enter means the marked row and not the typed line. */
+	let commandRowMarked = false;
 	let showMentionSuggestions = $state(false);
 	let mentionSuggestions: MentionSuggestion[] = $state([]);
 	let sharedGameMentions: GameSelection[] = $state([]);
@@ -382,9 +386,10 @@ import type { MediaAlbum } from '$lib/api';
 			sharedGameMentions = [];
 			gameMentionsLoaded = false;
 		}
-		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
+		if (messageInput.startsWith('/')) { showCommandChoices(); showMentionSuggestions = false; }
 		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
 	}
+	function showCommandChoices(): void { showCommandPalette = getMatchingCommands(messageInput).length > 0; commandPaletteSelectedIndex = 0; commandRowMarked = false; }
 	async function loadGameMentionChoices(): Promise<void> {
 		if (gameMentionsLoading || gameMentionsLoaded) return;
 		gameMentionsLoading = true;
@@ -445,12 +450,20 @@ import type { MediaAlbum } from '$lib/api';
 			if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); void applyMentionSuggestion(mentionSelectedIndex); return; }
 			if (e.key === 'Escape') { e.preventDefault(); showMentionSuggestions = false; return; }
 		}
+		if (showCommandPalette && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) commandRowMarked = true;
+		if (showCommandPalette && e.key === 'Enter' && !e.shiftKey && !commandRowMarked && settingsCommandIsComplete(messageInput)) { e.preventDefault(); showCommandPalette = false; void handleSubmit(); return; }
 		if (showCommandPalette) { const handled = commandPalette?.handleKeyDown(e.key); if (handled) { e.preventDefault(); return; } }
 		if (e.key === 'ArrowUp' && !messageInput.trim() && !editingMessage) { e.preventDefault(); startEditingLastMessage(); }
 		else if (e.key === 'Escape') { e.preventDefault(); if (showCommandPalette) showCommandPalette = false; else if (editingMessage) cancelEdit(); }
 		else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
 	}
-	function handleCommandSelect(command: Command) { messageInput = `/${command.name} `; resetComposerEntityState(); showCommandPalette = false; textareaElement?.focus(); }
+	function handleCommandSelect(command: Command) {
+		messageInput = command.runs ? `/${command.name}` : `/${command.name} `;
+		resetComposerEntityState();
+		textareaElement?.focus();
+		if (command.runs) void handleSubmit();
+		else if (readSettingsCommand(messageInput)) showCommandChoices();
+	}
 	async function handlePaste(e: ClipboardEvent) {
 		const items = e.clipboardData?.items;
 		if (!items) return;
@@ -469,6 +482,18 @@ import type { MediaAlbum } from '$lib/api';
 		const hasFiles = selectedFiles.length > 0;
 		const hasText = Boolean(messageInput.trim());
 		if (!hasFiles && !hasText) return;
+		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
+		const settingsCommand = readSettingsCommand(messageInput);
+		if (settingsCommand) {
+			showCommandPalette = false;
+			if (explainSettingsCommand(settingsCommand)) return;
+			// The field first, so that Settings keeps the focus it takes. An edit it was typed into is dropped unsaved.
+			editingMessage = null;
+			clearAfterSend();
+			try { await runSettingsCommand(settingsCommand); }
+			catch (error) { console.error('[Command] Settings command failed:', error); showToast($_('settings_cmd.failed'), 'error'); }
+			return;
+		}
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
 			return;
