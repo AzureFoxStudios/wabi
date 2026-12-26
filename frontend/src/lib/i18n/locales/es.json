@@ -3893,6 +3893,8 @@
     "off_unconfirmed": "No se pudo avisar al servidor, así que los avisos pueden seguir llegando a este dispositivo mientras {brand} está cerrado. Inténtalo de nuevo cuando puedas conectar con el servidor."
   },
   "cch": {
+    "notify_failed": "La sala está creada, pero no se pudieron activar sus avisos. Puedes hacerlo en Ajustes → Notificaciones.",
+    "notify_me": "Avísame de lo nuevo aquí",
     "kind_text": "Texto",
     "kind_files": "Archivos del proyecto",
     "kind_welcome": "Bienvenida",
