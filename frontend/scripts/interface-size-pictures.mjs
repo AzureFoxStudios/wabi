@@ -2,6 +2,7 @@
 // /showcase demo: a browser tab on a computer, a phone, and the desktop app's window. On the way it
 // checks what breaks first when a page is zoomed: the page filling the window exactly, menus opening
 // at the pointer, and dialogs staying on the screen. Every picture is taken before a finding fails it.
+// The commands themselves are typed in settings-commands-browser-smoke.mjs, against a real server.
 //   node scripts/interface-size-pictures.mjs [folder]
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -119,7 +120,12 @@ try {
 						const box = document.querySelector('.w-menu').getBoundingClientRect();
 						return [box.left * zoom - x, box.top * zoom - y].map(Math.round);
 					}, at);
-					return away.some((gap) => Math.abs(gap) > 12) ? `${away} px away` : outside(page, '.w-menu');
+					// A menu with no room below moves up only as far as it must: then it rests on an edge of the window.
+					const rests = await page.evaluate(() => {
+						const box = document.querySelector('.w-menu').getBoundingClientRect();
+						return box.top <= 9 || box.bottom >= innerHeight - 9;
+					});
+					return Math.abs(away[0]) > 12 || (Math.abs(away[1]) > 12 && !rests) ? `${away} px away` : outside(page, '.w-menu');
 				});
 				await page.keyboard.press('Escape');
 				await check(`${name}, dragging the sidebar edge follows the pointer`, async () => {
@@ -156,22 +162,6 @@ try {
 	const rest = all.filter((one) => !alone.includes(one));
 	for (const one of alone) await picture(one);
 	await Promise.all([1, 2, 3].map(async () => { for (let one; (one = rest.shift()); ) await picture(one); }));
-
-	// Typed as somebody would type it.
-	const { context, page } = await open('tab', 'normal', 'morning');
-	await check('/UI size -XBig in the message box', async () => {
-		const box = page.locator('textarea.composer__input');
-		const said = [];
-		page.on('console', (message) => said.push(message.text()));
-		await box.click();
-		await box.pressSequentially('/UI size -XBig');
-		await box.press('Enter');
-		await page.waitForTimeout(800);
-		await page.screenshot({ path: resolve(output, 'tab-command.png'), animations: 'disabled' });
-		const { zoom } = await frame(page);
-		return zoom === '1.25' ? '' : `zoom is ${zoom}, the box holds "${await box.inputValue()}", ${said.slice(-3).join(' | ')}`;
-	});
-	await context.close();
 } finally {
 	await browser?.close();
 	server.kill('SIGTERM');
