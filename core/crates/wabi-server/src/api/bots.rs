@@ -868,6 +868,12 @@ async fn store_bot_post(
         }));
     }
 
+    // An answer by an AI wakes the devices of members who switched this room
+    // on, exactly as a message by a person does.
+    crate::socketio::spawn_channel_push(
+        state.clone(), req.channel_id.clone(), auth.user_id, sender_username.clone(),
+    );
+
     // Broadcast to all connected socket clients in the channel.
     let msg_payload = json!({
         "channelId": &req.channel_id,

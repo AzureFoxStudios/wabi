@@ -2129,3 +2129,79 @@ async fn a_guest_rings_nobody_but_may_join_a_running_group_call() {
     drain_events(&mut idle).await;
     assert!(!idle.events.iter().any(|event| event[0] == "call-incoming"), "{:?}", idle.events);
 }
+
+/// A room that is switched on wakes its members for forum threads, forum
+/// answers and posts by a bot too, never the author and never a member who
+/// left the room switched off.
+#[tokio::test]
+async fn forum_posts_and_bot_messages_wake_members_who_switched_the_room_on() {
+    use wabi_server::api::push::{woken_recently, PushKind};
+    async fn send(app: &Router, credential: &str, path: &str, body: Value) -> Value {
+        let request = Request::post(path)
+            .header("authorization", credential)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{path}: {}", String::from_utf8_lossy(&bytes));
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    async fn wait_until_woken(user: u64, channel: &str, what: &str) {
+        for _ in 0..100 {
+            if woken_recently(user as i64, PushKind::ChannelMessage, channel) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{what} never reached the push dispatcher");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut users = Vec::new();
+    for name in ["author", "wants", "switched_off", "answers_bot"] {
+        users.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let [author, wants, switched_off, bot] = users[..] else { unreachable!() };
+    *state.owner_user_id.write().await = Some(author as i64);
+    let mut rooms = Vec::new();
+    for (name, kind) in [("threads", ChannelKind::Forum), ("answers", ChannelKind::Forum), ("chat", ChannelKind::Text)] {
+        let room = state.wdb.create_channel(name, kind, author, false).await.unwrap();
+        for user in [author, wants, switched_off, bot] {
+            state.wdb.add_channel_member(&room, user, MemberRole::Member).await.unwrap();
+        }
+        rooms.push(room);
+    }
+    let [threads, answers, chat] = &rooms[..] else { unreachable!() };
+    let app = router(&state);
+    let person = format!("Bearer {}", token(&state, author));
+
+    // Written before anybody switched "answers" on, so only the answer below can wake.
+    let started = send(&app, &person, &format!("/forum/{answers}/threads"), json!({"title": "Hello", "body": "first"})).await;
+    let thread = started["postId"].as_str().or(started["post_id"].as_str()).expect("thread id").to_string();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    for user in [author, wants] {
+        register_push_device(&state, user).await;
+        state.push_store.set_push_channels(user as i64, rooms.iter().cloned().collect()).await.unwrap();
+    }
+    register_push_device(&state, switched_off).await;
+
+    send(&app, &person, &format!("/forum/{threads}/threads"), json!({"title": "New", "body": "text"})).await;
+    wait_until_woken(wants, threads, "a new thread").await;
+    send(&app, &person, &format!("/forum/{answers}/threads/{thread}/posts"), json!({"body": "answer"})).await;
+    wait_until_woken(wants, answers, "an answer in a thread").await;
+
+    let (key, _) = state.bot_registry.create(bot).await.unwrap();
+    state.bot_policy.set_unprompted(bot, chat, true).await.unwrap();
+    send(&app, &format!("Bot {key}"), "/bot/send-message", json!({"channel_id": chat, "content": "answer by a bot"})).await;
+    wait_until_woken(wants, chat, "a message by a bot").await;
+
+    for room in [threads, answers] {
+        assert!(!woken_recently(author as i64, PushKind::ChannelMessage, room), "the author was woken");
+    }
+    for room in &rooms {
+        assert!(!woken_recently(switched_off as i64, PushKind::ChannelMessage, room), "a room that is off woke somebody");
+    }
+}
