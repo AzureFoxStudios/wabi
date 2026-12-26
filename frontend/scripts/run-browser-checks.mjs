@@ -38,6 +38,7 @@ const EXCLUDED = {
 	'dm-call-route-handshake-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'e2ee-default-end-to-end.mjs': { workflow: 'core-browser-smokes.yml' },
 	'e2ee-dm-open-speed-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
+	'interface-size-pictures.mjs': { workflow: 'interface-size.yml' },
 	'login-entry-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'privacy-labels-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'public-route-boot-smoke.mjs': { workflow: 'core-browser-smokes.yml' },

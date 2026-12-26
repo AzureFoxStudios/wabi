@@ -1,0 +1,25 @@
+/*
+ * One percent of the window, in the page's own pixels. --ui-window is 1 unless a browser tab is
+ * grown with CSS zoom (lib/uiSize.ts). scripts/ui-size-css.ts sends every 100dvh, 90vw … here.
+ */
+:root {
+	--ui-window: 1;
+	--ui-vw: calc(1vw / var(--ui-window));
+	--ui-vh: calc(1vh / var(--ui-window));
+	--ui-dvw: var(--ui-vw);
+	--ui-dvh: var(--ui-vh);
+	--ui-svh: var(--ui-vh);
+	--ui-lvh: var(--ui-vh);
+	--ui-svw: var(--ui-vw);
+	--ui-lvw: var(--ui-vw);
+}
+@supports (height: 1dvh) {
+	:root {
+		--ui-dvw: calc(1dvw / var(--ui-window));
+		--ui-dvh: calc(1dvh / var(--ui-window));
+		--ui-svh: calc(1svh / var(--ui-window));
+		--ui-lvh: calc(1lvh / var(--ui-window));
+		--ui-svw: calc(1svw / var(--ui-window));
+		--ui-lvw: calc(1lvw / var(--ui-window));
+	}
+}

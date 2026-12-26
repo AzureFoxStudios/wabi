@@ -18,7 +18,7 @@ const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', i
 const cacheDir = mkdtempSync(join(tmpdir(), 'wabi-storage-boundary-vite-'));
 const server = await createServer({
   root, configFile: false, cacheDir, resolve: { alias: { $lib: root + 'src/lib' } },
-  optimizeDeps: { include: ['svelte', 'svelte/store', 'svelte-i18n'] },
+  optimizeDeps: { include: ['svelte', 'svelte/store', 'svelte-i18n', '@tauri-apps/api/core'] },
   server: { host: '127.0.0.1', port: 0, open: false, fs: { allow: [root] } },
   plugins: [svelte({ configFile: false }), {
     name: 'storage-boundary-browser', enforce: 'pre',

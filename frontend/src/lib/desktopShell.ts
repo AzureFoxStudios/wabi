@@ -8,7 +8,9 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type DesktopAction =
 	| 'settings' | 'quit' | 'minimize' | 'hide' | 'fullscreen' | 'logs' | 'about'
-	| 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'zoom-level';
+	| 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'zoom-level'
+	/** An exact size in percent (uiSize.ts). */
+	| `zoom-to-${number}`;
 
 export type UpdateState =
 	| { kind: 'idle' }

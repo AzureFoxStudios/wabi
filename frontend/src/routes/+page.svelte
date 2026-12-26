@@ -39,6 +39,7 @@
 	import { authStore } from '$lib/authStore';
 	import { getSetupStatus, getApiBase } from '$lib/api';
 	import { initializeAccessibilitySettings } from '$lib/accessibility';
+	import { startUiSize } from '$lib/uiSize';
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
@@ -65,6 +66,7 @@
 	// Apply layout-affecting accessibility preferences before first render to avoid CLS.
 	if (typeof window !== 'undefined') {
 		initializeAccessibilitySettings();
+		startUiSize();
 		initializeAnimationPassSettings();
 	}
 

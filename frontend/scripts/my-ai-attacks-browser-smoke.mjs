@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openSettings } from './smoke-shell.mjs';
+import { openSettings, runInPage } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const { api, server } = app;
@@ -156,7 +156,7 @@ try {
 
 	await attack('signing out of another saved server does not end this page', async () => {
 		await check();
-		await page.evaluate(async () => (await import('/src/lib/authSession.ts')).clearAuthSession('http://127.0.0.1:9'));
+		await runInPage(page, async () => (await import('/src/lib/authSession.ts')).clearAuthSession('http://127.0.0.1:9'));
 		await page.waitForTimeout(300);
 		assert.equal(await mine.getByText('Your sign-in has ended.').count(), 0, 'it says that the sign-in here has ended');
 	});
@@ -176,7 +176,7 @@ try {
 		await card.getByRole('switch', { name: 'Other people in its rooms' }).click();
 		await mine.getByRole('button', { name: 'Check again' }).click();
 		await page.waitForTimeout(300);
-		const become = (person) => page.evaluate(async ({ person }) => {
+		const become = (person) => runInPage(page, async ({ person }) => {
 			const auth = await import('/src/lib/authSession.ts'), { setRefreshToken } = await import('/src/lib/api/authRefresh.ts'), { currentUser } = await import('/src/lib/socket.ts');
 			auth.setAuthToken(person.token, person.origin);
 			setRefreshToken(person.refresh, person.origin);

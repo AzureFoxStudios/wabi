@@ -1,10 +1,16 @@
 import { brandName } from '$lib/branding';
+import { QUICK_SETTINGS, QUICK_WORDS, quickSetting, type QuickVerb } from '$lib/commands/quickSettings';
+import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 
 export interface Command {
 	name: string;
 	description: string;
 	usage: string;
 	aliases?: string[];
+	/** A choice after a command's name, as the list shows it ("-joker"). */
+	choice?: string;
+	/** Picking this row runs it; without it the row is only filled in. */
+	runs?: boolean;
 	execute?: (args: string[], flags: Record<string, boolean | string>) => void;
 }
 
@@ -188,7 +194,33 @@ export const COMMANDS: Command[] = [
 		execute: () => {
 			void import('$lib/scratchpadPanel').then(({ openScratchpad }) => openScratchpad());
 		}
-	}
+	},
+	{
+		name: 'settings',
+		description: 'Open Settings, or one of its pages',
+		usage: '/settings [page]'
+	},
+	{
+		name: 'appearance',
+		description: 'Change how Wabi looks on your screen',
+		usage: '/appearance [-joker]',
+		aliases: ['theme', 'appearence', 'apperance']
+	},
+	{
+		name: 'font',
+		description: 'Set the size of message text',
+		usage: '/font [16]'
+	},
+	{
+		name: 'ui',
+		description: 'Make all text bigger or smaller',
+		usage: '/ui size [-xbig]'
+	},
+	...(Object.keys(QUICK_SETTINGS) as QuickVerb[]).map((name): Command => {
+		const { about, example, also } = quickSetting(name);
+		return { name, description: about, usage: `/${name} [${example}]`, ...(also ? { aliases: also } : {}) };
+	}),
+	...Object.entries(QUICK_WORDS).map(([name, { about }]): Command => ({ name, description: about, usage: `/${name}`, runs: true }))
 ];
 
 export interface ParsedCommand {
@@ -269,6 +301,9 @@ export function parseCommand(input: string): ParsedCommand {
 
 export function getMatchingCommands(input: string): Command[] {
 	if (!input.startsWith('/')) return [];
+
+	const choices = settingsCommandChoices(input);
+	if (choices) return choices;
 
 	const commandName = input.slice(1).toLowerCase();
 	return COMMANDS.filter(

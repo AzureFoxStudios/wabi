@@ -3,8 +3,8 @@ import { writable } from 'svelte/store';
 
 const ACCESSIBILITY_SETTINGS_KEY = 'accessibilitySettings';
 const INTERFACE_SCALE_STORAGE_KEY = 'accessibilityInterfaceScale';
-const MIN_INTERFACE_SCALE = 0.85;
-const MAX_INTERFACE_SCALE = 1.5;
+export const MIN_INTERFACE_SCALE = 0.85;
+export const MAX_INTERFACE_SCALE = 1.5;
 const DEFAULT_INTERFACE_SCALE = 1;
 const MIN_SATURATION = 0.6;
 const MAX_SATURATION = 1.8;
@@ -189,6 +189,14 @@ export function applyInterfaceScale(scale: number): void {
 	document.documentElement.style.setProperty('--app-font-scale', String(clamped));
 }
 
+/** Interface size (uiSize.ts) may have to add to the text on a small screen, so it sets the text once it runs. */
+let textSizeListener: ((scale: number) => void) | null = null;
+export function onTextSizeChange(listener: (scale: number) => void): () => void {
+	textSizeListener = listener;
+	listener(getStoredAccessibilitySettings().interfaceScale);
+	return () => { textSizeListener = null; };
+}
+
 export function setStoredInterfaceScale(scale: number): number {
 	if (!browser) return DEFAULT_INTERFACE_SCALE;
 	const clamped = clampInterfaceScale(scale);
@@ -203,7 +211,8 @@ export function applyAccessibilitySettings(settings: AccessibilitySettings): voi
 	if (!browser) return;
 	currentSettings = normalizeSettings(settings);
 	const root = document.documentElement;
-	applyInterfaceScale(currentSettings.interfaceScale);
+	if (textSizeListener) textSizeListener(currentSettings.interfaceScale);
+	else applyInterfaceScale(currentSettings.interfaceScale);
 	root.style.setProperty('--app-saturation', String(currentSettings.saturation));
 	root.style.setProperty('--app-contrast', String(currentSettings.contrast));
 	root.setAttribute('data-reduce-motion', currentSettings.reducedMotion ? 'true' : 'false');
