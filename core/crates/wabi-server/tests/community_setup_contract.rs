@@ -598,7 +598,9 @@ async fn new_members_are_told_to_wait_and_staff_see_who_does() {
     let (admin, moderator, late) = (s.person("admin").await, s.person("moderator").await, s.person("late").await);
     s.rank(admin, "Admin").await;
     s.rank(moderator, "Moderator").await;
-    s.state.wdb.create_user("helper-bot", None, "dummy-bot-hash").await.unwrap();
+    // A bot is known by its key, not by its account; a new server has one.
+    let bot = s.state.wdb.create_user("helper-bot", None, "dummy-bot-hash").await.unwrap();
+    s.state.bot_registry.create(bot).await.unwrap();
     let guest = s.guest("visitor").await;
     for (who, waits) in [(s.token(early, false), true), (s.token(late, false), true), (s.token(admin, false), false),
         (s.token(moderator, false), false), (s.token(s.owner, false), false), (s.token(guest, true), false)] {
@@ -613,7 +615,7 @@ async fn new_members_are_told_to_wait_and_staff_see_who_does() {
     let names = |list: &Value| list["members"].as_array().unwrap().iter().map(|one| one["username"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     let (_, list) = s.call(admin, "GET", waiting, &Value::Null).await;
     assert!(names(&list).starts_with(&["early".to_owned(), "late".to_owned()]), "{list}");
-    assert!(!names(&list).iter().any(|name| ["owner", "admin", "moderator", "visitor"].contains(&name.as_str())), "{list}");
+    assert!(!names(&list).iter().any(|name| ["owner", "admin", "moderator", "visitor", "helper-bot"].contains(&name.as_str())), "{list}");
     s.give(early, &["M1/1"]).await;
     assert_eq!(told(&s.token(early, false)).await, json!(false));
     let (_, list) = s.call(admin, "GET", waiting, &Value::Null).await;

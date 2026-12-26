@@ -1843,7 +1843,7 @@ async fn get_waiting_members(State(state): State<Arc<AppState>>, headers: Header
         for user in users {
             let id = user.user_id as i64;
             if !user.is_active || user.is_bot || user.password_hash.is_empty() || with_role.contains(&id)
-                || blacklist.is_user_banned(id).await.is_some() || is_staff(&state, id).await { continue; }
+                || state.is_bot_user(user.user_id).await || blacklist.is_user_banned(id).await.is_some() || is_staff(&state, id).await { continue; }
             waiting.push((user.created_at_micros, id, user.username, user.handle));
         }
         waiting.sort();
@@ -1858,7 +1858,8 @@ async fn get_waiting_members(State(state): State<Arc<AppState>>, headers: Header
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PutWaitingInput { on: bool }
 
-async fn put_waiting_members(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(input): Json<PutWaitingInput>) -> Response {
+/// `_auth` turns a caller without an account away before the body is read.
+async fn put_waiting_members(State(state): State<Arc<AppState>>, _auth: AuthUser, headers: HeaderMap, Json(input): Json<PutWaitingInput>) -> Response {
     if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
     let mut guard = state.server_center.write().await;
     let before = std::mem::replace(&mut guard.data.wait_for_role, input.on);

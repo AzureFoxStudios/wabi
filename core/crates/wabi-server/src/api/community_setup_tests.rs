@@ -45,7 +45,7 @@ fn person(id: u64) -> AuthUser {
 }
 
 fn blueprint() -> Value {
-    json!({ "version": 1, "name": "Workshop",
+    json!({ "version": 1, "name": "Workshop", "newMembersWait": true,
         "roles": [{ "key": "paint", "name": "Paint", "hidden": true }, { "key": "wood", "name": "Wood", "hidden": true }],
         "rooms": [
             { "key": "news", "kind": "text", "name": "News", "access": { "who": "everyone" } },
@@ -111,6 +111,7 @@ async fn finished_right(state: &Arc<AppState>, people: &People, when: &str) {
     let now = server_center::access_now(state).await;
     assert_eq!(now.roles.iter().map(|role| role.name.as_str()).collect::<Vec<_>>(), ["Paint", "Wood"], "{when}");
     assert_eq!((now.min_roles.len(), now.listed_roles.len()), (1, 4), "{when}");
+    assert!(now.wait_for_role, "{when}");
     let journal = state.community_setups.journal().unwrap();
     assert!(journal.running.is_none() && journal.finished.len() == 1, "{when}");
     for channel in &channels {
@@ -186,7 +187,7 @@ async fn cut_off_anywhere_it_can_be_taken_back() {
         for channel in left.iter().filter(|channel| !["Before", "News"].contains(&channel.name.as_str())) {
             assert!(now.min_roles.contains_key(&channel.channel_id) || now.listed_roles.contains_key(&channel.channel_id), "cut at {cut}: {}", channel.name);
         }
-        if left.len() == 1 { assert!(now.roles.is_empty(), "cut at {cut}: roles are left"); }
+        if left.len() == 1 { assert!(now.roles.is_empty() && !now.wait_for_role, "cut at {cut}: roles are left"); }
         // And the server can be set up again when nothing is in the way.
         if now.roles.is_empty() {
             let input = ApplyInput { blueprint: blueprint(), digest: agreed(&state, people.owner).await };
