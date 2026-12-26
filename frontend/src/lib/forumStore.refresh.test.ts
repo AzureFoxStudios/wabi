@@ -4,6 +4,7 @@ let respond: (url: string, init?: RequestInit) => Promise<Response>;
 mock.module('$lib/authSession', () => ({ getAuthToken: () => 'fixture-token', onAuthSessionCleared: () => () => {} }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://fixture.invalid' }));
 mock.module('./api/channelAccess', () => ({ fetchChannel: (_channel: string, url: string, init?: RequestInit) => respond(url, init) }));
+mock.module('./fileLinks/uploadLinkStore', () => ({ signUploadUrl: (url: string) => url }));
 mock.module('./groupAccess', () => ({ groupMembership: { realm: () => {}, onContextChanged: () => () => {}, onRevoked: () => () => {} } }));
 const { createForumWorkspace } = await import('./forumStore');
 

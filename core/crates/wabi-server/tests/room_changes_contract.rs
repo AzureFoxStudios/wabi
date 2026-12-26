@@ -303,6 +303,55 @@ async fn a_reader_is_told_of_every_change_a_person_makes() {
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
     w.state.wdb.delete_item(&album, &item, w.member).await.unwrap();
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
+    // Arranging an album stores several items in one go: one announcement.
+    let mut items = Vec::new();
+    for name in ["a.png", "b.png", "c.png"] {
+        items.push(w.state.wdb.add_item(&album, &format!("/uploads/{name}"), name, None, Some(9), Some("image/png"), w.member).await.unwrap());
+        reader.changes_until(&w.gallery).await;
+    }
+    w.state.wdb.arrange_album(&album, &[items[2].clone(), items[0].clone(), items[1].clone()], w.member).await.unwrap();
+    assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
+    w.change_the_square().await;
+    assert_eq!(reader.changes_until(&w.square).await, [changed(&w.square, "forum")], "arranging was announced once");
+}
+
+/// Announcing takes the same locks as writers, sign-ins and changes of who may
+/// open a room. In another order any two of them could wait for each other for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_writers_sign_ins_and_access_changes_at_once_all_finish() {
+    let w = Arc::new(world().await);
+    let mut reader = w.connect(w.reader).await;
+    let mut work = tokio::task::JoinSet::new();
+    for turn in 0..12u32 {
+        let v = w.clone();
+        work.spawn(async move {
+            let path = format!("/api/forum/{}/threads", v.forum);
+            v.call(&v.person(v.member), Method::POST, &path, json!({"title": format!("t{turn}"), "body": "x"})).await;
+        });
+        let v = w.clone();
+        work.spawn(async move {
+            let path = format!("/api/wiki/{}/pages", v.wiki);
+            v.call(&v.person(v.owner), Method::POST, &path, json!({"title": format!("p{turn}"), "body": "x"})).await;
+        });
+        let v = w.clone();
+        work.spawn(async move {
+            let path = format!("/api/server-center/channel-gates/{}", v.forum);
+            let role = if turn % 2 == 0 { "moderator" } else { "member" };
+            v.call(&v.person(v.owner), Method::PUT, &path, json!({"minRole": role})).await;
+        });
+        let v = w.clone();
+        work.spawn(async move {
+            let list = v.state.get_blacklist().await.unwrap();
+            list.restrict_channel(&v.wiki, v.outsider as i64, "test", None).await.unwrap();
+            Client::try_connect(&v.app, &v.token(v.outsider, false)).await;
+        });
+    }
+    tokio::time::timeout(Duration::from_secs(60), async { while let Some(done) = work.join_next().await { done.unwrap() } })
+        .await
+        .expect("some of them wait for each other");
+    // And announcements still go out.
+    w.change_the_square().await;
+    tokio::time::timeout(Duration::from_secs(30), reader.changes_until(&w.square)).await.expect("announcing stopped");
 }
 
 #[tokio::test]
