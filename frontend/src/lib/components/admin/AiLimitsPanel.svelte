@@ -26,7 +26,8 @@
 	});
 	onMount(() => onAuthSessionCleared(() => { limits = null; }));
 
-	const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+	/** With the date when a weekday alone could mean today or a week from now. */
+	const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', ...(Math.abs(at - Date.now()) > 72_000_000 ? { day: 'numeric', month: 'short' } : {}) });
 	function title(window: AiLimitWindow): string {
 		const { key, hours, model } = limitWindow(window);
 		const name = key === 'other' ? '' : $_(`ai_limits.${key}`, { values: { hours } });
