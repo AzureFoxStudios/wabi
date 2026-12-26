@@ -34,7 +34,7 @@ use crate::error::Result;
 use crate::state::AppState;
 use crate::upload_registry::UploadKind;
 
-const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 
 /// Upload session state — stored in-memory for the lifetime of the server process.
 #[derive(Debug, Clone)]
@@ -48,6 +48,8 @@ pub struct UploadSession {
     pub channel_id: String,
     /// The file is for an album of the room, so the room's album rule decides.
     pub for_album: bool,
+    /// Only this member may publish an upload staged by their MCP connection.
+    gallery_member: Option<i64>,
     pub uploaded_bytes: u64,
     pub upload_token: String,
     /// Absolute path to the temp file while upload is in progress
@@ -87,21 +89,21 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// Init upload request
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InitUploadRequest {
-    upload_id: Option<String>,
-    file_name: String,
-    file_size: u64,
-    mime_type: String,
-    channel_id: String,
+pub(super) struct InitUploadRequest {
+    pub(super) upload_id: Option<String>,
+    pub(super) file_name: String,
+    pub(super) file_size: u64,
+    pub(super) mime_type: String,
+    pub(super) channel_id: String,
     /// The file will become an album item of `channel_id`.
     #[serde(default)]
-    for_album: bool,
+    pub(super) for_album: bool,
 }
 
 /// Init upload response
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct InitUploadResponse {
+pub(super) struct InitUploadResponse {
     upload_id: String,
     upload_token: String,
     uploaded_bytes: u64,
@@ -178,18 +180,27 @@ async fn init_upload(
     State(state): State<Arc<AppState>>,
     Json(req): Json<InitUploadRequest>,
 ) -> Result<Json<InitUploadResponse>> {
+    Ok(Json(start_upload(&state, &auth, req, None).await?))
+}
+
+pub(super) async fn start_upload(
+    state: &AppState,
+    auth: &AuthUser,
+    req: InitUploadRequest,
+    gallery_member: Option<i64>,
+) -> Result<InitUploadResponse> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
     if !req.channel_id.is_empty() {
-        let channel = crate::channel_access::require_participation(&state, auth.user_id, &req.channel_id).await?;
+        let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
         // Before any session, temp file or log line exists: a conversation that
         // is encrypted or pending accepts only client-encrypted opaque files.
         // An album file is readable by design and follows the album rule instead.
         if req.for_album {
-            drop(crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?);
+            drop(crate::api::e2ee::admit_album_write(state, &channel, auth.user_id).await?);
         } else {
-            drop(crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &req.file_name, &req.mime_type).await?);
+            drop(crate::api::e2ee::admit_channel_upload(state, &channel, auth.user_id, &req.file_name, &req.mime_type).await?);
         }
     }
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
@@ -206,7 +217,7 @@ async fn init_upload(
         {
             // WS-3a: when resuming, require the caller owns the session.
             // Mismatch ⇒ 404 (do not confirm the session's existence).
-            if session.uploader_id != Some(auth.user_id) {
+            if session.uploader_id != Some(auth.user_id) || session.gallery_member != gallery_member {
                 return Err(anyhow::anyhow!("Upload session not found").into());
             }
             tracing::info!(
@@ -214,14 +225,14 @@ async fn init_upload(
                 upload_id,
                 session.uploaded_bytes
             );
-            return Ok(Json(InitUploadResponse {
+            return Ok(InitUploadResponse {
                 upload_id: session.upload_id.clone(),
                 upload_token: session.upload_token.clone(),
                 uploaded_bytes: session.uploaded_bytes,
                 completed: false,
                 file_url: None,
                 attachment_storage: None,
-            }));
+            });
         }
         tracing::info!("Upload session {} not found, starting fresh", upload_id);
     }
@@ -253,6 +264,7 @@ async fn init_upload(
         mime_type: req.mime_type.clone(),
         channel_id: req.channel_id.clone(),
         for_album: req.for_album,
+        gallery_member,
         uploaded_bytes: 0,
         upload_token: upload_token.clone(),
         temp_path: temp_path.clone(),
@@ -276,14 +288,14 @@ async fn init_upload(
         temp_path
     );
 
-    Ok(Json(InitUploadResponse {
+    Ok(InitUploadResponse {
         upload_id,
         upload_token,
         uploaded_bytes: 0,
         completed: false,
         file_url: None,
         attachment_storage: None,
-    }))
+    })
 }
 
 /// Chunk upload query params
@@ -433,44 +445,80 @@ async fn complete_upload(
     auth: AuthUser,
     Json(req): Json<CompleteUploadRequest>,
 ) -> Result<Json<CompleteUploadResponse>> {
-    // Verify the token before touching the file or session state.
-    let session = {
-        let sessions = state.upload_state.sessions.read().await;
-        let s = sessions
-            .get(&req.upload_id)
-            .ok_or_else(|| anyhow::anyhow!("Upload session not found"))?
-            .clone();
-        if s.upload_token != req.upload_token {
-            return Err(anyhow::anyhow!("Invalid upload token").into());
-        }
-        if s.uploader_id != Some(auth.user_id) {
-            return Err(anyhow::anyhow!("Upload session not found").into());
-        }
-        s
-    };
+    let session = completable_session(&state, &auth, &req, None).await?;
     let _gate = session.write_gate.lock().await;
     auth.refuse_paused_bot(&state).await?;
-    let session = {
-        let sessions = state.upload_state.sessions.read().await;
-        sessions
-            .get(&req.upload_id)
-            .filter(|current| {
-                current.upload_token == req.upload_token
-                    && current.uploader_id == Some(auth.user_id)
-            })
-            .ok_or_else(|| anyhow::anyhow!("Upload session not found"))?
-            .clone()
-    };
+    let session = completable_session(&state, &auth, &req, None).await?;
+    let result = finalize_upload(&state, &auth, &session).await?;
+    forget_completed_upload(&state, &session).await;
+    Ok(Json(result))
+}
+
+async fn completable_session(
+    state: &AppState,
+    auth: &AuthUser,
+    req: &CompleteUploadRequest,
+    gallery_member: Option<i64>,
+) -> Result<UploadSession> {
+    let sessions = state.upload_state.sessions.read().await;
+    let session = sessions.get(&req.upload_id).filter(|session| {
+        session.uploader_id == Some(auth.user_id)
+            && session.gallery_member == gallery_member
+    }).ok_or_else(|| crate::error::AppError::NotFound("Upload session not found".into()))?;
+    if session.upload_token != req.upload_token {
+        return Err(crate::error::AppError::Forbidden("Invalid upload token".into()));
+    }
+    Ok(session.clone())
+}
+
+pub(super) async fn publish_gallery_upload(
+    state: &AppState,
+    auth: &AuthUser,
+    member: i64,
+    channel_id: &str,
+    upload_id: String,
+    upload_token: String,
+    caption: Option<&str>,
+) -> Result<serde_json::Value> {
+    let req = CompleteUploadRequest { upload_id, upload_token };
+    let session = completable_session(state, auth, &req, Some(member)).await?;
+    if session.channel_id != channel_id {
+        return Err(crate::error::AppError::NotFound("Upload session not found".into()));
+    }
+
+    let _gate = session.write_gate.lock().await;
+    let session = completable_session(state, auth, &req, Some(member)).await?;
+    let file = finalize_upload(state, auth, &session).await?;
+    let item = super::albums::publish_gallery_image(
+        state, auth, channel_id,
+        super::albums::AddItemPayload {
+            attachment_url: file.file_url,
+            attachment_name: file.file_name,
+            attachment_size: Some(file.file_size as i64),
+            attachment_mime: Some(session.mime_type.clone()),
+            message_id: None,
+            caption: caption.map(str::to_owned),
+        },
+    ).await?;
+    forget_completed_upload(state, &session).await;
+    Ok(item)
+}
+
+async fn finalize_upload(
+    state: &AppState,
+    auth: &AuthUser,
+    session: &UploadSession,
+) -> Result<CompleteUploadResponse> {
     if !session.channel_id.is_empty() {
-        let channel = crate::channel_access::require_participation(&state, auth.user_id, &session.channel_id)
+        let channel = crate::channel_access::require_participation(state, auth.user_id, &session.channel_id)
             .await?;
         // The room may have become encrypted since init: re-check before the
         // name is recorded or the bytes are published.
         if session.for_album {
-            drop(crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?);
+            drop(crate::api::e2ee::admit_album_write(state, &channel, auth.user_id).await?);
         } else {
             drop(
-                crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &session.file_name, &session.mime_type)
+                crate::api::e2ee::admit_channel_upload(state, &channel, auth.user_id, &session.file_name, &session.mime_type)
                     .await?,
             );
         }
@@ -492,7 +540,19 @@ async fn complete_upload(
     let final_name = format!("{}{}", session.upload_id, session.extension);
     let final_path = PathBuf::from(&state.config.uploads_dir).join(&final_name);
 
-    if tokio::fs::try_exists(&session.temp_path).await? {
+    let staged = tokio::fs::try_exists(&session.temp_path).await?;
+    if session.gallery_member.is_some() {
+        use tokio::io::AsyncReadExt;
+        let path = if staged { &session.temp_path } else { &final_path };
+        let mut signature = [0; 12];
+        File::open(path).await?.read_exact(&mut signature).await
+            .map_err(|_| crate::error::AppError::BadRequest("The upload is not a supported image".into()))?;
+        if sniff_background_mime(&signature) != Some(&session.mime_type) {
+            return Err(crate::error::AppError::BadRequest("The uploaded image does not match its declared media type".into()));
+        }
+    }
+
+    if staged {
         let file = OpenOptions::new()
             .write(true)
             .open(&session.temp_path)
@@ -564,12 +624,6 @@ async fn complete_upload(
     }
     crate::upload_registry::sync_upload_directory(&PathBuf::from(&state.config.uploads_dir))
         .await?;
-    state
-        .upload_state
-        .sessions
-        .write()
-        .await
-        .remove(&req.upload_id);
     tracing::info!(
         "Completed upload: {} -> {:?} ({} bytes)",
         session.file_name,
@@ -577,9 +631,9 @@ async fn complete_upload(
         session.uploaded_bytes
     );
 
-    Ok(Json(CompleteUploadResponse {
+    Ok(CompleteUploadResponse {
         file_url: format!("/uploads/{}", final_name),
-        file_name: session.file_name,
+        file_name: session.file_name.clone(),
         file_size: session.uploaded_bytes,
         attachment_storage: Some(AttachmentStorageMeta {
             scheme: "wabi-storage-v1".to_string(),
@@ -589,7 +643,11 @@ async fn complete_upload(
             stored_size: session.uploaded_bytes,
             at_rest_encrypted: false,
         }),
-    }))
+    })
+}
+
+async fn forget_completed_upload(state: &AppState, session: &UploadSession) {
+    state.upload_state.sessions.write().await.remove(&session.upload_id);
 }
 
 /// Upload group avatar — POST /api/upload/group-avatar
