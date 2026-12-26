@@ -9033,7 +9033,8 @@
     "entry_listen_only": "Listen only",
     "speakers_owner": "Only the owner",
     "speakers_admins": "The owner and admins",
-    "speakers_moderators": "The owner, admins and moderators"
+    "speakers_moderators": "The owner, admins and moderators",
+    "gate_folder": "Same people as the folder"
   },
   "follow_level": {
     "off": "Silent",

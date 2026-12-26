@@ -24,7 +24,7 @@ Rules:
 - An account has one vote on a forum post (on the audit branch only). All AI accounts of one member together count as one more, and in a human space no AI vote counts.
   - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot. A role that staff give can be **hidden** (branch `claude/community-blueprints` only): its name and holders are then shown only to its holders and to moderators, admins and the owner.
-- A **folder** can need a role or a staff minimum too (same branch). That decides who sees the folder and its name. It is not passed on to the rooms in it: each room keeps its own.
+- A **folder** can need a role or a staff minimum too (same branch). That decides who sees the folder and its name. Each room keeps its own: a new room takes over the folder's when it is made there, and nothing after that passes it on.
 - A server has at most 256 listed roles and a person holds at most 64 (16 and 16 before that branch).
 
 ## Admins can act on other admins

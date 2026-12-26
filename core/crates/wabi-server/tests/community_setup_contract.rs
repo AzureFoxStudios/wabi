@@ -644,3 +644,70 @@ async fn the_first_owner_chooses_how_long_messages_are_kept() {
     // Nobody else chooses it this way.
     assert_eq!(s.sign_up_from(SCHOOL_WIFI, "nok", json!({ "defaultRetention": "live" })).await.0, StatusCode::BAD_REQUEST);
 }
+
+// ─── Rooms made by hand in a closed folder ─────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_room_added_to_a_closed_folder_is_for_the_same_people_from_its_first_moment() {
+    let s = Server::start().await;
+    s.build(&blueprint("school")).await;
+    let places_now = s.places().await;
+    let id = |place: &str| places_now[place].0.clone();
+    let (pupil, other, admin) = (s.person("pupil").await, s.person("other").await, s.person("admin").await);
+    s.give(pupil, &["M1/1"]).await;
+    s.give(other, &["M1/2"]).await;
+    s.rank(admin, "Admin").await;
+    // Somebody from another class looks all the time.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let (s, stop, credential) = (s.clone(), stop.clone(), s.token(other, false));
+        tokio::spawn(async move {
+            let mut seen = BTreeSet::new();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) { seen.extend(s.sees(&credential).await); }
+            seen
+        })
+    };
+    let make = async |name: &str, parent: &str, more: Value| {
+        let mut body = json!({ "name": name, "parent_id": parent });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let (status, room) = s.call(admin, "POST", "/channels", &body).await;
+        assert_eq!(status, StatusCode::OK, "{room}");
+        room
+    };
+    let class_folder = id("M1 > M1/1");
+    for (name, kind) in [("Trip", "text"), ("Talk", "voice"), ("Notes", "wiki"), ("Questions", "forum"), ("Photos", "gallery")] {
+        make(name, &class_folder, json!({ "channel_type": kind })).await;
+    }
+    // A folder in it has no gate of its own; what is made there still belongs to the class.
+    let inner = make("Term 2", &class_folder, json!({ "channel_type": "category" })).await;
+    make("Exams", inner["id"].as_str().unwrap(), json!({})).await;
+    // Said on purpose: another choice holds.
+    make("For staff", &class_folder, json!({ "min_role": "moderator" })).await;
+    make("Open day", &class_folder, json!({ "folder_access": false })).await;
+    // In a folder for members, and outside of folders.
+    make("Lost and found", &id("M1"), json!({})).await;
+    make("Lounge", "", json!({})).await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let seen_meanwhile = watcher.await.unwrap();
+
+    let new_ones = |seen: BTreeSet<String>| seen.into_iter().filter(|place| !places_now.contains_key(place)).map(|place| place.rsplit(" > ").next().unwrap().to_owned()).collect::<BTreeSet<_>>();
+    let set = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(new_ones(s.sees(&s.token(pupil, false)).await), set(&["Trip", "Talk", "Notes", "Questions", "Photos", "Term 2", "Exams", "Open day", "Lost and found", "Lounge"]));
+    let others = set(&["Open day", "Lost and found", "Lounge"]);
+    assert_eq!(new_ones(s.sees(&s.token(other, false)).await), others);
+    assert!(new_ones(seen_meanwhile.clone()).is_subset(&others), "open for a moment: {seen_meanwhile:?}");
+    assert_eq!(new_ones(s.sees(&s.token(s.guest("visitor").await, true)).await), set(&["Open day", "Lounge"]), "a guest is no member");
+    let made = s.places().await;
+    for name in ["Trip", "Notes", "Term 2 > Exams", "For staff"] {
+        let place = format!("M1 > M1/1 > {name}");
+        let (room, kind) = made[&place].clone();
+        cannot_reach(&s, "a pupil of another class", &s.token(other, false), &place, &room, kind).await;
+    }
+    // The roles screen of before must not save over it.
+    let (_, roles) = s.call(s.owner, "GET", "/server-center/community-roles", &Value::Null).await;
+    assert_eq!(roles["channelRoles"][&made["M1 > M1/1 > Trip"].0], roles["channelRoles"][&class_folder]);
+    let revision = roles["revision"].as_u64().unwrap();
+    make("Later", &class_folder, json!({})).await;
+    let (status, _) = s.call(s.owner, "PUT", "/server-center/community-roles", &json!({ "expectedRevision": revision, "roles": roles["roles"], "channelRoles": roles["channelRoles"] })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}

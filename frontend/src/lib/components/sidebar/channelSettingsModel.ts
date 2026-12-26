@@ -86,6 +86,12 @@ export function retentionOptions(t: Translate): SelectOption[] {
 /** The hint a read-only row adds for members who cannot change it. */
 
 /** Who may open an ordinary room (the server's channel gate). Same words as Admin › Channels. */
+/** For a new room in a folder: '' takes over who may open the folder, 'open' is everybody on purpose. */
+export function newRoomGateOptions(t: Translate, inFolder: boolean): SelectOption[] {
+	const own = gateOptions(t);
+	return inFolder ? [{ value: '', label: t('chset_model.gate_folder') }, { ...own[0], value: 'open' }, ...own.slice(1)] : own;
+}
+
 export function gateOptions(t: Translate): SelectOption[] {
 	return [
 	{ value: '', label: t('chset_model.gate_all') },

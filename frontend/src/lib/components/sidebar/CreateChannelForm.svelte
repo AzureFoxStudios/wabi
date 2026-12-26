@@ -17,7 +17,7 @@
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
-	import { gateOptions, hasChannelGate } from './channelSettingsModel';
+	import { hasChannelGate, newRoomGateOptions } from './channelSettingsModel';
 
 	export let showCreateInput: boolean;
 	export let newChannelName: string;
@@ -54,6 +54,9 @@
 	export let onSubmit: () => void | Promise<void>;
 	export let onCancel: () => void = () => {};
 	export let canCreate = false;
+
+	/** In a folder that is there already, a room starts for the same people as the folder. */
+	$: inFolder = newChannelType !== 'category' && folderChoice !== 'none' && folderChoice !== '__new__';
 
 	let inputEl: HTMLInputElement | null = null;
 
@@ -204,7 +207,7 @@
 		{#if hasChannelGate(newChannelType)}
 			<div class="create-gap">
 				<span class="w-label">{$_('channel_access.col_who')}</span>
-				<Select options={gateOptions($_)} value={minRole} ariaLabel={$_('channel_access.col_who')} onchange={onMinRoleChange} />
+				<Select options={newRoomGateOptions($_, inFolder)} value={!inFolder && minRole === 'open' ? '' : minRole} ariaLabel={$_('channel_access.col_who')} onchange={onMinRoleChange} />
 			</div>
 			{#if canMarkAi}
 				<div class="create-gap">

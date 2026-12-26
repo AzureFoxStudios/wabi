@@ -25,7 +25,8 @@ Whoever wrote the blueprint gets no power by it. An AI needs no connection to th
 
 - `kind`: `folder`, `text`, `voice`, `announcement`, `forum`, `wiki`, `gallery`, `planning`.
 - `access.who`: `everyone` (guests too), `members`, `role` (with `role`), `moderators`, `admins`. Moderators and above open every room that needs a role.
-- `access` is needed at the top level. A room in a folder without it takes the folder's. That is worked out once, when the blueprint is checked: each room is saved with a gate of its own. Rooms made by hand in such a folder later do **not** take it.
+- `access` is needed at the top level. A room in a folder without it takes the folder's. That is worked out once, when the blueprint is checked: each room is saved with a gate of its own.
+- A room made by hand in a closed folder takes the folder's gate from its first moment on, unless the admin chooses somebody else, or "All signed-in accounts" on purpose (`folder_access: false`). In a folder without a gate, the next closed folder around it counts. It is taken over once: changing the folder's gate later, or moving a room into the folder, does **not** change the room.
 - A folder's own access says who sees the folder and its name.
 - A field that is not in the format is refused, so a misspelt `access` cannot make an open room.
 - `newMembersWait` (optional, at the top): new members are told that staff still give them a role. See "Coming in".

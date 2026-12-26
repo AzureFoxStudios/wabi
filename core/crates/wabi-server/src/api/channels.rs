@@ -181,12 +181,18 @@ struct CreateChannelRequest {
     /// The lowest role that may open the room, from its first moment on. None: everybody.
     #[serde(default)]
     min_role: Option<String>,
+    /// A room without a lowest role of its own is for the same people as the folder it
+    /// is made in. False: somebody chose on purpose that everybody may open it.
+    #[serde(default = "yes")]
+    folder_access: bool,
     /// Its own mark as a human or an AI space, from its first moment on.
     #[serde(default)]
     ai_space: Option<SpaceMode>,
     #[serde(flatten)]
     parent: CreateChannelParentCompat,
 }
+
+fn yes() -> bool { true }
 
 #[derive(Debug, Default, Deserialize)]
 struct CreateChannelParentCompat {
@@ -407,6 +413,21 @@ async fn set_channel_retention(
     Ok(Json(serde_json::json!({ "channelId": id, "retention": retention })))
 }
 
+/// The folders a new room stands in, the nearest first. A voice room is no folder:
+/// what is inside it follows it already.
+async fn folders_around(state: &AppState, parent: Option<&str>) -> Result<Vec<String>> {
+    let (mut around, mut next) = (Vec::new(), parent.map(str::to_owned));
+    while let Some(id) = next {
+        // A loop in the parents ends the walk.
+        if around.contains(&id) { break; }
+        let Some(folder) = state.wdb.get_channel(&id).await? else { break };
+        if folder.channel_kind != wabidb::domain::ChannelKind::Category { break; }
+        around.push(id);
+        next = folder.parent_id;
+    }
+    Ok(around)
+}
+
 async fn create_channel(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -473,22 +494,26 @@ async fn create_channel(
     // voice room is never outside it, not even for a moment.
     let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
     let (name_stored, parent_stored) = (name.clone(), new_parent.clone());
-    let channel_id = {
+    let (channel_id, min_role) = {
         // Deleting a room waits for this, so the parent is still there when the
         // new room is stored.
         let membership = state.membership_gate.clone().read_owned().await;
         if let Some(parent) = new_parent.as_deref() {
             // A private chat answers like a room that does not exist.
-            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind)) {
+            // One that a community set-up has not finished is not there for anybody yet.
+            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind) && !crate::community_setup::is_unfinished(&parent)) {
                 return Err(AppError::BadRequest("The room or folder to put this in does not exist".into()));
             }
         }
+        let folders = if req.folder_access && min_role.is_none() && super::server_center::can_be_gated(channel_kind) {
+            folders_around(&state, new_parent.as_deref()).await?
+        } else { Vec::new() };
         let (making, actor, min_role) = (state.clone(), auth.user_id, min_role.map(str::to_owned));
         // In a task of its own: when the caller hangs up in the middle, the room
         // must not stay without its role.
         state.instance_operations.spawn(async move {
             let _membership = membership;
-            super::server_center::make_room(&making, actor, min_role.as_deref(), req.ai_space, |wdb| async move {
+            super::server_center::make_room(&making, actor, min_role.as_deref(), &folders, req.ai_space, |wdb| async move {
                 wdb.create_channel_with_parent(&name_stored, channel_kind, actor as u64, req.force_spoiler, parent_stored.as_deref()).await
             }).await
         }).await.map_err(|_| AppError::Internal("The room could not be made".into()))??
@@ -569,7 +594,7 @@ async fn create_channel(
         force_spoiler: req.force_spoiler,
         asset_storage,
         ai_refused,
-        min_role: min_role.map(str::to_owned),
+        min_role,
         ai_space: req.ai_space,
         joined: None,
     }))

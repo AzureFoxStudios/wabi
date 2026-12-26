@@ -37,7 +37,8 @@ export async function createChannelApi(
 			// (folder placement never worked since 573ddee).
 			...(parent ? { parent_id: parent } : {}),
 			...(aiAccess ? { ai_access: true } : {}),
-			...(access?.minRole ? { min_role: access.minRole } : {}),
+			// 'open' is everybody on purpose; without a choice the server takes the folder's.
+			...(access?.minRole === 'open' ? { folder_access: false } : access?.minRole ? { min_role: access.minRole } : {}),
 			...(access?.aiSpace ? { ai_space: access.aiSpace } : {})
 		})
 	});

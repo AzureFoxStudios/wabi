@@ -291,3 +291,11 @@ describe('listen-only speaker choices', () => {
 		expect(build).toContain('next.entryMode = tempEntryMode');
 	});
 });
+
+test('a new room in a folder starts for the same people, and everybody is a choice of its own', async () => {
+	const { gateOptions, newRoomGateOptions } = await import('$lib/components/sidebar/channelSettingsModel');
+	const words = (key: string) => key;
+	expect(newRoomGateOptions(words, false)).toEqual(gateOptions(words));
+	expect(newRoomGateOptions(words, true).map((option) => option.value)).toEqual(['', 'open', 'member', 'moderator', 'admin']);
+	expect(newRoomGateOptions(words, true)[0].label).toBe('chset_model.gate_folder');
+});

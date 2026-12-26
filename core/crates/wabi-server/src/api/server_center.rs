@@ -745,18 +745,30 @@ pub(super) fn can_be_gated(kind: wabidb::domain::ChannelKind) -> bool {
 /// here from before the room is there until both are saved, so nobody sees the
 /// room without them. When one cannot be saved, there is no room. The caller
 /// has checked the choices and holds the membership gate for reading.
+/// `folders` are the folders the room stands in, the nearest first: the room is
+/// for the same people as the first of them that is closed to some. It is empty
+/// when somebody said who the room is for. Answers the room and its lowest role.
 pub(super) async fn make_room<F, Fut>(
-    state: &AppState, actor: i64, min_role: Option<&str>, ai_space: Option<crate::ai_spaces::SpaceMode>, make: F,
-) -> Result<String, crate::error::AppError>
+    state: &AppState, actor: i64, min_role: Option<&str>, folders: &[String], ai_space: Option<crate::ai_spaces::SpaceMode>, make: F,
+) -> Result<(String, Option<String>), crate::error::AppError>
 where F: FnOnce(Arc<crate::adapter::WdbAdapter>) -> Fut, Fut: std::future::Future<Output = wabidb::error::Result<String>> {
-    if min_role.is_none() && ai_space.is_none() { return Ok(make(state.wdb.clone()).await?); }
+    if min_role.is_none() && ai_space.is_none() && folders.is_empty() { return Ok((make(state.wdb.clone()).await?, None)); }
     let mut store = state.server_center.write().await;
+    let closed = folders.iter().find(|folder| store.data.channel_min_roles.contains_key(*folder) || store.data.channel_community_roles.contains_key(*folder));
+    let min_role = min_role.map(str::to_owned).or_else(|| closed.and_then(|folder| store.data.channel_min_roles.get(folder)).cloned());
+    let listed_role = closed.and_then(|folder| store.data.channel_community_roles.get(folder)).cloned();
+    if listed_role.is_some() && store.data.channel_community_roles.len() >= MAX_ROLE_ROOMS {
+        return Err(crate::error::AppError::BadRequest("Too many rooms ask for a role already".into()));
+    }
     let room = make(state.wdb.clone()).await?;
     let not_saved = async {
-        if let Some(role) = min_role {
-            store.data.channel_min_roles.insert(room.clone(), role.into());
-            store.persist().map_err(|error| error.to_string())?;
+        if let Some(role) = &min_role { store.data.channel_min_roles.insert(room.clone(), role.clone()); }
+        if let Some(role) = &listed_role {
+            store.data.channel_community_roles.insert(room.clone(), role.clone());
+            // An older role editor must not save over it.
+            store.data.community_roles_revision = store.data.community_roles_revision.saturating_add(1);
         }
+        if min_role.is_some() || listed_role.is_some() { store.persist().map_err(|error| error.to_string())?; }
         if let Some(mode) = ai_space {
             let channel = state.wdb.get_channel(&room).await.map_err(|error| error.to_string())?.ok_or("the room is not there")?;
             let (parents, now) = (crate::ai_spaces::voice_parents(state, &channel).await, crate::ai_spaces::now_micros());
@@ -767,13 +779,14 @@ where F: FnOnce(Arc<crate::adapter::WdbAdapter>) -> Fut, Fut: std::future::Futur
         }
         Ok::<(), String>(())
     }.await;
-    let Err(error) = not_saved else { return Ok(room) };
+    let Err(error) = not_saved else { return Ok((room, min_role)) };
     tracing::error!(%error, "a new room was taken back: who may open it could not be saved");
     // Not shown to anybody meanwhile. The role stays in the way if this fails too.
     if let Err(cleanup) = state.wdb.delete_channel(&room, actor as u64).await {
         tracing::error!(%room, %cleanup, "a room whose role could not be saved could not be removed");
+        store.data.channel_community_roles.remove(&room);
         store.data.channel_min_roles.insert(room, "admin".into());
-    } else if store.data.channel_min_roles.remove(&room).is_some() {
+    } else if [store.data.channel_min_roles.remove(&room), store.data.channel_community_roles.remove(&room)].iter().any(Option::is_some) {
         if let Err(error) = store.persist() { tracing::warn!(%error, "the role of a room that was not made stays in the settings file"); }
     }
     Err(crate::error::AppError::ServiceUnavailable("Who may open the room could not be saved, so it was not made".into()))
