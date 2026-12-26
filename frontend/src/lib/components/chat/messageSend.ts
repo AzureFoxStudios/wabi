@@ -1,4 +1,5 @@
 import type { Emoji, User } from '$lib/socket';
+import { standardEmoji } from '$lib/emojiShortcodes';
 
 export interface ProcessedText {
 	text: string;
@@ -80,7 +81,9 @@ export function detectMessageKind(
 	const emojiMatch = trimmed.match(/^:(\w+):$/);
 	if (emojiMatch) {
 		const name = emojiMatch[1];
-		const emoji = emojis.find((e) => e.name === name);
+		// A standard name is text, also when a sticker is called the same. An emoji goes before a sticker.
+		const named = standardEmoji(name) ? [] : emojis.filter((e) => e.name === name);
+		const emoji = named.find((e) => (e.type || 'emoji') === 'emoji') ?? named[0];
 		if (emoji) {
 			return { type: 'emoji', emojiUrl: emoji.url, emojiName: emoji.name };
 		}
