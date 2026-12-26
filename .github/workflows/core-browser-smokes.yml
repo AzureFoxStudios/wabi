@@ -4,9 +4,10 @@ name: Core Browser Smokes
 # labels, DM calls, shared conversation notes, channel access and local storage boundaries.
 # They used to have no workflow at all, so a UI change broke most of them unseen.
 #
-# The first two jobs name the core smokes one by one. The third runs every other browser check
-# in frontend/scripts through run-browser-checks.mjs, which includes a new script by itself;
-# its EXCLUDED list says which scripts it leaves out and why.
+# `harness` and `authority` name the core smokes one by one. `standalone` runs every other browser
+# check in frontend/scripts through run-browser-checks.mjs, which includes a new script by itself;
+# its EXCLUDED list says which scripts it leaves out and why. It shares them out over several
+# machines. `server` builds the app and the Authority once for all of them.
 on:
   pull_request:
     branches: [main]
@@ -77,10 +78,15 @@ jobs:
         working-directory: frontend
         run: xvfb-run -a node scripts/public-route-boot-smoke.mjs
 
-  authority:
-    name: Disposable Authority + real app smokes
+  server:
+    name: Build the app and a disposable Authority
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    env:
+      # The build identity check compares this stamp in the app and in the Authority.
+      WABI_SOURCE_REVISION: ${{ github.sha }}
+      # Debug details would make the program several times larger to hand over. No check reads them.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -102,6 +108,50 @@ jobs:
         working-directory: frontend
         run: npm ci --no-audit --no-fund
 
+      # Some checks open the app the Authority itself serves, so this one embeds the real build.
+      - name: Build static frontend
+        working-directory: frontend
+        run: STATIC_BUILD=1 npm run build
+
+      - name: Build disposable Authority
+        run: cargo build --locked -p wabi-server --bin wabi-server
+
+      # A debug Authority reads frontend/build from the disk, so both go along. An archive,
+      # because an artifact forgets that a file may be started.
+      - name: Pack them for the checks
+        run: tar --zstd -cf browser-check-build.tar.zst target/debug/wabi-server frontend/build
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-check-build
+          path: browser-check-build.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  authority:
+    name: Disposable Authority + real app smokes
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WABI_SOURCE_REVISION: ${{ github.sha }} # the same stamp as the Authority
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.4'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
       - name: Generate SvelteKit config
         working-directory: frontend
         run: npx svelte-kit sync
@@ -110,12 +160,12 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      # The smokes serve the app from Vite against a disposable Authority, so the
-      # embedded SPA is not needed; rust_embed only requires the directory to exist.
-      - name: Build disposable Authority
-        run: |
-          mkdir -p frontend/build
-          cargo build --locked -p wabi-server --bin wabi-server
+      # The smokes serve the app from Vite against this Authority.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: browser-check-build
+      - name: Unpack the app and the Authority
+        run: tar -xf browser-check-build.tar.zst
 
       - name: Experimental encryption by default (two accounts, ciphertext at rest)
         working-directory: frontend
@@ -187,20 +237,19 @@ jobs:
 
   standalone:
     name: Every other browser check
+    needs: server
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # The build identity check compares this stamp in the app and in the Authority.
-      WABI_SOURCE_REVISION: ${{ github.sha }}
+      WABI_SOURCE_REVISION: ${{ github.sha }} # the same stamp as the Authority
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-
-      # Keep this version in sync with rust-toolchain.toml. The
-      # dtolnay/rust-toolchain action does not accept a toolchain-file input.
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
 
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -225,14 +274,12 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      # Some checks open the app the Authority itself serves, so this one embeds the real build.
-      - name: Build static frontend
-        working-directory: frontend
-        run: STATIC_BUILD=1 npm run build
-
-      - name: Build disposable Authority
-        run: cargo build --locked -p wabi-server --bin wabi-server
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: browser-check-build
+      - name: Unpack the app and the Authority
+        run: tar -xf browser-check-build.tar.zst
 
       - name: Browser checks
         working-directory: frontend
-        run: node scripts/run-browser-checks.mjs --jobs 2
+        run: node scripts/run-browser-checks.mjs --jobs 2 --part ${{ matrix.part }}/${{ strategy.job-total }}

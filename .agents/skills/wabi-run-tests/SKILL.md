@@ -111,7 +111,8 @@ bun run check                 # svelte-kit sync && svelte-check
   `READER_CHROMIUM_PATH`): check the script header.
   `node scripts/run-browser-checks.mjs [name …]` (from `frontend/`)
   sets them all, gives each script its own display, runs a few at a time and
-  prints a failing script's output; `--list` shows what it runs and what it leaves out and why. It needs
+  prints a failing script's output; `--list` shows what it runs and what it leaves out and why, and
+  `--part 2/4` runs one of the four parts that CI shares out over machines. It needs
   `target/debug/wabi-server` (or `WABI_SMOKE_SERVER_BINARY`) with the static
   frontend embedded, both built with the same `WABI_SOURCE_REVISION`.
 
