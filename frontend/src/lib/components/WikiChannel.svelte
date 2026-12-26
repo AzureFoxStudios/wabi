@@ -432,9 +432,6 @@
 		}
 	}
 
-	// Not while a page is written here: the page underneath must stay the one the writing began with,
-	// or a save would take away somebody else's change without a word.
-
 	async function handleSaveEdit() {
 		if (!effectiveChannel || !selectedPage || saveState === 'saving') return;
 		if (!editTitle.trim()) {
