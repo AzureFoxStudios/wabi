@@ -4,6 +4,7 @@
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import type { KanbanColumn, Todo, TodoStatus } from '$lib/business/types';
 	import type { BurnRevision } from '$lib/business/projectBurndown';
 	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
@@ -12,6 +13,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
+	import NewCardStack from './NewCardStack.svelte';
 	import ProjectBurndown from './ProjectBurndown.svelte';
 	import ProjectCardDialog from './ProjectCardDialog.svelte';
 	import ProjectMap from './ProjectMap.svelte';
@@ -45,6 +47,10 @@
 	let requestEpoch = 0;
 	let showScrapped = false;
 	let currentUserId: number | null = null;
+	let board: HTMLElement;
+	let server = '';
+	let tracker: ProjectCardQueue | null = null;
+	let batch: CardBatch | null = null;
 
 	$: visibleTasks = tasks.filter(task => !task.isArchived && task.status !== 'archived');
 	$: visibleColumns = columns.filter(column => column.id !== 'scrapped' || showScrapped);
@@ -76,48 +82,94 @@
 	function path(taskId = ''): string {
 		return `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/tasks${taskId ? `/${encodeURIComponent(taskId)}` : ''}`;
 	}
+	// ProjectWorkspace keys the board by channel. A sign-out or server change
+	// can also retire a visit while its requests are still in flight.
+	function resetVisit(): void {
+		requestEpoch++;
+		tracker = null;
+		batch = null;
+		server = '';
+		currentUserId = null;
+		tasks = []; members = []; history = [];
+		modalOpen = false; editing = null;
+	}
+	function currentVisit(owner: ProjectCardQueue | null): boolean {
+		return owner === tracker && server === getServerUrl() && currentUserId === getStoredDbUserId(server);
+	}
 	async function loadMembers(): Promise<void> {
+		const owner = tracker;
 		try {
 			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/members`, { headers: headers() });
 			if (!response.ok) return;
 			const data = await response.json();
-			members = Array.isArray(data.members) ? data.members : [];
+			if (currentVisit(owner)) members = Array.isArray(data.members) ? data.members : [];
 		} catch { /* Board access errors are reported by load(). */ }
 	}
 	async function load(): Promise<void> {
+		const origin = getServerUrl();
+		const user = getStoredDbUserId(origin);
+		if (server !== origin || user !== currentUserId) {
+			resetVisit();
+			server = origin;
+			currentUserId = user;
+			if (user != null) tracker = new ProjectCardQueue(origin, user, channelId);
+			void loadMembers();
+		}
+		const owner = tracker;
 		const epoch = ++requestEpoch;
 		try {
 			const response = await fetchChannel(channelId, path(), { headers: headers() });
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
 			const data = await response.json();
-			if (epoch !== requestEpoch) return;
-			tasks = Array.isArray(data.tasks) ? data.tasks : [];
+			if (epoch !== requestEpoch || !currentVisit(owner)) return;
+			if (!Array.isArray(data.tasks)) throw new Error($_('spb.load_failed'));
+			tasks = data.tasks;
+			const update = owner?.observe(tasks);
+			if (update) {
+				batch = update;
+				// A new member may have joined since the board opened.
+				const arrivals = new Set(update.added);
+				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
+			}
 			void loadHistory();
 			error = '';
 		} catch (cause) {
-			if (epoch !== requestEpoch) return;
+			if (epoch !== requestEpoch || !currentVisit(owner)) return;
 			tasks = [];
 			error = cause instanceof Error ? cause.message : $_('spb.load_failed');
 		} finally {
 			if (epoch === requestEpoch) loading = false;
 		}
 	}
+	/** Only the cards that were in the stack: what still waited behind it comes up now. */
+	function dismissCards(ids: string[]): void {
+		const queue = tracker?.dismiss(ids) ?? [];
+		batch = queue.length ? { queue, added: [], transient: false, slam: false } : null;
+	}
 	onMount(() => {
-		currentUserId = getStoredDbUserId();
 		void load();
-		void loadMembers();
 		const poll = setInterval(() => { if (!saving && !modalOpen && document.visibilityState === 'visible') void load(); }, 5000);
-		const stopAuth = onAuthSessionCleared(() => { requestEpoch++; tasks = []; members = []; history = []; currentUserId = null; error = $_('spb.sign_in_view'); });
-		return () => { clearInterval(poll); stopAuth(); handleDragEnd(); requestEpoch++; };
+		const stopAuth = onAuthSessionCleared((origin) => {
+			if (origin !== server) return;
+			resetVisit();
+			error = $_('spb.sign_in_view');
+		});
+		return () => { clearInterval(poll); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
 
 	async function loadHistory(): Promise<void> {
-        try {
-            const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/history`, { headers: headers() });
-            if (!response.ok) throw new Error($_('spb.history_failed'));
-            const data = await response.json(); history = data.history ?? []; historyError = '';
-        } catch (cause) { history = []; historyError = cause instanceof Error ? cause.message : $_('spb.history_failed'); }
-    }
+		const owner = tracker;
+		try {
+			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/history`, { headers: headers() });
+			if (!response.ok) throw new Error($_('spb.history_failed'));
+			const data = await response.json();
+			if (!currentVisit(owner)) return;
+			history = data.history ?? []; historyError = '';
+		} catch (cause) {
+			if (!currentVisit(owner)) return;
+			history = []; historyError = cause instanceof Error ? cause.message : $_('spb.history_failed');
+		}
+	}
 	function openAddModal(column: TodoStatus): void {
 		void loadMembers();
 		editing = null;
@@ -137,14 +189,19 @@
 	}
 	function closeCard(): void { modalOpen = false; error = ''; }
 	async function write(task: ProjectCard | null, body: Record<string, unknown>): Promise<boolean> {
+		const owner = tracker;
+		// An earlier poll must not announce our own card before the POST receipt.
+		if (!task) requestEpoch++;
 		saving = true;
 		try {
 			const response = await fetchChannel(channelId, path(task?.taskId), {
 				method: task ? 'PUT' : 'POST', headers: headers(), body: JSON.stringify(body)
 			});
+			if (!currentVisit(owner)) return false;
 			if (!response.ok) {
 				if (response.status === 409) {
 					await load();
+					if (!currentVisit(owner)) return false;
 					const current = task ? tasks.find(item => item.taskId === task.taskId) : null;
 					if (modalOpen && current) editing = current;
 					throw new Error(current
@@ -153,10 +210,16 @@
 				}
 				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));
 			}
+			if (!task && owner) {
+				const receipt = await response.json();
+				if (!currentVisit(owner)) return false;
+				owner.createdHere(receipt.taskId);
+			}
 			await load();
-			error = '';
+			if (!currentVisit(owner)) return false;
 			return true;
 		} catch (cause) {
+			if (!currentVisit(owner)) return false;
 			error = cause instanceof Error ? cause.message : $_('spb.save_failed');
 			return false;
 		} finally { saving = false; }
@@ -209,9 +272,9 @@
         } catch (cause) { await load(); error=cause instanceof Error?cause.message:$_('spb.claim_failed'); }
         finally { saving=false; }
     }
-	function getAssigneeName(id: number | undefined): string {
+	function getAssigneeName(id: number | undefined, roster = members): string {
 		if (!id) return '';
-		const member = members.find(item => item.id === id);
+		const member = roster.find(item => item.id === id);
 		return member ? `${member.name}${member.isBot ? $_('spb.bot_suffix') : ''}` : $_('project_schedule.member_id', { values: { id } });
 	}
 	function readOverview(): boolean {
@@ -229,7 +292,8 @@
 	}
 </script>
 
-<section class="shared-project-board" aria-label={$_('spb.aria_plan')}>
+<div class="board-frame">
+<section class="shared-project-board" bind:this={board} tabindex="-1" aria-label={$_('spb.aria_plan')}>
 	<LoadLine active={loading} label={$_('spb.loading_board')} class="board-load" />
 	<div class="board-tools">
 		<p class="board-summary" aria-label={$_('spb.board_progress')}>
@@ -269,6 +333,14 @@
 		</div>
 	{/if}
 </section>
+{#key tracker}
+	<NewCardStack {batch} tasks={visibleTasks} {columns}
+		creatorName={(id) => getAssigneeName(id, members)}
+		onOpen={(id) => handleCardClick({ id })}
+		onExit={() => board.focus({ preventScroll: true })}
+		onDismiss={dismissCards} />
+{/key}
+</div>
 
 {#if modalOpen}
 	{#key editing?.taskId ?? createOperationId}
@@ -278,7 +350,9 @@
 
 <style>
 	/* One page that scrolls: the tools row stays, the overview and the lanes move under it. */
-	.shared-project-board { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; background: var(--w-bg); color: var(--w-text); }
+	.board-frame { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+	.shared-project-board { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; background: var(--w-bg); color: var(--w-text); }
+	.shared-project-board:focus { outline: none; }
 	.shared-project-board > :global(*) { flex-shrink: 0; }
 	.shared-project-board > :global(.board-load) { position: absolute; inset: 0 0 auto; }
 	.board-tools { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; box-sizing: border-box; min-height: 52px; padding: 10px var(--w-gutter); background: var(--w-bg); }
