@@ -4,6 +4,7 @@ import { channels } from '$lib/channelStore';
 import { get } from 'svelte/store';
 import { searchObjectRefs, slugify, type ObjectRefKind } from '$lib/objectRefRegistry';
 import { searchCodeFiles, type ReferenceSection } from '$lib/referenceSources';
+import { isBookFile } from '$lib/bookFile';
 import { codeReferenceText } from '$lib/codeReferences';
 import type { MentionSuggestion } from './types';
 import type { GameSelection } from '$lib/games/model';
@@ -33,26 +34,28 @@ const OBJECT_KIND_BY_NS: Record<string, ObjectRefKind> = {
 const NS_BY_OBJECT_KIND = { forum_post: 'f', wiki_page: 'w', gallery_work: 'g' } as const;
 
 /** `^`, `^gui`, `^w/gui` or `^c/#project/src/a` right before the cursor. Not the one in 2^10. */
-const REFERENCE_AT_CARET = /(?:^|[\s(\[{>"'])\^(?:([fwgmc])\/)?(\S*)$/;
+const REFERENCE_AT_CARET = /(?:^|[\s(\[{>"'])\^(?:([fwgmcb])\/)?(\S*)$/;
 
 /** The kinds of room whose contents are needed for what is being typed. */
 export function referenceSectionsNeeded(beforeCaret: string): ReferenceSection[] {
 	const typed = REFERENCE_AT_CARET.exec(beforeCaret);
 	if (!typed) return [];
+	// A book is a PDF or EPUB among the project files or in a gallery.
+	if (typed[1] === 'b') return ['c', 'g'];
 	if (typed[1]) return typed[1] === 'm' ? [] : [typed[1] as ReferenceSection];
 	return typed[2] ? ['w', 'f', 'g'] : [];
 }
 
 function referenceMenu(): MentionSuggestion[] {
-	const types = new Set(get(channels).map((channel) => channel.type));
-	return ([['w', 'wiki'], ['f', 'forum'], ['g', 'gallery'], ['c', 'lore']] as const)
-		.filter(([, type]) => types.has(type))
+	const types = new Set<string | undefined>(get(channels).map((channel) => channel.type));
+	return ([['w', 'wiki'], ['f', 'forum'], ['g', 'gallery'], ['c', 'lore'], ['b', 'lore gallery']] as const)
+		.filter(([, type]) => type.split(' ').some((one) => types.has(one)))
 		.map(([section]) => ({ key: `menu-${section}`, label: `^${section}/`, value: `^${section}/`, kind: 'reference_menu' as const }));
 }
 
-function codeSuggestions(query: string, limit: number): MentionSuggestion[] {
+function codeSuggestions(query: string, limit: number, wants?: (path: string) => boolean): MentionSuggestion[] {
 	const rooms = get(channels);
-	return searchCodeFiles(query.replace(/^#/, ''), limit).flatMap(({ channelId, project, path }) => {
+	return searchCodeFiles(query.replace(/^#/, ''), limit, wants).flatMap(({ channelId, project, path }) => {
 		const room = rooms.find((channel) => channel.id === channelId);
 		return room ? [{ key: `code-${channelId}-${path}`, label: path.slice(path.lastIndexOf('/') + 1), value: codeReferenceText(room, path, rooms), kind: 'code' as const, detail: `${project} · ${path}`, channelId, path }] : [];
 	});
@@ -70,6 +73,11 @@ function channelSuggestions(query: string, limit: number): MentionSuggestion[] {
 			kind: 'channel' as const,
 			detail: c.type ?? ''
 		}));
+}
+
+function bookSuggestions(query: string, limit: number): MentionSuggestion[] {
+	const inGalleries = objectSuggestions(query, Infinity, 'gallery_work').filter((suggestion) => isBookFile(suggestion.label));
+	return [...codeSuggestions(query, limit, isBookFile), ...inGalleries].slice(0, limit);
 }
 
 function objectSuggestions(query: string, limit: number, kind?: ObjectRefKind): MentionSuggestion[] {
@@ -104,6 +112,7 @@ export function computeMentionSuggestions(
 		const token = beforeCaret.slice(tokenStart);
 		const suggestions = (
 			section === 'c' ? codeSuggestions(typed, 8)
+				: section === 'b' ? bookSuggestions(typed, 8)
 				: section ? objectSuggestions(typed, 8, OBJECT_KIND_BY_NS[section])
 				: typed ? objectSuggestions(typed, 8) : referenceMenu()
 			// What is already written in full needs no list, and Enter sends it.

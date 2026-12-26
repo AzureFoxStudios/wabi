@@ -342,6 +342,7 @@
       "menu_w": "Páginas de la wiki",
       "menu_f": "Hilos del foro",
       "menu_g": "Imágenes de la galería",
+      "menu_b": "Libros",
       "menu_c": "Archivos del proyecto",
       "kind_mention": "Mención",
       "kind_user": "Usuario"
@@ -7651,6 +7652,7 @@
     "delete_note": "Eliminar nota",
     "prev_page": "Página anterior",
     "next_page": "Página siguiente",
+    "page_of": "Página {current} de {total}",
     "image_of": "Imagen {current} de {total}",
     "page_of": "Página {current} de {total}",
     "continuous": "Desplazamiento continuo",
@@ -7665,7 +7667,7 @@
     "home_desc_1": "Libros, ensayos, notas, código fuente y textos largos.",
     "home_desc_2": "Un lugar cómodo para retomar donde lo dejaste.",
     "open_file": "Abrir archivo",
-    "open_file_desc": "Texto, Markdown, HTML, código fuente",
+    "open_file_desc": "EPUB, PDF, texto, Markdown, HTML, código fuente",
     "paste_text": "Pegar texto",
     "paste_desc": "Texto plano, Markdown o HTML",
     "open_images": "Abrir imágenes",
@@ -7679,7 +7681,16 @@
     "place_kept_desc": "La posición de lectura, los marcadores y las notas se guardan en este dispositivo. Vuelve a abrir el mismo documento para continuar.",
     "place_kept_local": "Los archivos locales no se suben. Los documentos siguen disponibles en Lecturas recientes durante esta sesión.",
     "image_viewer": "Visor de imágenes",
-    "not_text": "El Lector abre texto, Markdown y HTML. No puede abrir {name}."
+    "not_text": "El lector abre EPUB, PDF, texto, Markdown y HTML. No puede abrir {name}.",
+    "page_n": "Página {n}",
+    "page_failed": "No se pudo mostrar la página {n}.",
+    "pictures_missing": "El libro está abierto. Imágenes omitidas: {n}.",
+    "book_protected": "{name} está bloqueado con contraseña o protección de copia, así que el lector no puede abrirlo.",
+    "book_damaged": "No se pudo leer {name}. Puede que el archivo esté dañado.",
+    "book_too_large": "{name} es demasiado grande para el lector.",
+    "book_opening": "Abriendo {name}…",
+    "book_unreachable": "No se pudo cargar {name}. Inténtalo de nuevo.",
+    "open_in_reader": "Abrir {name} en el lector"
   },
   "ucl": {
     "in_room": "En {name}",

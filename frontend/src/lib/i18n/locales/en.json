@@ -342,6 +342,7 @@
       "menu_w": "Wiki pages",
       "menu_f": "Forum threads",
       "menu_g": "Gallery pictures",
+      "menu_b": "Books",
       "menu_c": "Project files",
       "kind_mention": "Mention",
       "kind_user": "User"
@@ -7651,6 +7652,7 @@
     "delete_note": "Delete note",
     "prev_page": "Previous page",
     "next_page": "Next page",
+    "page_of": "Page {current} of {total}",
     "image_of": "Image {current} of {total}",
     "page_of": "Page {current} of {total}",
     "continuous": "Continuous scroll",
@@ -7665,7 +7667,7 @@
     "home_desc_1": "Books, essays, notes, source code, and long-form text.",
     "home_desc_2": "A comfortable place to pick up where you left off.",
     "open_file": "Open file",
-    "open_file_desc": "Text, Markdown, HTML, source code",
+    "open_file_desc": "EPUB, PDF, text, Markdown, HTML, source code",
     "paste_text": "Paste text",
     "paste_desc": "Plain text, Markdown, or HTML",
     "open_images": "Open images",
@@ -7679,7 +7681,16 @@
     "place_kept_desc": "Reading position, bookmarks, and notes are saved on this device. Reopen the same document to continue.",
     "place_kept_local": "Local files are not uploaded. Documents remain available in Recent reads for this session.",
     "image_viewer": "Image viewer",
-    "not_text": "The Reader opens text, Markdown and HTML. It cannot open {name}."
+    "not_text": "The Reader opens EPUB, PDF, text, Markdown and HTML. It cannot open {name}.",
+    "page_n": "Page {n}",
+    "page_failed": "Page {n} could not be drawn.",
+    "pictures_missing": "The book is open. Pictures left out: {n}.",
+    "book_protected": "{name} is locked with a password or copy protection, so the Reader cannot open it.",
+    "book_damaged": "{name} could not be read. The file may be damaged.",
+    "book_too_large": "{name} is too large for the Reader.",
+    "book_opening": "Opening {name}…",
+    "book_unreachable": "{name} could not be loaded. Please try again.",
+    "open_in_reader": "Open {name} in the Reader"
   },
   "ucl": {
     "in_room": "In {name}",

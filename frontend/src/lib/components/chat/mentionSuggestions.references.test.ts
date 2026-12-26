@@ -8,7 +8,7 @@ mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }
 mock.module('$lib/groupAccess', () => ({ groupMembership: { realm: () => JSON.stringify(['https://wabi.test', 1]), onContextChanged: () => {} }, groupContext: () => ({ server: 'https://wabi.test', account: 1 }) }));
 
 let files: Array<{ channelId: string; project: string; path: string }> = [];
-mock.module('$lib/referenceSources', () => ({ searchCodeFiles: (query: string) => files.filter((file) => `${file.project}/${file.path}`.includes(query)) }));
+mock.module('$lib/referenceSources', () => ({ searchCodeFiles: (query: string, _limit: number, wants = (_path: string) => true) => files.filter((file) => `${file.project}/${file.path}`.includes(query) && wants(file.path)) }));
 const { clearObjectRefs, registerObjectRef } = await import('$lib/objectRefRegistry');
 const { applyMentionToInput, computeMentionSuggestions, referenceSectionsNeeded } = await import('./mentionSuggestions');
 const { referenceText } = await import('$lib/referenceText');
@@ -29,7 +29,7 @@ beforeEach(() => {
 
 describe('^ suggestions', () => {
 	test('^ alone names the kinds of room there are', () => {
-		expect(labels('see ^')).toEqual(['^w/', '^f/', '^c/']);
+		expect(labels('see ^')).toEqual(['^w/', '^f/', '^c/', '^b/']);
 		expect(ask('2^').show).toBe(false);
 		expect(ask('2^10').show).toBe(false);
 	});
@@ -37,6 +37,14 @@ describe('^ suggestions', () => {
 		expect(labels('^w/')).toEqual(['New guide', 'Old guide', 'คู่มือ']);
 		expect(labels('^f/gui')).toEqual(['Guide questions']);
 		expect(labels('^gui').sort()).toEqual(['Guide questions', 'New guide', 'Old guide']);
+	});
+	test('^b/ lists the PDF and EPUB files of projects and galleries', () => {
+		files.push({ channelId: 'ch_c', project: 'app', path: 'books/Garden.pdf' });
+		registerObjectRef({ kind: 'gallery_work', id: 'g1', title: 'garden.epub', slug: 'garden-epub', channelId: 'ch_g' });
+		registerObjectRef({ kind: 'gallery_work', id: 'g2', title: 'garden.png', slug: 'garden-png', channelId: 'ch_g' });
+		expect(labels('^b/')).toEqual(['Garden.pdf', 'garden.epub']);
+		expect(ask('^b/').suggestions.map((item) => item.value)).toEqual(['^c/#app/books/Garden.pdf', 'g/garden-epub']);
+		expect(referenceSectionsNeeded('^b/')).toEqual(['c', 'g']);
 	});
 	test('signs inside a path do not start another list', () => {
 		expect(labels('^c/#app/src/#1/@m')).toEqual(['@main.ts']);
