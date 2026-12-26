@@ -3,6 +3,7 @@
  * Core message state and operations
  */
 
+import { filesOf, forgetMediaCopies } from './fileLinks/mediaCopies';
 import { plainUploadText, plainUploadUrl } from './fileLinks/uploadLinks';
 import { writable, readable, get, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
@@ -478,6 +479,11 @@ function rememberPendingDelete(channelId: string, messageId: string): void {
 		if (index >= 0) places.set(key, { nextId: rows[index + 1]?.id, previousId: rows[index - 1]?.id });
 	}
 	pendingDeletes.set(messageId, { channelId, row, places });
+}
+
+/** The server removed this message (`message-deleted`): the copies of its files go too. Call it while the row is still known. */
+export function forgetFilesOfMessage(channelId: string, messageId: string): void {
+	forgetMediaCopies(filesOf(pendingDeletes.get(messageId)?.row ?? findRow(get(channelMessages), channelId, messageId)));
 }
 
 /** The server removed this message (`message-deleted`): nothing to restore. */

@@ -2,7 +2,9 @@ name: Kept content browser check
 
 # Experimental-encryption content must not fetch from other hosts: runs the real chat and Reader
 # renderers and the real message component in Chromium (attachments, HLS uploads, gates) and
-# records every request (frontend/scripts/kept-content-browser-smoke.mjs).
+# records every request (frontend/scripts/kept-content-browser-smoke.mjs). The same message
+# component decides which photos are loaded and when, so that is checked here too
+# (frontend/scripts/photo-loading-browser-smoke.mjs, with the real service worker).
 on:
   pull_request:
     paths:
@@ -20,6 +22,9 @@ on:
       - 'frontend/src/lib/e2eeEnvelope.ts'
       - 'frontend/src/lib/readerWorkspace.ts'
       - 'frontend/scripts/kept-content-browser-smoke.mjs'
+      - 'frontend/static/sw.js'
+      - 'frontend/src/lib/fileLinks/**'
+      - 'frontend/scripts/photo-loading-browser-smoke.mjs'
       - '.github/workflows/kept-content-browser.yml'
 
 permissions:
@@ -32,7 +37,7 @@ concurrency:
 jobs:
   kept-content:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -51,3 +56,10 @@ jobs:
       - name: Render kept content in Chromium and record requests
         working-directory: frontend
         run: node scripts/kept-content-browser-smoke.mjs
+      # Vite reads tsconfig.json, which extends a file that a fresh checkout does not have.
+      - name: Generate SvelteKit config
+        working-directory: frontend
+        run: npx svelte-kit sync
+      - name: Load photos through the service worker, once and near the screen only
+        working-directory: frontend
+        run: xvfb-run -a node scripts/photo-loading-browser-smoke.mjs
