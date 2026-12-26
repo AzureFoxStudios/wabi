@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (413 declarations; 366 under `api/`)
+## HTTP routes (414 declarations; 367 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -65,10 +65,11 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/admin.rs:1230` | API | `/admin` | `/jobs/{job_id}/requeue` | POST | `requeue_job` | admin_auth (legacy admin extractor) |
 | `core/crates/wabi-server/src/api/ai_connect.rs:55` | API | `/ai-connections` | `/` | POST | `create` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/ai_connect.rs:56` | API | `/ai-connections` | `/server` | GET/POST | `list_server, create_server` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/ai_connect.rs:57` | API | `/ai-connections` | `/project/{channel_id}` | GET | `list` | AuthUser bearer, channel policy, channel_access module, owner |
-| `core/crates/wabi-server/src/api/ai_connect.rs:58` | API | `/ai-connections` | `/{id}/review` | POST | `review` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/ai_connect.rs:59` | API | `/ai-connections` | `/{id}/allow` | POST | `allow` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/ai_connect.rs:60` | API | `/ai-connections` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/ai_connect.rs:57` | API | `/ai-connections` | `/limits` | GET | `limits` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/ai_connect.rs:58` | API | `/ai-connections` | `/project/{channel_id}` | GET | `list` | AuthUser bearer, channel policy, channel_access module, owner |
+| `core/crates/wabi-server/src/api/ai_connect.rs:59` | API | `/ai-connections` | `/{id}/review` | POST | `review` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/ai_connect.rs:60` | API | `/ai-connections` | `/{id}/allow` | POST | `allow` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/ai_connect.rs:61` | API | `/ai-connections` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
 | `core/crates/wabi-server/src/api/albums.rs:116` | API | `/albums` | `/` | GET/POST | `list_albums, create_album` | AuthUser bearer, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:117` | API | `/albums` | `/{id}` | GET/DELETE | `get_album, delete_album` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:118` | API | `/albums` | `/{id}/items` | GET/POST | `list_items, add_item` | AuthUser bearer, membership gate, gate |
@@ -500,7 +501,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `wiring.rs:474` | `call-ice-candidate` | `(inline)` | scoped_socket_event + membership_gate.read_owned() | router-level only |
 | `wiring.rs:498` | `get-emojis` | `handle_get_emojis` | scoped_socket_event + membership_gate.read_owned() | socket identity |
 | `wiring.rs:506` | `delete-emoji` | `handle_delete_emoji` | scoped_socket_event + membership_gate.read_owned() | socket identity, owner |
-| `wiring.rs:514` | `add-emoji-reaction` | `on_add_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:514` | `add-emoji-reaction` | `on_add_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
 | `wiring.rs:529` | `remove-emoji-reaction` | `on_remove_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | channel policy |
 | `wiring.rs:544` | `get-role-definitions` | `handle_get_role_definitions` | scoped_socket_event + membership_gate.read_owned() | socket identity |
 | `wiring.rs:552` | `assign-role` | `handle_assign_role` | scoped_socket_event + membership_gate.read_owned() | socket identity, owner |
@@ -518,15 +519,15 @@ scan, not a claim that a fixture router is production-exposed.
 | `wiring.rs:660` | `remove-badge` | `handle_remove_badge` | scoped_socket_event + membership_gate.read_owned() | socket identity |
 | `wiring.rs:668` | `update-channel-settings` | `handle_update_channel_settings` | scoped_socket_event | channel policy, membership gate, gate |
 | `wiring.rs:676` | `set-role-display-name` | `handle_set_role_display_name` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:684` | `join-wabidb-call` | `on_join_wabidb_call` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, socket identity |
-| `wiring.rs:694` | `wabidb-media` | `on_wabidb_media` | scoped_socket_event + membership_gate.read_owned() | authentication helper |
-| `wiring.rs:702` | `start-screen-share` | `on_start_screen_share` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:684` | `join-wabidb-call` | `on_join_wabidb_call` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, socket identity, gate |
+| `wiring.rs:694` | `wabidb-media` | `on_wabidb_media` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, socket identity, authentication helper, gate |
+| `wiring.rs:702` | `start-screen-share` | `on_start_screen_share` | scoped_socket_event + membership_gate.read_owned() | socket identity |
 | `wiring.rs:710` | `stop-screen-share` | `on_stop_screen_share` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:720` | `call-recording-set-active` | `on_call_recording_set_active` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:728` | `webrtc-offer` | `on_webrtc_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:720` | `call-recording-set-active` | `on_call_recording_set_active` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, socket identity |
+| `wiring.rs:728` | `webrtc-offer` | `on_webrtc_offer` | scoped_socket_event + membership_gate.read_owned() | socket identity, authentication helper |
 | `wiring.rs:736` | `webrtc-answer` | `on_webrtc_answer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
 | `wiring.rs:744` | `webrtc-ice-candidate` | `on_webrtc_ice_candidate` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:752` | `p2p-offer` | `on_p2p_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:752` | `p2p-offer` | `on_p2p_offer` | scoped_socket_event + membership_gate.read_owned() | socket identity |
 | `wiring.rs:760` | `p2p-answer` | `on_p2p_answer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
 | `wiring.rs:768` | `p2p-ice-candidate` | `on_p2p_ice_candidate` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
 | `wiring.rs:776` | `create-thread` | `on_create_thread` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module |

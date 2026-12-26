@@ -10345,5 +10345,17 @@
   },
   "hub": {
     "your_settings": "Your settings"
+  },
+  "ai_limits": {
+    "title": "What is left of your AI subscriptions",
+    "week": "Week",
+    "hours": "{hours} hours",
+    "left": "{percent}% left",
+    "resets": "starts anew {time}",
+    "seen": "seen {time}",
+    "unknown": "Started anew; not checked since",
+    "none": "Nothing reported yet. The T3 bridge on your computer reports it.",
+    "away": "Your computer is not connected now. These are the last numbers it sent.",
+    "unread": "This could not be loaded."
   }
 }

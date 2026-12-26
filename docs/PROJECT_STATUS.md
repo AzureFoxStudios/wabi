@@ -227,6 +227,13 @@ itself, so there is no helper, credential file or code. Codex signed in for real
 a disposable server; Claude and ChatGPT are untested. This replaces the connection-file
 screen. See [Connecting an AI to Wabi](features/AI_CONNECTIONS.md).
 
+**Orders to your own computer, and what is left of each AI (26 December, on the branch
+`feature/ai-usage-limits` only, not live):** a member's AI can see the GPT sessions on that
+member's computer, pass an order to one by its id or start a named one, and read how much of
+each AI subscription is left. An order needs a forum post the member wrote. The T3 bridge, a
+separate program, carries it out. See
+[Your own computer](features/AI_CONNECTIONS.md#your-own-computer-coding-sessions-and-what-is-left-of-each-ai).
+
 **An invite for the whole server (live since 22 December, on the branch
 `claude/bold-pasteur-gfch5s`, not in `main` yet):** the owner makes one
 invite in Server Center > AI and can leave rooms out. The AI can also write privately to the

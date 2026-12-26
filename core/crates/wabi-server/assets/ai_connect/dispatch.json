@@ -1,0 +1,63 @@
+[
+  {
+    "name": "read_usage_limits",
+    "description": "How much of each AI subscription of the person you work for is left, such as Codex and Claude: the hourly and weekly windows, and when each begins anew. Use it to choose who takes work over. Their computer reports it, so look at checkedAtMillis; leftPercent null means unknown, not empty.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "list_coding_sessions",
+    "description": "The named GPT coding sessions on the computer of the person you work for, with their project, status and link, the projects approved for new ones, and recent orders. Only approved projects are shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "projectId": { "type": "string", "minLength": 1, "maxLength": 500 } },
+      "required": [], "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "send_to_coding_session",
+    "description": "Pass instructions to one existing coding session, by its exact sessionId from list_coding_sessions. Only for what the person you work for asked in a forum post of their own from the last 24 hours: give that post’s roomId, threadId and postId. The outcome, or what blocks it, is posted in that thread. Use a new operationId UUID for each order, and the same one again if the outcome of this call is uncertain.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operationId": { "type": "string", "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+      },
+      "required": ["operationId", "sessionId", "instructions", "roomId", "threadId", "postId"], "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "start_coding_session",
+    "description": "Start a new, visible, named GPT coding session in an approved project, when list_coding_sessions shows none that fits. The answer has its sessionId and a link; if the computer was slow, read_coding_request has them. The same rules as for send_to_coding_session: it needs a forum post of the person you work for, and the outcome goes to that thread.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operationId": { "type": "string", "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+      },
+      "required": ["operationId", "projectId", "title", "instructions", "roomId", "threadId", "postId"], "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "read_coding_request",
+    "description": "What became of one order: waiting, working, needs_person, done, failed or refused, with the session and its link.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "requestId": { "type": "string", "minLength": 1, "maxLength": 64 } },
+      "required": ["requestId"], "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": true }
+  }
+]

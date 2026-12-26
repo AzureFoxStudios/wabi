@@ -54,6 +54,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/", post(create))
         .route("/server", get(list_server).post(create_server))
+        .route("/limits", get(limits))
         .route("/project/{channel_id}", get(list))
         .route("/{id}/review", post(review))
         .route("/{id}/allow", post(allow))
@@ -343,6 +344,14 @@ async fn list_server(State(state): State<Arc<AppState>>, auth: AuthUser) -> Resu
         out.push(row);
     }
     Ok(Json(json!({ "connections": out })))
+}
+
+/// How much of their own AI subscriptions is left, for whoever asks: nobody sees another's.
+async fn limits(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
+    if auth.is_bot || auth.is_guest {
+        return Err(AppError::Forbidden("Limits are for members".into()));
+    }
+    Ok(Json(state.ai_dispatch.limits(auth.user_id, now())))
 }
 
 async fn bot_username(state: &AppState, connection: &Connection) -> Result<String> {

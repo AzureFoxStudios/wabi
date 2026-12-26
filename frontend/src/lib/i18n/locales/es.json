@@ -10345,5 +10345,17 @@
   },
   "hub": {
     "your_settings": "Tus ajustes"
+  },
+  "ai_limits": {
+    "title": "Lo que queda de tus suscripciones de IA",
+    "week": "Semana",
+    "hours": "{hours} horas",
+    "left": "queda {percent} %",
+    "resets": "se reinicia {time}",
+    "seen": "visto {time}",
+    "unknown": "Se ha reiniciado; aún sin comprobar",
+    "none": "Aún no hay datos. Los envía el puente de T3 de tu ordenador.",
+    "away": "Tu ordenador no está conectado ahora. Estos son los últimos datos que envió.",
+    "unread": "No se pudo cargar."
   }
 }
