@@ -3,8 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { getMatchingCommands } from '$lib/commands';
 import { SETTINGS_PAGES } from '$lib/components/settings/settingsFrame';
 import { THEMES } from '$lib/theme/themes';
+import { QUICK_SETTINGS, QUICK_WORDS, quickSetting, type QuickVerb } from './quickSettings';
 import { BACKGROUNDS, CHAT_TEXT_PX, isSettingsCommand, readSettingsCommand as read, settingsCommandIsComplete as complete } from './settingsCommands';
 
+(await import('$lib/i18n')).initI18n();
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const choices = (input: string) => getMatchingCommands(input).map((command) => command.choice ?? command.name);
 
@@ -57,6 +59,60 @@ describe('what was typed', () => {
 	});
 });
 
+const verbs = Object.keys(QUICK_SETTINGS) as QuickVerb[];
+
+describe('the quick settings', () => {
+	test('every choice can be typed, with or without the dash, in capitals or not', () => {
+		for (const verb of verbs) {
+			for (const choice of quickSetting(verb).choices()) {
+				for (const typed of [`/${verb} -${choice.name}`, `/${verb.toUpperCase()} ${choice.name.toUpperCase()}`, ...(choice.also ?? []).map((word) => `/${verb} ${word}`)]) {
+					expect([typed, read(typed)]).toEqual([typed, { kind: 'quick', verb, value: choice.value, choice }]);
+				}
+			}
+		}
+		expect(read('/language ไทย')).toMatchObject({ verb: 'language', value: 'th' });
+		expect(read('/lang -Español')).toMatchObject({ verb: 'language', value: 'es' });
+	});
+
+	test('no word stands for two choices or two commands', () => {
+		const names = [...verbs, ...verbs.flatMap((verb) => quickSetting(verb).also ?? []), ...Object.keys(QUICK_WORDS), 'settings', 'appearance', 'theme', 'font', 'ui'];
+		expect(new Set(names).size).toBe(names.length);
+		for (const verb of verbs) {
+			const words = quickSetting(verb).choices().flatMap((choice) => [...new Set([choice.name, ...(choice.also ?? [])].map((word) => word.toLowerCase()))]);
+			expect([verb, new Set(words).size]).toEqual([verb, words.length]);
+		}
+	});
+
+	test('a command alone opens the page its setting is on', () => {
+		for (const verb of verbs) expect(read(`/${verb}`)).toEqual({ kind: 'open', tab: quickSetting(verb).page });
+	});
+
+	test('volumes go from 0 to 100', () => {
+		expect(read('/sound 40')).toMatchObject({ verb: 'sound', value: '40', choice: null });
+		expect(read('/sound40%')).toMatchObject({ verb: 'sound', value: '40' });
+		expect(read('/sound off')).toMatchObject({ verb: 'sound', value: '0' });
+		expect(read('/ringtone 0')).toMatchObject({ verb: 'ringtone', value: '0', choice: null });
+		for (const wrong of ['/sound 101', '/sound loud', '/ringtone 999', '/sound 4.5', '/density 40']) expect(read(wrong)).toMatchObject({ kind: 'problem', problem: 'quick' });
+		expect(complete('/sound 101')).toBe(true);
+		expect(complete('/share 7')).toBe(false);
+	});
+
+	test('/mute is only ever about your own microphone', () => {
+		expect(read('/mute')).toMatchObject({ kind: 'quick', verb: 'mic', value: 'off' });
+		expect(read('/unmute')).toMatchObject({ kind: 'quick', verb: 'mic', value: 'on' });
+		expect(read('/mute sam')).toMatchObject({ kind: 'problem', verb: 'mic' });
+	});
+
+	test('the list shows each command once, then its choices, and marks what runs', () => {
+		for (const verb of [...verbs, ...Object.keys(QUICK_WORDS)]) expect(getMatchingCommands(`/${verb}`).filter((command) => command.name === verb)).toHaveLength(1);
+		expect(choices('/share -7')).toEqual(['-720p']);
+		expect(choices('/ringtone ')).toEqual(['-classic-bell', '-soft-chime', '-pulse', '0', '25', '50', '75', '100']);
+		expect(choices('/rail hid')).toEqual(['-hidden']);
+		expect(getMatchingCommands('/mute').find((command) => command.name === 'mute')?.runs).toBe(true);
+		expect(getMatchingCommands('/density').find((command) => command.name === 'density')?.runs).toBeUndefined();
+	});
+});
+
 describe('the list while typing', () => {
 	test('the names come first, then the choices', () => {
 		expect(choices('/app')).toEqual(['appearance']);
@@ -74,7 +130,7 @@ describe('the list while typing', () => {
 	});
 
 	test('every choice does something when picked', () => {
-		for (const start of ['/settings ', '/appearance ', '/appearance -background ', '/font ', '/ui ']) {
+		for (const start of ['/settings ', '/appearance ', '/appearance -background ', '/font ', '/ui ', ...verbs.map((verb) => `/${verb} `)]) {
 			for (const command of getMatchingCommands(start)) expect([command.name, read(`/${command.name}`)?.kind]).not.toEqual([command.name, 'problem']);
 		}
 	});

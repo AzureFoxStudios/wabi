@@ -11,6 +11,8 @@ import { currentTheme, themeStore } from '$lib/theme/themeStore';
 import { getThemeById } from '$lib/theme/themes';
 import { toast } from '$lib/toast';
 import { getStoredUiSize, setUiSize, uiSizePlan } from '$lib/uiSize';
+import { quickSetting } from './quickSettings';
+import type { QuickAnswer } from './quickSettingAccess';
 import { CHAT_TEXT_PX, MAX_FONT_PX, MIN_FONT_PX, type SettingsCommand } from './settingsCommands';
 
 const words = (key: string, values: Record<string, string | number> = {}) => get(_)(key, { values });
@@ -23,6 +25,12 @@ function done(message: string, undo: () => void): void {
 /** Says what is wrong with a line that cannot be carried out; false when nothing is. */
 export function explainSettingsCommand(command: SettingsCommand): boolean {
 	if (command.kind !== 'problem') return false;
+	if (command.problem === 'quick') {
+		const { choices, volume } = quickSetting(command.verb);
+		const names = [...choices().map((choice) => choice.name), ...(volume ? ['0–100'] : [])].join(', ');
+		toast(words('settings_cmd.unknown_choice', { name: command.typed, command: `/${command.verb}`, choices: names }), { tone: 'warning' });
+		return true;
+	}
 	const values = { name: command.typed, min: MIN_FONT_PX, max: MAX_FONT_PX };
 	const key = {
 		page: 'settings_cmd.unknown_page',
@@ -84,6 +92,36 @@ export async function runSettingsCommand(command: SettingsCommand): Promise<void
 		const size = Math.round(setUiSize(command.size) * 100);
 		const { heldBack, zoom } = get(uiSizePlan);
 		done(heldBack ? words('settings_cmd.interface_held_back', { size, fits: Math.floor(zoom * 100) }) : words('settings_cmd.interface_set', { size }), () => setUiSize(before));
+		return;
+	}
+
+	if (command.kind === 'quick') {
+		const { verb, value, choice } = command;
+		const setting = quickSetting(verb);
+		const access = (await import('./quickSettingAccess')).quickAccess(verb, choice === null);
+		const blocked = access.blocked?.();
+		if (blocked) {
+			toast(blocked, { tone: 'warning' });
+			return;
+		}
+		// Asked when it is said, because the language itself may have changed by then.
+		const now = () => ({
+			setting: words(choice ? setting.label : setting.volume?.label ?? setting.label),
+			choice: choice ? choice.text ?? words(choice.label ?? '') : `${value}%`
+		});
+		const before = access.read();
+		if (before === value) {
+			toast(words('settings_cmd.already_set', now()));
+			return;
+		}
+		/** Null when nothing changed; the reason has then been said. */
+		const change = async (to: string): Promise<QuickAnswer | null> => {
+			const answer = ((await access.write(to)) ?? {}) as QuickAnswer;
+			if (answer.refused) toast(answer.refused, { tone: 'warning' });
+			return answer.refused === undefined ? answer : null;
+		};
+		const answer = await change(value);
+		if (answer) done(answer.note ?? words('settings_cmd.set', now()), () => void change(before));
 		return;
 	}
 

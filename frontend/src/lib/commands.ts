@@ -1,4 +1,5 @@
 import { brandName } from '$lib/branding';
+import { QUICK_SETTINGS, QUICK_WORDS, quickSetting, type QuickVerb } from '$lib/commands/quickSettings';
 import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 
 export interface Command {
@@ -6,10 +7,10 @@ export interface Command {
 	description: string;
 	usage: string;
 	aliases?: string[];
-	/** A choice after a command's name, as the list shows it ("-joker"). Picking one runs it. */
+	/** A choice after a command's name, as the list shows it ("-joker"). */
 	choice?: string;
-	/** Picking this choice asks for more, so it is filled in and not run. */
-	more?: boolean;
+	/** Picking this row runs it; without it the row is only filled in. */
+	runs?: boolean;
 	execute?: (args: string[], flags: Record<string, boolean | string>) => void;
 }
 
@@ -203,7 +204,7 @@ export const COMMANDS: Command[] = [
 		name: 'appearance',
 		description: 'Change how Wabi looks on your screen',
 		usage: '/appearance [-joker]',
-		aliases: ['appearence', 'apperance']
+		aliases: ['theme', 'appearence', 'apperance']
 	},
 	{
 		name: 'font',
@@ -214,7 +215,12 @@ export const COMMANDS: Command[] = [
 		name: 'ui',
 		description: 'Make all text bigger or smaller',
 		usage: '/ui size [-xbig]'
-	}
+	},
+	...(Object.keys(QUICK_SETTINGS) as QuickVerb[]).map((name): Command => {
+		const { about, example, also } = quickSetting(name);
+		return { name, description: about, usage: `/${name} [${example}]`, ...(also ? { aliases: also } : {}) };
+	}),
+	...Object.entries(QUICK_WORDS).map(([name, { about }]): Command => ({ name, description: about, usage: `/${name}`, runs: true }))
 ];
 
 export interface ParsedCommand {
