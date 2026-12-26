@@ -30,7 +30,7 @@ async function open(place, sizeName, scene) {
 	const { width, height } = PLACES[place];
 	const size = SIZES[sizeName];
 	const context = await browser.newContext({
-		...(place === 'phone' ? { ...devices['Pixel 7'], viewport: { width, height }, deviceScaleFactor: 2 }
+		...(place === 'phone' ? { ...devices['Pixel 7'], viewport: { width, height }, screen: { width, height }, deviceScaleFactor: 2 }
 			: place === 'app' ? { viewport: { width: Math.round(width / size), height: Math.round(height / size) }, deviceScaleFactor: size }
 			: { viewport: { width, height } }),
 		timezoneId: 'Asia/Bangkok', locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block'
@@ -83,7 +83,7 @@ try {
 	}
 	browser = await chromium.launch({ headless: false, args: ['--disable-gpu'], executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 
-	for (const [place, { sizes }] of Object.entries(PLACES)) for (const sizeName of sizes) for (const [screen, scene] of Object.entries(SCREENS)) {
+	async function picture({ place, sizeName, screen, scene }) {
 		const name = `${place}-${screen}-${sizeName}`;
 		let opened;
 		try {
@@ -149,16 +149,27 @@ try {
 		console.log(name);
 	}
 
+	const all = Object.entries(PLACES).flatMap(([place, { sizes }]) => sizes.flatMap((sizeName) =>
+		Object.entries(SCREENS).map(([screen, scene]) => ({ place, sizeName, screen, scene }))));
+	// Menus and drags need the pointer and the focus to themselves; the rest runs three at a time.
+	const alone = all.filter(({ place, screen }) => place === 'tab' && screen === 'chat');
+	const rest = all.filter((one) => !alone.includes(one));
+	for (const one of alone) await picture(one);
+	await Promise.all([1, 2, 3].map(async () => { for (let one; (one = rest.shift()); ) await picture(one); }));
+
 	// Typed as somebody would type it.
 	const { context, page } = await open('tab', 'normal', 'morning');
 	await check('/UI size -XBig in the message box', async () => {
 		const box = page.locator('textarea.composer__input');
-		await box.fill('/UI size -XBig');
+		const said = [];
+		page.on('console', (message) => said.push(message.text()));
+		await box.click();
+		await box.pressSequentially('/UI size -XBig');
 		await box.press('Enter');
 		await page.waitForTimeout(800);
 		await page.screenshot({ path: resolve(output, 'tab-command.png'), animations: 'disabled' });
 		const { zoom } = await frame(page);
-		return zoom === '1.25' ? '' : `zoom is ${zoom}`;
+		return zoom === '1.25' ? '' : `zoom is ${zoom}, the box holds "${await box.inputValue()}", ${said.slice(-3).join(' | ')}`;
 	});
 	await context.close();
 } finally {

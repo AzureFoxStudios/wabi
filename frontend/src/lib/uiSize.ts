@@ -91,11 +91,15 @@ function growTab(zoom: number): void {
 	}
 	coordinates?.remove();
 	coordinates = null;
+	// At once: with less motion chosen, motion.css gives every change a moment of its own, and what is
+	// measured below would still be the old size.
+	root.style.setProperty('transition', 'none', 'important');
 	root.style.setProperty('zoom', zoom === 1 ? '' : String(zoom));
 	root.style.setProperty('--ui-window', '1');
 	shownZoom = zoom;
-	if (zoom === 1) { tellLayout(); return; }
-	const seen = measure();
+	const seen = zoom === 1 ? null : measure();
+	root.style.removeProperty('transition');
+	if (!seen) { tellLayout(); return; }
 	// "100% of the window" is grown by zoom as well, so it is divided back (styles/ui-size.css).
 	root.style.setProperty('--ui-window', String(seen.window));
 	coordinates = installZoomCoordinates(() => shownZoom, window, seen.rectsAreScaled);
@@ -116,7 +120,7 @@ function measure(): { window: number; rectsAreScaled: boolean } {
 	const rectsAreScaled = Math.abs(box.width - 100) > 1;
 	const drawn = rectsAreScaled ? box.height : box.height * shownZoom;
 	probe.remove();
-	return { rectsAreScaled, window: window.innerHeight > 0 ? Math.max(1, Math.round((drawn / window.innerHeight) * 1000) / 1000) : shownZoom };
+	return { rectsAreScaled, window: window.innerHeight > 0 && drawn > 0 ? Math.round((drawn / window.innerHeight) * 1000) / 1000 : shownZoom };
 }
 
 /** Called once by the page that owns the app. */

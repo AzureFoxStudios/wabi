@@ -5,6 +5,7 @@ import { toasts } from '$lib/toast';
 import { readSettingsCommand } from './settingsCommands';
 import { runSettingsCommand } from './settingsCommandRun';
 
+(await import('$lib/i18n')).initI18n();
 const run = (input: string) => runSettingsCommand(readSettingsCommand(input)!);
 const undo = () => toasts.act(toasts.snapshot().current!.id);
 const realWindow = globalThis.window;
