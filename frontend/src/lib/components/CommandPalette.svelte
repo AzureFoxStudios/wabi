@@ -13,9 +13,10 @@
 	}
 
 	function handleSelect(command: Command) {
-		onSelect(command);
+		// Closed first: choosing a command that has choices opens the list again with those.
 		isVisible = false;
 		selectedIndex = 0;
+		onSelect(command);
 	}
 
 	function selectUp() {
@@ -68,12 +69,13 @@
 			<button
 				type="button"
 				role="option"
+				class:choice={command.choice}
 				aria-selected={index === selectedIndex}
 				tabindex="-1"
 				use:keepInView={index === selectedIndex}
 				on:click={() => handleSelect(command)}
 			>
-				<span class="command">/{command.name}</span>
+				<span class="command">{command.choice ?? `/${command.name}`}</span>
 				<span class="does">{command.description}</span>
 				{#if command.usage && command.usage !== `/${command.name}`}<span class="usage">{command.usage.replace(`/${command.name}`, '').trim()}</span>{/if}
 			</button>
@@ -113,6 +115,9 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	button.choice {
+		grid-template-columns: 17ch minmax(0, 1fr);
+	}
 	button:hover,
 	button[aria-selected='true'] {
 		background: var(--w-raise);
@@ -142,6 +147,9 @@
 		button {
 			grid-template-columns: 11ch minmax(0, 1fr);
 			min-height: 44px;
+		}
+		button.choice {
+			grid-template-columns: 17ch minmax(0, 1fr);
 		}
 		.usage {
 			display: none;

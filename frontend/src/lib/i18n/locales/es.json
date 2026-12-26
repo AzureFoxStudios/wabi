@@ -6528,6 +6528,23 @@
     "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}.",
     "reference_too_long": "La referencia no cabe después del texto del cuadro de mensaje. Envíalo o acórtalo antes."
   },
+  "settings_cmd": {
+    "on": "{name} está activado.",
+    "already_on": "{name} ya está activado.",
+    "background_on": "El fondo {name} está activado.",
+    "background_off": "El fondo animado está desactivado.",
+    "pixels_set": "El texto de los mensajes ahora mide {size} px.",
+    "size_set": "El texto y los controles están ahora al {size} %.",
+    "undo": "Deshacer",
+    "unknown_look": "Ningún aspecto se llama “{name}”. Escribe /appearance y un espacio para verlos todos.",
+    "unknown_background": "Ningún fondo animado se llama “{name}”. Escribe /appearance -background y un espacio para verlos todos.",
+    "unknown_page": "Ajustes no tiene ninguna página llamada “{name}”. Escribe /settings y un espacio para verlas todas.",
+    "pixels_range": "Elige un tamaño de texto de {min} a {max}, por ejemplo /font 16.",
+    "size_range": "Elige small, normal, big, xbig o xxbig, o un tamaño del 85 % al 150 %.",
+    "other_window": "Los ajustes se abren en la ventana principal. Escríbelo allí.",
+    "not_saved": "El cambio se ve aquí, pero no se pudo guardar en tu cuenta.",
+    "failed": "No funcionó. No se envió nada. Inténtalo de nuevo."
+  },
   "dm_hub": {
     "and_more": " y {count} más",
     "leave_title": "¿Salir de {count} {noun}?",
