@@ -1,6 +1,8 @@
 <!--
 	The files waiting in the composer, before they are sent: one row per file, then the options
-	that apply to the whole upload, then Cancel and the upload action.
+	that apply to the whole upload. The card has no send action of its own: the composer's send
+	key (or Enter) sends the files with whatever is typed as their caption, through the same
+	checks as any message.
 
 	- A row reads like the sent attachment will (§7.19): a 48px square (the picture, a play key for
 	  audio and video, or the drawn page with its extension), the name, then "PDF · 277.6 KB".
@@ -28,7 +30,6 @@
 	export let onAlbumUploadToggle: (checked: boolean) => void;
 	export let onCancelUpload: () => void;
 	export let onRemoveFile: (index: number) => void;
-	export let onUploadSelectedFiles: () => void | Promise<void>;
 	export let albums: { id: number; name: string }[] = [];
 	export let targetAlbumId: number;
 	export let onAlbumTargetChange: (albumId: number) => void = () => {};
@@ -104,6 +105,11 @@
 	<div class="staged-head">
 		<span class="staged-head__count">{countLabel}</span>
 		{#if totalSize}<span aria-hidden="true">·</span><span class="staged-head__total">{totalSize}</span>{/if}
+		{#if count > 1}
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet staged-head__clear" on:click={onCancelUpload}>
+				{$_('file_upload_preview.remove_all')}
+			</button>
+		{/if}
 	</div>
 	<ul class="staged-list" bind:this={list}>
 		{#each filePreviews as { file, preview }, index (preview || file)}
@@ -194,21 +200,9 @@
 				{/if}
 			</div>
 		{/if}
-		<div class="staged-foot__row">
-			<label class="staged-option" class:staged-option--locked={spoilerLocked} title={$_('chat.upload.spoiler_hint')}>
-				<Switch bind:checked={markAsSpoiler} disabled={spoilerLocked} label={spoilerLabel} />
-				<span>{spoilerLabel}</span>
-			</label>
-			<div class="staged-foot__actions">
-				<button type="button" class="w-btn w-btn--quiet staged-cancel" on:click={onCancelUpload}>
-					{$_('common.cancel')}
-				</button>
-				<button type="button" class="w-btn w-btn--primary staged-upload" on:click={() => void onUploadSelectedFiles()}>
-					{count === 1
-						? $_('chat.upload.upload_files_one', { values: { count } })
-						: $_('chat.upload.upload_files_many', { values: { count } })}
-				</button>
-			</div>
-		</div>
+		<label class="staged-option" class:staged-option--locked={spoilerLocked} title={$_('chat.upload.spoiler_hint')}>
+			<Switch bind:checked={markAsSpoiler} disabled={spoilerLocked} label={spoilerLabel} />
+			<span>{spoilerLabel}</span>
+		</label>
 	</div>
 </div>
