@@ -131,8 +131,8 @@ try {
 	await client.tool('create_wiki', { roomId, title: 'Soil', body: 'Clay' });
 	const thread = await client.tool('create_thread', { roomId: room.Recipes, title: 'Bean soup', body: 'Soak overnight' });
 	assert.equal((await client.tool('read_thread', { roomId: room.Recipes, threadId: thread.threadId })).title, 'Bean soup');
-	const said = await api('/api/messages', member.accessToken, { channel_id: room['Kitchen table'], content: '@codex what is for dinner?' });
 	const plain = await api('/api/messages', member.accessToken, { channel_id: room['Kitchen table'], content: 'just us talking' });
+	const said = await api('/api/messages', member.accessToken, { channel_id: room['Kitchen table'], content: '@codex what is for dinner?' });
 	assert.match((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: plain.id, text: 'Hi' })).refused, /@-mention/);
 	assert((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: said.id, text: 'Bean soup' })).messageId);
 	ok('one sign-in works on cards, a wiki page, a forum thread and an answer in chat, in three rooms');
@@ -250,7 +250,7 @@ try {
 	assert.equal(await fits(page), true);
 	await panel.getByRole('button', { name: 'Codex', exact: true }).click();
 	await panel.getByRole('button', { name: 'Remove', exact: true }).click();
-	await panel.getByRole('button', { name: 'Remove Codex for everyone' }).click();
+	await panel.getByRole('button', { name: 'Remove @codex for everyone' }).click();
 	await panel.getByRole('button', { name: 'Create invite' }).waitFor();
 	assert.equal((await client.rpc('ping')).status, 404);
 	ok('removing it ends access');
