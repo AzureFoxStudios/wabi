@@ -122,7 +122,9 @@ try {
 	ok('a member reads which rooms it reaches, what others see and where it returns, and presses Allow');
 
 	assert.match((await client.rpc('initialize', { protocolVersion: '2025-06-18' })).result.instructions, /list_rooms first/);
-	assert.equal((await client.rpc('tools/list')).result.tools.length, 25);
+	const tools = (await client.rpc('tools/list')).result.tools.map((tool) => tool.name);
+	assert.equal(tools.length, 28, tools.join(' '));
+	for (const name of ['list_rooms', 'list_gallery', 'prepare_gallery_image', 'publish_gallery_image']) assert(tools.includes(name), name);
 	const listed = await client.tool('list_rooms');
 	assert.deepEqual(listed.items.map((item) => item.name), ['Garden club', 'Kitchen table', 'Recipes']);
 	const roomId = room['Garden club'];
