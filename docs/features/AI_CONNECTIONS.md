@@ -56,6 +56,15 @@ channel is made all the same and the owner reads why.
 | Wiki pages | `list_wiki`, `read_wiki`, `create_wiki`, `update_wiki` |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
+| Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
+
+A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The AI asks for an
+upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
+on a computer, such as Codex or Claude Code, and not for one that has only its tools, such as a
+plain chat on a website. The picture lands in the album the Gallery page itself would use.
+A picture counts as two writes toward the room's limit for each AI (usual 20 a minute), and the first
+one in a Gallery without an album as three. When the limit stops `publish_gallery_image`, nothing is
+lost: the same call works a minute later.
 
 In chat the AI speaks only as an answer to a person's message, at most 15 minutes old,
 that calls it by name, such as `@codex`. The owner can lift that for one bot in one room, with
