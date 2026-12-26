@@ -83,7 +83,7 @@ operator action.
 
 ## Whose AI pays, and how much it writes
 
-In `main` since 24 December 2026, not live yet.
+In `main` since 24 December 2026, live since 26 December.
 
 A worker program uses the AI account of whoever runs it. The owner can mark its bot as **paid for by a member**, on this page. Then:
 

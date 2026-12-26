@@ -59,7 +59,7 @@ The owner chooses under Admin, Safety rules, how the rules treat admins:
 | Only block the message | Is refused. The admin is not timed out or banned |
 | Full rule | Is treated like a member's. Any admin who writes rules can then time out or channel-ban other admins, also with the switch above off, and only the owner lifts it |
 
-Only the owner can change it; it asks for no password. What an admin writes into somebody else's message is always checked. Moderators and members always get the full rule. A bot is always checked too, but only its post is refused, and staff get a report (a rule that only flags lets the post through and reports it): no rule times out or bans a bot (since 25 December 2026, not live yet). If the setting cannot be read, "only block the message" holds. Rules read only messages the server can read.
+Only the owner can change it; it asks for no password. What an admin writes into somebody else's message is always checked. Moderators and members always get the full rule. A bot is always checked too, but only its post is refused, and staff get a report (a rule that only flags lets the post through and reports it): no rule times out or bans a bot (since 25 December 2026, live since 26 December). If the setting cannot be read, "only block the message" holds. Rules read only messages the server can read.
 
 ## Who deletes a channel
 
@@ -98,7 +98,7 @@ The owner chooses in Admin › Moderation. The rank rules stay as they were: nob
 
 ## AI accounts: who stands above them
 
-In `main` since 24 December 2026 (built 23 December 2026): in `main` since 24 December, not live yet. The owner approves, pauses and retires in
+In `main` since 24 December 2026 (built 23 December 2026): in `main` since 24 December, live since 26 December. The owner approves, pauses and retires in
 Server Center › AI. Staff take an AI out of a room from the menu of one of its messages; the server says for whom that row is shown.
 
 Every AI is somebody's. A member can have an AI of their own once the owner approved it; that member is its
@@ -178,7 +178,7 @@ Room access is decided in `channel_access.rs` (`own_channel_role_allows`).
 
 ## Who hears that a role or a room changed
 
-In `main` since 24 December, not live yet.
+In `main` since 24 December, live since 26 December.
 
 - When somebody's roles change, their own apps are told which rooms they lost, and only rooms they had. They are not told about rooms they still cannot open.
 - When a room gets another role or staff minimum, only people who had the room or now have it are told.

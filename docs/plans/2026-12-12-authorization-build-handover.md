@@ -8,7 +8,7 @@
 
 **Live since 22 December, in `main` since 24 December:** the owner's server was updated twice more on 22 December, to `228308e` and then to `f66c6aa`. That brought human spaces, the repairs of what the browser walkthrough found (one of them keeps pins, quotes and attachments on a message after a restart), the server's half of the LiveKit removal, the pause of all bots, what guests see and do, the slow-down of password guessing, the screen where the owner ticks the rooms of a bot, one AI invite for the whole server, and private messages from an AI to the person who connected it.
 
-**In `main` since 24 December, not live yet:** the set-up without Cloudflare, who may speak in a voice room, AIs that answer each other, private access after a ban and call helpers, announcement channels with who deletes channels and look-alike names, the choices about private chats, mutes and timeouts, the sign-out after a restore, the Rules overview, the limits for AI use, and who hears that a room changed.
+**In `main` since 24 December, live since 26 December:** the set-up without Cloudflare, who may speak in a voice room, AIs that answer each other, private access after a ban and call helpers, announcement channels with who deletes channels and look-alike names, the choices about private chats, mutes and timeouts, the sign-out after a restore, the Rules overview, the limits for AI use, and who hears that a room changed.
 
 **State on 12 December: paused at the owner's request.** Build parts 8c8 and 8d, parts 1 to 3, followed on 13 December, and the work named above on 22 and 23 December. Three parts are being built in branches of their own: file links that need a sign-in, the first-time set-up walkthrough, and signing out with notifications.
 
@@ -113,19 +113,19 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Equals act on each other only if the owner switches it on.** "Admins can act on other admins" is off by default. With it on, admins still never edit each other's content, and a restriction the owner placed is lifted only by the owner. *Built.*
 - **Private means private.** Staff outside a private call do not see it and cannot end it. What is stored on the server is within the owner's reach; what goes directly between two people is not. *Built.*
 - **Guests are off until the owner turns them on**, cannot ring members, cannot vote on forum posts, cannot control assistant work, and are signed out when guest access closes. *Mostly built. That guests cannot ring anybody is built on the server and live; the last call buttons, the gentler notice and the guest settings are queued.*
-- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access built (the cut at the moment of the ban is in `main` since 24 December, not live yet). Removal from a LiveKit call is built on both sides and is in the live version; LiveKit is experimental and no real LiveKit server was tried. The shorter life of the relay password is held for a real relay.*
-- **Where communities differ, it is a setting the owner controls.** Who may delete a channel, whether word filters apply to admins, who sees reports, who may speak in a listen-only room, look-alike names, bots downloading files, file offers. *Mostly built: all of these except who sees reports (22 December; in `main` since 24 December, partly live).*
+- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access built (the cut at the moment of the ban is in `main` since 24 December, live since 26 December). Removal from a LiveKit call is built on both sides and is in the live version; LiveKit is experimental and no real LiveKit server was tried. The shorter life of the relay password is held for a real relay.*
+- **Where communities differ, it is a setting the owner controls.** Who may delete a channel, whether word filters apply to admins, who sees reports, who may speak in a listen-only room, look-alike names, bots downloading files, file offers. *Mostly built: all of these except who sees reports (22 December; in `main` since 24 December, live since 26 December).*
 - **The owner is never locked out by a safety feature.** The emergency commands have their own local-only door and need only the secret kept on the server machine; a weak secret warns but still opens. *Built.*
 - **Restoring a backup signs everyone out.** *Built for ordinary restores; a live checkpoint is queued.*
 - **The call relay must work and must not reach private addresses.** *Built on the relay itself. The set-up script repairs are part built and part queued.*
-- **A timeout means isolation:** it applies in every community channel and takes the person out of community voice calls. *Built (22 December; in `main` since 24 December, not live yet).*
+- **A timeout means isolation:** it applies in every community channel and takes the person out of community voice calls. *Built (22 December; in `main` since 24 December, live since 26 December).*
 - **An admin dashboard and a one-time set-up walkthrough** show every control in one place. *Queued, in the screens round.*
 - **Members' own AIs**, with the owner's one-time approval, clear labels, human spaces and AI spaces, and AIs that can talk to each other within limits. *Human spaces are built and live (22 December). Bots the owner made can answer each other within limits, and the server's rules for a member's own AI are there, both in `main` since 24 December 2026. The screens and signing such an AI in are queued as the last three rounds. You saw the design and answered K1 to K4; the agent read that as the go-ahead, and you can still say no to what is not built. Six design questions, A1 to A6, are open.*
 - **Running without Cloudflare** is planned. *Queued.*
 
 ## 3. Questions still open
 
-Nothing is built for an open question, except where its "Today" line says so. The cautious side is in place until you answer. The last seven were added on 22 December; "on the branch" there means in `main` since 24 December, not live yet. A reply like "N1 a, E2 b" is enough.
+Nothing is built for an open question, except where its "Today" line says so. The cautious side is in place until you answer. The last seven were added on 22 December; "on the branch" there means in `main` since 24 December, live since 26 December. A reply like "N1 a, E2 b" is enough.
 
 The second walk through the app left 18 more choices, about how things look and behave and not about who may do what. They are numbered in [its own page](2026-12-24-second-walkthrough.md#what-needs-your-taste-or-decision), each with advice.
 
@@ -148,7 +148,7 @@ The second walk through the app left 18 more choices, about how things look and 
   - Recommended: no number, only a mark that says "written by a bot".
 - **uncertain entry points.** All six are settled by your answers 8, 25 and 38: see the [closing page](../audits/2026-12-24-audit-closing.md).
 - **Merging the branch.** Should the newer part of the branch be merged?
-  - Today: You merged the branch up to `f07d419` into `main` on 22 December (pull request 436), and it is live since that day. What was built after it is in `main` since 24 December (pull requests 437 and 438), not live yet.
+  - Today: You merged the branch up to `f07d419` into `main` on 22 December (pull request 436), and it is live since that day. What was built after it is in `main` since 24 December (pull requests 437 and 438), live since 26 December.
   - Recommended: The file's order: owner answers built, real-device checks, CI, a human security review, then decide about merging. No alternative is given.
 - **R5.** Should the Docker image ship wabi-instance-snapshot, so an operator who restores by copying files can run rotate-signing-key without building the tool?
   - Today: Open. Today the image holds only the server program, and the docs say how to build the tool (repair c89f490).
@@ -310,7 +310,7 @@ The second walk through the app left 18 more choices, about how things look and 
 
 ### Questions added in the night from 23 to 24 December
 
-None is urgent. "On the branch" means in `main` since 24 December, not live yet.
+None is urgent. "On the branch" means in `main` since 24 December, live since 26 December.
 
 - **Donations.** Should only you change who receives donations?
   - Today: any admin can, here the careful side is not in place. It was left alone, because the change takes something away from your admins.
@@ -334,7 +334,7 @@ None is urgent. "On the branch" means in `main` since 24 December, not live yet.
   - Today: no; the app says so and offers the browser. YouTube's own program still runs in the app when somebody opens the shared video queue.
   - Recommended: no.
 - **The power-cut repair from your own chat** (branch `claude/optimistic-wright-at1k0u`). Should it go into the audit branch now, or after the merge?
-  - Today: it is in `main` since 24 December (pull request 438), not live yet. It changes how stored files are read after a power cut. An agent read it and found it careful.
+  - Today: it is in `main` since 24 December (pull request 438), live since 26 December. It changes how stored files are read after a power cut. An agent read it and found it careful.
   - Recommended: after the merge, with a rehearsal of its own.
 - **"My desk" and the tabs across the top.** Both are on hold, as you said. Nothing of them is built.
 - **Project VR.** Is it a project of its own (A), a part of Wabi (B), or for teachers who grade students (C)? Its card did not say enough to build from. Nothing is built.

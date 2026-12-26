@@ -9,8 +9,8 @@ they found, and others again checked the repairs, twice. **This is a review by A
 
 - **27 findings: 3 high, 13 medium, 11 low.** 8 were seen to happen, the other 19 were followed through the code. 13 are new since
   the live version, 13 are in the live version too, for one it is not known.
-- **21 are repaired, 5 wait for the owner, 1 was no fault.** Nothing of it is live.
-- **The three serious ones** are all in the live version too: the app never opened in a browser without notifications, as an
+- **21 are repaired, 5 wait for the owner, 1 was no fault.** All of it is live since 26 December.
+- **The three serious ones** were all in the version that was live until 26 December too: the app never opened in a browser without notifications, as an
   iPhone's is said to be, and one member could slow every message down with reports or fill the server's memory with wiki and forum text.
 - **Somebody banned from a private chat** could still see changes to old messages there (rooms-1). No other way to read a room or chat without
   the right was found, and none to gain a rank or to lock the owner out.
@@ -47,7 +47,7 @@ they found, and others again checked the repairs, twice. **This is a review by A
 | B | Low | The files of a reported private chat are erased when both people delete the chat | no | The owner decides, see below |
 | calls-4 | Low | Somebody thrown out of a voice room could go on showing their screen from browser to browser | yes | Repaired (`b8432a4d`, `7aded4bd`) |
 
-"Live too?" is what the readers read in the code of `f66c6aa`; most of it was not tried there.
+"Live too?" is what the readers read in the code of `f66c6aa`, which was live until 26 December; most of it was not tried there.
 
 ## What the repairs and their check found on top
 
@@ -58,8 +58,18 @@ they found, and others again checked the repairs, twice. **This is a review by A
   connection, strokes could be lost or moved for everybody, or the layer was there twice (`07f38ed3`). This needs the new app: a tab that is still open from
   before the update stores only its own last stroke, so everybody should reload. Small: something erased on a board could come back after
   a slow save (`847f21dc`); a group call stopped ringing when the only device lost its connection for a moment (`a309dfa6`); a phone rang again
-  after a "no" without a connection, and now a declined call does not ring again (`355c5b38`); and staff got no hint that more is not listed when
+  after a "no" without a connection (`355c5b38`); and staff got no hint that more is not listed when
   20 word filter reports of one person were open before the update already. A full list always says it now (`34ac983a`).
+- **After the third round, repaired too.** When others painted more than 40 strokes on a layer while somebody was away, that person's stroke was painted once
+  more, over everything (`9f0bb00d`). A decline could still get lost on a connection that was gone without anybody noticing, and one that was kept could
+  decline the next call: every ring now has an id, and a decline is only for the ring it names (`49552b04`). The app and the server now both see to it that the
+  files of a board come from the board's own server (`9f0bb00d`).
+- **After the fourth round, repaired too.** The server now accepts only its own way to write the address of a board's file, and a picture without
+  a proper address no longer keeps a board from being drawn (`9f0bb00d`). A stroke that was taken back and done again without a connection was lost when much was
+  painted after it (`9f0bb00d`). When somebody declined a group call and another person signed in on the same page, it did not ring for them; and in a group, Answer and then
+  Decline on a dead connection rang again (`83f9127f`).
+- **Known, and left as it is.** When three people paint within the same seconds over a very slow connection and one of them loses it before the stroke is saved, two strokes at the
+  same place can change their order. None is lost, and everybody sees the same. A decline that got lost rings again when the page is loaded anew within 45 seconds.
 - **Not a fault, but a step after the update:** a bot that writes a news feed in a forum can be refused right after it, until the owner sets a switch.
   It is in [the update steps](../plans/2026-12-24-update-rehearsal.md#what-to-do-in-order).
 - **Still open:** there is no screen yet for the record of who marked which room as a human space or an AI space. The server keeps the last 500 changes, and

@@ -336,6 +336,36 @@ mod tests {
     }
 
     #[test]
+    fn a_board_names_no_file_on_another_server() {
+        const FILE: &str = "/api/whiteboard/boards/channel%3Aa/files/b";
+        let own = json!({ "layers": [{ "id": "p", "assetUrl": FILE, "assetId": "b", "holds": ["a#x", "b#y"] }, { "assetUrl": null }, { "assetUrl": "" }],
+            "elements": [{ "type": "image", "src": FILE }, { "type": "image", "src": "https://pictures.example/a/whiteboard/cat.png?x=1" }, { "src": null },
+                { "type": "image", "src": "data:image/png;base64,AA//" }, { "type": "text", "text": format!("https://other.example{FILE}") }] });
+        assert_eq!(without_foreign_files(own.clone()), own);
+        for start in ["https://other.example", "http://other.example", "//other.example", "///other.example", "////other.example", "//\\other.example",
+            "\\\\other.example", "/\\other.example", "\\/other.example", "/\t/other.example", "/\n\r/other.example", "\t//other.example", " //other.example", "\u{0}//other.example",
+            "http:other.example", "https:other.example", "http:/other.example", "https:///other.example", "ht\ntps://other.example", "HTTPS://other.example",
+            "https://here.example@other.example", "https://xn--a.example", "https://a%20b.example", "https://[::1]:99", "https://other.example:99999", "https:\\\\other.example"]
+        {
+            for file in [FILE.to_string(), FILE.replace('/', "\\"), "/api/./whiteboard/x/../boards/a/files/b".into(), FILE.replace("board", "bo\tard")] {
+                let foreign = format!("{start}{file}");
+                let cleaned = without_foreign_files(json!({ "op": "layer:update", "changes": { "assetUrl": foreign, "assetId": "b", "holds": ["b"], "opacity": 1 },
+                    "document": { "elements": [{ "src": foreign, "x": 1 }, { "src": format!("{foreign}?a#b") }] } }));
+                assert_eq!(cleaned, json!({ "op": "layer:update", "changes": { "opacity": 1 },
+                    "document": { "elements": [{ "src": "", "x": 1 }, { "src": "" }] } }), "{foreign:?}");
+            }
+        }
+        // The picture of a layer is always a file of the board.
+        for address in [json!("https://other.example/x.png"), json!("///other.example/x"), json!("https://xn--b.example/x"), json!("x.png"), json!(["//other.example/x"]), json!({}), json!(7)] {
+            assert_eq!(without_foreign_files(json!({ "assetUrl": address })), json!({}), "{address}");
+        }
+        // An address is text.
+        for source in [json!([format!("https://other.example{FILE}")]), json!([[format!("//other.example{FILE}")]]), json!({ "src": 1 }), json!(7), json!(true)] {
+            assert_eq!(without_foreign_files(json!({ "src": source })), json!({ "src": "" }), "{source}");
+        }
+    }
+
+    #[test]
     fn role_restrictions_fail_closed_and_follow_server_rank() {
         for (policy, minimum) in [
             ("participants", 1),

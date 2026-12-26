@@ -82,6 +82,13 @@ delivered late. A device that is in a call already does not ring. An app and a
 server from before 25 December 2026 work together with a newer one without the
 list.
 
+Each ring has an id (`ringId`, in `call-incoming` and in that list), and the app
+sends it back with `call-reject`. A decline that names a ring is only for that
+ring, so one that arrives late touches neither the next call nor one that runs. The
+app remembers the rings that were declined on it: when the list still has one, the
+decline got lost, and the app sends it once more and does not ring. A decline
+without an id, from an older app, is for whatever rings.
+
 On final account disconnect, the Authority sends `call-ended` only to that
 account's active direct-call peers. The client also checks the peer identity
 before ending its current direct call. Unrelated account departures must not

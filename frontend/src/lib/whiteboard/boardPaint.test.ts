@@ -234,6 +234,44 @@ describe('a paint layer two people paint on', () => {
 		expect(wrong(all, strokes)).toEqual([]);
 	});
 
+	test('however much is painted over a stroke while its painter is away, it stays under that', async () => {
+		const { all, people: [ann, ben, cat] } = await start(9, ['ann', 'ben', 'cat'], { message: 50, upload: 100 });
+		await all.pass();
+		// Ann's is seen by the others and not saved yet. Ben paints over it, and then he and Cat go on and on.
+		const covered = { ...at(0, 300), there: false }, over = { ...covered, colour: colourOf(1), there: true };
+		const more = Array.from({ length: 90 }, (_, n) => at(n % 45 + 2, 400 + 12 * n));
+		await paint(ann, covered);
+		await all.pass(400);
+		ann.disconnect();
+		await all.pass(3000);
+		await paint(ben, over);
+		for (const [n, stroke] of more.entries()) {
+			await all.pass(500);
+			await paint(n < 45 ? ben : cat, stroke);
+		}
+		await settled(all);
+		expect(wrong(all, [covered, over, ...more])).toEqual([]);
+	});
+
+	test('what was taken back and done again without a connection stays, however much is painted after it', async () => {
+		const { all, people: [ann, ben] } = await start(10, ['ann', 'ben'], { message: 50, upload: 100 });
+		await all.pass();
+		const again = at(0, 300), gone = { ...at(1, 340), there: false }, other = at(2, 1500);
+		const more = Array.from({ length: 40 }, (_, n) => at(n + 3, 400 + 20 * n)); // more than can be taken back
+		await paint(ann, again);
+		ann.app.boardStore.setActiveLayerId(ann.paintLayer().id);
+		ann.app.rasterUndo();
+		await all.pass();
+		ann.disconnect();
+		ann.app.rasterRedo(); ann.app.rasterUndo(); ann.app.rasterRedo();
+		await paint(ann, gone);
+		ann.app.rasterUndo(); ann.app.rasterRedo(); ann.app.rasterUndo();
+		for (const stroke of more) await paint(ann, stroke);
+		await paint(ben, other);
+		await settled(all);
+		expect(wrong(all, [again, gone, other, ...more])).toEqual([]);
+	});
+
 	test('a picture that is not in the saved board gives way to it', async () => {
 		const { all, people: [ann, ben] } = await start(8, ['ann', 'ben'], { message: 50, upload: 0 });
 		await all.pass();

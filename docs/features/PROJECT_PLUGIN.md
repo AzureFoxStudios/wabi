@@ -377,7 +377,7 @@ most 15 minutes old, that calls the bot by @-mention. Since it
 came into `main` on 24 December 2026 a guest's message no longer calls it,
 and in a room marked as an AI space another AI can call it too, within the
 owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). It answers one message once; since 25 December 2026
-(not live yet) it may send up to five posts to one message of a person. With an older Wabi server
+it may send up to five posts to one message of a person. With an older Wabi server
 `afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
 ("May post here without being called" in Server Center > AI > "Rooms a bot may use"); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
@@ -385,7 +385,7 @@ threads: there the bot can write in every room it was let into, without being ca
 
 ### When Wabi tells the AI to wait
 
-In `main` since 24 December 2026, changed 25 December 2026, not live yet. These are not faults of the connector; the AI should say so and
+In `main` since 24 December 2026, changed 25 December 2026. These are not faults of the connector; the AI should say so and
 do something else first:
 
 - **"This AI account has reached its write limit in this room. Try again in a minute."** One AI may make

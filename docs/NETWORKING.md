@@ -188,7 +188,7 @@ Since it came into `main` on 24 December 2026, three more things have changed fo
 
 #### Who may add a call helper machine
 
-In `main` since 24 December 2026 (built 22 December 2026), not live yet.
+In `main` since 24 December 2026 (built 22 December 2026), live since 26 December.
 
 A call helper is a machine paired with a code that grants `media_relay`. The owner chooses who may add one, in Admin › Infrastructure. The setting is `call_helper_machines` in `admin_policies.json` (`adminsMayAdd`). While nothing is saved, the owner and admins may. When the file or the value cannot be read, only the owner may. The owner is never refused.
 
