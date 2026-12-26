@@ -138,15 +138,21 @@ const renderer = {
 
 marked.use({ renderer });
 
+/**
+ * Where a line that matches `line` ends the paragraph `src` begins with. It looks no further than that
+ * paragraph: marked asks at every one, and a long page would be read to its end each time.
+ */
+function endsParagraphAt(src: string, line: RegExp): number | undefined {
+  const blank = src.indexOf('\n\n');
+  return line.exec(blank < 0 ? src : src.slice(0, blank))?.index;
+}
+
 /** `-# words` at the start of a line is small, quiet text under or between the rest. */
 const subtext: TokenizerAndRendererExtension = {
   name: 'subtext',
   level: 'block',
   // Lets the line end the paragraph above it, with no blank line between.
-  start(src: string) {
-    const match = /\n {0,3}-#[ \t]+\S/.exec(src);
-    return match ? match.index : undefined;
-  },
+  start: (src: string) => endsParagraphAt(src, /\n {0,3}-#[ \t]+\S/),
   tokenizer(src: string) {
     const match = /^ {0,3}-#[ \t]+(\S[^\n]*)(?:\n|$)/.exec(src);
     if (!match) return undefined;
@@ -216,10 +222,7 @@ const underline: TokenizerAndRendererExtension = {
 const quoteRest: TokenizerAndRendererExtension = {
   name: 'quoteRest',
   level: 'block',
-  start(src: string) {
-    const match = /\n {0,3}>>>[ \t]/.exec(src);
-    return match ? match.index : undefined;
-  },
+  start: (src: string) => endsParagraphAt(src, /\n {0,3}>>>[ \t]/),
   tokenizer(src: string) {
     const match = /^ {0,3}>>>[ \t]+([\s\S]+)$/.exec(src);
     if (!match) return undefined;
