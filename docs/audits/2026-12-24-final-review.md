@@ -1,7 +1,7 @@
 # The joined result, attacked once more
 
 Date: 24 December 2026. Branch: `claude/final-review`, from `claude/bold-pasteur-gfch5s` at `50d45c9`. Looked at: everything added
-after `72edfaa`, the start of [the last whole review](../plans/2026-12-23-whole-branch-review.md). Not in `main`, not live.
+after `72edfaa`, the start of [the last whole review](../plans/2026-12-23-whole-branch-review.md). In `main` since 24 December, live since 26 December.
 AI agents attacked it on local servers with made-up accounts and repaired it. **No person has reviewed it.**
 "Live" means the version that runs today, `f66c6aa`. A finding is only what was seen to happen. What was only read is "suspected".
 
@@ -137,7 +137,7 @@ while they are changed, group calls, data really written by the live version, sw
 
 ## The last nine
 
-Date: 24 December 2026. Branch: `claude/last-nine`, from `claude/bold-pasteur-gfch5s`. Not in `main`, not live. This is the end of the two tables above,
+Date: 24 December 2026. Branch: `claude/last-nine`, from `claude/bold-pasteur-gfch5s`. In `main` since 24 December, live since 26 December. This is the end of the two tables above,
 "Open: proved, not repaired" (1 to 4) and "Suspected, not proved" (5 to 9). Built and attacked by AI agents. **No person has reviewed it.**
 
 **In plain words.** Four things were known to be wrong, and five were only a suspicion. For each suspicion a test was written that does exactly what was feared.

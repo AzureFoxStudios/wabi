@@ -42,7 +42,7 @@ class MemberAiDocs(unittest.TestCase):
         for words in ("Settings › My AI", "While a request is open the member can take it back", "only its keeper, with their password", "at first only the keeper", "the same on every Wabi server"):
             self.assertIn(words, text)
         status = between("docs/PROJECT_STATUS.md", "**Members' own AIs:", "**AIs that answer each other")
-        for words in ("n `main` since 24 December", "not live", "never used with a real AI", "Settings › My AI", "not on a real phone"):
+        for words in ("n `main` since 24 December", "live since 26 December", "never used with a real AI", "Settings › My AI", "not on a real phone"):
             self.assertIn(words, status)
 
     def test_every_event_of_the_log_is_listed(self):

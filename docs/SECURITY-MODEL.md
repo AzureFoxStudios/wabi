@@ -110,7 +110,7 @@ in `private_chat_choices_contract.rs`.
 - **Somebody banned from a chat** hears nothing more from it: no new messages, and no edits,
   deletes, reactions or pins of old ones either. The ban takes their devices out of the chat at once.
   In a DM that somebody has deleted before, the server also asks the list of bans for each such change (since
-  25 December 2026, not live yet). If the list cannot be read, the change is sent to nobody live there; it is
+  25 December 2026, live since 26 December). If the list cannot be read, the change is sent to nobody live there; it is
   stored, and shows when the chat is loaded again.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
   posts, wiki pages, gallery works or incidents, upload a file or start, join, end or
@@ -201,7 +201,7 @@ What a forwarding header of an unknown proxy says is still not believed.
 
 #### Live news about rooms and roles
 
-In `main` since 24 December, not live yet. The design is
+In `main` since 24 December, live since 26 December. The design is
 in [the plan](plans/2026-12-22-room-news.md); the tests are in
 `room_news_contract.rs` and `lore_role_news_contract.rs`.
 
@@ -438,7 +438,7 @@ sign-in is checked before a request's body arrives, and asked again when the bod
 an upload shows no sign-in: a ban ends the upload, a sign-in that runs out does not. A body that
 is not there after 30 seconds ends the request; one that carries a file may take longer while at
 least 256 KB arrive in every 30 seconds, its sign-in is asked again every second, and a 15-minute
-sign-in that runs out meanwhile stays good for that one request. Since 25 December 2026 (not live yet) a setting under `/api/admin/policies` is saved
+sign-in that runs out meanwhile stays good for that one request. Since 25 December 2026 (live since 26 December) a setting under `/api/admin/policies` is saved
 only for somebody who may still save it once the whole request is there: a ban, a lost role or a handover
 meanwhile stops it. What the server was already
 writing when the ban was saved is written. Contracts: `tests/whole_branch_review_contract.rs`, `tests/fresh_review_contract.rs`.
@@ -485,7 +485,7 @@ a bot; the one exception is the next paragraph), at most 15 minutes old, that
 @-mentions the bot's username or handle.
 A guest's message never counts as a call, nor does one whose author's account is
 gone (in `main` since 24 December 2026). To one message of a person a bot may send up to five
-posts, so that it can say "I am on it" and then answer (since 25 December 2026, not live yet; `638e0ee9` takes one);
+posts, so that it can say "I am on it" and then answer (since 25 December 2026, live since 26 December; `638e0ee9` takes one);
 the message of an AI it answers once. Bots the owner allowed to post without a call are
 not limited by this rule, and could still answer a guest by posting without
 `replyTo`. A message stops being a call at once when whoever wrote it, person or AI, can no longer
@@ -499,7 +499,7 @@ So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
 The owner can allow unprompted posts (e.g. scheduled summaries, a news feed) per bot and
 granted channel, with the switch "May post here without being called" in Server Center › AI › "Rooms a bot may use"
-(since 25 December 2026, not live yet) or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
+(since 25 December 2026, live since 26 December) or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
 `replyTo`; if it has one, it must still name a message of that channel that is
 not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
@@ -510,7 +510,7 @@ a bot's account is refused as well, for example the old sign-in of an account th
 was made a bot later. Every kind of key is tried in `socket_key_kinds_contract.rs`. Writes to forums, wikis and cards need no call: they
 are bounded by the rooms a bot was let into and by the limits below.
 
-**Word filters and bots** (in `main` since 24 December 2026, changed 25 December 2026, not live yet). A
+**Word filters and bots** (in `main` since 24 December 2026, changed 25 December 2026, live since 26 December). A
 chat post of a bot that uses its own key meets the server's word filters, whoever made
 the bot. "Flag" stores the post and opens a report. Every other rule refuses the post, "time out" and "ban" too, and
 staff get one report for that bot, room and rule until they close it; it says that a post was refused, without its text. A word filter never times out or bans a bot, because
@@ -520,7 +520,7 @@ through an AI invite is refused in the same way, but without a report; "flag" st
 encryption never. Forum posts, wiki pages, cards and notes are not filtered, for bots or for people.
 Contract: `tests/bot_chat_guards_contract.rs`.
 
-**How much an AI writes outside chat** (in `main` since 24 December 2026, changed 25 December 2026, not live yet). Two numbers of the owner
+**How much an AI writes outside chat** (in `main` since 24 December 2026, changed 25 December 2026, live since 26 December). Two numbers of the owner
 (`bot_surface_limits`), asked for every bot key and every AI invite, and for a step of a Project
 Assistant request; never for a person (`bot_surface_limits.rs`):
 
@@ -569,7 +569,7 @@ Every request, on any bot, is also paused when the person who asked can no longe
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
-**A member's own AI** (in `main` since 24 December 2026, not live yet; tried with scripted programs only). Its member runs it on **Settings › My AI**. The page only shows what the server answers and decides nothing.
+**A member's own AI** (in `main` since 24 December 2026, live since 26 December; tried with scripted programs only). Its member runs it on **Settings › My AI**. The page only shows what the server answers and decides nothing.
 Guests and bots do not see it, and the server refuses them. It keeps nothing in the browser, and the address it shows for an AI app holds no secret.
 A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
 bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
@@ -622,7 +622,7 @@ Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.
 `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`, `tests/member_ai_page_contract.rs`; in a browser `frontend/scripts/my-ai-browser-smoke.mjs`.
 
 **AIs that answer each other** (in `main` since 24 December 2026,
-changed 25 December 2026, not live yet). A bot's message counts as a call too, but only in a community
+changed 25 December 2026, live since 26 December). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
 within four limits (`ai_conversation_limits`): answers of all bots together that
 lead back to one person's message (10), bot posts in the room since a registered member wrote (10), posts of
@@ -846,7 +846,7 @@ its roles. It never reaches the owner's AIs or the admin's own, and server bans,
 sign-outs and the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
 Contract: `tests/ai_keeper_rank_contract.rs`.
 
-**Mutes and timeouts** (in `main` since 24 December, not live yet). One function
+**Mutes and timeouts** (in `main` since 24 December, live since 26 December). One function
 answers "is this person timed out here", `channel_access::active_timeout`, and every
 write path asks it through `require_unrestricted`: first the timeout, then the mute,
 then the room's rules.
@@ -876,7 +876,7 @@ stand-in, not a real LiveKit server. Browser-to-browser shares end because the s
 the apps, which close them. Deleting one's own message and taking back one's own reaction stay allowed.
 
 **Announcement channels, deleting channels and account names** (in `main`
-since 24 December, not live yet).
+since 24 December, live since 26 December).
 
 - A handler that adds or changes content in a room calls
   `channel_access::require_contribution`: the ordinary write check (human space,
@@ -900,7 +900,7 @@ since 24 December, not live yet).
   unreadable or malformed. Existing accounts are never renamed or locked out;
   `GET /api/admin/users/name-clashes` shows the owner which look alike.
 
-**Who may speak in a voice room** (in `main` since 24 December, not live yet). Every
+**Who may speak in a voice room** (in `main` since 24 December, live since 26 December). Every
 path asks the same questions: the built-in relay on each packet, LiveKit when it
 gives out or refreshes a permission, and browser-to-browser shares when one is
 started or offered.
@@ -970,7 +970,7 @@ may do in that room anyway.
 
 ### How much one account can write or report
 
-Built 25 December 2026, not live yet. Without these limits one account could fill the server's memory or slow every message down.
+Built 25 December 2026, live since 26 December. Without these limits one account could fill the server's memory or slow every message down.
 
 | What | Limit | Who is exempt |
 |---|---|---|
@@ -1215,7 +1215,7 @@ none, and the screen then shows what the server lists, not what was sent.
 
 ### Password guessing
 
-(In `main` since 24 December 2026; not live yet.) Repeated wrong
+(In `main` since 24 December 2026; live since 26 December.) Repeated wrong
 passwords are slowed down in `login_guard.rs`; the design and the reasons are in
 `docs/plans/2026-12-22-password-guessing.md`. There is no account lock: a count
 belongs to whoever is guessing.

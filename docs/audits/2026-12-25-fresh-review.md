@@ -9,8 +9,8 @@ they found, and others again checked the repairs, twice. **This is a review by A
 
 - **27 findings: 3 high, 13 medium, 11 low.** 8 were seen to happen, the other 19 were followed through the code. 13 are new since
   the live version, 13 are in the live version too, for one it is not known.
-- **21 are repaired, 5 wait for the owner, 1 was no fault.** Nothing of it is live.
-- **The three serious ones** are all in the live version too: the app never opened in a browser without notifications, as an
+- **21 are repaired, 5 wait for the owner, 1 was no fault.** All of it is live since 26 December.
+- **The three serious ones** were all in the version that was live until 26 December too: the app never opened in a browser without notifications, as an
   iPhone's is said to be, and one member could slow every message down with reports or fill the server's memory with wiki and forum text.
 - **Somebody banned from a private chat** could still see changes to old messages there (rooms-1). No other way to read a room or chat without
   the right was found, and none to gain a rank or to lock the owner out.
@@ -47,7 +47,7 @@ they found, and others again checked the repairs, twice. **This is a review by A
 | B | Low | The files of a reported private chat are erased when both people delete the chat | no | The owner decides, see below |
 | calls-4 | Low | Somebody thrown out of a voice room could go on showing their screen from browser to browser | yes | Repaired (`b8432a4d`, `7aded4bd`) |
 
-"Live too?" is what the readers read in the code of `f66c6aa`; most of it was not tried there.
+"Live too?" is what the readers read in the code of `f66c6aa`, which was live until 26 December; most of it was not tried there.
 
 ## What the repairs and their check found on top
 

@@ -321,7 +321,7 @@ room answers like one that does not exist. What it covers is in `docs/SECURITY-M
 
 ## AIs that answer each other
 
-In `main` since 24 December 2026, not live yet. Not tried with real AI models.
+In `main` since 24 December 2026, live since 26 December. Not tried with real AI models.
 
 Two keys in `admin_policies.json`, both changed by the owner only, without a password, in
 Server Center › AI. Admins read them.
