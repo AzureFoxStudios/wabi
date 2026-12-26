@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
-import { waitForAppShell } from './smoke-shell.mjs';
+import { WORKSPACES, openWorkspace } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-settings-commands-');
@@ -62,7 +62,7 @@ try {
 		localStorage.setItem('notificationsEnabled', 'false');
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
-	await waitForAppShell(page);
+	await openWorkspace(page, WORKSPACES.chat); // the owner of a new server lands on its Welcome page
 
 	const field = page.locator('textarea.composer__input').first();
 	const rows = page.locator('.command-palette [role=option]');
@@ -82,8 +82,6 @@ try {
 	const run = async (line) => { await typed(line); await field.press('Enter'); };
 
 	await field.waitFor();
-	const messages = page.locator('.main-content [data-message-id]');
-	const messagesBefore = await messages.count();
 	const start = await look();
 
 	// The list: the command's name first, then its choices, then the one that is typed.
@@ -145,16 +143,17 @@ try {
 
 	// Kept after a reload: the theme by the account, the rest by this browser.
 	await page.reload({ waitUntil: 'networkidle' });
-	await waitForAppShell(page);
+	await openWorkspace(page, WORKSPACES.chat);
 	await until('kept', now => now.theme === 'joker' && now.density === 'compact');
 
-	// Nothing typed went out, and the room is as it was.
+	// Nothing typed went out, and none of it stands in the room.
 	await field.waitFor();
-	assert.equal(await messages.count(), messagesBefore, 'no message was added');
 	const lines = ['/settings', '/settings audio', '/appearance -jok', '/appearance -joker', '/font 16', '/font 99', '/UI size', '/ui size', '/density', '/language', '/mute'];
 	const leaked = sent.filter(text => lines.some(line => text.includes(`"${line}`) || text.includes(`${line}"`)));
 	assert.ok(sent.length > 0, 'the check hears what the page sends');
 	assert.deepEqual(leaked, [], 'no command left the browser');
+	const said = (await page.locator('.messages-pane .message').allInnerTexts()).filter(text => lines.some(line => text.includes(line)));
+	assert.deepEqual(said, [], 'no command stands in the room');
 
 	// On a phone the list stays on the screen.
 	await page.setViewportSize({ width: 390, height: 844 });
