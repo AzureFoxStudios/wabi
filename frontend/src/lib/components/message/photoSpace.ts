@@ -1,0 +1,97 @@
+/**
+ * The room a photo in a message takes before it is there, and when it is worth loading.
+ *
+ * A message does not say how large its photo is. A photo seen before in this window keeps exactly the
+ * room it will need; one that was not gets a middling box, so that photos far off the screen have a
+ * height and are not all loaded at once. The box follows `.inline-image` (styles/components/ml-media.css):
+ * at most 420 wide and `--media-h` high, which phones make smaller.
+ */
+import { isWaiting } from '$lib/fileLinks/uploadLinks';
+
+type Size = { width: number; height: number };
+const REMEMBERED = 1000;
+const sizes = new Map<string, Size>();
+const UNKNOWN: Size = { width: 240, height: 160 };
+
+/** `url` is the plain address, so a renewed link is the same photo. */
+function rememberPhotoSize(url: string, image: { naturalWidth: number; naturalHeight: number }): void {
+	if (!(image.naturalWidth > 0) || !(image.naturalHeight > 0)) return;
+	sizes.delete(url);
+	sizes.set(url, { width: image.naturalWidth, height: image.naturalHeight });
+	if (sizes.size > REMEMBERED) sizes.delete(sizes.keys().next().value!);
+}
+
+/** The styles of the box for this photo; `known` only when it was seen before. */
+export function photoBox(url: string): { width: string; 'aspect-ratio': string; known: boolean } {
+	const found = sizes.get(url);
+	const { width, height } = found ?? UNKNOWN;
+	return {
+		width: `min(100%, 420px, ${width}px, calc(var(--media-h, 320px) * ${+(width / height).toFixed(4)}))`,
+		'aspect-ratio': `${width} / ${height}`,
+		known: Boolean(found)
+	};
+}
+
+/** Keep the room of a photo until it has loaded, or until it is clear that it will not. '' for one whose room is set already. */
+export function holdPhotoSpace(image: HTMLImageElement, url: string) {
+	const free = () => { for (const name of ['width', 'aspect-ratio']) image.style.removeProperty(name); };
+	const hold = () => {
+		if (!url) return;
+		if (image.complete && image.naturalWidth > 0 && !isWaiting(image.src)) { loaded(); return; }
+		const box = photoBox(url);
+		image.style.setProperty('width', box.width);
+		image.style.setProperty('aspect-ratio', box['aspect-ratio']);
+	};
+	const loaded = () => {
+		// The empty picture that stands in while a link is on its way.
+		if (!url || isWaiting(image.src)) return;
+		rememberPhotoSize(url, image);
+		free();
+	};
+	image.addEventListener('load', loaded);
+	image.addEventListener('error', free);
+	hold();
+	return {
+		update(next: string) {
+			if (next === url) return;
+			url = next;
+			hold();
+		},
+		destroy() {
+			image.removeEventListener('load', loaded);
+			image.removeEventListener('error', free);
+		}
+	};
+}
+
+/** About two screens of a phone, one and a half of a computer: there before it is scrolled to. */
+const NEAR_PX = 1200;
+
+function scrollerOf(node: Element): Element | null {
+	for (let at = node.parentElement; at; at = at.parentElement) if (/auto|scroll|overlay/.test(getComputedStyle(at).overflowY)) return at;
+	return null;
+}
+
+/** Call `reached` once, when the element comes near the visible part of its scroller. */
+export function whenNear(node: Element, reached: () => void) {
+	if (typeof IntersectionObserver === 'undefined') {
+		reached();
+		return {};
+	}
+	// The margin counts only for the scroller itself, not for one inside it.
+	const observer = new IntersectionObserver((entries) => {
+		if (!entries.some((entry) => entry.isIntersecting)) return;
+		observer.disconnect();
+		reached();
+	}, { root: scrollerOf(node), rootMargin: `${NEAR_PX}px 0px` });
+	observer.observe(node);
+	return { destroy: () => observer.disconnect() };
+}
+
+/**
+ * For `<img loading="lazy">` in a room. Browsers differ in how early they load a picture inside a
+ * scroller, some only once it shows; this starts it in time everywhere.
+ */
+export function loadWhenNear(image: HTMLImageElement) {
+	return whenNear(image, () => { image.loading = 'eager'; });
+}

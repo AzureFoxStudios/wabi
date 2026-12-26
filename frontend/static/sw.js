@@ -2,7 +2,7 @@
 // Replaces vite-plugin-pwa / workbox
 //
 // Finding 12: install actually precaches a shell; navigate falls back to it;
-//             revocable files always use the network.
+//             revocable files always ask the server first.
 
 // Old upload/whiteboard responses are purged when this worker activates.
 // The static build fills these markers with a content-derived ID and the full
@@ -18,6 +18,25 @@ const APP_PRECACHE_URLS = [];
 const ANY_COPY = { ignoreVary: true };
 const SHELL_CACHE = `shell-cache-${BUILD_ID}`;
 const APP_ASSET_CACHE = `app-assets-${BUILD_ID}`;
+
+/**
+ * Copies of uploaded files, so that a photo that did not change is not sent again. A copy is shown
+ * only after the server has just said, for this request, that the file may still be opened and is the
+ * same. It is deleted when the server refuses the file, when the message is deleted while the app is
+ * open, at every sign-out and with every update of the app. The rest is only thrown away in time: a
+ * file nobody asks for again leaves with the limits below. Kept under the address without its signed
+ * part, which is a key and is not stored.
+ */
+const MEDIA_CACHE = 'media-cache-v5';
+const MEDIA_FILE_BYTES = 16 * 1024 * 1024;
+const MEDIA_ALL_BYTES = 128 * 1024 * 1024;
+const MEDIA_ALL_FILES = 500;
+const MEDIA_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** Goes up when copies are deleted: a copy still on its way then is not kept. */
+let mediaCleared = 0;
+/** Bytes kept since the limits were last checked. Unknown after a start, so the first copy checks them. */
+let mediaUnchecked = Infinity;
+let mediaChecking = false;
 
 /** Static assets safe to precache (same-origin, no auth). */
 const SHELL_PRECACHE_URLS = [
@@ -112,14 +131,15 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Revocable capability URLs must reach the Authority on every request.
-  if (
-    request.method === 'GET' && url.origin === self.location.origin && (
-      url.pathname.startsWith('/uploads/') ||
-      /^\/api\/whiteboard\/boards\/[^/]+\/files\//.test(url.pathname)
-    )
-  ) {
-    event.respondWith(revocableMediaHandler(request));
-    return;
+  if (request.method === 'GET' && url.origin === self.location.origin) {
+    if (url.pathname.startsWith('/uploads/')) {
+      event.respondWith(uploadHandler(request, event));
+      return;
+    }
+    if (/^\/api\/whiteboard\/boards\/[^/]+\/files\//.test(url.pathname)) {
+      event.respondWith(revocableMediaHandler(request));
+      return;
+    }
   }
 
   // API routes carry auth, setup state, live channel state, and plugin state.
@@ -233,10 +253,80 @@ function offlineFallbackResponse() {
   });
 }
 
-async function revocableMediaHandler(request) {
+/** An uploaded file: the server is asked every time, and its bytes are sent only when they are new. */
+async function uploadHandler(request, event) {
+  // A player asks for parts of a file, and some callers want no copy at all.
+  if (request.headers.has('range') || request.cache === 'no-store' || request.cache === 'reload') return revocableMediaHandler(request);
+  const address = new URL(request.url);
+  const key = address.origin + address.pathname;
+  const cleared = mediaCleared;
+  let cache, kept;
   try {
-    // Bypass the browser HTTP cache as well as this worker's old media cache.
-    return await fetch(new Request(request, { cache: 'no-store' }));
+    cache = await caches.open(MEDIA_CACHE);
+    kept = await cache.match(key, ANY_COPY);
+  } catch { /* No room or no storage: then every file comes from the server. */ }
+  const response = await revocableMediaHandler(request, kept && kept.headers.get('etag'));
+  if (kept && response.status === 304) return kept;
+  if (cache && mayKeep(response)) {
+    event.waitUntil(keepMedia(cache, key, response.clone(), cleared).catch(() => {}));
+  } else if (kept && (response.ok || [401, 403, 404, 410].includes(response.status))) {
+    event.waitUntil(cache.delete(key, ANY_COPY).catch(() => {}));
+  }
+  return response;
+}
+
+/** The server allows a copy that is checked each time (`no-cache` with an ETag). Older files have none. */
+function mayKeep(response) {
+  const size = Number(response.headers.get('content-length'));
+  return response.status === 200 && response.type === 'basic' && response.headers.has('etag')
+    && !/no-store/i.test(response.headers.get('cache-control') || 'no-store')
+    && size > 0 && size <= MEDIA_FILE_BYTES;
+}
+
+async function keepMedia(cache, key, copy, cleared) {
+  await cache.put(key, copy);
+  if (cleared !== mediaCleared) {
+    await cache.delete(key, ANY_COPY);
+    return;
+  }
+  mediaUnchecked += Number(copy.headers.get('content-length'));
+  if (mediaChecking || mediaUnchecked < MEDIA_FILE_BYTES) return;
+  mediaChecking = true;
+  mediaUnchecked = 0;
+  try {
+    // Newest first, as far as the limits go. The rest is deleted.
+    let bytes = 0, files = 0;
+    for (const entry of (await cache.keys()).reverse()) {
+      const headers = (await cache.match(entry, ANY_COPY))?.headers;
+      bytes += Number(headers?.get('content-length')) || 0;
+      files += 1;
+      const age = Date.now() - Date.parse(headers?.get('date') || '');
+      if (bytes > MEDIA_ALL_BYTES || files > MEDIA_ALL_FILES || !(age < MEDIA_KEEP_MS)) await cache.delete(entry, ANY_COPY);
+    }
+  } finally {
+    mediaChecking = false;
+  }
+}
+
+/** Delete the copies of these file addresses, or all of them. */
+async function forgetMedia(paths) {
+  mediaCleared += 1;
+  if (!Array.isArray(paths)) {
+    await Promise.all((await caches.keys()).filter((key) => key.startsWith('media-cache-')).map((key) => caches.delete(key)));
+    return;
+  }
+  const cache = await caches.open(MEDIA_CACHE);
+  await Promise.all(paths.map((path) => cache.delete(new URL(path, self.location.origin).href, ANY_COPY)));
+}
+
+async function revocableMediaHandler(request, etag) {
+  try {
+    // Never the browser's own copy: only the Authority says whether a file still opens.
+    if (!etag) return await fetch(new Request(request, { cache: 'no-store' }));
+    // A picture's own request may not carry this header, so it is asked for with one that may.
+    const headers = new Headers(request.headers);
+    headers.set('If-None-Match', etag);
+    return await fetch(new Request(request.url, { headers, cache: 'no-store', mode: 'same-origin', credentials: request.credentials, signal: request.signal }));
   } catch {
     // A cached capability URL may have been revoked while this device was
     // offline, so an unavailable Authority cannot authorize stale bytes.
@@ -336,8 +426,6 @@ self.addEventListener('message', (event) => {
   if (!data || typeof data !== 'object') return;
   if (data.type === 'wabi-skip-waiting') self.skipWaiting();
   if (data.type === 'wabi-clear-media-cache') {
-    event.waitUntil(caches.keys().then(keys =>
-      Promise.all(keys.filter(key => key.startsWith('media-cache-')).map(key => caches.delete(key)))
-    ));
+    event.waitUntil(forgetMedia(data.paths));
   }
 });

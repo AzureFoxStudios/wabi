@@ -26,6 +26,7 @@
 		type AlbumAnnouncement
 	} from './messageItemUtils';
 	import E2eeImage from './E2eeImage.svelte';
+	import { holdPhotoSpace, loadWhenNear } from './photoSpace';
 	import { isOpenedSpoiler } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
@@ -208,6 +209,9 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										<img
+											loading="lazy"
+											decoding="async"
+											use:loadWhenNear
 											src={getFileUrl(fileAttachment.fileUrl)}
 											alt={fileAttachment.fileName}
 											class="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
@@ -384,6 +388,10 @@
 							<!-- svelte-ignore a11y-click-events-have-key-events -->
 							<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 							<img
+								loading="lazy"
+								decoding="async"
+								use:loadWhenNear
+								use:holdPhotoSpace={plainFileUrl(message.fileUrl)}
 								src={getFileUrl(message.fileUrl)}
 								alt={message.fileName}
 								class="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
