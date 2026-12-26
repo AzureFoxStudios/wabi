@@ -1,5 +1,6 @@
 // Real application and isolated backend: cards made and claimed by one person appear, land and get
-// stamped in another person's Discussion, and in a third person's open Activity.
+// stamped in another person's Discussion, and in a third person's Activity: on the stage, and docked
+// beside another chat. Also what the board's own stack does with cards nobody has seen yet.
 // WABI_SMOKE_SERVER_BINARY names the server; WABI_SMOKE_OUT keeps the pictures and the recording.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -83,7 +84,8 @@ try {
 			localStorage.setItem(`wabi_username:${scope}`, account.user.username);
 			localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.user.id));
 			localStorage.setItem('notificationsEnabled', 'false');
-			localStorage.setItem('notificationPreviewEnabled', 'true');
+			// Card titles show in Activity without message previews.
+			localStorage.setItem('notificationPreviewEnabled', 'false');
 		}, { backend, account });
 		await page.goto(origin, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page, { timeout: 120_000 });
@@ -129,7 +131,11 @@ try {
 		await pause(700);
 	}
 	assert.equal(await row('Hang the street portraits').locator('.activity-row__where').textContent(), '#exhibition');
-	assert.match(await row('Hang the street portraits').locator('.activity-row__sentence').textContent(), /Kai added a card to #exhibition/);
+	assert.match(await row('Hang the street portraits').locator('.activity-row__sentence').textContent(), /Kai added 3 cards to #exhibition/);
+	assert.equal(await news.locator('.activity-row').count(), 1, 'one entry for a project, however many cards');
+	const newsCard = title => news.locator('.activity .card').filter({ hasText: title });
+	assert.equal(await newsCard('Invite local artists').evaluate(node => node.parentElement.classList.contains('front')), true, 'the newest is open in Activity');
+	assert.equal(await newsCard('Invite local artists').locator('.title').isVisible(), true, 'with its title, message previews being off');
 	const order = await talk.locator('.messages-pane').evaluate(node => [...node.querySelectorAll('.message, .stream-cards .card')].map(item => item.textContent));
 	const place = text => order.findIndex(item => item.includes(text));
 	assert.ok(place('Book the room') < place('Kai, can you split'), 'an older card stands above the message');
@@ -151,7 +157,8 @@ try {
 
 	await call(ana, 'POST', `/api/projects/${channelId}/tasks/${made[1].taskId}/claim`, { expectedRevision: made[1].revision });
 	await card('Print the captions').locator('.stamp').filter({ hasText: 'Ana has claimed this card' }).waitFor();
-	await row('Print the captions').filter({ hasText: 'Ana has claimed this card' }).waitFor();
+	await newsCard('Print the captions').locator('.stamp').filter({ hasText: 'Ana has claimed this card' }).waitFor();
+	assert.equal(await newsCard('Print the captions').evaluate(node => node.parentElement.classList.contains('front')), true, 'a claimed card comes forward in Activity');
 	await pause(900);
 	assert.equal((await geometry(['Print the captions']))[0].front, true, 'a claimed card comes forward');
 	await say('Lovely, Ana has the captions.');
@@ -207,15 +214,22 @@ try {
 	await pause(1100);
 	assert.equal(await talk.locator('.stream-cards').last().locator('li').evaluateAll(list => new Set(list.map(node => node.getBoundingClientRect().bottom)).size), 1, 'a burst is still one row');
 	await talk.screenshot({ path: `${out}/burst.png` });
-	await news.locator('.activity__more').waitFor();
+	assert.equal(await news.locator('.activity-row__cards li').evaluateAll(list => new Set(list.map(node => node.getBoundingClientRect().bottom)).size), 1, 'a burst is one row in Activity too');
+	assert.equal(await news.locator('.activity-row').evaluateAll(list => list.some(node => node.getBoundingClientRect().right > innerWidth)), false, 'the row keeps to the page');
 	await news.screenshot({ path: `${out}/activity-burst.png` });
 
 	// Phone, dark and light, the light one with reduced motion.
 	for (const [shade, theme] of [['dark', undefined], ['light', 'light']]) {
 		const phone = await open(`phone-${shade}`, mira, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: theme ? 'reduce' : 'no-preference' });
-		await phone.evaluate(id => window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'chat', channelId: id, stage: 'channel' } })), channelId);
 		const tab = phone.locator('.project-tabs').getByRole('button', { name: 'Discussion' });
-		if (await tab.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
+		// The app may still be choosing its first page, which would win over a single request.
+		let there = false;
+		for (let attempt = 0; attempt < 6 && !there; attempt++) {
+			await phone.evaluate(id => window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'chat', channelId: id, stage: 'channel' } })), channelId);
+			there = await tab.waitFor({ timeout: 4000 }).then(() => true, () => false);
+		}
+		assert.ok(there, `phone-${shade}: the project opens`);
+		{
 			await tab.click();
 			await phone.locator('.stream-cards .stamp').first().waitFor({ state: 'attached' });
 			await phone.locator('.stream-cards .stamp').first().scrollIntoViewIfNeeded();
@@ -227,7 +241,7 @@ try {
 				assert.equal(await quiet.evaluate(node => getComputedStyle(node).animationName), 'none', 'reduced motion: nothing falls');
 				await phone.locator('.stream-cards .stamp').first().scrollIntoViewIfNeeded();
 			}
-		} else console.log(`phone-${shade}: the project did not open; see the picture`);
+		}
 		if (theme) {
 			// The account's saved theme wins over anything seeded, so choose it the way Settings does.
 			await phone.evaluate(async ([path, id]) => (await import(path)).themeStore.setThemeId(id), ['/src/lib/theme/themeStore.ts', theme]);
@@ -257,10 +271,86 @@ try {
 	await talk.locator('.shared-task-editor').waitFor();
 	assert.equal(await talk.locator('.shared-task-editor input').first().inputValue(), 'Print the captions');
 	await talk.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();
-	await row('Frame 12').locator('.activity-row__hit').click();
+	await newsCard('Frame 12').focus();
+	await news.keyboard.press('Enter');
 	await news.locator('.shared-task-editor').waitFor();
 	assert.equal(await news.locator('.shared-task-editor input').first().inputValue(), 'Frame 12');
+
+	// Activity steps aside: docked beside another chat, it keeps receiving while its reader talks there.
+	const beside = await open('beside', ana, { recordVideo: { dir: out, size: { width: 1280, height: 800 } } });
+	const besideFrom = Date.now();
+	// People steps aside, so that Activity has the dock to itself.
+	await beside.locator('.right-panel').getByRole('button', { name: 'Unpin People' }).click();
+	await beside.locator('.sidebar, nav, aside').getByText('general', { exact: true }).first().click();
+	await beside.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'notifications' } })));
+	await beside.locator('main.activity').waitFor();
+	await make(bot, 'Print the map');
+	await beside.locator('main.activity .card').filter({ hasText: 'Print the map' }).waitFor();
+	await beside.getByRole('button', { name: 'Open beside' }).click();
+	const panel = beside.locator('.right-panel section.activity');
+	await panel.waitFor();
+	assert.equal(await beside.locator('main.activity').count(), 0, 'the stage is the chat again');
+	const field = beside.locator('.composer__field textarea');
+	const panelCard = title => panel.locator('.card').filter({ hasText: title });
+	assert.equal(await panelCard('Print the map').count(), 1, 'what Activity had collected moves along');
+	await field.fill('I can bring the ladder on Friday.');
+	for (const title of ['Borrow a ladder', 'Test the projector', 'Order the drinks']) { await make(bot, title); await panelCard(title).waitFor(); await pause(700); }
+	await field.press('Enter');
+	await beside.locator('.message').filter({ hasText: 'I can bring the ladder' }).first().waitFor();
+	const ladder = await call(kai, 'GET', `/api/projects/${channelId}/tasks`).then(body => body.tasks.find(task => task.title === 'Borrow a ladder'));
+	await call(kai, 'POST', `/api/projects/${channelId}/tasks/${ladder.taskId}/claim`, { expectedRevision: ladder.revision });
+	await panelCard('Borrow a ladder').locator('.stamp').filter({ hasText: 'Kai has claimed this card' }).waitFor();
+	await pause(1200);
+	assert.equal(await panel.locator('.activity__scroll, .activity__tools, .activity-row__sentence').evaluateAll(list => list.some(node => node.scrollWidth > node.clientWidth + 1)), false, 'Activity fits the panel');
+	await beside.screenshot({ path: `${out}/activity-docked.png` });
+	const besideTo = Date.now();
+	// Both at once, then only the stage: the panel must not take the stage's own bar with it.
+	await beside.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'notifications' } })));
+	await beside.locator('main.activity').waitFor();
+	await beside.locator('.right-panel').getByRole('button', { name: 'Unpin Activity' }).click();
+	await panel.waitFor({ state: 'detached' });
+	await beside.locator('.stage-a__name').filter({ hasText: 'Activity' }).waitFor();
+	await beside.getByRole('button', { name: 'Open beside' }).click();
+	await panel.waitFor();
+	await beside.locator('.right-panel').getByRole('button', { name: 'Open in center stage' }).click();
+	await beside.locator('main.activity').waitFor();
+	await panel.waitFor({ state: 'detached' });
+	assert.equal(await beside.locator('main.activity .card').filter({ hasText: 'Borrow a ladder' }).count(), 1, 'and the cards came back with it');
+	// A card pressed in the panel opens on the stage, and the panel stays.
+	await beside.getByRole('button', { name: 'Open beside' }).click();
+	await make(bot, 'Sweep the stage');
+	await panelCard('Sweep the stage').waitFor();
+	await pause(1200);
+	await panelCard('Sweep the stage').click();
+	await beside.locator('.shared-task-editor').waitFor();
+	assert.equal(await beside.locator('.shared-task-editor input').first().inputValue(), 'Sweep the stage');
+	assert.equal(await panel.count(), 1, 'the panel stays');
+	await beside.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();
+
+	// The board's own stack. What came in while it was in use has not been seen, so dismissing keeps it.
+	const tray = beside.locator('.tray');
+	await beside.mouse.move(640, 300);
+	await make(bot, 'Stack one');
+	await tray.locator('.face').filter({ hasText: 'Stack one' }).waitFor();
+	await pause(900);
+	await tray.locator('.deck').hover();
+	await make(bot, 'Stack two');
+	await tray.locator('.pending').filter({ hasText: '+1' }).waitFor();
+	await tray.getByRole('button', { name: /dismiss/i }).click();
+	await tray.locator('.face').filter({ hasText: 'Stack two' }).waitFor();
+	assert.equal(await tray.locator('.face').count(), 1, 'only the seen cards are put away');
+	// A card opened from the stack and closed again gives the focus back; later cards still come up.
+	await tray.locator('.deck').click();
+	await beside.locator('.shared-task-editor').waitFor();
+	await beside.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();
+	await beside.mouse.move(640, 300);
+	await make(bot, 'Stack three');
+	await tray.locator('.selected .face').filter({ hasText: 'Stack three' }).waitFor();
+	assert.equal(await tray.locator('.pending').count(), 0, 'nothing waits behind the stack');
+	await beside.screenshot({ path: `${out}/board-stack.png` });
 	assert.deepEqual(errors, []);
+	await beside.context().close();
+	console.log(JSON.stringify({ besideVideo: await beside.video()?.path(), besideSeconds: (besideTo - besideFrom) / 1000 }));
 	await talk.context().close();
 	console.log(JSON.stringify({ out, video: await talk.video()?.path(), cut, cutEnd }));
 	passed = true;

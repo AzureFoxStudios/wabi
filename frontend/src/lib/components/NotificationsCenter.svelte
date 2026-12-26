@@ -5,9 +5,15 @@
 	settings. Rows are 56px: a 28px stamp in the person's identity disc (a channel or group shows
 	its glyph), one sentence with the name in its ink, the place in --w-t-small --w-faint, the time
 	in mono, and a 6px --w-accent dot at the text's left edge while it is unread (no bars, no cards).
+	Project cards made while Activity is open are the one exception to "no cards": one entry per
+	project, and under its sentence the cards themselves in the overlapping row the Discussion has
+	(message/CardRow), always with their titles.
 	Friend requests are rows with Accept (primary sm) and Decline (quiet sm); a request on another
 	server switches there to review it. Friends themselves are managed in the DMs hub (Conversations
 	| Friends), so Activity no longer repeats that panel.
+
+	As a companion (`surface="companion"`, the Activity panel) it stands beside a chat: the filter
+	and settings are then row B of the panel's frame, and the stage's row A is left alone.
 
 	Empty states say what is missing and what happens next (§7.16). Failures are one notice.
 -->
@@ -22,10 +28,8 @@
 	import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { messageMentionsUser } from '$lib/notificationDisplay';
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
-	import { followCardArrivals } from '$lib/projectCards';
-	import { navigateToRef } from '$lib/navigateToRef';
-	import { playOnce } from '$lib/playOnce';
-	import { accessibilityReducedMotion } from '$lib/accessibility';
+	import { cardArrivals, cardTime, carryCardArrivals, type ProjectArrivals } from '$lib/projectCards';
+	import { openRightPanel } from '$lib/layoutStoreRightPanel';
 	import { resolveDmOtherUser } from '$lib/dmConversations';
 	import { inkFor } from '$lib/theme/identity';
 	import { clearStageHeader, setStageHeader, type StageHeaderAction } from '$lib/stageHeader';
@@ -35,7 +39,11 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
+	import CardRow from './message/CardRow.svelte';
 	import ActivityStageHeader, { type ActivityFilter } from './ActivityStageHeader.svelte';
+
+	/** 'companion' is the Activity panel in the dock, beside whatever the stage shows. */
+	export let surface: 'stage' | 'companion' = 'stage';
 
 	const dispatch = createEventDispatcher<{ openDm: { channelId: string }; settings: void; openChannel: { channelId: string } }>();
 	const HEADER_OWNER = 'activity';
@@ -61,7 +69,7 @@
 		const stopFriendshipSync = startFriendshipSync();
 		return () => { window.removeEventListener('wabi:notification-settings-changed', refreshPreviews); stopFriendshipSync(); };
 	});
-	onDestroy(() => clearStageHeader(HEADER_OWNER));
+	onDestroy(() => { if (surface === 'stage') clearStageHeader(HEADER_OWNER); });
 
 	type Row = {
 		key: string;
@@ -80,8 +88,8 @@
 		unread: boolean;
 		open?: () => void;
 		requestId?: string;
-		/** It came in while this page was open. */
-		landing?: boolean;
+		/** The new cards of one project. */
+		project?: ProjectArrivals;
 		serverUrl?: string;
 	};
 
@@ -152,17 +160,22 @@
 	}));
 	// Cards being made while this page is open. They are company, not something that needs you: they
 	// raise no badge, and leaving the page lets them go (the project keeps them).
-	const CARD_ROWS = 8;
-	const cardFeed = followCardArrivals();
-	$: cardRows = $cardFeed.arrivals.slice(0, CARD_ROWS).map(({ card, maker, worker }): Row => ({
-		key: `card:${card.taskId}`, kind: 'card', name: maker?.name || $_('notif.someone'), color: colorOf(maker?.name), glyph: null,
-		text: $_('notif.added_card_to'), where: `#${$channels.find((channel) => channel.id === card.channelId)?.name ?? ''}`,
-		place: worker ? `${currentServerName} · ${$_('spb.has_claimed', { values: { name: worker.name } })}` : currentServerName,
-		preview: showPreviews ? card.title : undefined,
-		time: card.createdAtMicros / 1000, unread: true, landing: $cardFeed.landed.has(card.taskId),
-		open: () => void navigateToRef({ kind: 'project_card', channelId: card.channelId, taskId: card.taskId })
-	}));
-	$: moreCards = Math.max(0, $cardFeed.arrivals.length - CARD_ROWS);
+	$: cardName = (project: ProjectArrivals, id: number): string => {
+		const person = project.people.find((entry) => entry.id === id);
+		return person ? `${person.name}${person.isBot ? $_('spb.bot_suffix') : ''}` : $_('project_schedule.member_id', { values: { id } });
+	};
+	$: cardColor = (id: number): string | null => people.find((user) => Number(user.dbUserId) === id)?.color || null;
+	$: cardRows = $cardArrivals.map((project): Row => {
+		const makers = [...new Set(project.cards.map((card) => card.createdByUserId))];
+		const many = project.cards.length > 1;
+		return {
+			key: `cards:${project.channelId}`, kind: 'card', name: makers.map((id) => cardName(project, id)).join(', '),
+			color: makers.length === 1 ? cardColor(makers[0]) : null, glyph: makers.length === 1 ? null : 'users',
+			text: $_(many ? 'notif.added_cards_to' : 'notif.added_card_to', { values: { n: project.cards.length } }),
+			where: `#${$channels.find((channel) => channel.id === project.channelId)?.name ?? ''}`, place: currentServerName,
+			time: cardTime(project.cards[project.cards.length - 1]), unread: true, project
+		};
+	});
 	$: byTime = (a: Row, b: Row) => (b.time || 0) - (a.time || 0);
 	$: allRows = [...requestRows, ...[...dmRows, ...mentionRows, ...followRows.filter((row) => row.unread), ...cardRows].sort(byTime)];
 	$: counts = { all: allRows.length - cardRows.length, mentions: mentionRows.length, follows: followRows.filter((row) => row.unread).length };
@@ -199,8 +212,14 @@
 		mentions: { title: 'notif.empty_mentions_title', text: 'notif.empty_mentions_text', glyph: 'at' },
 		follows: { title: 'notif.empty_follows_title', text: 'notif.empty_follows_text', glyph: 'star' }
 	};
-	$: headerActions = [{ id: 'settings', label: $_('notif.settings'), icon: 'gear', iconOnly: true, onSelect: () => dispatch('settings') }] as StageHeaderAction[];
-	$: if (mounted) setStageHeader(HEADER_OWNER, {
+	/** Move it out of the way: Activity docks, and the stage goes back to the chat. */
+	function openBeside(): void {
+		carryCardArrivals();
+		openRightPanel('activity');
+		window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'chat', stage: 'channel', preserveRightPanel: true } }));
+	}
+	$: headerActions = [...($isMobile ? [] : [{ id: 'beside', label: $_('folio.open_beside'), icon: 'sidebarRight', iconOnly: true, onSelect: openBeside }]), { id: 'settings', label: $_('notif.settings'), icon: 'gear', iconOnly: true, onSelect: () => dispatch('settings') }] as StageHeaderAction[];
+	$: if (mounted && surface === 'stage') setStageHeader(HEADER_OWNER, {
 		view: 'notifications',
 		title: $_('shell.mobile.activity'),
 		component: ActivityStageHeader,
@@ -210,8 +229,13 @@
 	$: shownError = actionError;
 </script>
 
-<main class="activity" aria-label={$_('shell.mobile.activity')}>
-	{#if $isMobile}
+<svelte:element this={surface === 'stage' ? 'main' : 'section'} class="activity" aria-label={$_('shell.mobile.activity')}>
+	{#if surface === 'companion'}
+		<div class="w-panel__b activity__tools">
+			<Segmented label={$_('panels.show')} value={filter} options={[{ value: 'all', label: counts.all ? $_('notif.all_count', { values: { count: counts.all } }) : $_('emoji_picker.filters.all') }, { value: 'mentions', label: $_('activity.mentions') }, { value: 'follows', label: $_('activity.follows') }]} onchange={(next) => (filter = next as ActivityFilter)} />
+			<button type="button" class="w-ibtn w-ibtn--sm" title={$_('notif.settings')} aria-label={$_('notif.settings')} on:click={() => dispatch('settings')}><Icon name="gear" /></button>
+		</div>
+	{:else if $isMobile}
 		<div class="activity__phone-seg">
 			<Segmented label={$_('panels.show')} value={filter} options={[{ value: 'all', label: counts.all ? $_('notif.all_count', { values: { count: counts.all } }) : $_('emoji_picker.filters.all') }, { value: 'mentions', label: $_('activity.mentions') }, { value: 'follows', label: $_('activity.follows') }]} onchange={(next) => (filter = next as ActivityFilter)} />
 		</div>
@@ -228,7 +252,7 @@
 			{#if rows.length}
 				<ul class="activity__list" aria-label={filter === 'all' ? $_('notif.needs_you') : filter === 'mentions' ? $_('activity.mentions') : $_('notif.followed')}>
 					{#each rows as row (row.key)}
-						<li class="activity-row" class:activity-row--unread={row.unread} class:activity-row--open={!!row.open} class:activity-row--still={$accessibilityReducedMotion} use:playOnce={{ name: 'activity', id: row.key, due: !!row.landing }}>
+						<li class="activity-row" class:activity-row--cards={!!row.project} class:activity-row--unread={row.unread} class:activity-row--open={!!row.open}>
 							<span class="activity-row__stamp" class:activity-row__stamp--glyph={!!row.glyph} style={row.color ? $inkFor(row.color) : ''} aria-hidden="true">
 								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else}{initial(row.name)}{/if}
 							</span>
@@ -248,13 +272,16 @@
 								<span class="activity-row__actions"><button type="button" class="w-btn w-btn--sm" on:click={() => openRemoteFriends(url)}>{$_('notif.switch_review')}</button></span>
 							{/if}
 							{#if row.time}<time class="activity-row__time" datetime={new Date(row.time).toISOString()}>{time(row.time)}</time>{/if}
+							{#if row.project}
+								{@const project = row.project}
+								<div class="activity-row__cards"><CardRow cards={project.cards} live={project} surface={`activity-${surface}`} nameOf={(id) => cardName(project, id)} colorOf={cardColor} /></div>
+							{/if}
 							{#if row.open}
 								<button type="button" class="activity-row__hit" aria-label={row.where ? $_('notif.row_label_where', { values: { name: row.name, text: row.text, where: row.where, place: row.place } }) : $_('notif.row_label', { values: { name: row.name, text: row.text, place: row.place } })} on:click={row.open}></button>
 							{/if}
 						</li>
 					{/each}
 				</ul>
-				{#if filter === 'all' && moreCards}<p class="activity__more">{$_(moreCards === 1 ? 'spb.earlier_card' : 'spb.earlier_cards', { values: { n: moreCards } })}</p>{/if}
 			{:else}
 				{@const empty = EMPTY[filter]}
 				<div class="activity__empty">
@@ -266,13 +293,14 @@
 			{/if}
 		</div>
 	</div>
-</main>
+</svelte:element>
 
 <style>
-	.activity { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--w-bg); color: var(--w-text); }
+	.activity { container: activity / inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--w-bg); color: var(--w-text); }
 	.activity__phone-seg { flex: none; padding: 10px 16px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.activity__phone-seg :global(.w-seg) { width: 100%; }
 	.activity__phone-seg :global(.w-seg > *) { flex: 1; }
+	.activity__tools { justify-content: space-between; }
 	.activity__scroll { flex: 1; min-height: 0; overflow-y: auto; }
 	.activity__column { box-sizing: border-box; width: min(760px, 100%); margin: 0 auto; padding: 20px var(--w-gutter, 32px) 48px; }
 	.activity__column :global(.activity__notice) { margin-bottom: 12px; }
@@ -299,16 +327,7 @@
 	.activity-row__preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--w-t-small); color: var(--w-mute); }
 	.activity-row__time { font: var(--w-t-mono); font-variant-numeric: tabular-nums; color: var(--w-faint); white-space: nowrap; }
 
-	.activity__more { margin: 12px 10px 0; font: var(--w-t-small); color: var(--w-faint); }
-	@media (prefers-reduced-motion: no-preference) {
-		.activity-row:not(.activity-row--still):global([data-play='activity']) { animation: activity-land 260ms backwards; }
-	}
-	@keyframes activity-land {
-		0% { transform: translateY(-28px) rotate(-0.6deg); opacity: 0; animation-timing-function: cubic-bezier(.48,0,.9,.62); }
-		18% { opacity: 1; }
-		64% { transform: scale(1.006, .96); animation-timing-function: ease-out; }
-		100% { transform: none; }
-	}
+	.activity-row__cards { grid-column: 2 / -1; min-width: 0; }
 
 	.activity__empty { padding: 48px 0 0; max-width: 460px; }
 	.activity__empty :global(.activity__empty-glyph) { color: var(--w-faint); }
@@ -317,11 +336,14 @@
 
 	:global(:root[data-char='contrast']) .activity-row--open:hover { background: transparent; box-shadow: inset 0 0 0 var(--w-bw) var(--w-text); }
 
-	@media (max-width: 768px) {
+	/* A phone, or the panel beside a chat. */
+	@container activity (max-width: 620px) {
 		.activity__column { padding: 8px 16px 32px; }
 		.activity-row { grid-template-columns: 28px minmax(0, 1fr) auto; row-gap: 6px; padding: 10px 4px; }
 		.activity-row__actions { grid-column: 2 / -1; grid-row: 2; }
 		.activity-row__time { grid-column: 3; grid-row: 1; }
+		/* Which project it is comes last in the sentence, so it is not cut off. */
+		.activity-row--cards .activity-row__sentence { white-space: normal; overflow-wrap: anywhere; }
 	}
 	@media (pointer: coarse) {
 		.activity-row { min-height: 64px; }

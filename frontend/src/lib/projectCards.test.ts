@@ -124,18 +124,28 @@ test('Activity shows other people\'s cards made from now on, and never joins a p
 	const now = 1_000_000;
 	rows = [card('old', now - 60_000), card('new', now), card('mine', now, { createdByUserId: 1 })];
 	say('plan'); await looked();
-	const [first, ...rest] = get(store).arrivals;
+	const [first, ...rest] = get(store);
 	expect(rest).toEqual([]);
-	expect(first).toMatchObject({ card: { taskId: 'new' }, maker: { name: 'Ana' }, worker: null });
-	expect(get(store).landed).toEqual(new Map([['new', 0]]));
-	// Claiming it changes the row in place; an old card that is edited is still not new.
+	expect(first).toMatchObject({ channelId: 'plan', cards: [{ taskId: 'new' }], latest: 'new', people, landed: new Map([['new', 0]]), stamped: new Map() });
+	// Claiming it brings it forward; an old card that is edited or claimed is still not new.
+	rows = [card('old', now - 60_000, { status: 'in_progress', assigneeUserId: 3 }), card('new', now, { status: 'in_progress', assigneeUserId: 3 })];
+	say('plan'); await looked();
+	expect(get(store)).toMatchObject([{ cards: [{ taskId: 'new', assigneeUserId: 3 }], latest: 'new', stamped: new Map([['new', 0]]) }]);
+	// What comes next lies open over it.
 	rows = [card('old', now - 60_000, { updatedAtMicros: (now + 9) * 1000 }), card('new', now, { status: 'in_progress', assigneeUserId: 3 }), card('next', now + 5)];
 	say('plan'); await looked();
-	expect(get(store).arrivals.map((row) => [row.card.taskId, row.worker?.name])).toEqual([['next', undefined], ['new', 'Kai']]);
+	expect(get(store)).toMatchObject([{ cards: [{ taskId: 'new' }, { taskId: 'next' }], latest: 'next' }]);
+	// Put away on the board, they leave; with the last one the project goes too.
+	rows = rows.map((row) => ({ ...row, isArchived: true }));
+	say('plan'); await looked();
+	expect(get(store)).toEqual([]);
+	rows = [card('later', now + 9)];
+	say('plan'); await looked();
+	expect(get(store)).toMatchObject([{ cards: [{ taskId: 'later' }] }]);
 	expect(joined).toEqual([]);
 	globalThis.fetch = (async () => new Response('{}', { status: 403 })) as unknown as typeof fetch;
 	say('plan'); await looked();
-	expect(get(store).arrivals).toEqual([]);
+	expect(get(store)).toEqual([]);
 });
 
 test('an edit heard first does not make old cards look new', async () => {
@@ -145,7 +155,7 @@ test('an edit heard first does not make old cards look new', async () => {
 	stop = store.subscribe(() => {});
 	rows = [card('a', 1000), card('b', 2000, { updatedAtMicros: 90_000_000 })];
 	say('plan'); await looked();
-	expect(get(store).arrivals).toEqual([]);
+	expect(get(store)).toEqual([]);
 });
 
 test('in a steady stream each card stops being due on its own time', async () => {
@@ -168,7 +178,7 @@ test('after a change of server Activity asks the new one, with that server\'s ke
 	stop = store.subscribe(() => {});
 	rows = [card('new', 1000)];
 	say('plan'); await looked();
-	expect(get(store).arrivals.length).toBe(1);
+	expect(get(store).length).toBe(1);
 	asked.length = 0;
 	say('plan');
 	server = 'https://two.test';

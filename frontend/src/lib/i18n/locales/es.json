@@ -3770,6 +3770,7 @@
     "group_conversation": "Conversación de grupo",
     "someone": "Alguien",
     "added_card_to": "añadió una tarjeta en",
+    "added_cards_to": "añadió {n} tarjetas en",
     "mentioned_in": "te mencionó en",
     "is_quiet": "está en silencio",
     "wants_friends": "quiere ser tu amigo",

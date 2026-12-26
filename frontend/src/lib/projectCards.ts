@@ -25,15 +25,18 @@ export interface ProjectCard {
 }
 export type CardPerson = { id: number; name: string; isBot: boolean };
 
-export interface ProjectCardsState {
-	cards: ProjectCard[];
-	people: CardPerson[];
+/** What just happened to the cards of a row. */
+export interface CardsLive {
 	/** Cards that came in while this was on screen, and their turn among those that came together. */
 	landed: Landings;
 	/** Cards somebody started working on while this was on screen. */
 	stamped: Landings;
 	/** The card that came in or was claimed last while this was on screen. */
 	latest: string | null;
+}
+export interface ProjectCardsState extends CardsLive {
+	cards: ProjectCard[];
+	people: CardPerson[];
 	/** How many cards came in last, for the announcement; 0 once they have landed. */
 	news: number;
 }
@@ -197,31 +200,34 @@ export function followProjectCards(channelId: string): Readable<ProjectCardsStat
 export const FIRST_LOOK_MS = 15_000;
 const GATHER_MS = 250;
 
-export interface CardArrival { card: ProjectCard; maker: CardPerson | null; worker: CardPerson | null }
+/** One project's new cards, oldest first, and the people named on them. */
+export interface ProjectArrivals extends CardsLive { channelId: string; cards: ProjectCard[]; people: CardPerson[] }
 
 /**
  * Cards being made in any project this account can open, from the moment somebody listens.
  * Only the server's announcement leads here, so a quiet project is never read. It reads with a plain
  * request: `fetchChannel` joins the room first, and watching must never join anybody to a project.
  */
-export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed: Landings }> {
-	return readable({ arrivals: [] as CardArrival[], landed: NONE }, (set) => {
+export function followCardArrivals(): Readable<ProjectArrivals[]> {
+	return readable<ProjectArrivals[]>([], (set) => {
 		let server = getServerUrl();
 		let account = getStoredDbUserId(server);
-		const known = new Map<string, Set<string>>();
+		/** Every card as last read, by project. */
+		const known = new Map<string, Map<string, ProjectCard>>();
 		const arrived = new Map<string, Set<string>>();
-		const rows = new Map<string, CardArrival[]>();
+		const rows = new Map<string, { cards: ProjectCard[]; latest: string | null }>();
 		const people = new Map<string, CardPerson[]>();
 		const gathering = new Map<string, ReturnType<typeof setTimeout>>();
 		const running = new Set<string>();
 		const again = new Set<string>();
 		const landings = dueLandings(() => publish());
+		const stamps = dueLandings(() => publish());
 		let stopped = false;
 
 		const sameSession = () => !stopped && server === getServerUrl() && account === getStoredDbUserId(server);
-		const publish = () => set({
-			arrivals: [...rows.values()].flat().sort((a, b) => b.card.createdAtMicros - a.card.createdAtMicros), landed: landings.due
-		});
+		const publish = () => set([...rows].map(([channelId, row]) => ({
+			channelId, ...row, people: people.get(channelId) ?? [], landed: landings.due, stamped: stamps.due
+		})));
 		function forget(channelId: string) {
 			known.delete(channelId); arrived.delete(channelId); people.delete(channelId);
 			if (rows.delete(channelId)) publish();
@@ -232,6 +238,7 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 			server = getServerUrl();
 			account = getStoredDbUserId(server);
 			landings.clear();
+			stamps.clear();
 			for (const channelId of [...known.keys()]) forget(channelId);
 		}
 		/** Always the key of the server that is asked, never of the one that is current. */
@@ -255,7 +262,8 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 			const fresh = all.filter((card) => before
 				? !before.has(card.taskId)
 				: card.createdAtMicros >= newest - FIRST_LOOK_MS * 1000);
-			known.set(channelId, new Set([...(before ?? []), ...all.map((card) => card.taskId)]));
+			const { stamped } = cardChanges(before ? [...before.values()] : null, all);
+			known.set(channelId, new Map([...(before ?? []), ...all.map((card) => [card.taskId, card] as const)]));
 			// Your own card is no news to you.
 			const mine = arrived.get(channelId) ?? new Set<string>();
 			const news = fresh.filter((card) => card.createdByUserId !== account);
@@ -263,18 +271,25 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 			arrived.set(channelId, mine);
 			if (!mine.size) return;
 			const shown = cardsToShow(all).filter((card) => mine.has(card.taskId));
+			if (!shown.length) {
+				if (rows.delete(channelId)) publish();
+				return;
+			}
 			const names = new Set((people.get(channelId) ?? []).map((person) => person.id));
 			if (shown.some((card) => !names.has(card.createdByUserId) || (workerOf(card) && !names.has(workerOf(card)!)))) {
 				try {
 					const answer = await read(origin, channelId, 'members');
 					const list = answer.ok ? (await answer.json()).members : null;
 					if (Array.isArray(list)) people.set(channelId, list);
-				} catch { /* The row then says "Someone". */ }
+				} catch { /* The row then shows a member number. */ }
 				if (!current()) return;
 			}
-			const find = (id: number | null) => people.get(channelId)?.find((person) => person.id === id) ?? null;
-			rows.set(channelId, shown.map((card) => ({ card, maker: find(card.createdByUserId), worker: find(workerOf(card)) })));
-			landings.add(news.map((card) => card.taskId));
+			const ids = new Set(shown.map((card) => card.taskId));
+			const landed = cardsToShow(news).map((card) => card.taskId);
+			const claimed = [...stamped].filter((id) => ids.has(id));
+			landings.add(landed);
+			stamps.add(claimed);
+			rows.set(channelId, { cards: shown, latest: landed.at(-1) ?? claimed.at(-1) ?? rows.get(channelId)?.latest ?? null });
 			publish();
 		}
 		async function run(channelId: string) {
@@ -309,10 +324,19 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 		return () => {
 			stopped = true;
 			landings.clear();
+			stamps.clear();
 			for (const timer of gathering.values()) clearTimeout(timer);
 			stopSocket();
 			stopAuth();
 			bound?.off(ROOM_CHANGED, onChange);
 		};
 	});
+}
+
+/** What Activity shows. One feed for the stage and the dock, so both hold the same cards. */
+export const cardArrivals = followCardArrivals();
+
+/** Activity is moving between the stage and the dock: what it collected goes with it. */
+export function carryCardArrivals(): void {
+	setTimeout(cardArrivals.subscribe(() => {}), 2000);
 }

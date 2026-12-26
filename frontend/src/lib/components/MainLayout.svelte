@@ -836,7 +836,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			openFriendsHub();
 			return;
 		}
-		if (detail.view === 'settings') openSettings();
+		if (detail.view === 'settings') { if (detail.section === 'notifications') openNotificationSettings(); else openSettings(); }
 		if (detail.view === 'notifications' || detail.view === 'activity') handleWorkspaceViewSelect('notifications');
 	}
 

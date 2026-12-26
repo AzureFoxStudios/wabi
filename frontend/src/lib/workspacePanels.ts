@@ -48,7 +48,8 @@ export type WorkspacePanelComponentKey =
 	| 'wiki'
 	| 'forum'
 	| 'game-sync'
-	| 'channel-chat';
+	| 'channel-chat'
+	| 'activity';
 
 export type WorkspacePanelDockArea = 'right' | 'bottom' | 'center' | 'floating';
 export type WorkspacePanelMobileMode = 'sheet' | 'fullscreen' | 'hidden';
@@ -151,6 +152,20 @@ export const BUILTIN_WORKSPACE_PANELS: WorkspacePanelManifest[] = [
 		mobileMode: 'sheet',
 		source: 'core',
 		sortOrder: 5
+	},
+	{
+		id: 'activity',
+		label: 'Activity',
+		icon: 'bell',
+		description: 'What needs you, and cards being made',
+		ownsToolbar: true,
+		opensInStage: true,
+		component: 'activity',
+		capabilities: ['mentions', 'follows', 'friend-requests', 'project-cards'],
+		defaultDock: 'right',
+		mobileMode: 'sheet',
+		source: 'core',
+		sortOrder: 8
 	},
 	{
 		id: 'users',
@@ -357,7 +372,8 @@ const KNOWN_COMPONENT_KEYS = new Set<WorkspacePanelComponentKey>([
 	'wiki',
 	'forum',
 	'game-sync',
-	'channel-chat'
+	'channel-chat',
+	'activity'
 ]);
 
 export const workspacePanelRegistry = { subscribe: panelRegistry.subscribe };

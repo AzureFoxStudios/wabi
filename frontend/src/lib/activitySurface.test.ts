@@ -29,7 +29,9 @@ describe('Activity', () => {
 		expect(center).toContain("setStageHeader(HEADER_OWNER, {");
 		expect(center).toContain("view: 'notifications',");
 		expect(center).toContain('component: ActivityStageHeader,');
-		expect(center).toContain('onDestroy(() => clearStageHeader(HEADER_OWNER));');
+		expect(center).toContain("onDestroy(() => { if (surface === 'stage') clearStageHeader(HEADER_OWNER); });");
+		// Docked beside a chat it never touches the stage's row A.
+		expect(center).toContain("if (mounted && surface === 'stage') setStageHeader(");
 		expect(header).toContain("{ value: 'all', label: label('All', counts.all) }");
 		expect(header).toContain("{ value: 'mentions', label: label('Mentions', counts.mentions) }");
 		expect(header).toContain("{ value: 'follows', label: label('Follows', counts.follows) }");
