@@ -41,8 +41,8 @@ export function apiOf(origin) {
 	});
 }
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `env`: for the server. */
-export async function startApp(chromium, env = {}) {
+/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `env`: for the server; `args`: for the browser. */
+export async function startApp(chromium, env = {}, args = []) {
 	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
@@ -50,13 +50,13 @@ export async function startApp(chromium, env = {}) {
 	const vite = await createServer({ root, server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	const address = `http://127.0.0.1:${vite.httpServer.address().port}`;
-	const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
+	const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args });
 
 	return {
 		server, api, browser, address, password: PASSWORD,
 		device: (options = {}) => browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, ...options }),
-		/** A tab with this person signed in. `remember` also writes what "stay signed in" keeps for other tabs. */
-		async tab(context, person, { remember = false, guest = false, shell = true } = {}) {
+		/** A tab with this person signed in. `remember` also writes what "stay signed in" keeps for other tabs; `at` is another address of the app. */
+		async tab(context, person, { remember = false, guest = false, shell = true, at = address } = {}) {
 			const page = await context.newPage();
 			page.setDefaultTimeout(15_000);
 			page.setDefaultNavigationTimeout(90_000);
@@ -76,7 +76,7 @@ export async function startApp(chromium, env = {}) {
 				localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.id));
 				localStorage.setItem('wabi_has_logged_in', 'true');
 			}, { person, remember, guest });
-			await page.goto(address, { waitUntil: 'load' });
+			await page.goto(at, { waitUntil: 'load' });
 			if (shell) await waitForAppShell(page, { timeout: 90_000 });
 			return page;
 		},

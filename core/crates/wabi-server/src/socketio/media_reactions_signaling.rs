@@ -333,7 +333,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     }
     let is_private = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("dm" | "group"));
     if !is_private && !state.app.is_owner(user_id_num).await {
-        match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
+        match crate::api::server_center::rules_required_for_post(&state.app, user_id_num).await {
             Ok(true) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Read and acknowledge server rules before reacting" })); return None; }
             Ok(false) => {}
             Err(error) => { warn!("[rules] could not check rules before reaction: {error}"); let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Server rules could not be checked" })); return None; }

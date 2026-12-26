@@ -214,18 +214,78 @@ async fn a_guests_message_calls_no_ai_and_neither_does_one_whose_author_is_gone(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn each_ai_answers_a_message_once_also_when_it_tries_at_the_same_moment() {
+async fn each_ai_answers_an_ai_once_also_when_it_tries_at_the_same_moment() {
     let w = world().await;
-    let called = w.say(w.member, "@ai-one @ai-two please").await;
-    for bot in [&w.one, &w.two] {
-        w.answer(bot, &called, "Yes").await.unwrap();
-        refused(w.answer(bot, &called, "And also").await, ANSWERED);
-    }
+    let called = w.say(w.member, "@ai-one please").await;
+    let first = w.answer(&w.one, &called, "@ai-two yes?").await.unwrap();
+    w.answer(&w.two, &first, "Yes").await.unwrap();
+    refused(w.answer(&w.two, &first, "And also").await, ANSWERED);
     assert_eq!(w.bot_posts(&w.room).await, 2);
     let again = w.say(w.member, "@ai-one once more").await;
-    let tries = futures::future::join_all((0..8).map(|_| w.answer(&w.one, &again, "Yes"))).await;
+    let second = w.answer(&w.one, &again, "@ai-two and now?").await.unwrap();
+    let tries = futures::future::join_all((0..8).map(|_| w.answer(&w.two, &second, "Yes"))).await;
     assert_eq!(tries.iter().filter(|answer| answer.is_ok()).count(), 1);
-    assert_eq!(w.bot_posts(&w.room).await, 3);
+    assert_eq!(w.bot_posts(&w.room).await, 4);
+}
+
+/// "I am on it", and later the answer; or a long answer in parts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_follows_up_on_a_persons_call_a_few_times() {
+    let w = world().await;
+    let unmarked = w.new_room("Unmarked", ChannelKind::Text).await;
+    for room in [&w.room, &unmarked] {
+        let called = w.say_in(room, w.member, "@ai-one @ai-two please").await;
+        for part in ["I am on it", "Part one", "Part two", "Part three", "Done"] {
+            w.answer_in(room, &w.one, &called, part).await.unwrap();
+        }
+        refused(w.answer_in(room, &w.one, &called, "And also").await, ANSWERED);
+        assert_eq!(w.ask(room, &w.one, &called).await.1["allowed"], json!(false));
+        w.answer_in(room, &w.two, &called, "Me too").await.unwrap();
+        assert_eq!(w.bot_posts(room).await, 6);
+    }
+    w.limits(100, 100, 600, 600).await;
+    let again = w.say(w.member, "@ai-one once more").await;
+    let tries = futures::future::join_all((0..12).map(|_| w.answer(&w.one, &again, "Yes"))).await;
+    assert_eq!(tries.iter().filter(|answer| answer.is_ok()).count(), 5, "{tries:?}");
+}
+
+/// The first answer to a person is always taken. What follows it keeps to the owner's
+/// limits, so it is no way round them.
+#[tokio::test]
+async fn follow_ups_keep_to_the_limits_and_count_in_the_conversation() {
+    let w = world().await;
+    let more = w.new_room("More talk", ChannelKind::Text).await;
+    for (server, why) in [(100, "too often in this room"), (2, "too often; wait a minute")] {
+        w.limits(100, 100, 2, server).await;
+        let room = if server == 2 { &more } else { &w.room };
+        let called = w.say_in(room, w.member, "@ai-one please").await;
+        w.answer_in(room, &w.one, &called, "I am on it").await.unwrap();
+        if server != 2 { w.answer_in(room, &w.one, &called, "Done").await.unwrap(); }
+        refused(w.answer_in(room, &w.one, &called, "And also").await, why);
+        let next = w.say_in(room, w.member, "@ai-one please").await;
+        w.answer_in(room, &w.one, &next, "Of course").await.unwrap();
+    }
+
+    // Two follow-ups and an AI's answer make four posts, and that ends it for both.
+    w.limits(4, 100, 600, 600).await;
+    let called = w.say(w.member, "@ai-one talk with ai-two").await;
+    let mut parts = vec![];
+    for _ in 0..3 {
+        parts.push(w.answer(&w.one, &called, "@ai-two hm").await.unwrap());
+    }
+    let last = w.answer(&w.two, &parts[0], "@ai-one hm").await.unwrap();
+    refused(w.answer(&w.two, &parts[1], "Hm").await, TOO_LONG);
+    refused(w.answer(&w.one, &last, "Hm").await, TOO_LONG);
+    refused(w.answer(&w.one, &called, "@ai-two hm").await, TOO_LONG);
+
+    // They are posts without a person like any other.
+    w.limits(100, 3, 600, 600).await;
+    let called = w.say(w.member, "@ai-one talk with ai-two").await;
+    let mut last = String::new();
+    for _ in 0..3 {
+        last = w.answer(&w.one, &called, "@ai-two hm").await.unwrap();
+    }
+    refused(w.answer(&w.two, &last, "Hm").await, WAIT);
 }
 
 #[tokio::test]
@@ -248,17 +308,18 @@ async fn an_answer_that_is_not_stored_can_be_tried_again() {
 async fn hanging_up_during_an_answer_does_not_free_its_place() {
     let w = world().await;
     let called = w.say(w.member, "@ai-one hi").await;
+    let from_ai = w.answer(&w.one, &called, "@ai-two hi").await.unwrap();
     let held = w.state.retention_policy_lock.lock().await;
-    assert!(tokio::time::timeout(Duration::from_millis(300), w.answer(&w.one, &called, "Hello")).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(300), w.answer(&w.two, &from_ai, "Hello")).await.is_err());
     drop(held);
     for _ in 0..100 {
-        if w.bot_posts(&w.room).await > 0 {
+        if w.bot_posts(&w.room).await > 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    refused(w.answer(&w.one, &called, "Hello again").await, ANSWERED);
-    assert_eq!(w.bot_posts(&w.room).await, 1);
+    refused(w.answer(&w.two, &from_ai, "Hello again").await, ANSWERED);
+    assert_eq!(w.bot_posts(&w.room).await, 2);
 }
 
 // ── Where AIs answer each other ─────────────────────────────────────────────
@@ -575,9 +636,11 @@ async fn asking_first_says_what_the_answer_would_get_and_takes_nothing() {
     for _ in 0..40 {
         assert_eq!(w.ask(&w.room, &w.one, &called).await.1, json!({"allowed": true, "reason": null}));
     }
-    let last = same(room(), "one", called.clone()).await.unwrap();
-    refused(same(room(), "one", called).await, ANSWERED);
-    let last = same(room(), "two", last).await.unwrap();
+    let first = same(room(), "one", called.clone()).await.unwrap();
+    // What follows a first answer is held to the budget.
+    refused(same(room(), "one", called).await, "too often in this room");
+    let last = same(room(), "two", first.clone()).await.unwrap();
+    refused(same(room(), "two", first).await, ANSWERED);
     refused(same(room(), "one", last.clone()).await, "too often in this room");
     w.limits(100, 100, 100, 1).await;
     refused(same(room(), "one", last.clone()).await, "too often; wait");

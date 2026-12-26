@@ -49,6 +49,8 @@ export interface WhiteboardLayer {
 	pixelHeight?: number;
 	assetOffsetX?: number;
 	assetOffsetY?: number;
+	/** Which pictures this one goes on from, and itself at the end. Whoever paints at the same moment sees from it whether their strokes are missing. */
+	holds?: string[];
 	revision?: number;
 }
 

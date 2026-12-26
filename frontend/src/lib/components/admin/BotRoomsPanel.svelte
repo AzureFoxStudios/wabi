@@ -9,7 +9,7 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-	import { botAccounts, loadBotRooms, saveBotRooms, type BotAccount, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason, type NotSentReason } from '$lib/botRoomAccess';
+	import { botAccounts, loadBotRooms, saveBotRooms, saveUnprompted, type BotAccount, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason, type NotSentReason } from '$lib/botRoomAccess';
 	import { loadBots } from '$lib/botLog';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoom, type BotRoomChoices } from '$lib/botRoomList';
 	import { botRoomsRequest, botRoomsSaves } from '$lib/botRoomsLink';
@@ -33,6 +33,8 @@
 	let sendProblem = $state<NotSentReason | null>(null);
 	let sendWait = $state('');
 	let failed = $state.raw<(BotRoomFailure & { name: string })[]>([]);
+	/** The room whose switch "without being called" is not as asked. */
+	let notSwitched = $state.raw<(BotRoomFailure & { name: string }) | null>(null);
 	let saved = $state(false);
 	let epoch = 0;
 
@@ -81,7 +83,7 @@
 		};
 	}
 
-	function forget() { saved = false; sendProblem = null; failed = []; }
+	function forget() { saved = false; sendProblem = null; failed = []; notSwitched = null; }
 	function clear() {
 		epoch++;
 		access = null; choices = {}; password = '';
@@ -134,6 +136,26 @@
 		loading = false;
 		if (result.kind === 'loaded') access = result.access;
 		else loadProblem = result.reason;
+	}
+
+	/** Sent at once, and apart from the ticks that wait to be saved. The switch moves when the server lists it so. */
+	async function allowUnprompted(room: BotRoom, allow: boolean) {
+		if (saving || botId === null) return;
+		const work = scope(botId), name = label(room);
+		saving = true;
+		forget();
+		const result = await saveUnprompted({ ...work, channelId: room.id, allow }, deps);
+		if (result.kind === 'stopped' || !work.isCurrent()) return;
+		saving = false;
+		if (result.kind === 'done') {
+			access = result.access;
+			notSwitched = result.failed.length ? { ...result.failed[0], name } : null;
+		} else {
+			access = null;
+			loadProblem = 'unread';
+			await tick();
+			outcome?.focus();
+		}
 	}
 
 	async function save(event: SubmitEvent) {
@@ -201,6 +223,8 @@
 								<p>{$_('bot_rooms.not_changed')}</p>
 								<ul>{#each failed as room (room.id)}<li>{$_(room.wanted ? 'bot_rooms.not_added' : 'bot_rooms.not_removed', { values: { room: room.name } })} {$_(`bot_rooms.r_${room.reason}`)}</li>{/each}</ul>
 							</div>
+						{:else if notSwitched}
+							<p class="note problem" role="alert">{$_('bot_rooms.unprompted_failed', { values: { room: notSwitched.name } })} {$_(`bot_rooms.r_${notSwitched.reason}`)}</p>
 						{:else if saved}
 							<p class="note" role="status">{$_('bot_rooms.saved')}</p>
 						{/if}
@@ -211,7 +235,7 @@
 					{:else if access}
 						<form onsubmit={save} aria-busy={saving}>
 							{#key botId}
-								<BotRoomList {rooms} {choices} onchoose={(next) => { choices = next; forget(); }} label={$_('bot_rooms.rooms_label', { values: { name: botName } })} describedby="{uid}-means" disabled={saving} changedNote={$_('bot_rooms.not_saved')} />
+								<BotRoomList {rooms} {choices} onchoose={(next) => { choices = next; forget(); }} label={$_('bot_rooms.rooms_label', { values: { name: botName } })} describedby="{uid}-means" disabled={saving} changedNote={$_('bot_rooms.not_saved')} onunprompted={(room, allow) => void allowUnprompted(room, allow)} />
 							{/key}
 							<p>{$_('bot_rooms.private_chats', { values: { count: access.privateChatCount } })}</p>
 							<div class="plan" aria-live="polite">

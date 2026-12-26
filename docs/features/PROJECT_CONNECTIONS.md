@@ -51,7 +51,7 @@ computer and chooses **Resume saved work**. The Authority advances the attempt
 and transfers the selected bot/worker; accepted tool results remain recorded.
 Uncertain pending edits require review and cannot be automatically resumed.
 
-On the audit branch only: only the member who asked, or staff who strictly
+In `main` since 24 December 2026: only the member who asked, or staff who strictly
 outrank them, may resume a request on a computer of **another** bot. Everybody
 else can resume it on the bot it uses now, and can pause, cancel or take it over.
 The run list says so for each person (`viewerMayMove`). A bot that is marked as

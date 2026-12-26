@@ -87,4 +87,24 @@ describe('composer session drafts', () => {
     expect(floating.read()).toBe('second');
     expect(floating.isSending()).toBe(false);
   });
+  test('a draft from another window goes into the open editor, or waits for the next one', () => {
+    let realm: string | null = 'realm';
+    const memory = new ComposerDraftMemory<string>(() => realm);
+    const behind = (came: string) => (here?: string) => here === 'keep' ? null : [here, came].filter(Boolean).join(' ');
+    expect(memory.bring('one', 'dock', behind('came'))).toBe(true);
+    const editor = memory.open('one', () => true, 'dock');
+    expect(editor.initial).toBe('came');
+    let shown = 'typed';
+    editor.hold(() => shown);
+    editor.onSendState((_pending, update) => { if (update) editor.save(shown = update(shown)); });
+    expect(memory.all()).toEqual([{ channel: 'one', surface: 'dock', value: 'typed' }]);
+    expect(memory.bring('one', 'dock', behind('too'))).toBe(true);
+    expect([shown, editor.read()]).toEqual(['typed too', 'typed too']);
+    shown = 'keep';
+    expect(memory.bring('one', 'dock', behind('late'))).toBe(false);
+    expect(shown).toBe('keep');
+    realm = null;
+    expect(memory.bring('two', 'dock', behind('nobody’s'))).toBe(false);
+    expect(memory.all()).toEqual([]);
+  });
 });

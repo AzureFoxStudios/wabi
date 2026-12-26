@@ -1,0 +1,109 @@
+[
+  {
+    "name": "list_gallery",
+    "description": "List a Gallery room's albums. Pass an albumId from that room to list its items, with captions and file names.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "roomId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "prepare_gallery_image",
+    "description": "Step 1 of 2 for putting an image file from your computer in a Gallery room: PNG, JPEG, GIF or WebP, at most 10 MB. You need to be able to send an HTTP request yourself. Give the file’s real name, size in bytes and media type. Then send the bytes to chunkUrl with the offset at its end, 0 for the first part: curl -X PUT -H \"x-upload-token: UPLOAD_TOKEN\" -H \"content-type: application/octet-stream\" --data-binary @FILE \"CHUNK_URL0\". Please use curl, because a proxy before the server may refuse the default client of Python. A file larger than chunkBytes goes in parts of that size, each at the uploadedBytes of the answer before. Then call publish_gallery_image. Keep the upload token out of chat.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fileSize": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 10485760
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "fileName",
+        "fileSize",
+        "mimeType",
+        "roomId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "publish_gallery_image",
+    "description": "Step 2 of 2: show an image in the Gallery once all its bytes were sent. Pass the roomId, uploadId and uploadToken of prepare_gallery_image, and a caption if you like. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "uploadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "uploadToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "uploadId",
+        "uploadToken",
+        "roomId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  }
+]

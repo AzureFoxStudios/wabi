@@ -8,7 +8,7 @@
 	import { caseControlsShown, caseOpenToViewer } from '$lib/reportHandling';
 	import OwnReportCase from './OwnReportCase.svelte';
 	import { onServerEvent } from '$lib/policySwitches';
-	import { caseActionChoices, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
+	import { caseActionChoices, flaggedKeys, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
 
 	type ReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
 	type StaffComment = { id: string; authorUserId: number; authorUsername: string; body: string; createdAt: string };
@@ -176,8 +176,8 @@
 					<div class="report-title"><span class="status {report.status}">{$_('mod.status_' + report.status)}</span><strong>{report.reason}</strong><span>{reportRoomLabel(report.channelId, $channels, $_)}</span></div>
 					<time>{when(report.createdAt)}</time>
 				</header>
-				<div class="people"><span>{report.source === 'safety_flag' ? $_('mod.flagged_message') : $_('mod.reported_message')} {$_('mod.by_author')} <strong>@{report.authorUsername}</strong></span><span>{report.source === 'safety_flag' ? $_('mod.safety_rule') : $_('mod.reported_by', { values: { name: report.reporterUsername } })}</span>{#if report.assignedToUsername}<span>{$_('mod.assigned_to', { values: { name: report.assignedToUsername } })}</span>{/if}</div>
-				<blockquote>{report.evidenceDeletedAt ? $_('mod.snapshot_removed', { values: { when: when(report.evidenceDeletedAt) } }) : report.source === 'safety_flag' ? $_('mod.no_snapshot') : report.messageSnapshot || $_('mod.no_text')}</blockquote>
+				<div class="people"><span>{report.source === 'safety_flag' ? $_(flaggedKeys(report.messageId).title) : $_('mod.reported_message')} {$_('mod.by_author')} <strong>@{report.authorUsername}</strong></span><span>{report.source === 'safety_flag' ? $_('mod.safety_rule') : $_('mod.reported_by', { values: { name: report.reporterUsername } })}</span>{#if report.assignedToUsername}<span>{$_('mod.assigned_to', { values: { name: report.assignedToUsername } })}</span>{/if}</div>
+				<blockquote>{report.evidenceDeletedAt ? $_('mod.snapshot_removed', { values: { when: when(report.evidenceDeletedAt) } }) : report.source === 'safety_flag' ? $_(flaggedKeys(report.messageId).text) : report.messageSnapshot || $_('mod.no_text')}</blockquote>
 				{#if report.evidenceExpiresAt && !report.evidenceDeletedAt}<p class="sc-note">{$_('mod.snapshot_expires', { values: { when: when(report.evidenceExpiresAt) } })}</p>{/if}
 				{#if report.messageWasDeleted}<p class="sc-note">{$_('mod.source_deleted')}</p>{/if}
 				{#if report.comment}<p class="reporter-comment"><strong>{$_('mod.reporter_note')}</strong> {report.comment}</p>{/if}

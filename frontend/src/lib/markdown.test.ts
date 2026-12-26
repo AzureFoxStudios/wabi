@@ -48,3 +48,17 @@ test('a timestamp shows as a time, and stays as written in code or out of range'
 	expect(render('`<t:1735100000>`')).not.toContain('md-timestamp');
 	expect(render('<t:9999999999999>')).not.toContain('md-timestamp');
 });
+
+test('a long page of short paragraphs holds nobody up', () => {
+	const page = '# Title\nwords\n\n'.repeat(12_000);
+	for (const parser of [documentMarked, messageMarked]) {
+		const start = performance.now();
+		parser.parse(page, { async: false });
+		expect(performance.now() - start).toBeLessThan(1000);
+	}
+});
+
+test('small text and the long quote end their own paragraph and are found in later ones', () => {
+	expect(render('a\n\nb\n-# c\n\nd')).toBe('<p>a</p>\n<p>b</p>\n<small class="md-subtext">c</small>\n<p>d</p>');
+	expect(render('a\n\nb\n>>> c\n\nd')).toBe('<p>a</p>\n<p>b</p>\n<blockquote>\n<p>c</p>\n<p>d</p>\n</blockquote>');
+});

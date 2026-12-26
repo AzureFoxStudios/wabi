@@ -2030,13 +2030,15 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertIn('names the three lines to delete', doc)
 
     def test_docs_name_the_rewrite_from_scratch(self):
-        # configure_defaults runs on --reconfigure or when .env or
-        # frontend/.env is missing or empty, and writes .env again with
-        # `cat >`: relay lines go, TURN_HMAC_KEY and JWT_SECRET are new. Since 22
+        # configure_defaults runs on --reconfigure or when .env is missing or
+        # empty, and writes .env again; a missing frontend/.env alone does not
+        # (test_launch_keeps_env.py). JWT_SECRET is new. Since 22
         # December it saves the old file first (test_launch_proxy_switch.py). The "never changes" sentences hold only for ordinary runs.
         doc = ' '.join(self.doc().split())
         self.assertIn('--reconfigure', doc)
-        self.assertIn('`frontend/.env` is missing or empty', doc)
+        self.assertIn('or a run when `.env` is missing or empty, writes `.env` again', doc)
+        self.assertIn('When only `frontend/.env` is missing or empty, it writes that file and '
+                      'does not write `.env` again', doc)
         self.assertIn('it first saves the old file as `.env.bak-<UTC time>`', doc)
         self.assertIn('earlier versions keep no copy', doc)
         self.assertIn('new `JWT_SECRET`', doc)

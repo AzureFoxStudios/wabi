@@ -592,7 +592,7 @@ async fn the_server_center_rows_follow_saves_and_name_no_filter() {
     // Filters switched off check nothing, in private chats either.
     assert!(blocked(&rules, "private_chat_word_filters").is_empty());
     s.save("PUT", "/server-center/safety", &s.admin, json!({"enabled": false, "defaultFlagChannelId": null, "rules": [filter("a", "word", true)]})).await;
-    assert!(wabi_server::api::server_center::evaluate_safety_rules(data, "word", true).unwrap().is_none());
+    assert!(wabi_server::api::server_center::evaluate_safety_rules(&s.state, "word", true).await.unwrap().is_none());
     assert_eq!(blocked(&s.rules().await, "private_chat_word_filters"), ["word_filters_off"]);
 
     // Raid mode that has run out is off, also before anybody ends it.
@@ -631,10 +631,9 @@ async fn a_broken_server_center_file_is_reported() {
         }
         assert_eq!(std::fs::read(s.file("server_center.json")).unwrap(), text.as_bytes());
         // The server does what the page says.
-        let data = s.state.config.data_dir.as_str();
         assert!(!s.can_register().await && !s.guest_can_enter().await);
-        assert!(wabi_server::api::server_center::evaluate_safety_rules(data, "hello", true).is_err());
-        assert!(wabi_server::api::server_center::rules_required_for_post(data, 1).is_err());
+        assert!(wabi_server::api::server_center::evaluate_safety_rules(&s.state, "hello", true).await.is_err());
+        assert!(wabi_server::api::server_center::rules_required_for_post(&s.state, 1).await.is_err());
     }
     // An empty list is damage too: read as "nothing saved" it would open closed rooms.
     s.write("server_center.json", "[]");

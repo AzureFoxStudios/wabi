@@ -33,7 +33,7 @@
 //! Bots authenticate with `Authorization: Bot <token>` (see auth_extractor).
 //! The token is high-entropy and stored only as a hash in the bot registry.
 
-use axum::{extract::State, Json, Router};
+use axum::{extract::State, http::StatusCode, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashSet, sync::Arc};
@@ -44,7 +44,7 @@ use crate::auth_extractor::{AuthUser, STEPUP_HEADER};
 use crate::bot_conversation::{Call, Floor, Limits, Place};
 use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
-use crate::state::AppState;
+use crate::state::{AiTalkPolicy, AppState};
 use wabidb::engine::wabi_store::WabiStore;
 
 /// The canonical username for the Hermes service bot.
@@ -968,29 +968,33 @@ async fn require_unfiltered(state: &AppState, member: i64, content: &str, privat
     {
         return Ok(None);
     }
-    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
+    let rule = super::server_center::evaluate_safety_rules(state, content, private)
+        .await
         .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
     match rule {
-        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
-            // In the words the member would get (`messages::send_message`): the
-            // name of a rule may be a note for staff.
-            Err(AppError::Forbidden(match rule.reason {
-                Some(reason) if !matches!(rule.action, SafetyAction::Delete) => reason,
-                None if !matches!(rule.action, SafetyAction::Delete) => format!("Safety rule: {}", rule.name),
-                _ => format!("Message blocked by server safety rule: {}", rule.name),
-            }))
-        }
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => Err(stopped_by(rule)),
         flag => Ok(flag),
     }
 }
 
-/// The word filters for a bot that posts with its own key: as for a member's
-/// message, whoever made the bot. Gives back the rule of a post that is only
-/// flagged. A timeout or ban is the bot's own; staff end the timeout like a person's.
+/// What a bot hears when a word filter stops its post, in the words a member would
+/// get (`messages::send_message`): the name of a rule may be a note for staff.
+fn stopped_by(rule: SafetyRule) -> AppError {
+    AppError::Forbidden(match rule.reason {
+        Some(reason) if !matches!(rule.action, SafetyAction::Delete) => reason,
+        None if !matches!(rule.action, SafetyAction::Delete) => format!("Safety rule: {}", rule.name),
+        _ => format!("Message blocked by server safety rule: {}", rule.name),
+    })
+}
+
+/// The word filters for a bot that posts with its own key, whoever made the bot.
+/// Gives back the rule of a post that is only flagged. Any other rule refuses the
+/// post and opens a report. None times the bot out or bans it: anybody can get a
+/// bot to repeat a word, and that would shut it out for everybody.
 ///
-/// Call it before the bot's credential is held: ending what the bot has open asks
-/// more than that allows. A room the server cannot read is never looked at.
-async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: i64, content: &str) -> Result<Option<SafetyRule>> {
+/// Call it before the bot's credential is held: a report is saved to disk. A room
+/// the server cannot read is never looked at.
+async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: &AuthUser, content: &str) -> Result<Option<SafetyRule>> {
     let room = channel.channel_id.as_str();
     if super::e2ee::room_blocks_server_content(&state.config.data_dir, room)
         .map_err(|error| AppError::Internal(format!("Encryption state could not be checked; bot post refused: {error}")))?
@@ -998,31 +1002,16 @@ async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Chan
         return Ok(None);
     }
     let private = crate::channel_access::is_conversation(channel.channel_kind);
-    let Some(rule) = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
-        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?
-    else {
-        return Ok(None);
+    let rule = super::server_center::evaluate_safety_rules(state, content, private)
+        .await
+        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
+    let rule = match rule {
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => rule,
+        flag => return Ok(flag),
     };
-    let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
-    let restrict = async |until: Option<u64>| {
-        let list = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-        list.restrict_channel_by_rule(room, bot, &reason, until).await
-            .map_err(|error| AppError::Internal(format!("safety restriction could not be saved: {error}")))
-    };
-    Err(AppError::Forbidden(match rule.action {
-        SafetyAction::Flag => return Ok(Some(rule)),
-        SafetyAction::Delete => format!("Message blocked by server safety rule: {}", rule.name),
-        SafetyAction::Warn => reason,
-        SafetyAction::Timeout => {
-            let minutes = super::server_center::safety_timeout_minutes(&rule);
-            restrict(Some(chrono::Utc::now().timestamp() as u64 + minutes * 60)).await?;
-            format!("Timed out for {minutes} minute(s): {reason}")
-        }
-        SafetyAction::Ban => {
-            restrict(None).await?;
-            format!("Banned from this channel: {reason}")
-        }
-    }))
+    super::server_center::record_refused_bot_post(state, room, bot.user_id, &bot.username, &rule).await
+        .map_err(|error| AppError::Internal(format!("Bot post refused by a safety rule, but its report could not be saved: {error}")))?;
+    Err(stopped_by(rule))
 }
 
 /// A post as `authorize_bot_post` looks at it. `text` is `None` for a bot that
@@ -1095,6 +1084,9 @@ async fn authorize_bot_post<'a>(
     member: Option<Member>,
 ) -> Result<Admitted<'a>> {
     let channel_id = answer.channel_id;
+    if let Some((code, message)) = answer.text.and_then(crate::message_content::text_refusal) {
+        return Err(AppError::TooMuch { status: StatusCode::BAD_REQUEST, code, message });
+    }
     let own_chat = in_own_chat(auth.user_id as u64, channel_id, member);
     let mut flag = None;
     // A member's own AI is asked about as a bot with its own key: its keeper is part
@@ -1118,12 +1110,13 @@ async fn authorize_bot_post<'a>(
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
     if let (None, Some(text)) = (person, answer.text) {
-        flag = apply_bot_word_filters(state, &channel, auth.user_id, text).await?;
+        flag = apply_bot_word_filters(state, &channel, auth, text).await?;
     }
     // Read before the retention lock: these may read files and many messages.
     let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
+    let policy = state.ai_talk_policy().await;
     let ai_talk = match answer.reply_to {
-        Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message).await?,
+        Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message, policy).await?,
         _ => Err(ONLY_A_PERSON),
     };
     let (retention, credential) = match answer.text {
@@ -1159,7 +1152,7 @@ async fn authorize_bot_post<'a>(
     let call = if own_chat {
         Call::None
     } else {
-        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, &ai_talk, person.map(|person| person.id as u64)).await?
+        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, policy.limits, &ai_talk, person.map(|person| person.id as u64)).await?
     };
     let now = crate::bot_policy::now_micros();
     let refuse = |why: &str| AppError::Forbidden(why.into());
@@ -1200,7 +1193,7 @@ type AiTalk = std::result::Result<(Limits, Floor, bool), &'static str>;
 /// say about whose turn it is. Reads files and up to a hundred messages with
 /// their authors, so call it before the retention lock. A message of a person
 /// needs none of that.
-async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, message: &str) -> Result<AiTalk> {
+async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, message: &str, policy: AiTalkPolicy) -> Result<AiTalk> {
     const READ: usize = 100;
     let Some(call) = state.wdb.get_message_typed(message).await?.filter(|found| found.channel_id == channel.channel_id) else {
         return Ok(Err(ONLY_A_PERSON));
@@ -1212,7 +1205,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
         return Ok(Err(NOT_MARKED));
     }
     // One switch for all AIs. Whose may call whose is asked in `require_trigger`.
-    let crate::state::AiTalkPolicy { on, members_call_owners, limits } = state.ai_talk_policy().await;
+    let AiTalkPolicy { on, members_call_owners, limits } = policy;
     if !on {
         return Ok(Err(SWITCHED_OFF));
     }
@@ -1263,6 +1256,7 @@ async fn require_trigger<'a>(
     channel: &wabidb::domain::Channel,
     reply_to: Option<&'a str>,
     hidden_before: Option<i64>,
+    limits: Limits,
     ai_talk: &'a AiTalk,
     invited: Option<u64>,
 ) -> Result<Call<'a>> {
@@ -1351,7 +1345,7 @@ async fn require_trigger<'a>(
         return refuse("The trigger message does not @-mention this bot");
     }
     Ok(match limited {
-        None => Call::Person { message: reply_to, at },
+        None => Call::Person { message: reply_to, at, limits },
         Some((limits, floor, _)) => Call::Ai { message: reply_to, at, limits: *limits, floor },
     })
 }

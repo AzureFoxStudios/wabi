@@ -1,0 +1,210 @@
+/**
+ * The app's real call code in bun:test, with made-up sockets, microphones and peer connections.
+ * Import this before the call modules. Nothing leaves the process.
+ */
+import { jest, mock } from 'bun:test';
+import { readable } from 'svelte/store';
+
+mock.module('$app/environment', () => ({ browser: true, dev: false, building: false, version: '' }));
+mock.module('../src/lib/callSounds', () => ({ playCallActionSound: () => {} }));
+
+export const SERVER = 'https://one.example';
+export const ME = 1;
+
+export class FixtureTrack {
+	readyState: 'live' | 'ended' = 'live';
+	enabled = true;
+	contentHint = '';
+	id = crypto.randomUUID();
+	onended: (() => void) | null = null;
+	constructor(public kind: 'audio' | 'video') { tracks.push(this); }
+	stop() { this.readyState = 'ended'; }
+	clone() { return new FixtureTrack(this.kind); }
+	getSettings() { return {}; }
+	applyConstraints() { return Promise.resolve(); }
+	addEventListener() {}
+	removeEventListener() {}
+}
+/** Every track that was ever opened, a copy included. */
+export const tracks: FixtureTrack[] = [];
+export const liveTracks = (kind: 'audio' | 'video') => tracks.filter(track => track.kind === kind && track.readyState === 'live').length;
+
+class FixtureStream {
+	id = crypto.randomUUID();
+	private list: FixtureTrack[];
+	constructor(from: FixtureTrack[] | FixtureStream = []) { this.list = [...(from instanceof FixtureStream ? from.list : from)]; }
+	getTracks() { return [...this.list]; }
+	getAudioTracks() { return this.list.filter(track => track.kind === 'audio'); }
+	getVideoTracks() { return this.list.filter(track => track.kind === 'video'); }
+	addTrack(track: FixtureTrack) { if (!this.list.includes(track)) this.list.push(track); }
+	removeTrack(track: FixtureTrack) { this.list = this.list.filter(one => one !== track); }
+	addEventListener() {}
+	removeEventListener() {}
+}
+
+const param = () => ({ value: 0, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {} });
+class FixtureNode {
+	gain = param(); pan = param(); fftSize = 32; frequencyBinCount = 16; port = { postMessage() {}, onmessage: null };
+	constructor(public context: unknown, public mediaStream?: FixtureStream) {}
+	connect() {}
+	disconnect() {}
+	getByteTimeDomainData(data: Uint8Array) { data.fill(128); }
+	getByteFrequencyData(data: Uint8Array) { data.fill(0); }
+}
+class FixtureAudioContext {
+	state = 'running'; sampleRate = 48000; currentTime = 0; destination = new FixtureNode(this);
+	audioWorklet = { addModule: () => Promise.resolve() };
+	createGain() { return new FixtureNode(this); }
+	createStereoPanner() { return new FixtureNode(this); }
+	createAnalyser() { return new FixtureNode(this); }
+	createMediaStreamSource(stream: FixtureStream) { return new FixtureNode(this, stream); }
+	resume() { return Promise.resolve(); }
+	close() { this.state = 'closed'; return Promise.resolve(); }
+}
+
+/** Every microphone encoder. `speak` is one page of sound from all that run. */
+const recorders = new Set<{ running: boolean; ondataavailable: (page: Uint8Array) => void }>();
+export function speak(): void {
+	for (const recorder of recorders) if (recorder.running) recorder.ondataavailable(new Uint8Array([1, 2, 3]));
+}
+mock.module('opus-recorder', () => ({ default: class {
+	running = false; ondataavailable = (_page: Uint8Array) => {}; initialize = Promise.resolve();
+	constructor() { recorders.add(this); }
+	start() { this.running = true; return Promise.resolve(); }
+	close() { this.running = false; recorders.delete(this); return Promise.resolve(); }
+} }));
+
+export class FixturePeer {
+	static all: FixturePeer[] = [];
+	connectionState = 'new'; iceConnectionState = 'new'; signalingState = 'stable';
+	localDescription: unknown = null; remoteDescription: unknown = null;
+	onconnectionstatechange: (() => void) | null = null;
+	private lanes: any[] = [];
+	constructor() { FixturePeer.all.push(this); }
+	addTrack(track: FixtureTrack) { return this.addTransceiver(track).sender; }
+	addTransceiver(track: FixtureTrack | string) {
+		const sender = { track: typeof track === 'string' ? null : track, getParameters: () => ({ encodings: [{}] }), setParameters: () => Promise.resolve(),
+			replaceTrack: (next: FixtureTrack | null) => { sender.track = next; return Promise.resolve(); }, setStreams() {} };
+		const lane = { sender, receiver: { track: new FixtureTrack('video') }, direction: 'sendrecv', currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
+		lane.receiver.track.stop();
+		this.lanes.push(lane);
+		return lane;
+	}
+	getSenders() { return this.lanes.map(lane => lane.sender); }
+	getReceivers() { return []; }
+	getTransceivers() { return this.lanes; }
+	getStats() { return Promise.resolve(new Map()); }
+	createOffer() { return Promise.resolve({ type: 'offer', sdp: '' }); }
+	createAnswer() { return Promise.resolve({ type: 'answer', sdp: '' }); }
+	setLocalDescription(description: { type: string }) { this.localDescription = description; this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable'; return Promise.resolve(); }
+	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; return Promise.resolve(); }
+	addIceCandidate() { return Promise.resolve(); }
+	setConfiguration() {}
+	restartIce() {}
+	addEventListener() {}
+	removeEventListener() {}
+	close() { this.connectionState = 'closed'; this.signalingState = 'closed'; }
+	/** What the browser says about the way to the other side. */
+	becomes(state: string) { this.connectionState = state; this.onconnectionstatechange?.(); }
+}
+
+/** The app's second connection, for the state of calls. */
+export class FixtureWebSocket {
+	static OPEN = 1;
+	static now: FixtureWebSocket | null = null;
+	readyState = 0;
+	onopen?: () => void; onmessage?: (event: { data: string }) => void; onclose?: (event: { code: number }) => void; onerror?: () => void;
+	constructor() { FixtureWebSocket.now = this; queueMicrotask(() => { this.readyState = 1; this.onopen?.(); }); }
+	/** The server, or something on the way to it, closes it. */
+	drop() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
+	send(text: string) {
+		if (JSON.parse(text).type === 'authenticate') queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: 'authenticated', user_id: ME, expires_at: Math.floor(Date.now() / 1000) + 86400 }) }));
+	}
+	close() { this.readyState = 3; }
+}
+
+/** One connection to the server, which answers as the real one does. */
+export class FixtureSocket {
+	connected = true;
+	sent: [string, any][] = [];
+	io: { uri: string };
+	/** The relay room of this session is refused. */
+	refuses = '';
+	private listeners = new Map<string, Set<(data: any) => void>>();
+	constructor(public id: string, uri = SERVER) { this.io = { uri }; }
+	on(event: string, fn: (data: any) => void) { this.listeners.set(event, (this.listeners.get(event) ?? new Set()).add(fn)); return this; }
+	off(event: string, fn: (data: any) => void) { this.listeners.get(event)?.delete(fn); return this; }
+	emit(event: string, data: any) {
+		if (!this.connected) return this; // the app keeps no queue for a socket that is replaced
+		this.sent.push([event, data]);
+		if (event === 'join-wabidb-call') queueMicrotask(() => this.receive(data.sessionId === this.refuses ? 'wabidb-call-denied' : 'wabidb-call-joined', data));
+		if (event === 'voice-channel-join' || event === 'voice-channel-subscribe') queueMicrotask(() => this.receive('voice-channel-admitted', data));
+		if (event === 'start-screen-share') queueMicrotask(() => this.receive('screen-share-targets', { ...data, targets: [] }));
+		return this;
+	}
+	removeAllListeners() { this.listeners.clear(); }
+	disconnect() { this.connected = false; }
+	receive(event: string, data?: any) { for (const fn of [...this.listeners.get(event) ?? []]) fn(data); }
+	/** Everything that was sent under this name. */
+	all(event: string) { return this.sent.filter(([name]) => name === event).map(([, data]) => data); }
+}
+
+const page = globalThis as any;
+const storage = () => {
+	const kept = new Map<string, string>();
+	return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, String(value)); }, removeItem: (key: string) => { kept.delete(key); } };
+};
+Object.assign(page, {
+	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '', documentElement: { setAttribute() {} } },
+	addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, MediaStream: FixtureStream, AudioContext: FixtureAudioContext, WebSocket: FixtureWebSocket, RTCPeerConnection: FixturePeer,
+	fetch: (input: unknown) => {
+		const room = String(input).match(/\/api\/channels\/([^/]+)\/join/)?.[1];
+		return Promise.resolve(new Response(JSON.stringify(room ? { joined: true, channelId: room } : {}), { status: 200, headers: { 'content-type': 'application/json' } }));
+	},
+	localStorage: storage(), sessionStorage: storage()
+});
+Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+	getUserMedia: async (wanted: { audio?: unknown; video?: unknown }) => new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio')] : []), ...(wanted.video ? [new FixtureTrack('video')] : [])]),
+	getDisplayMedia: async () => new FixtureStream([new FixtureTrack('video')]),
+	getSupportedConstraints: () => ({}), enumerateDevices: async () => []
+} });
+
+let socketNow: FixtureSocket | null = null;
+mock.module('../src/lib/socketConnection', () => ({ getSocket: () => socketNow, connected: readable(true), socket: readable(null) }));
+// Vite builds the list of addons; there is none here.
+mock.module('../src/lib/addonInventory', () => ({ hasAddonCapability: () => false }));
+
+const { setConfiguredServerUrl } = await import('../src/lib/serverUrl');
+const { setAuthToken, setStoredDbUserId } = await import('../src/lib/authSession');
+const { setAudioProcessingMode } = await import('../src/lib/mediaRuntime');
+setConfiguredServerUrl(SERVER, false);
+setAuthToken(`header.${btoa(JSON.stringify({ sub: String(ME), exp: 4102444800 }))}.fixture`);
+setStoredDbUserId(ME);
+setAudioProcessingMode('studio');
+const { addMessages, init } = await import('svelte-i18n');
+addMessages('en', (await import('../src/lib/i18n/locales/en.json')).default);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
+
+const { callSocketDisconnected, callSocketInitialized } = await import('../src/lib/callSocketLifecycle');
+let connections = 0;
+/** The app's connection from now on. */
+export function connect(uri = SERVER): FixtureSocket { socketNow = new FixtureSocket(`socket-${++connections}`, uri); return socketNow; }
+/** The connection is gone: the app hears of it before it lets go of the socket. */
+export function lose(socket: FixtureSocket): void {
+	socket.connected = false;
+	callSocketDisconnected(socket as never);
+	socket.receive('disconnect', 'transport close');
+}
+/** A new socket is there and the server has said hello. */
+export async function reconnect(uri = SERVER): Promise<FixtureSocket> {
+	const socket = connect(uri);
+	void callSocketInitialized(socket as never);
+	await settle();
+	return socket;
+}
+/** Time passes, for a test that has called jest.useFakeTimers(). */
+export async function pass(seconds: number): Promise<void> {
+	for (let second = 0; second < seconds; second++) { jest.advanceTimersByTime(1000); await settle(); }
+}
+/** Lets everything that is under way finish, without letting time pass. */
+export async function settle(): Promise<void> { for (let turn = 0; turn < 300; turn++) await Promise.resolve(); }

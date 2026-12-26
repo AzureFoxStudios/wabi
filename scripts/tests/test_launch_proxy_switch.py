@@ -199,22 +199,23 @@ class ProxyTest(Install):
         self.assertEqual(code, 0, output)
         self.assertEqual(self.values(root)['WABI_PORT_OUT'], '192.0.2.2:3001')
         self.assertEqual(self.values(root)['WABI_TRUSTED_PROXIES'], '192.0.2.1/32')
-        # A plain port number is dropped, as it always was.
+        # A plain port number stays too: the server would move to port 3001.
         root = self.install(READY + 'WABI_PORT_OUT=4000 # note 10:30\n')
         self.assertEqual(self.run_script(root, '--reconfigure', '--no-turn-profile')[0], 0)
-        self.assertNotIn('WABI_PORT_OUT', self.values(root))
+        self.assertEqual(self.values(root)['WABI_PORT_OUT'], '4000 # note 10:30')
 
     def test_a_rewrite_keeps_the_key_the_database_needs(self):
-        # Without it the server refuses to start. A Docker-only install has no
-        # frontend/.env, so its first launch.sh run writes .env from scratch.
+        # Without it the server refuses to start.
         root_key = 'ab' * 32
         old = f'WABIDB_ROOT_KEY={root_key}\nWABI_JWT_KEY={SECRET}\n' + PROXY
-        root = self.install(old, frontend=None)
-        code, output, _ = self.run_script(root, '--no-turn-profile')
-        self.assertEqual(code, 0, output)
-        self.assertEqual(self.values(root)['WABIDB_ROOT_KEY'], root_key)
-        self.assertEqual(self.values(root)['WABI_JWT_KEY'], SECRET)
-        self.assertNotIn(root_key, output)
+        for args in ((), ('--reconfigure',)):
+            with self.subTest(args=args):
+                root = self.install(old, frontend=None)
+                code, output, _ = self.run_script(root, '--no-turn-profile', *args)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.values(root)['WABIDB_ROOT_KEY'], root_key)
+                self.assertEqual(self.values(root)['WABI_JWT_KEY'], SECRET)
+                self.assertNotIn(root_key, output)
         self.stops(self.install('WABIDB_ROOT_KEY="ab$X"\n'), '--reconfigure', says='WABIDB_ROOT_KEY')
 
     def test_a_rewrite_keeps_the_rented_relays_call_relay(self):

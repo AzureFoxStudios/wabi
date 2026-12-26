@@ -343,6 +343,7 @@ import type { MediaAlbum } from '$lib/api';
 		messageInput = next.text; gifCaptionInput = next.gifCaption; composerEntities = next.entities;
 		previousComposerInput = next.text; replyingTo = next.reply; markAsSpoiler = next.spoiler;
 		createAlbumFromUpload = next.createAlbum; uploadAlbumName = next.albumName;
+		if (next.editing?.id !== editingMessage?.id) editingMessage = next.editing;
 	}
 
 	export function focus(): void { textareaElement?.focus(); }

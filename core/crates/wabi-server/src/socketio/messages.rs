@@ -26,9 +26,7 @@ async fn apply_safety_rules(
     use crate::api::server_center::SafetyTreatment;
     let treatment = crate::api::server_center::safety_treatment(&state.app, user_id_num, own_message).await;
     if treatment == SafetyTreatment::Skip { return Ok(None); }
-    let safety_rule = match crate::api::server_center::evaluate_safety_rules(
-        &state.app.config.data_dir, text, is_private_conversation,
-    ) {
+    let safety_rule = match crate::api::server_center::evaluate_safety_rules(&state.app, text, is_private_conversation).await {
         Ok(rule) => rule,
         Err(error) => {
             warn!("[safety] policy unreadable; refused message: {error}");
@@ -117,6 +115,84 @@ fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, fro
     });
 }
 
+/// Bring a message that was just kept to the open apps, and wake phones. For both
+/// ways to send one: the live connection and `POST /api/messages`. The caller holds
+/// the channel's publication gate; `message` is what the apps show.
+pub async fn deliver_message(
+    app: &Arc<AppState>, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
+    channel_id: &str, is_dm: bool, sender: i64, sender_name: &str, message: Value,
+) {
+    let payload = json!({ "channelId": channel_id, "message": message });
+    if is_dm {
+        // Route by current account membership so the recipient's other tabs
+        // and newly connected devices receive a DM even before opening it.
+        // Do not also emit to the channel room: that duplicates each message.
+        match app.wdb.list_channel_members(channel_id).await {
+            Ok(all_members) => {
+                // A channel ban keeps the member row; the banned account must
+                // not keep receiving new messages on its account room.
+                let mut members = Vec::with_capacity(all_members.len());
+                // Nor does one who deleted the DM: it does not come back to them.
+                for member in all_members {
+                    if blacklist.is_channel_banned(channel_id, member.user_id as i64).await.is_none()
+                        && matches!(app.conversation_hidden.is_deleted(channel_id, member.user_id as i64), Ok(false))
+                    {
+                        members.push(member);
+                    }
+                }
+                // Wake the other members' devices (browser push / UnifiedPush).
+                // Payload carries only the sender and conversation, never the
+                // text, and honours each account's push preferences.
+                for member in &members {
+                    let recipient = member.user_id as i64;
+                    if recipient != sender {
+                        crate::api::push::spawn_notify(
+                            app.clone(), recipient,
+                            crate::api::push::PushKind::DirectMessage,
+                            sender_name.to_string(), channel_id.to_string(),
+                        );
+                    }
+                }
+                // Who deleted this DM once gets the message without a quote of
+                // what they no longer see.
+                let mut rooms = Vec::new();
+                for member in members {
+                    let room = format!("user-{}", member.user_id);
+                    let cutoff = app.conversation_hidden.mark(channel_id, member.user_id as i64).ok().flatten()
+                        .map(|mark| mark.hidden_before_micros);
+                    if cutoff.is_none() || payload["message"]["replyTo"].is_null() {
+                        rooms.push(room);
+                        continue;
+                    }
+                    let mut own = [payload["message"].clone()];
+                    if crate::message_content::hide_quotes(app, cutoff, channel_id, &mut own).await.is_err() {
+                        own[0]["replyTo"] = Value::Null;
+                    }
+                    let own = json!({ "channelId": channel_id, "message": own[0] });
+                    if let Err(error) = io.to(room).emit("message", &own).await {
+                        warn!("Failed to broadcast DM {}: {}", channel_id, error);
+                    }
+                }
+                if let Err(error) = emit_to_rooms_nonempty(io, rooms, "message", &payload).await {
+                    warn!("Failed to broadcast DM {}: {}", channel_id, error);
+                }
+            }
+            Err(error) => warn!("Failed to load DM recipients for {}: {}", channel_id, error),
+        }
+    } else {
+        // Everything that is not a DM wakes devices: the per-channel list in
+        // settings is the switch, read before any access check and again per
+        // recipient inside notify_user, so members who did not switch this
+        // channel on never dispatch and the payload still carries no message
+        // text. Mentions / followed-channel
+        // push remain separate, unwired work.
+        spawn_channel_push(app.clone(), channel_id.to_string(), sender, sender_name.to_string());
+        if let Err(error) = io.to(channel_id.to_string()).emit("message", &payload).await {
+            warn!("Failed to broadcast message: {}", error);
+        }
+    }
+}
+
 #[allow(dead_code)]
 async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: SocketIo) {
     let client_message_id = cmd.get("clientMessageId").and_then(Value::as_str).map(String::from);
@@ -142,6 +218,10 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     let text = cmd.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     if cmd.get("type").and_then(Value::as_str).unwrap_or("text") == "text" && text.trim().is_empty() {
         fail("invalid_request", "rejected", "Enter a message before sending.");
+        return;
+    }
+    if let Some((code, error)) = crate::message_content::send_refusal(&cmd) {
+        fail(code, "rejected", error);
         return;
     }
 
@@ -196,7 +276,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     if restricted().await { return; }
     if !matches!(channel_kind.as_deref(), Some("dm" | "group")) && !state.app.is_owner(user_id_num).await {
-        match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
+        match crate::api::server_center::rules_required_for_post(&state.app, user_id_num).await {
             Ok(true) => { fail("rules_ack_required", "rejected", "Read and acknowledge this server's current rules before posting."); return; }
             Ok(false) => {}
             Err(error) => {
@@ -384,81 +464,10 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     let _ = socket.emit("message-accepted", &json!({
         "channelId": channel_id, "messageId": message_id, "clientMessageId": client_message_id, "timestamp": timestamp,
     }));
-    let payload = json!({ "channelId": &channel_id, "message": message_view });
-    if channel_kind.as_deref() == Some("dm") {
-        // Route by current account membership so the recipient's other tabs
-        // and newly connected devices receive a DM even before opening it.
-        // Do not also emit to the channel room: that duplicates each message.
-        match state.app.wdb.list_channel_members(&channel_id).await {
-            Ok(all_members) => {
-                // A channel ban keeps the member row; the banned account must
-                // not keep receiving new messages on its account room.
-                let mut members = Vec::with_capacity(all_members.len());
-                // Nor does one who deleted the DM: it does not come back to them.
-                for member in all_members {
-                    if blacklist.is_channel_banned(&channel_id, member.user_id as i64).await.is_none()
-                        && matches!(state.app.conversation_hidden.is_deleted(&channel_id, member.user_id as i64), Ok(false))
-                    {
-                        members.push(member);
-                    }
-                }
-                // Wake the other members' devices (browser push / UnifiedPush).
-                // Payload carries only the sender and conversation, never the
-                // text, and honours each account's push preferences.
-                if !e2ee || user_id_num > 0 {
-                    for member in &members {
-                        let recipient = member.user_id as i64;
-                        if recipient != user_id_num {
-                            crate::api::push::spawn_notify(
-                                state.app.clone(), recipient,
-                                crate::api::push::PushKind::DirectMessage,
-                                username.clone(), channel_id.clone(),
-                            );
-                        }
-                    }
-                }
-                // Who deleted this DM once gets the message without a quote of
-                // what they no longer see.
-                let mut rooms = Vec::new();
-                for member in members {
-                    let room = format!("user-{}", member.user_id);
-                    let cutoff = state.app.conversation_hidden.mark(&channel_id, member.user_id as i64).ok().flatten()
-                        .map(|mark| mark.hidden_before_micros);
-                    if cutoff.is_none() || payload["message"]["replyTo"].is_null() {
-                        rooms.push(room);
-                        continue;
-                    }
-                    let mut own = [payload["message"].clone()];
-                    if crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut own).await.is_err() {
-                        own[0]["replyTo"] = Value::Null;
-                    }
-                    let own = json!({ "channelId": &channel_id, "message": own[0] });
-                    if let Err(error) = io.to(room).emit("message", &own).await {
-                        warn!("Failed to broadcast DM {}: {}", channel_id, error);
-                    }
-                }
-                if let Err(error) = emit_to_rooms_nonempty(&io, rooms, "message", &payload).await {
-                    warn!("Failed to broadcast DM {}: {}", channel_id, error);
-                }
-            }
-            Err(error) => warn!("Failed to load DM recipients for {}: {}", channel_id, error),
-        }
-    } else {
-        // Everything that is not a DM wakes devices: the per-channel list in
-        // settings is the switch, read before any access check and again per
-        // recipient inside notify_user, so members who did not switch this
-        // channel on never dispatch and the payload still carries no message
-        // text. Mentions / followed-channel
-        // push remain separate, unwired work.
-        if !e2ee || user_id_num > 0 {
-            spawn_channel_push(
-                state.app.clone(), channel_id.clone(), user_id_num, username.clone(),
-            );
-        }
-        if let Err(error) = io.to(channel_id).emit("message", &payload).await {
-            warn!("Failed to broadcast message: {}", error);
-        }
-    }
+    deliver_message(
+        &state.app, &io, &blacklist, &channel_id, channel_kind.as_deref() == Some("dm"),
+        user_id_num, &username, message_view,
+    ).await;
 }
 
 /// One page of a room's history: the latest, the ones before or after a
@@ -658,9 +667,8 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             let session = state.app.session_messages.read().await;
             if let Some(msgs) = session.get(&channel_id) {
                 if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
-                    // Authorship is the account id only: socket sends cache
-                    // `user-<id>`, REST live sends the bare id. Display names
-                    // are reusable and never prove authorship.
+                    // Authorship is the account id only, `user-<id>` or bare.
+                    // Display names are reusable and never prove authorship.
                     let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
                     if user_id > 0 && (author_uid == format!("user-{}", user_id) || author_uid == user_id.to_string()) { allowed = true; }
                 }

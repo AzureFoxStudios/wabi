@@ -7,7 +7,6 @@ const api = 'An API address that carries a sign-in token, not a file.';
 export const ALLOWED: { where: string; why: string }[] = [
 	{ where: 'lib/api/communityEntryPoints.ts load', why: api },
 	{ where: 'lib/communityRoster.ts load', why: api },
-	{ where: 'lib/whiteboard/boardRenderer.ts load', why: 'Only board files under /api/whiteboard, with the sign-in token; other pictures go through shownUrl.' },
 	{ where: 'lib/addons/server-map/map/MapViewportDetails.svelte markup', why: 'MapWorkspace resolves it with resolvePlaceAssetUrl.' },
 	{ where: 'lib/components/map/MapViewportDetails.svelte markup', why: 'MapWorkspace resolves it with resolvePlaceAssetUrl.' },
 	{ where: 'lib/components/CallsPanel.svelte markup: person.picture', why: 'The list it is taken from is built with mediaUrl.' },

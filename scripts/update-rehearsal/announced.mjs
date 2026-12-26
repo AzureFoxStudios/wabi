@@ -48,6 +48,7 @@ const update = [
 	...bySelf,
 	rule('the version it says it is', 'docs/deployment/BUILD_IDENTITY.md', /^\/api\/public\/build-info$/, /^body\.sourceRevision$/),
 	rule('one more thing in an answer that is otherwise the same', 'docs/PROJECT_STATUS.md, bullets of 22 and 23 December', /^\/api\/(addons\/tailcat\/status|messages\/<room>|projects\/<room>\/(members|runs|workers)|server-center\/(reception|reports)|albums\/|channels)/, /\.(keysUnreadable|author_is_bot|aiPaused|usableByYou|viewerMayMove|ownerSetupPending|moderatorsMayHandle|added_by|needsOwner|youMayHandleReports|joined|noProgram)$/, { was: nothing }),
+	rule('the calls that ring for you come with the sign-in; here nobody calls, so the list is empty', 'docs/architecture/CALLING_TRANSPORT_ARCHITECTURE.md', /^live$/, /^init\.ringing$/, { was: nothing, now: value => Array.isArray(value) && !value.length }),
 	rule('the room list says which rooms you joined', 'docs/plans/2026-12-23-last-cards.md', /^live$/, /^init\.channels\.#\.joined$/, { was: nothing }),
 	rule('an encrypted group may have an AI in it, which reads nothing there', 'docs/ENCRYPTION_STATUS.md', /^\/api\/e2ee\/channels\/<room>$/, /^body\.aiAccountUserIds$/, { was: nothing }),
 	rule('the reactions come with the messages of every room', 'docs/PROJECT_STATUS.md, older messages in community rooms', /^live$/, /^rooms\.\w+\.(all|shown)\.[^.]+\.reactions$/, { was: nothing }),

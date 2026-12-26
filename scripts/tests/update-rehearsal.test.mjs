@@ -28,7 +28,7 @@ test('an address in the place of a program is refused', () => {
 	assert.match(twice.stderr, /the same file/);
 });
 
-const world = { rooms: { lobby: 'ch_1', dm_staff: 'dm-user-1-user-2' } };
+const world = { rooms: { lobby: 'ch_1', dm_staff: 'dm-user-1-user-2' }, ids: { privateAlbum: 'album_9' } };
 const seen = () => ({ member_01: { '/api/x/ch_1': { status: 200, body: { list: [{ id: 'a', text: 'one' }, { id: 'b', text: 'two' }, { id: 'c', text: 'three' }] } } } });
 
 test('one lost, one changed and one new entry are each told by name', () => {
@@ -75,6 +75,16 @@ test('a new door that opens to somebody it is not for is not covered', () => {
 	assert.ok(announced.update.some(rule => rule.applies({ ...entry, who: 'moderator' }, world)));
 	assert.ok(announced.update.some(rule => rule.applies({ ...entry, now: 401 }, world)));
 	assert.ok(!announced.update.some(rule => rule.applies({ ...entry, now: 500 }, world)));
+});
+
+test('only the answer to outsiders about the private album may change, an album that is gone is told', () => {
+	const covered = (door, was, now) => {
+		const [entry] = named([{ who: 'nobody', door, path: ['status'], was, now }], world);
+		return announced.update.some(rule => rule.applies(entry, world));
+	};
+	assert.ok(covered('/api/albums/album_9/items', 403, 404));
+	assert.ok(!covered('/api/albums/album_9/items', 200, 404), 'who could see it does not any more');
+	assert.ok(!covered('/api/albums/album_1/items', 403, 404), 'another album');
 });
 
 test('the runbook has the commands the rehearsal runs, and they bring the uploads back', () => {

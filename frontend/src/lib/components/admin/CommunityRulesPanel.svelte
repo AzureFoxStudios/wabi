@@ -58,7 +58,7 @@
 <details class="sc-panel rules-editor" open={startOpen}>
 	<summary><strong>{$_('crp.title')}</strong><span>{$_('crp.summary_hint')}</span></summary>
 	{#if error}<p class="sc-error" role="alert">{error}</p>{/if}
-	{#if loading}<p>{$_('crp.loading')}</p>{:else}
+	{#if loading}<p>{$_('crp.loading')}</p>{:else if published === null}<div class="actions"><button type="button" class="w-btn w-btn--sm" onclick={refresh}>{$_('common.retry')}</button></div>{:else}
 		<label class="text">{$_('crp.rules_text')}<textarea class="w-field" bind:value={text} rows="9" maxlength="12000" placeholder={$_('crp.rules_ph')}></textarea></label>
 		<p class="sc-hint">{$_('crp.hint')}</p>
 		<label class="check"><input type="checkbox" bind:checked={requireAckBeforePosting} /> {$_('crp.ack')}</label>

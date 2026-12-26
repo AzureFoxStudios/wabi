@@ -16,6 +16,7 @@
 	} from '$lib/whiteboard/boardStore';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { onMathPlacement, buildMathElement, type MathPlacement } from '$lib/whiteboard/tools';
+	import { rasterCanRedo, rasterCanUndo, rasterRedo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	import { uploadWhiteboardFont, whiteboardFonts } from '$lib/whiteboard/fontAssets';
 	import Icon from './ui/Icon.svelte';
 	import Select from './ui/Select.svelte';
@@ -317,8 +318,8 @@
 	{/each}
 	<span class="wb-rule" aria-hidden="true"></span>
 	<button type="button" class="w-ibtn" on:click={() => (optionsOpen = !optionsOpen)} disabled={!hasOptions} aria-expanded={hasOptions && optionsOpen} aria-controls="wb-options" title={$_('wb.tool_options')} aria-label={$_('wb.tool_options')}><Icon name="sliders" size={18} /></button>
-	<button type="button" class="w-ibtn" on:click={() => boardStore.undo()} disabled={readOnly || !$canUndo} title={$_('wb.undo')} aria-label={$_('wb.undo')}><Icon name="undo" size={18} /></button>
-	<button type="button" class="w-ibtn" on:click={() => boardStore.redo()} disabled={readOnly || !$canRedo} title={$_('wb.redo')} aria-label={$_('wb.redo')}><Icon name="redo" size={18} /></button>
+	<button type="button" class="w-ibtn" on:click={() => rasterUndo() || boardStore.undo()} disabled={readOnly || !($canUndo || $rasterCanUndo)} title={$_('wb.undo')} aria-label={$_('wb.undo')}><Icon name="undo" size={18} /></button>
+	<button type="button" class="w-ibtn" on:click={() => rasterRedo() || boardStore.redo()} disabled={readOnly || !($canRedo || $rasterCanRedo)} title={$_('wb.redo')} aria-label={$_('wb.redo')}><Icon name="redo" size={18} /></button>
 </div>
 
 {#if hasOptions && optionsOpen}

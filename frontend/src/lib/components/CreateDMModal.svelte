@@ -13,6 +13,7 @@
 	import { overlayStyle } from '$lib/overlayStyle';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
+	import { dmRefusalKey } from '$lib/guestAccount';
 	import { _ } from '$lib/i18n';
 	import BaseModal from './BaseModal.svelte';
 	import ProfileName from './ProfileName.svelte';
@@ -92,10 +93,12 @@
 			return;
 		}
 
-		if (!result.ok) console.warn('[DM] Could not open conversation:', (result as { ok: false; error: string }).error);
+		const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
+		const refusal = dmRefusalKey(serverError);
+		if (serverError) console.warn('[DM] Could not open conversation:', serverError);
 		createError = result.ok
 			? $_('cdm.created_missing')
-			: $_('cdm.start_failed', { values: { name: user.username } });
+			: refusal ? $_(refusal) : $_('cdm.start_failed', { values: { name: user.username } });
 	}
 
 	function closeModal() {

@@ -17,6 +17,35 @@ export class ComposerDraftMemory<T> {
   remove(channel: string) {
     for (const [key, entry] of this.entries) if (entry.channel === channel) this.entries.delete(key);
   }
+  /** What is in every editor right now, and what the closed ones left. */
+  all(): Array<{ channel: string; surface: string; value: T }> {
+    this.sync();
+    return [...this.entries].flatMap(([key, entry]) => {
+      const value = entry.live?.() ?? entry.value;
+      return value === undefined ? [] : [{ channel: entry.channel, surface: JSON.parse(key)[1] as string, value }];
+    });
+  }
+  /**
+   * A draft from another window. An open editor shows it at once, otherwise the next one does.
+   * `join` gets what is here; it returns null, and this false, when that must stay as it is.
+   */
+  bring(channel: string, surface: string, join: (here: T | undefined) => T | null): boolean {
+    if (this.sync() === null) return false;
+    const key = JSON.stringify([channel, surface]);
+    const entry = this.entries.get(key);
+    let taken: boolean | null = null;
+    for (const listener of entry?.listeners ?? []) listener(entry!.send !== null, (draft) => {
+      const next = join(draft);
+      taken = next !== null;
+      return next ?? draft;
+    });
+    if (taken !== null) return taken;
+    const next = join(entry?.value);
+    if (next === null) return false;
+    if (entry) entry.value = next;
+    else this.entries.set(key, { value: next, owner: {}, channel, send: null, live: null, listeners: new Set() });
+    return true;
+  }
   open(channel: string, allowed: () => boolean = () => true, surface = 'main') {
     const realm = this.sync();
     const key = JSON.stringify([channel, surface]);

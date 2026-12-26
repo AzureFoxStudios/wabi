@@ -14,7 +14,7 @@
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
-	import { disclosedText, planReportRequest, reportRequiresDisclosure } from './reportMessageRequest';
+	import { disclosedText, planReportRequest, reportRefusalKey, reportRequiresDisclosure } from './reportMessageRequest';
 	import { E2EE_MESSAGE_PREFIX } from '$lib/e2eeEnvelope';
 
 	export let visible = false;
@@ -80,7 +80,7 @@
 			});
 			const data = await response.json().catch(() => ({}));
 			if (!response.ok) {
-				failure = { title: $_('report.not_sent'), text: $_('report.server_rejected'), cause: { status: response.status, error: data?.error } };
+				failure = { title: $_('report.not_sent'), text: $_(reportRefusalKey(response.status, data)), cause: { status: response.status, error: data?.error } };
 				return;
 			}
 			sent = true;

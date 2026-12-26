@@ -210,10 +210,15 @@ async fn breakouts_of_an_old_voice_room_keep_what_it_keeps() {
     assert_eq!(said["epochs"].as_array().unwrap().last().unwrap()["label"], "24h", "{said}");
 }
 
+/// Which direct calls run is kept per process, by account number, and these numbers are the
+/// same in every throwaway server: the two tests below would end each other's calls.
+static ONE_CALL_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// sio-media-reactions-signaling-1#1: after a direct call the other side's device
 /// hears nothing more, also when somebody joins the media room again.
 #[tokio::test]
 async fn an_ended_direct_call_leaves_no_device_in_its_media_room() {
+    let _alone = ONE_CALL_AT_A_TIME.lock().await;
     let w = world().await;
     let app = with_sockets(&w);
     let (mut hana, mut milo) = (Client::connect(&app, &w.person(w.hana)).await, Client::connect(&app, &w.person(w.milo)).await);
@@ -262,6 +267,7 @@ async fn an_ended_direct_call_leaves_no_device_in_its_media_room() {
 /// answers "busy" by itself, and the call that runs goes on.
 #[tokio::test]
 async fn a_second_device_that_hears_busy_does_not_end_the_running_call() {
+    let _alone = ONE_CALL_AT_A_TIME.lock().await;
     let w = world().await;
     let app = with_sockets(&w);
     let (mut hana, mut phone) = (Client::connect(&app, &w.person(w.hana)).await, Client::connect(&app, &w.person(w.hana)).await);
