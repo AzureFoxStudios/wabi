@@ -161,6 +161,9 @@ function isPageInsteadOfAsset(response) {
 async function navigationHandler(request, event) {
   try {
     const response = await fetch(request);
+    // The server has had too many requests for a moment. The copy opens Wabi; the answer itself
+    // would be a line of code on a white page.
+    if (response.status === 429) throw new Error('busy');
     // Keep a fresh copy of the app's own page as the shell. An address that ends in a file name
     // is another page or no page at all.
     const isApp = isPageInsteadOfAsset(response) && !new URL(request.url).pathname.split('/').pop().includes('.');

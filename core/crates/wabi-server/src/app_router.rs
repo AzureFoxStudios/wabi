@@ -1149,7 +1149,9 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
         .ok()
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(20);
-    crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies()
+    crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst)
+        .with_shared_pages(rate_limit_rps.saturating_mul(20), rate_limit_burst.saturating_mul(20))
+        .with_trusted_proxies()
 }
 
 /// New live connections of one address. Far more than people need who all come
