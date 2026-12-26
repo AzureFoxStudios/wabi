@@ -684,13 +684,12 @@ pub async fn send_push_to_user(
             return (0, subs.len());
         }
     };
-    let subject = state.push_store.subject().await;
+    let subject = state.push_store.subject();
     let body = payload.to_string();
 
     let results = futures::future::join_all(subs.iter().map(|sub| {
         let key = &key;
         let public_b64 = &public_b64;
-        let subject = &subject;
         let body = &body;
         async move {
             let message = PushMessage {
