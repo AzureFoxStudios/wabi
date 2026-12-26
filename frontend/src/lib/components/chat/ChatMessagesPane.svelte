@@ -11,6 +11,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
 	import type { ChannelPaneAnimation } from './types';
+	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
 	import { createTypingAnnouncer, typingSegments } from './typingRow';
 
 	type PaneTransition = (node: Element, params: ChannelPaneAnimation) => unknown;
@@ -25,6 +26,8 @@
 	export let filteredMessages: Message[] = [];
 	export let pinnedMessages: Message[] = [];
 	export let firstUnreadMessageId: string | null = null;
+	/** Only a project's Discussion has these. */
+	export let projectCards: ProjectCardsState = NO_CARDS;
 	export let channelPaneAnimation: ChannelPaneAnimation;
 	export let searchBackfillBusy = false;
 	export let currentChannelPersistMessages = false;
@@ -179,8 +182,12 @@
 			{onReply}
 			{onQuickMention}
 			{firstUnreadMessageId}
+			projectCards={searchInput ? NO_CARDS : projectCards}
 			on:openSettings={onOpenSettings}
 		/>
+
+		<!-- Present before it has anything to say, so the first card is announced. -->
+		<span class="sr-only" role="status">{projectCards.landed.size === 0 ? '' : projectCards.landed.size === 1 ? $_('spb.one_new_card') : $_('spb.new_cards', { values: { n: projectCards.landed.size } })}</span>
 
 		<!-- The typing row keeps its 24px whether or not anyone is writing, so the stream never
 		     jumps when it appears; the live region exists before it has anything to say. -->

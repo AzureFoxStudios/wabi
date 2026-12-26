@@ -15,6 +15,7 @@ export type NavRef =
 	| { kind: 'forum_post'; channelId?: string; postId: string }
 	| { kind: 'wiki_page'; channelId?: string; pageId: string }
 	| { kind: 'gallery_work'; channelId?: string; workId: string }
+	| { kind: 'project_card'; channelId: string; taskId: string }
 	| { kind: 'place'; placeId: string; layerId?: string; poiId?: string };
 
 const pending = writable<NavRef | null>(null);

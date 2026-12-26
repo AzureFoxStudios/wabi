@@ -13,6 +13,7 @@
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
+	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
 	import NewCardStack from './NewCardStack.svelte';
 	import ProjectBurndown from './ProjectBurndown.svelte';
@@ -166,6 +167,12 @@
 		return () => { live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
 	$: if (!saving && !modalOpen) live?.settled();
+	// A card pressed in the Discussion or in Activity opens here, once the board has it. A card that
+	// is gone by then is dropped, so it cannot open by surprise later.
+	$: if (shown && !saving && !modalOpen && $pendingNav?.kind === 'project_card') {
+		const ref = takePendingNav('project_card', channelId);
+		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
+	}
 
 	async function loadHistory(): Promise<void> {
 		const owner = tracker;

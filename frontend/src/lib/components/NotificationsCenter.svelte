@@ -22,6 +22,9 @@
 	import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { messageMentionsUser } from '$lib/notificationDisplay';
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
+	import { followCardArrivals } from '$lib/projectCards';
+	import { navigateToRef } from '$lib/navigateToRef';
+	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { resolveDmOtherUser } from '$lib/dmConversations';
 	import { inkFor } from '$lib/theme/identity';
 	import { clearStageHeader, setStageHeader, type StageHeaderAction } from '$lib/stageHeader';
@@ -61,7 +64,7 @@
 
 	type Row = {
 		key: string;
-		kind: 'request' | 'remote-request' | 'dm' | 'mention' | 'follow';
+		kind: 'request' | 'remote-request' | 'dm' | 'mention' | 'follow' | 'card';
 		/** The person or place the sentence starts with. */
 		name: string;
 		/** Identity color for a person (their ink and disc); null for a channel or group. */
@@ -76,6 +79,8 @@
 		unread: boolean;
 		open?: () => void;
 		requestId?: string;
+		/** It came in while this page was open. */
+		landing?: boolean;
 		serverUrl?: string;
 	};
 
@@ -144,9 +149,22 @@
 		preview: showPreviews && item.previewMessages.length ? item.previewMessages.at(-1)?.text : undefined,
 		time: item.lastActivityAt, unread: item.unreadCount > 0, open: () => openFollow(item.serverUrl, item.channelId)
 	}));
+	// Cards being made while this page is open. They are company, not something that needs you: they
+	// raise no badge, and leaving the page lets them go (the project keeps them).
+	const CARD_ROWS = 8;
+	const cardFeed = followCardArrivals();
+	$: cardRows = $cardFeed.arrivals.slice(0, CARD_ROWS).map(({ card, maker, worker }): Row => ({
+		key: `card:${card.taskId}`, kind: 'card', name: maker?.name || $_('notif.someone'), color: colorOf(maker?.name), glyph: null,
+		text: $_('notif.added_card_to'), where: `#${$channels.find((channel) => channel.id === card.channelId)?.name ?? ''}`,
+		place: worker ? `${currentServerName} · ${$_('spb.is_working', { values: { name: worker.name } })}` : currentServerName,
+		preview: showPreviews ? card.title : undefined,
+		time: card.createdAtMicros / 1000, unread: true, landing: $cardFeed.landed.has(card.taskId),
+		open: () => void navigateToRef({ kind: 'project_card', channelId: card.channelId, taskId: card.taskId })
+	}));
+	$: moreCards = Math.max(0, $cardFeed.arrivals.length - CARD_ROWS);
 	$: byTime = (a: Row, b: Row) => (b.time || 0) - (a.time || 0);
-	$: allRows = [...requestRows, ...[...dmRows, ...mentionRows, ...followRows.filter((row) => row.unread)].sort(byTime)];
-	$: counts = { all: allRows.length, mentions: mentionRows.length, follows: followRows.filter((row) => row.unread).length };
+	$: allRows = [...requestRows, ...[...dmRows, ...mentionRows, ...followRows.filter((row) => row.unread), ...cardRows].sort(byTime)];
+	$: counts = { all: allRows.length - cardRows.length, mentions: mentionRows.length, follows: followRows.filter((row) => row.unread).length };
 	$: rows = filter === 'all' ? allRows : filter === 'mentions' ? mentionRows.slice().sort(byTime) : followRows.slice().sort(byTime);
 
 	function openRemoteFriends(serverUrl: string): void {
@@ -209,7 +227,7 @@
 			{#if rows.length}
 				<ul class="activity__list" aria-label={filter === 'all' ? $_('notif.needs_you') : filter === 'mentions' ? $_('activity.mentions') : $_('notif.followed')}>
 					{#each rows as row (row.key)}
-						<li class="activity-row" class:activity-row--unread={row.unread} class:activity-row--open={!!row.open}>
+						<li class="activity-row" class:activity-row--unread={row.unread} class:activity-row--open={!!row.open} class:activity-row--landing={row.landing && !$accessibilityReducedMotion}>
 							<span class="activity-row__stamp" class:activity-row__stamp--glyph={!!row.glyph} style={row.color ? $inkFor(row.color) : ''} aria-hidden="true">
 								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else}{initial(row.name)}{/if}
 							</span>
@@ -235,6 +253,7 @@
 						</li>
 					{/each}
 				</ul>
+				{#if filter === 'all' && moreCards}<p class="activity__more">{$_(moreCards === 1 ? 'spb.earlier_card' : 'spb.earlier_cards', { values: { n: moreCards } })}</p>{/if}
 			{:else}
 				{@const empty = EMPTY[filter]}
 				<div class="activity__empty">
@@ -278,6 +297,17 @@
 	.activity-row__place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--w-t-small); color: var(--w-faint); }
 	.activity-row__preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--w-t-small); color: var(--w-mute); }
 	.activity-row__time { font: var(--w-t-mono); font-variant-numeric: tabular-nums; color: var(--w-faint); white-space: nowrap; }
+
+	.activity__more { margin: 12px 10px 0; font: var(--w-t-small); color: var(--w-faint); }
+	@media (prefers-reduced-motion: no-preference) {
+		.activity-row--landing { animation: activity-land 260ms backwards; }
+	}
+	@keyframes activity-land {
+		0% { transform: translateY(-28px) rotate(-0.6deg); opacity: 0; animation-timing-function: cubic-bezier(.48,0,.9,.62); }
+		18% { opacity: 1; }
+		64% { transform: scale(1.006, .96); animation-timing-function: ease-out; }
+		100% { transform: none; }
+	}
 
 	.activity__empty { padding: 48px 0 0; max-width: 460px; }
 	.activity__empty :global(.activity__empty-glyph) { color: var(--w-faint); }
