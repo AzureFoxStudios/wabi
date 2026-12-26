@@ -6989,6 +6989,7 @@
     "err_load": "Could not load the AI connections."
   },
   "pw": {
+    "settings": "Project settings",
     "channel_bar": "Channel title and views",
     "aria": "Project workspace",
     "choose": "Choose project",

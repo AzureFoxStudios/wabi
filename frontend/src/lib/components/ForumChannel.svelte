@@ -420,7 +420,7 @@
 	}
 
 	// C2: deep-link handoff after threads load — peek first, take only on hit
-	$: if (draftSurface === 'center' && effectiveChannel && allThreads.length > 0) {
+	$: if ((draftSurface === 'center' || draftSurface === 'project') && effectiveChannel && allThreads.length > 0) {
 		const pending = $pendingNav;
 		if (
 			pending?.kind === 'forum_post' &&

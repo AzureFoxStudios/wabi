@@ -2016,6 +2016,20 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     assert_eq!(r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await["total"], 2);
 }
 
+/// A project holds its own forum and gallery beside its cards and wiki.
+#[tokio::test]
+async fn a_project_has_a_forum_and_a_gallery_of_its_own() {
+    let r = rooms().await;
+    let room = r.w.project.clone();
+    let thread = r.tool("create_thread", json!({"roomId": room, "title": "Which beans?", "body": "Runner or broad"})).await;
+    let threads = r.tool("list_threads", json!({"roomId": room})).await;
+    assert!(threads["items"].as_array().unwrap().iter().any(|item| item["threadId"] == thread["threadId"]), "{threads}");
+    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    r.tool("publish_gallery_image", json!({"roomId": room, "uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]})).await;
+    assert_eq!(r.tool("list_gallery", json!({"roomId": room})).await["total"], 1);
+}
+
 #[tokio::test]
 async fn what_does_not_belong_in_a_gallery_stays_out() {
     let r = rooms().await;

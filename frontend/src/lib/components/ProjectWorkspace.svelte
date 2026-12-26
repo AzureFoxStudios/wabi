@@ -2,12 +2,12 @@
 	import { _ } from '$lib/i18n';
 	import { channels, currentChannel } from '$lib/socket';
 	import { switchChannel } from '$lib/channelStore';
-	import ProjectAIConnection from './ProjectAIConnection.svelte';
     import { currentUser } from '$lib/presenceIdentity';
-    import ProjectAssistant from './ProjectAssistant.svelte';
 	import SharedProjectBoard from './business/SharedProjectBoard.svelte';
 	import ProjectSchedule from './business/ProjectSchedule.svelte';
 	import WikiChannel from './WikiChannel.svelte';
+	import ForumChannel from './ForumChannel.svelte';
+	import GalleryChannel from './GalleryChannel.svelte';
 	import LoreWorkspace from './LoreWorkspace.svelte';
     import ProjectConnections from './ProjectConnections.svelte';
 	import ProjectCommitStrip from './lore/ProjectCommitStrip.svelte';
@@ -29,7 +29,7 @@
 	} = $props();
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
-	type View = 'plan' | 'schedule' | 'wiki' | 'files' | 'assistant' | 'connect-ai' | 'connections';
+	type View = 'plan' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
 	let remembered: string | null = $state(null);
 	let tab: View = $state('plan');
     let connectionsEnabled=$state(false);
@@ -47,7 +47,13 @@
 	let projects = $derived(($channels as ProjectChannel[]).filter(channel => channel.type === 'planning' || channel.type === 'lore'));
 	let selected = $derived(projects.find(channel => channel.id === $currentChannel)
 		?? projects.find(channel => channel.id === remembered) ?? projects[0]);
-	$effect(() => { if ($pendingNav?.kind === 'lore_file' && selected?.id === $pendingNav.channelId) { tab = 'files'; onDiscussionChange(false); } });
+	/** A link to something in this project opens the tab that shows it; the tab then opens the thing itself. */
+	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery' };
+	$effect(() => {
+		const link = $pendingNav;
+		const view = link && linkedView[link.kind];
+		if (view && 'channelId' in link && selected && link.channelId === selected.id) { tab = view; onDiscussionChange(false); }
+	});
 	function choose(id: string): void {
 		if (id === selected?.id) return;
 		remembered = id;
@@ -70,14 +76,15 @@
 		const list: { id: View; label: string }[] = [
 			{ id: 'plan', label: $_('project_detail.tab_board') },
 			{ id: 'schedule', label: $_('project_schedule.heading') },
-			{ id: 'wiki', label: $_('places.wiki') }
+			{ id: 'wiki', label: $_('places.wiki') },
+			{ id: 'forum', label: $_('places.forum') },
+			{ id: 'gallery', label: $_('places.gallery') }
 		];
 		if (selected?.type === 'lore') list.push({ id: 'files', label: $_('places.files') });
 		return list;
 	});
 	const helpers = $derived.by(() => {
-		const list: { id: View; label: string }[] = [{ id: 'assistant', label: $_('pw.assistant') }];
-		if ($currentUser?.highestRole === 'owner') list.push({ id: 'connect-ai', label: $_('pai.toggle') });
+		const list: { id: View; label: string }[] = [];
 		if (connectionsEnabled) list.push({ id: 'connections', label: $_('user.popout.connections') });
 		return list;
 	});
@@ -88,6 +95,12 @@
 {#snippet viewTab(id: View, label: string)}
 	{@const on = !discussionActive && tab === id}
 	<button type="button" class:active={on} aria-current={on ? 'page' : undefined} onclick={() => openView(id)}>{label}</button>
+{/snippet}
+
+{#snippet settingsButton()}
+	<Tooltip text={$_('pw.settings')} placement="bottom">
+		<button type="button" class="w-ibtn" aria-label={$_('pw.settings')} onclick={() => window.dispatchEvent(new CustomEvent('wabi:channel-settings', { detail: { channelId: selected.id } }))}><Icon name="gear" /></button>
+	</Tooltip>
 {/snippet}
 
 {#snippet barToggle()}
@@ -115,19 +128,20 @@
 						{:else}<span class="project-name__text">{selected.name}</span>{/if}
 					</h2>
 					{#if topic}<p class="project-topic" title={topic}>{topic}</p>{/if}
-					<div class="project-tools">{@render barToggle()}</div>
+					<div class="project-tools">{@render settingsButton()}{@render barToggle()}</div>
 				</div>
 			{/if}
 			<div class="project-nav-row">
 				<nav class="project-tabs" aria-label={$_('pw.views')}>
 					{#each views as view (view.id)}{@render viewTab(view.id, view.label)}{/each}
 					{#if discussionAvailable}<button type="button" class:active={discussionActive} aria-current={discussionActive ? 'page' : undefined} onclick={() => onDiscussionChange(true)}>{$_('pw.discussion')}</button>{/if}
-					<span class="project-tabs__rule" aria-hidden="true"></span>
+					{#if helpers.length > 0}<span class="project-tabs__rule" aria-hidden="true"></span>{/if}
 					{#each helpers as view (view.id)}{@render viewTab(view.id, view.label)}{/each}
 				</nav>
 				{#if !ownMast}
 					<div class="project-tools">
 						{#if projects.length > 1}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
+						{@render settingsButton()}
 						{@render barToggle()}
 					</div>
 				{/if}
@@ -140,10 +154,10 @@
 					{#if selected.type === 'lore'}<ProjectCommitStrip channelId={selected.id} onOpen={() => openView('files')} />{/if}
 					<SharedProjectBoard channelId={selected.id} />
 				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
-				{:else if tab === 'connect-ai' && $currentUser?.highestRole === 'owner'}<div class="project-page"><ProjectAIConnection channelId={selected.id} standalone /></div>
-				{:else if tab === 'assistant'}<ProjectAssistant channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
+				{:else if tab === 'forum'}<ForumChannel channelId={selected.id} draftSurface="project" />
+				{:else if tab === 'gallery'}<GalleryChannel channelId={selected.id} />
 				{:else if selected.type === 'lore'}<LoreWorkspace />
 				{:else}<SharedProjectBoard channelId={selected.id} />{/if}
 			{/key}
@@ -243,7 +257,7 @@
 	.project-content { flex: 1; display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; }
 	.project-content > :global(*) { flex: 1 1 auto; min-height: 0; }
 	.project-content > :global(.strip) { flex: none; }
-	.project-content :global(.wiki-channel) { width: 100%; min-width: 0; }
+	.project-content :global(.wiki-channel), .project-content :global(.forum-channel), .project-content :global(.gallery-channel) { width: 100%; min-width: 0; }
 	.project-page { flex: 1 1 auto; box-sizing: border-box; min-height: 0; overflow-y: auto; padding: 24px var(--w-gutter) 40px; }
 
 	@media (max-width: 768px) {

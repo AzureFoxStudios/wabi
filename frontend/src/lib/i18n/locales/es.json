@@ -6989,6 +6989,7 @@
     "err_load": "No se pudieron cargar las conexiones de IA."
   },
   "pw": {
+    "settings": "Ajustes del proyecto",
     "channel_bar": "Título del canal y vistas",
     "aria": "Espacio de trabajo del proyecto",
     "choose": "Elegir proyecto",
