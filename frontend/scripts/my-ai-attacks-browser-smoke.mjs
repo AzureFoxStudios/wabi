@@ -184,7 +184,7 @@ try {
 		}, { person });
 		const from = sent.length;
 		await become(milo);
-		await mine.getByRole('heading', { name: 'Ask for an AI' }).waitFor();
+		await mine.getByRole('heading', { name: 'Connect my AI' }).waitFor();
 		release();
 		await page.waitForTimeout(800);
 		assert.equal(await mine.getByText('wren_fixture').count(), 0, 'Hana’s AI on Milo’s page');

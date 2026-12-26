@@ -229,11 +229,15 @@ itself, so there is no helper, credential file or code. Codex signed in for real
 a disposable server; Claude and ChatGPT are untested. This replaces the connection-file
 screen. See [Connecting an AI to Wabi](features/AI_CONNECTIONS.md).
 
-**Orders to your own computer, and what is left of each AI (26 December, on the branch
-`feature/ai-usage-limits` only, not live):** a member's AI can see the GPT sessions on that
+**Everybody's own AI and computer (27 December, on the branch `feature/connect-my-ai` only, not live):**
+Settings › My AI is the usual way to connect an AI, under a name that says whose it is. With one AI approved, a
+member connects their computer with one line and without a second approval, and sees there what is left of
+their AI subscriptions. Starting with the computer works on Linux; Windows and macOS are untested.
+
+**Orders to your own computer, and what is left of each AI (live since 26 December):** a member's AI can see the GPT sessions on that
 member's computer, pass an order to one by its id or start a named one, and read how much of
 each AI subscription is left. An order needs a forum post the member wrote. The T3 bridge, a
-separate program, carries it out. See
+program on that computer, carries it out. See
 [Your own computer](features/AI_CONNECTIONS.md#your-own-computer-coding-sessions-and-what-is-left-of-each-ai).
 
 **An invite for the whole server (live since 22 December, in `main`

@@ -946,12 +946,14 @@ async fn serve_static(
     // sw.js must also revalidate — its freshness was previously saved only by
     // the `?v=` query trick — and an immutable-cached manifest.webmanifest
     // hides rebrands (name/icons) from installed PWAs for up to a year.
+    // The program for a member's own computer (computer/) keeps its name when it changes.
     // Hashed immutable assets (_app/...) are safe to cache forever.
     let cache = if path == "index.html"
         || path == "sw.js"
         || path == "manifest.webmanifest"
         || path == "manifest.json"
         || path.ends_with("service-worker.js")
+        || path.starts_with("computer/")
     {
         "no-cache"
     } else {

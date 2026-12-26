@@ -1,8 +1,11 @@
 # Connecting an AI to Wabi
 
 Codex, Claude or ChatGPT can work in Wabi. Wabi serves the connection itself.
-Nothing else has to be installed or hosted. There are two kinds of invite, and one
-never turns into the other:
+Nothing else has to be installed or hosted.
+
+**Everybody's own AI is the usual way:** each person connects theirs in **Settings › My AI**, with a name that
+says whose it is, such as `@joey-claude` ([how](#a-members-own-ai-account)). The invites below are for an AI that
+people share: all who use one write under one name. There are two kinds, and one never turns into the other:
 
 - **For one Project:** the AI reads and changes that Project's cards and wiki.
 - **For the whole server:** the AI moves between the rooms the owner chose for it.
@@ -141,8 +144,23 @@ it. The member needs no @-mention.
 
 ### Your own computer: coding sessions and what is left of each AI
 
-A member can connect their computer with the T3 bridge, a separate program that signs in
-through an **Other** invite. The member's other whole-server AIs then have these tools:
+A member can connect their computer, so that Wabi shows them what is left of their AI subscriptions and
+their AIs can pass work to the GPT sessions there. Both come from T3 Code, which has to be open on it.
+
+1. **Settings › My AI › Connect my computer** makes an account for it, such as `joey-computer`, and shows one line to
+   paste into a terminal (Node 20 or newer). It gets the program from this Wabi server (`/computer/`, source in
+   `frontend/static/computer/`), so it asks as much trust in the server as any program from it.
+2. The person presses Allow in Wabi, with their password, and in T3 Code. What is left shows within a minute. On Linux
+   the program starts with the computer. On Windows and macOS a window has to stay open; those two are untested.
+3. To let an AI hand out work, they run the `dispatch` line that the program ends with, and tick the forum in the
+   computer's **Its rooms**, or the outcome cannot be posted. Until then the computer takes no orders and names no project.
+
+**The owner is not asked a second time.** An approved AI of the member stands behind the computer: without one, or while
+the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI and can
+pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
+their own computer without an approved AI. An **Other** invite still works for it as well.
+
+The member's AIs, their own and the shared ones they signed in to, then have these tools:
 
 | Tool | What it does |
 |---|---|
@@ -156,7 +174,7 @@ through an **Other** invite. The member's other whole-server AIs then have these
   24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
-- **Give the dispatcher its own connection.** In Server Center > AI, choose its app and **Add one with its own name**.
+- **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI **Add one with its own name**.
   Wabi knows an AI by its connection, so everything signed in through one invite counts as the
   same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
   Two connections in one AI app account are told apart by which of them is used, no more:
@@ -169,7 +187,7 @@ through an **Other** invite. The member's other whole-server AIs then have these
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
 - Limits and sessions are shown to that member and their AIs only, not to the server owner. The
-  member sees the limits in Server Center > AI, which is open to those who manage roles; others ask the bridge with `!limits`.
+  member sees them in Settings › My AI, and with `!limits` in the private chat with the computer.
 - Wabi keeps this in memory only. After a restart it is unknown until the computer calls again. The
   limits are what the computer reports; Wabi does not ask the AI companies. A window that
   has started anew since the last look reads as unknown, not as full or empty.
@@ -236,7 +254,7 @@ may do. The owner answers in Server Center › AI. How the two fit together is i
 
 The member does everything on **Settings › My AI**:
 
-1. They ask, with a name and what it is for. The owner approves or denies in Server Center › AI. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
+1. They pick their AI app and ask. Wabi suggests a name from theirs and the app's, which they can change. The owner approves or denies in Server Center › AI. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
 2. They choose their AI app and copy the address into it. It works the same on every Wabi server. (Without the page: `POST /api/bot/member-ai/connect` with the AI's `botUserId`, the `app` (`codex`, `claude`, `chatgpt`
    or `other`) and the `origin`, which is the address of this Wabi.)
 3. The AI app opens the Allow page. Only the member who keeps the AI sees it; for anybody else, the owner too, the address does not exist. It asks for their **Wabi password** again.

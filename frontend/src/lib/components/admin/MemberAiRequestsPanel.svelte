@@ -202,7 +202,7 @@
 						<li>
 							<strong><bdi>{row.shownName}</bdi></strong>
 							{@render marks(row)}
-							<p>{keptBy(row)} · <span class:is-paused={pauseState(row) !== 'state_on'}>{$_(`member_ai.${pauseState(row)}`)}</span></p>
+							<p>{keptBy(row)}{#if row.computer}{' · '}{$_('member_ai.computer')}{/if} · <span class:is-paused={pauseState(row) !== 'state_on'}>{$_(`member_ai.${pauseState(row)}`)}</span></p>
 							<div class="choices">
 								{#if !row.switchedOff}
 								<button type="button" class="w-btn" aria-label={say(row.paused ? 'resume_name' : 'pause_name', row)} disabled={saving} onclick={() => void decide({ kind: row.paused ? 'resume' : 'pause', botUserId: bot }, row)}>{$_(row.paused ? 'member_ai.resume' : 'member_ai.pause')}</button>
