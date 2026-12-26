@@ -141,11 +141,18 @@ through an **Other** invite. The member's other whole-server AIs then have these
   24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
+- **Give the dispatcher its own connection.** In Server Center > AI, choose its app and **Add one with its own name**.
+  Wabi knows an AI by its connection, so everything signed in through one invite counts as the
+  same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
+  Two connections in one AI app account are told apart by which of them is used, no more:
+  switch the dispatcher's connection off for anything in that account that should not give orders.
 - **The computer decides what is allowed:** which AI may ask, which project folders, GPT
   sessions only. Wabi cannot widen that. New sessions are Supervised.
 - The bridge posts the outcome, or what blocks it, in the thread the order came from. Its bot has
   to be let into that forum.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
+- The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
+  own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
 - Limits and sessions are shown to that member and their AIs only, not to the server owner. The
   member sees the limits in Server Center > AI, which is open to those who manage roles; others ask the bridge with `!limits`.
 - Wabi keeps this in memory only. After a restart it is unknown until the computer calls again. The
@@ -168,7 +175,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 |---|---|
 | Nothing is served at `/mcp` until the owner makes a connection, or a member one for their own AI. | `api/ai_connect.rs` |
 | Making an invite needs the owner's password from the last two minutes. (For a member's own AI the password is asked at Allow.) | `create` |
-| The AI works as its own bot, one per app and Project, and one per app for the whole server. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
+| The AI works as its own bot, one per app and Project. For the whole server it is one per app, and more when the owner gives each a name of its own. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
 | The bot rules for cards, wiki, chat and forum apply unchanged: the tools call the same handlers. | `api/ai_tools.rs` |
 | What an invite covers is set when it is made. No request, update or restart changes it. | `Reach` in `ai_connections.rs` |
 | For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. | `rooms_shared_by` in `api/bots.rs` |

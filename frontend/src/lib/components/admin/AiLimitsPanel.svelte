@@ -61,6 +61,7 @@
 				{/each}
 			</ul>
 		{/each}
+		<p class="apart">{$_('ai_limits.apart')}</p>
 	{/if}
 </section>
 
@@ -70,6 +71,7 @@
 	ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 	li { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(4rem, 10rem) minmax(0, 1fr); gap: 10px; align-items: center; font: var(--w-t-small); }
 	li > .amount:nth-child(2) { grid-column: 2 / -1; }
+	.apart { margin-top: 12px; }
 	meter { width: 100%; }
 	@media (max-width: 640px) {
 		li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

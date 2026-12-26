@@ -8,7 +8,7 @@ export type AiLimits = {
 	providers: { provider: string; checkedAtMillis: number; windows: AiLimitWindow[] }[];
 };
 
-const NAMES: Record<string, string> = { codex: 'Codex', claudeAgent: 'Claude', antigravity: 'Antigravity', muse: 'Muse' };
+const NAMES: Record<string, string> = { codex: 'Codex (GPT)', claudeAgent: 'Claude', antigravity: 'Antigravity', muse: 'Muse' };
 export const limitName = (provider: string): string => NAMES[provider] ?? provider;
 
 /** What a window is called: 5 hours and a week are known, one for a single model carries its name. */

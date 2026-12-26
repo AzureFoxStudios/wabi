@@ -832,6 +832,42 @@ async fn a_whole_server_connection_is_a_separate_choice_of_the_owner() {
 }
 
 #[tokio::test]
+async fn a_named_connection_is_an_ai_of_its_own_and_leaves_the_first_alone() {
+    let w = world().await;
+    let make = |name: Value| {
+        let mut ask = json!({"app": "chatgpt", "origin": ORIGIN});
+        if !name.is_null() { ask["name"] = name; }
+        w.proven(Method::POST, "/api/ai-connections/server", ask)
+    };
+    let first = make(Value::Null).await.1;
+    let (_, tokens) = w.sign_in(first["id"].as_str().unwrap()).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let (status, named) = make(json!("@Rosie")).await;
+    assert_eq!(status, StatusCode::OK, "{named}");
+    assert_ne!((&named["id"], &named["botUserId"]), (&first["id"], &first["botUserId"]));
+    let bot = named["botUserId"].as_u64().unwrap();
+    assert_eq!(w.state.wdb.get_user(bot).await.unwrap().unwrap().username, "Rosie");
+    // Asked again, each request gives its own one, and nobody is signed out.
+    assert_eq!(make(Value::Null).await.1["id"], first["id"]);
+    assert_eq!(make(json!("rosie")).await.1["id"], named["id"]);
+    assert_eq!(w.rpc(first["id"].as_str().unwrap(), access, "ping", json!({})).await.0, StatusCode::OK);
+    let owner = token(&w.state, w.owner, false, false);
+    let listed = w.json(Method::GET, "/api/ai-connections/server", &owner, json!(null)).await.1;
+    assert_eq!(listed["connections"].as_array().unwrap().len(), 2);
+    // A person's name, another app's AI and an empty name are refused, and nothing is lost.
+    w.state.wdb.create_user("Someone", Some("someone"), "x").await.unwrap();
+    assert_eq!(make(json!("someone")).await.0, StatusCode::CONFLICT);
+    assert!(make(json!(" ")).await.0.is_client_error());
+    let other = w.proven(Method::POST, "/api/ai-connections/server", json!({"app": "codex", "origin": ORIGIN, "name": "Rosie"})).await;
+    assert_eq!(other.0, StatusCode::CONFLICT);
+    // The first one stopped: a new one takes its place, and the named one stays.
+    w.state.bot_registry.disable(first["botUserId"].as_u64().unwrap()).await.unwrap();
+    let again = make(Value::Null).await.1;
+    assert!(again["id"] != first["id"] && again["id"] != named["id"], "{again}");
+    assert_eq!(make(json!("Rosie")).await.1["id"], named["id"]);
+}
+
+#[tokio::test]
 async fn a_name_somebody_has_already_is_not_given_to_the_bot() {
     let w = world().await;
     w.state.wdb.create_user("Someone", Some("Codex"), "x").await.unwrap();
@@ -1920,6 +1956,10 @@ async fn an_order_goes_from_one_ai_to_the_members_computer_and_its_outcome_comes
     let post = asks(&r, r.w.member).await;
     assert!(r.refused("send_to_coding_session", &order(&r, &post)).await.contains("not connected"));
     r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+    // The computer is told which of the member's AIs there are, by account, and not itself.
+    let known = r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["ais"].clone();
+    let caller = r.w.state.ai_connections.connection(&r.id).await.unwrap().bot_user_id;
+    assert_eq!(known, json!([{"id": caller, "name": "codex"}]));
     let seen = r.tool("list_coding_sessions", json!({})).await;
     assert_eq!((&seen["computerConnected"], &seen["sessions"][0]["title"], &seen["sessions"][0]["projectTitle"]), (&json!(true), &json!("Beans (GPT)"), &json!("Garden app")));
     let limits = r.tool("read_usage_limits", json!({})).await;
@@ -1931,6 +1971,7 @@ async fn an_order_goes_from_one_ai_to_the_members_computer_and_its_outcome_comes
             let got = r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
             if let Some(request) = got["requests"].get(0) {
                 assert_eq!((&request["kind"], &request["sessionId"], &request["askedBy"], &request["origin"]["threadId"]), (&json!("send"), &json!("mcp:launch:1"), &json!("codex"), &r.thread["threadId"]));
+                assert_eq!(request["askedById"], json!(caller));
                 assert!(request["origin"]["postText"].as_str().unwrap().contains("look at the beans"));
                 r.w.tool(&id, &access, "sync_computer", computer(json!([{"requestId": request["requestId"], "stage": "working", "sessionId": "mcp:launch:1", "link": "https://app.t3.codes/threads/e/1"}]))).await;
                 break;

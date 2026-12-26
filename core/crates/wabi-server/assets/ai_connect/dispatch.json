@@ -1,7 +1,7 @@
 [
   {
     "name": "read_usage_limits",
-    "description": "How much of each AI subscription of the person you work for is left, such as Codex and Claude: the hourly and weekly windows, and when each begins anew. Use it to choose who takes work over. Their computer reports it, so look at checkedAtMillis; leftPercent null means unknown, not empty.",
+    "description": "How much of each AI subscription of the person you work for is left, such as Codex and Claude: the hourly and weekly windows, and when each begins anew. These are the subscriptions the coding sessions on their computer use (codex is the GPT sessions). An AI that runs elsewhere, such as in ChatGPT, has a separate allowance that is not listed. Use it to choose who takes work over. Their computer reports it, so look at checkedAtMillis; leftPercent null means unknown, not empty.",
     "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": true }
   },

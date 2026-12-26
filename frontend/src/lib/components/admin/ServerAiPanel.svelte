@@ -29,6 +29,10 @@
 	let access = $state.raw<BotRoomAccess | null>(null);
 	/** null: every room. The owner's own choice once they touch the list. */
 	let picked = $state.raw<BotRoomChoices | null>(null);
+	/** Which of the app's connections is shown; the first when it is none of them. */
+	let shown = $state('');
+	/** Making one more for an app that has one. It needs a name of its own. */
+	let adding = $state(false), ownName = $state('');
 	/** The owner's password, spent on one step-up and never kept. */
 	let password = $state('');
 	let busy = $state(false), copied = $state(false), confirming = $state(false);
@@ -41,9 +45,10 @@
 
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
 	const realm = $derived(JSON.stringify([$activeServerUrl, $currentUser?.dbUserId ?? null, isOwner]));
-	const connection = $derived(connections?.find((entry) => entry.app === app) ?? null);
+	const ofApp = $derived(connections?.filter((entry) => entry.app === app) ?? []);
+	const connection = $derived(adding ? null : ofApp.find((entry) => entry.id === shown) ?? ofApp[0] ?? null);
 	const name = $derived(aiAppName(app));
-	const invite = $derived(connection ? `${$_(`server_ai.invite_${app}`)}\n\n${serverSetupLine(app, connection.url)}\n\n${$_('pai.invite_allow')}` : '');
+	const invite = $derived(connection ? `${$_(`server_ai.invite_${app}`)}\n\n${serverSetupLine(app, connection.url, connection.botName)}\n\n${$_('pai.invite_allow')}` : '');
 	const offered = $derived(botRoomList($channels, null));
 	const choices = $derived<BotRoomChoices>(picked ?? Object.fromEntries(offered.map((room) => [room.id, true])));
 	const ticked = $derived(plannedChanges(offered, choices).add);
@@ -65,7 +70,7 @@
 		return { origin, isCurrent: () => ticket === epoch && isOwner && origin === getServerUrl() && actor === $currentUser?.dbUserId && generation === authSessionGeneration(origin) };
 	}
 	function forget() { password = ''; error = ''; copied = false; confirming = false; missed = null; humanLeftOut = false; roomsFailed = false; access = null; }
-	function retire() { epoch++; forget(); connections = null; picked = null; busy = false; loadFailed = false; }
+	function retire() { epoch++; forget(); adding = false; ownName = ''; connections = null; picked = null; busy = false; loadFailed = false; }
 
 	async function request(origin: string, path: string, method = 'GET'): Promise<unknown> {
 		await deps.refresh(origin).catch(() => false);
@@ -99,19 +104,22 @@
 	onMount(() => onAuthSessionCleared(retire));
 	onDestroy(retire);
 
-	function pick(next: AiApp) { if (busy || next === app) return; app = next; forget(); void loadRooms(); }
+	function pick(next: AiApp) { if (busy || next === app) return; app = next; adding = false; ownName = ''; forget(); void loadRooms(); }
+	function show(id: string) { if (busy) return; shown = id; adding = false; ownName = ''; forget(); void loadRooms(); }
+	function add() { if (busy) return; adding = true; ownName = ''; picked = null; forget(); epoch++; }
 
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy || !password) return;
+		if (busy || !password || (adding && !ownName.trim())) return;
 		// Over the desktop app's private tunnel the address is this computer's own; no invite could use it.
 		if (isCurrentTailcatProxy()) { password = ''; error = $_('pai.err_tunnel'); return; }
 		const place = realm, everything = picked === null, spent = password, wanted = ticked.map((room) => room.id), work = scope();
 		password = ''; busy = true; error = ''; missed = null; humanLeftOut = false;
 		try {
-			const made = await createServerAiConnection({ ...work, app, password: spent, rooms: wanted }, deps, { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('pai.err_setup') });
+			const made = await createServerAiConnection({ ...work, app, name: ownName.trim() || undefined, password: spent, rooms: wanted }, deps, { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('pai.err_setup') });
 			if (!work.isCurrent()) return;
 			const saved = made.rooms;
+			shown = made.connection.id; adding = false; ownName = '';
 			await load();
 			if (place !== realm) return;
 			if (saved?.kind === 'done') {
@@ -155,6 +163,12 @@
 				<div class="row" role="group" aria-label={$_('pai.which')}>
 					{#each APPS as entry (entry)}<button type="button" class="w-btn" aria-pressed={app === entry} disabled={busy} onclick={() => pick(entry)}>{entry === 'other' ? $_('pai.other') : aiAppName(entry)}</button>{/each}
 				</div>
+				{#if ofApp.length}
+					<div class="row" role="group" aria-label={$_('server_ai.which_one', { values: { app: name } })}>
+						{#each ofApp as entry (entry.id)}<button type="button" class="w-btn" aria-pressed={connection?.id === entry.id} disabled={busy} onclick={() => show(entry.id)}>@{entry.botName ?? name}</button>{/each}
+						<button type="button" class="w-btn" aria-pressed={adding} disabled={busy} onclick={add}>{$_('server_ai.add_named')}</button>
+					</div>
+				{/if}
 				{#if connection}
 					{#if missed}
 						<div class="note problem" role="alert">
@@ -176,7 +190,7 @@
 					{#if people}<p>{$_('pai.connected')} {people}</p>{/if}
 					<div class="row">
 						<button type="button" class="w-btn" disabled={busy || !connection.botUserId} onclick={() => connection?.botUserId && botRoomsRequest.set({ id: connection.botUserId, name: connection.botName ?? name })}>{$_('server_ai.change_rooms')}</button>
-						<button type="button" class="w-btn" disabled={busy} onclick={remove}>{confirming ? $_('pai.remove_sure', { values: { app: name } }) : $_('pai.remove')}</button>
+						<button type="button" class="w-btn" disabled={busy} onclick={remove}>{confirming ? $_('pai.remove_sure', { values: { app: connection.botName ? `@${connection.botName}` : name } }) : $_('pai.remove')}</button>
 						{#if confirming}<button type="button" class="w-btn" disabled={busy} onclick={() => (confirming = false)}>{$_('pai.keep')}</button>{/if}
 					</div>
 				{:else}
@@ -188,8 +202,10 @@
 						<BotRoomList rooms={offered} {choices} onchoose={(next) => (picked = next)} label={$_('server_ai.rooms_label', { values: { app: name } })} describedby="{uid}-means" disabled={busy} />
 						</details>
 						{#if !ticked.length}<p role="status">{$_('server_ai.none_ticked')}</p>{/if}
+						<label class="field"><span>{$_(adding ? 'server_ai.name' : 'server_ai.name_optional')}</span><input class="w-field" bind:value={ownName} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{uid}-name" disabled={busy} /></label>
+						<p id="{uid}-name">{$_('server_ai.name_why')}</p>
 						<label class="field"><span>{$_('pai.password')}</span><input class="w-field" type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
-						<button type="submit" class="w-btn w-btn--primary" disabled={busy || !password}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>
+						<button type="submit" class="w-btn w-btn--primary" disabled={busy || !password || (adding && !ownName.trim())}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>
 					</form>
 				{/if}
 				{#if error}<p class="note problem" role="alert">{error}</p>{/if}

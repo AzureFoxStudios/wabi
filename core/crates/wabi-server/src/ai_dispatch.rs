@@ -130,6 +130,8 @@ pub struct Request {
     pub request_id: String,
     /// The AI that asked, by the name people call it.
     pub asked_by: String,
+    /// Its account, which stays the same when it is renamed. The computer goes by this.
+    pub asked_by_id: i64,
     #[serde(flatten)]
     pub work: Work,
     pub instructions: String,
@@ -281,7 +283,7 @@ impl AiDispatch {
     pub fn ask(&self, member: i64, request: Request, now: i64) -> Result<Request, String> {
         self.with(member, now, |desk| {
             if let Some(same) = desk.requests.iter().find(|old| old.request_id == request.request_id) {
-                return if same.work == request.work && same.instructions == request.instructions && same.asked_by == request.asked_by {
+                return if same.work == request.work && same.instructions == request.instructions && same.asked_by_id == request.asked_by_id {
                     Ok(same.clone())
                 } else {
                     Err("This operationId was used for something else. Use a new one for a new order.".into())
@@ -369,7 +371,7 @@ mod tests {
     }
     fn order(id: &str, session: &str) -> Request {
         Request {
-            request_id: id.into(), asked_by: "chatgpt".into(), work: Work::Send { session_id: session.into() }, instructions: "Say hello".into(),
+            request_id: id.into(), asked_by: "chatgpt".into(), asked_by_id: 7, work: Work::Send { session_id: session.into() }, instructions: "Say hello".into(),
             origin: Origin { room_id: "r".into(), thread_id: "t".into(), post_id: "o".into(), post_text: "please".into() },
             made: 10, stage: Stage::Waiting, session: None, link: None, text: String::new(),
         }

@@ -8,7 +8,7 @@
 
 use super::{ai_connect::Member, forum};
 use crate::{
-    ai_connections::{now, AiApp, Connection},
+    ai_connections::{now, AiApp, Connection, Reach},
     ai_dispatch::{Origin, Report, Request, Stage, Work, AWAY, MAX_REPORT},
     auth_extractor::AuthUser,
     error::{AppError, Result},
@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
 pub(super) const TOOLS: &str = include_str!("../../assets/ai_connect/dispatch.json");
-pub(super) const INSTRUCTIONS: &str = "The person you work for may have a computer connected with coding sessions on it. list_coding_sessions shows them, and read_usage_limits shows how much of each AI subscription is left, so please look at both before handing work over. Pass work on only when this person asked for it in a forum thread, give that post with the order, and prefer a session that exists over a new one. The outcome is posted in that same thread.";
+pub(super) const INSTRUCTIONS: &str = "The person you work for may have a computer connected with coding sessions on it. list_coding_sessions shows them, and read_usage_limits shows how much of each AI subscription is left, so please look at both before handing work over. Those limits belong to the AIs on that computer: if you run elsewhere, your own allowance is a separate one that Wabi cannot see, and you can go on when a coding session cannot. Pass work on only when this person asked for it in a forum thread, give that post with the order, and prefer a session that exists over a new one. The outcome is posted in that same thread.";
 /// For the bridge, a program and not an AI, so no AI is offered it.
 pub(super) const SYNC: &str = "sync_computer";
 /// An older post is no order for today.
@@ -43,7 +43,22 @@ pub(super) async fn sync(state: &AppState, bot: &AuthUser, member: Member, conne
         .ok_or_else(|| AppError::BadRequest("Invalid report.".into()))?;
     member.require_allowed(state).await?;
     let requests = state.ai_dispatch.sync(member.id, bot.user_id, report, now()).map_err(|why| AppError::BadRequest(why.into()))?;
-    Ok(json!({"requests": requests, "botName": bot.username}))
+    Ok(json!({"requests": requests, "botName": bot.username, "ais": ais(state, member, bot.user_id).await?}))
+}
+
+/// The member's other AIs that can pass orders on, for the choice on the computer.
+async fn ais(state: &AppState, member: Member, bridge: i64) -> Result<Vec<Value>> {
+    let mut found = vec![];
+    for (connection, sessions) in state.ai_connections.reaching(&Reach::WholeServer).await.into_iter().chain(state.ai_connections.reaching(&Reach::OwnAi).await) {
+        let bot = connection.bot_user_id;
+        if bot as i64 == bridge || !sessions.iter().any(|session| session.user_id == member.id) {
+            continue;
+        }
+        if let Some(user) = state.wdb.get_user(bot).await? {
+            found.push(json!({"id": bot, "name": user.username}));
+        }
+    }
+    Ok(found)
 }
 
 pub(super) async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, rooms: Vec<Value>, name: &str, args: &Value) -> Result<Value> {
@@ -72,7 +87,7 @@ pub(super) async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, roo
                 Work::Start { project_id: text("projectId"), title: text("title") }
             };
             let request = Request {
-                request_id: text("operationId").to_ascii_lowercase(), asked_by: bot.username.clone(), work, instructions: text("instructions"),
+                request_id: text("operationId").to_ascii_lowercase(), asked_by: bot.username.clone(), asked_by_id: bot.user_id, work, instructions: text("instructions"),
                 origin, made: now(), stage: Stage::Waiting, session: None, link: None, text: String::new(),
             };
             let mut request = state.ai_dispatch.ask(member.id, request, now()).map_err(AppError::BadRequest)?;

@@ -9366,6 +9366,11 @@
     "unsure": "The server did not answer, so this may or may not be saved. Look at the state above before you try again."
   },
   "server_ai": {
+    "which_one": "Your {app} connections",
+    "add_named": "Add one with its own name",
+    "name": "Its name",
+    "name_optional": "Its name (optional)",
+    "name_why": "People call it with this name after an @. Give an AI its own connection when it should be told apart from others in the same app, such as one that hands out work.",
     "title": "Connect an AI to this server",
     "owner_only": "Only the server owner can connect an AI to the whole server.",
     "loading": "Loading…",
@@ -10347,6 +10352,7 @@
     "your_settings": "Your settings"
   },
   "ai_limits": {
+    "apart": "These belong to the AIs on your computer. An AI that runs elsewhere, such as in ChatGPT, has its own separate limit, which Wabi cannot see.",
     "title": "What is left of your AI subscriptions",
     "week": "Week",
     "hours": "{hours} hours",
