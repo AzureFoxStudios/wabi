@@ -1,5 +1,5 @@
 import { shownUrl } from './fileLinks/uploadLinkStore';
-import { marked } from 'marked';
+import { marked, Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).
 import Prism from '$lib/prism';
@@ -137,6 +137,111 @@ const renderer = {
 };
 
 marked.use({ renderer });
+
+/**
+ * Where a line that matches `line` ends the paragraph `src` begins with. It looks no further than that
+ * paragraph: marked asks at every one, and a long page would be read to its end each time.
+ */
+function endsParagraphAt(src: string, line: RegExp): number | undefined {
+  const blank = src.indexOf('\n\n');
+  return line.exec(blank < 0 ? src : src.slice(0, blank))?.index;
+}
+
+/** `-# words` at the start of a line is small, quiet text under or between the rest. */
+const subtext: TokenizerAndRendererExtension = {
+  name: 'subtext',
+  level: 'block',
+  // Lets the line end the paragraph above it, with no blank line between.
+  start: (src: string) => endsParagraphAt(src, /\n {0,3}-#[ \t]+\S/),
+  tokenizer(src: string) {
+    const match = /^ {0,3}-#[ \t]+(\S[^\n]*)(?:\n|$)/.exec(src);
+    if (!match) return undefined;
+    return { type: 'subtext', raw: match[0], tokens: this.lexer.inlineTokens(match[1].trimEnd()) };
+  },
+  renderer(token: Tokens.Generic) {
+    return `<small class="md-subtext">${this.parser.parseInline(token.tokens ?? [])}</small>\n`;
+  }
+};
+
+const TIMESTAMP_STYLES: Record<string, Intl.DateTimeFormatOptions> = {
+  t: { timeStyle: 'short' },
+  T: { timeStyle: 'medium' },
+  d: { dateStyle: 'short' },
+  D: { dateStyle: 'long' },
+  f: { dateStyle: 'long', timeStyle: 'short' },
+  F: { dateStyle: 'full', timeStyle: 'short' }
+};
+
+/** "in 3 days", "2 hours ago": the largest unit that fits at least once. */
+function relativeTime(date: Date): string {
+  const seconds = (date.getTime() - Date.now()) / 1000;
+  const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]
+  ];
+  const [unit, size] = units.find(([, size]) => Math.abs(seconds) >= size) ?? ['second', 1];
+  return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(Math.round(seconds / size), unit);
+}
+
+/** `<t:1735100000:R>` (Unix seconds) shows in each reader's own time zone. */
+const timestamp: TokenizerAndRendererExtension = {
+  name: 'timestamp',
+  level: 'inline',
+  tokenizer(src: string) {
+    const match = /^<t:(-?\d{1,13})(?::([tTdDfFR]))?>/.exec(src);
+    if (!match) return undefined;
+    const date = new Date(Number(match[1]) * 1000);
+    // Past what a Date can hold: leave it as written.
+    if (Number.isNaN(date.getTime())) return undefined;
+    return { type: 'timestamp', raw: match[0], date, style: match[2] ?? 'f' };
+  },
+  renderer(token: Tokens.Generic) {
+    const full = new Intl.DateTimeFormat(undefined, TIMESTAMP_STYLES.F).format(token.date);
+    const shown = token.style === 'R'
+      ? relativeTime(token.date)
+      : new Intl.DateTimeFormat(undefined, TIMESTAMP_STYLES[token.style]).format(token.date);
+    return `<span class="md-timestamp" title="${escapeHtml(full)}">${escapeHtml(shown)}</span>`;
+  }
+};
+
+/** Chat only: `__words__` is underline. In documents it stays Markdown's bold. */
+const underline: TokenizerAndRendererExtension = {
+  name: 'underline',
+  level: 'inline',
+  tokenizer(src: string, tokens) {
+    const match = /^__(?!_)((?:[^\n]|\n(?!\n))+?)__(?![\p{L}\p{N}_])/u.exec(src);
+    // Inside a word, as in snake__case__, the underscores are part of the name.
+    if (!match || /[\p{L}\p{N}]$/u.test(tokens.at(-1)?.raw ?? '')) return undefined;
+    return { type: 'underline', raw: match[0], tokens: this.lexer.inlineTokens(match[1]) };
+  },
+  renderer(token: Tokens.Generic) {
+    return `<u>${this.parser.parseInline(token.tokens ?? [])}</u>`;
+  }
+};
+
+/** Chat only: `>>> ` quotes everything to the end of the message. */
+const quoteRest: TokenizerAndRendererExtension = {
+  name: 'quoteRest',
+  level: 'block',
+  start: (src: string) => endsParagraphAt(src, /\n {0,3}>>>[ \t]/),
+  tokenizer(src: string) {
+    const match = /^ {0,3}>>>[ \t]+([\s\S]+)$/.exec(src);
+    if (!match) return undefined;
+    return { type: 'quoteRest', raw: match[0], tokens: this.lexer.blockTokens(match[1], []) };
+  },
+  renderer(token: Tokens.Generic) {
+    return `<blockquote>\n${this.parser.parse(token.tokens ?? [])}</blockquote>\n`;
+  }
+};
+
+/**
+ * The parsers for parseMessage: documents (wiki, forum, journal) and chat. Both are separate
+ * from the shared `marked`, which the Word export also reads tokens from and would not know
+ * these tokens.
+ */
+export const documentMarked = new Marked({ breaks: true, gfm: true });
+documentMarked.use({ renderer }, { extensions: [subtext, timestamp] });
+export const messageMarked = new Marked({ breaks: true, gfm: true });
+messageMarked.use({ renderer }, { extensions: [subtext, timestamp, underline, quoteRest] });
 
 /**
  * Parse markdown and replace emotes
@@ -398,7 +503,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	let html: string;
 	try {
 		drawsTables = options.allowTables === true;
-		const result = marked.parse(text, { async: false });
+		// Only the document surfaces ask for tables.
+		const result = (drawsTables ? documentMarked : messageMarked).parse(text, { async: false });
 		html = typeof result === 'string' ? result : String(result);
 	} catch (e) {
 		console.error('Markdown parse error:', e);
@@ -450,7 +556,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 			'h5',
 			'h6',
 			'hr',
-			'span'
+			'span',
+			'small'
 		],
 		ALLOWED_ATTR: [
 			'href',
@@ -480,8 +587,11 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// 4) Inject trusted KaTeX HTML AFTER sanitize (keeps styles; no FORBID_ATTR widen)
 	const withMath = renderMathSlots(kept, mathSlots);
 
-	markdownRenderCache.set(cacheKey, withMath);
-	pruneMarkdownRenderCache();
+	// "5 minutes ago" goes stale, so it is worked out again each time.
+	if (!/<t:-?\d+:R>/.test(cacheKey)) {
+		markdownRenderCache.set(cacheKey, withMath);
+		pruneMarkdownRenderCache();
+	}
 	return withMath;
 }
 
