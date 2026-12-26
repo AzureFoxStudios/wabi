@@ -503,7 +503,14 @@ async fn create_channel(
         let _ = state.wdb.update_channel(&channel_id, &serde_json::json!({ "asset_storage": true }), auth.user_id as u64).await;
     }
     state.wdb.add_channel_member(&channel_id, auth.user_id as u64, wabidb::domain::MemberRole::Owner).await?;
-    let _ = req.description;
+    // Saved before anybody hears of the room. What is answered is what was saved.
+    let mut description = req.description.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    if let Some(text) = &description {
+        if let Err(error) = state.wdb.update_channel(&channel_id, &serde_json::json!({ "description": text }), auth.user_id as u64).await {
+            tracing::warn!(%channel_id, %error, "new channel: the description could not be saved");
+            description = None;
+        }
+    }
     // The room exists by now, so a refusal is told and does not undo it.
     let ai_refused = if req.ai_access {
         super::bots::let_connected_ais_in(&state, &auth, &channel_id).await.err().map(|error| match error {
@@ -565,7 +572,7 @@ async fn create_channel(
         channel_type: response_type,
         position: new_position,
         parent_id: new_parent,
-        description: None,
+        description,
         force_spoiler: req.force_spoiler,
         asset_storage,
         ai_refused,

@@ -523,14 +523,15 @@
 	.stage-bar .w-folio [data-tier='700'] {
 		display: none;
 	}
-	.stage-bar .stage-a__topic {
-		display: none;
-	}
 }
 /* Guard below the contract's tiers (a tablet stage before the sidebar folds to its compact rail):
    the office group goes to More with its PREVIEW, so the row never clips. */
 @container stage (max-width: 559.98px) {
 	.stage-bar .w-folio [data-tier='560'] {
+		display: none;
+	}
+	/* Until here it shares the row and ends in …; below, More > About tells it. */
+	.stage-bar .stage-a__topic {
 		display: none;
 	}
 }

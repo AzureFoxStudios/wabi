@@ -349,7 +349,7 @@ Track `--w-bg2`, hairline, 2px padding, radius `--radius-md + 2px`. Options 26px
   3. *Yours:* My Planner, Notes.
   4. *Office:* Documents, Sheets, Present, then one `PREVIEW` maturity tag (8px after the last office tab). Sheets and Present appear only when the add-on is on for this device.
   5. **More ▾** right-aligned: only the views not on the bar (Media, Reader, 3D viewer, Map, plus anything a tier hid), grouped with kickers, a `--w-sig` check on the current view, hints such as "preview" or "off on this device", and "Pin to bar".
-- **Tiers** (`@container stage`, measured on the stage): ≥1000 all; 880–999 Whiteboard and Project move to More; 700–879 also Files, Sheets and Present move (PREVIEW follows Documents); <700 also Activity and Notes move and the topic hides. Phones (<600 viewport) have no folio (§8.12).
+- **Tiers** (`@container stage`, measured on the stage): ≥1000 all; 880–999 Whiteboard and Project move to More; 700–879 also Files, Sheets and Present move (PREVIEW follows Documents); <700 also Activity and Notes move; <560 the topic hides (until then it shortens to …). Phones (<600 viewport) have no folio (§8.12).
 - **Right-click** a tab: Open · Open beside (only views with a companion: Notes, People, DMs, Wiki, Forum) · Pin to bar / Remove from bar.
 - Keyboard: `role=tablist`, roving tabindex, ←/→, Home/End. Tooltips carry the detail line ("Documents · private until you share · preview").
 

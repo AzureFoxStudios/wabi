@@ -186,13 +186,15 @@ describe('stagebar.css: tiers are measured on the stage', () => {
 		expect(container?.body).toContain('container: stage / inline-size');
 	});
 
-	test('≥1000 all · 880–999 drop tier 1000 · 700–879 drop 880 · <700 drop 700 and the topic', () => {
+	test('≥1000 all · 880–999 drop tier 1000 · 700–879 drop 880 · <700 drop 700 · <560 the topic', () => {
 		const at = (width: string) => skinRules.filter((rule) => rule.context.some((context) => context === `@container stage (max-width: ${width})`));
 		expect(at('999.98px').some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='1000']")) && rule.body.includes('display: none'))).toBe(true);
 		expect(at('879.98px').some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='880']")) && rule.body.includes('display: none'))).toBe(true);
 		const narrow = at('699.98px');
 		expect(narrow.some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='700']")))).toBe(true);
-		expect(narrow.some((rule) => rule.selectors.some((selector) => selector.includes('.stage-a__topic')) && rule.body.includes('display: none'))).toBe(true);
+		const dropsTopic = (rules: typeof narrow) => rules.some((rule) => rule.selectors.some((selector) => selector.includes('.stage-a__topic')) && rule.body.includes('display: none'));
+		expect(dropsTopic(narrow)).toBe(false);
+		expect(dropsTopic(at('559.98px'))).toBe(true);
 		expect(at('559.98px').some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='560']")))).toBe(true);
 	});
 
