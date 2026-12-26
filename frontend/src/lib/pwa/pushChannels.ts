@@ -36,3 +36,14 @@ export function buildPushChannelRows(list: Channel[]): PushChannelRow[] {
 		}))
 		.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 }
+
+/** Kinds of room whose new posts send notifications, so the new-room form offers them. */
+export const roomCanNotify = (type: string): boolean => type === 'text' || type === 'announcement' || type === 'forum';
+
+/** Switches one more room on for this account. False when it could not be saved; the rest of the list is never lost. */
+export async function notifyAboutRoom(channelId: string): Promise<boolean> {
+	const { getPushChannelPrefs, setPushChannelPrefs } = await import('./pushClient');
+	const enabled = await getPushChannelPrefs();
+	if (!enabled) return false;
+	return enabled.includes(channelId) || setPushChannelPrefs([...enabled, channelId]);
+}
