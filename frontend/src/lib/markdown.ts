@@ -13,6 +13,8 @@ import '$lib/prism-theme.css';
 import { emojis } from './emoji-store';
 import { builtInEmojiUrl } from './builtInEmoji';
 import type { MessageEntity } from './socket-types';
+import { standardEmoji } from './emojiShortcodes';
+import { readableCodeReferences } from './codeReferences';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -46,6 +48,8 @@ emojis.subscribe((list) => {
 	clearMarkdownRenderCache();
 	const next = new Map<string, { name: string; url: string }>();
 	for (const e of list) {
+		// A sticker does not take the name of an emoji away.
+		if (e.type === 'sticker' && next.has(e.name)) continue;
 		next.set(e.name, e);
 	}
 	emojiByName = next;
@@ -466,6 +470,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	text = mathExtracted.text;
 	const mathSlots = mathExtracted.slots;
 
+	// The path as words: no sign in it is an emphasis, a mention or a room.
+	text = readableCodeReferences(text, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`);
 	// 3) Mentions while code is still protected (C1) — never rewrite #/@ inside fences/backticks
 	text = text.replace(
 		/(^|[\s(])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
@@ -514,7 +520,10 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 
 
 	// Replace emote codes with images (custom emotes uploaded by users)
-	html = html.replace(/:([a-zA-Z0-9_+-]+):/g, (match, emoteName) => {
+	html = html.replace(/:([a-zA-Z0-9_+-]+):/g, (match, emoteName, at: number) => {
+		// A standard name comes first, so nothing uploaded can change what :joy: means.
+		const standard = /[\w:/]/.test(html.charAt(at - 1)) ? undefined : standardEmoji(emoteName);
+		if (standard) return standard;
 		const emote = emotes.get(emoteName);
 		if (emote && isSafeUrl(emote.url)) {
 			return `<img src="${escapeHtml(shownUrl(emote.url))}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;

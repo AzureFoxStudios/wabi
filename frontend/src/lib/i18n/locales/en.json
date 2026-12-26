@@ -339,6 +339,10 @@
       "announcement_staff_only": "Only moderators and above post in this announcement channel. You can read and react."
     },
     "mentions": {
+      "menu_w": "Wiki pages",
+      "menu_f": "Forum threads",
+      "menu_g": "Gallery pictures",
+      "menu_c": "Project files",
       "kind_mention": "Mention",
       "kind_user": "User"
     },

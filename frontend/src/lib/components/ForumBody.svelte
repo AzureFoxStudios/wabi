@@ -16,6 +16,7 @@
  import { channels } from '$lib/channelStore';
  import { createGalleryWorkspace } from '$lib/galleryStore';
  import { createWikiWorkspace } from '$lib/wikiStore';
+ import { createForumWorkspace } from '$lib/forumStore';
  import { registerObjectRef, slugify } from '$lib/objectRefRegistry';
  import { authSessionGeneration } from '$lib/authSession';
  import { get } from 'svelte/store';
@@ -41,6 +42,13 @@
     return {dispose:workspace.dispose,load:async()=>{
      await workspace.loadGallery(channel.id);
      return get(workspace.galleryItemsStore).map(item=>({kind:'gallery_work' as const,id:item.id,slug:slugify(item.attachmentName),title:item.attachmentName,channelId:channel.id,thumbUrl:item.attachmentUrl}));
+    }};
+   }}];
+   if(channel.type==='forum')return [{id:channel.id,prefix:'f' as const,create:()=>{
+    const workspace=createForumWorkspace();
+    return {dispose:workspace.dispose,load:async()=>{
+     await workspace.loadThreads(channel.id);
+     return get(workspace.forumThreadsStore).map(thread=>({kind:'forum_post' as const,id:thread.post_id,slug:slugify(thread.title),title:thread.title,channelId:channel.id}));
     }};
    }}];
    return [];

@@ -18,6 +18,11 @@ function resolveObjectRefChannelId(kind: ObjectRefKind, targetId: string): strin
 	return undefined;
 }
 
+/** A link sent by somebody else may point into a room not opened here yet. */
+async function findRoom(kind: 'wiki_page' | 'forum_post' | 'gallery_work', id: string): Promise<string | undefined> {
+	return (await import('./referenceSources')).findReferenceRoom(kind, id);
+}
+
 /** Resolve a channel ref: raw `ch_*` id, or channel name (case-insensitive). */
 export function resolveChannelId(ref: string): string | null {
 	if (!ref) return null;
@@ -52,19 +57,19 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 			});
 			break;
 		case 'forum_post': {
-			const channelId = ref.channelId || resolveObjectRefChannelId('forum_post', ref.postId);
+			const channelId = ref.channelId || resolveObjectRefChannelId('forum_post', ref.postId) || await findRoom('forum_post', ref.postId);
 			setPendingNav({ ...ref, channelId });
 			if (channelId) openChannel(channelId);
 			break;
 		}
 		case 'wiki_page': {
-			const channelId = ref.channelId || resolveObjectRefChannelId('wiki_page', ref.pageId);
+			const channelId = ref.channelId || resolveObjectRefChannelId('wiki_page', ref.pageId) || await findRoom('wiki_page', ref.pageId);
 			setPendingNav({ ...ref, channelId });
 			if (channelId) openChannel(channelId);
 			break;
 		}
 		case 'gallery_work': {
-			const channelId = ref.channelId || resolveObjectRefChannelId('gallery_work', ref.workId);
+			const channelId = ref.channelId || resolveObjectRefChannelId('gallery_work', ref.workId) || await findRoom('gallery_work', ref.workId);
 			setPendingNav({ ...ref, channelId });
 			if (channelId) openChannel(channelId);
 			break;

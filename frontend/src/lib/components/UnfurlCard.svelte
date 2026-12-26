@@ -3,6 +3,7 @@
   import Icon from '$lib/components/ui/Icon.svelte';
   import type { IconName } from '$lib/components/ui/icons';
   import { objectRefStore } from '$lib/objectRefRegistry';
+  import { channels } from '$lib/channelStore';
   import { navigateToRef } from '$lib/navigateToRef';
   import type { MessageEntity } from '$lib/socket';
   import type { ObjectRefRecord } from '$lib/objectRefRegistry';
@@ -26,7 +27,7 @@
   }
 
   $: displayTitle = entity.previewTitle || record?.title || entity.label;
-  $: displaySubtitle = entity.previewSubtitle || record?.subtitle || record?.channelId || '';
+  $: displaySubtitle = entity.previewSubtitle || record?.subtitle || $channels.find((channel) => channel.id === record?.channelId)?.name || '';
   $: displayStatus = entity.previewStatus || record?.status;
   $: thumbUrl = entity.previewThumbUrl || record?.thumbUrl;
   $: hasContent = !!(displayTitle || thumbUrl);
