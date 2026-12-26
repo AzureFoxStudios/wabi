@@ -125,6 +125,46 @@ pub(crate) async fn without_private_rule(state: &AppState, board_id: &str, mut d
     document
 }
 
+/// A path on this server, as it writes one itself: one slash first, no backslash, no control character.
+fn is_own_path(address: &str) -> bool {
+    address.starts_with('/') && !address[1..].starts_with('/') && !address.contains(|c: char| c == '\\' || c.is_control())
+}
+
+/// Does this address look like `/api/whiteboard/boards/<board>/files/<file>`? Rather too often than once too little.
+fn names_a_board_file(address: &str) -> bool {
+    if address.starts_with("data:") { return false; } // a whole picture, which can be long
+    let path: String = address.chars().filter(|c| !c.is_control()).map(|c| if c == '\\' { '/' } else { c }).collect();
+    ["/whiteboard/", "/boards/", "/files/"].iter().all(|part| path.contains(part))
+}
+
+/// A board's files have the address this server writes for them, in a stored board and in a live change
+/// to one. Any other is taken out. No address is parsed for that: only the server's own way to write one
+/// counts. Ordinary pictures from the web stay.
+pub(crate) fn without_foreign_files(mut thing: Value) -> Value {
+    fn clean(thing: &mut Value) {
+        match thing {
+            Value::Array(list) => list.iter_mut().for_each(clean),
+            Value::Object(fields) => {
+                // The picture of a paint layer is always a file of the board. Without one it is empty or null.
+                let own = |value: &Value| value.is_null() || value.as_str().is_some_and(|address| address.is_empty() || is_own_path(address));
+                if fields.get("assetUrl").is_some_and(|value| !own(value)) {
+                    for field in ["assetUrl", "assetId", "holds"] {
+                        fields.remove(field);
+                    }
+                }
+                // An address is text.
+                if fields.get("src").is_some_and(|value| !own(value) && value.as_str().map_or(true, names_a_board_file)) {
+                    fields.insert("src".into(), json!(""));
+                }
+                fields.values_mut().for_each(clean);
+            }
+            _ => {}
+        }
+    }
+    clean(&mut thing);
+    thing
+}
+
 pub(crate) fn role_can_draw(role: &str, rank: u8) -> bool {
     match role {
         "participants" => rank >= 1,

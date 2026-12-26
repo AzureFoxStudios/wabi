@@ -763,6 +763,7 @@ async fn get_board_document(
     match state.wdb.get_whiteboard_doc(&board_id).await {
         Ok(Some(doc)) => match serde_json::from_str::<serde_json::Value>(&doc) {
             Ok(v) => {
+                let v = crate::api::whiteboard_policy::without_foreign_files(v);
                 let v = crate::api::whiteboard_policy::without_private_rule(&state, &board_id, v).await;
                 Ok((StatusCode::OK, Json(v)).into_response())
             }
@@ -872,6 +873,7 @@ async fn put_board_document(
 
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let new_version = client_version + 1;
+            let parsed = crate::api::whiteboard_policy::without_foreign_files(parsed);
             let mut doc = crate::api::whiteboard_policy::without_private_rule(&state, &board_id, parsed).await;
             doc["version"] = serde_json::json!(new_version);
             let serialized = serde_json::to_string(&doc).unwrap_or_default();
