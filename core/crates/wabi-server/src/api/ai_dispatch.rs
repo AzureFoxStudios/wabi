@@ -17,6 +17,7 @@ use crate::{
 use axum::{extract::{Path, State}, Extension, Json};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
+use wabidb::engine::wabi_store::WabiStore;
 
 pub(super) const TOOLS: &str = include_str!("../../assets/ai_connect/dispatch.json");
 pub(super) const INSTRUCTIONS: &str = "The person you work for may have a computer connected with coding sessions on it. list_coding_sessions shows them, and read_usage_limits shows how much of each AI subscription is left, so please look at both before handing work over. Those limits belong to the AIs on that computer: if you run elsewhere, your own allowance is a separate one that Wabi cannot see, and you can go on when a coding session cannot. Pass work on only when this person asked for it in a forum thread, give that post with the order, and prefer a session that exists over a new one. The outcome is posted in that same thread.";
