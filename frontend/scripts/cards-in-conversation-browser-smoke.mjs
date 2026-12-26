@@ -37,9 +37,9 @@ try {
 		if (!ready) await pause(100);
 	}
 	assert.ok(ready, 'isolated backend ready');
-	async function call(who, method, path, body) {
+	async function call(who, method, path, body, extra = {}) {
 		const response = await fetch(`${backend}${path}`, {
-			method, headers: { 'Content-Type': 'application/json', ...(who ? { Authorization: `Bearer ${who.accessToken}` } : {}) },
+			method, headers: { 'Content-Type': 'application/json', ...(who ? { Authorization: `Bearer ${who.accessToken}`, ...(who.bot ? { Authorization: `Bot ${who.bot}` } : {}) } : {}), ...extra },
 			body: body ? JSON.stringify(body) : undefined
 		});
 		const text = await response.text();
@@ -53,6 +53,12 @@ try {
 	const project = await call(mira, 'POST', '/api/channels', { name: 'exhibition', channel_type: 'planning' });
 	const channelId = project.channelId ?? project.id ?? project.channel?.id;
 	for (const who of [kai, ana]) await call(who, 'POST', `/api/channels/${encodeURIComponent(channelId)}/join`);
+	// The owner's own AI, let into this project the way an owner does it.
+	const stepup = async () => ({ 'X-Stepup-Token': (await call(mira, 'POST', '/api/auth/stepup', { password: 'Local-mobile-fixture-9825!' })).stepupToken });
+	const helper = await call(mira, 'POST', '/api/bot/create', { username: 'Helper' }, await stepup());
+	await call(mira, 'POST', '/api/bot/project-access', { botUserId: helper.botUserId ?? helper.userId ?? helper.id, channelId, allow: true }, await stepup());
+	const bot = { bot: helper.botToken ?? helper.bot_token };
+	assert.ok(bot.bot, 'the bot has a key');
 	const make = (who, title, status = 'todo') => call(who, 'POST', `/api/projects/${channelId}/tasks`,
 		{ operationId: randomUUID(), title, description: '', status, priority: 'medium' });
 	await make(kai, 'Book the room');
@@ -91,9 +97,18 @@ try {
 	const filming = Date.now();
 	const talk = await open('discussion', mira, { recordVideo: { dir: out, size: { width: 1280, height: 800 } } });
 	await toDiscussion(talk);
+	// How often each card fell, however often its row was rebuilt.
+	await talk.evaluate(() => {
+		window.fell = {};
+		document.addEventListener('animationstart', event => {
+			if (!/card-land|stamp-press/.test(event.animationName)) return;
+			const key = `${/stamp/.test(event.animationName) ? 'stamp ' : ''}${event.target.closest('li').querySelector('.title').textContent}`;
+			window.fell[key] = (window.fell[key] ?? 0) + 1;
+		}, true);
+	});
 	const card = title => talk.locator('.stream-cards .card').filter({ hasText: title });
 	await card('Book the room').waitFor();
-	assert.equal(await talk.locator('.stream-cards .landing').count(), 0, 'a card that was already there does not land');
+	assert.equal(await talk.locator('.stream-cards [data-play]').count(), 0, 'a card that was already there does not land');
 	const say = async text => { const field = talk.locator('.composer__field textarea'); await field.fill(text); await field.press('Enter'); await talk.locator('.message').filter({ hasText: text }).first().waitFor(); };
 	await say('Kai, can you split the opening into cards?');
 	await say('Ana can take whatever is on paper.');
@@ -120,19 +135,60 @@ try {
 	assert.ok(place('Book the room') < place('Kai, can you split'), 'an older card stands above the message');
 	assert.ok(place('Ana can take') < place('Hang the street portraits'), 'a new card stands below it');
 	assert.equal(await card('Print the captions').locator('.stamp').count(), 0);
+	// One row, the newer card over the older one, the newest open in front.
+	const geometry = titles => talk.evaluate(titles => titles.map(title => {
+		const node = [...document.querySelectorAll('.stream-cards .card')].find(item => item.querySelector('.title').textContent === title);
+		const { left, right, bottom, width } = node.getBoundingClientRect();
+		return { left, right, bottom, width, front: node.parentElement.classList.contains('front') };
+	}), titles);
+	await pause(300);
+	const [one, two, three] = await geometry(['Hang the street portraits', 'Print the captions', 'Invite local artists']);
+	assert.ok(one.bottom === two.bottom && two.bottom === three.bottom, 'the cards lie in one row');
+	assert.ok(two.left < one.right && three.left < two.right, 'each lies over the older one');
+	assert.ok(three.front && !one.front && !two.front && three.width > two.width, 'the newest is open');
 	const bottom = () => talk.locator('.messages').first().evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight);
 	assert.ok(await bottom() < 4, 'the Discussion follows new cards');
 
 	await call(ana, 'POST', `/api/projects/${channelId}/tasks/${made[1].taskId}/claim`, { expectedRevision: made[1].revision });
-	await card('Print the captions').locator('.stamp').filter({ hasText: 'Ana is working on this' }).waitFor();
-	await row('Print the captions').filter({ hasText: 'Ana is working on this' }).waitFor();
+	await card('Print the captions').locator('.stamp').filter({ hasText: 'Ana has claimed this card' }).waitFor();
+	await row('Print the captions').filter({ hasText: 'Ana has claimed this card' }).waitFor();
 	await pause(900);
+	assert.equal((await geometry(['Print the captions']))[0].front, true, 'a claimed card comes forward');
 	await say('Lovely, Ana has the captions.');
 	await pause(700);
 	const cutEnd = (Date.now() - filming) / 1000;
-	assert.equal(await talk.locator('.stream-cards .landing, .stream-cards .pressed').count(), 0, 'landings end');
+	assert.equal(await talk.locator('.stream-cards [data-play]').count(), 0, 'landings end');
 	await talk.screenshot({ path: `${out}/discussion.png` });
 	await news.screenshot({ path: `${out}/activity.png` });
+
+	// Talking while a list is being worked through: a message moves the card above it to another place
+	// in the page, and the seventh card folds the first. Nothing may fall twice.
+	const busy = ['Talk 1', 'Talk 2', 'Talk 3', 'Talk 4'];
+	const chatter = (async () => { for (const text of busy) { await say(text); await pause(1300); } })();
+	const names = Array.from({ length: 9 }, (_, n) => `Step ${n + 1}`);
+	for (const title of names) { await make(bot, title); await card(title).waitFor({ state: 'attached' }); await pause(450); }
+	await chatter;
+	const list = Array.from({ length: 9 }, (_, n) => `Row ${n + 1}`);
+	for (const title of list) { await make(bot, title); await card(title).waitFor({ state: 'attached' }); await pause(450); }
+	const fell = await talk.evaluate(() => window.fell);
+	console.log('fell', JSON.stringify(fell));
+	for (const title of ['Hang the street portraits', 'Print the captions', 'stamp Print the captions', ...names, ...list]) assert.equal(fell[title], 1, `${title} falls once`);
+	assert.equal(await card('Row 9').count(), 1);
+	await talk.locator('.stream-cards .head').filter({ hasText: 'Helper · bot' }).first().waitFor();
+	await row('Row 9').filter({ hasText: 'Helper' }).waitFor();
+	// An older card comes out under the mouse, and goes back when the mouse leaves.
+	await card('Row 3').hover({ position: { x: 12, y: 30 } });
+	assert.ok((await geometry(['Row 3']))[0].width > 200, 'it opens at once, without closing under the mouse');
+	await pause(300);
+	assert.equal((await geometry(['Row 3']))[0].front, true, 'hovering brings a card out');
+	await talk.screenshot({ path: `${out}/browsing.png` });
+	await talk.mouse.move(640, 760);
+	await pause(300);
+	assert.equal((await geometry(['Row 9']))[0].front, true, 'the newest is open again');
+	await card('Row 9').focus();
+	await talk.keyboard.press('ArrowLeft');
+	assert.equal((await geometry(['Row 8']))[0].front, true, 'the arrow keys browse');
+	await talk.locator('.composer__field textarea').focus();
 
 	// Reading higher up is left alone.
 	// Slowly: the server limits how fast one person may write.
@@ -148,9 +204,8 @@ try {
 	for (let n = 0; n < 12; n++) await make(kai, `Frame ${n + 1}`);
 	await card('Frame 12').waitFor({ state: 'attached' });
 	await talk.locator('.messages').first().evaluate(node => { node.scrollTop = node.scrollHeight; });
-	await talk.locator('.stream-cards .earlier').waitFor();
-	assert.equal(await talk.locator('.stream-cards').last().locator('.card').count(), 6);
 	await pause(1100);
+	assert.equal(await talk.locator('.stream-cards').last().locator('li').evaluateAll(list => new Set(list.map(node => node.getBoundingClientRect().bottom)).size), 1, 'a burst is still one row');
 	await talk.screenshot({ path: `${out}/burst.png` });
 	await news.locator('.activity__more').waitFor();
 	await news.screenshot({ path: `${out}/activity-burst.png` });
@@ -164,10 +219,10 @@ try {
 			await tab.click();
 			await phone.locator('.stream-cards .stamp').first().waitFor({ state: 'attached' });
 			await phone.locator('.stream-cards .stamp').first().scrollIntoViewIfNeeded();
-			assert.equal(await phone.locator('.stream-cards').evaluateAll(list => list.some(node => node.scrollWidth > node.clientWidth + 1)), false, 'cards fit a phone');
+			assert.equal(await phone.locator('.stream-cards').evaluateAll(list => list.some(node => node.getBoundingClientRect().right > innerWidth + 1)), false, 'cards fit a phone');
 			if (theme) {
 				await make(kai, 'Quiet arrival');
-				const quiet = phone.locator('.stream-cards li.landing').filter({ hasText: 'Quiet arrival' });
+				const quiet = phone.locator('.stream-cards li[data-play]').filter({ hasText: 'Quiet arrival' });
 				await quiet.waitFor({ state: 'attached' });
 				assert.equal(await quiet.evaluate(node => getComputedStyle(node).animationName), 'none', 'reduced motion: nothing falls');
 				await phone.locator('.stream-cards .stamp').first().scrollIntoViewIfNeeded();
@@ -183,8 +238,22 @@ try {
 		await phone.context().close();
 	}
 
+	// A long Thai title keeps to its card, and a docked Discussion beside another channel gets it too.
+	const dock = await open('dock', mira);
+	await dock.locator('.sidebar, nav, aside').getByText('general', { exact: true }).first().click();
+	await dock.evaluate(async id => { (await import('/src/lib/channelDockPanels.ts')).openChannelInDock({ id, name: 'exhibition' }); }, channelId);
+	const docked = dock.locator('.stream-cards .card');
+	await docked.first().waitFor();
+	const thai = 'ตรวจสอบรายการอุปกรณ์สำหรับงานนิทรรศการภาพถ่ายและจัดเตรียมเอกสารให้ทีมอาสาสมัครก่อนวันเปิดงาน';
+	await make(bot, thai);
+	await docked.filter({ hasText: thai }).waitFor();
+	assert.equal(await docked.filter({ hasText: thai }).evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'a long title keeps to its card');
+	await pause(1200);
+	await dock.screenshot({ path: `${out}/docked.png` });
+
 	// Pressing a card opens it on the board, from the Discussion and from Activity.
-	await card('Print the captions').click();
+	await card('Print the captions').focus();
+	await talk.keyboard.press('Enter');
 	await talk.locator('.shared-task-editor').waitFor();
 	assert.equal(await talk.locator('.shared-task-editor input').first().inputValue(), 'Print the captions');
 	await talk.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();

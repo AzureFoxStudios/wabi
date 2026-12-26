@@ -7401,6 +7401,7 @@
     "bot_suffix": " · บอต",
     "start_working": "เริ่มทำงาน",
     "claim_task": "รับงานนี้",
+    "has_claimed": "{name} รับการ์ดนี้แล้ว",
     "is_working": "{name} กำลังทำงานนี้",
     "estimate": "{hours} ชม. · ประมาณการโดยคน",
     "aria_plan": "แผนโปรเจกต์ที่ใช้ร่วมกัน",

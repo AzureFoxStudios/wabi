@@ -8,12 +8,12 @@ let respond: (url: string) => Response | Promise<Response>;
 const joined: string[] = [];
 const clearers = new Set<(server: string) => void>();
 mock.module('./authSession', () => ({
-	getAuthToken: () => 'fixture-token', getStoredDbUserId: () => account,
+	getAuthToken: (origin?: string) => `key of ${origin ?? server}`, getStoredDbUserId: () => account,
 	onAuthSessionCleared: (fn: (server: string) => void) => { clearers.add(fn); return () => clearers.delete(fn); }
 }));
 mock.module('./serverUrl', () => ({ getServerUrl: () => server }));
 mock.module('./api/channelAccess', () => ({ fetchChannel: async (id: string, url: string) => { joined.push(id); return respond(url); } }));
-const { cardChanges, cardRuns, cardsToShow, followCardArrivals, followProjectCards, placeCards, workerOf } = await import('./projectCards');
+const { cardChanges, cardsToShow, followCardArrivals, followProjectCards, frontCard, placeCards, workerOf } = await import('./projectCards');
 const { ROOM_CHANGED } = await import('./roomChanges');
 type Card = Parameters<typeof workerOf>[0];
 
@@ -54,9 +54,11 @@ test('cards put away leave the conversation, the rest stand in the order they we
 	expect(ids(cardsToShow([card('late', 9), card('gone', 1, { status: 'archived', isArchived: true }), card('aside', 2, { status: 'scrapped' }), card('early', 3)]))).toEqual(['early', 'late']);
 });
 
-test('one person going through a list is one entry; a pause or another person starts the next', () => {
-	const min = 60_000;
-	expect(cardRuns([card('a', 0), card('b', 4 * min), card('c', 8 * min), card('d', 20 * min), card('e', 20 * min, { createdByUserId: 3 })]).map(ids)).toEqual([['a', 'b', 'c'], ['d'], ['e']]);
+test('the card something happened to last lies open, or else the newest', () => {
+	const cards = [card('a', 1), card('b', 2), card('c', 3)];
+	expect(frontCard(cards, null).taskId).toBe('c');
+	expect(frontCard(cards, 'a').taskId).toBe('a');
+	expect(frontCard(cards, 'in another place').taskId).toBe('c');
 });
 
 test('the stamp names whoever works on it, and only while it is being worked on', () => {
@@ -86,10 +88,10 @@ test('an open Discussion gets a new card, then its stamp, and lets go when acces
 	say('another'); say('plan', 'wiki'); await looked();
 	expect(ids(get(store).cards)).toEqual(['old']);
 	say('plan'); await looked();
-	expect(get(store)).toMatchObject({ landed: new Set(['new']), people });
+	expect(get(store)).toMatchObject({ landed: new Map([['new', 0]]), latest: 'new', news: 1, people });
 	rows = [card('old', 1), card('new', 2, { status: 'in_progress', assigneeUserId: 3 })];
 	say('plan'); await looked();
-	expect(get(store).stamped).toEqual(new Set(['new']));
+	expect(get(store).stamped).toEqual(new Map([['new', 0]]));
 	respond = () => new Response('{}', { status: 500 });
 	say('plan'); await looked();
 	expect(get(store).cards.length).toBe(2);
@@ -125,7 +127,7 @@ test('Activity shows other people\'s cards made from now on, and never joins a p
 	const [first, ...rest] = get(store).arrivals;
 	expect(rest).toEqual([]);
 	expect(first).toMatchObject({ card: { taskId: 'new' }, maker: { name: 'Ana' }, worker: null });
-	expect(get(store).landed).toEqual(new Set(['new']));
+	expect(get(store).landed).toEqual(new Map([['new', 0]]));
 	// Claiming it changes the row in place; an old card that is edited is still not new.
 	rows = [card('old', now - 60_000, { updatedAtMicros: (now + 9) * 1000 }), card('new', now, { status: 'in_progress', assigneeUserId: 3 }), card('next', now + 5)];
 	say('plan'); await looked();
@@ -144,4 +146,34 @@ test('an edit heard first does not make old cards look new', async () => {
 	rows = [card('a', 1000), card('b', 2000, { updatedAtMicros: 90_000_000 })];
 	say('plan'); await looked();
 	expect(get(store).arrivals).toEqual([]);
+});
+
+test('in a steady stream each card stops being due on its own time', async () => {
+	const { say } = wire();
+	rows = []; respond = serve;
+	const store = followProjectCards('plan');
+	stop = store.subscribe(() => {});
+	await looked();
+	for (let n = 1; n <= 5; n++) { rows = [...rows, card(`c${n}`, n)]; say('plan'); await looked(); }
+	expect(get(store).landed.has('c1')).toBe(false);
+	expect(get(store).landed.has('c5')).toBe(true);
+	expect(get(store).news).toBe(1);
+});
+
+test('after a change of server Activity asks the new one, with that server\'s key only', async () => {
+	const { say } = wire();
+	const asked: string[] = [];
+	globalThis.fetch = (async (url: string, init: RequestInit) => { asked.push(`${new URL(url).origin} ${(init.headers as Record<string, string>).Authorization}`); return serve(url); }) as unknown as typeof fetch;
+	const store = followCardArrivals();
+	stop = store.subscribe(() => {});
+	rows = [card('new', 1000)];
+	say('plan'); await looked();
+	expect(get(store).arrivals.length).toBe(1);
+	asked.length = 0;
+	say('plan');
+	server = 'https://two.test';
+	await looked();
+	expect(asked).toEqual([]);
+	say('plan'); await looked();
+	expect(new Set(asked)).toEqual(new Set(['https://two.test Bearer key of https://two.test']));
 });

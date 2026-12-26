@@ -7401,6 +7401,7 @@
     "bot_suffix": " · bot",
     "start_working": "Empezar a trabajar",
     "claim_task": "Reclamar esta tarea",
+    "has_claimed": "{name} se ha quedado con esta tarjeta",
     "is_working": "{name} está trabajando en esto",
     "estimate": "{hours} h · estimación humana",
     "aria_plan": "Plan compartido del proyecto",

@@ -187,7 +187,7 @@
 		/>
 
 		<!-- Present before it has anything to say, so the first card is announced. -->
-		<span class="sr-only" role="status">{projectCards.landed.size === 0 ? '' : projectCards.landed.size === 1 ? $_('spb.one_new_card') : $_('spb.new_cards', { values: { n: projectCards.landed.size } })}</span>
+		<span class="sr-only" role="status">{projectCards.news === 0 ? '' : projectCards.news === 1 ? $_('spb.one_new_card') : $_('spb.new_cards', { values: { n: projectCards.news } })}</span>
 
 		<!-- The typing row keeps its 24px whether or not anyone is writing, so the stream never
 		     jumps when it appears; the live region exists before it has anything to say. -->

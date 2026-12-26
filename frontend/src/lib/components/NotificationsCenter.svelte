@@ -24,6 +24,7 @@
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
 	import { followCardArrivals } from '$lib/projectCards';
 	import { navigateToRef } from '$lib/navigateToRef';
+	import { playOnce } from '$lib/playOnce';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { resolveDmOtherUser } from '$lib/dmConversations';
 	import { inkFor } from '$lib/theme/identity';
@@ -156,7 +157,7 @@
 	$: cardRows = $cardFeed.arrivals.slice(0, CARD_ROWS).map(({ card, maker, worker }): Row => ({
 		key: `card:${card.taskId}`, kind: 'card', name: maker?.name || $_('notif.someone'), color: colorOf(maker?.name), glyph: null,
 		text: $_('notif.added_card_to'), where: `#${$channels.find((channel) => channel.id === card.channelId)?.name ?? ''}`,
-		place: worker ? `${currentServerName} · ${$_('spb.is_working', { values: { name: worker.name } })}` : currentServerName,
+		place: worker ? `${currentServerName} · ${$_('spb.has_claimed', { values: { name: worker.name } })}` : currentServerName,
 		preview: showPreviews ? card.title : undefined,
 		time: card.createdAtMicros / 1000, unread: true, landing: $cardFeed.landed.has(card.taskId),
 		open: () => void navigateToRef({ kind: 'project_card', channelId: card.channelId, taskId: card.taskId })
@@ -227,7 +228,7 @@
 			{#if rows.length}
 				<ul class="activity__list" aria-label={filter === 'all' ? $_('notif.needs_you') : filter === 'mentions' ? $_('activity.mentions') : $_('notif.followed')}>
 					{#each rows as row (row.key)}
-						<li class="activity-row" class:activity-row--unread={row.unread} class:activity-row--open={!!row.open} class:activity-row--landing={row.landing && !$accessibilityReducedMotion}>
+						<li class="activity-row" class:activity-row--unread={row.unread} class:activity-row--open={!!row.open} class:activity-row--still={$accessibilityReducedMotion} use:playOnce={{ name: 'activity', id: row.key, due: !!row.landing }}>
 							<span class="activity-row__stamp" class:activity-row__stamp--glyph={!!row.glyph} style={row.color ? $inkFor(row.color) : ''} aria-hidden="true">
 								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else}{initial(row.name)}{/if}
 							</span>
@@ -300,7 +301,7 @@
 
 	.activity__more { margin: 12px 10px 0; font: var(--w-t-small); color: var(--w-faint); }
 	@media (prefers-reduced-motion: no-preference) {
-		.activity-row--landing { animation: activity-land 260ms backwards; }
+		.activity-row:not(.activity-row--still):global([data-play='activity']) { animation: activity-land 260ms backwards; }
 	}
 	@keyframes activity-land {
 		0% { transform: translateY(-28px) rotate(-0.6deg); opacity: 0; animation-timing-function: cubic-bezier(.48,0,.9,.62); }

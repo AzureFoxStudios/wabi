@@ -7401,6 +7401,7 @@
     "bot_suffix": " · bot",
     "start_working": "Start working",
     "claim_task": "Claim this task",
+    "has_claimed": "{name} has claimed this card",
     "is_working": "{name} is working on this",
     "estimate": "{hours}h · human estimate",
     "aria_plan": "Shared project plan",

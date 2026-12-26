@@ -28,13 +28,18 @@ export type CardPerson = { id: number; name: string; isBot: boolean };
 export interface ProjectCardsState {
 	cards: ProjectCard[];
 	people: CardPerson[];
-	/** Cards that came in while this was on screen, for their landing. Emptied once they have landed. */
-	landed: ReadonlySet<string>;
-	/** Cards somebody started working on while this was on screen. Emptied the same way. */
-	stamped: ReadonlySet<string>;
+	/** Cards that came in while this was on screen, and their turn among those that came together. */
+	landed: Landings;
+	/** Cards somebody started working on while this was on screen. */
+	stamped: Landings;
+	/** The card that came in or was claimed last while this was on screen. */
+	latest: string | null;
+	/** How many cards came in last, for the announcement; 0 once they have landed. */
+	news: number;
 }
-const NONE: ReadonlySet<string> = new Set();
-export const NO_CARDS: ProjectCardsState = { cards: [], people: [], landed: NONE, stamped: NONE };
+export type Landings = ReadonlyMap<string, number>;
+const NONE: Landings = new Map();
+export const NO_CARDS: ProjectCardsState = { cards: [], people: [], landed: NONE, stamped: NONE, latest: null, news: 0 };
 /** Longer than the last staggered landing in StreamCards.svelte. */
 export const LANDING_MS = 1000;
 
@@ -83,17 +88,34 @@ export function placeCards(cards: readonly ProjectCard[], times: readonly number
 	return slots;
 }
 
-/** Cards one person made in one go read as one entry. */
-export const CARD_RUN_MS = 5 * 60_000;
-export function cardRuns(cards: readonly ProjectCard[]): ProjectCard[][] {
-	const runs: ProjectCard[][] = [];
-	for (const card of cards) {
-		const run = runs.at(-1);
-		const last = run?.at(-1);
-		if (run && last && last.createdByUserId === card.createdByUserId && cardTime(card) - cardTime(last) <= CARD_RUN_MS) run.push(card);
-		else runs.push([card]);
-	}
-	return runs;
+/** The card that lies open: the one something happened to last, or else the newest. */
+export function frontCard(cards: readonly ProjectCard[], latest: string | null): ProjectCard {
+	return cards.find((card) => card.taskId === latest) ?? cards[cards.length - 1];
+}
+
+/** Entrances that are due. Each batch ends on its own time, so a steady stream does not keep old ones due. */
+function dueLandings(changed: () => void) {
+	let due: Landings = NONE;
+	const timers = new Set<ReturnType<typeof setTimeout>>();
+	return {
+		get due() { return due; },
+		add(ids: Iterable<string>) {
+			const batch = [...ids];
+			if (!batch.length) return;
+			due = new Map([...due, ...batch.map((id, turn) => [id, turn] as const)]);
+			const timer = setTimeout(() => {
+				timers.delete(timer);
+				due = new Map([...due].filter(([id]) => !batch.includes(id)));
+				changed();
+			}, LANDING_MS);
+			timers.add(timer);
+		},
+		clear() {
+			for (const timer of timers) clearTimeout(timer);
+			timers.clear();
+			due = NONE;
+		}
+	};
 }
 
 const tasksPath = (server: string, channelId: string) => `${server}/api/projects/${encodeURIComponent(channelId)}`;
@@ -108,13 +130,15 @@ export function followProjectCards(channelId: string): Readable<ProjectCardsStat
 		let state = NO_CARDS;
 		let stopped = false;
 		let epoch = 0;
-		let settling: ReturnType<typeof setTimeout> | undefined;
+		const landings = dueLandings(() => show({ landed: landings.due, ...(landings.due.size ? {} : { news: 0 }) }));
+		const stamps = dueLandings(() => show({ stamped: stamps.due }));
 
 		const show = (next: Partial<ProjectCardsState>) => { state = { ...state, ...next }; set(state); };
 		function forget() {
 			epoch++;
 			raw = null;
-			clearTimeout(settling);
+			landings.clear();
+			stamps.clear();
 			show(NO_CARDS);
 		}
 		/** A sign-out, another account or another server: what was read belongs to nobody here. */
@@ -145,13 +169,11 @@ export function followProjectCards(channelId: string): Readable<ProjectCardsStat
 			if (stopped || mine !== epoch || !sameSession() || !Array.isArray(body.tasks)) return;
 			const { landed, stamped } = cardChanges(raw, body.tasks);
 			raw = body.tasks as ProjectCard[];
-			// Two quick changes: the first one's landing is still running.
-			const moving = { landed: new Set([...state.landed, ...landed]), stamped: new Set([...state.stamped, ...stamped]) };
-			show({ cards: cardsToShow(raw), ...moving });
-			if (landed.size || stamped.size) {
-				clearTimeout(settling);
-				settling = setTimeout(() => show({ landed: NONE, stamped: NONE }), LANDING_MS);
-			}
+			const cards = cardsToShow(raw);
+			const fresh = cards.filter((card) => landed.has(card.taskId)).map((card) => card.taskId);
+			landings.add(fresh);
+			stamps.add(stamped);
+			show({ cards, landed: landings.due, stamped: stamps.due, latest: fresh.at(-1) ?? [...stamped].at(-1) ?? state.latest, ...(fresh.length ? { news: fresh.length } : {}) });
 			const known = new Set(state.people.map((person) => person.id));
 			if (state.cards.some((card) => !known.has(card.createdByUserId) || (workerOf(card) && !known.has(workerOf(card)!)))) {
 				void readPeople(mine);
@@ -163,7 +185,8 @@ export function followProjectCards(channelId: string): Readable<ProjectCardsStat
 		void look().catch(() => { /* The watcher looks again. */ });
 		return () => {
 			stopped = true;
-			clearTimeout(settling);
+			landings.clear();
+			stamps.clear();
 			watch.stop();
 			stopAuth();
 		};
@@ -181,10 +204,10 @@ export interface CardArrival { card: ProjectCard; maker: CardPerson | null; work
  * Only the server's announcement leads here, so a quiet project is never read. It reads with a plain
  * request: `fetchChannel` joins the room first, and watching must never join anybody to a project.
  */
-export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed: ReadonlySet<string> }> {
+export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed: Landings }> {
 	return readable({ arrivals: [] as CardArrival[], landed: NONE }, (set) => {
-		const server = getServerUrl();
-		const account = getStoredDbUserId(server);
+		let server = getServerUrl();
+		let account = getStoredDbUserId(server);
 		const known = new Map<string, Set<string>>();
 		const arrived = new Map<string, Set<string>>();
 		const rows = new Map<string, CardArrival[]>();
@@ -192,27 +215,38 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 		const gathering = new Map<string, ReturnType<typeof setTimeout>>();
 		const running = new Set<string>();
 		const again = new Set<string>();
-		let landed: ReadonlySet<string> = NONE;
-		let settling: ReturnType<typeof setTimeout> | undefined;
+		const landings = dueLandings(() => publish());
 		let stopped = false;
 
 		const sameSession = () => !stopped && server === getServerUrl() && account === getStoredDbUserId(server);
 		const publish = () => set({
-			arrivals: [...rows.values()].flat().sort((a, b) => b.card.createdAtMicros - a.card.createdAtMicros), landed
+			arrivals: [...rows.values()].flat().sort((a, b) => b.card.createdAtMicros - a.card.createdAtMicros), landed: landings.due
 		});
 		function forget(channelId: string) {
 			known.delete(channelId); arrived.delete(channelId); people.delete(channelId);
 			if (rows.delete(channelId)) publish();
 		}
-		const read = (path: string) => fetch(path, { headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` } });
+		/** Another account or server since the last look: nothing read so far belongs to it. */
+		function settleSession() {
+			if (sameSession()) return;
+			server = getServerUrl();
+			account = getStoredDbUserId(server);
+			landings.clear();
+			for (const channelId of [...known.keys()]) forget(channelId);
+		}
+		/** Always the key of the server that is asked, never of the one that is current. */
+		const read = (origin: string, channelId: string, what: 'tasks' | 'members') => fetch(`${tasksPath(origin, channelId)}/${what}`, { headers: { Authorization: `Bearer ${getAuthToken(origin) ?? ''}` } });
 
 		async function look(channelId: string) {
-			const response = await read(`${tasksPath(server, channelId)}/tasks`);
-			if (!sameSession()) return;
+			if (!sameSession() || account == null) return;
+			const origin = server;
+			const current = () => origin === server && sameSession();
+			const response = await read(origin, channelId, 'tasks');
+			if (!current()) return;
 			if (refusal(response.status)) return forget(channelId);
 			if (!response.ok) return;
 			const body = await response.json();
-			if (!sameSession() || !Array.isArray(body.tasks)) return;
+			if (!current() || !Array.isArray(body.tasks)) return;
 			const all = body.tasks as ProjectCard[];
 			const before = known.get(channelId);
 			// The first time there is nothing to compare with. The server's own times say which cards
@@ -232,19 +266,15 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 			const names = new Set((people.get(channelId) ?? []).map((person) => person.id));
 			if (shown.some((card) => !names.has(card.createdByUserId) || (workerOf(card) && !names.has(workerOf(card)!)))) {
 				try {
-					const answer = await read(`${tasksPath(server, channelId)}/members`);
+					const answer = await read(origin, channelId, 'members');
 					const list = answer.ok ? (await answer.json()).members : null;
 					if (Array.isArray(list)) people.set(channelId, list);
 				} catch { /* The row then says "Someone". */ }
-				if (!sameSession()) return;
+				if (!current()) return;
 			}
 			const find = (id: number | null) => people.get(channelId)?.find((person) => person.id === id) ?? null;
 			rows.set(channelId, shown.map((card) => ({ card, maker: find(card.createdByUserId), worker: find(workerOf(card)) })));
-			if (news.length) {
-				landed = new Set([...landed, ...news.map((card) => card.taskId)]);
-				clearTimeout(settling);
-				settling = setTimeout(() => { landed = NONE; publish(); }, LANDING_MS);
-			}
+			landings.add(news.map((card) => card.taskId));
 			publish();
 		}
 		async function run(channelId: string) {
@@ -260,7 +290,10 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 		}
 		const onChange = (payload?: unknown) => {
 			const change = payload as { channelId?: unknown; kind?: unknown } | null | undefined;
-			if (change?.kind === 'tasks' && typeof change.channelId === 'string' && change.channelId && sameSession()) request(change.channelId);
+			if (change?.kind === 'tasks' && typeof change.channelId === 'string' && change.channelId) {
+				settleSession();
+				request(change.channelId);
+			}
 		};
 		type Wire = { on: (event: string, fn: typeof onChange) => void; off: (event: string, fn: typeof onChange) => void };
 		let bound: Wire | null = null;
@@ -275,7 +308,7 @@ export function followCardArrivals(): Readable<{ arrivals: CardArrival[]; landed
 		});
 		return () => {
 			stopped = true;
-			clearTimeout(settling);
+			landings.clear();
 			for (const timer of gathering.values()) clearTimeout(timer);
 			stopSocket();
 			stopAuth();
