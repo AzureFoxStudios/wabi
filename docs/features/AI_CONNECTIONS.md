@@ -137,6 +137,44 @@ it. The member needs no @-mention.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
   key, removing the connection.
 
+### Your own computer: coding sessions and what is left of each AI
+
+A member can connect their computer with the T3 bridge, a separate program that signs in
+through an **Other** invite. The member's other whole-server AIs then have these tools:
+
+| Tool | What it does |
+|---|---|
+| `read_usage_limits` | How much of each AI subscription is left, for the hourly and weekly windows |
+| `list_coding_sessions` | The named GPT sessions in approved projects, with status and link |
+| `send_to_coding_session` | Passes instructions to one session, by its exact id |
+| `start_coding_session` | Starts a new named session in an approved project; gives its id and link |
+| `read_coding_request` | What became of an order |
+
+- **An order needs the member's own words.** It names a forum post that this member wrote in the last
+  24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
+  good for five orders. Wabi cannot check that the AI's instructions match the post, so the
+  session gets both.
+- **Give the dispatcher its own connection.** In Server Center > AI, choose its app and **Add one with its own name**.
+  Wabi knows an AI by its connection, so everything signed in through one invite counts as the
+  same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
+  Two connections in one AI app account are told apart by which of them is used, no more:
+  switch the dispatcher's connection off for anything in that account that should not give orders.
+- **The computer decides what is allowed:** which AI may ask, which project folders, GPT
+  sessions only. Wabi cannot widen that. New sessions are Supervised.
+- The bridge posts the outcome, or what blocks it, in the thread the order came from. Its bot has
+  to be let into that forum.
+- One computer per member at a time. An order nobody takes within 15 minutes is dropped.
+- The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
+  own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
+- Limits and sessions are shown to that member and their AIs only, not to the server owner. The
+  member sees the limits in Server Center > AI, which is open to those who manage roles; others ask the bridge with `!limits`.
+- Wabi keeps this in memory only. After a restart it is unknown until the computer calls again. The
+  limits are what the computer reports; Wabi does not ask the AI companies. A window that
+  has started anew since the last look reads as unknown, not as full or empty.
+- `sync_computer` is the bridge's own call. It is not in the tool list, and only an **Other**
+  connection may use it. Any other AI the member connects as **Other** could therefore pose as the
+  computer and invent results; it could not start anything there.
+
 **Never reached:** all other private chats and groups, also when the bot was added to one; human
 spaces; the personal Planner; Lore files; the contents of attached files.
 
@@ -150,7 +188,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 |---|---|
 | Nothing is served at `/mcp` until the owner makes a connection, or a member one for their own AI. | `api/ai_connect.rs` |
 | Making an invite needs the owner's password from the last two minutes. (For a member's own AI the password is asked at Allow.) | `create` |
-| The AI works as its own bot, one per app and Project, and one per app for the whole server. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
+| The AI works as its own bot, one per app and Project. For the whole server it is one per app, and more when the owner gives each a name of its own. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
 | The bot rules for cards, wiki, chat and forum apply unchanged: the tools call the same handlers. | `api/ai_tools.rs` |
 | What an invite covers is set when it is made. No request, update or restart changes it. | `Reach` in `ai_connections.rs` |
 | For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. | `rooms_shared_by` in `api/bots.rs` |
@@ -162,6 +200,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 | A Project marked as a human space takes no new connection and no new Allow. A connection made earlier is refused every card and wiki page until the Project is an AI space again. | `refuse_human_space`, `channel_access.rs` |
 | While the owner has paused all bots, every tool answers that bots are paused. The sign-in stays and works again after the resume. | `auth_extractor.rs` (`admit_current`) |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
+| Orders to a member's computer and its reports are kept per member, in memory. | `ai_dispatch.rs`, `api/ai_dispatch.rs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
 | A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (In `main` since 24 December 2026.) | `refuse_used` in `ai_connections.rs` |
 

@@ -59,6 +59,7 @@
 	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
+	import AiLimitsPanel from './admin/AiLimitsPanel.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import MemberAiRequestsPanel from './admin/MemberAiRequestsPanel.svelte';
@@ -947,6 +948,7 @@
 {:else if section === 'ai'}
 	{#if canManageRoles}
 		<BotKeysAfterHandover />
+		<AiLimitsPanel />
 		<ServerAiPanel />
 		<BotsPausedRow />
 		<MemberAiRequestsPanel />

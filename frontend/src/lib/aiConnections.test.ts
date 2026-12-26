@@ -87,6 +87,11 @@ describe('connecting an AI to the whole server', () => {
 		expect(made.rooms.failed).toEqual([{ id: 'ch_3', wanted: true, reason: 'humanSpace' }]);
 		expect(sent.join()).not.toContain('hunter2');
 	});
+	test('a name of its own is sent only when there is one', async () => {
+		const { deps, sent } = server();
+		await createServerAiConnection({ ...ask([]), name: 'rosie' }, deps, text);
+		expect(sent[0]).toBe('POST /api/ai-connections/server {"app":"codex","origin":"https://wabi.example","name":"rosie"}');
+	});
 	test('no ticked room sends nothing about rooms, and neither does an owner who has gone elsewhere', async () => {
 		for (const input of [ask([]), ask(['ch_1'], () => false)]) {
 			const { deps, sent } = server();
@@ -110,6 +115,7 @@ describe('connecting an AI to the whole server', () => {
 	test('each server gets its own name in the AI app', () => {
 		expect(serverSetupLine('codex', 'https://wabi.example/mcp/a1')).toBe('codex mcp add wabi-wabi-example --url https://wabi.example/mcp/a1');
 		expect(serverSetupLine('codex', 'http://localhost:3001/mcp/a1')).toBe('codex mcp add wabi-localhost-3001 --url http://localhost:3001/mcp/a1');
+		expect(serverSetupLine('codex', 'https://wabi.example/mcp/a2', 'Rosie')).toBe('codex mcp add wabi-rosie-wabi-example --url https://wabi.example/mcp/a2');
 		expect(serverSetupLine('chatgpt', 'https://wabi.example/mcp/a1')).toBe('https://wabi.example/mcp/a1');
 	});
 	test('the texts say the limits, and use the same values in every language', () => {
