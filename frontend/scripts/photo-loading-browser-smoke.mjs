@@ -199,6 +199,10 @@ try {
 	const once = await page.evaluate(() => window.decrypted);
 	assert.ok(once >= 2 && once <= PHOTOS / 2, `${once} of ${PHOTOS} encrypted pictures decrypted for one screen`);
 	await page.evaluate(() => window.leave());
+	const waiting = await page.evaluate(() => { window.enter('sealed'); return Math.round(document.querySelector('.e2ee-loading').getBoundingClientRect().height); });
+	assert.ok(Math.abs(waiting - final[0]) <= 2, `an encrypted picture seen before kept ${waiting}, needed ${final[0]}`);
+	await allShown();
+	await page.evaluate(() => window.leave());
 	numbers.sealedAgain = { ms: await enter('sealed') };
 	await settled();
 	assert.equal(await page.evaluate(() => window.decrypted), once, 'coming back decrypts nothing again');
