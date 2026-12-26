@@ -1,6 +1,7 @@
 {
   "version": 1,
   "name": "Middle school",
+  "newMembersWait": true,
   "roles": [
     {
       "key": "team",

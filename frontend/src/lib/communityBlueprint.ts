@@ -30,6 +30,8 @@ export interface Blueprint {
 	version: number;
 	name: string;
 	description?: string;
+	/** New members are told that staff still give them a role, and admins see who has none. */
+	newMembersWait?: boolean;
 	roles: BlueprintRole[];
 	rooms: BlueprintRoom[];
 }
@@ -117,7 +119,9 @@ export function blueprintFromForm(form: CommunityForm): Blueprint {
 			rooms.push({ key, kind: 'text', name: circle, parent: 'circles', access: opener(key, circle) });
 		});
 	}
-	return { version: BLUEPRINT_VERSION, name: form.name.trim(), roles, rooms };
+	// Where everybody belongs to a group, somebody without one is still to be put in.
+	const wait = filled(form.groups).length > 0 ? { newMembersWait: true } : {};
+	return { version: BLUEPRINT_VERSION, name: form.name.trim(), ...wait, roles, rooms };
 }
 
 /** Filled-in forms to start from. Only words: each goes through the same form as an empty one. */
@@ -158,6 +162,7 @@ Format, version ${BLUEPRINT_VERSION}. Use only these fields:
 {
   "version": ${BLUEPRINT_VERSION},
   "name": "short name of the plan",
+  "newMembersWait": true,
   "roles": [{ "key": "a-z 0-9 and -", "name": "up to 40 characters", "description": "optional", "selfAssignable": false, "hidden": true }],
   "rooms": [{ "key": "a-z 0-9 and -", "kind": "${ROOM_KINDS.join(' | ')}", "name": "up to 80 characters", "description": "optional", "parent": "key of a folder, or left out", "access": { "who": "everyone | members | moderators | admins" } or { "who": "role", "role": "key of a role" } }]
 }
@@ -170,6 +175,7 @@ Rules:
 - Only moderators, admins and the owner can post in an "announcement" room.
 - "hidden": true keeps a role's name and holders between its holders and staff. Use it for classes and teams. "selfAssignable": true lets every member take the role; then "hidden" must be false.
 - "folder" is the only kind that can hold others, at most 4 folders deep.
+- "newMembersWait": true when everybody belongs in a group that staff put them in, as in a school or a company. New members are then told to wait for it. Leave it out for an open community.
 - Do not write names of real people anywhere.
 
 The community:

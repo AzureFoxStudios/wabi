@@ -90,7 +90,7 @@ async fn compare(state: &AppState, blueprint: &Blueprint) -> Result<std::result:
     let seen = json!({
         "blueprint": blueprint, "retention": retention,
         "channels": existing.channels.iter().map(|c| json!([c.channel_id, c.name, c.channel_kind as u8, c.parent_id, c.position])).collect::<Vec<_>>(),
-        "roles": existing.roles, "revision": now.revision, "minRoles": now.min_roles, "listedRoles": now.listed_roles,
+        "roles": existing.roles, "revision": now.revision, "waiting": now.wait_for_role, "minRoles": now.min_roles, "listedRoles": now.listed_roles,
     });
     let digest = hex::encode(Sha256::digest(serde_json::to_vec(&seen).map_err(anyhow::Error::from)?));
     Ok(Ok(Compared { plan, digest, now, retention }))
@@ -123,6 +123,7 @@ async fn preview(State(state): State<Arc<AppState>>, auth: AuthUser, Json(input)
     answer["digest"] = json!(compared.digest);
     answer["name"] = json!(blueprint.name.trim());
     answer["retention"] = json!(compared.retention);
+    answer["newMembersWait"] = json!(blueprint.new_members_wait || compared.now.wait_for_role);
     let rooms = state.wdb.list_channels(None).await?.into_iter().filter(|channel| !crate::channel_access::is_conversation(channel.channel_kind)).count();
     answer["kept"] = json!({ "rooms": rooms, "roles": compared.now.roles.len() });
     answer["running"] = json!(journal.running.as_ref().map(run_json));
@@ -167,6 +168,7 @@ async fn apply(State(state): State<Arc<AppState>>, auth: AuthUser, Json(input): 
             role_ids: compared.plan.roles.iter().map(|role| (role.key.clone(), format!("community-{}", uuid::Uuid::new_v4()))).collect(),
             positions: compared.plan.rooms.iter().map(|room| (room.key.clone(), room.position)).collect(),
             room_ids: BTreeMap::new(),
+            turns_waiting_on: blueprint.new_members_wait && !compared.now.wait_for_role,
             step: Step::Roles,
             blueprint,
         };
@@ -217,7 +219,7 @@ async fn build(state: &Arc<AppState>, mut run: Run, unchanged_roles: Option<u64>
                 self_assignable: role.self_assignable, hidden: role.hidden });
         }
         step_reached()?;
-        if let Err(error) = server_center::add_setup_roles(state, roles, unchanged_roles).await {
+        if let Err(error) = server_center::add_setup_roles(state, roles, run.turns_waiting_on, unchanged_roles).await {
             // Nothing was made yet, so there is nothing to go on with.
             if unchanged_roles.is_some() && matches!(error, AppError::Conflict(_)) { setups.save_run(None).map_err(journal_error)?; }
             return Err(error);
@@ -345,8 +347,9 @@ async fn abandon(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<R
         }
         if run.is_none() && removed.is_empty() { return Err(AppError::NotFound("No set-up is waiting".into())); }
         let roles: Vec<String> = run.iter().flat_map(|run| run.role_ids.values().cloned()).collect();
-        server_center::drop_setup_access(&state, &removed, &roles).await?;
         let left = run.iter().flat_map(|run| run.room_ids.values()).filter(|id| !removed.contains(id)).count();
+        let stop_waiting = left == 0 && run.iter().any(|run| run.turns_waiting_on);
+        server_center::drop_setup_access(&state, &removed, &roles, stop_waiting).await?;
         state.community_setups.save_run(None).map_err(journal_error)?;
         announce(&state).await;
         Ok(Json(json!({ "ok": true, "removed": removed.len(), "left": left })).into_response())

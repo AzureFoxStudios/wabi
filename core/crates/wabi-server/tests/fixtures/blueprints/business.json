@@ -1,6 +1,7 @@
 {
   "version": 1,
   "name": "Small business",
+  "newMembersWait": true,
   "roles": [
     {
       "key": "team",

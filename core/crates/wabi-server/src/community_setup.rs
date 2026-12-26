@@ -51,6 +51,9 @@ pub struct Blueprint {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// New members are told that staff still give them a role, and admins see who has none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_members_wait: bool,
     #[serde(default)]
     pub roles: Vec<BlueprintRole>,
     pub rooms: Vec<BlueprintRoom>,
@@ -504,6 +507,9 @@ pub struct Run {
     /// Room key to room id, complete from `Gates` on.
     #[serde(default)]
     pub room_ids: BTreeMap<String, String>,
+    /// This set-up is what turns on that new members wait for a role.
+    #[serde(default)]
+    pub turns_waiting_on: bool,
     pub step: Step,
 }
 

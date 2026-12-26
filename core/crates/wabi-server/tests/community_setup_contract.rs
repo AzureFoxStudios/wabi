@@ -459,3 +459,186 @@ async fn the_mark_of_an_unfinished_room_is_nobodys_to_write() {
     assert!(!status.is_success());
     assert_eq!(s.call(s.owner, "GET", &path, &Value::Null).await.0, StatusCode::OK);
 }
+
+// ─── Coming in: links for a group, waiting for a role, the first owner ─────
+
+impl Server {
+    /// A sign-up as the join page sends it, from this address.
+    async fn sign_up_from(&self, address: [u8; 4], name: &str, more: Value) -> (StatusCode, Value) {
+        let mut body = json!({ "username": name, "handle": name, "password": "long enough to pass" });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let mut request = Request::builder().method("POST").uri("/auth/register").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from((address, 42002))));
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (status, serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap())
+    }
+
+    async fn role(&self, name: &str) -> String {
+        let (_, roles) = self.call(self.owner, "GET", "/server-center/community-roles", &Value::Null).await;
+        roles["roles"].as_array().unwrap().iter().find(|role| role["name"] == name).unwrap()["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn link(&self, uses: u32, role: &str) -> Value {
+        let (status, link) = self.call(self.owner, "POST", "/invites", &json!({ "expiresInHours": 24, "uses": uses, "roleId": self.role(role).await })).await;
+        assert_eq!(status, StatusCode::OK, "{link}");
+        link
+    }
+
+    async fn joining(&self, mode: &str) {
+        let (status, body) = self.call(self.owner, "POST", "/admin/policies/auth_policy",
+            &json!({ "mode": mode, "allowRegister": mode != "closed", "allowGuest": false, "emailVerifyRequired": false })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+const SCHOOL_WIFI: [u8; 4] = [203, 0, 113, 7];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_link_lets_in_a_class_and_gives_its_role() {
+    let s = Server::start().await;
+    s.build(&blueprint("school")).await;
+    s.joining("invite").await;
+    let link = s.link(30, "M1/1").await;
+    assert_eq!((&link["uses"], link["roleId"].is_string()), (&json!(30), true));
+    let token = link["token"].as_str().unwrap().to_owned();
+
+    // The whole class from the one address of the school, some at the same moment.
+    let mut class_comes = tokio::task::JoinSet::new();
+    for n in 0..34 {
+        let (s, token) = (s.clone(), token.clone());
+        class_comes.spawn(async move {
+            // Too many passwords at one moment: the join page waits and asks again, and so does this.
+            loop {
+                let answer = s.sign_up_from(SCHOOL_WIFI, &format!("pupil{n}"), json!({ "inviteToken": token })).await;
+                if answer.0 != StatusCode::TOO_MANY_REQUESTS { return answer; }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+    }
+    let (mut inside, mut refused) = (vec![], 0);
+    while let Some(answer) = class_comes.join_next().await {
+        match answer.unwrap() {
+            (StatusCode::OK, body) => inside.push(body["user"]["id"].as_u64().unwrap()),
+            (StatusCode::FORBIDDEN, _) => refused += 1,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!((inside.len(), refused), (30, 4), "as many as the link is for");
+    for pupil in &inside {
+        assert_eq!(s.sees(&s.token(*pupil, false)).await, places(&[&class("M1/1")]));
+        assert!(!s.state.is_admin(*pupil as i64).await && !s.state.has_role(*pupil as i64, "Moderator").await);
+    }
+    let (_, list) = s.call(s.owner, "GET", "/invites", &Value::Null).await;
+    assert_eq!((&list["invites"][0]["used"], &list["invites"][0]["consumed"]), (&json!(30), &json!(true)), "{list}");
+    assert!(!list.to_string().contains(&token), "the list tells the link again");
+
+    // A wrong name does not use the link up, and somebody without a link is counted by address as before.
+    let link = s.link(2, "M1/2").await;
+    let with = json!({ "inviteToken": link["token"] });
+    assert_eq!(s.sign_up_from(SCHOOL_WIFI, "pupil0", with.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(s.sign_up_from(SCHOOL_WIFI, "nok", with.clone()).await.0, StatusCode::OK);
+    s.joining("open").await;
+    let mut alone = vec![];
+    for n in 0..12 { alone.push(s.sign_up_from([203, 0, 113, 9], &format!("alone{n}"), json!({})).await.0); }
+    assert_eq!(alone.iter().filter(|status| **status == StatusCode::OK).count(), 10);
+    // A made-up link counts for the address too.
+    for _ in 0..12 { assert!(!s.sign_up_from([203, 0, 113, 11], "guesser", json!({ "inviteToken": "ab".repeat(32) })).await.0.is_success()); }
+    assert_eq!(s.sign_up_from([203, 0, 113, 11], "guesser", json!({})).await.0, StatusCode::FORBIDDEN);
+
+    // A server that is closed stays closed.
+    s.joining("closed").await;
+    assert_eq!(s.sign_up_from(SCHOOL_WIFI, "somchai", with.clone()).await.0, StatusCode::FORBIDDEN);
+    s.joining("invite").await;
+    // Withdrawn: what it still had is gone.
+    let (status, _) = s.call(s.owner, "DELETE", &format!("/invites/{}", link["id"].as_str().unwrap()), &json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(s.sign_up_from(SCHOOL_WIFI, "somchai", with).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_link_for_a_group_is_the_owners_and_ends_with_its_role() {
+    let s = Server::start().await;
+    s.build(&blueprint("business")).await;
+    let admin = s.person("admin").await;
+    s.rank(admin, "Admin").await;
+    let (sales, workshop) = (s.role("Sales").await, s.role("Workshop").await);
+    let ask = json!({ "expiresInHours": 24, "uses": 5, "roleId": sales });
+    for who in [admin, s.person("member").await] {
+        assert_eq!(s.call(who, "POST", "/invites", &ask).await.0, StatusCode::FORBIDDEN);
+    }
+    // Only a listed role, never a rank; and not for a whole town.
+    for wrong in [json!({ "roleId": "Admin" }), json!({ "roleId": "admin" }), json!({ "uses": 0 }), json!({ "uses": 501 })] {
+        let mut body = ask.clone();
+        body.as_object_mut().unwrap().extend(wrong.as_object().unwrap().clone());
+        assert_eq!(s.call(s.owner, "POST", "/invites", &body).await.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let link = s.link(5, "Workshop").await;
+    let (_, now) = s.call(s.owner, "GET", "/server-center/community-roles", &Value::Null).await;
+    let roles: Vec<Value> = now["roles"].as_array().unwrap().iter().filter(|role| role["id"] != json!(workshop)).cloned().collect();
+    let gates: serde_json::Map<String, Value> = now["channelRoles"].as_object().unwrap().iter().filter(|(_, role)| **role != json!(workshop)).map(|(room, role)| (room.clone(), role.clone())).collect();
+    let (status, body) = s.call(s.owner, "PUT", "/server-center/community-roles", &json!({ "expectedRevision": now["revision"], "roles": roles, "channelRoles": gates })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(s.sign_up_from(SCHOOL_WIFI, "late", json!({ "inviteToken": link["token"] })).await.0, StatusCode::FORBIDDEN);
+    assert!(s.state.wdb.get_user_by_username("late").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn new_members_are_told_to_wait_and_staff_see_who_does() {
+    let s = Server::start().await;
+    let waiting = "/server-center/waiting-members";
+    let told = async |who: &str| s.call_as(who, "GET", "/server-center/reception", &Value::Null).await.1["waitingForRole"].clone();
+    let early = s.person("early").await;
+    assert_eq!(told(&s.token(early, false)).await, json!(false), "off until somebody turns it on");
+    let plan = blueprint("school");
+    assert_eq!(plan["newMembersWait"], json!(true));
+    let shown = s.build(&plan).await;
+    assert_eq!(shown["newMembersWait"], json!(true));
+
+    let (admin, moderator, late) = (s.person("admin").await, s.person("moderator").await, s.person("late").await);
+    s.rank(admin, "Admin").await;
+    s.rank(moderator, "Moderator").await;
+    s.state.wdb.create_user("helper-bot", None, "dummy-bot-hash").await.unwrap();
+    let guest = s.guest("visitor").await;
+    for (who, waits) in [(s.token(early, false), true), (s.token(late, false), true), (s.token(admin, false), false),
+        (s.token(moderator, false), false), (s.token(s.owner, false), false), (s.token(guest, true), false)] {
+        assert_eq!(told(&who).await, json!(waits));
+    }
+    // Whoever can give a role sees who has none; nobody else.
+    for who in [moderator, late] {
+        for (method, body) in [("GET", Value::Null), ("PUT", json!({ "on": false }))] {
+            assert!(matches!(s.call(who, method, waiting, &body).await.0, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED));
+        }
+    }
+    let names = |list: &Value| list["members"].as_array().unwrap().iter().map(|one| one["username"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let (_, list) = s.call(admin, "GET", waiting, &Value::Null).await;
+    assert!(names(&list).starts_with(&["early".to_owned(), "late".to_owned()]), "{list}");
+    assert!(!names(&list).iter().any(|name| ["owner", "admin", "moderator", "visitor"].contains(&name.as_str())), "{list}");
+    s.give(early, &["M1/1"]).await;
+    assert_eq!(told(&s.token(early, false)).await, json!(false));
+    let (_, list) = s.call(admin, "GET", waiting, &Value::Null).await;
+    assert!(!names(&list).contains(&"early".to_owned()));
+    assert_eq!(s.call(admin, "PUT", waiting, &json!({ "on": false })).await.0, StatusCode::OK);
+    assert_eq!(told(&s.token(late, false)).await, json!(false));
+    assert_eq!(s.call(admin, "GET", waiting, &Value::Null).await.1, json!({ "on": false, "total": 0, "members": [] }));
+}
+
+#[tokio::test]
+async fn the_first_owner_chooses_how_long_messages_are_kept() {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let state = Arc::new(writer_drain::app_state(&config(dir.path())).await.unwrap());
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let mut s = Server { state, app, dir, owner: 0 };
+    let rooms = json!([{ "name": "general", "kind": "text" }]);
+    let (status, _) = s.sign_up_from(SCHOOL_WIFI, "mali", json!({ "starterChannels": rooms, "defaultRetention": "a while" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, owner) = s.sign_up_from(SCHOOL_WIFI, "mali", json!({ "starterChannels": rooms, "defaultRetention": "forever" })).await;
+    assert_eq!(status, StatusCode::OK, "{owner}");
+    s.owner = owner["user"]["id"].as_u64().unwrap();
+    assert_eq!(s.call(s.owner, "GET", "/server-center/privacy", &Value::Null).await.1["policy"]["defaultRetention"], "forever");
+    let kept = wabi_server::api::retention_policy::all(&s.state.config.data_dir).unwrap();
+    assert_eq!(kept.values().map(String::as_str).collect::<Vec<_>>(), ["forever"]);
+    assert_eq!(s.preview(&blueprint("business")).await["retention"], "forever");
+    // Nobody else chooses it this way.
+    assert_eq!(s.sign_up_from(SCHOOL_WIFI, "nok", json!({ "defaultRetention": "live" })).await.0, StatusCode::BAD_REQUEST);
+}

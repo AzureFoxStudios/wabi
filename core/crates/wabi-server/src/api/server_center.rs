@@ -201,6 +201,8 @@ struct ServerCenterData {
     /// The owner of this new server has not finished or skipped the first-time
     /// set-up. A file without it is a server that was set up already.
     #[serde(default)] owner_setup_pending: bool,
+    /// New members are told that staff still give them a role, and staff see who has none.
+    #[serde(default)] wait_for_role: bool,
     /// Message id → the role reactions on it.
     #[serde(default)] reaction_roles: HashMap<String, ReactionRoleMessage>,
     /// Timeouts ended from a profile, the newest last. An older version ignores
@@ -469,6 +471,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/reception/roles", put(put_my_community_roles))
         .route("/role-holders", get(list_role_holders))
         .route("/members/{user_id}/roles", put(put_member_roles))
+        .route("/waiting-members", get(get_waiting_members).put(put_waiting_members))
         .route("/members/{user_id}/timeouts", get(get_member_timeouts))
         .route("/members/{user_id}/timeouts/lift", post(lift_member_timeouts))
         .route("/ai-accounts/{bot_user_id}/remove-from-room", post(super::member_ai::remove_from_room))
@@ -525,12 +528,24 @@ async fn get_privacy(
     Json(json!({ "policy": store.read().await.data.privacy.clone() })).into_response()
 }
 
+pub(super) fn is_default_retention(label: &str) -> bool {
+    matches!(label, "live" | "1h" | "24h" | "7d" | "30d" | "forever")
+}
+
+/// What the owner of a new server chose with their account, before there is a room.
+pub(super) async fn save_first_default_retention(state: &AppState, label: &str) -> anyhow::Result<()> {
+    let mut guard = state.server_center.write().await;
+    let before = std::mem::replace(&mut guard.data.privacy.default_retention, label.to_owned());
+    if let Err(error) = guard.persist() { guard.data.privacy.default_retention = before; return Err(error); }
+    Ok(())
+}
+
 async fn put_privacy(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Json(policy): Json<PrivacyPolicy>,
 ) -> Response {
     if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
-    if !matches!(policy.default_retention.as_str(), "live" | "1h" | "24h" | "7d" | "30d" | "forever") {
+    if !is_default_retention(&policy.default_retention) {
         return json_error(StatusCode::BAD_REQUEST, "Unknown default retention value");
     }
     if !matches!(policy.analytics_mode.as_str(), "off" | "local_aggregate") {
@@ -772,6 +787,7 @@ pub(super) struct AccessNow {
     pub revision: u64,
     pub min_roles: std::collections::BTreeMap<String, String>,
     pub listed_roles: std::collections::BTreeMap<String, String>,
+    pub wait_for_role: bool,
 }
 
 pub(super) async fn access_now(state: &AppState) -> AccessNow {
@@ -781,6 +797,7 @@ pub(super) async fn access_now(state: &AppState) -> AccessNow {
         revision: guard.data.community_roles_revision,
         min_roles: guard.data.channel_min_roles.clone().into_iter().collect(),
         listed_roles: guard.data.channel_community_roles.clone().into_iter().collect(),
+        wait_for_role: guard.data.wait_for_role,
     }
 }
 
@@ -791,7 +808,7 @@ fn not_saved(error: anyhow::Error) -> crate::error::AppError {
 
 /// All roles of a set-up in one save. Those that are there already, by id, are
 /// from before an interruption. `expected`: nobody changed the list meanwhile.
-pub(super) async fn add_setup_roles(state: &AppState, roles: Vec<CommunityRole>, expected: Option<u64>) -> Result<(), crate::error::AppError> {
+pub(super) async fn add_setup_roles(state: &AppState, roles: Vec<CommunityRole>, wait_for_role: bool, expected: Option<u64>) -> Result<(), crate::error::AppError> {
     let mut guard = state.server_center.write().await;
     if expected.is_some_and(|revision| revision != guard.data.community_roles_revision) {
         return Err(crate::error::AppError::Conflict("Roles changed since the preview. Look at a new preview first".into()));
@@ -800,7 +817,8 @@ pub(super) async fn add_setup_roles(state: &AppState, roles: Vec<CommunityRole>,
     for role in roles {
         if !guard.data.community_roles.iter().any(|there| there.id == role.id) { guard.data.community_roles.push(role); }
     }
-    if guard.data.community_roles.len() == before.community_roles.len() { return Ok(()); }
+    guard.data.wait_for_role |= wait_for_role;
+    if guard.data.community_roles.len() == before.community_roles.len() && guard.data.wait_for_role == before.wait_for_role { return Ok(()); }
     guard.data.community_roles_revision = guard.data.community_roles_revision.saturating_add(1);
     let saved = validate_server_center_data(&guard.data).and_then(|()| guard.persist());
     if let Err(error) = saved { guard.data = before; return Err(not_saved(error)); }
@@ -856,7 +874,7 @@ where Fut: std::future::Future<Output = wabidb::error::Result<()>> {
 
 /// Take back what a set-up saved for rooms that are gone, and its roles that
 /// nobody holds and no room asks for.
-pub(super) async fn drop_setup_access(state: &AppState, rooms: &[String], roles: &[String]) -> Result<(), crate::error::AppError> {
+pub(super) async fn drop_setup_access(state: &AppState, rooms: &[String], roles: &[String], stop_waiting: bool) -> Result<(), crate::error::AppError> {
     let mut guard = state.server_center.write().await;
     let before = guard.data.clone();
     for room in rooms {
@@ -867,6 +885,7 @@ pub(super) async fn drop_setup_access(state: &AppState, rooms: &[String], roles:
         .chain(guard.data.member_community_roles.values().flatten())
         .chain(guard.data.reaction_roles.values().flat_map(|entry| entry.rules.iter().map(|rule| &rule.role_id))).cloned().collect();
     guard.data.community_roles.retain(|role| !roles.contains(&role.id) || in_use.contains(&role.id));
+    if stop_waiting { guard.data.wait_for_role = false; }
     guard.data.community_roles_revision = guard.data.community_roles_revision.saturating_add(1);
     if let Err(error) = guard.persist() { guard.data = before; return Err(not_saved(error)); }
     Ok(())
@@ -1361,6 +1380,7 @@ async fn get_reception(
         .filter(|role| all_roles || !role.is_hidden() || owned.contains(&role.id)).cloned().collect();
     let welcome_pending = guard.data.welcome_pending.contains(&auth.user_id);
     let owner_setup_pending = guard.data.owner_setup_pending;
+    let wait_for_role = guard.data.wait_for_role;
     let room_roles = guard.data.channel_community_roles.clone();
     let staff_gates = guard.data.channel_min_roles.clone();
     drop(guard);
@@ -1401,7 +1421,8 @@ async fn get_reception(
     }
     rooms.sort_by_key(|room| room.get("position").and_then(|value| value.as_i64()).unwrap_or(0));
     let mut answer = json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
-        "canChooseRoles": can_pick });
+        "canChooseRoles": can_pick,
+        "waitingForRole": wait_for_role && can_pick && owned.is_empty() && !is_staff(&state, auth.user_id).await });
     // For anybody else the field is not there at all: they are not told of it.
     if can_pick && state.is_owner(auth.user_id).await {
         answer["ownerSetupPending"] = json!(owner_setup_pending);
@@ -1573,6 +1594,16 @@ async fn commit_member_roles(
         }
     }
     Ok(next)
+}
+
+/// The role of an invitation, for the person who just came in with it.
+pub(super) async fn give_invited_role(state: &AppState, user_id: i64, role_id: &str) -> Result<(), RoleRefusal> {
+    commit_member_roles(state, user_id, None, |data, held| {
+        if !data.community_roles.iter().any(|role| role.id == role_id) { return Err((StatusCode::CONFLICT, "The role is gone")); }
+        let mut next = held.to_vec();
+        if !next.iter().any(|role| role == role_id) { next.push(role_id.to_owned()); }
+        Ok(next)
+    }).await.map(|_| ())
 }
 
 /// A reaction was added to or removed from a message. If that emoji carries a
@@ -1787,6 +1818,56 @@ async fn put_member_roles(
         Ok(role_ids) => Json(json!({ "userId": user_id, "roleIds": role_ids })).into_response(),
         Err((status, message)) => json_error(status, message),
     }
+}
+
+/// The most people one answer names. The number is always the whole one.
+const WAITING_SHOWN: usize = 200;
+
+/// Members without any listed role, the longest waiting first, for those who
+/// can give them one. Staff, bots and guests wait for nothing.
+async fn get_waiting_members(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let users = match state.wdb.list_users().await {
+        Ok(users) => users,
+        Err(error) => { tracing::error!(%error, "waiting members could not be read"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Members could not be read"); }
+    };
+    let (on, with_role): (bool, HashSet<i64>) = {
+        let guard = state.server_center.read().await;
+        (guard.data.wait_for_role, guard.data.member_community_roles.iter().filter(|(_, held)| !held.is_empty()).map(|(user, _)| *user).collect())
+    };
+    let mut waiting = Vec::new();
+    if on {
+        let blacklist = match state.get_blacklist().await {
+            Some(value) => value, None => return json_error(StatusCode::SERVICE_UNAVAILABLE, "Members could not be read"),
+        };
+        for user in users {
+            let id = user.user_id as i64;
+            if !user.is_active || user.is_bot || user.password_hash.is_empty() || with_role.contains(&id)
+                || blacklist.is_user_banned(id).await.is_some() || is_staff(&state, id).await { continue; }
+            waiting.push((user.created_at_micros, id, user.username, user.handle));
+        }
+        waiting.sort();
+    }
+    let total = waiting.len();
+    let members: Vec<Value> = waiting.into_iter().take(WAITING_SHOWN)
+        .map(|(joined, id, username, handle)| json!({ "userId": id, "username": username, "handle": handle, "joinedAt": joined / 1000 })).collect();
+    Json(json!({ "on": on, "total": total, "members": members })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PutWaitingInput { on: bool }
+
+async fn put_waiting_members(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(input): Json<PutWaitingInput>) -> Response {
+    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let mut guard = state.server_center.write().await;
+    let before = std::mem::replace(&mut guard.data.wait_for_role, input.on);
+    if let Err(error) = guard.persist() {
+        guard.data.wait_for_role = before;
+        tracing::error!(%error, "waiting for a role could not be saved");
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "The setting could not be saved");
+    }
+    Json(json!({ "on": input.on })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
