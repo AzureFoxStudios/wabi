@@ -170,5 +170,5 @@ export function settingsCommandChoices(input: string): Command[] | null {
 	const size = 'size'.startsWith(word) ? '' : word.replace(/^size/, '');
 	return Object.entries(SIZES)
 		.filter(([name]) => name.startsWith(size))
-		.map(([name, scale]) => row(`-${name}`, `Text and controls at ${Math.round(scale * 100)}%`, 'ui size'));
+		.map(([name, scale]) => row(`-${name}`, `All text at ${Math.round(scale * 100)}%`, 'ui size'));
 }

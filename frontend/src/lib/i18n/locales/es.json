@@ -6534,7 +6534,7 @@
     "background_on": "El fondo {name} está activado.",
     "background_off": "El fondo animado está desactivado.",
     "pixels_set": "El texto de los mensajes ahora mide {size} px.",
-    "size_set": "El texto y los controles están ahora al {size} %.",
+    "size_set": "Todo el texto está ahora al {size} %.",
     "undo": "Deshacer",
     "unknown_look": "Ningún aspecto se llama “{name}”. Escribe /appearance y un espacio para verlos todos.",
     "unknown_background": "Ningún fondo animado se llama “{name}”. Escribe /appearance -background y un espacio para verlos todos.",

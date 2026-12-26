@@ -212,7 +212,7 @@ export const COMMANDS: Command[] = [
 	},
 	{
 		name: 'ui',
-		description: 'Make text and controls bigger or smaller',
+		description: 'Make all text bigger or smaller',
 		usage: '/ui size [-xbig]'
 	}
 ];
