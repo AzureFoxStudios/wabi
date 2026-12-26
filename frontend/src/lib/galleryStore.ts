@@ -305,6 +305,72 @@ export function createGalleryWorkspace() {
 		};
 	}
 
+	/** Every album's works in one list, newest first. */
+	function collectItems(albums: MediaAlbum[], results: PromiseSettledResult<{ items: MediaAlbumItem[] }>[]) {
+		const allItems: GalleryItem[] = [];
+		let failures = 0;
+		let itemsAtCap = false;
+		for (let i = 0; i < results.length; i++) {
+			const result = results[i];
+			const album = albums[i];
+			if (!album) continue;
+			if (result.status !== 'fulfilled') {
+				failures++;
+				continue;
+			}
+			if (result.value.items.length >= GALLERY_ALBUM_ITEM_LIMIT) itemsAtCap = true;
+			for (const raw of result.value.items) {
+				const item = toGalleryItem(album, raw);
+				if (item) allItems.push(item);
+			}
+		}
+		allItems.sort((a, b) => b.uploadedAt - a.uploadedAt);
+		return { allItems, failures, itemsAtCap };
+	}
+
+	function warningText(albumCount: number, failures: number, itemsAtCap: boolean): string | null {
+		const warnings: string[] = [];
+		if (failures > 0) {
+			warnings.push(
+				`Showing partial results: ${failures} of ${albumCount} album${albumCount === 1 ? '' : 's'} failed to load.`
+			);
+		}
+		if (albumCount >= GALLERY_ALBUM_LIMIT) warnings.push(`Showing the first ${GALLERY_ALBUM_LIMIT} albums.`);
+		if (itemsAtCap) warnings.push(`Some albums show the first ${GALLERY_ALBUM_ITEM_LIMIT} items.`);
+		return warnings.length > 0 ? `${warnings.join(' ')} Retry to reload.` : null;
+	}
+
+	/**
+	 * What others added since, for a gallery that stays open. It says nothing while it runs, and
+	 * when any part of it fails the page keeps what it shows. Answers false when it was set aside
+	 * and another look is still due.
+	 */
+	async function refresh(channelId: string): Promise<boolean> {
+		const current = capture(channelId);
+		const token = getAuthToken();
+		if (!token || !current()) return true;
+		if (get(galleryLoading)) return false;
+		const requestId = loadRequestId;
+		try {
+			const hasAccess = channelLease(channelId);
+			const albums = await listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT);
+			const results = await Promise.allSettled(
+				albums.map((album) => listMediaAlbumItems(token, album.id, GALLERY_ALBUM_ITEM_LIMIT))
+			);
+			if (requestId !== loadRequestId || !current() || !hasAccess()) return false;
+			const { allItems, failures, itemsAtCap } = collectItems(albums, results);
+			if (failures > 0) return true;
+			galleryError.set(null);
+			galleryWarning.set(warningText(albums.length, failures, itemsAtCap));
+			const works = (items: GalleryItem[]) => JSON.stringify(items.map((item) => ({ ...item, creator: null })));
+			if (works(allItems) === works(get(galleryItems))) return true;
+			const creators = applyCreatorLabels(allItems, knownPeople());
+			galleryItems.set(allItems);
+			galleryCreators.set(creators);
+		} catch { /* The next look tries again. What is on the page stays. */ }
+		return true;
+	}
+
 	/** `quiet`: looking again while the pictures are shown. */
 	async function loadGallery(channelId: string, quiet = false): Promise<void> {
 		if (disposed || (quiet && get(galleryChannelId) !== channelId)) return;
@@ -349,30 +415,13 @@ export function createGalleryWorkspace() {
 				return;
 			}
 
-			const albumsAtCap = albums.length >= GALLERY_ALBUM_LIMIT;
 			const itemResults = await Promise.allSettled(
 				albums.map((album) => listMediaAlbumItems(token, album.id, GALLERY_ALBUM_ITEM_LIMIT))
 			);
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			if (!hasAccess()) return;
 
-			const allItems: GalleryItem[] = [];
-			let failures = 0;
-			let itemsAtCap = false;
-			for (let i = 0; i < itemResults.length; i++) {
-				const result = itemResults[i];
-				const album = albums[i];
-				if (!album) continue;
-				if (result.status !== 'fulfilled') {
-					failures++;
-					continue;
-				}
-				if (result.value.items.length >= GALLERY_ALBUM_ITEM_LIMIT) itemsAtCap = true;
-				for (const raw of result.value.items) {
-					const item = toGalleryItem(album, raw);
-					if (item) allItems.push(item);
-				}
-			}
+			const { allItems, failures, itemsAtCap } = collectItems(albums, itemResults);
 
 			if (allItems.length === 0 && failures > 0) {
 				galleryError.set(
@@ -383,21 +432,12 @@ export function createGalleryWorkspace() {
 				return;
 			}
 
-			allItems.sort((a, b) => b.uploadedAt - a.uploadedAt);
 			const creators = applyCreatorLabels(allItems, knownPeople());
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			galleryItems.set(allItems);
 			galleryCreators.set(creators);
 
-			const warnings: string[] = [];
-			if (failures > 0) {
-				warnings.push(
-					`Showing partial results: ${failures} of ${albums.length} album${albums.length === 1 ? '' : 's'} failed to load.`
-				);
-			}
-			if (albumsAtCap) warnings.push(`Showing the first ${GALLERY_ALBUM_LIMIT} albums.`);
-			if (itemsAtCap) warnings.push(`Some albums show the first ${GALLERY_ALBUM_ITEM_LIMIT} items.`);
-			galleryWarning.set(warnings.length > 0 ? `${warnings.join(' ')} Retry to reload.` : null);
+			galleryWarning.set(warningText(albums.length, failures, itemsAtCap));
 		} catch (err) {
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			galleryError.set(err instanceof Error ? err.message : 'Failed to load gallery');
@@ -533,6 +573,7 @@ export function createGalleryWorkspace() {
 		galleryWarningStore,
 		galleryChannelStore,
 		loadGallery,
+		refresh,
 		uploadGalleryImages,
 		refreshCreators,
 		dispose

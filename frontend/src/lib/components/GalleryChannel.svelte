@@ -2,7 +2,8 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { get } from 'svelte/store';
 	import { currentChannel, channels, serverMembers, users } from '$lib/socket';
 	import {
 		createGalleryWorkspace,
@@ -12,6 +13,7 @@
 		type GalleryItem,
 		type GalleryCreator,
 	} from '$lib/galleryStore';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	const galleryWorkspace = createGalleryWorkspace();
 	const {
 		galleryItemsStore,
@@ -20,6 +22,7 @@
 		galleryErrorStore,
 		galleryWarningStore,
 		loadGallery,
+		refresh,
 		uploadGalleryImages,
 		refreshCreators,
 	} = galleryWorkspace;
@@ -406,6 +409,20 @@
 			isUploading = false;
 		}
 	}
+
+	// What others add appears by itself; the filters, the search and an open picture stay.
+	let live: RoomWatch | undefined;
+	onMount(() => {
+		if (preview) return;
+		live = watchRoom({
+			kind: 'gallery',
+			channelId: () => effectiveChannel,
+			busy: () => isUploading || get(galleryLoadingStore),
+			look: async () => !effectiveChannel || refresh(effectiveChannel)
+		});
+		return () => live?.stop();
+	});
+	$: if (!isUploading && !isLoading) live?.settled();
 
 	onDestroy(() => {
 		stopUsers();

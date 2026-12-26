@@ -22,6 +22,7 @@
 		deletedAlbumNames,
 		isAlbumDeletedByNameSet
 	} from '$lib/albumLifecycle';
+	import { parseCodeReferences } from '$lib/codeReferences';
 	import UnfurlCard from '$lib/components/UnfurlCard.svelte';
 	import SteamJoinButton from '$lib/components/plugins/SteamJoinButton.svelte';
 	import type { MessageEntity } from '$lib/socket';
@@ -131,22 +132,9 @@
 
 	$: firstObjectEntity = findFirstObjectEntity(message.entities ?? []);
 	$: currentChannelRecord = channels.find((channel) => channel.id === currentChannel);
-	$: loreChannel = currentChannelRecord?.type === 'lore';
-	$: chatCitations = loreChannel ? parseChatCitations(messageText) : [];
+	$: chatCitations = messageText.includes('^c/') ? parseCodeReferences(messageText, channels, currentChannel ?? '') : [];
 	$: isLongReaderMessage = shouldPromoteLongMessage(message.type, messageText);
 	$: longMessageContextLabel = currentChannelRecord?.name ? `#${currentChannelRecord.name}` : $_('places.chat');
-
-	function parseChatCitations(text: string): Array<{ path: string; startLine?: number; endLine?: number; channelId: string }> {
-		const citations: Array<{ path: string; startLine?: number; endLine?: number; channelId: string }> = [];
-		const pattern = /\^c\/(?:#([^/\s]+)\/)?([^\s\])}>,;]+?)(?::(\d+)(?:-(\d+))?)?(?=\s|$)/g;
-		for (const match of text.matchAll(pattern)) {
-			const path = match[2];
-			const target = match[1] ? channels.find((channel) => channel.name === match[1] && channel.type === 'lore') : undefined;
-			if (!path || citations.some((citation) => citation.path === path && citation.channelId === (target?.id ?? currentChannel))) continue;
-			citations.push({ path, channelId: target?.id ?? currentChannel, startLine: match[3] ? Number(match[3]) : undefined, endLine: match[4] ? Number(match[4]) : undefined });
-		}
-		return citations;
-	}
 
 	// Long bodies (§7.18): a message taller than 22rem is clamped behind a quiet "Show more" on the
 	// wrapper, so the text itself is never a scroll container.
@@ -180,7 +168,7 @@
 <div class="message-content">
 	{#if chatCitations.length > 0}
 		<div class="chat-citation-list" aria-label={$_('message_content.code_citations')}>
-			{#each chatCitations as citation (citation.path)}
+			{#each chatCitations as citation (`${citation.channelId}:${citation.path}:${citation.startLine ?? ''}-${citation.endLine ?? ''}`)}
 				<LoreChatCitation path={citation.path} startLine={citation.startLine} endLine={citation.endLine} channelId={citation.channelId} />
 			{/each}
 		</div>

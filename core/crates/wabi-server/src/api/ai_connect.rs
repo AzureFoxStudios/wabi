@@ -54,6 +54,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/", post(create))
         .route("/server", get(list_server).post(create_server))
+        .route("/limits", get(limits))
         .route("/project/{channel_id}", get(list))
         .route("/{id}/review", post(review))
         .route("/{id}/allow", post(allow))
@@ -164,6 +165,11 @@ struct CreateRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateServerRequest {
     app: AiApp,
+    /// What people will call it. With one, an app can have several connections, each
+    /// an AI of its own: a dispatcher apart from the others in the same app. Without
+    /// one it is the app's first connection.
+    #[serde(default)]
+    name: Option<String>,
     origin: String,
 }
 
@@ -203,14 +209,15 @@ fn bot_name(app: AiApp, project: Option<&str>, attempt: usize) -> String {
 
 /// Make the connection for one app in one Project, or return the one it has.
 async fn create(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Json(request): Json<CreateRequest>) -> Result<Json<Value>> {
-    make(state, auth, headers, request.app, Reach::Project(request.channel_id), &request.origin).await
+    make(state, auth, headers, request.app, None, Reach::Project(request.channel_id), &request.origin).await
 }
 
 /// Make the connection for one app and the whole server, or return the one it
 /// has. A new one reaches no room: the owner lets its bot into each room with
 /// `POST /api/bot/channel-access`, like any bot.
 async fn create_server(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Json(request): Json<CreateServerRequest>) -> Result<Json<Value>> {
-    make(state, auth, headers, request.app, Reach::WholeServer, &request.origin).await
+    let name = request.name.map(|name| super::user::account_username(name.trim().trim_start_matches('@'))).transpose().map_err(AppError::BadRequest)?;
+    make(state, auth, headers, request.app, name, Reach::WholeServer, &request.origin).await
 }
 
 /// The Project a connection is asked for, or `None` for the whole server.
@@ -226,7 +233,7 @@ async fn project_for(state: &AppState, reach: &Reach) -> Result<Option<wabidb::d
 
 /// Making a connection needs the owner's password step-up (question 11): it
 /// creates a bot, and for a Project lets it in. Nobody is given the bot's key.
-async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, reach: Reach, origin: &str) -> Result<Json<Value>> {
+async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, wanted: Option<String>, reach: Reach, origin: &str) -> Result<Json<Value>> {
     if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
@@ -244,10 +251,19 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
             let _membership = membership;
             let project = project_for(&state, &reach).await?;
-            for (old, _) in state.ai_connections.reaching(&reach).await {
-                if old.app != app {
-                    continue;
+            let mut same_app: Vec<_> = state.ai_connections.reaching(&reach).await.into_iter().map(|(old, _)| old).filter(|old| old.app == app).collect();
+            if let Some(name) = &wanted {
+                // Only the one people call by this name. The app's others stay as they are.
+                for old in same_app.drain(..) {
+                    if old.origin == origin && bot_works(&state, &old).await? && bot_username(&state, &old).await?.eq_ignore_ascii_case(name) {
+                        return Ok((old, false));
+                    }
                 }
+            } else if reach == Reach::WholeServer {
+                // Never start again with a named one because the first does not work.
+                same_app.truncate(1);
+            }
+            for old in same_app {
                 let in_place = match &old.reach {
                     Reach::Project(channel) => crate::channel_access::is_member(&state, old.bot_user_id as i64, channel).await?,
                     Reach::WholeServer | Reach::OwnAi => true,
@@ -264,10 +280,14 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                 user.username.eq_ignore_ascii_case(name) || user.handle.as_deref().is_some_and(|handle| handle.eq_ignore_ascii_case(name))
             });
             let project_name = project.as_ref().map(|channel| channel.name.as_str());
-            let name = (0..50).map(|attempt| bot_name(app, project_name, attempt)).find(|name| !taken(name))
-                .ok_or_else(|| AppError::Conflict("Too many AIs with this name".into()))?;
+            let name = match wanted {
+                Some(name) if taken(&name) => return Err(AppError::Conflict("Somebody here has this name already. Please choose another".into())),
+                Some(name) => name,
+                None => (0..50).map(|attempt| bot_name(app, project_name, attempt)).find(|name| !taken(name))
+                    .ok_or_else(|| AppError::Conflict("Too many AIs with this name".into()))?,
+            };
             state.sync_name_rule().await;
-            let bot_user_id = state.wdb.create_user(&name, Some(&name), &dummy).await?;
+            let bot_user_id = state.wdb.create_user(&name, Some(&name.to_lowercase()), &dummy).await?;
             // The key itself is dropped here. Only its fingerprint is used.
             state.member_ais.forget_reused(bot_user_id);
             let (_, record) = super::bots::first_key(&state, bot_user_id).await?;
@@ -343,6 +363,14 @@ async fn list_server(State(state): State<Arc<AppState>>, auth: AuthUser) -> Resu
         out.push(row);
     }
     Ok(Json(json!({ "connections": out })))
+}
+
+/// How much of their own AI subscriptions is left, for whoever asks: nobody sees another's.
+async fn limits(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
+    if auth.is_bot || auth.is_guest {
+        return Err(AppError::Forbidden("Limits are for members".into()));
+    }
+    Ok(Json(state.ai_dispatch.limits(auth.user_id, now())))
 }
 
 async fn bot_username(state: &AppState, connection: &Connection) -> Result<String> {

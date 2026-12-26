@@ -7,8 +7,17 @@ export function settleComposerText(draft: ComposerDraft, update: {
   expectedText: string; text: string; entities: MessageEntity[];
   replyId?: string; spoiler: boolean; clearSpoiler: boolean;
 }): ComposerDraft {
-  if (draft.text !== update.expectedText) return draft;
-  return { ...draft, text: update.text, entities: update.entities,
+  // Writing that was added behind the sent text while it was on its way stays; the sent text
+  // itself goes, or it would be sent again with the next message.
+  const added = update.expectedText && draft.text.startsWith(update.expectedText)
+    ? draft.text.slice(update.expectedText.length) : '';
+  if (draft.text !== update.expectedText && !added) return draft;
+  const kept = update.text ? added : added.trimStart();
+  const shift = update.text.length + kept.length - draft.text.length;
+  const addedEntities = draft.entities
+    .filter(entity => entity.start >= draft.text.length - kept.length)
+    .map(entity => ({ ...entity, start: entity.start + shift, end: entity.end + shift }));
+  return { ...draft, text: update.text + kept, entities: [...update.entities, ...addedEntities],
     reply: draft.reply?.id === update.replyId ? null : draft.reply,
     spoiler: update.clearSpoiler && draft.spoiler === update.spoiler ? false : draft.spoiler };
 }

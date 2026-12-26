@@ -48,6 +48,9 @@ async fn on_create_thread(socket: SocketRef, data: Value, state: SioState, io: S
 
     match created {
         Ok(thread_id) => {
+            crate::socketio::spawn_channel_push(
+                state.app.clone(), channel_id.clone(), user_id, identity.username.clone(),
+            );
             let _ = socket.emit("thread-created", &json!({
                 "channelId": channel_id,
                 "threadId": thread_id,

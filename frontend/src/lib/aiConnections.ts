@@ -31,8 +31,12 @@ export function connectionLabel(project: string, url: string): string {
 	return `wabi-${slug || url.slice(-6)}`;
 }
 
-/** One AI app can hold several Wabi servers, so a whole-server connection is named after its address. */
-export const serverSetupLine = (app: string, url: string): string => setupLine(app, new URL(url).host, url);
+/**
+ * One AI app can hold several Wabi servers, so a whole-server connection is named after its address,
+ * and one with a name of its own after that too: the second would replace the first otherwise.
+ */
+export const serverSetupLine = (app: string, url: string, botName: string = app): string =>
+	setupLine(app, botName.toLowerCase() === app ? new URL(url).host : `${botName} ${new URL(url).host}`, url);
 
 /** What to run or paste. The address comes from the server, so it is quoted nowhere else. */
 export function setupLine(app: string, project: string, url: string): string {
@@ -90,12 +94,12 @@ export async function createAiConnection(input: AiRequest & { channelId: string 
  * wanted; otherwise it says what the server really saved.
  */
 export async function createServerAiConnection(
-	input: AiRequest & { rooms: string[]; isCurrent: () => boolean },
+	input: AiRequest & { name?: string; rooms: string[]; isCurrent: () => boolean },
 	deps: AiSetupDeps & Pick<BotRoomDeps, 'wait' | 'now'>,
 	text: AiSetupText
 ): Promise<{ connection: AiConnection; rooms: BotRoomSave | null }> {
 	const proven = await prove(input, deps, text);
-	const connection = await send(input.origin, '/server', { app: input.app, origin: input.origin }, proven, deps, text);
+	const connection = await send(input.origin, '/server', { app: input.app, origin: input.origin, ...(input.name ? { name: input.name } : {}) }, proven, deps, text);
 	if (!connection.botUserId || !input.rooms.length || !input.isCurrent()) return { connection, rooms: null };
 	const rooms = await saveBotRooms(
 		{ origin: input.origin, botUserId: connection.botUserId, isCurrent: input.isCurrent, add: input.rooms, remove: [], password: '' },

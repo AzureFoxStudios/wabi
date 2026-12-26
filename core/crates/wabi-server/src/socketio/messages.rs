@@ -102,8 +102,9 @@ pub async fn push_recipients(state: &AppState, channel_id: &str, sender: i64) ->
 }
 
 /// Wake the devices of a channel's members without delaying the message
-/// itself: choosing the recipients runs on its own task.
-fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, from: String) {
+/// itself: choosing the recipients runs on its own task. Chat messages by
+/// people, posts by bots and AI apps, and forum posts all come through here.
+pub fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, from: String) {
     tokio::spawn(async move {
         for recipient in push_recipients(&state, &channel_id, sender).await {
             crate::api::push::spawn_notify(

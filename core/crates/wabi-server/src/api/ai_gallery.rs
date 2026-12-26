@@ -33,8 +33,9 @@ pub(super) async fn call(
         }
     }
     let room = channel_access::require_access(&state, bot.user_id, &channel).await?;
-    if room.channel_kind != ChannelKind::Gallery {
-        return Err(AppError::BadRequest("Choose a room of kind gallery from list_rooms".into()));
+    // A project has its own Gallery tab.
+    if !matches!(room.channel_kind, ChannelKind::Gallery | ChannelKind::Planning | ChannelKind::Lore) {
+        return Err(AppError::BadRequest("Choose a room of kind gallery, planning or lore from list_rooms".into()));
     }
     let credential = bot.admit_current(&state).await?;
     if name == "list_gallery" {

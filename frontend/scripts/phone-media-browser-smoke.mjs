@@ -207,7 +207,7 @@ try {
 	assert.deepEqual(await staged.allInnerTexts(), ['b.mp4', 'a.png', ...Array.from({ length: 7 }, (_, index) => `more-${index}.png`), 'last.mp4']);
 	await picture(page, 'picked');
 	assert.equal((await messages(room.id, keeper)).length, before + 1, 'picking sends nothing');
-	await page.locator('.composer:visible .staged-cancel').click();
+	await page.locator('.composer:visible .staged-head__clear').click();
 	assert.equal(await staged.count(), 0);
 	step('pictures and videos: several, in order, removable, cancelled without a trace');
 

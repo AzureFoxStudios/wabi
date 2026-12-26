@@ -87,6 +87,8 @@ export function createForumWorkspace() {
 		if (vote.at > askedAt) return { ...post, my_vote, votes_up, votes_down, ai_votes, ai_votes_left_out, unattributed_votes };
 		return post.vote_final ? { ...post, my_vote } : post;
 	}
+	// Threads being opened right now: their posts may have been read just before a change.
+	let openingPosts = 0;
 	function clear() {
 	 generation += 1;
 	 votes.clear();
@@ -252,6 +254,7 @@ export function createForumWorkspace() {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return;
 		const askedAt = voteCount;
+		openingPosts += 1;
 		try {
 			const res = await fetchChannel(channelId,
 				`${apiBase()}/${encodeURIComponent(channelId)}/threads/${encodeURIComponent(threadId)}/posts`,
@@ -271,7 +274,44 @@ export function createForumWorkspace() {
 		} catch (err) {
 	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load posts');
+		} finally {
+			openingPosts -= 1;
 		}
+	}
+
+	/**
+	 * What others wrote since, for a page that stays open. It says nothing while it runs or
+	 * when it fails, and it steps back when the reader's own change landed in the meantime;
+	 * it then answers false, because another look is still due.
+	 */
+	async function refresh(channelId: string): Promise<boolean> {
+		const isCurrent = capture(channelId);
+		if (!isCurrent()) return true;
+		if (get(forumLoading) || openingPosts > 0) return false;
+		const askedAt = voteCount;
+		const read = async (path: string, field: string): Promise<ForumPost[] | null> => {
+			const res = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/threads${path}`, { headers: headers() });
+			if (!res.ok) return null;
+			const rows = (await res.json())[field];
+			return Array.isArray(rows) ? rows.map((row: Record<string, unknown>) => withVotes(mapForumPost(row), askedAt)) : null;
+		};
+		const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+		try {
+			const shownThreads = get(forumThreads);
+			const threads = await read('', 'threads');
+			if (!isCurrent()) return false;
+			const steppedBack = threads !== null && get(forumThreads) !== shownThreads;
+			if (threads && !steppedBack && !same(threads, shownThreads)) forumThreads.set(threads);
+
+			const open = get(forumThreads).find((thread) => thread.post_id === get(forumSelectedThreadId))?.thread_id;
+			const shownPosts = open ? get(forumPostsByThread).get(open) : undefined;
+			if (!open || !shownPosts) return !steppedBack && openingPosts === 0;
+			const posts = await read(`/${encodeURIComponent(open)}/posts`, 'posts');
+			if (!isCurrent() || (posts && get(forumPostsByThread).get(open) !== shownPosts)) return false;
+			if (posts && !same(posts, shownPosts)) forumPostsByThread.update((map) => new Map(map).set(open, posts));
+			return !steppedBack;
+		} catch { /* The next look tries again. What is on the page stays. */ }
+		return true;
 	}
 
 	async function createThread(
@@ -301,7 +341,8 @@ export function createForumWorkspace() {
 			// but never write the result into a retired view.
 			if (!isCurrent()) return post;
 			forumError.set(null);
-			forumThreads.update((ts) => [post, ...ts]);
+			// A refresh may have brought it already.
+			forumThreads.update((ts) => [post, ...ts.filter((t) => t.post_id !== post.post_id)]);
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
@@ -337,7 +378,7 @@ export function createForumWorkspace() {
 			forumPostsByThread.update((map) => {
 				const next = new Map(map);
 				const existing = next.get(threadId) || [];
-				next.set(threadId, [...existing, post]);
+				next.set(threadId, [...existing.filter((p) => p.post_id !== post.post_id), post]);
 				return next;
 			});
 			return post;
@@ -538,7 +579,7 @@ export function createForumWorkspace() {
 		return '';
 	}
 
-	return { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumCategory, findAuthor, formatForumTime, getDefaultCategories, categorizeThread, tagClass, dispose };
+	return { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumCategory, findAuthor, formatForumTime, getDefaultCategories, categorizeThread, tagClass, dispose };
 }
 
 // Compatibility facade for non-view callers and pure presentation helpers.

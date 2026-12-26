@@ -868,6 +868,12 @@ async fn store_bot_post(
         }));
     }
 
+    // An answer by an AI wakes the devices of members who switched this room
+    // on, exactly as a message by a person does.
+    crate::socketio::spawn_channel_push(
+        state.clone(), req.channel_id.clone(), auth.user_id, sender_username.clone(),
+    );
+
     // Broadcast to all connected socket clients in the channel.
     let msg_payload = json!({
         "channelId": &req.channel_id,
@@ -1244,6 +1250,9 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
 /// private chat that takes posts without a call is that of an AI with the member
 /// it works for, which does not come here.
 ///
+/// After a call, the same person's next messages count too
+/// (`bot_policy::follows_a_call`); an AI has to call each time.
+///
 /// A registered member's message is a call. A guest's never is, nor is one
 /// whose author is gone or cannot write in the room any more; a bot with the exception could still answer a guest by
 /// posting without `replyTo`. Another bot's message is a call only where
@@ -1341,8 +1350,24 @@ async fn require_trigger<'a>(
         .get_user(bot_user_id)
         .await?
         .ok_or_else(|| AppError::Forbidden("Bot account is unavailable".into()))?;
+    let names: Vec<&str> = std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref()).collect();
     if !is_called(&bot, &trigger.content) {
-        return refuse("The trigger message does not @-mention this bot");
+        if by_bot {
+            return refuse("The trigger message does not @-mention this bot");
+        }
+        let mut said = state.wdb.list_messages_typed(channel_id, crate::bot_policy::FOLLOW_UP_LOOKBACK).await?;
+        // Messages of one moment keep the order they were stored in.
+        said.sort_by_key(|message| std::cmp::Reverse((message.created_at_micros, message.commit_seq)));
+        let said = said
+            .iter()
+            .skip_while(|message| message.message_id != trigger.message_id)
+            .filter(|message| message.author_user_id == trigger.author_user_id
+                && !message.is_deleted
+                && !crate::ai_spaces::is_hidden(hidden_before, message.created_at_micros))
+            .map(|message| (message.created_at_micros, message.content.as_str()));
+        if !crate::bot_policy::follows_a_call(said, &names) {
+            return refuse("The trigger message does not @-mention this bot, and does not follow a message by the same person that does (5 minutes at most between their messages)");
+        }
     }
     Ok(match limited {
         None => Call::Person { message: reply_to, at, limits },

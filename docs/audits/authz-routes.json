@@ -585,6 +585,13 @@
   },
   {
    "method": "GET",
+   "path": "/ai-connections/limits",
+   "handler": "limits",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/ai-connections/project/{channel_id}",
    "handler": "list",
    "source": "core/crates/wabi-server/src/api/ai_connect.rs",

@@ -123,7 +123,7 @@ try {
 
 	assert.match((await client.rpc('initialize', { protocolVersion: '2025-06-18' })).result.instructions, /list_rooms first/);
 	const tools = (await client.rpc('tools/list')).result.tools.map((tool) => tool.name);
-	assert.equal(tools.length, 23, tools.join(' '));
+	assert.equal(tools.length, 28, tools.join(' '));
 	for (const name of ['list_rooms', 'list_gallery', 'prepare_gallery_image', 'publish_gallery_image']) assert(tools.includes(name), name);
 	const listed = await client.tool('list_rooms');
 	assert.deepEqual(listed.items.map((item) => item.name), ['Garden club', 'Kitchen table', 'Recipes']);
@@ -133,8 +133,8 @@ try {
 	await client.tool('create_wiki', { roomId, title: 'Soil', body: 'Clay' });
 	const thread = await client.tool('create_thread', { roomId: room.Recipes, title: 'Bean soup', body: 'Soak overnight' });
 	assert.equal((await client.tool('read_thread', { roomId: room.Recipes, threadId: thread.threadId })).title, 'Bean soup');
-	const said = await api('/api/messages', member.accessToken, { channel_id: room['Kitchen table'], content: '@codex what is for dinner?' });
 	const plain = await api('/api/messages', member.accessToken, { channel_id: room['Kitchen table'], content: 'just us talking' });
+	const said = await api('/api/messages', member.accessToken, { channel_id: room['Kitchen table'], content: '@codex what is for dinner?' });
 	assert.match((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: plain.id, text: 'Hi' })).refused, /@-mention/);
 	assert((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: said.id, text: 'Bean soup' })).messageId);
 	ok('one sign-in works on cards, a wiki page, a forum thread and an answer in chat, in three rooms');
@@ -252,7 +252,7 @@ try {
 	assert.equal(await fits(page), true);
 	await panel.getByRole('button', { name: 'Codex', exact: true }).click();
 	await panel.getByRole('button', { name: 'Remove', exact: true }).click();
-	await panel.getByRole('button', { name: 'Remove Codex for everyone' }).click();
+	await panel.getByRole('button', { name: 'Remove @codex for everyone' }).click();
 	await panel.getByRole('button', { name: 'Create invite' }).waitFor();
 	assert.equal((await client.rpc('ping')).status, 404);
 	ok('removing it ends access');

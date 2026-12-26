@@ -373,7 +373,8 @@ The AI starts with `list_rooms`. Every other tool takes a `roomId` from that lis
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 
 A bot speaks in chat only as an answer: to a person's message, in the same room, at
-most 15 minutes old, that calls the bot by @-mention. Since it
+most 15 minutes old, that calls the bot by @-mention, or that the same person wrote after
+such a call, with no pause over 5 minutes and nobody else called since. Since it
 came into `main` on 24 December 2026 a guest's message no longer calls it,
 and in a room marked as an AI space another AI can call it too, within the
 owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). It answers one message once; since 25 December 2026

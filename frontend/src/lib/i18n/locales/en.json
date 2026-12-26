@@ -339,6 +339,10 @@
       "announcement_staff_only": "Only moderators and above post in this announcement channel. You can read and react."
     },
     "mentions": {
+      "menu_w": "Wiki pages",
+      "menu_f": "Forum threads",
+      "menu_g": "Gallery pictures",
+      "menu_c": "Project files",
       "kind_mention": "Mention",
       "kind_user": "User"
     },
@@ -2943,7 +2947,7 @@
     "files_added": "Files are added to the chosen album and posted to chat.",
     "name_shows": "This name shows up in chat and in the Albums tab.",
     "spoiler_channel": "Spoiler channel",
-    "mark_spoiler_aria": "Mark uploads as spoiler",
+    "remove_all": "Remove all",
     "pause_file": "Pause {name}"
   },
   "profile_art": {
@@ -6511,7 +6515,6 @@
   },
   "chat_composer": {
     "send_cooldown": "Sending paused for a moment. Your message is still here.",
-    "send_selected_media": "Send selected media",
     "create_payment_request": "Create payment request",
     "empty_after_processing": "Message is empty after processing.",
     "command_not_sent": "Command was not sent. Try again.",
@@ -6986,6 +6989,7 @@
     "err_load": "Could not load the AI connections."
   },
   "pw": {
+    "settings": "Project settings",
     "channel_bar": "Channel title and views",
     "aria": "Project workspace",
     "choose": "Choose project",
@@ -7400,6 +7404,11 @@
     "estimate": "{hours}h · human estimate",
     "aria_plan": "Shared project plan",
     "refresh": "Refresh board",
+    "one_new_card": "1 new card",
+    "new_cards": "{n} new cards",
+    "preview_card": "{title} · {column} · Created by {name}",
+    "queue_keys": "Use the arrow keys to browse, Enter to open, Escape to return to the board, or Delete to dismiss the stack.",
+    "dismiss_queue": "Dismiss new cards",
     "new_card": "New card",
     "on_board": "on the board",
     "percent_complete": "{p}% complete",
@@ -9385,6 +9394,11 @@
     "unsure": "The server did not answer, so this may or may not be saved. Look at the state above before you try again."
   },
   "server_ai": {
+    "which_one": "Your {app} connections",
+    "add_named": "Add one with its own name",
+    "name": "Its name",
+    "name_optional": "Its name (optional)",
+    "name_why": "People call it with this name after an @. Give an AI its own connection when it should be told apart from others in the same app, such as one that hands out work.",
     "title": "Connect an AI to this server",
     "owner_only": "Only the server owner can connect an AI to the whole server.",
     "loading": "Loading…",
@@ -10375,5 +10389,18 @@
   },
   "hub": {
     "your_settings": "Your settings"
+  },
+  "ai_limits": {
+    "apart": "These belong to the AIs on your computer. An AI that runs elsewhere, such as in ChatGPT, has its own separate limit, which Wabi cannot see.",
+    "title": "What is left of your AI subscriptions",
+    "week": "Week",
+    "hours": "{hours} hours",
+    "left": "{percent}% left",
+    "resets": "starts anew {time}",
+    "seen": "seen {time}",
+    "unknown": "Started anew; not checked since",
+    "none": "Nothing reported yet. The T3 bridge on your computer reports it.",
+    "away": "Your computer is not connected now. These are the last numbers it sent.",
+    "unread": "This could not be loaded."
   }
 }

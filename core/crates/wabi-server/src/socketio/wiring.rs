@@ -39,6 +39,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         .build_layer();
     // Keep a direct handle for HTTP routes that must broadcast immediately.
     app_for_broadcast.set_socket_io(io.clone());
+    announce_room_changes(&app_for_broadcast);
 
     // Layers run outermost first: authorize_socket_connect, then the
     // middleware that installs every handler, both before the library inserts

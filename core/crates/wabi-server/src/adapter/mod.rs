@@ -41,6 +41,7 @@ mod message_writes;
 mod messages_page;
 pub(crate) mod project_tasks;
 pub(crate) mod project_runs;
+pub(crate) mod room_changes;
 pub(crate) mod wiki_checks;
 
 pub use project_tasks::ProjectTaskFields;
@@ -70,6 +71,7 @@ pub struct WdbAdapter {
     /// Per room, the earliest date something new may get (`now_in`).
     clock_floor: std::sync::OnceLock<ClockFloor>,
     pub(crate) upload_writes: crate::upload_uses::UploadWrites,
+    room_changes: std::sync::RwLock<Option<tokio::sync::mpsc::UnboundedSender<room_changes::RoomChange>>>,
 }
 
 type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
@@ -216,6 +218,7 @@ impl WdbAdapter {
             album_item_write: Default::default(),
             clock_floor: std::sync::OnceLock::new(),
             upload_writes: Default::default(),
+            room_changes: std::sync::RwLock::new(None),
         })
     }
 
@@ -490,6 +493,8 @@ impl WdbAdapter {
         room_owner_precondition: Option<RoomOwnerPrecondition>,
     ) -> Result<u64> {
         let event_type_owned = event_type.to_string();
+        // The room, not the stream: an album's stream is not its room's id.
+        let room_id = room_owner_precondition.as_ref().map(|room| room.channel_id.clone());
         let stream_id_for_cmd = stream_id.clone();
         let plaintext_for_cmd = plaintext;
         // Held until the write is saved, so a delete that is closing one of the
@@ -528,6 +533,7 @@ impl WdbAdapter {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
         let outcome = outcome?;
+        self.note_room_change(event_type, room_id.as_deref());
         Ok(outcome.commit_seq)
     }
 

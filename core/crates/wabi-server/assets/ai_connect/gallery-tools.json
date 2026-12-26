@@ -35,7 +35,7 @@
   },
   {
     "name": "prepare_gallery_image",
-    "description": "Step 1 of 2 for putting an image file from your computer in a Gallery room: PNG, JPEG, GIF or WebP, at most 10 MB. You need to be able to send an HTTP request yourself. Give the file’s real name, size in bytes and media type. Then send the bytes to chunkUrl with the offset at its end, 0 for the first part: curl -X PUT -H \"x-upload-token: UPLOAD_TOKEN\" -H \"content-type: application/octet-stream\" --data-binary @FILE \"CHUNK_URL0\". Please use curl, because a proxy before the server may refuse the default client of Python. A file larger than chunkBytes goes in parts of that size, each at the uploadedBytes of the answer before. Then call publish_gallery_image. Keep the upload token out of chat.",
+    "description": "Step 1 of 2 for putting an image file from your computer in a Gallery room or the Gallery tab of a project (kind planning or lore): PNG, JPEG, GIF or WebP, at most 10 MB. You need to be able to send an HTTP request yourself. Give the file’s real name, size in bytes and media type. Then send the bytes to chunkUrl with the offset at its end, 0 for the first part: curl -X PUT -H \"x-upload-token: UPLOAD_TOKEN\" -H \"content-type: application/octet-stream\" --data-binary @FILE \"CHUNK_URL0\". Please use curl, because a proxy before the server may refuse the default client of Python. A file larger than chunkBytes goes in parts of that size, each at the uploadedBytes of the answer before. Then call publish_gallery_image. Keep the upload token out of chat.",
     "inputSchema": {
       "type": "object",
       "properties": {

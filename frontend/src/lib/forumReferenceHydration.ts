@@ -1,7 +1,7 @@
 import {forumReferenceEntities} from './forumReferences';
 import type {ObjectRefRecord} from './objectRefRegistry';
 export interface ReferenceSource {load():Promise<ObjectRefRecord[]>;dispose():void}
-export interface ReferenceSourceDescriptor {id:string;prefix:'w'|'g';create():ReferenceSource}
+export interface ReferenceSourceDescriptor {id:string;prefix:'w'|'g'|'f';create():ReferenceSource}
 /** One reader owns its requests; repeated rendering coalesces and scope changes retire them. */
 export function createReferenceHydrator(context:()=>string,register:(record:ObjectRefRecord)=>void) {
  let scope=context(),alive=true;

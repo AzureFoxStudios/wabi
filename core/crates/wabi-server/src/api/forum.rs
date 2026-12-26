@@ -159,6 +159,9 @@ pub(super) async fn create_thread(
             .ok_or_else(|| {
                 AppError::Internal("thread created but not found in projection".into())
             })?;
+        crate::socketio::spawn_channel_push(
+            state.clone(), channel_id.clone(), auth.user_id, auth.username.clone(),
+        );
         Ok(Json(forum_votes::view(&state, &auth, post).await?))
     }).await
 }
@@ -230,6 +233,9 @@ pub(super) async fn create_post(
             .ok_or_else(|| {
                 AppError::Internal("post created but not found in projection".into())
             })?;
+        crate::socketio::spawn_channel_push(
+            state.clone(), channel_id.clone(), auth.user_id, auth.username.clone(),
+        );
         Ok(Json(forum_votes::view(&state, &auth, post).await?))
     }).await
 }

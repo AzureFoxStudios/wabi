@@ -378,7 +378,13 @@
 			void refreshLoreCapability();
 		};
 		window.addEventListener('wabi:create-channel', onCreateChannelRequest);
-		return () => { document.removeEventListener('pointerdown', onPtr); document.removeEventListener('keydown', onKey); document.removeEventListener('scroll', onScroll, true); window.removeEventListener('wabi:create-channel', onCreateChannelRequest); };
+		// The settings button of a project page.
+		const onChannelSettingsRequest = (e: Event) => {
+			const channel = $channels.find((entry) => entry.id === (e as CustomEvent).detail?.channelId);
+			if (channel) handleOpenChannelSettings(channel);
+		};
+		window.addEventListener('wabi:channel-settings', onChannelSettingsRequest);
+		return () => { document.removeEventListener('pointerdown', onPtr); document.removeEventListener('keydown', onKey); document.removeEventListener('scroll', onScroll, true); window.removeEventListener('wabi:create-channel', onCreateChannelRequest); window.removeEventListener('wabi:channel-settings', onChannelSettingsRequest); };
 	});
 	onDestroy(() => {
 		if (voiceDurationTicker) { clearInterval(voiceDurationTicker); voiceDurationTicker = null; }

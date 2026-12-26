@@ -62,6 +62,20 @@ describe('composer handoff settlement', () => {
     expect(settleComposerText({ ...changed, text: 'message' }, update).reply?.id).toBe('new-reply');
   });
 
+  test('writing added while the message is on its way stays without the sent text', () => {
+    const mention = { type: 'mention', start: 8, end: 12 } as unknown as ComposerDraft['entities'][number];
+    const typing = { ...draft('message @ann hi'), entities: [mention] };
+    const update = { expectedText: 'message', text: '', entities: [], spoiler: false, clearSpoiler: false };
+    const settled = settleComposerText(typing, update);
+    expect(settled.text).toBe('@ann hi');
+    expect(settled.entities).toMatchObject([{ start: 0, end: 4 }]);
+    // A long message in parts: the rest that still has to go stays in front of the new writing.
+    const first = settleComposerText(draft('one two and more'), { ...update, expectedText: 'one two', text: 'two' });
+    expect(first.text).toBe('two and more');
+    expect(settleComposerText(first, { ...update, expectedText: 'two' }).text).toBe('and more');
+    expect(settleComposerText(draft('only new'), { ...update, expectedText: '' }).text).toBe('only new');
+  });
+
   test('enqueue rejection is a handled failure with the draft retained', async () => {
     let accepted = false;
     expect(await sendComposerBatch({ payloads: ['one'], canContinue: () => true,
