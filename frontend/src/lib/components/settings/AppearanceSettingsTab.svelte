@@ -11,6 +11,7 @@
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import UiSizeRow from './UiSizeRow.svelte';
 	import { profileAppearance, profileOsReducedMotion, setProfileAppearance, type ProfileAppearance } from '$lib/profileAppearance';
 	import { themeStore } from '$lib/theme/themeStore';
 	import { THEMES, getThemeById } from '$lib/theme/themes';
@@ -300,6 +301,7 @@
 <section class="settings-block" aria-labelledby="appearance-reading-title">
 	<h3 class="settings-block__title" id="appearance-reading-title">{$t('settings.appearance.reading')}</h3>
 	<div class="w-srows">
+		<UiSizeRow />
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="appearance-text-size">{$t('settings.appearance.text_size')}</p>

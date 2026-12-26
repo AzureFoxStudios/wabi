@@ -233,7 +233,7 @@ describe('tablet bands (§8.13)', () => {
 		const states = read('./layoutStoreStates.ts');
 		expect(states).toContain("export const isMobile = mediaFlag('(max-width: 768px)');");
 		expect(states).toContain("export const isNavRail = mediaFlag('(min-width: 600px) and (max-width: 768px)');");
-		expect(states).toContain("export const isCompactShell = mediaFlag('(min-width: 768.02px) and (max-width: 1023.98px)');");
+		expect(states).toContain("export const isCompactShell = roomFlag(768.02, 1023.98);");
 		// The sidebar draws the band's tier; it never rewrites the synced width to get there.
 		const sidebar = read('./components/ChannelSidebar.svelte');
 		expect(sidebar).toContain('$: widthTier = (!$layoutStore.isMobile && $compactShellTier) || sidebarWidthTier(sidebarWidth, $layoutStore.isMobile);');

@@ -5,7 +5,7 @@
  *   /appearance [-look]               a theme, or a moving background no theme shares a name with
  *   /appearance -background <name>    only the moving background ("none" stops it)
  *   /font [13…22]                     the size of message text in pixels
- *   /ui size [-small … -xxbig]        the same setting by name, or as a percentage
+ *   /ui size [-small … -xxbig]        everything: buttons, icons, spacing and text, by name or percentage
  *
  * This file only reads what was typed and lists the choices. settingsCommandRun.ts carries it out.
  * The composer asks here before anything is sent: nothing typed as one of these may leave the
@@ -22,6 +22,7 @@ export type SettingsCommand =
 	| { kind: 'theme'; id: string; name: string }
 	| { kind: 'background'; id: string; name: string }
 	| { kind: 'size'; scale: number; words: 'pixels' | 'percent' }
+	| { kind: 'interface'; size: number }
 	| { kind: 'problem'; problem: 'page' | 'look' | 'background' | 'pixels' | 'size'; typed: string };
 
 type Verb = 'settings' | 'appearance' | 'font' | 'ui';
@@ -121,12 +122,13 @@ export function readSettingsCommand(input: string): SettingsCommand | null {
 	const size = (pixels ? typed : typed.replace(/^size(?!\p{L})[\s-]*/iu, '')).toLowerCase().replace(/\s+/g, '');
 	if (!size) return { kind: 'open', tab: 'appearance' };
 	const byName = SIZE_WORDS[plain(size)];
-	if (byName) return { kind: 'size', scale: byName, words };
+	const sized = (scale: number): SettingsCommand => (pixels ? { kind: 'size', scale, words } : { kind: 'interface', size: scale });
+	if (byName) return sized(byName);
 	const number = /^(\d+(?:[.,]\d+)?)(px|%)?$/.exec(size);
 	const amount = number ? Number(number[1].replace(',', '.')) : NaN;
 	const scale = number && (number[2] ? number[2] === 'px' : pixels) ? amount / CHAT_TEXT_PX : amount / 100;
 	return scale >= MIN_INTERFACE_SCALE && scale <= MAX_INTERFACE_SCALE
-		? { kind: 'size', scale, words }
+		? sized(scale)
 		: { kind: 'problem', problem: words === 'pixels' ? 'pixels' : 'size', typed };
 }
 
@@ -170,5 +172,5 @@ export function settingsCommandChoices(input: string): Command[] | null {
 	const size = 'size'.startsWith(word) ? '' : word.replace(/^size/, '');
 	return Object.entries(SIZES)
 		.filter(([name]) => name.startsWith(size))
-		.map(([name, scale]) => row(`-${name}`, `All text at ${Math.round(scale * 100)}%`, 'ui size'));
+		.map(([name, scale]) => row(`-${name}`, `Everything at ${Math.round(scale * 100)}%`, 'ui size'));
 }

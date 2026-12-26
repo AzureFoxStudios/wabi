@@ -13,7 +13,7 @@ describe('what was typed', () => {
 		expect(read('/settings')).toEqual({ kind: 'open', tab: null });
 		expect(read('/appearance -joker')).toEqual({ kind: 'theme', id: 'joker', name: 'Joker' });
 		expect(read('/font 16')).toEqual({ kind: 'size', scale: 16 / 15, words: 'pixels' });
-		expect(read('/UI size -XBig')).toEqual({ kind: 'size', scale: 1.25, words: 'percent' });
+		expect(read('/UI size -XBig')).toEqual({ kind: 'interface', size: 1.25 });
 	});
 
 	test('/appearance alone opens Appearance, and /settings takes a page', () => {
@@ -36,7 +36,7 @@ describe('what was typed', () => {
 	});
 
 	test('sizes stay inside what Settings allows', () => {
-		const size = (input: string) => { const command = read(input); return command?.kind === 'size' ? command.scale : command?.kind === 'problem' ? command.problem : command; };
+		const size = (input: string) => { const command = read(input); return command?.kind === 'size' ? command.scale : command?.kind === 'interface' ? command.size : command?.kind === 'problem' ? command.problem : command; };
 		expect(size('/font 13')).toBeCloseTo(13 / 15);
 		expect(size('/font 22px')).toBeCloseTo(22 / 15);
 		expect(size('/font16')).toBeCloseTo(16 / 15);

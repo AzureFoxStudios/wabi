@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { doorMessages, firstVisitChunks } from './scripts/first-visit-build';
+import { uiSizeCss } from './scripts/ui-size-css';
 
 const clientVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const candidateRevision = process.env.WABI_SOURCE_REVISION ?? '';
@@ -65,6 +66,7 @@ function workspaceBundleEvidence(kind: 'bundle' | 'worker'): Plugin {
 
 export default defineConfig({
 	resolve: { alias: { '@wabi/workspace-sheets': workspaceEntry('sheets'), '@wabi/workspace-present': workspaceEntry('present') } },
+	css: { postcss: { plugins: [uiSizeCss] } },
 	worker: { format: 'es', plugins: () => [workspaceBundleEvidence('worker')] },
 	// Tauri requires specific builder config
 	build: {

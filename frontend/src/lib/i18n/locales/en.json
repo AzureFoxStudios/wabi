@@ -6528,7 +6528,14 @@
     "pictures_left_out": "A message takes {max} pictures. {count, plural, one {One picture was} other {# pictures were}} left out.",
     "reference_too_long": "The reference does not fit after the text in the message box. Send or shorten that first."
   },
+  "ui_size": {
+    "label": "Interface size",
+    "hint": "Makes everything in Wabi larger or smaller: buttons, icons, spacing and text.",
+    "held_back": "This screen has room for {fits}%, so only the text grows past that."
+  },
   "settings_cmd": {
+    "interface_set": "Everything is now at {size}%.",
+    "interface_held_back": "Text is now at {size}%. This screen has room for the rest at {fits}%.",
     "on": "{name} is on.",
     "already_on": "{name} is already on.",
     "background_on": "The {name} background is on.",

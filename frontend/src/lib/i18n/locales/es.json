@@ -6528,7 +6528,14 @@
     "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}.",
     "reference_too_long": "La referencia no cabe después del texto del cuadro de mensaje. Envíalo o acórtalo antes."
   },
+  "ui_size": {
+    "label": "Tamaño de la interfaz",
+    "hint": "Agranda o reduce todo en Wabi: botones, iconos, espacios y texto.",
+    "held_back": "En esta pantalla cabe hasta el {fits} %; a partir de ahí solo crece el texto."
+  },
   "settings_cmd": {
+    "interface_set": "Todo está ahora al {size} %.",
+    "interface_held_back": "El texto está ahora al {size} %. En esta pantalla, lo demás cabe al {fits} %.",
     "on": "{name} está activado.",
     "already_on": "{name} ya está activado.",
     "background_on": "El fondo {name} está activado.",
