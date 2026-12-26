@@ -6529,6 +6529,15 @@
     "reference_too_long": "ข้อมูลอ้างอิงยาวเกินกว่าจะต่อท้ายข้อความในกล่องได้ ส่งหรือย่อข้อความนั้นก่อน"
   },
   "settings_cmd": {
+    "set": "{setting}: {choice}",
+    "already_set": "ตั้งไว้แล้ว {setting}: {choice}",
+    "unknown_choice": "“{name}” ไม่ใช่ตัวเลือกของ {command} เลือกจาก: {choices}",
+    "not_in_call": "คุณไม่ได้อยู่ในสาย จึงไม่มีไมโครโฟนให้เปิดหรือปิด",
+    "mentions": "การกล่าวถึง",
+    "mentions_all": "ทั้งหมด",
+    "mentions_no_everyone": "ไม่รวม @everyone, @here และ @all",
+    "mentions_no_roles": "ไม่รวมการกล่าวถึงบทบาท",
+    "mentions_only_me": "เฉพาะเมื่อเอ่ยชื่อคุณ",
     "on": "เปิดใช้ {name} แล้ว",
     "already_on": "ใช้ {name} อยู่แล้ว",
     "background_on": "เปิดพื้นหลัง {name} แล้ว",

@@ -1,11 +1,12 @@
 /**
- * The chat commands that change how Wabi looks on this device:
+ * The chat commands that open Settings or change one of them:
  *
  *   /settings [page]                  opens Settings
  *   /appearance [-look]               a theme, or a moving background no theme shares a name with
  *   /appearance -background <name>    only the moving background ("none" stops it)
  *   /font [13…22]                     the size of message text in pixels
  *   /ui size [-small … -xxbig]        the same setting by name, or as a percentage
+ *   /density -compact, /sound 40 …    the settings in quickSettings.ts
  *
  * This file only reads what was typed and lists the choices. settingsCommandRun.ts carries it out.
  * The composer asks here before anything is sent: nothing typed as one of these may leave the
@@ -16,15 +17,22 @@ import { ACCESSIBILITY_TEXT_SIZES, SETTINGS_PAGES, type SettingsTab } from '$lib
 import { themeCharacterWord, themePickerGroups } from '$lib/theme/themePicker';
 import { THEMES } from '$lib/theme/themes';
 import type { Command } from '$lib/commands';
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
+import { QUICK_SETTINGS, QUICK_WORDS, quickSetting, type QuickChoice, type QuickVerb } from './quickSettings';
 
 export type SettingsCommand =
 	| { kind: 'open'; tab: SettingsTab | null }
 	| { kind: 'theme'; id: string; name: string }
 	| { kind: 'background'; id: string; name: string }
 	| { kind: 'size'; scale: number; words: 'pixels' | 'percent' }
-	| { kind: 'problem'; problem: 'page' | 'look' | 'background' | 'pixels' | 'size'; typed: string };
+	| { kind: 'quick'; verb: QuickVerb; value: string; choice: QuickChoice }
+	| { kind: 'quick'; verb: QuickVerb; value: string; choice: null }
+	| { kind: 'problem'; problem: 'page' | 'look' | 'background' | 'pixels' | 'size'; typed: string }
+	| { kind: 'problem'; problem: 'quick'; typed: string; verb: QuickVerb };
 
-type Verb = 'settings' | 'appearance' | 'font' | 'ui';
+type OwnVerb = 'settings' | 'appearance' | 'font' | 'ui';
+type Verb = OwnVerb | QuickVerb;
 
 /** Message text at 100% (`--w-t-chat` in typography.css). */
 export const CHAT_TEXT_PX = 15;
@@ -59,9 +67,13 @@ const SIZE_WORDS: Record<string, number> = {
 };
 
 /** Common misspellings of "appearance" count as it: in a direct message they would be sent as text. */
-const VERBS: Record<string, Verb> = { settings: 'settings', appearance: 'appearance', appearence: 'appearance', apperance: 'appearance', font: 'font', ui: 'ui' };
+const VERBS: Record<string, Verb> = {
+	settings: 'settings', appearance: 'appearance', appearence: 'appearance', apperance: 'appearance', theme: 'appearance', font: 'font', ui: 'ui',
+	...Object.fromEntries((Object.keys(QUICK_SETTINGS) as QuickVerb[]).flatMap((verb) => [verb, ...(quickSetting(verb).also ?? [])].map((word) => [word, verb]))),
+	...Object.fromEntries(Object.entries(QUICK_WORDS).map(([word, { verb }]) => [word, verb]))
+};
 /** "/font16" counts too. "/settings/page" and "/fonts" are something else. */
-const TYPED = new RegExp(`^\\s*/(?:(${Object.keys(VERBS).join('|')})(?![\\p{L}\\p{N}_/])|(font)(?=\\d))([^]*)$`, 'iu');
+const TYPED = new RegExp(`^\\s*/(?:(${Object.keys(VERBS).join('|')})(?![\\p{L}\\p{N}_/])|(font|sound|ringtone)(?=\\d))([^]*)$`, 'iu');
 
 /** "The Spire", "-the-spire" and "THESPIRE" are one name. */
 const plain = (text: string) => text.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -76,9 +88,25 @@ const ownBackgrounds = BACKGROUNDS.filter((item) => !named(themes, plain(item.na
 /** The desktop app's page exists only there. Settings itself turns away whoever may not open Admin or My AI. */
 const pages = Object.values(SETTINGS_PAGES).filter((page) => !page.desktopOnly);
 
-function split(input: string): { verb: Verb; typed: string } | null {
+function split(input: string): { verb: Verb; typed: string; word: string } | null {
 	const match = TYPED.exec(input);
-	return match ? { verb: VERBS[(match[1] ?? match[2]).toLowerCase()], typed: match[3] } : null;
+	const word = match ? (match[1] ?? match[2]).toLowerCase() : '';
+	return match ? { verb: VERBS[word], typed: match[3], word } : null;
+}
+
+const isQuick = (verb: Verb): verb is QuickVerb => Object.hasOwn(QUICK_SETTINGS, verb);
+
+function readQuick(verb: QuickVerb, typed: string): SettingsCommand {
+	const setting = quickSetting(verb);
+	const word = plain(typed);
+	if (!word) return { kind: 'open', tab: setting.page };
+	const choice = setting.choices().find((item) => [item.name, ...(item.also ?? [])].some((name) => plain(name) === word));
+	if (choice) return { kind: 'quick', verb, value: choice.value, choice };
+	if (setting.volume) {
+		const amount = word === 'off' ? 0 : /^\d{1,3}\s*%?$/.test(typed) ? parseInt(typed, 10) : NaN;
+		if (amount <= 100) return { kind: 'quick', verb, value: String(amount), choice: null };
+	}
+	return { kind: 'problem', problem: 'quick', typed, verb };
 }
 
 /** What follows "-background", or null when that word is not there yet. */
@@ -95,6 +123,11 @@ export function readSettingsCommand(input: string): SettingsCommand | null {
 	if (!read) return null;
 	const typed = read.typed.trim().replace(/^-+\s*/, '');
 	const word = plain(typed);
+
+	// "/mute" says it all; "/mute sam" is about somebody else, so it does not touch this microphone.
+	const said = QUICK_WORDS[read.word];
+	if (said) return word ? { kind: 'problem', problem: 'quick', typed, verb: said.verb } : readQuick(said.verb, said.value);
+	if (isQuick(read.verb)) return readQuick(read.verb, typed);
 
 	if (read.verb === 'settings') {
 		if (!word) return { kind: 'open', tab: null };
@@ -136,7 +169,7 @@ export function readSettingsCommand(input: string): SettingsCommand | null {
  */
 export function settingsCommandIsComplete(input: string): boolean {
 	const command = readSettingsCommand(input);
-	return command !== null && (command.kind !== 'problem' || (/\d/.test(command.typed) && (command.problem === 'pixels' || command.problem === 'size')));
+	return command !== null && (command.kind !== 'problem' || (/\d/.test(command.typed) && (command.problem === 'pixels' || command.problem === 'size' || (command.problem === 'quick' && Boolean(quickSetting(command.verb).volume)))));
 }
 
 /** The choices for the part after the command's name; null when that part has not been started. */
@@ -145,7 +178,21 @@ export function settingsCommandChoices(input: string): Command[] | null {
 	if (!read || !read.typed) return null;
 	const word = plain(read.typed);
 	const starts = (...names: string[]) => names.some((name) => plain(name).startsWith(word) || name.split(/[\s&-]+/).some((part) => plain(part).startsWith(word)));
-	const row = (choice: string, description: string, before: string = read.verb): Command => ({ name: `${before} ${choice}`, usage: '', description, choice });
+	const row = (choice: string, description: string, before: string = read.verb): Command => ({ name: `${before} ${choice}`, usage: '', description, choice, runs: true });
+
+	if (QUICK_WORDS[read.word]) return [];
+	if (isQuick(read.verb)) {
+		const setting = quickSetting(read.verb);
+		const t = get(_);
+		return [
+			...setting.choices()
+				.filter((item) => starts(item.name) || (word && (item.also ?? []).some((name) => plain(name).startsWith(word))))
+				.map((item) => row(`-${item.name}`, `${t(setting.label)} · ${item.text ?? t(item.label ?? '')}`)),
+			...(setting.volume ? [0, 25, 50, 75, 100] : [])
+				.filter((amount) => String(amount).startsWith(word))
+				.map((amount) => row(String(amount), `${t(setting.volume?.label ?? '')} · ${amount}%`))
+		];
+	}
 
 	if (read.verb === 'settings') return pages.filter((page) => !page.adminOnly && !page.keeperOnly && starts(page.id, page.label)).map((page) => row(slug(page.id), page.label));
 
@@ -159,7 +206,7 @@ export function settingsCommandChoices(input: string): Command[] | null {
 		return [
 			...themes.filter((theme) => starts(theme.id, theme.name)).map((theme) => row(`-${slug(theme.name)}`, ['Theme', themeCharacterWord(theme)].filter(Boolean).join(' · '))),
 			...ownBackgrounds.filter((item) => starts(item.id, item.name)).map((item) => row(`-${slug(item.name)}`, 'Moving background')),
-			...(starts('background') ? [{ ...row('-background', 'Only the moving background, by name'), more: true }] : [])
+			...(starts('background') ? [{ ...row('-background', 'Only the moving background, by name'), runs: false }] : [])
 		];
 	}
 

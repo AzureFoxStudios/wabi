@@ -4,12 +4,12 @@
 	import { backgroundPushView } from '$lib/pwa/pushSwitch';
 	import { onDestroy, onMount } from 'svelte';
 	import { isTauriRuntime } from '$lib/tauri-platform';
-	import { areBackgroundFollowAlertsEnabled } from '$lib/notificationSettings';
+	import { areBackgroundFollowAlertsEnabled, areNotificationsEnabled } from '$lib/notificationSettings';
+	import { switchNotifications } from '$lib/notificationSwitch';
 	import {
 		getDefaultCustomSynthRingtonePreset,
 		playCallRingtone,
 		playNotificationSound,
-		requestNotificationPermission,
 		sanitizeCustomSynthRingtonePreset,
 		stopCallRingtone,
 		type CustomSynthRingtonePreset,
@@ -92,7 +92,6 @@
 	let pushPermission: NotificationPermission | 'unsupported' = 'default';
 	/** Alerts reach this device while the app is closed: the browser and the server both say so. */
 	let pushSubscribed = false;
-	let pushHeldByBrowser = false;
 	let pushServerDropped = false;
 	let pushUnchecked = false;
 	let pushBusy = false;
@@ -136,7 +135,6 @@
 		const state = await getPushSubscriptionState();
 		const view = backgroundPushView({ ...state, browserSubscribed: state.subscribed && state.permission === 'granted' });
 		pushPermission = state.permission;
-		pushHeldByBrowser = state.subscribed;
 		pushSubscribed = view.on;
 		pushServerDropped = view.serverDropped;
 		pushUnchecked = view.unchecked;
@@ -461,48 +459,13 @@
 		pushBusy = true;
 		pushStatus = '';
 		try {
-			if (desktopNotificationsOn()) {
-				notificationsEnabled = false;
-				localStorage.setItem('notificationsEnabled', 'false');
-				// Master switch: opting out also drops background push so the
-				// server stops delivering to this device.
-				let told = true;
-				if (!isTauriRuntime()) {
-					setPushOptOut(true);
-					if (pushHeldByBrowser) told = await unsubscribeWebPush();
-				}
-				await refreshPushState();
-				pushStatus = told ? $_('notif.off_device') : $_('notif.off_unconfirmed', { values: { brand: brandName } });
-				return;
-			}
-			if (!isTauriRuntime() && !('Notification' in window)) {
-				pushStatus = $_('notif.no_browser_support');
-				return;
-			}
 			// Click = user gesture, so the one-time permission prompt is allowed.
-			const permission = await requestNotificationPermission();
-			if (permission !== 'granted') {
-				// Leave the stored intent untouched: a blocked prompt must not
-				// silently rewrite an earlier choice.
-				pushStatus =
-					permission === 'denied'
-						? $_('notif.blocked')
-						: $_('notif.not_allowed');
-				return;
-			}
-			notificationsEnabled = true;
-			localStorage.setItem('notificationsEnabled', 'true');
-			if (isTauriRuntime()) {
+			const { changed, message } = await switchNotifications(!desktopNotificationsOn());
+			if (changed) {
+				notificationsEnabled = areNotificationsEnabled();
 				await refreshPushState();
-				pushStatus = $_('notif.on_device');
-				return;
 			}
-			setPushOptOut(false);
-			const sub = await subscribeWebPush();
-			await refreshPushState();
-			pushStatus = sub.ok
-				? $_('notif.on_device')
-				: $_('notif.on_while_open', { values: { brand: brandName, reason: pushFailureMessage('reason' in sub ? sub.reason : 'failed') } });
+			pushStatus = message;
 		} finally {
 			pushBusy = false;
 		}

@@ -457,11 +457,10 @@ import type { MediaAlbum } from '$lib/api';
 		else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
 	}
 	function handleCommandSelect(command: Command) {
-		const runs = Boolean(command.choice) && !command.more;
-		messageInput = runs ? `/${command.name}` : `/${command.name} `;
+		messageInput = command.runs ? `/${command.name}` : `/${command.name} `;
 		resetComposerEntityState();
 		textareaElement?.focus();
-		if (runs) void handleSubmit();
+		if (command.runs) void handleSubmit();
 		else if (readSettingsCommand(messageInput)) showCommandChoices();
 	}
 	async function handlePaste(e: ClipboardEvent) {
