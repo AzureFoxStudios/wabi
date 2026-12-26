@@ -114,6 +114,7 @@
 		aria-hidden="true"
 		style:width={box?.known ? box.width : null}
 		style:aspect-ratio={box?.known ? box['aspect-ratio'] : null}
+		style:height={box?.known ? 'auto' : null}
 		style:min-height={box?.known ? '0' : null}
 		use:whenNear={() => (near = true)}
 	></div>
