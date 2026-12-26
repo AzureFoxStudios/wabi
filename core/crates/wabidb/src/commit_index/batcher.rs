@@ -33,6 +33,15 @@ const DEFAULT_MAX_AGE_MS: u64 = 50;
 const ENTRIES_PER_FILE: u32 = 10_000;
 const FILE_HEADER_LEN: usize = 16;
 const FILE_TRAILER_LEN: usize = 32;
+/// Header flag: no more entries will be added to the file.
+const FLAG_SEALED: u16 = 0x0001;
+/// Header flag of an unsealed file: `entry_count` is the number of entries
+/// that were on the disk before the latest flush began. Files from builds that
+/// did not record this lack the flag and have a count of 0.
+const FLAG_COUNTS_FLUSHED: u16 = 0x0002;
+/// Disks write in units of 512 bytes or a multiple of that. After a power cut
+/// each such piece of an unfinished flush is there or not, as a whole.
+const SECTOR_LEN: usize = 512;
 /// Largest `entry_len` a partially written final entry may claim (1 MiB).
 const MAX_PLAUSIBLE_ENTRY_LEN: usize = 1 << 20;
 
@@ -278,6 +287,8 @@ async fn run_batcher(
 struct FileState {
     handle: tokio::fs::File,
     entry_count: u32,
+    /// How many of the entries a finished fsync covers.
+    flushed_count: u32,
     highest_commit_seq: u64,
 }
 
@@ -312,11 +323,11 @@ async fn open_widx(dir_path: &PathBuf, widx_number: u32) -> Result<tokio::fs::Fi
     // can lose its index entry (the segment writer does the same on open).
     fsync_dir(dir_path).await?;
 
-    // Write 16-byte file header (entry_count placeholder is 0; rewritten on seal).
-    let header = make_file_header(false);
+    // The header is on the disk before the first entry is written, so a power
+    // cut during the first flush cannot leave entries under a missing header.
     let mut f = f;
-    f.write_all(&header).await?;
-    f.flush().await?;
+    f.write_all(&make_file_header(FLAG_COUNTS_FLUSHED, 0)).await?;
+    f.sync_all().await?;
     Ok(f)
 }
 
@@ -329,7 +340,7 @@ async fn seal_file(fs: FileState, dir_path: &PathBuf) -> Result<()> {
 
     // Rewrite header with flags=sealed and the real entry count.
     f.seek(SeekFrom::Start(0)).await?;
-    let header = make_file_header_sealed(entry_count);
+    let header = make_file_header(FLAG_SEALED, entry_count);
     f.write_all(&header).await?;
 
     // Read everything written so far (header + entries) for the file-level CRC.
@@ -405,6 +416,7 @@ async fn write_batch(
         *file = Some(FileState {
             handle: f,
             entry_count: 0,
+            flushed_count: 0,
             highest_commit_seq: 0,
         });
     }
@@ -423,6 +435,17 @@ async fn write_batch(
         fs.handle.write_all(&encoded).await?;
     }
 
+    // Record how many entries were safe before this flush. If the power goes
+    // now, `parse_widx_file` can tell an entry that was still being written
+    // from one that was already on the disk and has been damaged since. The
+    // count goes after the entries so that a reader of the live file never
+    // meets a half-written header together with a half-written entry.
+    fs.handle.seek(SeekFrom::Start(0)).await?;
+    fs.handle
+        .write_all(&make_file_header(FLAG_COUNTS_FLUSHED, fs.flushed_count))
+        .await?;
+    fs.handle.seek(SeekFrom::End(0)).await?;
+
     let last_seq = entries.last().map(|e| e.commit_seq).unwrap_or(0);
     let n = entries.len() as u32;
     fs.entry_count += n;
@@ -435,6 +458,7 @@ async fn write_batch(
         location: "commit index batcher".into(),
         detail: format!("fsync failed: {e}"),
     })?;
+    fs.flushed_count = fs.entry_count;
 
     if should_rotate {
         let old = file.take().unwrap();
@@ -450,24 +474,11 @@ async fn write_batch(
 // Header / trailer helpers
 // ---------------------------------------------------------------------------
 
-fn make_file_header(sealed: bool) -> Vec<u8> {
-    let flags: u16 = if sealed { 0x0001 } else { 0x0000 };
+fn make_file_header(flags: u16, entry_count: u32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(FILE_HEADER_LEN);
     buf.extend_from_slice(&COMMIT_INDEX_MAGIC);
     buf.extend_from_slice(&COMMIT_INDEX_FORMAT_VERSION.to_le_bytes());
     buf.extend_from_slice(&flags.to_le_bytes());
-    buf.extend_from_slice(&0u32.to_le_bytes()); // entry_count placeholder
-    let crc = crc32c::crc32c(&buf);
-    buf.extend_from_slice(&crc.to_le_bytes());
-    debug_assert_eq!(buf.len(), FILE_HEADER_LEN);
-    buf
-}
-
-fn make_file_header_sealed(entry_count: u32) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(FILE_HEADER_LEN);
-    buf.extend_from_slice(&COMMIT_INDEX_MAGIC);
-    buf.extend_from_slice(&COMMIT_INDEX_FORMAT_VERSION.to_le_bytes());
-    buf.extend_from_slice(&0x0001u16.to_le_bytes()); // sealed
     buf.extend_from_slice(&entry_count.to_le_bytes());
     let crc = crc32c::crc32c(&buf);
     buf.extend_from_slice(&crc.to_le_bytes());
@@ -508,7 +519,12 @@ pub fn read_all_entries(dir: &PathBuf) -> Result<Vec<CommitIndexEntry>> {
 ///   (a) every remaining byte is zero (delayed allocation), or
 ///   (b) the header says the file is unsealed and the entry claims a
 ///       plausible length but runs past the end of the file (partially
-///       written final entry).
+///       written final entry), or
+///   (c) the header says the entry was written by the latest flush, and part
+///       of the entry never reached the disk. What follows it then belongs to
+///       the same flush, which never finished, so none of it was acknowledged.
+///       (A disk that blanks a sector of the latest flush after it finished
+///       looks the same, as it already did for (a).)
 /// Anything else is corruption of an acknowledged commit: return an error so
 /// the engine refuses to start. The file is never repaired or rewritten.
 fn parse_widx_file(path: &std::path::Path, data: &[u8]) -> Result<Vec<CommitIndexEntry>> {
@@ -520,8 +536,11 @@ fn parse_widx_file(path: &std::path::Path, data: &[u8]) -> Result<Vec<CommitInde
     // the batcher never appends to a file again after a restart, so only an
     // unsealed file can end mid-entry. A header that fails its own CRC is not
     // trusted to say "unsealed".
+    let flags = u16::from_le_bytes([data[6], data[7]]);
     let unsealed = crc32c::crc32c(&data[..12]).to_le_bytes()[..] == data[12..16]
-        && u16::from_le_bytes([data[6], data[7]]) & 0x0001 == 0;
+        && flags & FLAG_SEALED == 0;
+    let flushed_count = (unsealed && flags & FLAG_COUNTS_FLUSHED != 0)
+        .then(|| u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize);
 
     let mut offset = FILE_HEADER_LEN;
     let mut entries = Vec::new();
@@ -553,6 +572,14 @@ fn parse_widx_file(path: &std::path::Path, data: &[u8]) -> Result<Vec<CommitInde
                     offset,
                     "commit index: partially written final entry, ignoring it"
                 );
+            } else if flushed_count.is_some_and(|flushed| entries.len() >= flushed)
+                && has_unwritten_sector(data, offset, entry_len)
+            {
+                tracing::warn!(
+                    file = %path.display(),
+                    offset,
+                    "commit index: the last flush never finished, ignoring what it left"
+                );
             } else {
                 return Err(WabiError::Corrupt {
                     location: format!("commit index file {}", path.display()),
@@ -572,6 +599,23 @@ fn parse_widx_file(path: &std::path::Path, data: &[u8]) -> Result<Vec<CommitInde
     }
 
     Ok(entries)
+}
+
+/// Is part of the entry at `offset` missing because a sector it lies in was
+/// never written? New space in a file reads as zeros until it is written, so
+/// such a sector is zero from the entry's start, or its own, to its end.
+fn has_unwritten_sector(data: &[u8], offset: usize, entry_len: usize) -> bool {
+    // An impossible length is itself what is missing: look at those 4 bytes.
+    let entry_end = if (65..=MAX_PLAUSIBLE_ENTRY_LEN).contains(&entry_len) {
+        offset + 4 + entry_len + 4
+    } else {
+        offset + 4
+    };
+    (offset / SECTOR_LEN..entry_end.min(data.len()).div_ceil(SECTOR_LEN)).any(|sector| {
+        let start = offset.max(sector * SECTOR_LEN);
+        let end = data.len().min((sector + 1) * SECTOR_LEN);
+        data[start..end].iter().all(|&b| b == 0)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1071,6 +1115,97 @@ mod tests {
         std::fs::write(&widx, &bytes).unwrap();
 
         assert_open_refused(dir.path(), entry2).await;
+    }
+
+    /// Size of one entry of `write_two_flushes`, which has one payload hash.
+    const HASHED_ENTRY_LEN: usize = TEST_ENTRY_LEN + 32;
+
+    /// Ten entries in two flushes of five: 1-5 were acknowledged before 6-10
+    /// were written. The second flush is bytes 541 to 1,065 of the file.
+    async fn write_two_flushes(index_dir: &std::path::Path) -> PathBuf {
+        std::fs::create_dir_all(index_dir).unwrap();
+        let (handle, fut) = new_batcher(
+            index_dir.to_path_buf(),
+            Some(100),
+            Some(Duration::from_secs(60)),
+        );
+        let join = tokio::spawn(fut);
+        for flush in [1..=5, 6..=10] {
+            for seq in flush {
+                let mut entry = test_entry(seq);
+                entry.payload_hashes = vec![[0xEE; 32]];
+                handle.submit(entry).unwrap();
+            }
+            handle.flush_now().await.unwrap();
+        }
+        join.abort();
+        let _ = join.await;
+        index_dir.join("00000000.widx")
+    }
+
+    /// Set `range` of the file to zeros, as if those bytes were never written.
+    fn blank(widx: &std::path::Path, range: std::ops::Range<usize>) {
+        let mut bytes = std::fs::read(widx).unwrap();
+        bytes[range].fill(0);
+        std::fs::write(widx, &bytes).unwrap();
+    }
+
+    /// Case (c): the power went during the second flush. Its last bytes are on
+    /// the disk, the sector before them is not.
+    #[tokio::test]
+    async fn gap_in_the_unfinished_last_flush_keeps_earlier_flushes_and_engine_opens() {
+        let dir = tempdir().unwrap();
+        let index_dir = dir.path().join("global").join("commit-index");
+        let widx = write_two_flushes(&index_dir).await;
+        let entry6 = FILE_HEADER_LEN + 5 * HASHED_ENTRY_LEN;
+        assert_eq!(entry6, 541);
+        blank(&widx, entry6..1024);
+        let bytes = std::fs::read(&widx).unwrap();
+        assert_eq!(bytes.len(), 1066);
+        assert_ne!(bytes[1024..], [0; 42]);
+
+        let engine = open_engine(dir.path()).await.unwrap();
+        assert_eq!(engine.barrier().current(), 5);
+        assert_eq!(indexed_seqs(&index_dir), vec![1, 2, 3, 4, 5]);
+    }
+
+    /// The same kind of gap, but in entries that an earlier flush had saved:
+    /// acknowledged commits are missing, so this is not an unfinished flush.
+    #[tokio::test]
+    async fn gap_in_an_earlier_flush_refuses_to_open() {
+        let dir = tempdir().unwrap();
+        let index_dir = dir.path().join("global").join("commit-index");
+        let widx = write_two_flushes(&index_dir).await;
+        let entry4 = FILE_HEADER_LEN + 3 * HASHED_ENTRY_LEN;
+        blank(&widx, entry4..SECTOR_LEN);
+        assert_open_refused(dir.path(), entry4).await;
+    }
+
+    /// Damage in the last flush that is not a missing sector.
+    #[tokio::test]
+    async fn changed_bytes_in_the_last_flush_refuse_to_open() {
+        let dir = tempdir().unwrap();
+        let index_dir = dir.path().join("global").join("commit-index");
+        let widx = write_two_flushes(&index_dir).await;
+        let entry7 = FILE_HEADER_LEN + 6 * HASHED_ENTRY_LEN;
+        blank(&widx, entry7 + 20..entry7 + 60);
+        assert_open_refused(dir.path(), entry7).await;
+    }
+
+    /// A file from a build that did not record the count cannot say which
+    /// entries were acknowledged, so a gap in it still refuses.
+    #[tokio::test]
+    async fn gap_in_a_file_without_a_flushed_count_refuses_to_open() {
+        let dir = tempdir().unwrap();
+        let index_dir = dir.path().join("global").join("commit-index");
+        let widx = write_two_flushes(&index_dir).await;
+        let mut bytes = std::fs::read(&widx).unwrap();
+        assert_eq!(bytes[..FILE_HEADER_LEN], make_file_header(FLAG_COUNTS_FLUSHED, 5));
+        bytes[..FILE_HEADER_LEN].copy_from_slice(&make_file_header(0, 0));
+        std::fs::write(&widx, &bytes).unwrap();
+        let entry6 = FILE_HEADER_LEN + 5 * HASHED_ENTRY_LEN;
+        blank(&widx, entry6..1024);
+        assert_open_refused(dir.path(), entry6).await;
     }
 
     /// Same rule in the current (last, unsealed) file: entry 3 follows the
