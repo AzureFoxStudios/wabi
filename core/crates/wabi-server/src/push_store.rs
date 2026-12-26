@@ -83,10 +83,76 @@ struct WebPushFile {
     vapid_private_pem: Option<String>,
     /// Uncompressed public key, URL-safe base64 (no pad) — browser applicationServerKey
     vapid_public_b64: Option<String>,
-    /// mailto: or https: contact for VAPID claims
+    /// The contact an operator had chosen when the keys were made. Older builds
+    /// wrote their own placeholder here, so it is used only when it can be
+    /// reached (see `push_contact`).
     vapid_subject: Option<String>,
     /// endpoint -> subscription
     subscriptions: HashMap<String, PushSubscriptionRecord>,
+}
+
+/// The contact of a server that has no address of its own to give: the page of
+/// this software.
+const PROJECT_PAGE: &str = "https://github.com/AzureFoxStudios/wabi";
+
+/// Whether a push service can take this as the server's contact (RFC 8292, 2.1).
+/// It has to be an `https:` page or a `mailto:` address with a public name.
+/// Apple refuses every notification signed with a `localhost` one ("403
+/// BadJwtToken"), and iPhones and Safari then get none at all.
+fn is_public_contact(contact: &str) -> bool {
+    let host = if let Some(address) = contact.strip_prefix("mailto:") {
+        match address.split_once('@') {
+            Some((name, host))
+                if !name.is_empty()
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)) =>
+            {
+                host.to_string()
+            }
+            _ => return false,
+        }
+    } else {
+        match reqwest::Url::parse(contact) {
+            Ok(url) if url.scheme() == "https" => url.host_str().unwrap_or_default().to_string(),
+            _ => return false,
+        }
+    };
+    let host = host.to_ascii_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let named = labels.len() > 1
+        && labels.iter().all(|label| {
+            !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    // The last label of a name is never a number; that of an IPv4 address is.
+    let last = labels.last().copied().unwrap_or_default();
+    let private = ["localhost", "localdomain", "local", "internal", "lan", "home", "arpa", "test", "invalid", "example"];
+    named && !last.bytes().all(|b| b.is_ascii_digit()) && !private.contains(&last)
+}
+
+/// The contact that goes with every notification: what the operator chose, else
+/// the public address this server is known to have, else the project's page.
+/// `addresses` may hold several, with commas between them.
+fn push_contact(chosen: Option<&str>, stored: Option<&str>, addresses: &str) -> String {
+    let chosen = chosen.map(str::trim).filter(|contact| !contact.is_empty());
+    if let Some(contact) = chosen {
+        if is_public_contact(contact) {
+            return contact.to_string();
+        }
+        warn!(
+            "WABI_VAPID_SUBJECT is not used: it has to be mailto:name@your-domain or \
+             https://your-domain, with a name that is known on the internet. Apple refuses \
+             every notification that comes with another one."
+        );
+    }
+    if let Some(contact) = stored.filter(|contact| is_public_contact(contact)) {
+        return contact.to_string();
+    }
+    addresses
+        .split(',')
+        .map(str::trim)
+        .filter(|address| is_public_contact(address))
+        .find_map(|address| Some(reqwest::Url::parse(address).ok()?.origin()))
+        .filter(|origin| origin.is_tuple())
+        .map_or_else(|| PROJECT_PAGE.to_string(), |origin| origin.ascii_serialization())
 }
 
 /// For Admin › Rules overview.
@@ -102,6 +168,8 @@ pub struct WebPushStore {
     path: PathBuf,
     /// The file could not be read and not be put aside: it is never written over.
     damaged: bool,
+    /// See `push_contact`; worked out at every start, never written to the file.
+    contact: Arc<str>,
     inner: Arc<RwLock<WebPushFile>>,
 }
 
@@ -113,6 +181,12 @@ impl WebPushStore {
         let (mut data, unusable): (WebPushFile, _) = crate::sidecar_store::read_or_set_aside(
             &path, "Every device has to switch notifications on again.");
         let damaged = unusable.is_some();
+        let chosen = std::env::var("WABI_VAPID_SUBJECT").ok();
+        let addresses = ["PUBLIC_URL", "WABI_CORS_ORIGINS"]
+            .map(|name| std::env::var(name).unwrap_or_default())
+            .join(",");
+        let contact: Arc<str> =
+            push_contact(chosen.as_deref(), data.vapid_subject.as_deref(), &addresses).into();
 
         if data.vapid_private_pem.is_none() || data.vapid_public_b64.is_none() {
             // Ensure the directory exists before writing the key file.
@@ -123,12 +197,9 @@ impl WebPushStore {
                 Ok((pem, pub_b64)) => {
                     data.vapid_private_pem = Some(pem);
                     data.vapid_public_b64 = Some(pub_b64);
-                    data.vapid_subject = Some(
-                        std::env::var("WABI_VAPID_SUBJECT")
-                            .unwrap_or_else(|_| "mailto:admin@localhost".into()),
-                    );
+                    data.vapid_subject = chosen;
                     if damaged {
-                        return Self { path, damaged, inner: Arc::new(RwLock::new(data)) };
+                        return Self { path, damaged, contact, inner: Arc::new(RwLock::new(data)) };
                     }
                     match serde_json::to_string_pretty(&data)
                         .map_err(anyhow::Error::from)
@@ -150,6 +221,7 @@ impl WebPushStore {
         Self {
             path,
             damaged,
+            contact,
             inner: Arc::new(RwLock::new(data)),
         }
     }
@@ -172,13 +244,9 @@ impl WebPushStore {
         self.inner.read().await.vapid_public_b64.clone()
     }
 
-    pub async fn subject(&self) -> String {
-        self.inner
-            .read()
-            .await
-            .vapid_subject
-            .clone()
-            .unwrap_or_else(|| "mailto:admin@localhost".into())
+    /// Who a push service can turn to about this server's notifications.
+    pub fn subject(&self) -> &str {
+        &self.contact
     }
 
     pub async fn private_pem(&self) -> Option<String> {
@@ -468,6 +536,53 @@ mod tests {
             session_jti: String::new(),
             session_iat: 0,
         }
+    }
+
+    #[test]
+    fn a_contact_that_apple_refuses_is_never_used() {
+        for refused in [
+            "mailto:admin@localhost", "https://localhost", "https://localhost:3001", "mailto:me@server.local",
+            "https://192.0.2.4", "https://[2001:db8::1]", "https://wabi", "http://chat.wabi-test.org", "mailto:@wabi-test.org",
+            "mailto:<me@wabi-test.org>", "mailto:Me <me@wabi-test.org>", "mailto: me@wabi-test.org ", "me@wabi-test.org", "",
+        ] {
+            assert!(!is_public_contact(refused), "{refused}");
+            assert_eq!(push_contact(Some(refused), Some(refused), refused), PROJECT_PAGE, "{refused}");
+        }
+        for good in ["mailto:me@wabi-test.org", "https://chat.wabi-test.org", "https://chat.wabi-test.org:8443", PROJECT_PAGE] {
+            assert!(is_public_contact(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn the_operators_choice_comes_first_and_the_public_address_replaces_the_old_placeholder() {
+        let placeholder = Some("mailto:admin@localhost");
+        let origins = "http://localhost:3001, https://chat.wabi-test.org/a?b=c,https://other.wabi-test.org";
+        assert_eq!(push_contact(Some("mailto:me@wabi-test.org"), Some("mailto:old@wabi-test.org"), origins), "mailto:me@wabi-test.org");
+        assert_eq!(push_contact(None, Some("mailto:old@wabi-test.org"), origins), "mailto:old@wabi-test.org");
+        assert_eq!(push_contact(None, placeholder, origins), "https://chat.wabi-test.org");
+        assert_eq!(push_contact(Some("mailto:me@localhost"), placeholder, origins), "https://chat.wabi-test.org");
+        assert_eq!(push_contact(Some("  "), placeholder, ","), PROJECT_PAGE);
+        assert_eq!(push_contact(None, None, ""), PROJECT_PAGE);
+    }
+
+    /// The devices of an existing server keep their subscriptions: the keys stay,
+    /// and only the contact beside them is another one.
+    #[tokio::test]
+    async fn an_older_file_keeps_its_keys_and_loses_the_placeholder() {
+        let dir = test_dir("contact");
+        let store = WebPushStore::new_persistent(&dir);
+        store.upsert(subscription(7, "https://push.example/device", "phone"), 10).await.unwrap();
+        let key = store.public_key().await.unwrap();
+        let path = dir.join("web_push.json");
+        let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file["vapidSubject"] = "mailto:admin@localhost".into();
+        std::fs::write(&path, file.to_string()).unwrap();
+
+        let store = WebPushStore::new_persistent(&dir);
+        assert!(is_public_contact(store.subject()), "{}", store.subject());
+        assert_eq!(store.public_key().await.unwrap(), key);
+        assert_eq!(store.list_for_user(7).await.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

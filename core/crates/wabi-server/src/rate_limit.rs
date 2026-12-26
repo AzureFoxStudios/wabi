@@ -37,11 +37,16 @@ fn cleanup_if_due<C: Clock>(limiter: &KeyedLimiter<C>, last_cleanup: &Mutex<Inst
 #[derive(Clone)]
 pub struct RateLimitState {
     limiter: Arc<DefaultKeyedRateLimiter<(IpAddr, String)>>,
+    /// For all people together behind a proxy that nobody named, where they only
+    /// load the page and its files (`with_shared_pages`).
+    shared_pages: Option<Arc<DefaultKeyedRateLimiter<(IpAddr, String)>>>,
     last_cleanup: Arc<Mutex<Instant>>,
     trusted_proxies: TrustedProxyConfig,
     /// The key this server signs sessions and device proofs with.
     signing_key: Option<Arc<str>>,
 }
+
+const UPLOADED_FILE_ROUTE: &str = "/uploads/{filename}";
 
 /// Where strangers behind a shared address could use up everybody's requests
 /// just by guessing passwords.
@@ -188,17 +193,29 @@ fn forwarded_ip(value: &str) -> Option<IpAddr> {
 }
 
 impl RateLimitState {
-    pub fn new(requests_per_second: u32, burst: u32) -> Self {
-        let quota = Quota::per_second(
+    fn quota(requests_per_second: u32, burst: u32) -> Quota {
+        Quota::per_second(
             std::num::NonZeroU32::new(requests_per_second)
                 .unwrap_or(std::num::NonZeroU32::new(10).unwrap()),
         )
         .allow_burst(
             std::num::NonZeroU32::new(burst).unwrap_or(std::num::NonZeroU32::new(20).unwrap()),
-        );
+        )
+    }
 
+    /// Behind the operator's own proxy, when nobody told the server about it, all
+    /// people have one address. Loading the page and its files then has this wider
+    /// limit, or one stranger could keep everybody from opening Wabi. Everything
+    /// else, above all where a password is typed, keeps the ordinary one.
+    pub fn with_shared_pages(mut self, requests_per_second: u32, burst: u32) -> Self {
+        self.shared_pages = Some(Arc::new(RateLimiter::keyed(Self::quota(requests_per_second, burst))));
+        self
+    }
+
+    pub fn new(requests_per_second: u32, burst: u32) -> Self {
         Self {
-            limiter: Arc::new(RateLimiter::keyed(quota)),
+            limiter: Arc::new(RateLimiter::keyed(Self::quota(requests_per_second, burst))),
+            shared_pages: None,
             last_cleanup: Arc::new(Mutex::new(Instant::now())),
             trusted_proxies: TrustedProxyConfig::default(),
             signing_key: None,
@@ -254,6 +271,7 @@ impl RateLimitState {
     }
 
     fn cleanup_if_due(&self) {
+        // The shared one holds an entry or two for each hidden proxy, nothing to clean.
         cleanup_if_due(self.limiter.as_ref(), &self.last_cleanup);
     }
 
@@ -276,8 +294,17 @@ impl RateLimitState {
             }
         }
         let key = (address, route.to_owned());
+        let limiter = match &self.shared_pages {
+            Some(shared)
+                if (route == UNMATCHED_ROUTE || route == UPLOADED_FILE_ROUTE)
+                    && self.trusted_proxies.is_hidden_proxy(headers, peer) =>
+            {
+                shared
+            }
+            _ => &self.limiter,
+        };
 
-        if self.limiter.check_key(&key).is_err() {
+        if limiter.check_key(&key).is_err() {
             return Err((
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(json!({
@@ -722,6 +749,36 @@ mod tests {
                 "{forwarded}"
             );
         }
+    }
+
+    /// How many of ten requests get through, each said to come from somebody else.
+    async fn let_through(app: &Router, path: &str, peer: &str) -> usize {
+        let mut passed = 0;
+        for visitor in 1..=10 {
+            let request = Request::get(path)
+                .header("x-forwarded-for", format!("203.0.113.{visitor}"))
+                .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+                .body(Body::empty())
+                .unwrap();
+            passed += usize::from(app.clone().oneshot(request).await.unwrap().status() == StatusCode::OK);
+        }
+        passed
+    }
+
+    #[tokio::test]
+    async fn people_behind_a_proxy_nobody_named_can_still_open_the_page() {
+        let app = test_router(RateLimitState::new(1, 2).with_shared_pages(1, 6));
+        assert_eq!(let_through(&app, "/", "127.0.0.1:1").await, 6);
+        assert_eq!(let_through(&app, "/uploads/picture.png", "127.0.0.1:1").await, 6);
+        // Everything else stays as narrow as it was.
+        assert_eq!(let_through(&app, "/api/users/one", "127.0.0.1:1").await, 2);
+        // A stranger from the internet cannot claim to be a proxy.
+        assert_eq!(let_through(&app, "/", "198.51.100.7:1").await, 2);
+        // A proxy that was named: each visitor has an allowance of their own.
+        let named = RateLimitState::new(1, 2)
+            .with_shared_pages(1, 6)
+            .from_trusted_proxies(vec!["127.0.0.1/32".parse().unwrap()]);
+        assert_eq!(let_through(&test_router(named), "/", "127.0.0.1:1").await, 10);
     }
 
     #[tokio::test]
