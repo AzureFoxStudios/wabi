@@ -33,6 +33,7 @@ impl WdbAdapter {
             .iter()
             .any(|event| crate::room_news::concerns(&event.event_type))
             .then(crate::room_news::Storing::begin);
+        let types: Vec<String> = events.iter().map(|event| event.event_type.clone()).collect();
         let outcome = self
             .engine
             .run_command(CommandCommit {
@@ -47,7 +48,12 @@ impl WdbAdapter {
             })
             .await;
         drop(storing);
-        Ok(outcome?.commit_seq)
+        let commit_seq = outcome?.commit_seq;
+        // One look is enough for all of them.
+        if let Some(kind) = types.first() {
+            self.note_room_change(kind, room_id);
+        }
+        Ok(commit_seq)
     }
 
     fn group_event(stream: String, kind: &str, payload: Vec<u8>) -> EventToWrite {

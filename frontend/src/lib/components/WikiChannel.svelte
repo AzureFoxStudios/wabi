@@ -19,7 +19,7 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
+	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
 	import { wikiDrafts, type WikiDraft } from '$lib/wikiDraftState';
@@ -27,6 +27,7 @@
 	import { onAuthSessionCleared } from '$lib/authSession';
 	import { channels, currentChannel } from '$lib/socket';
 	import { createWikiWorkspace, type WikiPage, type WikiRefusal, type WikiRevision } from '$lib/wikiStore';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { uploadFileResumable } from './chat/uploadResumable';
 	import WikiPageTree from './WikiPageTree.svelte';
 	import WikiRevisionDrawer from './WikiRevisionDrawer.svelte';
@@ -69,7 +70,7 @@
 	const wikiWorkspace = createWikiWorkspace();
 	// Names what goes here (§7.3); the Insert menu and the bubble carry the how.
 	const WRITING_PLACEHOLDER = 'Write the page…';
-	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, formatWikiTime } = wikiWorkspace;
+	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, refresh, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, formatWikiTime } = wikiWorkspace;
 
 	export let channelId: string | undefined = undefined;
 	export let draftSurface = 'center';
@@ -433,7 +434,6 @@
 
 	// Not while a page is written here: the page underneath must stay the one the writing began with,
 	// or a save would take away somebody else's change without a word.
-	onMount(() => refreshWhileSeen(() => { if (effectiveChannel && !isLoading && !editMode && !viewRevision) void loadWiki(effectiveChannel, true); }));
 
 	async function handleSaveEdit() {
 		if (!effectiveChannel || !selectedPage || saveState === 'saving') return;
@@ -630,6 +630,22 @@
 			: $_('wiki.delete_failed');
 		if (reason === 'changed') void loadWiki(channel);
 	}
+
+	// What others write appears by itself, except while this person edits, saves or deletes a page:
+	// the look then waits until they are done (see `refresh` in wikiStore).
+	let live: RoomWatch | undefined;
+	const holdsPages = () => editMode || creatingPage || deletingPage || saveState === 'saving' || !!draftOwner?.isSending();
+	onMount(() => {
+		if (draftSurface === 'glance') return;
+		live = watchRoom({
+			kind: 'wiki',
+			channelId: () => effectiveChannel,
+			busy: () => holdsPages() || !!viewRevision || get(wikiLoadingStore),
+			look: async () => !effectiveChannel || refresh(effectiveChannel, () => selectedPageId, holdsPages)
+		});
+		return () => live?.stop();
+	});
+	$: if (!editMode && !viewRevision && !creatingPage && !deletingPage && saveState !== 'saving' && !isLoading) live?.settled();
 
 	$: shareRecord = selectedPage ? {
 		kind: 'wiki_page' as const,

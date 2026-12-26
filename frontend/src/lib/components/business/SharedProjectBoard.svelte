@@ -6,6 +6,7 @@
 	import { getServerUrl } from '$lib/serverUrl';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import type { KanbanColumn, Todo, TodoStatus } from '$lib/business/types';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import type { BurnRevision } from '$lib/business/projectBurndown';
 	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -45,6 +46,7 @@
 	let dragMark: ReturnType<typeof setTimeout> | null = null;
 	let showOverview = readOverview();
 	let requestEpoch = 0;
+	let shown = false;
 	let showScrapped = false;
 	let currentUserId: number | null = null;
 	let board: HTMLElement;
@@ -90,7 +92,7 @@
 		batch = null;
 		server = '';
 		currentUserId = null;
-		tasks = []; members = []; history = [];
+		tasks = []; members = []; history = []; shown = false;
 		modalOpen = false; editing = null;
 	}
 	function currentVisit(owner: ProjectCardQueue | null): boolean {
@@ -105,7 +107,8 @@
 			if (currentVisit(owner)) members = Array.isArray(data.members) ? data.members : [];
 		} catch { /* Board access errors are reported by load(). */ }
 	}
-	async function load(): Promise<void> {
+	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. */
+	async function load(quiet = false): Promise<void> {
 		const origin = getServerUrl();
 		const user = getStoredDbUserId(origin);
 		if (server !== origin || user !== currentUserId) {
@@ -117,13 +120,16 @@
 		}
 		const owner = tracker;
 		const epoch = ++requestEpoch;
+		let refused = false;
 		try {
 			const response = await fetchChannel(channelId, path(), { headers: headers() });
+			refused = response.status === 401 || response.status === 403 || response.status === 404;
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
 			const data = await response.json();
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
 			if (!Array.isArray(data.tasks)) throw new Error($_('spb.load_failed'));
 			tasks = data.tasks;
+			shown = true;
 			const update = owner?.observe(tasks);
 			if (update) {
 				batch = update;
@@ -135,7 +141,8 @@
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
-			tasks = [];
+			if (quiet && shown && !refused) return;
+			tasks = []; shown = false;
 			error = cause instanceof Error ? cause.message : $_('spb.load_failed');
 		} finally {
 			if (epoch === requestEpoch) loading = false;
@@ -146,16 +153,19 @@
 		const queue = tracker?.dismiss(ids) ?? [];
 		batch = queue.length ? { queue, added: [], transient: false, slam: false } : null;
 	}
+	let live: RoomWatch | undefined;
 	onMount(() => {
 		void load();
-		const poll = setInterval(() => { if (!saving && !modalOpen && document.visibilityState === 'visible') void load(); }, 5000);
+		// Not while a card is open or being saved: the look waits until that is done.
+		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || modalOpen, look: () => load(true) });
 		const stopAuth = onAuthSessionCleared((origin) => {
 			if (origin !== server) return;
 			resetVisit();
 			error = $_('spb.sign_in_view');
 		});
-		return () => { clearInterval(poll); stopAuth(); handleDragEnd(); resetVisit(); };
+		return () => { live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
+	$: if (!saving && !modalOpen) live?.settled();
 
 	async function loadHistory(): Promise<void> {
 		const owner = tracker;
