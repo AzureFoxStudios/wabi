@@ -119,6 +119,8 @@
 			const made = await createServerAiConnection({ ...work, app, name: ownName.trim() || undefined, password: spent, rooms: wanted }, deps, { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('pai.err_setup') });
 			if (!work.isCurrent()) return;
 			const saved = made.rooms;
+			// In the list at once: until it is loaded again the app's first invite would stand here.
+			connections = [...(connections ?? []).filter((entry) => entry.id !== made.connection.id), { ...made.connection, botName: made.connection.botName ?? (ownName.trim().replace(/^@/, '') || undefined) }];
 			shown = made.connection.id; adding = false; ownName = '';
 			await load();
 			if (place !== realm) return;
