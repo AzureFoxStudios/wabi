@@ -13,6 +13,7 @@ import '$lib/prism-theme.css';
 import { emojis } from './emoji-store';
 import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
+import { readableCodeReferences } from './codeReferences';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -468,6 +469,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	text = mathExtracted.text;
 	const mathSlots = mathExtracted.slots;
 
+	// The path as words: no sign in it is an emphasis, a mention or a room.
+	text = readableCodeReferences(text, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`);
 	// 3) Mentions while code is still protected (C1) — never rewrite #/@ inside fences/backticks
 	text = text.replace(
 		/(^|[\s(])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,

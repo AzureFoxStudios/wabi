@@ -16,6 +16,7 @@
 	import Select from './ui/Select.svelte';
 	import Segmented from './ui/Segmented.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
+	import TextSuggestions from './TextSuggestions.svelte';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
 	/** New-thread form (title, category, body) instead of the reply dock. */
@@ -52,6 +53,7 @@
 	let previews: string[] = selectedFiles.map(file => URL.createObjectURL(file));
 	let fileInput: HTMLInputElement | null = null;
 	let textarea: HTMLTextAreaElement | null = null;
+	let suggestions: TextSuggestions | undefined;
 	let openButton: HTMLButtonElement | null = null;
 	let isUploading = false;
 	let isSubmitting = draftOwner.isSending();
@@ -280,6 +282,7 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
+		if (suggestions?.handleKey(e)) return;
 		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			void handleSubmit();
@@ -422,8 +425,10 @@
 					aria-label={showTitle ? $_('forum_composer.post') : replyTo ? $_('forum_composer.reply_to_aria', { values: { name: replyTo } }) : $_('messages.actions.reply')}
 					aria-keyshortcuts="Control+Enter"
 					on:keydown={handleKeydown}
-					on:input={autosize}
+					on:input={() => { autosize(); suggestions?.update(); }}
+					on:blur={() => suggestions?.close()}
 				></textarea>
+				<TextSuggestions bind:this={suggestions} field={textarea} bind:value={bodyValue} />
 			{/if}
 			{#if previews.length > 0}
 				<div class="forum-attach-strip">

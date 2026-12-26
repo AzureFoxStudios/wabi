@@ -339,6 +339,10 @@
       "announcement_staff_only": "Solo los moderadores y cargos superiores publican en este canal de anuncios. Puedes leer y reaccionar."
     },
     "mentions": {
+      "menu_w": "Páginas de la wiki",
+      "menu_f": "Hilos del foro",
+      "menu_g": "Imágenes de la galería",
+      "menu_c": "Archivos del proyecto",
       "kind_mention": "Mención",
       "kind_user": "Usuario"
     },

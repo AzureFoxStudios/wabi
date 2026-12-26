@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { openLoreSurface } from '$lib/loreWorkspace';
+	import { navigateToRef } from '$lib/navigateToRef';
 
 	interface Props {
 		path: string;
@@ -14,13 +14,8 @@
 	let lineLabel = $derived(startLine ? (endLine && endLine !== startLine ? `:${startLine}-${endLine}` : `:${startLine}`) : '');
 
 	function openCitation(): void {
-		try {
-			localStorage.setItem('wabi:lastLoreChannelId', channelId);
-			localStorage.setItem('wabi:lore:pendingPath', path);
-		} catch {
-			// The Code surface remains useful when storage is unavailable.
-		}
-		openLoreSurface();
+		const lines = startLine ? { start: startLine, end: Math.max(startLine, endLine ?? startLine) } : undefined;
+		void navigateToRef({ kind: 'lore_file', channelId, filePath: path, lines }).catch(() => {});
 	}
 </script>
 

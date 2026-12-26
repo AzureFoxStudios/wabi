@@ -40,7 +40,8 @@ import type { MediaAlbum } from '$lib/api';
 	import FileUploadPreview from './FileUploadPreview.svelte';
 	import MentionSuggestions from './MentionSuggestions.svelte';
 	import EmojiSuggestions from './EmojiSuggestions.svelte';
-	import { applyMentionToInput, computeMentionSuggestions, mentionDirectory } from './mentionSuggestions';
+	import { applyMentionToInput, computeMentionSuggestions, mentionDirectory, referenceSectionsNeeded } from './mentionSuggestions';
+	import { loadReferences } from '$lib/referenceSources';
 	import { loadSharedGamesForMentions } from '$lib/games/mentions';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
@@ -403,7 +404,20 @@ import type { MediaAlbum } from '$lib/api';
 			gameMentionsLoaded = false;
 		}
 		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
-		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
+		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); const needed = referenceSectionsNeeded(messageInput.slice(0, caret)); if (needed.length) void loadReferences(needed, showLoadedReferences); }
+	}
+	/** More rooms have answered: the open list grows, and the chosen row stays chosen. */
+	function showLoadedReferences(): void {
+		if (!operationCurrent() || !textareaElement || document.activeElement !== textareaElement) return;
+		const caret = textareaElement.selectionStart ?? messageInput.length;
+		if (!referenceSectionsNeeded(messageInput.slice(0, caret)).length) return;
+		const result = computeMentionSuggestions(messageInput, caret, [], $currentUser?.id);
+		if (!result.show) return;
+		const chosen = showMentionSuggestions ? mentionSuggestions[mentionSelectedIndex]?.key : undefined;
+		mentionTokenStart = result.tokenStart;
+		mentionSuggestions = result.suggestions;
+		mentionSelectedIndex = Math.max(0, result.suggestions.findIndex((suggestion) => suggestion.key === chosen));
+		showMentionSuggestions = true;
 	}
 	async function loadGameMentionChoices(): Promise<void> {
 		if (gameMentionsLoading || gameMentionsLoaded) return;
@@ -448,7 +462,8 @@ import type { MediaAlbum } from '$lib/api';
 	async function applyMentionSuggestion(index: number) {
 		if (!textareaElement || index < 0 || index >= mentionSuggestions.length || mentionTokenStart < 0) return;
 		const caret = textareaElement.selectionStart ?? messageInput.length;
-		const applied = applyMentionToInput(messageInput, composerEntities, mentionSuggestions[index], mentionTokenStart, caret);
+		const chosen = mentionSuggestions[index];
+		const applied = applyMentionToInput(messageInput, composerEntities, chosen, mentionTokenStart, caret);
 		messageInput = applied.input;
 		composerEntities = applied.entities;
 		previousComposerInput = messageInput;
@@ -457,6 +472,8 @@ import type { MediaAlbum } from '$lib/api';
 		await tick();
 		textareaElement.focus();
 		textareaElement.setSelectionRange(applied.cursor, applied.cursor);
+		// The menu's row leads to the list it names.
+		if (chosen.kind === 'reference_menu') handleInputChange();
 	}
 	function handleKeyDown(e: KeyboardEvent) {
 		if (showEmojiSuggestions) {

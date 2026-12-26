@@ -23,7 +23,11 @@
 				{/if}
 			</span>
 			<span class="mention-kind">
-				{#if suggestion.kind === 'special'}
+				{#if suggestion.kind === 'reference_menu'}
+					{$_(`chat.mentions.menu_${suggestion.value[1]}`)}
+				{:else if suggestion.kind === 'code'}
+					{$_('chat.mentions.menu_c')}
+				{:else if suggestion.kind === 'special'}
 					{$_('chat.mentions.kind_mention')}
 				{:else if suggestion.kind === 'place'}
 					Place

@@ -74,15 +74,18 @@ export function slugify(s: string): string {
 		.replace(/^-+|-+$/g, '');
 }
 
-export function searchObjectRefs(query: string, limit = 8): ObjectRefRecord[] {
+/** With a kind, no query gives its newest items. */
+export function searchObjectRefs(query: string, limit = 8, kind?: ObjectRefKind): ObjectRefRecord[] {
 	if (!objectRefContextCurrent()) return [];
 	const q = query.trim().toLowerCase();
-	if (!q) return [];
+	if (!q && !kind) return [];
+	if (!q) return [...get(objectRefStore).values()].filter((record) => record.kind === kind).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, limit);
 
 	const current = get(objectRefStore);
 	const scored: Array<{ record: ObjectRefRecord; score: number }> = [];
 
 	for (const record of current.values()) {
+		if (kind && record.kind !== kind) continue;
 		const slugLower = String(record.slug || '').toLowerCase();
 		const titleLower = String(record.title || '').toLowerCase();
 		const subtitleLower = (record.subtitle ?? '').toLowerCase();
