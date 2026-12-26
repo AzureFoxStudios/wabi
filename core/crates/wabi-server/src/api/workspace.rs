@@ -684,7 +684,13 @@ mod integration_security_tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use yrs::{Doc, ReadTxn, StateVector, Text, Transact};
 
-    async fn office() -> (tempfile::TempDir, Arc<AppState>, WorkspaceState) {
+    /// These tests each have their own server, but the turns of accounts and documents and the wait for a
+    /// write belong to the whole program. Side by side they would wait for each other.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    type Office = (tempfile::TempDir, tokio::sync::MutexGuard<'static, ()>);
+
+    async fn office() -> (Office, Arc<AppState>, WorkspaceState) {
+        let alone = ONE_AT_A_TIME.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let app = Arc::new(
             AppState::new(ServerConfig {
@@ -726,7 +732,7 @@ mod integration_security_tests {
                 presentations: Mutex::new(BTreeMap::new()),
             }),
         };
-        (directory, app, state)
+        ((directory, alone), app, state)
     }
 
     async fn account(app: &AppState, name: &str) -> AuthUser {
