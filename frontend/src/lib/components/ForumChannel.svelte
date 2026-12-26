@@ -47,6 +47,7 @@
 
 	import ForumPostRow from './ForumPostRow.svelte';
 	import ForumReply from './ForumReply.svelte';
+	import ForumJumps from './ForumJumps.svelte';
 	import ForumComposer from './ForumComposer.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
@@ -385,11 +386,17 @@
 		// A notice belongs to the action that failed; opening another thread starts clean.
 		postNotice = null;
 		forumErrorStore.set(null);
+		if (thread.post_id !== selectedThreadId) { readyThreadId = null; firstNewReply = null; }
 		forumSelectedThreadIdStore.set(thread.post_id);
 		if (effectiveChannel) {
-			loadPosts(effectiveChannel, thread.thread_id);
+			void loadPosts(effectiveChannel, thread.thread_id).then(() => { if ($forumSelectedThreadIdStore === thread.post_id) readyThreadId = thread.post_id; });
 		}
 	}
+	/** The thread whose posts have been asked for since it was opened: only then is it known what is new. */
+	let readyThreadId: string | null = null;
+	let firstNewReply: string | null = null;
+	let readingEl: HTMLElement | null = null;
+	let readingPaneEl: HTMLElement | null = null;
 
 	// Threads and replies of others appear while the room is looked at, not only after leaving it.
 	onMount(() => refreshWhileSeen(() => {
@@ -691,7 +698,7 @@
 				{/if}
 			</section>
 
-			<div class="forum-reading-pane">
+			<div class="forum-reading-pane" bind:this={readingPaneEl}>
 				{#if showNewThread}
 					<div class="forum-reading-content">
 						{#key `${effectiveChannel}:new`}
@@ -712,7 +719,7 @@
 						<EmptyState icon="forum" title={$_('forum.choose_thread_title')} text={$_('forum.choose_thread_text')} />
 					</div>
 				{:else}
-					<div class="forum-reading-content">
+					<div class="forum-reading-content" bind:this={readingEl}>
 						{#if loadCopy}
 							<!-- Opening a thread starts at the top, so its load failure is in view here. -->
 							<div class="forum-notice forum-notice--inline">
@@ -720,7 +727,7 @@
 							</div>
 						{/if}
 						{#if threadStarter}
-							<article class="forum-article" aria-labelledby="forum-article-title-{draftSurface}">
+							<article class="forum-article" data-forum-post={threadStarter.post_id} aria-labelledby="forum-article-title-{draftSurface}">
 								<header class="forum-article-head">
 									<p class="forum-article-kicker">
 										<span class="w-kicker">{starterCategory}</span>
@@ -823,6 +830,7 @@
 									<span class="w-kicker">{threadReplies.length} {threadReplies.length === 1 ? $_('forum_channel.reply_singular') : $_('forum_channel.reply_plural')}</span>
 								</h2>
 								{#each threadReplies as reply (reply.post_id)}
+									{#if reply.post_id === firstNewReply}<p class="forum-new-line"><span class="w-kicker">{$_('forum.new_line')}</span></p>{/if}
 									<ForumReply
 										{reply}
 										{draftSurface}
@@ -844,6 +852,20 @@
 							</section>
 						{/if}
 					</div>
+
+					{#if threadReplies.length > 0 && threadStarter && readingEl && readyThreadId === selectedThreadId}
+						{#key selectedThreadId}
+							<ForumJumps
+								scroller={readingEl}
+								threadId={threadStarter.thread_id}
+								starter={threadStarter}
+								replies={threadReplies}
+								me={$currentUser?.dbUserId}
+								bind:firstNew={firstNewReply}
+								onEnd={canCurrentUserPost ? () => readingPaneEl?.querySelector<HTMLElement>('.forum-reply-open')?.click() : null}
+							/>
+						{/key}
+					{/if}
 
 					{#if canCurrentUserPost}
 						{#key `${effectiveChannel}:${selectedThreadId}`}

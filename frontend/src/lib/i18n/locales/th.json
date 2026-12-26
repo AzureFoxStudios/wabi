@@ -1063,6 +1063,10 @@
     "empty": "ไม่พบสิ่งที่ตรงกับ “{query}”"
   },
   "forum": {
+    "jump_new": "ใหม่ {n}",
+    "jump_previous": "โพสต์ก่อนหน้า",
+    "jump_next": "โพสต์ถัดไป",
+    "new_line": "ใหม่",
     "new_thread": "เธรดใหม่",
     "post_thread": "โพสต์เธรด",
     "post_reply": "โพสต์คำตอบ",
