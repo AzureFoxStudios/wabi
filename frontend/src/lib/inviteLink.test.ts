@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseInvitation } from './hostInvites';
-import { canCreateInvites, canShareServerAddress, createInviteLink } from './inviteLink';
+import { canCreateInvites, canShareServerAddress, createGroupLink, createInviteLink, listGroupLinks } from './inviteLink';
 
 const TOKEN = 'ab'.repeat(32);
 
@@ -23,6 +23,24 @@ describe('invite links in Settings', () => {
 		expect(JSON.parse(String(calls[0].init?.body))).toEqual({ expiresInHours: 24 });
 		expect(parseInvitation(made.link)).toEqual({ server: 'https://wabi.example', token: TOKEN });
 		expect(made.expiresAt).toBe(1_800_000_000_000);
+	});
+
+	test('one link for a group carries its role and how many people it lets in', async () => {
+		let sent: unknown;
+		const request = (async (_url: string, init?: RequestInit) => {
+			sent = JSON.parse(String(init?.body));
+			return Response.json({ id: 'class', token: TOKEN, expiresAt: 1_800_000_000, uses: 30, roleId: 'community-a' });
+		}) as unknown as typeof fetch;
+		const made = await createGroupLink('https://wabi.example', 'owner-token', { roleId: 'community-a', people: 30, days: 7 }, request);
+		expect(sent).toEqual({ expiresInHours: 168, uses: 30, roleId: 'community-a' });
+		expect(parseInvitation(made.link).token).toBe(TOKEN);
+	});
+
+	test('only links for groups that still let somebody in are listed', async () => {
+		const later = Math.floor(Date.now() / 1000) + 3600;
+		const one = { id: 'open', roleId: 'a', uses: 30, used: 4, consumed: false, revoked: false, expiresAt: later };
+		const request = (async () => Response.json({ invites: [one, { ...one, id: 'full', consumed: true }, { ...one, id: 'withdrawn', revoked: true }, { ...one, id: 'single', roleId: null }, { ...one, id: 'old', expiresAt: 1 }] })) as unknown as typeof fetch;
+		expect((await listGroupLinks('https://wabi.example', 'owner-token', request)).map((link) => link.id)).toEqual(['open']);
 	});
 
 	test('a refusal keeps the reason', async () => {

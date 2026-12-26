@@ -80,6 +80,9 @@ const ROUTES: &[Line] = &[
     (Moderator, "POST", "/server-center/members/{user_id}/timeouts/lift", "{}"),
     (Admin, "PUT", "/server-center/reaction-roles/{message_id}", r#"{"channelId":"ROOM","rules":[]}"#),
     (Owner, "POST", "/server-center/owner-setup/done", "{}"),
+    // Who has no listed role yet.
+    (Admin, "GET", "/server-center/waiting-members", ""),
+    (Admin, "PUT", "/server-center/waiting-members", r#"{"on":true}"#),
     // Building a community from a blueprint.
     (Owner, "GET", "/server-center/community-setup", ""),
     (Owner, "POST", "/server-center/community-setup/preview", r#"{"blueprint":{"version":1,"name":"Shop","rooms":[{"key":"news","kind":"text","name":"News","access":{"who":"members"}}]}}"#),

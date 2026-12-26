@@ -70,6 +70,7 @@
 	import RuntimeTuningPanel from './admin/RuntimeTuningPanel.svelte';
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
+	import WaitingMembersPanel from './admin/WaitingMembersPanel.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
 	import AdminStaffResets from './admin/AdminStaffResets.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
@@ -896,6 +897,7 @@
 	{#if messageActionError}<p role="alert">{messageActionError}</p>{/if}
 	{#if paymentPolicyError}<p role="alert">{paymentPolicyError} <button type="button" onclick={refreshUserPaymentBlocks} disabled={paymentPolicyLoading}>Retry payment restrictions</button></p>{/if}
 	{#if paymentPolicySaveStatus}<p role="status">{paymentPolicySaveStatus}</p>{/if}
+	{#if canManageRoles}<WaitingMembersPanel />{/if}
 	<RecoveryCodesPanel />
 	{#if canManageRoles}<AccountNamesPanel />{/if}
 	<AdminUserList

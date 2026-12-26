@@ -453,6 +453,9 @@ until each has a new key or they say "I know". The handover notes which key each
 its hash), so a clock that was wrong hides none. A note from before that is still read by its time. Bots that are switched off, members' own AIs and connected AI apps are not in it:
 nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
 
+An invitation can be for a group and carry one listed role, which opens rooms and gives no power over the
+server. Everybody who holds the link gets that role. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md#coming-in).
+
 **The password proof from the desktop app (same branch).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
 every change that asks for the password again failed there. It is listed now. Which pages may

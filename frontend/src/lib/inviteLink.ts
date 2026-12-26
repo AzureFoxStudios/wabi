@@ -18,19 +18,50 @@ export function canShareServerAddress(server: string): boolean {
 	}
 }
 
+async function invites(server: string, token: string, method: string, path = '', body?: unknown, request: typeof fetch = fetch) {
+	const response = await request(`${server.replace(/\/+$/, '')}/api/invites${path}`, {
+		method,
+		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+		credentials: 'include',
+		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		signal: AbortSignal.timeout(8000)
+	});
+	const data = await response.json().catch(() => null);
+	if (!response.ok) throw new Error(data?.error || `Invite link refused (${response.status})`);
+	return data;
+}
+
 export async function createInviteLink(
 	server: string,
 	token: string,
 	request: typeof fetch = fetch
 ): Promise<{ link: string; expiresAt: number }> {
-	const response = await request(`${server.replace(/\/+$/, '')}/api/invites`, {
-		method: 'POST',
-		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-		credentials: 'include',
-		body: JSON.stringify({ expiresInHours: INVITE_HOURS }),
-		signal: AbortSignal.timeout(8000)
-	});
-	const data = await response.json().catch(() => null);
-	if (!response.ok) throw new Error(data?.error || `Invite link refused (${response.status})`);
+	const data = await invites(server, token, 'POST', '', { expiresInHours: INVITE_HOURS }, request);
 	return { link: makeInvitation(server, data.token), expiresAt: Number(data.expiresAt) * 1000 };
+}
+
+/** The most people one link lets in, and the most days it can last, as the server has it. */
+export const GROUP_LINK_LIMITS = { people: 500, days: 7 } as const;
+
+/** One link for a whole group: everybody who joins with it gets this listed role. */
+export interface GroupLink { id: string; roleId: string; uses: number; used: number; expiresAt: number }
+
+export async function createGroupLink(
+	server: string, token: string, group: { roleId: string; people: number; days: number }, request: typeof fetch = fetch
+): Promise<{ id: string; link: string; expiresAt: number }> {
+	const data = await invites(server, token, 'POST', '', { expiresInHours: group.days * 24, uses: group.people, roleId: group.roleId }, request);
+	// An older server knows no groups and refuses the fields, so this is always a link for the group.
+	return { id: data.id, link: makeInvitation(server, data.token), expiresAt: Number(data.expiresAt) * 1000 };
+}
+
+/** The links for groups that still let somebody in. The links themselves are told only once, when made. */
+export async function listGroupLinks(server: string, token: string, request: typeof fetch = fetch): Promise<GroupLink[]> {
+	const data = await invites(server, token, 'GET', '', undefined, request);
+	return ((data?.invites ?? []) as Array<Record<string, unknown>>)
+		.filter((one) => typeof one.roleId === 'string' && !one.consumed && !one.revoked && Number(one.expiresAt) * 1000 > Date.now())
+		.map((one) => ({ id: String(one.id), roleId: String(one.roleId), uses: Number(one.uses), used: Number(one.used), expiresAt: Number(one.expiresAt) * 1000 }));
+}
+
+export async function withdrawInvite(server: string, token: string, id: string, request: typeof fetch = fetch): Promise<void> {
+	await invites(server, token, 'DELETE', `/${encodeURIComponent(id)}`, undefined, request);
 }

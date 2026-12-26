@@ -19,6 +19,7 @@
 	import GuestDepartureChoice from './GuestDepartureChoice.svelte';
 	import { DEFAULT_DEPARTURE, departureOutcome, departureQuery, type GuestDeparture } from './guestDeparture';
 	import InviteLinkRow from './InviteLinkRow.svelte';
+	import GroupLinksRow from './GroupLinksRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { closesGuestAccess, guestSwitchView, guestsAllowed, joinModeOf, policyForJoinMode, saveRefusalKey, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
 	import { guestAccessOpening } from '$lib/policySwitches';
@@ -186,6 +187,9 @@
 				</div>
 				{#if joinMode === 'invite'}
 					<InviteLinkRow role={$currentUser?.highestRole} />
+				{/if}
+				{#if isOwner && (joinMode === 'invite' || joinMode === 'open')}
+					<GroupLinksRow />
 				{/if}
 				<div class="w-srow">
 					<div class="w-srow__text">

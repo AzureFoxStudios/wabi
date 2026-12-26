@@ -2566,6 +2566,20 @@
   },
   {
    "method": "GET",
+   "path": "/server-center/waiting-members",
+   "handler": "get_waiting_members",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/waiting-members",
+   "handler": "put_waiting_members",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/services",
    "handler": "list",
    "source": "core/crates/wabi-server/src/api/service_access.rs",

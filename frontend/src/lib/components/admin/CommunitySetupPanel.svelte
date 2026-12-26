@@ -12,6 +12,14 @@
 	import { retentionTitle } from '$lib/privacy/privacyState';
 	import Notice from '../ui/Notice.svelte';
 
+	let { heading = true, ondirtychange, onbuilt }: {
+		/** The first-time set-up has a heading of its own. */
+		heading?: boolean;
+		/** A plan is on the screen that was not built yet. */
+		ondirtychange?: (dirty: boolean) => void;
+		onbuilt?: () => void;
+	} = $props();
+
 	const server = get(activeServerUrl);
 	const uid = $props.id();
 	const roomKinds = ROOM_KINDS.filter((kind) => kind !== 'folder');
@@ -32,6 +40,8 @@
 	let waiting = $state.raw<SetupStatus | null>(null);
 
 	const hasUnfinished = $derived(!!waiting && !waiting.working && (!!waiting.running || waiting.closedRooms > 0));
+
+	$effect(() => { ondirtychange?.(!!blueprint); });
 
 	async function refreshStatus() {
 		try { waiting = await setupStatus(server); } catch { waiting = null; }
@@ -84,6 +94,7 @@
 		try {
 			built = (await applySetup(server, $state.snapshot(blueprint) as Blueprint, shown.digest)).finished;
 			shown = null; blueprint = null;
+			onbuilt?.();
 		} finally { await refreshStatus(); }
 	});
 	const goOn = () => during('resume', async () => { try { built = (await resumeSetup(server)).finished; } finally { await refreshStatus(); } });
@@ -144,8 +155,8 @@
 	</fieldset>
 {/snippet}
 
-<section class="community-setup" aria-labelledby="{uid}-title">
-	<h3 id="{uid}-title">{$_('community_setup.title')}</h3>
+<section class="community-setup" class:is-part={!heading} aria-label={$_('community_setup.title')}>
+	{#if heading}<h3>{$_('community_setup.title')}</h3>{/if}
 	<p>{$_('community_setup.intro')}</p>
 
 	{#if hasUnfinished}
@@ -208,6 +219,7 @@
 			{#if shown.warnings.length}<ul class="warnings">{#each shown.warnings as warning (warning.code)}<li>{words(warning)}</li>{/each}</ul>{/if}
 			<p class="staff">{$_('community_setup.staff_note')}</p>
 			<p class="kept"><strong>{retentionTitle(shown.retention, $_)}</strong> {$_('community_setup.retention_note', { values: { place: $_('rules_overview.home_admin_privacy') } })}</p>
+			<label class="wait"><input type="checkbox" class="w-check" checked={blueprint.newMembersWait === true} onchange={(event) => change((plan) => ({ ...plan, newMembersWait: event.currentTarget.checked || undefined }))} /><span>{$_('community_setup.members_wait')}<small>{$_('community_setup.members_wait_hint')}</small></span></label>
 			<div class="table" role="table" aria-label={$_('community_setup.preview', { values: { name: shown.name } })}>
 				{#each rows as room (room.key)}
 					{@const planned = inPlan.get(room.key)}
@@ -238,8 +250,11 @@
 	.community-setup { display: grid; gap: 12px; padding: 20px 0; border-top: var(--w-bw) solid var(--w-line); }
 	h3, h4 { margin: 0; color: var(--w-text); font: var(--w-t-subhead); }
 	p, small, .examples span { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+	.is-part { padding: 0; border: 0; }
 	form, .preview { display: grid; gap: 12px; }
 	label { display: grid; gap: 4px; color: var(--w-text); font: var(--w-t-label); }
+	.wait { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; }
+	.wait span { display: grid; gap: 2px; }
 	fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
 	legend { padding: 0; color: var(--w-text); font: var(--w-t-label); }
 	.room { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: 8px; }

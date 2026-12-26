@@ -90,8 +90,9 @@ export const STRICTER: Record<string, string> = {
 	bot_blob_downloads: 'off'
 };
 
-/** The parts in their order. Each can be taken out alone. `rules`, `roles` and `recovery` show the existing editors. */
+/** The parts in their order. Each can be taken out alone. `community`, `rules`, `roles` and `recovery` show the existing editors. */
 const PARTS: Array<{ id: string; rules?: string[] }> = [
+	{ id: 'community' },
 	{ id: 'admins', rules: ['staff_peer_actions', 'channel_deletion', 'word_filters_for_admins', 'call_helper_machines'] },
 	{ id: 'moderators', rules: ['report_handling'] },
 	{ id: 'guests', rules: ['guest_access_opening', 'look_alike_names', 'guest_profile_images'] },

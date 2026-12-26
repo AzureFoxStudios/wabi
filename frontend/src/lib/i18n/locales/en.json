@@ -243,7 +243,9 @@
       "done_subtitle": "You're the server owner.",
       "done_tip_admin": "Find admin settings in Settings › Admin.",
       "done_tip_invite": "Share your server URL to invite users.",
-      "done_enter": "Enter Wabi"
+      "done_enter": "Enter Wabi",
+      "join_invite_label": "Invite only",
+      "join_invite_desc": "People need a link from you. You make links in Settings › Admin, for one person or a whole group."
     },
     "err_prev_server": "Previous server address is unavailable. Choose a server address.",
     "err_leave_tunnel": "Could not leave the private tunnel",
@@ -281,7 +283,17 @@
     "field_guest_name": "Guest display name",
     "footer_note": "Each server is an independent community.",
     "personal_title": "A calendar, tasks and journal that stay on this device. No account needed.",
-    "offline_planner": "Offline planner"
+    "offline_planner": "Offline planner",
+    "tpl_plan": "Plan them first (school, business, club…)",
+    "plan_note": "No rooms yet. After this, fill in a form or use an AI, look at the plan, and Wabi makes the rooms and roles.",
+    "keep_messages": "Keep messages for",
+    "keep_messages_hint": "For every room made from now on. Each room can be changed later.",
+    "keep_live": "Not at all (live only)",
+    "keep_1h": "1 hour",
+    "keep_24h": "24 hours",
+    "keep_7d": "7 days",
+    "keep_30d": "30 days",
+    "keep_forever": "Until somebody deletes them"
   },
   "chat": {
     "drag": {
@@ -4230,9 +4242,10 @@
     "username": "Username",
     "repeat_password": "Repeat password",
     "accept": "Accept invitation & create account",
-    "one_member": "This invitation admits one new member. Reloading clears it from this page; reopen the original link to try again.",
+    "one_member": "Whoever made the link decided how many people it lets in and until when. Reloading clears it from this page; reopen the original link to try again.",
     "already_member": "Already a member? Sign in",
-    "my_communities": "My communities · Join another community"
+    "my_communities": "My communities · Join another community",
+    "many_at_once": "Many people are joining at the same time. Keep this page open; it tries again by itself."
   },
   "ink_editor": {
     "full": "This sheet is full. Erase a stroke before adding more.",
@@ -7347,7 +7360,10 @@
     "role_unavailable": "Role unavailable",
     "reception_subtitle": "Read the rules, find rooms that fit you, and shape your view.",
     "given_by_staff": "Given by staff",
-    "role_opens": "Opens these rooms:"
+    "role_opens": "Opens these rooms:",
+    "waiting_title": "You are in. Staff still add you to your group.",
+    "waiting_text": "They can see that you are waiting, and there is nothing more to do. Your rooms appear by themselves once you have a role. Until then you can use the rooms that are open to everybody.",
+    "waiting_no_choice": "There is nothing to choose here: staff give the roles."
   },
   "et": {
     "title": "Moving background",
@@ -10026,7 +10042,8 @@
     "unsaved_saving": "Saving is under way. What was already sent may still be saved; the rest is not. What is in force is in {place}.",
     "moved": "The set-up closed because the server or account changed. What was not saved there is lost.",
     "part_recovery": "If you lose your password",
-    "recovery_intro": "You can skip this and do it later in {place}."
+    "recovery_intro": "You can skip this and do it later in {place}.",
+    "part_community": "Rooms and roles"
   },
   "staff_resets": {
     "title": "Password resets by staff",
@@ -10356,7 +10373,7 @@
     "go_on": "Go on",
     "take_back": "Take it back",
     "built": "Made {rooms} rooms and folders and {roles} roles",
-    "built_next": "Give people their roles in Admin › People. Until then only you, admins and moderators can open the rooms behind a role.",
+    "built_next": "Next, make one link for each group in Settings › Admin › Who can join, or give people their roles in Admin › People. Until then only you, admins and moderators can open the rooms behind a role.",
     "failed": "The set-up could not be done.",
     "not_json": "This is not a blueprint. Paste the whole JSON, from the first { to the last }.",
     "copy_failed": "The text could not be copied.",
@@ -10422,6 +10439,37 @@
     "warn_anyone_can_take": "Every member can give themselves these roles and open their rooms: {names}",
     "warn_holders_shown": "Every member can see who holds these roles, and guests see their names: {names}",
     "warn_role_opens_nothing": "No room asks for these roles: {names}",
-    "warn_name_exists": "You already have rooms with these names. They stay, and new ones are made beside them: {names}"
+    "warn_name_exists": "You already have rooms with these names. They stay, and new ones are made beside them: {names}",
+    "members_wait": "New members wait for a role",
+    "members_wait_hint": "They read that staff will add them, and Admin › People lists who has no role yet."
+  },
+  "group_links": {
+    "title": "Links for a whole group",
+    "hint": "Tick the groups. Each gets one link to share, for example in the class chat. Everybody who joins with it gets that role, so give it only to that group.",
+    "no_roles": "Make a role first in Admin › Roles, or set up the community from a plan.",
+    "role_gone": "Deleted role",
+    "people": "People at most",
+    "days": "Days it works",
+    "create": "{count, plural, one {Make a link} other {Make # links}}",
+    "once": "Copy these now: each link is shown only this once.",
+    "link_for": "Link for {name}",
+    "copy_all": "Copy all",
+    "copy_failed": "The link could not be copied. Select it and copy it yourself.",
+    "open_now": "Links that still work:",
+    "count": "{used} of {uses} joined, until {date}",
+    "withdraw": "Withdraw",
+    "withdraw_for": "Withdraw the link for {name}",
+    "withdraw_failed": "The link was not withdrawn. Try again in a moment."
+  },
+  "waiting_members": {
+    "title": "Waiting for a role",
+    "title_count": "Waiting for a role ({count})",
+    "hint": "Tells new members that staff still add them to their group, and lists here who has no role yet.",
+    "none": "Nobody is waiting.",
+    "more": "And {count} more, once these have a role.",
+    "role": "Choose a role",
+    "give": "{count, plural, =0 {Give the role} one {Give it to 1 person} other {Give it to # people}}",
+    "given": "{count, plural, one {1 person now has} other {# people now have}} the role {name}.",
+    "save_failed": "That was not saved. Try again in a moment."
   }
 }

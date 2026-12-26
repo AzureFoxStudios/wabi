@@ -29,6 +29,8 @@
 	const offeredRoles = $derived(roles.filter(role => !staffGiven(role) || myRoleIds.includes(role.id)));
 	let guidedRooms: GuidedRoom[] = $state([]);
 	let canChooseRoles = $state(false);
+	/** Staff still have to give this person a role that opens rooms. */
+	let waitingForRole = $state(false);
 	let loadingGuide = $state(true);
 	let guideError = $state('');
 	let changingRole = $state('');
@@ -106,6 +108,7 @@
 			myRoleIds = guide.myRoleIds ?? [];
 			guidedRooms = guide.rooms ?? [];
 			canChooseRoles = Boolean(guide.canChooseRoles);
+			waitingForRole = guide.waitingForRole === true;
 		} catch (cause) {
 			if (server === $activeServerUrl) guideError = cause instanceof Error ? cause.message : $_('rb.load_guide_failed');
 		} finally { if (server === $activeServerUrl) loadingGuide = false; }
@@ -135,7 +138,7 @@
 			}
 		} finally { if (server === $activeServerUrl) changingRole = ''; }
 	}
-	$effect(() => { const server = $activeServerUrl; void $currentUser?.id; void $channelAccessPolicyVersion; roles = []; myRoleIds = []; guidedRooms = []; rulesText = ''; void refreshGuide(server); void refreshRules(server); });
+	$effect(() => { const server = $activeServerUrl; void $currentUser?.id; void $channelAccessPolicyVersion; roles = []; myRoleIds = []; guidedRooms = []; waitingForRole = false; rulesText = ''; void refreshGuide(server); void refreshRules(server); });
 
 	function isHidden(channelId: string): boolean {
 		const server = $serverSettings[getActiveServerUrl() || ''];
@@ -182,6 +185,10 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if waitingForRole}
+		<div class="w-notice w-notice--info" role="status"><Icon name="info" size={16} /><div><p class="w-notice__title">{$_('rb.waiting_title')}</p><p class="w-notice__text">{$_('rb.waiting_text')}</p></div></div>
+	{/if}
 
 	{#if mode === 'desk' && !editingChoices}
 		<div class="desk-overview">
@@ -236,7 +243,7 @@
 			<h2>{$_('rb.find_role')}</h2>
 			<p class="reception-hint">{$_('rb.find_role_desc')}</p>
 			{#if guideError}<p class="guide-error" role="alert">{guideError}</p>{/if}
-			{#if loadingGuide}<p>{$_('rb.loading_guide')}</p>{:else if offeredRoles.length === 0}<p class="reception-empty">{$_('rb.no_newcomer_roles')}</p>{:else}
+			{#if loadingGuide}<p>{$_('rb.loading_guide')}</p>{:else if offeredRoles.length === 0}<p class="reception-empty">{$_(waitingForRole ? 'rb.waiting_no_choice' : 'rb.no_newcomer_roles')}</p>{:else}
 				<div class="role-list">
 					{#each offeredRoles as role (role.id)}
 						<div class="role-card">

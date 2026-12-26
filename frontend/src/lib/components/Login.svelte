@@ -4,7 +4,7 @@
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { register, login, joinAsGuest, getLaunchPageConfig, getPublicAuthPolicy, getSetupStatus, saveAdminPolicy, type LaunchPageConfig } from '$lib/api';
-	import type { AuthPolicy } from '../../../../shared/adminPolicyContracts';
+	import type { AuthPolicy, ServerDefaultRetention } from '../../../../shared/adminPolicyContracts';
 	import { clearAuthSession, setAuthToken, setPersistentAuthToken, setStoredDbUserId } from '$lib/authSession';
 import { setRefreshToken } from '$lib/api/authRefresh';
 		import { retryDecryptLoadedDmMessages } from '$lib/socket';
@@ -65,9 +65,12 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	let wizardMode = false;
 	let wizardStep: 1 | 2 = 1;
 	let pendingOwnerLogin: { username: string; token: string } | null = null;
-	let joinPolicy: 'open' | 'closed' = 'open';
+	let joinPolicy: 'open' | 'invite' | 'closed' = 'open';
 	let allowGuests = false;
-	let starterTemplate: 'basic' | 'project' | 'community' | 'blank' = 'basic';
+	/** How long rooms keep messages, for the starter rooms and those made later. */
+	let keepMessages: ServerDefaultRetention = '24h';
+	/** `plan`: no rooms yet; the set-up that opens next begins with a plan for them. */
+	let starterTemplate: 'basic' | 'project' | 'community' | 'plan' | 'blank' = 'basic';
 	let starterChannels: StarterChannel[] = [{ name: 'general', kind: 'text' }, { name: 'general', kind: 'voice' }];
 	function chooseStarterTemplate(value: typeof starterTemplate): void {
 		starterTemplate = value;
@@ -75,6 +78,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			basic: [{ name: 'general', kind: 'text' }, { name: 'general', kind: 'voice' }],
 			project: [{ name: 'general', kind: 'text' }, { name: 'updates', kind: 'text' }, { name: 'planning', kind: 'text' }, { name: 'voice', kind: 'voice' }],
 			community: [{ name: 'general', kind: 'text' }, { name: 'announcements', kind: 'text' }, { name: 'introductions', kind: 'text' }, { name: 'voice', kind: 'voice' }],
+			plan: [],
 			blank: []
 		} satisfies Record<typeof starterTemplate, StarterChannel[]>)[value].map(channel => ({ ...channel }));
 	}
@@ -205,7 +209,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		if (password !== passwordConfirm) { error = t('login.errors.password_mismatch'); return; }
 		loading = true;
 		try {
-			const result = await register(username, password, cleanHandle, wizardMode ? starterChannels : undefined);
+			const result = await register(username, password, cleanHandle, wizardMode ? starterChannels : undefined, wizardMode ? keepMessages : undefined);
 			setAuthToken(result.accessToken);
 			setRefreshToken(result.refreshToken);
 			if (result.user.id) { setStoredDbUserId(result.user.id); /* DM-strip: removed initE2E + retryDecryptLoadedDmMessages */ }
@@ -226,9 +230,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			// Owner token is admin on a fresh server; persist the join choice so
 			// it governs registration/guest access immediately.
 			await saveAdminPolicy(pendingOwnerLogin.token, 'auth_policy', {
-				mode: 'open',
-				allowRegister: joinPolicy === 'open',
-				allowGuest: allowGuests,
+				mode: joinPolicy === 'invite' ? 'invite' : 'open',
+				allowRegister: joinPolicy !== 'closed',
+				allowGuest: allowGuests && joinPolicy !== 'invite',
 				emailVerifyRequired: false
 			});
 			dispatch('login', { username: pendingOwnerLogin.username, token: pendingOwnerLogin.token, authMethod: 'registered' });
@@ -406,13 +410,19 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 										<option value="basic">{$_('login.tpl_basic')}</option>
 										<option value="project">{$_('login.tpl_project')}</option>
 										<option value="community">{$_('login.tpl_community')}</option>
+										<option value="plan">{$_('login.tpl_plan')}</option>
 										<option value="blank">{$_('login.tpl_blank')}</option>
 									</select>
-									<p>{$_('login.starter_note')}</p>
+									<p>{$_(starterTemplate === 'plan' ? 'login.plan_note' : 'login.starter_note')}</p>
 									{#each starterChannels as channel, index (index)}
 										<div class="starter-room"><select class="w-field" bind:value={channel.kind} aria-label={$_('login.room_type_label')} disabled={loading}><option value="text">{$_('login.kind_text')}</option><option value="voice">{$_('sidebar.voice')}</option></select><input class="w-field" bind:value={channel.name} aria-label={$_('login.room_name_label')} maxlength="40" required disabled={loading} /><button type="button" class="w-ibtn" on:click={() => starterChannels = starterChannels.filter((_, item) => item !== index)} disabled={loading} aria-label={$_('login.remove_room', { values: { name: channel.name || index + 1 } })}><Icon name="x" size={16} /></button></div>
 									{/each}
-									{#if starterChannels.length < 12}<button type="button" class="w-btn w-btn--sm starter-add" on:click={() => starterChannels = [...starterChannels, { name: '', kind: 'text' }]} disabled={loading}>{$_('login.add_room')}</button>{/if}
+									{#if starterTemplate !== 'plan' && starterChannels.length < 12}<button type="button" class="w-btn w-btn--sm starter-add" on:click={() => starterChannels = [...starterChannels, { name: '', kind: 'text' }]} disabled={loading}>{$_('login.add_room')}</button>{/if}
+									<label for="starter-keep">{$_('login.keep_messages')}</label>
+									<select id="starter-keep" class="w-field" bind:value={keepMessages} disabled={loading} aria-describedby="starter-keep-hint">
+										{#each ['live', '1h', '24h', '7d', '30d', 'forever'] as const as kept (kept)}<option value={kept}>{$_(`login.keep_${kept}`)}</option>{/each}
+									</select>
+									<p id="starter-keep-hint">{$_('login.keep_messages_hint')}</p>
 								</div>
 								<button type="submit" class="w-btn w-btn--primary w-btn--lg login-submit" aria-busy={loading} disabled={loading}>
 									{loading ? $_('login.auth.creating_account') : $_('login.auth.create_account_button')}
@@ -436,6 +446,11 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 									<span class="join-option-title">{$_('login.wizard.join_open_label')}</span>
 									<span class="join-option-desc">{$_('login.wizard.join_open_desc')}</span>
 								</label>
+								<label class="join-option" class:selected={joinPolicy === 'invite'}>
+									<input type="radio" class="w-radio" name="join-policy" value="invite" bind:group={joinPolicy} disabled={loading} />
+									<span class="join-option-title">{$_('login.wizard.join_invite_label')}</span>
+									<span class="join-option-desc">{$_('login.wizard.join_invite_desc')}</span>
+								</label>
 								<label class="join-option" class:selected={joinPolicy === 'closed'}>
 									<input type="radio" class="w-radio" name="join-policy" value="closed" bind:group={joinPolicy} disabled={loading} />
 									<span class="join-option-title">{$_('login.wizard.join_closed_label')}</span>
@@ -443,13 +458,13 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 								</label>
 							</div>
 
-							<label class="join-guest-row">
+							{#if joinPolicy !== 'invite'}<label class="join-guest-row">
 								<input type="checkbox" class="w-check" bind:checked={allowGuests} disabled={loading} />
 								<span>
 									<span class="join-option-title">{$_('login.wizard.join_guest_label')}</span>
 									<span class="join-option-desc">{$_('login.wizard.join_guest_desc')}</span>
 								</span>
-							</label>
+							</label>{/if}
 
 							<button type="button" class="w-btn w-btn--primary w-btn--lg login-submit" aria-busy={loading} disabled={loading} on:click={completeWizardJoinPolicy}>
 								{loading ? $_('login.wizard.finishing') : $_('login.wizard.finish')}

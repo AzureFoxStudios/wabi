@@ -15,6 +15,8 @@ export interface SetupPreview {
 	name: string;
 	/** How long the new rooms keep messages: "24h", "forever", … */
 	retention: string;
+	/** New members are told that staff will give them a role. */
+	newMembersWait: boolean;
 	counts: { folders: number; rooms: number; roles: number };
 	kept: { rooms: number; roles: number };
 	roles: PlannedRole[];

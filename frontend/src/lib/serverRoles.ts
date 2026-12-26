@@ -114,6 +114,17 @@ export async function setMemberRoles(userId: number, roleIds: string[]): Promise
 	});
 }
 
+export interface WaitingMember { userId: number; username: string; handle: string | null; joinedAt: number }
+/** Members without a listed role, the longest waiting first. `on`: new members are told to wait. */
+export interface WaitingMembers { on: boolean; total: number; members: WaitingMember[] }
+
+export async function waitingMembers(): Promise<WaitingMembers> {
+	return (await request('/waiting-members')) as unknown as WaitingMembers;
+}
+export async function setMembersWait(on: boolean): Promise<void> {
+	await request('/waiting-members', { method: 'PUT', body: JSON.stringify({ on }) });
+}
+
 export function heldRoleIds(userId: number | string): string[] {
 	return get(roleHolders)[String(userId)] ?? [];
 }

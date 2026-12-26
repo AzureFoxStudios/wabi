@@ -2,7 +2,8 @@
 	/**
 	 * The owner's first-time set-up: numbered parts, each saved, kept or skipped on its own. What there
 	 * is to choose and how it is saved is in `$lib/ownerSetupWalkthrough`; every rule goes through its
-	 * own route. The three last parts are the editors of Admin › Moderation, Admin › Roles and Admin › People. The host
+	 * own route. The first part is the plan of Admin › Channels, the three last are the editors of Admin ›
+	 * Moderation, Admin › Roles and Admin › People. The host
 	 * shows it to the owner only and takes it away when another server or account is chosen.
 	 */
 	import { onMount, tick } from 'svelte';
@@ -21,6 +22,7 @@
 	import { changesOf, choiceKeys, nextPartIndex, partStatus, savePart, setupParts, STEPS, type Picks, type SaveOutcome, type SetupPart, type SetupRule } from '$lib/ownerSetupWalkthrough';
 	import { showToast } from '$lib/toast';
 	import CommunityRolesPanel from './CommunityRolesPanel.svelte';
+	import CommunitySetupPanel from './CommunitySetupPanel.svelte';
 	import CommunityRulesPanel from './CommunityRulesPanel.svelte';
 	import RecoveryCodesPanel from './RecoveryCodesPanel.svelte';
 	import LoadLine from '../ui/LoadLine.svelte';
@@ -330,7 +332,9 @@
 									{/if}
 								</form>
 							{:else}
-								{#if part.id === 'rules'}
+								{#if part.id === 'community'}
+									<CommunitySetupPanel heading={false} ondirtychange={(dirty) => { drafts.community = dirty; }} onbuilt={() => { saved.community = true; }} />
+								{:else if part.id === 'rules'}
 									<p>{$_('owner_setup.rules_intro')} {$_('owner_setup.rules_public')}</p>
 									<p class="note">{$_('owner_setup.editor_saves_itself', { values: { button: $_('crp.publish') } })}</p>
 									<CommunityRulesPanel startOpen ondirtychange={(dirty) => { drafts.rules = dirty; }} onsaved={() => { saved.rules = true; }} />

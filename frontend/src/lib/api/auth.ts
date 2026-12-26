@@ -15,11 +15,11 @@ export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Mess
 
 export type StarterChannel = { name: string; kind: 'text' | 'voice' };
 
-export async function register(username: string, password: string, handle?: string, starterChannels?: StarterChannel[]): Promise<AuthResponse> {
+export async function register(username: string, password: string, handle?: string, starterChannels?: StarterChannel[], defaultRetention?: string): Promise<AuthResponse> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/register`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username, password, handle, starterChannels })
+		body: JSON.stringify({ username, password, handle, starterChannels, defaultRetention })
 	});
 
 	if (!res.ok) {

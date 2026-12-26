@@ -243,7 +243,9 @@
       "done_subtitle": "Eres el propietario del servidor.",
       "done_tip_admin": "Encuentra los ajustes de administración en Ajustes › Admin.",
       "done_tip_invite": "Comparte la URL de tu servidor para invitar usuarios.",
-      "done_enter": "Entrar a Wabi"
+      "done_enter": "Entrar a Wabi",
+      "join_invite_label": "Solo con invitación",
+      "join_invite_desc": "Hace falta un enlace tuyo. Los creas en Ajustes › Admin, para una persona o para todo un grupo."
     },
     "err_prev_server": "La dirección del servidor anterior no está disponible. Elige una dirección de servidor.",
     "err_leave_tunnel": "No se pudo salir del túnel privado",
@@ -281,7 +283,17 @@
     "field_guest_name": "Nombre visible de invitado",
     "footer_note": "Cada servidor es una comunidad independiente.",
     "personal_title": "Un calendario, tareas y diario que se quedan en este dispositivo. No necesitas cuenta.",
-    "offline_planner": "Planificador sin conexión"
+    "offline_planner": "Planificador sin conexión",
+    "tpl_plan": "Planificarlas primero (colegio, empresa, club…)",
+    "plan_note": "Todavía sin salas. Después rellena un formulario o usa una IA, mira el plan y Wabi crea las salas y los roles.",
+    "keep_messages": "Conservar los mensajes",
+    "keep_messages_hint": "Para todas las salas que se creen desde ahora. Cada sala se puede cambiar después.",
+    "keep_live": "Nada (solo en vivo)",
+    "keep_1h": "1 hora",
+    "keep_24h": "24 horas",
+    "keep_7d": "7 días",
+    "keep_30d": "30 días",
+    "keep_forever": "Hasta que alguien los borre"
   },
   "chat": {
     "drag": {
@@ -4230,9 +4242,10 @@
     "username": "Nombre de usuario",
     "repeat_password": "Repetir contraseña",
     "accept": "Aceptar invitación y crear cuenta",
-    "one_member": "Esta invitación admite a un nuevo miembro. Recargar la página la borra; vuelve a abrir el enlace original para intentarlo de nuevo.",
+    "one_member": "Quien creó el enlace decidió a cuántas personas deja entrar y hasta cuándo. Al recargar se borra de esta página; abre de nuevo el enlace original para volver a intentarlo.",
     "already_member": "¿Ya eres miembro? Inicia sesión",
-    "my_communities": "Mis comunidades · Unirse a otra comunidad"
+    "my_communities": "Mis comunidades · Unirse a otra comunidad",
+    "many_at_once": "Mucha gente se está uniendo a la vez. Deja esta página abierta; vuelve a intentarlo sola."
   },
   "ink_editor": {
     "full": "Esta hoja está llena. Borra un trazo antes de añadir más.",
@@ -7347,7 +7360,10 @@
     "role_unavailable": "Rol no disponible",
     "reception_subtitle": "Lee las reglas, encuentra salas que te encajen y personaliza tu vista.",
     "given_by_staff": "Asignado por el equipo",
-    "role_opens": "Abre estas salas:"
+    "role_opens": "Abre estas salas:",
+    "waiting_title": "Ya estás dentro. El equipo aún te añadirá a tu grupo.",
+    "waiting_text": "Pueden ver que esperas y no tienes que hacer nada más. Tus salas aparecen solas cuando tengas un rol. Mientras tanto puedes usar las salas abiertas a todos.",
+    "waiting_no_choice": "Aquí no hay nada que elegir: los roles los da el equipo."
   },
   "et": {
     "title": "Fondo en movimiento",
@@ -10026,7 +10042,8 @@
     "unsaved_saving": "Se está guardando. Lo que ya se envió puede quedar guardado; el resto no. Lo que está en vigor se ve en {place}.",
     "moved": "La configuración se cerró porque cambió el servidor o la cuenta. Lo que no se guardó ahí se perdió.",
     "part_recovery": "Si pierdes tu contraseña",
-    "recovery_intro": "Puedes saltarte esto y hacerlo más tarde en {place}."
+    "recovery_intro": "Puedes saltarte esto y hacerlo más tarde en {place}.",
+    "part_community": "Salas y roles"
   },
   "staff_resets": {
     "title": "Contraseñas restablecidas por el equipo",
@@ -10356,7 +10373,7 @@
     "go_on": "Continuar",
     "take_back": "Retirar",
     "built": "Se crearon {rooms} salas y carpetas y {roles} roles",
-    "built_next": "Da a cada persona sus roles en Administración › Personas. Hasta entonces solo tú, los administradores y los moderadores podéis abrir las salas con rol.",
+    "built_next": "Ahora crea un enlace para cada grupo en Ajustes › Admin › Quién puede unirse, o da los roles en Admin › Personas. Hasta entonces solo tú, los administradores y los moderadores podéis abrir las salas con rol.",
     "failed": "No se pudo hacer la configuración.",
     "not_json": "Esto no es un plan. Pega el JSON completo, desde la primera { hasta la última }.",
     "copy_failed": "No se pudo copiar el texto.",
@@ -10422,6 +10439,37 @@
     "warn_anyone_can_take": "Cualquier miembro puede darse estos roles y abrir sus salas: {names}",
     "warn_holders_shown": "Todos los miembros ven quién tiene estos roles, y los invitados ven sus nombres: {names}",
     "warn_role_opens_nothing": "Ninguna sala pide estos roles: {names}",
-    "warn_name_exists": "Ya tienes salas con estos nombres. Se quedan, y las nuevas se crean al lado: {names}"
+    "warn_name_exists": "Ya tienes salas con estos nombres. Se quedan, y las nuevas se crean al lado: {names}",
+    "members_wait": "Los miembros nuevos esperan un rol",
+    "members_wait_hint": "Leen que el equipo los añadirá, y Admin › Personas muestra quién no tiene rol todavía."
+  },
+  "group_links": {
+    "title": "Enlaces para todo un grupo",
+    "hint": "Marca los grupos. Cada uno recibe un enlace para compartir, por ejemplo en el chat de la clase. Todos los que se unan con él reciben ese rol, así que dalo solo a ese grupo.",
+    "no_roles": "Crea primero un rol en Admin › Roles, o monta la comunidad a partir de un plan.",
+    "role_gone": "Rol eliminado",
+    "people": "Personas como máximo",
+    "days": "Días que funciona",
+    "create": "{count, plural, one {Crear un enlace} other {Crear # enlaces}}",
+    "once": "Cópialos ahora: cada enlace se muestra solo esta vez.",
+    "link_for": "Enlace para {name}",
+    "copy_all": "Copiar todos",
+    "copy_failed": "No se pudo copiar el enlace. Selecciónalo y cópialo a mano.",
+    "open_now": "Enlaces que aún funcionan:",
+    "count": "{used} de {uses} se han unido, hasta {date}",
+    "withdraw": "Retirar",
+    "withdraw_for": "Retirar el enlace para {name}",
+    "withdraw_failed": "El enlace no se retiró. Inténtalo de nuevo en un momento."
+  },
+  "waiting_members": {
+    "title": "Esperan un rol",
+    "title_count": "Esperan un rol ({count})",
+    "hint": "Avisa a los miembros nuevos de que el equipo aún los añadirá a su grupo, y muestra aquí quién no tiene rol todavía.",
+    "none": "Nadie está esperando.",
+    "more": "Y {count} más, cuando estos tengan un rol.",
+    "role": "Elige un rol",
+    "give": "{count, plural, =0 {Dar el rol} one {Darlo a 1 persona} other {Darlo a # personas}}",
+    "given": "{count, plural, one {1 persona tiene} other {# personas tienen}} ahora el rol {name}.",
+    "save_failed": "No se guardó. Inténtalo de nuevo en un momento."
   }
 }
