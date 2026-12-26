@@ -30,6 +30,7 @@ cd wabi
 # 1) Frontend for rust_embed (must be static SPA)
 cd frontend
 npm ci --no-audit --no-fund
+sh scripts/fetch-openmoji.sh   # emoji pictures; not in Git
 STATIC_BUILD=1 npm run build
 cd ../
 

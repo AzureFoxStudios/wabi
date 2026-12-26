@@ -26,6 +26,7 @@ git checkout main && git status -sb
 
 cd frontend
 rm -rf build .svelte-kit
+sh scripts/fetch-openmoji.sh   # emoji pictures; not in Git
 STATIC_BUILD=1 bun run build
 cd ..
 # MUST be static:
