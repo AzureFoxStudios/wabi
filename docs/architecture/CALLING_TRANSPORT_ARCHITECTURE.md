@@ -71,8 +71,23 @@ does not block the caller from starting a bounded ring attempt. A direct
 it does not prove that the other device displayed it. The client shows a
 ringing state while waiting and ends an unanswered attempt after 30 seconds
 with an explicit no-answer notice. Declined, busy, disconnected, and rejected
-call starts also surface a visible outcome. Calls to offline devices are not
-stored for later delivery.
+call starts also surface a visible outcome.
+
+The called device rings for 45 seconds at most. While a call rings the Authority
+keeps its invitation in memory, and `init` lists the invitations that still ring
+for the account (`ringing`). So a device whose connection is replaced rings on,
+and one that is opened while it rings begins to; a ring that is not in the list
+stops. A restart of the server forgets them, and after 45 seconds nothing is
+delivered late. A device that is in a call already does not ring. An app and a
+server from before 25 December 2026 work together with a newer one without the
+list.
+
+Each ring has an id (`ringId`, in `call-incoming` and in that list), and the app
+sends it back with `call-reject`. A decline that names a ring is only for that
+ring, so one that arrives late touches neither the next call nor one that runs. The
+app remembers the rings that were declined on it: when the list still has one, the
+decline got lost, and the app sends it once more and does not ring. A decline
+without an id, from an older app, is for whatever rings.
 
 On final account disconnect, the Authority sends `call-ended` only to that
 account's active direct-call peers. The client also checks the peer identity
@@ -352,14 +367,14 @@ contract.
 Open item: P2P screen share in a voice channel (webviews without WebCodecs) can
 carry screen audio directly between browsers, where relay deafen and
 listen-only publish rules do not apply. A server-muted sender's
-`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20). On the
-branch `claude/bold-pasteur-gfch5s` only: the same goes for somebody who is timed out
+`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20). In
+`main` since 24 December 2026: the same goes for somebody who is timed out
 or only listens there, no share is set up towards somebody staff deafened, and a
 mute sends `screen-share-stopped` to the other people in the room and in the
 rooms under it, so a share connected before the mute ends. That last part relies
 on the viewers' apps closing the connection; a modified app could ignore it. A
 share that already runs towards somebody who is deafened later is not ended.
-On the branch `claude/bold-pasteur-gfch5s` only: a timed-out person is taken out of the
+In `main` since 24 December 2026: a timed-out person is taken out of the
 voice room altogether, their share gets the same `screen-share-stopped`, and they
 cannot join, watch or signal there until the timeout ends.
 
@@ -431,9 +446,21 @@ Persisted CallParticipant records remain account-level.
 
 Primary and background voice readmit independently before transport construction;
 recovery preserves microphone ownership, mute, session focus and volume. Explicit
-primary leave removes one session, not all calls. Direct-call reconnect and
-multi-device P2P negotiation still have their separate legacy boundaries; this
-does not claim a generalized multi-device P2P engine.
+primary leave removes one session, not all calls.
+
+A direct call over the WabiDB relay joins the relay again over the new connection,
+with the microphone and camera as they were, and shows reconnecting meanwhile. If it
+is not back after 45 seconds it ends with a notice, and microphone and camera go off.
+The two apps also send each other a sign every ten seconds; after about a minute
+without one the call ends the same way, except when the other app is an older one that
+never sends any. The app that hangs up says so over the relay too, so the other side
+ends at once, also when the server was restarted and has forgotten the call. When the
+Authority sees the account's last connection close, it still ends the call for the
+other side at once, as above. A direct call from browser to browser does not depend on
+this while it runs. When its other side hangs up after the server restarted, the app
+that is left moves the call to the relay, if the plan has that route, hears nothing
+there, and ends it after about a minute. Multi-device P2P negotiation still has its
+separate legacy boundary; this does not claim a generalized multi-device P2P engine.
 
 Sidebar subscribe/unsubscribe now use the same call owners (an explicit
 listen-only join option), not raw presence commands with roster-triggered media.

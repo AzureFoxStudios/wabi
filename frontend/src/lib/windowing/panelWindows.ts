@@ -27,6 +27,8 @@ export function isWindowed(panelId: string): boolean {
 	return get(windowedIds).includes(panelId);
 }
 
+/** Windows told to close. Only they may bring what was typed in them. */
+const leaving = new Set<string>();
 const forget = (id: string): void => windows.update((all) => all.filter((entry) => entry.id !== id));
 
 /** Bring a panel's window to the front. False when it is not open after all. */
@@ -54,8 +56,25 @@ export function focusPanelWindow(panelId: string): boolean {
 export function closePanelWindow(panelId: string): void {
 	const entry = get(windows).find((candidate) => candidate.panelId === panelId);
 	if (!entry) return;
-	entry.reply({ type: 'close' });
-	forget(entry.id);
+	askToClose(entry.id, entry.reply);
+}
+
+function askToClose(id: string, reply: Reply): void {
+	leaving.add(id);
+	reply({ type: 'close' });
+	forget(id);
+}
+
+/** What was typed in a window that is about to close. It closes once this window has it. */
+async function takeOver(message: Extract<ToMain, { type: 'drafts' }>, reply: Reply): Promise<void> {
+	if (!leaving.has(message.id)) return;
+	const [{ takeDrafts }, { composerDraftRealm }, { toast }, { _ }] = await Promise.all([import('./windowDrafts'), import('$lib/composerDraftState'), import('$lib/toast'), import('$lib/i18n')]);
+	// Signed out meanwhile: the window keeps them.
+	if (!leaving.has(message.id)) return;
+	if (!takeDrafts(message.drafts)) return reply({ type: 'kept', why: message.drafts.realm === composerDraftRealm() ? 'busy' : 'other_account' });
+	leaving.delete(message.id);
+	reply({ type: 'close', taken: true });
+	if (message.drafts.filesLeft > 0) toast(get(_)('panels.files_left'), { tone: 'info' });
 }
 
 /** An access token newer than the one that was refused, or null when there is none to give. */
@@ -113,6 +132,10 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 			void saveFor(message, reply);
 			return;
 		}
+		if (message.type === 'drafts') {
+			takeOver(message, reply).catch((error) => console.error('[panelWindows] What was typed stays in its window:', error));
+			return;
+		}
 		if (message.type === 'navigate') {
 			if (!get(windows).some((entry) => entry.id === message.id)) return;
 			const { view, channelId, scopeId, noteId } = message.detail ?? {};
@@ -128,13 +151,17 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 		}
 		const panelId = get(windows).find((entry) => entry.id === message.id)?.panelId;
 		forget(message.id);
+		if (message.type === 'bye') leaving.delete(message.id);
 		if (message.type === 'dock' && panelId) {
-			reply({ type: 'close' });
+			askToClose(message.id, reply);
 			dock(panelId);
 		}
+		// It could not give away what was typed before. The panel is here already.
+		else if (message.type === 'dock' && leaving.has(message.id)) reply({ type: 'close' });
 	}).then((off) => { if (stopped) off(); else stop = off; })
 		.catch((error) => console.warn('[panelWindows] Windows of their own are unavailable:', error));
 	const stopEnding = onAuthSessionCleared((server) => {
+		leaving.clear();
 		for (const entry of get(windows)) {
 			if (normalizeServerUrl(entry.server) !== normalizeServerUrl(server)) continue;
 			entry.reply({ type: 'ended', server });
@@ -145,6 +172,7 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 		stopped = true;
 		stop?.();
 		stopEnding();
+		leaving.clear();
 		windows.set([]);
 	};
 }

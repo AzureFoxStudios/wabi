@@ -467,7 +467,7 @@ fn remove_group_call_participant(
         remaining = session.connected_participants.iter().cloned().collect();
         if remaining.is_empty() {
             cancelled = Some((
-                session.invited_participants.clone(),
+                session.invited_participants.keys().cloned().collect(),
                 session.last_invite_sender_id.clone(),
             ));
             groups.remove(id);

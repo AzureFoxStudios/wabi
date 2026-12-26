@@ -92,7 +92,7 @@ loader and the payment one; do not assume it for every older policy loader.
 
 ## Rules overview
 
-Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s`: not in `main` yet.
+Built on 22 December 2026, in `main` since 24 December 2026.
 
 Admin › Rules overview shows the owner and admins every setting that decides who may do
 what: what holds now, what a new server starts with, who may change it, and a link to
@@ -182,7 +182,7 @@ The two file link rules (`plain_upload_links` and `upload_link_lifetime`) are re
 like the others, but kept in a file of their own, `upload_links.json`, so that the owner can
 repair them in the app when that file is damaged.
 
-`erase_deleted_message_files` (on the audit branch only, 23 December 2026) says whether the files of a deleted message are
+`erase_deleted_message_files` (in `main` since 24 December 2026, built 23 December 2026) says whether the files of a deleted message are
 also erased from the server's disk. Turning it on needs the owner's password. When it cannot be read nothing is erased.
 Switching it either way keeps the files that were waiting for a report to be closed. What it erases, and what never, is in
 the [security model](../SECURITY-MODEL.md#erasing-the-files-of-a-deleted-message).
@@ -219,7 +219,7 @@ time (the rules for members, and the role list without the switch between admins
 
 ### Set-up walkthrough
 
-On the audit branch only (23 December 2026), not in `main` yet. The owner of a new server is taken
+In `main` since 24 December 2026 (built 23 December 2026). The owner of a new server is taken
 to it after the first sign-in: numbered parts with a count, in place of the Admin pages.
 
 | Part | What it offers |
@@ -268,7 +268,7 @@ until then.
 
 ## Human spaces and AI spaces
 
-Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s`: not in `main` yet. Not tried with a real AI connection.
+Built on 22 December 2026, in `main` since 24 December 2026. Not tried with a real AI connection.
 
 `<data_dir>/ai_spaces.json` says which community rooms AI accounts may open. An
 AI account is an account in the bot registry, the owner's own bots and the
@@ -321,7 +321,7 @@ room answers like one that does not exist. What it covers is in `docs/SECURITY-M
 
 ## AIs that answer each other
 
-On the branch `claude/bold-pasteur-gfch5s` only: not in `main`, not live. Not tried with real AI models.
+In `main` since 24 December 2026, live since 26 December. Not tried with real AI models.
 
 Two keys in `admin_policies.json`, both changed by the owner only, without a password, in
 Server Center › AI. Admins read them.
@@ -333,11 +333,11 @@ Server Center › AI. Admins read them.
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
 | `bot_surface_limits` (forums, wikis, cards, notes, whiteboards, albums, galleries, incident reports, uploaded files) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 
-- `member_ai_placement` (`membersMayPlace`: on when nothing is saved, off when unreadable or malformed; on the audit branch only) says whether
+- `member_ai_placement` (`membersMayPlace`: on when nothing is saved, off when unreadable or malformed; in `main` since 24 December 2026) says whether
   members may let their own AI into rooms. Turning it on needs the owner's password. It takes no AI out. Who may *call* a member's AI is no server-wide rule:
   its keeper decides that for each AI.
 - `bot_surface_limits` holds in every room, for every AI account, also in Project Assistant requests
-  (on the audit branch only). The usual numbers are the builder's choice, not the owner's. What each does is in the
+  (in `main` since 24 December 2026). One exception, since 25 December 2026: a bot that the owner lets post in a room without being called does not wait for a person in its forum. The usual numbers are the builder's choice, not the owner's. What each does is in the
   [security model](../SECURITY-MODEL.md).
 - The other two matter only in a community room that has its **own** mark "AI space". A room that is
   an AI space because it follows the server, or a voice room, is not marked. This is the one

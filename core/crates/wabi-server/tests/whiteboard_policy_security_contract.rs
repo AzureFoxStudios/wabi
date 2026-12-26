@@ -423,6 +423,59 @@ async fn rest_whiteboard_policy_requires_owner_and_enforces_current_role_rank() 
     }
 }
 
+/// A board's files have the address this server writes for them, in what is stored and in what is handed on.
+#[tokio::test]
+async fn nobody_is_handed_a_board_file_on_another_server() {
+    const ELSEWHERE: &str = "https://other.example/api/whiteboard/boards/a/files/b";
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member]).await;
+    let app = app(&state);
+    let layer = json!({"id":"paint", "mode":"raster", "assetId":"b", "assetUrl":ELSEWHERE});
+    let bad = json!({"version":0, "layers":[layer], "elements":[{"id":"e", "type":"image", "src":ELSEWHERE}]});
+    let clean = |board: &Value| {
+        assert!(!board.to_string().contains("other.example"), "{board}");
+        assert_eq!(board["layers"][0]["id"], "paint");
+        assert_eq!(board["elements"][0]["id"], "e");
+    };
+
+    // One that was stored by an earlier version, read in both ways.
+    state.wdb.put_whiteboard_doc(&board, &bad.to_string()).await.unwrap();
+    let mut owner_socket = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    owner_socket.emit("whiteboard:join", json!({"boardId":board})).await;
+    clean(&owner_socket.event("whiteboard:joined").await["document"]);
+    let answer = app.clone().oneshot(Request::builder().uri(format!("/whiteboard/boards/{board}/document"))
+        .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    clean(&serde_json::from_slice(&to_bytes(answer.into_body(), 1024 * 1024).await.unwrap()).unwrap());
+
+    // Live, saved over the connection and saved by a request.
+    let mut socket = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    socket.emit("whiteboard:join", json!({"boardId":board})).await;
+    socket.event("whiteboard:joined").await;
+    for patch in [
+        json!({"op":"layer:create", "patchId":"1", "layer":layer}),
+        json!({"op":"layer:update", "patchId":"2", "id":"paint", "changes":{"assetId":"b", "assetUrl":ELSEWHERE}}),
+        json!({"op":"create", "patchId":"3", "element":{"id":"e", "type":"image", "src":ELSEWHERE}}),
+        json!({"op":"create", "patchId":"4", "element":{"id":"e", "type":"image", "src":[ELSEWHERE]}}),
+        json!({"op":"update", "patchId":"5", "id":"e", "changes":{"src":ELSEWHERE.replace("https:", "/")}}),
+    ] {
+        socket.emit("whiteboard:patch", json!({"boardId":board, "patch":patch})).await;
+        let heard = owner_socket.event("whiteboard:patch").await;
+        assert_eq!(heard["patch"]["patchId"], patch["patchId"]);
+        assert!(!heard.to_string().contains("other.example"), "{heard}");
+    }
+    socket.emit("whiteboard:snapshot", json!({"boardId":board, "document":bad})).await;
+    clean(&owner_socket.event("whiteboard:snapshot").await["document"]);
+    clean(&saved(&state, &board).await);
+    let mut again = bad.clone();
+    again["version"] = json!(1);
+    assert_eq!(put_document(&app, &state, member, &board, again).await.0, StatusCode::OK);
+    clean(&saved(&state, &board).await);
+}
+
 #[tokio::test]
 async fn malformed_whiteboard_policies_and_live_replace_are_denied_before_publication() {
     let directory = tempfile::tempdir().unwrap();

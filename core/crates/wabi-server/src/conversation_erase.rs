@@ -7,7 +7,7 @@
 //! The database keeps the original records in its event log, as for every
 //! deleted message; this is not a claim about the operator's disk or backups.
 
-use std::path::Path;
+use std::{path::Path, time::{Duration, Instant}};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::forum::ForumProjection};
 
 use crate::{
@@ -58,24 +58,18 @@ enum Turn {
 /// How many things (posts, pages, works, files) one turn erases.
 const TURN: usize = 40;
 
-/// Erase the DM if everyone deleted it. True when it was erased.
+/// How long opening a chat goes on with its erase. The app waits eight seconds
+/// for an answer.
+const OPENING_ERASES: Duration = Duration::from_secs(5);
+
+/// One turn, for a caller that holds the gate already. Most chats are done with
+/// it. False when something is left. `looked` is `look_before_delete`; without
+/// it, files that still open are left for `finish_in_turns`.
 ///
 /// Call it with the membership gate held for writing: then no message, note or
 /// upload that was let in before is still on its way.
-pub async fn finish(state: &AppState, channel_id: &str) -> Result<bool> {
-    if !is_due(state, channel_id).await? {
-        return Ok(false);
-    }
-    // Rare: an erase that was cut short, or that is still under way.
-    let looked = look_for_uses_outside_chat(state, channel_id).await;
-    Ok(erase(state, channel_id, usize::MAX, Some(&looked)).await? == Turn::Done)
-}
-
-/// The first turn, for a caller that holds the gate already. Most chats are
-/// done with it. `looked` is `look_before_delete`; without it, files that still
-/// open are left for `finish_in_turns`.
-pub(crate) async fn finish_part(state: &AppState, channel_id: &str, looked: Option<&ChatFiles<'_>>) -> Result<()> {
-    erase(state, channel_id, TURN, looked).await.map(|_| ())
+pub(crate) async fn finish_part(state: &AppState, channel_id: &str, looked: Option<&ChatFiles<'_>>) -> Result<bool> {
+    Ok(erase(state, channel_id, TURN, looked).await? != Turn::More)
 }
 
 /// Where the files of this DM are used, looked for before the gate is taken, when the
@@ -97,10 +91,20 @@ pub(crate) async fn look_before_delete<'a>(state: &'a AppState, channel_id: &str
     Some(look_for_uses_outside_chat(state, channel_id).await)
 }
 
-/// `finish` for a caller that does not hold the gate. It takes it for one turn
-/// at a time. Between two turns the marks keep the DM closed; if somebody opens
-/// a new chat there, `create-dm` ends the erase first, and this stops.
+/// Erase the DM if everyone deleted it, for a caller that does not hold the
+/// gate. It takes it for one turn at a time. Between two turns the marks keep
+/// the DM closed; `create-dm` makes nothing new there before the erase has
+/// ended, and then this stops.
 pub async fn finish_in_turns(state: &AppState, channel_id: &str) -> Result<()> {
+    finish_until(state, channel_id, None).await
+}
+
+/// `finish_in_turns` before somebody opens the chat again, for a few seconds.
+pub(crate) async fn finish_before_opening(state: &AppState, channel_id: &str) -> Result<()> {
+    finish_until(state, channel_id, Some(Instant::now() + OPENING_ERASES)).await
+}
+
+async fn finish_until(state: &AppState, channel_id: &str, until: Option<Instant>) -> Result<()> {
     if !is_due(state, channel_id).await? {
         return Ok(());
     }
@@ -111,7 +115,7 @@ pub async fn finish_in_turns(state: &AppState, channel_id: &str) -> Result<()> {
             looked = look_for_uses_outside_chat(state, channel_id).await;
         }
         let _membership = state.membership_gate.write().await;
-        if erase(state, channel_id, TURN, Some(&looked)).await? != Turn::More {
+        if erase(state, channel_id, TURN, Some(&looked)).await? != Turn::More || until.is_some_and(|until| Instant::now() >= until) {
             break;
         }
     }
@@ -232,7 +236,7 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
 /// share one entry there, and nothing tells that they were.
 async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut usize, looked: Option<&ChatFiles<'_>>) -> Result<bool> {
     let folder = Path::new(&state.config.uploads_dir);
-    let (mut open, mut going) = (Vec::new(), Vec::new());
+    let (mut open, mut unsaved, mut going) = (Vec::new(), Vec::new(), Vec::new());
     let mut all = true;
     for file in state.upload_registry.by_channel(channel_id).await {
         // The registry only holds names it made, but this deletes: look again.
@@ -240,7 +244,8 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
             continue;
         }
         let revoked = state.upload_registry.is_revoked(&file.filename).await;
-        if revoked && !folder.join(&file.filename).exists() {
+        let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine());
+        if saved && !folder.join(&file.filename).exists() {
             continue;
         }
         let outside = looked.map_or(OutsideUse::Unknown, |looked| looked.about(&file.filename));
@@ -251,7 +256,13 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
             all = false;
             break;
         }
-        if revoked { going.push(file.filename) } else { open.push(file.filename) }
+        if saved { going.push(file.filename) } else if revoked { unsaved.push(file.filename) } else { open.push(file.filename) }
+    }
+    // Closed in memory only, by a closing that could not be saved. A start that finds a
+    // file neither closed nor on the disk refuses to go on, so that is saved first.
+    if !unsaved.is_empty() {
+        state.upload_registry.revoke_all(&unsaved, state.wdb.engine(), actor).await?;
+        going.extend(unsaved);
     }
     if let Some(looked) = looked {
         if !open.is_empty() && state.seen_files.is_waiting() {

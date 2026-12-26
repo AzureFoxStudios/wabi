@@ -1,7 +1,7 @@
 # The end of the authorization audit
 
 Dates: written in the night from 23 to 24 December 2026. Branch: `claude/close-findings`, for the audit branch
-`claude/bold-pasteur-gfch5s`. Everything here is true of the audit branch. It is not in `main` and not live.
+`claude/bold-pasteur-gfch5s`. Everything here is true of the audit branch. In `main` since 24 December, live since 26 December.
 AI agents did this work and other AI agents attacked it. **No person has reviewed it.**
 
 ## In plain words

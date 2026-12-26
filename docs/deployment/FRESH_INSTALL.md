@@ -94,7 +94,7 @@ Simplest for trusted/local groups. Use LAN, WireGuard, Tailscale/Headscale, or e
 
 ### Public HTTPS
 
-The first choice for a server on the internet. New, on the branch only: tried on one Linux
+The first choice for a server on the internet. New, in `main` since 24 December 2026: tried on one Linux
 machine with a locally made certificate, not yet with a real domain.
 
 Wabi runs behind its own Caddy, which gets the HTTPS certificate by itself. You need:
@@ -145,9 +145,13 @@ With `scripts/launch.sh` instead: put `WABI_FRONT_DOOR=proxy` and `WABI_PROXY_DO
 `.env` (or `FRONT_DOOR=proxy` and `DOMAIN` in `wabi.config`) and run `bash scripts/launch.sh`.
 It keeps the choice, also with `--reconfigure`, and stops before starting anything if port
 3001 would be open to everybody. `scripts/deploy-clean.sh` follows the same lines. When
-`frontend/.env` does not exist yet, the first run of `launch.sh` writes `.env` again from
-scratch. It keeps the proxy lines, `WABIDB_ROOT_KEY` and `WABI_JWT_KEY`, and saves your old
-file as `.env.bak-<time>`; copy other lines of your own back from there.
+`frontend/.env` does not exist yet, `launch.sh` writes only that file and does not write
+your `.env` again. Only `--reconfigure`, or a missing or empty `.env`, makes it write `.env` again. Then it
+saves your old file as `.env.bak-<time>`, keeps every line that it does not write itself, and names
+what it kept, wrote anew or could not keep. Lines that it does write, such as
+`FRONTEND_URL`, `PUBLIC_URL`, `PLUGINS_ENABLED`, `SFU_PROVIDER`, `LIVEKIT_URL` and
+`WEBHOOK_ALLOWED_HOSTS`, it sets from your domain and `wabi.config`, or else back to the default,
+also when you had filled them in by hand. The old values are in the copy.
 
 If step 4 fails, something hides the visitors before Caddy sees them. Docker does that when it
 runs without root rights, in Docker Desktop on Windows and Mac, and for visitors over IPv6 on
@@ -167,7 +171,7 @@ these.
 2. Nobody can go around the proxy: `WABI_PORT_OUT=127.0.0.1:3001` in `.env` when it runs on this machine.
 3. Wabi knows the proxy: set `WABI_TRUSTED_PROXIES` to the address the proxy connects from, with `/32` behind it, and restart Wabi. For Wabi without Docker and a proxy on the same machine, that is `127.0.0.1/32`. For Wabi in Docker it is an address of Docker's own network. After a sign-in through the proxy, Wabi's log names it: `docker compose exec wabi-server sh -c 'grep -h "Sign-ins arrive" /app/logs/*'`.
 
-Without the third step Wabi ignores the header. All visitors then share one rate limit, only ten people an hour can sign up and five guests can come in, and a ban of that one address bans everybody (but the owner, on the audit branch since 23 December 2026). `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run, never a whole network.
+Without the third step Wabi ignores the header. All visitors then share one rate limit, only ten people an hour can sign up and five guests can come in, and a ban of that one address bans everybody (but the owner, since 23 December 2026, in `main` since 24 December). `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run, never a whole network.
 
 The break-glass `/api/operator` routes are refused (403) on the main port whatever the proxy sends; they are served only on the operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091, opened only when `WABI_OPERATOR_SECRET` is set). Do not proxy or forward that port (see `docs/SECURITY-MODEL.md` §7).
 

@@ -42,6 +42,10 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         Some(t) => crate::upload_uses::plain_upload_text(t),
         None => return,
     };
+    if let Some((code, error)) = crate::message_content::text_refusal(&new_text) {
+        let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": code, "error": error}));
+        return;
+    }
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "edit-error").await else { return; };
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "edit_message") {
@@ -109,8 +113,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     let mut author: Option<i64> = None;
 
     // Session cache identity check covers live messages. Authorship is the
-    // account id only (`user-<id>` from socket sends, the bare id from REST
-    // live sends); display names are reusable and never prove authorship.
+    // account id only (`user-<id>` or bare); display names are reusable and
+    // never prove authorship.
     {
         let session = state.app.session_messages.read().await;
         if let Some(msgs) = session.get(&channel_id) {

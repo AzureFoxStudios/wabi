@@ -113,6 +113,54 @@ export function createBackgroundWhiteboardLayer(name = 'Background', now = Date.
 	};
 }
 
+/** What a paint layer shows is one value: a picture, where it lies and what is in it. */
+const PICTURE = ['assetId', 'assetUrl', 'assetOffsetX', 'assetOffsetY', 'pixelWidth', 'pixelHeight', 'holds', 'revision'] as const;
+
+export function withPictureOf<T extends object>(layer: T, from: Partial<WhiteboardLayer>): T {
+	return { ...layer, ...Object.fromEntries(PICTURE.map((part) => [part, from[part]])), ...(from.assetId && { mode: 'raster' }) };
+}
+
+/** `holds` names each picture with who made it: `<picture>#<maker>`. */
+const pictureOf = (name: string): string => name.replace(/#\w*$/, '');
+const makerOf = (name: string): string => name.slice(pictureOf(name).length);
+
+/** An older app leaves `holds` out or as it was. Then nothing is known of its picture but the picture itself. */
+export const saysWhatItHolds = ({ assetId, holds }: Partial<WhiteboardLayer>): boolean =>
+	!!assetId && !!holds?.length && pictureOf(holds[holds.length - 1]) === assetId;
+
+/** The pictures a paint layer goes on from, and its own. */
+export function picturesIn(layer: Partial<WhiteboardLayer> = {}): string[] {
+	return !layer.assetId ? [] : saysWhatItHolds(layer) ? layer.holds!.map(pictureOf) : [layer.assetId];
+}
+
+/** How many earlier pictures one names, whoever made them, and of how many people the last one. */
+const NAMED_PICTURES = 40, NAMED_MAKERS = 100;
+
+/**
+ * What a new picture holds that goes on from the one of `layer`. The last picture of each person stays
+ * named, however many others came since: who was away looks for their own last one, and when it is
+ * missing their strokes are painted once more, over everything. The older ones of the same person are in it.
+ */
+export function holdsAfter(layer: Partial<WhiteboardLayer>, picture: string, maker: string, saved?: string): string[] {
+	const before = saysWhatItHolds(layer) ? layer.holds! : picturesIn(layer);
+	const names = [...before, `${picture}#${maker}`], makers = new Set<string>();
+	return names.reverse().filter((name, back) => {
+		const by = makerOf(name), last = !!by && !makers.has(by) && makers.size < NAMED_MAKERS;
+		if (last) makers.add(by);
+		return last || back < NAMED_PICTURES || pictureOf(name) === saved;
+	}).reverse();
+}
+
+export function goesOnFrom(layer: Partial<WhiteboardLayer>, earlier: Partial<WhiteboardLayer> | undefined): boolean {
+	return !earlier?.assetId || picturesIn(layer).includes(earlier.assetId);
+}
+
+/** With a picture that goes on from the saved one: when its own does not, with the saved one. */
+export function onSavedPicture(layer: WhiteboardLayer, saved: WhiteboardLayer[]): WhiteboardLayer {
+	const there = saved.find(({ id }) => id === layer.id);
+	return there && !goesOnFrom(layer, there) ? withPictureOf(layer, there) : layer;
+}
+
 export function cloneWhiteboardLayer(layer: WhiteboardLayer): WhiteboardLayer {
 	return { ...layer };
 }
@@ -169,6 +217,7 @@ export function normalizeWhiteboardLayer(
 		pixelHeight: Number.isFinite(candidate.pixelHeight as number) ? Number(candidate.pixelHeight) : undefined,
 		assetOffsetX: Number.isFinite(candidate.assetOffsetX as number) ? Number(candidate.assetOffsetX) : undefined,
 		assetOffsetY: Number.isFinite(candidate.assetOffsetY as number) ? Number(candidate.assetOffsetY) : undefined,
+		holds: Array.isArray(candidate.holds) ? candidate.holds.filter((one) => typeof one === 'string') : undefined,
 		revision: Number.isFinite(candidate.revision as number) ? Number(candidate.revision) : 0
 	};
 }

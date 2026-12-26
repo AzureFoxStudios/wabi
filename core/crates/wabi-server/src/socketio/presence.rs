@@ -231,9 +231,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
 
     // init goes out last, so once this socket has it any user-joined about it
     // is already queued for every other socket.
-    if let Err(e) = socket.emit("init", &init) {
-        warn!("[sio] init emit failed: {}", e);
-    }
+    emit_init(&socket, &state, &stable_id, &visible_ids, init).await;
     // A guest who reloads while the server is closing to guests is told again.
     if guest {
         if let Some(notice) = crate::guest_departure::running_notice(&state.app).await {
@@ -833,11 +831,12 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         let mut sessions = state.group_call_sessions.write().await;
         let mut lefts = Vec::new();
         let mut to_remove = Vec::new();
+        let now = std::time::Instant::now();
 
         for (channel_id, session) in sessions.iter_mut() {
             let last_device_left = session.connected_participants.leave_socket(&socket_id)
                 .is_some_and(|(_, last)| last);
-            let invitation_left = !account_still_connected && session.invited_participants.remove(&departed_stable);
+            let invitation_left = !account_still_connected && session.invited_left(&departed_stable, now);
             let was_in = last_device_left || invitation_left;
             if !was_in {
                 continue;

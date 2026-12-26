@@ -31,6 +31,7 @@ import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
+import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
@@ -165,6 +166,7 @@ import {
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
 import { getStoredPresence, restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
+import { INCOMING_RING_LIMIT_MS, wasDeclined } from './callRinging';
 import { parseDirectRoutePlan, parseDirectRoutes, planWithinOffer } from './callRouteHandshake';
 
 /**
@@ -759,12 +761,30 @@ export class SocketManager {
 			if (!controls.has(event) && typeof id === 'string' && !groupMembership.acceptsContent(id)) return;
 			listener(...args);
 		});
+		type Ring = { ringId?: string; userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown };
+		const sameCall = (one: Ring, other: Ring) => one.channelId === other.channelId && (Boolean(one.channelId) || one.userId === other.userId);
+		const startRinging = (call: Ring) => {
+			const ring = {
+				ringId: call.ringId,
+				userId: call.userId!,
+				username: call.username || 'User',
+				isVideoCall: Boolean(call.isVideoCall),
+				channelId: call.channelId,
+				channelName: call.channelName,
+				// Direct calls only: the caller's route offer for the handshake.
+				routes: call.channelId ? undefined : parseDirectRoutes(call.routes) ?? undefined
+			};
+			incomingCall.set(ring);
+			// The word that the caller has given up may never get here.
+			setTimeout(() => { if (get(incomingCall) === ring) incomingCall.set(null); }, INCOMING_RING_LIMIT_MS);
+		};
 		on('init', (payload: {
 			channels?: Channel[];
 			users?: User[] | Record<string, User>;
 			serverMembers?: User[] | Record<string, User>;
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
+			ringing?: Ring[];
 		}) => {
 			_restartHistoryRequests();
 			_resetPendingReorders();
@@ -776,6 +796,24 @@ export class SocketManager {
 				const known = new Set([...groupMembership.knownGroups(), ...get(channels).filter(channel => channel.type === 'group').map(channel => channel.id)]);
 				for (const id of known) if (!present.has(id)) groupMembership.revoke(id, null, realm);
 				groupMembership.finishInit(realm);
+			}
+			// What became of a ring that an earlier connection brought: the server says here what still
+			// rings. An older one does not; there the ring goes on until its limit.
+			if (Array.isArray(payload?.ringing)) {
+				const still = payload.ringing.filter(call => {
+					if (!call?.userId || (call.channelId && !groupMembership.acceptsContent(call.channelId))) return false;
+					if (!wasDeclined(realm, call.ringId)) return true;
+					sock.emit('call-reject', { callerId: call.userId, channelId: call.channelId, ringId: call.ringId });
+					return false;
+				});
+				const ringing = get(incomingCall);
+				const again = ringing && still.find(call => sameCall(call, ringing));
+				if (again) startRinging(again);
+				else {
+					incomingCall.set(null);
+					// Nobody is told "busy" here: it may be the call this device is just answering.
+					if (still[0] && !get(outgoingCall) && !get(activeCallSessionId)) startRinging(still[0]);
+				}
 			}
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
 			channels.set(nextChannels);
@@ -1158,6 +1196,7 @@ export class SocketManager {
 		on('message-error', (raw: unknown) => {
 			const failure = parseMessageFailure(raw);
 			if (!failure) return;
+			failure.error = sendRefusalText(raw) ?? failure.error;
 			messageDeliveries.settle(sock, failure);
 			_updateOptimisticMessage(failure.channelId,
 				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
@@ -1258,8 +1297,9 @@ export class SocketManager {
 
 		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
+			const error = editRefusalText(payload) ?? payload?.error;
 			// No pending edit (a queued edit sent on reconnect): still say it was refused.
-			if (!payload?.messageId || !rejectPendingEdit(payload.messageId, payload.error)) surfaceSocketError('edit-error', payload);
+			if (!payload?.messageId || !rejectPendingEdit(payload.messageId, error)) surfaceSocketError('edit-error', { error });
 		});
 
 		on('delete-error', (payload: { messageId?: string; error?: string }) => {
@@ -1296,7 +1336,7 @@ export class SocketManager {
 
 		// Backend rejection surfaces — avoid silent no-ops for channel/moderation ops.
 		const surfaceSocketError = (event: string, payload: { error?: string } | undefined) => {
-			const msg = payload?.error || event;
+			const msg = limitRefusalText(payload) || payload?.error || event;
 			console.warn(`[socket] ${event}`, msg);
 			if (typeof window !== 'undefined') {
 				// Lightweight user-facing signal without a toast dependency.
@@ -1693,21 +1733,15 @@ export class SocketManager {
 		// =====================================================================
 		// P2P / DM / Group call signaling
 		// =====================================================================
-		on('call-incoming', (payload: { userId?: string; username?: string; isVideoCall?: boolean; channelId?: string; channelName?: string; routes?: unknown }) => {
+		on('call-incoming', (payload: Ring) => {
 			if (!payload?.userId) return;
-			if (get(incomingCall) || get(outgoingCall) || get(activeCallSessionId)) {
-				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, reason: 'busy' });
+			// The same call said once more is not a second one.
+			const ringing = get(incomingCall);
+			if ((ringing && !sameCall(ringing, payload)) || get(outgoingCall) || get(activeCallSessionId)) {
+				sock.emit('call-reject', { callerId: payload.userId, channelId: payload.channelId, ringId: payload.ringId, reason: 'busy' });
 				return;
 			}
-			incomingCall.set({
-				userId: payload.userId,
-				username: payload.username || 'User',
-				isVideoCall: Boolean(payload.isVideoCall),
-				channelId: payload.channelId,
-				channelName: payload.channelName,
-				// Direct calls only: the caller's route offer for the handshake.
-				routes: payload.channelId ? undefined : parseDirectRoutes(payload.routes) ?? undefined
-			});
+			startRinging(payload);
 		});
 
 		on('call-ringing', (payload: { targetUserId?: string; requestId?: string }) => {

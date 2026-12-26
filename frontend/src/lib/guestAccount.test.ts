@@ -65,8 +65,9 @@ describe('guests and private conversations', () => {
 	test('a refusal is explained; a failure still says to try again', () => {
 		expect(dmRefusalKey('Guests cannot create DMs')).toBe('dm_hub.refused_guest');
 		expect(dmRefusalKey('Target must be an active registered user')).toBe('dm_hub.refused_target');
+		expect(dmRefusalKey('This chat is still being cleared. Try again in a moment.')).toBe('dm_hub.still_clearing');
 		expect(dmRefusalKey('Failed to create DM')).toBeNull();
 		expect(dmRefusalKey('Timed out starting DM')).toBeNull();
-		for (const name of ['DmHub.svelte', 'DMTab.svelte', 'UserPopoutImpl.svelte', 'UserListTabImpl.svelte']) expect(source(name)).toContain('dmRefusalKey(');
+		for (const name of ['DmHub.svelte', 'DMTab.svelte', 'UserPopoutImpl.svelte', 'UserListTabImpl.svelte', 'CreateDMModal.svelte', 'AdminWorkspace.svelte']) expect(source(name)).toContain('dmRefusalKey(');
 	});
 });

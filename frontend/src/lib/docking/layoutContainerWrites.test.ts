@@ -49,10 +49,33 @@ describe('the shared /api/user/layout container', () => {
 		try {
 			const first = mergeIntoServerContainer('token', 'railSide', 'left');
 			const second = mergeIntoServerContainer('token', 'railDensity', 'roomy');
-			expect(await first).toBe(true); // the GET failed; it starts from an empty container
+			expect(await first).toBe(false); // the GET failed: nothing is written over what it did not see
 			expect(await second).toBe(true);
 		} finally {
 			globalThis.fetch = realFetch;
+		}
+	});
+
+	test('what the server keeps is not replaced when it could not be read', async () => {
+		const stored = { layout: { v: 1 }, railSide: 'left', theme: { theme_id: 'dusk' } };
+		const realFetch = globalThis.fetch;
+		for (const failedRead of [
+			async () => { throw new Error('offline'); },
+			async () => new Response('{"error":"busy"}', { status: 503 }),
+			async () => new Response('<html>', { status: 200 })
+		]) {
+			let after: unknown = stored;
+			globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+				if (init?.method !== 'PUT') return failedRead();
+				after = JSON.parse(JSON.parse(String(init.body)).layoutJson);
+				return new Response('{}', { status: 200 });
+			}) as typeof fetch;
+			try {
+				expect(await mergeIntoServerContainer('token', 'railDensity', 'compact')).toBe(false);
+				expect(after).toEqual(stored);
+			} finally {
+				globalThis.fetch = realFetch;
+			}
 		}
 	});
 });

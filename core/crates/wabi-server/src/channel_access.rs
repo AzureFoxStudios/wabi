@@ -525,7 +525,8 @@ async fn require_rules_for_mutation(
         return Ok(());
     }
     let needs_ack =
-        crate::api::server_center::rules_required_for_post(&state.config.data_dir, user_id)
+        crate::api::server_center::rules_required_for_post(state, user_id)
+            .await
             .map_err(|error| {
                 AppError::Internal(format!(
                     "Server rules could not be checked; action refused: {error}"

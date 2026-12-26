@@ -67,13 +67,16 @@ pub struct Server {
 }
 
 impl Server {
-    pub async fn start() -> Self {
+    pub async fn start() -> Self { Self::start_apart(1).await }
+
+    /// Board versions and what rings are kept per process, by account ids. So no two
+    /// servers of one test run have the same two people in a DM. With 10 `apart`, in all
+    /// tests of a file, they have no account number in common; that takes longer.
+    pub async fn start_apart(apart: u64) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let state = open_state(dir.path()).await;
-        // Board versions are kept per process, by an id made of account ids: no
-        // two servers of one test run may have the same.
         static SERVERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        for n in 0..SERVERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+        for n in 0..apart * SERVERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
             state.wdb.create_user(&format!("filler-{n}"), None, "registered-test-hash").await.unwrap();
         }
         let mut ids = Vec::new();
@@ -261,6 +264,11 @@ impl Socket {
         client.emit("join", json!("name")).await;
         client.first(&["init"]).await;
         client
+    }
+
+    /// The connection ends, as when an app is closed.
+    pub async fn close(self) {
+        Self::transport(&self.app, Method::POST, &self.path(), "41".into()).await;
     }
 
     pub async fn emit(&self, event: &str, data: Value) {

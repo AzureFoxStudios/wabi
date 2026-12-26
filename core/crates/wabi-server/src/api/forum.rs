@@ -10,6 +10,7 @@ use crate::bot_work_log::{self, Target};
 use crate::error::AppError;
 use crate::forum_votes;
 use crate::state::AppState;
+use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
 
 fn thread_locks() -> &'static crate::call_access::SessionLocks {
@@ -106,6 +107,12 @@ pub(super) async fn list_threads(
     Ok(Json(json!({ "threads": threads })))
 }
 
+/// A post for `writing_limits`.
+fn words<'a>(body: &'a str, title: Option<&'a String>, category: Option<&'a String>, tags: &'a [String]) -> Words<'a> {
+    let names = [title, category].map(|name| name.map_or("", String::as_str));
+    Words { names: names.into_iter().chain(tags.iter().map(String::as_str)).collect(), body }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreateThreadPayload {
@@ -129,9 +136,11 @@ pub(super) async fn create_thread(
         crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_thread").await?;
         let _encryption_policy =
             crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
+        let new = words(&payload.body, payload.title.as_ref(), payload.category.as_ref(), payload.tags.as_deref().unwrap_or_default());
+        writing_limits::admit(&state, auth.user_id, new, None).await?;
         // AIs start threads one after the other, so that two cannot both take the last turn.
         let _order = if auth.is_bot { Some(thread_locks().lock(&format!("{channel_id}:new-thread")).await) } else { None };
-        admit_forum_post(&state, &auth, &channel_id, None).await?;
+        admit_forum_post(&state, &auth, &channel, None).await?;
         let post_id = state
             .wdb
             .create_forum_thread(
@@ -201,7 +210,9 @@ pub(super) async fn create_post(
             .filter(|post| !post.is_deleted && post.is_thread_starter)
             .filter(|post| !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros))
             .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
-        admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+        let new = words(&payload.body, None, None, payload.tags.as_deref().unwrap_or_default());
+        writing_limits::admit(&state, auth.user_id, new, None).await?;
+        admit_forum_post(&state, &auth, &channel, Some(&thread_id)).await?;
         let post_id = state
             .wdb
             .create_forum_post(
@@ -267,14 +278,22 @@ async fn update_post(
                 ));
             }
         }
+        let new = words(&payload.body, payload.title.as_ref(), payload.category.as_ref(), payload.tags.as_deref().unwrap_or_default());
+        let now = words(&existing.body, Some(&existing.title), existing.category.as_ref(), &existing.tags);
+        writing_limits::admit(&state, auth.user_id, new, Some(now)).await?;
         // Sorting somebody else's post by tag or category says nothing in the thread.
         let only_sorts = existing.author_user_id != auth.user_id as u64
             && payload.body == existing.body
             && payload.title.as_deref().is_none_or(|title| title == existing.title);
-        if only_sorts {
+        // Nor does an AI that keeps its newest post there up to date add anything to it.
+        let own_newest = auth.is_bot && state.wdb.list_forum_posts(&channel_id, &thread_id).await?.iter()
+            .filter(|post| post.author_user_id == auth.user_id as u64)
+            .max_by_key(|post| post.created_at_micros)
+            .is_some_and(|newest| newest.post_id == post_id);
+        if only_sorts || own_newest {
             admit_write(&state, &auth, &channel_id).await?;
         } else {
-            admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+            admit_forum_post(&state, &auth, &channel, Some(&thread_id)).await?;
         }
         state
             .wdb

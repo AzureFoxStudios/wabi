@@ -106,6 +106,12 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+/** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
+const ASK_PEER_MS = 10_000;
+const UNHEARD_ASKS = 6;
+/** People whose app has shown that it answers. From an older app only its sound tells that it is there. */
+const appsThatAnswer = new Set<string>();
+
 export type WabidbMediaRelayKind = 'channel' | 'dm';
 
 /** WO-1 smoke-remediation counters — surfaced in CallModal's Diag overlay. */
@@ -163,6 +169,8 @@ export interface WabidbMediaRelayConfig {
    */
   onRemoteAudioReady?: (userId: string) => void;
   onRemoteAudioUnavailable?: (userId: string) => void;
+  /** Direct calls: the other side says that it hangs up (`said`), or nothing is heard of it any more. */
+  onPeerGone?: (said: boolean) => void;
   kind?: WabidbMediaRelayKind;
   peerStableUserId?: string;
   capture?: boolean;
@@ -225,6 +233,13 @@ export class WabidbMediaRelay {
   private onRemoteAudioActivity?: (fromUserId: string) => void;
   private onRemoteAudioReady?: (userId: string) => void;
   private onRemoteAudioUnavailable?: (userId: string) => void;
+  private onPeerGone?: (said: boolean) => void;
+  /** The other person of a direct call. A muted app sends nothing by itself, so it is asked now and then. */
+  private peer: string | null = null;
+  private askTimer: ReturnType<typeof setInterval> | undefined;
+  private heardEver = false;
+  private heardSinceAsked = false;
+  private unheardAsks = 0;
   private renderedMicSamples = new Map<string, number>();
   /** Latest playback report per stream, from its worklet. Ended streams keep their totals. */
   private playbackHealth = new Map<string, { bufferedMs: number; cutMs: number; gaps: number }>();
@@ -330,6 +345,8 @@ export class WabidbMediaRelay {
     this.onRemoteAudioActivity = cfg.onRemoteAudioActivity;
     this.onRemoteAudioReady = cfg.onRemoteAudioReady;
     this.onRemoteAudioUnavailable = cfg.onRemoteAudioUnavailable;
+    this.onPeerGone = cfg.onPeerGone;
+    if (cfg.kind === 'dm' && cfg.peerStableUserId) this.peer = normalizeStableUserId(cfg.peerStableUserId);
     this.captureEnabled = cfg.capture !== false;
   }
 
@@ -390,6 +407,8 @@ export class WabidbMediaRelay {
           this.counters.droppedSessionMismatch++;
           return;
         }
+        if (this.peer && normalizeStableUserId(String(msg.userId)) === this.peer) this.hearPeer(msg.here);
+        if (msg.here) return;
         this.counters.recvEnvelopes++;
         if (!this.firstRecvLogged) {
           this.firstRecvLogged = true;
@@ -471,10 +490,48 @@ export class WabidbMediaRelay {
     }
   }
 
+  private hearPeer(here: unknown): void {
+    this.heardEver = true;
+    // Before the room is open comes only what the server has kept of earlier sound.
+    if (this.roomReady) this.heardSinceAsked = true;
+    if (!here) return;
+    appsThatAnswer.add(this.peer!);
+    if (here === 'ask') this.sayHere('yes');
+    else if (here === 'gone') this.onPeerGone?.(true);
+  }
+
+  /** Sent as the end of a picture that names no camera or screen: older apps pass over it. */
+  private sayHere(here: 'ask' | 'yes' | 'gone'): void {
+    if (!this.peer || !this.isRoomReady()) return;
+    this.socket.emit('wabidb-media', { sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true, here });
+  }
+
+  /** This side hangs up. The server says so too, unless it was restarted and has forgotten the call. */
+  sayGone(): void {
+    this.sayHere('gone');
+  }
+
+  private askPeer(): void {
+    if (!this.isRoomReady()) return;
+    if (this.heardSinceAsked || (this.heardEver && !appsThatAnswer.has(this.peer!))) this.unheardAsks = 0;
+    else if (++this.unheardAsks >= UNHEARD_ASKS) {
+      this.unheardAsks = 0;
+      this.onPeerGone?.(false);
+      return;
+    }
+    this.heardSinceAsked = false;
+    this.sayHere('ask');
+  }
+
   /** Drop emission immediately on a socket flap; restart with fresh BOS
    * headers only after this connection has rejoined its authorized room. */
   async setRoomReady(ready: boolean): Promise<void> {
     this.roomReady = ready && this.isActive;
+    clearInterval(this.askTimer);
+    if (this.roomReady && this.peer) {
+      this.sayHere('ask');
+      this.askTimer = setInterval(() => this.askPeer(), ASK_PEER_MS);
+    }
     if (!this.roomReady) {
       this.nativePlayback?.markAllUnavailable();
       for (const user of this.readyUsers) this.markAudioUnavailable(user);
@@ -787,6 +844,7 @@ export class WabidbMediaRelay {
 
   stop(): void {
     this.isActive = false;
+    clearInterval(this.askTimer);
     for (const user of this.readyUsers) this.markAudioUnavailable(user);
     this.renderedMicSamples.clear();
     this.playbackHealth.clear();

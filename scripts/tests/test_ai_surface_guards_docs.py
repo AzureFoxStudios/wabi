@@ -27,7 +27,7 @@ class AiSurfaceGuardsDocs(unittest.TestCase):
         text = between(SECURITY, "**Bot audit log.**", "The log and private chats")
         for words in ("wiki_page_created", "card_claimed", "forum_post_created", "targetKind", "targetId", "`via`",
                       "room_write_limit", "waiting_for_a_person", "`created`", "No text is stored",
-                      "Refused votes", "not tamper evidence", "audit branch only"):
+                      "Refused votes", "not tamper evidence", "n `main` since 24 December"):
             self.assertIn(words, text)
 
     def test_limits_outside_chat(self):
@@ -35,13 +35,13 @@ class AiSurfaceGuardsDocs(unittest.TestCase):
         self.assertNotIn("bounded by channel grants only", whole)
         self.assertNotIn("have no such limit. ", between(SECURITY, "- Forum threads, wiki pages and cards have", "above."))
         text = between(SECURITY, "**How much an AI writes outside chat**", "**Whose paid AI a bot is**")
-        for words in ("audit branch only", "never for a person", "a restart begins the minute again", "guest's post",
+        for words in ("n `main` since 24 December", "never for a person", "a restart begins the minute again", "guest's post",
                       "429", "403", "1 and 1", "one vote on a forum post", "together count as one vote", "in a human space they are left out", "uses up its own account"):
             self.assertIn(words, text)
 
     def test_who_pays(self):
         text = between(SECURITY, "**Whose paid AI a bot is**", "Moving a request to another bot")
-        for words in ("audit branch only", "Only the marked member shares it", "answers only that member, the AIs they keep",
+        for words in ("n `main` since 24 December", "Only the marked member shares it", "answers only that member, the AIs they keep",
                       "answer nobody in chat", "Wabi sees no key and no bill", "cannot be called back", "503"):
             self.assertIn(words, text)
 

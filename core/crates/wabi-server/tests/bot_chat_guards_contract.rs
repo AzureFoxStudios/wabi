@@ -1,4 +1,4 @@
-//! The server's word filters meet a bot's chat post as they meet a member's.
+//! The server's word filters stop a bot's chat post as they stop a member's, and never shut the bot out.
 #[path = "fixtures/guardrail_world.rs"]
 mod guardrail_world;
 
@@ -39,29 +39,41 @@ async fn bot_post_word_filter_delete_and_warn_refuse_the_post() {
     assert_eq!(answer(&w, &room, &bot, "A kind word").await.0, 200);
 }
 
+/// Anybody can get a bot to repeat a word. So that never shuts it out: staff hear of it.
 #[tokio::test]
-async fn bot_post_word_filter_timeout_and_ban_hold_for_the_bot() {
+async fn bot_post_word_filter_never_times_out_or_bans_a_bot_and_opens_a_report() {
     let w = world().await;
     let room = w.room("Chat", ChannelKind::Text, &[w.owner, w.milo]).await;
-    let bot = w.bot("helper", &[&room]).await;
+    let (bot, other) = (w.bot("helper", &[&room]).await, w.bot("other", &[&room]).await);
     let list = w.state.get_blacklist().await.unwrap();
-    rule(&w, "timeout").await;
-    let (status, why) = answer(&w, &room, &bot, "BADWORD ok").await;
-    assert!(status == 403 && why.to_string().contains("Timed out for 10 minute(s)"), "{why}");
-    let until = list.is_channel_timed_out(&room, bot.id as i64).await.unwrap().expires_at.unwrap();
-    assert!(until <= chrono::Utc::now().timestamp() as u64 + 600);
-    let (status, why) = answer(&w, &room, &bot, "A kind word").await;
-    assert!(status == 403 && why.to_string().contains("Bot is timed out"), "{why}");
-    assert_eq!(bot_messages(&w, &room, &bot).await, 0);
-    // Staff end it as they do for a person.
-    let (status, ended) = w.call(Method::POST, &format!("/server-center/members/{}/timeouts/lift", bot.id), &w.person(w.moderator), json!({"reason": "It was a quote"})).await;
-    assert_eq!(status, 200, "{ended}");
-    assert_eq!(answer(&w, &room, &bot, "A kind word").await.0, 200);
-    rule(&w, "ban").await;
-    let (status, why) = answer(&w, &room, &bot, "BADWORD ok").await;
-    assert!(status == 403 && why.to_string().contains("Banned from this channel: Say it kindly"), "{why}");
-    assert_eq!(list.is_channel_banned(&room, bot.id as i64).await.unwrap().expires_at, None);
-    assert_eq!(answer(&w, &room, &bot, "A kind word").await.0, 403);
+    let reports = || async {
+        let all = w.call(Method::GET, "/server-center/reports", &w.person(w.owner), json!({})).await.1;
+        all["reports"].as_array().unwrap().clone()
+    };
+    for (n, action) in ["timeout", "ban", "warn", "delete"].into_iter().enumerate() {
+        rule(&w, action).await;
+        let (status, why) = answer(&w, &room, &bot, "BADWORD ok").await;
+        assert_eq!((status, bot_messages(&w, &room, &bot).await), (403, n), "{why}");
+        assert!(list.is_channel_banned(&room, bot.id as i64).await.is_none() && list.is_channel_timed_out(&room, bot.id as i64).await.is_none(), "{action}: {why}");
+        assert!(["Say it kindly", "Message blocked by server safety rule: No turnips"].contains(&why["error"].as_str().unwrap()), "{why}");
+        assert_eq!(answer(&w, &room, &bot, "A kind word").await.0, 200, "{action}");
+        // One open report, however often it tries.
+        answer(&w, &room, &bot, "BADWORD again").await;
+        let open = reports().await;
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!((&open[0]["source"], open[0]["authorUserId"].as_u64(), &open[0]["authorUsername"]), (&json!("safety_flag"), Some(bot.id), &json!("helper")));
+        assert_eq!((&open[0]["channelId"], &open[0]["messageId"], &open[0]["messageSnapshot"]), (&json!(room), &json!(""), &json!("")));
+        assert!(open[0]["comment"].as_str().unwrap().contains("refused"), "{open:?}");
+    }
+    // Another bot is another matter, and so is what happens after staff closed the report.
+    let call = w.state.wdb.send_message(&room, w.milo, "@other what now?", false, &[]).await.unwrap();
+    let body = json!({"channel_id": room, "content": "badword", "replyTo": call});
+    assert_eq!(w.call(Method::POST, "/bot/send-message", &other.key, body).await.0, 403);
+    let first = reports().await.iter().find(|report| report["authorUserId"] == bot.id).unwrap()["id"].as_str().unwrap().to_owned();
+    let (status, closed) = w.call(Method::PUT, &format!("/server-center/reports/{first}/status"), &w.person(w.owner), json!({"status": "resolved"})).await;
+    assert_eq!(status, 200, "{closed}");
+    answer(&w, &room, &bot, "BADWORD ok").await;
+    assert_eq!(reports().await.len(), 3);
 }
 
 #[tokio::test]
@@ -96,12 +108,12 @@ async fn bot_post_word_filter_skips_pending_rooms() {
     let (status, saved) = w.call(Method::PUT, "/server-center/privacy", &w.person(w.owner), privacy).await;
     assert_eq!(status, 200, "{saved}");
     assert_eq!(answer(&w, "group-readable", &bot, "BADWORD ok").await.0, 403);
-    assert!(list.is_channel_timed_out("group-readable", bot.id as i64).await.is_some());
+    assert!(list.is_channel_timed_out("group-readable", bot.id as i64).await.is_none());
     let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {"group-pending": {"mode": "pending_encryption", "createdAt": "2026-12-22T00:00:00Z", "chosenByUserId": null}}});
     std::fs::write(w.file("e2ee_state.json"), pending.to_string()).unwrap();
     let (status, why) = answer(&w, "group-pending", &bot, "BADWORD ok").await;
     assert_eq!(status, 400, "{why}");
-    assert!(!why.to_string().contains("Timed out"), "{why}");
+    assert!(!why.to_string().contains("Say it kindly"), "{why}");
     assert!(list.is_channel_timed_out("group-pending", bot.id as i64).await.is_none());
 }
 

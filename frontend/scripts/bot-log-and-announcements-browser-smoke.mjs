@@ -1,5 +1,5 @@
-// What a bot did (Admin › AI), the mark on a bot that is switched off, and making an Announcements
-// channel, in the real app at desktop and phone width. It starts an empty server of its own: see
+// What a bot did (Admin › AI), the mark on a bot that is switched off, where a bot may post without
+// being called, and making an Announcements channel, in the real app at desktop and phone width. It starts an empty server of its own: see
 // disposable-server.mjs. Set WABI_SMOKE_SHOTS to a folder to keep pictures.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -46,7 +46,8 @@ try {
 	const wren = await bot('wren_fixture'), finch = await bot('finch_fixture');
 	await ok(owner.accessToken, 'POST', '/bot/disable', { botUserId: finch.id }, await stepup());
 	const room = await ok(owner.accessToken, 'POST', '/channels', { name: 'porch-fixture', channel_type: 'text' });
-	await ok(owner.accessToken, 'POST', '/bot/channel-access', { botUserId: wren.id, channelId: room.id, allow: true }, await stepup());
+	const news = await ok(owner.accessToken, 'POST', '/channels', { name: 'headlines-fixture', channel_type: 'forum' });
+	for (const { id } of [room, news]) await ok(owner.accessToken, 'POST', '/bot/channel-access', { botUserId: wren.id, channelId: id, allow: true }, await stepup());
 	// A private chat between the member and the bot.
 	const listener = io(backend, { auth: { token: member.accessToken }, transports: ['websocket'], forceNew: true });
 	await new Promise((resolve, reject) => { listener.once('connect', resolve); listener.once('connect_error', reject); });
@@ -101,12 +102,12 @@ try {
 	await form.getByRole('button', { name: 'Create channel' }).click();
 	await form.waitFor({ state: 'detached' });
 	await memberPage.getByText('news-fixture').first().waitFor();
-	const news = (await ok(owner.accessToken, 'GET', '/channels')).channels.find((channel) => channel.name === 'news-fixture');
-	assert.equal(news.channel_type ?? news.type, 'announcement');
+	const announcements = (await ok(owner.accessToken, 'GET', '/channels')).channels.find((channel) => channel.name === 'news-fixture');
+	assert.equal(announcements.channel_type ?? announcements.type, 'announcement');
 	await memberPage.getByText('news-fixture').first().click();
 	await memberPage.getByText('Only moderators and above post in this announcement channel.', { exact: false }).waitFor();
 	await shot(memberPage, 'announcements-member');
-	assert.equal((await ask(member.accessToken, 'POST', '/messages', { channel_id: news.id, content: 'fixture' })).status, 403);
+	assert.equal((await ask(member.accessToken, 'POST', '/messages', { channel_id: announcements.id, content: 'fixture' })).status, 403);
 	await memberPage.context().close();
 
 	// ---- What a bot did ----------------------------------------------------------------------
@@ -134,6 +135,41 @@ try {
 	await rooms.locator('summary').click();
 	await rooms.locator('option', { hasText: 'finch_fixture (switched off)' }).waitFor({ state: 'attached' });
 
+	// ---- Where it may post without being called ----------------------------------------------
+	const headline = (title) => ask(wren.key, 'POST', `/forum/${news.id}/threads`, { title, body: 'fixture' });
+	for (let n = 1; n <= 10; n++) assert.equal((await headline(`headline ${n}`)).status, 200, `headline ${n}`);
+	assert.equal((await headline('one more')).status, 403, 'a bot that writes alone does not wait');
+	const uncalled = async () => (await ok(owner.accessToken, 'GET', `/bot/channel-access?botUserId=${wren.id}`)).channels.filter((channel) => channel.unprompted).map((channel) => channel.name);
+	await rooms.locator('select').selectOption({ label: 'wren_fixture' });
+	const posting = (name) => rooms.getByRole('switch', { name: `#${name} May post here without being called` });
+	await posting('headlines-fixture').waitFor();
+	// Only for the rooms it is in, and not for its private chat.
+	assert.equal(await rooms.getByRole('switch').count(), 2);
+	assert.equal(await posting('headlines-fixture').getAttribute('aria-checked'), 'false');
+	const tick = rooms.getByRole('checkbox', { name: '#news-fixture' });
+	await tick.check(); // a tick that is not saved yet stays
+	await posting('headlines-fixture').click();
+	await rooms.locator('[role=switch][aria-checked=true]').waitFor();
+	assert.deepEqual(await uncalled(), ['headlines-fixture']);
+	assert.ok(await tick.isChecked() && await rooms.getByText('To add: #news-fixture').isVisible());
+	assert.equal((await headline('one more')).status, 200, 'the news go on');
+	await rooms.locator('.rooms').scrollIntoViewIfNeeded();
+	await shot(ownerPage, 'bot-posting');
+	// By the keyboard, and with the focus still there for the way back.
+	await posting('porch-fixture').focus();
+	for (const expected of [['headlines-fixture', 'porch-fixture'], ['headlines-fixture']]) {
+		await ownerPage.keyboard.press('Space');
+		await ownerPage.waitForFunction((count) => document.querySelectorAll('.bot-rooms [role=switch][aria-checked=true]').length === count, expected.length);
+		assert.deepEqual((await uncalled()).sort(), expected);
+	}
+	// What the server does not take is said, and the switch stays as it is.
+	await ownerPage.route('**/api/bot/unprompted', (route) => route.fulfill({ status: 403, json: { error: 'fixture' } }));
+	await posting('porch-fixture').click();
+	await rooms.getByText('This was not changed for #porch-fixture. Only the server owner can do this.').waitFor();
+	assert.equal(await posting('porch-fixture').getAttribute('aria-checked'), 'false');
+	await ownerPage.unroute('**/api/bot/unprompted');
+	await tick.uncheck();
+
 	await ownerPage.setViewportSize({ width: 390, height: 780 });
 	for (const [code, title] of [['es', 'Qué hizo un bot'], ['th', 'บอตทำอะไรไปบ้าง'], ['en', 'What a bot did']]) {
 		await language(ownerPage, code);
@@ -141,6 +177,9 @@ try {
 		await noSideways(ownerPage, `the bot log in ${code}`);
 		await log.scrollIntoViewIfNeeded();
 		await shot(ownerPage, `bot-log-phone-${code}`);
+		await rooms.locator('.rooms').scrollIntoViewIfNeeded();
+		await noSideways(ownerPage, `the rooms of a bot in ${code}`);
+		await shot(ownerPage, `bot-posting-phone-${code}`);
 	}
 	await runInPage(ownerPage, () => import('/src/lib/layoutStore.ts').then(({ layoutStore }) => layoutStore.setCenterPanelView('chat')));
 	for (const [code, hint] of [['es', 'Todos pueden leer'], ['th', 'ทุกคนอ่านได้'], ['en', 'Everyone can read']]) {
@@ -152,7 +191,7 @@ try {
 		await noSideways(ownerPage, `the new channel form in ${code}`);
 		await shot(ownerPage, `new-announcements-phone-${code}`);
 	}
-	console.log('Bot log and announcements: the owner reads what a bot did without learning which private chat it was in, sees which bot is switched off, and makes a channel only staff post in.');
+	console.log('Bot log and announcements: the owner reads what a bot did without learning which private chat it was in, sees which bot is switched off, lets a bot post in a room without being called, and makes a channel only staff post in.');
 } catch (error) {
 	for (const [index, page] of (browser?.contexts() ?? []).flatMap((context) => context.pages()).entries()) await shot(page, `failed-${index}`).catch(() => {});
 	throw error;

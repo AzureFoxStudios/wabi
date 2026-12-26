@@ -1,0 +1,76 @@
+import { beforeEach, expect, mock, test } from 'bun:test';
+
+// What was typed in a window of its own is put behind what is typed in the main one, never over it.
+
+let realm: string | null = 'mine';
+const { ComposerDraftMemory } = await import('$lib/composerDrafts');
+const memory = () => new ComposerDraftMemory<any>(() => realm);
+const composerDrafts = memory(), forumDrafts = memory(), wikiDrafts = memory();
+mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts }));
+mock.module('$lib/forumDraftState', () => ({ forumDrafts }));
+mock.module('$lib/wikiDraftState', () => ({ wikiDrafts }));
+const { draftsToMove, hasUnsent, takeDrafts } = await import('./windowDrafts');
+
+const message = (more = {}) => ({ text: '', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null, ...more });
+const page = (more = {}) => ({ selectedPageId: null, editMode: false, editTitle: '', editBody: '', editSavedTitle: '', editSavedBody: '', showNewPage: false, newPageTitle: '', newPageBody: '', newPageParentId: null, ...more });
+const at = (memory: typeof composerDrafts, value: unknown, surface = 'panel') => memory.open('c1', () => true, surface).save(value);
+const file = new File(['shelf one'], 'plan.txt');
+
+beforeEach(() => { realm = 'mine'; for (const one of [composerDrafts, forumDrafts, wikiDrafts]) one.clear(); });
+
+test('nothing typed is nothing to ask about', () => {
+	at(composerDrafts, message({ text: '  ' }));
+	at(composerDrafts, message({ text: 'as it was', editing: { id: 'm1', text: 'as it was' } }), 'dm-right');
+	at(forumDrafts, { title: '', body: '', category: 'news', files: [], uploaded: [] });
+	at(wikiDrafts, page({ selectedPageId: 'p1', editMode: true, editTitle: 'Kiln', editSavedTitle: 'Kiln' }));
+	expect([hasUnsent(), draftsToMove(false)]).toEqual([false, null]);
+});
+
+test('a message goes behind the one that is there, with its mentions, reply and files', () => {
+	const place = (start: number) => ({ type: 'place', start, end: start + 4, label: 'Kiln' });
+	at(composerDrafts, message({ text: 'At Kiln now', entities: [place(3)], reply: { id: 'm2' }, files: [file] }));
+	const moved = draftsToMove(false)!;
+	composerDrafts.clear();
+	at(composerDrafts, message({ text: 'First' }));
+	expect(takeDrafts(moved)).toBe(true);
+	expect(composerDrafts.all()[0].value).toEqual(message({ text: 'First\n\nAt Kiln now', entities: [place(10)], reply: { id: 'm2' }, files: [file] }));
+});
+
+test('an answer in the forum too; a wiki page that would push another one out stays where it is', () => {
+	at(forumDrafts, { title: '', body: 'two', category: 'news', files: [], uploaded: [] }, 'panel:t1');
+	const moved = draftsToMove(false)!;
+	at(forumDrafts, { title: 'Shelves', body: 'one', category: '', files: [], uploaded: [] }, 'panel:t1');
+	expect(takeDrafts(moved)).toBe(true);
+	expect(forumDrafts.all()[0].value).toMatchObject({ title: 'Shelves', body: 'one\n\ntwo' });
+	forumDrafts.clear();
+
+	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Theirs' }));
+	const written = draftsToMove(false)!;
+	at(wikiDrafts, page({ selectedPageId: 'p1' }));
+	expect(takeDrafts(written)).toBe(true);
+	expect(wikiDrafts.all()[0].value.newPageTitle).toBe('Theirs');
+	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Mine' }));
+	expect(takeDrafts(written)).toBe(false);
+	expect(wikiDrafts.all()[0].value.newPageTitle).toBe('Mine');
+});
+
+// It is asked for once more later, and must not arrive twice then.
+test('when one of them has to stay, all of them do', () => {
+	at(composerDrafts, message({ text: 'the plan' }));
+	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Theirs' }));
+	const moved = draftsToMove(false)!;
+	composerDrafts.clear();
+	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Mine' }));
+	expect(takeDrafts(moved)).toBe(false);
+	expect(composerDrafts.all()).toEqual([]);
+});
+
+test('between desktop windows the files stay behind and are counted; another account takes nothing', () => {
+	at(composerDrafts, message({ text: 'the plan', files: [file] }));
+	const moved = draftsToMove(true)!;
+	expect(moved.filesLeft).toBe(1);
+	expect(JSON.parse(JSON.stringify(moved)).drafts[0].draft).toEqual(message({ text: 'the plan' }));
+	realm = 'somebody else';
+	expect(takeDrafts(moved)).toBe(false);
+	expect(composerDrafts.all()).toEqual([]);
+});

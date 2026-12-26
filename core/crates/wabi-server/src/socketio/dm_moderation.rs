@@ -61,11 +61,20 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
     sorted.sort();
     let channel_id = format!("dm-{}", sorted.join("-"));
 
-    // An erase that was cut short ends before anything new is made.
-    if let Err(error) = crate::conversation_erase::finish(&state.app, &channel_id).await {
-        warn!("[sio] create-dm: {}: {}", channel_id, error);
-        let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
-        return;
+    // An erase that was cut short ends before anything new is made. Almost
+    // always `finish_before_opening` has done it all by now.
+    match crate::conversation_erase::finish_part(&state.app, &channel_id, None).await {
+        Ok(true) => {}
+        Ok(false) => {
+            // Without the id: apps open the chat an error names, and show no words then.
+            let _ = socket.emit("dm-error", &json!({ "error": "This chat is still being cleared. Try again in a moment." }));
+            return;
+        }
+        Err(error) => {
+            warn!("[sio] create-dm: {}: {}", channel_id, error);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
+            return;
+        }
     }
 
     // Repeat creation is an open-conversation command. A valid existing pair

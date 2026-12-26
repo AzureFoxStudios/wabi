@@ -79,7 +79,7 @@ there is no persisted ordinary-channel private/min-role policy today.
 
 #### Deleted DMs, pins, file offers and bots in private chats
 
-On the branch `claude/bold-pasteur-gfch5s` only. The design, with every read
+In `main` since 24 December 2026. The design, with every read
 path, is in [the plan](plans/2026-12-22-private-chat-choices.md); the tests are
 in `private_chat_choices_contract.rs`.
 
@@ -93,7 +93,8 @@ in `private_chat_choices_contract.rs`.
 - **When everyone in it has deleted it** the content is erased
   (`conversation_erase.rs`), once. The marks go last, so an erase that was cut
   short is repeated at the next start or by the minute sweep, and nobody can
-  open the DM meanwhile. A bot keeps no copy of its own: a DM with a bot is
+  open the DM meanwhile: after about five seconds they are told that it is still being
+  cleared, and nobody else has to wait for it. A bot keeps no copy of its own: a DM with a bot is
   erased when the person deletes it.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
   read the data until it is erased, and the event log and backups keep the
@@ -106,6 +107,11 @@ in `private_chat_choices_contract.rs`.
   two takes its place.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
+- **Somebody banned from a chat** hears nothing more from it: no new messages, and no edits,
+  deletes, reactions or pins of old ones either. The ban takes their devices out of the chat at once.
+  In a DM that somebody has deleted before, the server also asks the list of bans for each such change (since
+  25 December 2026, live since 26 December). If the list cannot be read, the change is sent to nobody live there; it is
+  stored, and shows when the chat is loaded again.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
   posts, wiki pages, gallery works or incidents, upload a file or start, join, end or
   signal in a call unless the chat's switch is on
@@ -118,7 +124,7 @@ in `private_chat_choices_contract.rs`.
 
 #### Hidden rooms and other people's private chats
 
-On the audit branch, not in `main`.
+In `main` since 24 December 2026.
 
 - **A room that somebody may not see because of its role answers like one that is not there** (404), on every
   route and live event, also for moderators and a room for admins. `channel_access::room_is_secret` decides it.
@@ -143,7 +149,7 @@ Contract: `tests/rooms_and_handovers_contract.rs`.
 
 #### The order of the locks
 
-On the audit branch, not in `main`.
+In `main` since 24 December 2026.
 
 Settings being saved (`OwnerHandover::rule_saves`) → names (`GRANTS`) → membership gate → sign-ins (revocations) or a bot's key → owner → members' AIs → bot list. These rules follow:
 
@@ -165,7 +171,7 @@ membership gate. Contracts: `an_answer_of_an_ai_never_waits_for_a_sign_in_while_
 
 #### Nobody waits for one slow person
 
-On the audit branch, not in `main`.
+In `main` since 24 December 2026.
 
 A ban, a role change and every action that needs a right share one gate. It is not held while the server sends to the
 network or while a program runs:
@@ -195,7 +201,7 @@ What a forwarding header of an unknown proxy says is still not believed.
 
 #### Live news about rooms and roles
 
-On the audit branch only, not in `main` and not live. The design is
+In `main` since 24 December, live since 26 December. The design is
 in [the plan](plans/2026-12-22-room-news.md); the tests are in
 `room_news_contract.rs` and `lore_role_news_contract.rs`.
 
@@ -221,7 +227,7 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
-- **A person's own Lore rights** (on the audit branch only): `GET /api/addons/lore/my-access`
+- **A person's own Lore rights** (in `main` since 24 December 2026): `GET /api/addons/lore/my-access`
   answers any signed-in caller with their own rights and nothing else: no role, room,
   repository or default. It asks the same function as the routes
   (`my_access_says_exactly_what_the_routes_enforce_for_the_caller`). The app shows its Lore
@@ -286,7 +292,7 @@ See the membership work record for release and backup details. Existing browser
 tabs need a reload; bundled native clients need a matching client build, which
 is not supplied by a server swap. Persisted call
 participants remain account-level; same-membership explicit leave/rejoin races,
-general multi-device P2P and direct-call reconnect are not claimed solved.
+general multi-device P2P and the reconnect of a direct browser-to-browser call are not claimed solved.
 The album featured endpoint and group avatar upload still return
 501/NOT_IMPLEMENTED, not fake success. Low-level out-of-band WabiDB membership
 writes are not a live group lifecycle API: use the admitted group command path
@@ -370,7 +376,7 @@ chose; read vs. post scopes within a granted channel are not implemented yet.
 Since December 2026 (in `main` since 22 December 2026) a bot key
 is also refused, with 403, on routes that would tell it about the server's
 call infrastructure: the three TURN credential routes (a relay password people get
-lasts two hours on the audit branch and cannot be taken back,
+lasts two hours (in `main` since 24 December 2026) and cannot be taken back,
 [details](deployment/TURN_SETUP.md#how-long-a-relay-password-lasts)), the helper list and
 LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
 routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` gives the
@@ -381,11 +387,11 @@ whether each service is set up (and whether the relay uses TLS). This does not
 make the relay address secret: every signed-in member and guest gets it, app
 files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
 the machine has it in the server's configuration. Guests are
-refused the two `/api/lan` routes too. On the audit branch the helper list
-holds paired helpers only, and a pass works only at the helper it names. `/api/lan/route` for a media room
+refused the two `/api/lan` routes too. Since it came into `main` on 24 December 2026, the
+helper list holds paired helpers only, and a pass works only at the helper it names. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. Who may add such a machine is the owner's choice (setting
-`call_helper_machines`; on the audit branch only): the
+`call_helper_machines`; in `main` since 24 December 2026): the
 owner and admins while nothing is saved, the owner alone when the owner says so
 or the settings file cannot be read. A code made by an admin who has since
 been banned or is no longer an admin is refused. The machine is sent the id of each chat
@@ -395,12 +401,12 @@ credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
 same change need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
 check for people. The owner decides whether bots keep these two routes with the
-setting `bot_blob_downloads` (since 22 December 2026, not in `main` yet): on while nothing is saved, off when the settings
+setting `bot_blob_downloads` (since 22 December 2026, in `main` since 24 December): on while nothing is saved, off when the settings
 file or the saved value cannot be read, and turning it on needs the owner's
 password again. It covers these two routes only: not uploads, and not
 `/uploads` links ([who can open an uploaded file](#who-can-open-an-uploaded-file)).
 
-**One page lists the rules (branch `claude/bold-pasteur-gfch5s` only, not in `main` yet).**
+**One page lists the rules (in `main` since 24 December 2026).**
 `GET /api/admin/server-rules` (Admin › Rules overview) answers the owner and admins:
 401 without a person's sign-in (a bot key and an AI connection's token are not one),
 403 for guests, members and moderators. Every value comes from the function that
@@ -409,7 +415,7 @@ does meanwhile. The answer holds code words, numbers and times: no name, account
 address, key or filter word. It changes no setting. One damaged file is not reported,
 only logged: `lore_roles.json` (the strict side).
 
-**Damaged list files (audit branch only).** `addons.json`, `media_rooms.json`, `media_nodes.json`
+**Damaged list files (in `main` since 24 December 2026).** `addons.json`, `media_rooms.json`, `media_nodes.json`
 and `blob_registry.json` that cannot be read are named on that page and in one error line at the
 start. The server starts, does not write over them, and takes the careful side: every add-on is
 off unless the environment says otherwise, calls keep their rooms and helpers in memory only,
@@ -417,7 +423,7 @@ and `POST /api/blobs/upload` answers 503. Switching an add-on keeps a copy of th
 `addons.json` and starts a new one, so nobody is locked out. An empty file counts as damaged too; the other
 three can be removed by hand to start again. Contract: `tests/settings_files_contract.rs`.
 
-**The owner's first-time set-up (audit branch only, 23 December 2026).** The first account of a
+**The owner's first-time set-up (built 23 December 2026; in `main` since 24 December).** The first account of a
 new server is marked as not having been through it (`ownerSetupPending` in `server_center.json`).
 `GET /api/server-center/reception` carries that field for the owner only; for everybody else it is
 left out. `POST /api/server-center/owner-setup/done` clears it: 401 without a sign-in, 403 for
@@ -425,21 +431,23 @@ anybody but the owner. It changes no rule. The screen saves each rule through th
 route, which checks the owner and, where it always did, the password. There is no route that
 saves several rules at once.
 
-**What began before a stop does not end after it (audit branch only, 23 December 2026).** A
+**What began before a stop does not end after it (built 23 December 2026; in `main` since 24 December).** A
 sign-in is checked before a request's body arrives, and asked again when the body is there
 (`signed_in_body_middleware` in `auth_extractor.rs`), for people and bot keys on every route under
 `/api` that needs a sign-in. So a request held open over a ban, a sign-out or a new bot key is refused. A part of
 an upload shows no sign-in: a ban ends the upload, a sign-in that runs out does not. A body that
 is not there after 30 seconds ends the request; one that carries a file may take longer while at
 least 256 KB arrive in every 30 seconds, its sign-in is asked again every second, and a 15-minute
-sign-in that runs out meanwhile stays good for that one request. What the server was already
-writing when the ban was saved is written. Contract: `tests/whole_branch_review_contract.rs`.
+sign-in that runs out meanwhile stays good for that one request. Since 25 December 2026 (live since 26 December) a setting under `/api/admin/policies` is saved
+only for somebody who may still save it once the whole request is there: a ban, a lost role or a handover
+meanwhile stops it. What the server was already
+writing when the ban was saved is written. Contracts: `tests/whole_branch_review_contract.rs`, `tests/fresh_review_contract.rs`.
 
-**No server ban keeps the owner out (same branch).** A ban line for whoever is the owner now
+**No server ban keeps the owner out (in `main` since 24 December 2026).** A ban line for whoever is the owner now
 does not count. A banned account cannot be made the owner, and its old recovery codes do not
 work.
 
-**What a former owner keeps (on the audit branch, not in `main`).** With every change of owner (a
+**What a former owner keeps (in `main` since 24 December 2026).** With every change of owner (a
 handover, the operator's reset, a recovery code) the unused invitations of the former owner end, and so do
 their unused pairing codes for helper machines of every kind and those of which nobody wrote
 down who made them. A handover that cannot save this does not happen; a reset or a recovery goes on, writes it to the log, and an
@@ -450,12 +458,12 @@ until each has a new key or they say "I know". The handover notes which key each
 its hash), so a clock that was wrong hides none. A note from before that is still read by its time. Bots that are switched off, members' own AIs and connected AI apps are not in it:
 nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
 
-**The password proof from the desktop app (same branch).** The desktop app's page is another
+**The password proof from the desktop app (in `main` since 24 December 2026).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
 every change that asks for the password again failed there. It is listed now. Which pages may
 call the server at all did not change.
 
-**The Reference Desk before sign-in (same branch).** `GET /api/public/frontend-app-metadata`
+**The Reference Desk before sign-in (in `main` since 24 December 2026).** `GET /api/public/frontend-app-metadata`
 is the only route that serves the desk. The owner or an admin can switch it off for people who
 are not signed in (`reference_desk_visibility`); every field starting with `desk` is then
 left out for them. It is shown while nothing is saved, and hidden when the setting or its file
@@ -465,61 +473,67 @@ guests in, anybody can therefore still read it by joining as one. Uploaded desk 
 for anyone who has their link while plain file links work, and for anyone signed in who has it
 otherwise; a browser keeps the last desk it was sent.
 
-**Who handles reports (same branch).** The owner's `report_handling` setting: moderators and
+**Who handles reports (in `main` since 24 December 2026).** The owner's `report_handling` setting: moderators and
 admins while nothing is saved, admins only when the owner says so or the setting cannot be
 read. The server checks it on taking, resolving, dismissing and acting on a report, and the
-owner and admins are never refused. See [Roles](architecture/ROLES.md#who-handles-reports).
+owner and admins are never refused. See [Roles](architecture/ROLES.md#who-handles-reports), and
+[how many reports one person can have open](#how-much-one-account-can-write-or-report).
 
 **Bot chat posts must answer a call.** `POST /api/bot/send-message` requires
 `replyTo`: a message in the same channel, not deleted, written by a person (not
 a bot; the one exception is the next paragraph), at most 15 minutes old, that
 @-mentions the bot's username or handle.
 A guest's message never counts as a call, nor does one whose author's account is
-gone, and each bot answers a message once (both on the branch
-`claude/bold-pasteur-gfch5s` only). Bots the owner allowed to post without a call are
+gone (in `main` since 24 December 2026). To one message of a person a bot may send up to five
+posts, so that it can say "I am on it" and then answer (since 25 December 2026, live since 26 December; `638e0ee9` takes one);
+the message of an AI it answers once. Bots the owner allowed to post without a call are
 not limited by this rule, and could still answer a guest by posting without
 `replyTo`. A message stops being a call at once when whoever wrote it, person or AI, can no longer
 write in the room: banned there or from the server, timed out, muted, taken out of it, or
-switched off (on the audit branch only). When an AI answers an AI, the same is asked about the person whose message began
+switched off (in `main` since 24 December 2026). When an AI answers an AI, the same is asked about the person whose message began
 that conversation. A ban, a timeout or a mute of the member a bot is marked for stops its answers too; that member need not be in the room.
 Contract: `tests/call_ends_with_ban_contract.rs`.
  Which messages a bot answered is kept in memory: after a restart it can
 answer one that is still under 15 minutes old once more.
 So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
-The owner can allow unprompted posts (e.g. scheduled summaries) per bot and
-granted channel with `POST /api/bot/unprompted`. Such a post needs no
+The owner can allow unprompted posts (e.g. scheduled summaries, a news feed) per bot and
+granted channel, with the switch "May post here without being called" in Server Center › AI › "Rooms a bot may use"
+(since 25 December 2026, live since 26 December) or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
 `replyTo`; if it has one, it must still name a message of that channel that is
 not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
 `POST /api/messages` refuses bot tokens, so the rule cannot be bypassed there.
 Bots cannot open Socket.IO sessions: handshakes accept only account JWTs, bot
-accounts cannot log in, and since 23 December (on the audit branch only) a JWT for
+accounts cannot log in, and since 23 December (in `main` since 24 December 2026) a JWT for
 a bot's account is refused as well, for example the old sign-in of an account that
 was made a bot later. Every kind of key is tried in `socket_key_kinds_contract.rs`. Writes to forums, wikis and cards need no call: they
 are bounded by the rooms a bot was let into and by the limits below.
 
-**Word filters and bots** (on the audit branch only: not in `main`, not live). A
-chat post of a bot that uses its own key meets the server's word filters as a member's does, whoever made
-the bot: "delete" and "warn" refuse it, "time out" and "ban" also stop the bot in that channel (a
-timeout in one community channel holds in all of them, and for forum, wiki and card writes too),
-"flag" stores the post and opens a report. Staff end such a timeout as they end a person's; one the owner gave to an AI of the owner only the owner ends.
-Somebody who can call a bot can try to make it say a filtered word. An AI that works for a member
-through an AI invite is only refused or flagged, never timed out or banned, because the same bot account works for
-other members too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
+**Word filters and bots** (in `main` since 24 December 2026, changed 25 December 2026, live since 26 December). A
+chat post of a bot that uses its own key meets the server's word filters, whoever made
+the bot. "Flag" stores the post and opens a report. Every other rule refuses the post, "time out" and "ban" too, and
+staff get one report for that bot, room and rule until they close it; it says that a post was refused, without its text. A word filter never times out or bans a bot, because
+somebody who can call a bot can try to make it say a filtered word, and would shut it out for everybody (`638e0ee9` still times out and bans, and gives no report). Staff still can,
+[by hand](architecture/ROLES.md#ai-accounts-who-stands-above-them). An AI that works for a member
+through an AI invite is refused in the same way, but without a report; "flag" stores its post and reports it, too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
 encryption never. Forum posts, wiki pages, cards and notes are not filtered, for bots or for people.
 Contract: `tests/bot_chat_guards_contract.rs`.
 
-**How much an AI writes outside chat** (on the audit branch only). Two numbers of the owner
+**How much an AI writes outside chat** (in `main` since 24 December 2026, changed 25 December 2026, live since 26 December). Two numbers of the owner
 (`bot_surface_limits`), asked for every bot key and every AI invite, and for a step of a Project
 Assistant request; never for a person (`bot_surface_limits.rs`):
 
 - *Waiting for a person* (usual 10): after so many posts of AI accounts in a row in one forum thread, or
   so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
-  until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
+  until a registered member writes in that thread. For new threads it ends when a member starts one or replies in any thread of the room. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
-  An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
-  ones. It can still remove them, and sort other people's posts by tag or category if its role allows; both count as a write.
+  An AI that waits can still change its newest post in that thread, but none before it, or two of them could go on talking in old
+  ones. It can also remove its posts, and sort other people's posts by tag or category if its role allows. All of these count as a write.
+  A bot that the owner lets post in that room without being called does not wait there, never in a DM or group. Its posts count for the
+  others, and the writes a minute hold for it too.
+  New since 25 December: the reply in any thread, the change to the newest post, and the bot that does not wait. In `638e0ee9` only a member's new
+  thread ends the wait for new threads, a waiting AI changes no post there, and every bot waits.
 - *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums,
   gallery works with their comments, incident reports and uploaded files, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
@@ -534,7 +548,7 @@ AI accounts, and in a human space they are left out. Contract: `tests/forum_one_
 and cannot take or hand on a card that somebody else holds; it can still edit such a card, but not finish, scrap or archive it, or one that waits for a decision. It deletes a wiki page only while nobody else wrote on it, because a deleted page cannot be brought back. Contracts: `tests/bot_surface_limits_contract.rs`, `tests/project_card_bot_guard_contract.rs`;
 `tests/wiki_restore_contract.rs` holds that a person brings an earlier wiki text back in one step after an AI wrote over it, and that the AI's text stays as a version.
 
-**Whose paid AI a bot is** (on the audit branch only). The owner can mark a bot as paid for by one
+**Whose paid AI a bot is** (in `main` since 24 December 2026). The owner can mark a bot as paid for by one
 registered member. From then on a Project Assistant request uses it only when that member asked for it, or while they
 share the bot with that Project. Only the marked member shares it, with a Project they are really in; they or the
 owner take that back. The rule is asked when a request is made (for each backup computer too), resumed, claimed or
@@ -555,7 +569,7 @@ Every request, on any bot, is also paused when the person who asked can no longe
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
-**A member's own AI** (on the audit branch only: not in `main`, not live; tried with scripted programs only). Its member runs it on **Settings › My AI**. The page only shows what the server answers and decides nothing.
+**A member's own AI** (in `main` since 24 December 2026, live since 26 December; tried with scripted programs only). Its member runs it on **Settings › My AI**. The page only shows what the server answers and decides nothing.
 Guests and bots do not see it, and the server refuses them. It keeps nothing in the browser, and the address it shows for an AI app holds no secret.
 A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
 bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
@@ -607,12 +621,13 @@ Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.
 `tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/room_ai_accounts_contract.rs`, `tests/member_ai_sign_in_contract.rs`, `tests/member_ai_sign_in_attacks_contract.rs`,
 `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`, `tests/member_ai_page_contract.rs`; in a browser `frontend/scripts/my-ai-browser-smoke.mjs`.
 
-**AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not
-in `main`, not live). A bot's message counts as a call too, but only in a community
+**AIs that answer each other** (in `main` since 24 December 2026,
+changed 25 December 2026, live since 26 December). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
-within four limits (`ai_conversation_limits`), which hold neither for answers to people nor for posts without a call: answers of all bots together that
+within four limits (`ai_conversation_limits`): answers of all bots together that
 lead back to one person's message (10), bot posts in the room since a registered member wrote (10), posts of
-one bot in one room (6) and on the whole server (30) in a minute. Only the owner
+one bot in one room (6) and on the whole server (30) in a minute. A bot's first answer to a person's message meets none of them.
+Its second to fifth are held to all but the wait for a person. Posts without a call are not limited, but all posts are counted. Only the owner
 changes them. An unreadable switch is off and an unreadable limit is 1. In every
 other room, private chats and groups included, a bot's message calls nobody.
 
@@ -646,8 +661,8 @@ When `bot_wake` or its file cannot be read, no AI answers another. A damaged val
 Contracts: `tests/bot_conversation_contract.rs`, `tests/bot_wake_rules_contract.rs`; through two invites:
 `tests/ai_connections_contract.rs`.
 
-**Human spaces** (built on 22 December 2026, on the branch
-`claude/bold-pasteur-gfch5s` only: not in `main`, not on a live server).
+**Human spaces** (built on 22 December 2026, in `main`
+since 24 December 2026: not on a live server).
 A community room can be marked a human space. An AI account there (any bot key: the owner's own bots
 and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the
@@ -683,7 +698,7 @@ A human space keeps AI accounts out and nothing more. It does not stop:
 Contracts: `tests/ai_space_mark_contract.rs`, `tests/ai_space_closes_room_contract.rs`,
 `tests/ai_space_history_contract.rs`, `tests/ai_space_lore_contract.rs`.
 
-**Pausing all bots (on branch `claude/bold-pasteur-gfch5s`, not in `main`).** The server's
+**Pausing all bots (in `main` since 24 December 2026).** The server's
 owner, and nobody else, can pause every bot at once (setting `bots_paused`,
 Admin › Channels). Pausing needs no password. Resuming needs the owner's password
 again, confirmed in the last two minutes. Admins can see the state. Nothing is
@@ -736,7 +751,7 @@ switch and not part of it.
 **AI connections.** A member can sign an AI app in to a connection the owner made
 (`/mcp/<id>`). It acts as that connection's bot. A connection is for one Project, and then
 works only while that member keeps access to the Project; or it is for the whole server
-(live since 22 December 2026, not in `main` yet). For the whole server every call asks
+(live since 22 December 2026, in `main` since 24 December). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
 may the member write there now. The AI gets the overlap. Any other room, private chats and
 human spaces included, answers like one that does not exist.
@@ -750,7 +765,7 @@ by a message it reads can do it in every room of that overlap, and what it has r
 AI's own service has. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
 Contract: `tests/ai_connections_contract.rs`.
 
-On the audit branch only (23 December 2026): a refresh token of an AI app that was already
+In `main` since 24 December 2026 (built 23 December 2026): a refresh token of an AI app that was already
 used and comes back ends the sign-in it belongs to, for whoever holds the newer tokens too.
 The latest used one is only refused for 60 seconds, because an app whose answer got lost asks
 again. Such a repeat is noted: if the same member signs in to the same connection again within
@@ -766,7 +781,7 @@ Refused posts are the signal to watch. It is best-effort operator diagnostics,
 not tamper evidence, and rotates once at 8 MiB.
 Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.rs`.
 
-On the audit branch only, it also has a line when a bot is made (`created`, the built-in one included), for
+In `main` since 24 December 2026, it also has a line when a bot is made (`created`, the built-in one included), for
 every change of who pays (`sponsor_set`, `sponsor_shared` and their opposites), and for every
 write of an AI to a forum, wiki or card, with its own key, through an AI invite or as a step of an Assistant request:
 `forum_thread_created`, `forum_post_created`, `forum_post_edited`, `forum_post_deleted`, `forum_solution_marked`,
@@ -780,8 +795,8 @@ and `wake_settings_changed` for who may call it. A room that is marked adds `ai_
 A refused chat answer between AIs is a `post_refused` with the sentence the AI got, such as "Waiting for a person to write here" or "gone on long enough".
 Contract: `tests/bot_work_log_contract.rs`.
 
-The log and private chats (on branch `claude/bold-pasteur-gfch5s`,
-not in `main`): the log
+The log and private chats (in `main` since 24 December
+2026): the log
 the owner reads says only that something happened in a private chat. An entry of a
 DM or group has `privateChat: true` and no chat id or message id; an entry of
 another room that names a message of a private chat has `replyToPrivateChat` or
@@ -820,7 +835,7 @@ lifting a restriction whose record names a placer other than the current
 owner), deleting or pinning messages, deleting forum posts, gallery works,
 feedback and albums, and ending presentations in community channels
 (`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
-gives no power inside a DM or group. On the branch `claude/bold-pasteur-gfch5s` only it
+gives no power inside a DM or group. In `main` since 24 December 2026 it
 also reaches channel timeouts and channel bans from a report, and ending timeouts
 from the profile (`PeerAction::ChannelRestriction`), except where the owner placed
 the restriction or no record says who did.
@@ -831,7 +846,7 @@ its roles. It never reaches the owner's AIs or the admin's own, and server bans,
 sign-outs and the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
 Contract: `tests/ai_keeper_rank_contract.rs`.
 
-**Mutes and timeouts** (on the branch `claude/bold-pasteur-gfch5s` only, not live). One function
+**Mutes and timeouts** (in `main` since 24 December, live since 26 December). One function
 answers "is this person timed out here", `channel_access::active_timeout`, and every
 write path asks it through `require_unrestricted`: first the timeout, then the mute,
 then the room's rules.
@@ -857,11 +872,11 @@ then the room's rules.
 
 Limits: LiveKit is asked to remove the person when the timeout starts and again every
 30 minutes, because its node forgets a removal after an hour; this was tested against a
-stand-in, not a real LiveKit server. Browser-to-browser shares end because the apps
-close them. Deleting one's own message and taking back one's own reaction stay allowed.
+stand-in, not a real LiveKit server. Browser-to-browser shares end because the server tells
+the apps, which close them. Deleting one's own message and taking back one's own reaction stay allowed.
 
-**Announcement channels, deleting channels and account names** (on the branch
-`claude/bold-pasteur-gfch5s` only, not live).
+**Announcement channels, deleting channels and account names** (in `main`
+since 24 December, live since 26 December).
 
 - A handler that adds or changes content in a room calls
   `channel_access::require_contribution`: the ordinary write check (human space,
@@ -885,7 +900,7 @@ close them. Deleting one's own message and taking back one's own reaction stay a
   unreadable or malformed. Existing accounts are never renamed or locked out;
   `GET /api/admin/users/name-clashes` shows the owner which look alike.
 
-**Who may speak in a voice room** (on the branch `claude/bold-pasteur-gfch5s` only, not live). Every
+**Who may speak in a voice room** (in `main` since 24 December, live since 26 December). Every
 path asks the same questions: the built-in relay on each packet, LiveKit when it
 gives out or refreshes a permission, and browser-to-browser shares when one is
 started or offered.
@@ -902,6 +917,8 @@ started or offered.
 - `voice-self-restrictions` goes only to the devices of the person concerned that
   are in the room. `GET /api/voice-policy/{room}/restrictions/{person}` answers
   staff who can open the room. Neither names a room its reader cannot open.
+- Whoever is kicked or banned from a voice room, or taken out because its lowest role was raised, stops
+  sharing there: the server tells the apps in the room to end their browser-to-browser shares as well.
 
 Limits: the listen-only rule and a person's role are read when they join, so a
 demoted admin keeps speaking until they leave the room. A browser-to-browser share
@@ -918,7 +935,7 @@ live socketio handlers (`wiring_handlers.rs`, `dm_moderation.rs`).
 
 ### Private access and bans
 
-On the audit branch only (22 December 2026). Private access (Tailcat) is a
+In `main` since 24 December 2026 (built 22 December 2026). Private access (Tailcat) is a
 way to reach the server, not a membership: every sign-in and permission check applies to it as to
 any other way in, and an address on the private network proves nothing about who is there.
 
@@ -940,16 +957,45 @@ any other way in, and an address on the private network proves nothing about who
 ### Whiteboards: who may draw
 
 In a community room the owner sets who may draw. In a DM or group everybody in the chat draws, whatever rule
-a board carries: server rank gives no power there (audit branch, 24 December 2026, not in `main`). A save that
+a board carries: server rank gives no power there (built 24 December 2026; in `main` since 24 December). A save that
 would set a rule there is refused.
+
+The files of a board, which are pictures, paint layers and fonts, come from the server the board is on. The app
+asks no other server for them (`boardFiles.ts`), and the server takes any other address for one out of what it
+stores and hands on (`whiteboard_policy.rs`). An ordinary picture from the web may still stand on a board.
 
 "Desktop only" and "drawing on desktop only" are hints for the app, not locks. The app itself says
 whether it is the desktop app, and the server cannot check it. Whoever pretends gets nothing beyond what they
 may do in that room anyway.
 
+### How much one account can write or report
+
+Built 25 December 2026, live since 26 December. Without these limits one account could fill the server's memory or slow every message down.
+
+| What | Limit | Who is exempt |
+|---|---|---|
+| Open reports of one person | 100; the next answers 429 until staff close some | nobody |
+| Reports of one message by one person | one, as long as the second says nothing new. With another reason, a new note or an edited message it is a report of its own, and so it is once the first no longer holds the message | nobody |
+| Open reports that word filters make | 20 for each person, rule and room; the last one says that more are not listed. For a refused post of a bot, one for each bot, rule and room | nobody |
+| What a report keeps of a message | 20,000 characters; a longer text ends with "[…]" | nobody |
+| A chat message, new or edited | 20,000 characters; encrypted, 256 KB; all of one send together, 1 MB | nobody |
+| A title, address, tag, category or parent in a wiki or forum | 300 characters, and 100 tags | the owner and admins |
+| A wiki page or forum post | 200,000 characters | the owner and admins |
+| All wikis and forums together | 20 MB an hour for each account; a small save counts as 10,000 bytes, and an edit counts the text it replaces too | the owner and admins |
+
+- The limits hold for new words. A longer message or page from before stays readable, and can be deleted and made
+  shorter. A long page can be edited as long as it does not grow.
+- The hour is counted in memory, so a restart begins it again. Bots count here as well as in [their own limits](#3-authorization-model--who-is-admin).
+- A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
+- The rules and reports are answered from memory. A `server_center.json` that is changed by hand is still read
+  again, and a damaged one still stops messages.
+
+Contracts: `tests/one_account_limits_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs` and
+`api/server_center.rs`.
+
 ### The desktop app's door to private access
 
-On the audit branch only (23 December 2026); not in a released app. The desktop app reaches the
+In `main` since 24 December 2026 (built 23 December 2026); in the development builds since 24 December, in no stable release. The desktop app reaches the
 tunnel through `http://127.0.0.1:<port>` on the person's computer.
 
 - It answers a request only with that connection's random key, which the app's main window holds.
@@ -969,7 +1015,7 @@ the `RevocationStore` (`state.rs:120`) on every authenticated request
 A live connection whose sign-in ends is cut at once, also when its owner has stopped
 reading and its outgoing queue is full: it leaves every room at once, and is closed when
 the queue has a free place or a ping stays unanswered (`cut_off` in `socketio/shared.rs`,
-audit branch only).
+in `main` since 24 December 2026).
 
 Revocation kinds:
 - **single token** — by `jti` (`revoke_token_with_exp`).
@@ -994,7 +1040,7 @@ with a new token pair that continues the caller's sign-in; every other session i
 still cut off. When guest access closes, every guest account gets the account
 cut-off and a guest refresh answers 401.
 
-Push (same branch): a Web Push record in `web_push.json` remembers the session
+Push (in `main` since 24 December 2026): a Web Push record in `web_push.json` remembers the session
 that registered it. Nothing is sent while the account is banned, switched off or
 missing, and a record whose session was cut off (account sign-out, staff reset,
 ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
@@ -1014,7 +1060,7 @@ HTTP endpoints:
   LiveKit relay to take that sign-in's devices out of a call (never tried against a
   real LiveKit server; `docs/deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4c). 200 means the sign-in is ended, 401 that nothing
   was. The web, desktop and terminal clients call it when a person signs out (web and
-  desktop on the audit branch only, `frontend/src/lib/endServerSignIn.ts`): the screen
+  desktop in `main` since 24 December 2026, `frontend/src/lib/endServerSignIn.ts`): the screen
   signs out at once, the request follows after at most 5 seconds for the browser's
   push subscription, and if the server does not confirm, the sign-in page says that the
   sign-in may still be active there and that a password change ends it. Tabs of the
@@ -1110,8 +1156,8 @@ login answer until they change their password themselves; then it is null
 again, and the record stays. A reset that the password write refuses after
 the entry is written removes that entry again. The web, desktop and terminal clients show it at each
 password sign-in, the reset forms say beforehand that the member is told and that the
-owner can see it, and the owner reads the list in Admin › People (on the audit branch
-only). Older clients ignore the field. A crash between recording and the password write leaves an entry
+owner can see it, and the owner reads the list in Admin › People (in `main` since 24 December
+2026). Older clients ignore the field. A crash between recording and the password write leaves an entry
 for a reset that did not happen. Whoever runs the machine can read and edit
 this file like any other on the server, so it is a record kept by the server,
 not tamper-proof evidence.
@@ -1169,7 +1215,7 @@ none, and the screen then shows what the server lists, not what was sent.
 
 ### Password guessing
 
-(On the branch `claude/bold-pasteur-gfch5s` only; not live.) Repeated wrong
+(In `main` since 24 December 2026; live since 26 December.) Repeated wrong
 passwords are slowed down in `login_guard.rs`; the design and the reasons are in
 `docs/plans/2026-12-22-password-guessing.md`. There is no account lock: a count
 belongs to whoever is guessing.
@@ -1183,7 +1229,7 @@ belongs to whoever is guessing.
 - An IPv6 /64 is one address, here and in the general rate limiter. One IPv4 address
   holds at most 1,024 counts, an IPv6 block between 64 (/64) and 1,024 (/48).
 - Ten sign-ups and five new guests an hour are allowed from one address, counted by the
-  same rule since 23 December 2026 (audit branch only): the visitor's own address when the
+  same rule since 23 December 2026 (in `main` since 24 December): the visitor's own address when the
   proxy is named in `WABI_TRUSTED_PROXIES`, and one IPv6 /64 as one address. Before, everybody
   behind a proxy or tunnel shared these ten and five, also when the variable was set. Without
   the variable they still do.
@@ -1294,7 +1340,7 @@ is not safe for that reason alone. The door's commands (`status`,
 (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
 Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
-- `GET  /api/operator/status` — shows current owner + whether enabled, and (audit branch) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
+- `GET  /api/operator/status` — shows current owner + whether enabled, and (in `main` since 24 December 2026) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation.
@@ -1372,9 +1418,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin; recorded in `staff-password-resets-v1.json` before the password changes (503 and no change if it cannot be recorded) |
 | GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
-| GET/POST | `/api/admin/policies/safety_rules_for_admins` | admin read; owner write; no step-up | `{mode}` (`skip`, `block`, `full`) stored with `changedBy`/`changedAt`; nothing saved means `skip`, an unreadable file or value means `block`. On the branch `claude/bold-pasteur-gfch5s` only |
-| GET | `/api/server-center/members/{id}/timeouts` | staff who outrank the member, or a peer admin while the switch is on | until when, whether a report was behind it and its reason, and `canLift`; no channel or rule is named. Same branch only |
-| POST | `/api/server-center/members/{id}/timeouts/lift` | as above; on a peer admin not what the owner placed or what has no recorded placer | ends all of the member's community timeouts or none. Same branch only |
+| GET/POST | `/api/admin/policies/safety_rules_for_admins` | admin read; owner write; no step-up | `{mode}` (`skip`, `block`, `full`) stored with `changedBy`/`changedAt`; nothing saved means `skip`, an unreadable file or value means `block`. In `main` since 24 December 2026 |
+| GET | `/api/server-center/members/{id}/timeouts` | staff who outrank the member, or a peer admin while the switch is on | until when, whether a report was behind it and its reason, and `canLift`; no channel or rule is named. In `main` since 24 December 2026 |
+| POST | `/api/server-center/members/{id}/timeouts/lift` | as above; on a peer admin not what the owner placed or what has no recorded placer | ends all of the member's community timeouts or none. In `main` since 24 December 2026 |
 | GET/POST | `/api/admin/policies/bots_paused` | admin read; owner write; **step-up** (minted within 120 s) only to resume | `{paused}` stored with `changedBy`/`changedAt` in `admin_policies.json`; an unreadable file or value means paused; the answer to a pause adds `inFlightSettled` |
 | GET/POST | `/api/admin/policies/channel_deletion` | admin read; owner write; no step-up | `{adminsMayDelete}` stored with `changedBy`/`changedAt`; anything but a stored `true` means only the owner deletes channels |
 | GET/POST | `/api/admin/policies/account_names` | admin read; owner write; no step-up | `{refuseLookAlikes}` stored with `changedBy`/`changedAt`; anything but a stored `false` refuses look-alike names |
@@ -1491,8 +1537,8 @@ delete the file: an existing community then refuses to start. See
 
 ## Who can open an uploaded file
 
-On the audit branch only (23 December 2026), not in `main`
-yet. Code: `upload_links.rs`, `upload_uses.rs`. Tests: `upload_link_contract`,
+In `main` since 24 December 2026 (built 23 December
+2026). Code: `upload_links.rs`, `upload_uses.rs`. Tests: `upload_link_contract`,
 `message_delete_upload_contract`, `upload_range_contract`,
 `regional_upload_cache_contract`.
 
@@ -1565,7 +1611,7 @@ repairs it by saving the settings there again.
 staff who may delete it do, each file answers 410 from then on, for everybody
 and with any link, if its author uploaded it to that very room and nothing else
 uses it. (A bot's post carries no files. There it is each file whose address stands in the text and
-that the bot uploaded itself, to that room or without one; on the audit branch only.) "Something else" is any other message, a forward, an album, a profile,
+that the bot uploaded itself, to that room or without one; in `main` since 24 December 2026.) "Something else" is any other message, a forward, an album, a profile,
 an emoji, a wiki page, branding, or any other stored row or settings file that
 names the file. An error while looking counts as "in use". This holds whether
 plain links are on or off.
@@ -1593,7 +1639,7 @@ plain links are on or off.
 - A download that has begun runs to its end, and copies people have already saved
   are theirs.
 
-**A deleted room closes its files too** (on the audit branch only, 23 December 2026; chosen by
+**A deleted room closes its files too** (in `main` since 24 December 2026, built 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
 Office documents count too: their owner still opens them. Nothing is erased by this. Closing breakout rooms deletes them, so
@@ -1604,7 +1650,7 @@ below says. A file that is used outside the chat, for example forwarded to a roo
 
 ### Erasing the files of a deleted message
 
-On the audit branch only (23 December 2026). The owner's rule "When a message is deleted or removed, also erase its files
+In `main` since 24 December 2026 (built 23 December 2026). The owner's rule "When a message is deleted or removed, also erase its files
 from this server's disk" in Admin › Storage (`erase_deleted_message_files`) is **off** on every server until the owner
 turns it on with their password, also after an update. That it exists, that it starts off, and that a report holds a
 file were chosen by the agent; the owner can change them. While it is off everything is as described above.
@@ -1691,8 +1737,8 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   and `GET /api/public/auth-policy` reports `allowGuest: false`. An unreadable
   or malformed policy file answers 500 and admits nobody. Every admin
   can switch guests off, choose Invite only or Closed, and start raid mode.
-  Turning guests on is different on the audit branch (23 December 2026, not in
-  `main` yet): it is the owner's alone unless
+  Turning guests on is different in `main` since 24 December 2026 (built 23
+  December 2026): it is the owner's alone unless
   `guest_access_opening.adminsMayOpen` in `admin_policies.json` is `true`. An
   admin's save that would turn guests on is refused with 403 and nothing is
   written; that includes a move from Invite only or Closed to Open sent with
@@ -1702,7 +1748,7 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   admins" for guest access itself, because admins can always close it; the row
   "Who may turn guest access on" says who may open it.
 
-- The live connection has limits of its own (audit branch, 24 December 2026, not in `main`), because it
+- The live connection has limits of its own (built 24 December 2026; in `main` since 24 December), because it
   answers before the limiter above is asked. Code: `event_budget.rs`, `rate_limit.rs`.
   - **What one account sends**, over all its connections together. What carries work (messages, edits, deletes,
     reactions, saved boards) is never dropped for being too fast: it waits its turn, in order, before anything is
@@ -1780,8 +1826,8 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   an empty channel id), and plaintext messages do not check where an
   attachment came from (`socketio/messages.rs` checks this only for encrypted
   messages).
-- Who may offer a file directly (Question 25), on the branch
-  `claude/bold-pasteur-gfch5s` only: each person chooses anybody, accepted
+- Who may offer a file directly (Question 25), in `main`
+  since 24 December 2026: each person chooses anybody, accepted
   friends (the default) or nobody (`file_offers.rs`). The server checks it before an
   offer is passed on, and passes an answer only for an offer it let through.
   The refusal has one text for a person who refuses, one

@@ -80,11 +80,11 @@ box by default), so check the switch after updating. Since the same change, clos
 guest access also signs out guests already inside, so a server that never saved
 the setting signs out every guest at its first start after the update.
 
-On the audit branch only (23 December 2026), not in `main` yet:
+In `main` since 24 December 2026 (built 23 December 2026):
 
 - Admins can switch guests off but not on, unless the owner turns on "Admins can
-  turn guest access on" in the same place. It is off by default. In the version in
-  `main` an admin can do both. After that update an admin who switches guests off
+  turn guest access on" in the same place. It is off by default. In versions before
+  that an admin can do both. After that update an admin who switches guests off
   cannot switch them back on without the owner.
 - The owner of a new server is taken to **First-time set-up** right after the first
   sign-in: six short parts about admins, moderators, guests, bots, the rules for

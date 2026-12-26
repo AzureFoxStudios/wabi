@@ -556,9 +556,10 @@
 	async function togglePushPreference(key: keyof PushPreferences): Promise<void> {
 		pushBusy = true;
 		try {
-			const next = { ...pushPreferences, [key]: !pushPreferences[key] };
-			if (await setPushPreferences(next)) {
-				pushPreferences = next;
+			// Only this one: the other on screen may be the default, when the server could not be asked.
+			const changed = { [key]: !pushPreferences[key] };
+			if (await setPushPreferences(changed)) {
+				pushPreferences = { ...pushPreferences, ...changed };
 			}
 		} finally {
 			pushBusy = false;
