@@ -92,10 +92,11 @@ pub struct SmallCopy {
 
 impl SmallCopy {
     pub fn new(kind: Kind, width: u32, height: u32) -> Option<Self> {
-        let fits = |edge: u32| (1..=MAX_EDGE).contains(&edge);
+        // These become part of a file name, so what is kept is taken from the allowed sizes.
+        let allowed = |asked: u32| (1..=MAX_EDGE).find(|edge| *edge == asked);
         match kind {
             Kind::Sealed => Some(Self { kind, width: 0, height: 0 }),
-            _ => (fits(width) && fits(height)).then_some(Self { kind, width, height }),
+            _ => Some(Self { kind, width: allowed(width)?, height: allowed(height)? }),
         }
     }
 

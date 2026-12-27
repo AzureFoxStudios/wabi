@@ -704,8 +704,7 @@ async fn add_small_copy(
     use crate::small_copies::{Kind, SmallCopy};
     // The same answer for a photo of somebody else and for none at all.
     let not_yours = || AppError::NotFound("You have no such photo here".into());
-    // No recorded upload has such a name. The copy's own name is made of this one, so it is refused
-    // here too, whatever the record says.
+    // No upload has such a name.
     if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
         return Err(not_yours());
     }
@@ -730,10 +729,11 @@ async fn add_small_copy(
         .ok_or_else(|| AppError::BadRequest("A small copy needs its width and height".into()))?;
 
     let changing = state.small_copies.changing().await;
-    if state.upload_registry.is_revoked(&filename).await {
+    if state.upload_registry.is_revoked(&photo.filename).await {
         return Err(not_yours());
     }
-    state.small_copies.save(&changing, &filename, copy, &bytes).await?;
+    // The name on record, which the server gave, and not the one in the address.
+    state.small_copies.save(&changing, &photo.filename, copy, &bytes).await?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
