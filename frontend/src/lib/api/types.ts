@@ -247,6 +247,8 @@ export interface CreateChannelResponse {
 	/** Echoes of what the room was made with; an older server passes over both. */
 	min_role?: string;
 	ai_space?: string;
+	/** What was saved. An older server drops it and answers null. */
+	description?: string | null;
 }
 
 /** Empty: everybody, and as the server is set. */
