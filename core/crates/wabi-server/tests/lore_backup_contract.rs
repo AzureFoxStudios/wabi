@@ -53,6 +53,12 @@ async fn only_the_owner_sets_it_up_and_the_token_is_never_given_out() {
     // The rest can change without typing the token again, the address cannot.
     assert_eq!(w.call(Method::PUT, &path, &owner, json!({"address": "https://git.invalid/owner/copy.git", "automatic": false})).await.0, 200);
     assert_eq!(w.call(Method::PUT, &path, &owner, json!({"address": "https://elsewhere.invalid/copy.git", "automatic": false})).await.0, 400);
+    // Another owner starts with nothing set up, and nothing goes out in the name of the old one.
+    *w.state.owner_user_id.write().await = Some(w.admin as i64);
+    let admin = w.person(w.admin);
+    assert_eq!(w.call(Method::GET, &path, &admin, Value::Null).await.1["backup"], Value::Null);
+    assert_eq!(w.call(Method::POST, &format!("{path}/run"), &admin, Value::Null).await.0, 404);
+    assert_eq!(w.call(Method::PUT, &path, &admin, json!({"address": "https://git.invalid/owner/copy.git", "automatic": true})).await.0, 400);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(w.file("lore_backups.json")).unwrap().permissions().mode() & 0o777, 0o600);
 }

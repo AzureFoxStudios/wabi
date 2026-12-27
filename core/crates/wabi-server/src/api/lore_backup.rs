@@ -189,8 +189,9 @@ async fn as_owner<T: Send + 'static>(
     }).await
 }
 
-fn shown(state: &AppState, channel_id: i64) -> Result<Json<serde_json::Value>> {
-    let backup = state.lore_backups.of(channel_id)?.map(|backup| serde_json::json!({
+/// What an earlier owner set up is nothing of this one's, until they set it up themselves.
+fn shown(state: &AppState, channel_id: i64, owner: i64) -> Result<Json<serde_json::Value>> {
+    let backup = state.lore_backups.of(channel_id)?.filter(|backup| backup.owner == owner).map(|backup| serde_json::json!({
         "address": backup.address, "automatic": backup.automatic, "branch": BRANCH,
         "madeAt": backup.made_at, "commit": backup.commit, "files": backup.files,
         "leftOut": backup.left_out, "leftOutNames": backup.left_out_names,
@@ -201,8 +202,8 @@ fn shown(state: &AppState, channel_id: i64) -> Result<Json<serde_json::Value>> {
 }
 
 async fn show(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<i64>) -> Result<Json<serde_json::Value>> {
-    let of = state.clone();
-    as_owner(&state, &auth, channel_id, async move { shown(&of, channel_id) }).await
+    let (of, owner) = (state.clone(), auth.user_id);
+    as_owner(&state, &auth, channel_id, async move { shown(&of, channel_id, owner) }).await
 }
 
 #[derive(Deserialize)]
@@ -237,27 +238,27 @@ async fn set_up(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel
             all.projects.insert(channel_id.to_string(), next);
             Ok(())
         }).map_err(unsaved)??;
-        shown(&of, channel_id)
+        shown(&of, channel_id, owner)
     }).await
 }
 
 async fn remove(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<i64>) -> Result<Json<serde_json::Value>> {
-    let of = state.clone();
+    let (of, owner) = (state.clone(), auth.user_id);
     as_owner(&state, &auth, channel_id, async move {
         of.lore_backups.saved.update(|all| all.projects.remove(&channel_id.to_string())).map_err(unsaved)?;
-        shown(&of, channel_id)
+        shown(&of, channel_id, owner)
     }).await
 }
 
 /// Starts it and answers at once: the first one of a large project takes minutes. The page
 /// asks `show` how it goes.
 async fn start(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<i64>) -> Result<Json<serde_json::Value>> {
-    let of = state.clone();
+    let (of, owner) = (state.clone(), auth.user_id);
     as_owner(&state, &auth, channel_id, async move {
-        if of.lore_backups.of(channel_id)?.is_none() {
+        if of.lore_backups.of(channel_id)?.is_none_or(|backup| backup.owner != owner) {
             return Err(AppError::NotFound("No Git backup is set up here".into()));
         }
-        let mut answer = shown(&of, channel_id)?;
+        let mut answer = shown(&of, channel_id, owner)?;
         if of.lore_backups.runs().is_none() {
             tokio::spawn(async move { make(&of, channel_id, true).await });
         }
