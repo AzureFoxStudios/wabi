@@ -118,7 +118,7 @@ describe('every way to a channel uses the shared path', () => {
 	test('a notification link closes only the middle chat', () => {
 		const link = source('pwa/deepLink.ts');
 		expect(link).not.toContain('layoutStore.closeDM()');
-		expect(link).toContain('layoutStore.closeCenterDm()');
+		expect(link).toContain('openChannel(target.channelId)');
 	});
 
 	test('a private or group chat comes in front of Planner, Calls or another workspace too', () => {

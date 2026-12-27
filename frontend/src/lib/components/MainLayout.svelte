@@ -15,6 +15,8 @@
 	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
 	import { startMessageLinks } from '$lib/messageLinks';
+	import { startAskedPlaces } from '$lib/pwa/deepLink';
+	import { forgetAskedPlace, noteAskedPlace, placeWasAsked } from '$lib/askedPlace';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
@@ -610,6 +612,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
 	onMount(startMessageLinks);
+	onMount(startAskedPlaces);
 	onMount(startOldBotKeysNotice);
 	// Floating panels come back where they were left, each account with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
@@ -620,6 +623,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		catch { return; } // storage blocked: an error here kept the rooms from appearing
 		if (!target || target !== (normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url)) return;
 		sessionStorage.removeItem('wabi.pendingActivityServer');
+		noteAskedPlace();
 		activeView = 'chat';
 		layoutStore.closeCenterDm();
 		selectWorkspaceView('notifications');
@@ -893,8 +897,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const entryView = activeView;
 		// A link to a document or a presentation says where to go; Welcome waits for the next visit.
 		const openedByLink = /[?&](workspaceArtifact|workspaceSession)=/.test(location.search);
-		// Somebody who clicked or typed before the answer came is already doing something: do not
-		// take the screen away. The Welcome page is offered again on their next visit.
+		// Somebody who clicked or typed before the answer came, or who came from a notification or a
+		// room link (askedPlace.ts), is already doing something: do not take the screen away. The
+		// Welcome page is offered again on their next visit.
 		let busy = false;
 		const inputs = ['pointerdown', 'keydown'] as const;
 		const noticeInput = () => { busy = true; };
@@ -906,7 +911,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
-			const undisturbed = !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
+			const undisturbed = !busy && !placeWasAsked() && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
 			// Only the owner of a new server is told this: first the set-up, then Welcome.
 			if (guide.ownerSetupPending === true && undisturbed) {
 				const welcomeNext = guide.welcomePending === true || serverHubWelcome;
@@ -914,7 +919,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				awaitingOwner = true;
 				stopAwaitingOwner = whenOwnerIsKnown(server, () => {
 					stopNoticing();
-					if (busy || activeView !== entryView) return;
+					if (busy || placeWasAsked() || activeView !== entryView) return;
 					welcomeAfterSetup = welcomeNext;
 					openOwnerSetup('first');
 				});
@@ -923,7 +928,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				activeView = 'server';
 			}
 		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(() => { if (!awaitingOwner) stopNoticing(); });
-		return () => { stopNoticing(); stopAwaitingOwner(); };
+		return () => { stopNoticing(); stopAwaitingOwner(); forgetAskedPlace(); };
 	});
 
 	let welcomeAfterSetup = false;
