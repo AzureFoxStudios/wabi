@@ -116,13 +116,14 @@ export async function loadReferences(sections: readonly ReferenceSection[], onPr
 }
 
 /** Loaded project files with `query` in their name or path: names that begin with it first, then short paths. */
-export function searchCodeFiles(query: string, limit: number): CodeFile[] {
+export function searchCodeFiles(query: string, limit: number, wants: (path: string) => boolean = () => true): CodeFile[] {
 	sameScope();
 	const wanted = query.trim().toLowerCase();
 	const found: Array<CodeFile & { rank: number }> = [];
 	for (const channel of get(channels)) {
 		if (channel.type !== 'lore') continue;
 		for (const path of codeFiles.get(channel.id) ?? []) {
+			if (!wants(path)) continue;
 			const whole = path.toLowerCase(), name = whole.slice(whole.lastIndexOf('/') + 1);
 			const rank = name.startsWith(wanted) ? 0 : name.includes(wanted) ? 1 : whole.includes(wanted) ? 2 : `${channel.name.toLowerCase()}/${whole}`.includes(wanted) ? 3 : -1;
 			if (rank >= 0) found.push({ channelId: channel.id, project: channel.name, path, rank });
