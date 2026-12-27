@@ -62,10 +62,9 @@ class CiWorkflowJobsTest(unittest.TestCase):
         test = 'cargo test --locked -p wabi-server --features wabi-lore --lib -- lore'
         self.assertIn(check, block)
         self.assertIn(test, block)
-        integration = (
-            'cargo test --locked -p wabi-server --features wabi-lore --test "$(basename "$file" .rs)"'
-        )
+        integration = 'cargo test --locked -p wabi-server --features wabi-lore "${tests[@]}"\n'
         self.assertIn(integration, block, 'features-full must run the feature-gated Lore integration tests')
+        self.assertIn('tests+=(--test "$(basename "$file" .rs)")', block)
         self.assertIn('core/crates/wabi-server/tests/lore_*.rs', block)
         # Every test file with something behind the feature is in that loop: an
         # ordinary run compiles those tests to nothing and still says "ok".
