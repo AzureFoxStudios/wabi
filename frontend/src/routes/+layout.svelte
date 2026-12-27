@@ -17,7 +17,6 @@
 	// Phase 4 boot optimization: katex/prism CSS moved next to their JS usage
 	// in $lib/markdown.ts so they load with the lazy app chunk, not at login.
 	import { onMount, onDestroy } from 'svelte';
-	import PureRefViewer from '$lib/components/PureRefViewer.svelte';
 	import SyncLoadingOverlay from '$lib/components/SyncLoadingOverlay.svelte';
 	import { isTauriRuntime as isRunningInTauri } from '$lib/tauri-platform';
 	import { initI18n, _ } from '$lib/i18n';
@@ -378,8 +377,6 @@ function isLocalPreviewHost(): boolean {
 	<!-- Call UI (docked bar + center-stage shell) is mounted by MainLayout
 	     via CallModal — the legacy fullscreen CallView overlay was removed
 	     (2026-08-10) so calls no longer hog the entire screen. -->
-
-	<PureRefViewer />
 
 	<SyncLoadingOverlay />
 
