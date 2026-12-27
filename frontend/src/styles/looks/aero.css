@@ -1,0 +1,89 @@
+/* Frutiger Aero: glass over a blue sky. Paints: 1 sky, 2 light sky, 3 grass, 4 light grass, 5 light, 6 deep water. */
+:root[data-char='aero'],
+.w-wears[data-char='aero'] {
+	--w-sans: 'Open Sans Variable', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+	--w-serif: 'Open Sans Variable', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-2) url('./art/aero.webp') center bottom / cover no-repeat;
+	/* The hard line half way up a gloss is what makes it read as glass. */
+	--k-head-sheen: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--k-5) 88%, transparent) 0,
+		color-mix(in srgb, var(--k-5) 42%, transparent) 49%,
+		color-mix(in srgb, var(--k-2) 30%, transparent) 50%,
+		color-mix(in srgb, var(--k-5) 30%, transparent) 100%
+	);
+	--k-side-sheen: linear-gradient(
+		100deg,
+		color-mix(in srgb, var(--k-5) 58%, transparent) 0,
+		color-mix(in srgb, var(--k-5) 10%, transparent) 46%,
+		transparent 46.2%
+	);
+	--k-row: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--k-5) 92%, transparent) 0,
+		color-mix(in srgb, var(--k-2) 46%, var(--k-5)) 49%,
+		color-mix(in srgb, var(--k-2) 78%, var(--k-5)) 50%,
+		color-mix(in srgb, var(--k-2) 34%, var(--k-5)) 100%
+	);
+	--k-row-edge:
+		0 0 0 1px color-mix(in srgb, var(--k-1) 60%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--k-5) 80%, transparent),
+		0 2px 5px color-mix(in srgb, var(--k-6) 18%, transparent);
+	--k-key: linear-gradient(
+		180deg,
+		var(--k-5) 0,
+		color-mix(in srgb, var(--k-2) 18%, var(--k-5)) 49%,
+		color-mix(in srgb, var(--k-2) 44%, var(--k-5)) 50%,
+		color-mix(in srgb, var(--k-2) 16%, var(--k-5)) 100%
+	);
+	--k-key-edge: inset 0 1px 0 var(--k-5), 0 1px 3px color-mix(in srgb, var(--k-6) 26%, transparent);
+	--k-main: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--k-1) 62%, var(--k-6)) 0,
+		color-mix(in srgb, var(--k-1) 48%, var(--k-6)) 49%,
+		color-mix(in srgb, var(--k-1) 14%, var(--k-6)) 50%,
+		color-mix(in srgb, var(--k-1) 66%, var(--k-6)) 100%
+	);
+	--k-main-text: var(--k-5);
+	--k-chip: linear-gradient(180deg, var(--k-5), color-mix(in srgb, var(--k-2) 34%, var(--k-5)));
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 34%, transparent), 0 2px 6px color-mix(in srgb, var(--k-6) 16%, transparent);
+	--k-title-shadow: 0 0 10px var(--k-5), 0 0 3px var(--k-5);
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 2px 6px color-mix(in srgb, var(--k-6) 40%, transparent);
+	--k-field: linear-gradient(180deg, color-mix(in srgb, var(--k-2) 26%, var(--k-5)) 0, var(--k-5) 34%);
+}
+
+/* Panes of glass: a light inner edge where one meets the next. */
+:root[data-char='aero'] :is(.channel-sidebar-container .channel-sidebar, .right-panel-zone .right-panel-body) {
+	box-shadow:
+		inset 0 0 0 1px color-mix(in srgb, var(--k-5) 62%, transparent),
+		0 0 22px color-mix(in srgb, var(--k-6) 22%, transparent);
+}
+
+/* The field is a drop of water: a round end, a shaded top edge and a light around it. */
+:root[data-char='aero'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 55%, var(--w-line-strong));
+	border-radius: 24px;
+	background: var(--k-field);
+	box-shadow: inset 0 2px 5px color-mix(in srgb, var(--k-6) 20%, transparent), 0 0 0 3px color-mix(in srgb, var(--k-5) 70%, transparent);
+}
+:root[data-char='aero'] .composer .composer__send {
+	border-radius: 50%;
+}
+:root[data-char='aero'] :is(.w-btn, .w-field--chrome) {
+	border-radius: var(--w-pill);
+}
+
+/* A shine across the top of every round picture. */
+:root[data-char='aero'] :is(.messages-pane .message .message-avatar, .channel-sidebar .sb-foot-avatar)::after {
+	content: '';
+	position: absolute;
+	inset: 1px 3px 52% 3px;
+	border-radius: 50% 50% 46% 46% / 88% 88% 30% 30%;
+	background: linear-gradient(180deg, color-mix(in srgb, var(--k-5) 82%, transparent), color-mix(in srgb, var(--k-5) 12%, transparent));
+	pointer-events: none;
+}
+
+:root[data-char='aero'] .messages-pane .w-react {
+	background: var(--k-key);
+	box-shadow: var(--k-key-edge);
+}

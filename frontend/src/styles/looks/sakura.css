@@ -1,0 +1,32 @@
+/* Sakura: cherry in flower at dusk. Paints: 1 petal, 2 pale petal, 3 stamen, 4 plum, 5 bark. */
+:root[data-char='sakura'],
+.w-wears[data-char='sakura'] {
+	--w-serif: 'Kaisei Decol', 'Noto Serif Thai', 'Shippori Mincho', Georgia, serif;
+
+	--k-scene: var(--k-5) url('./art/sakura.webp') center / cover no-repeat;
+	--k-row: linear-gradient(100deg, color-mix(in srgb, var(--k-3) 58%, var(--k-4)), color-mix(in srgb, var(--k-4) 72%, transparent) 78%);
+	--k-row-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-1) 44%, transparent), 0 4px 14px color-mix(in srgb, var(--k-5) 40%, transparent);
+	--k-key: color-mix(in srgb, var(--k-1) 10%, transparent);
+	--k-main: linear-gradient(180deg, var(--k-2), var(--k-1));
+	--k-main-text: var(--k-4);
+	--k-chip: linear-gradient(180deg, var(--k-2), color-mix(in srgb, var(--k-1) 52%, var(--k-2)));
+	--k-chip-edge: 0 4px 14px color-mix(in srgb, var(--k-5) 44%, transparent);
+	--k-title-shadow: 0 0 18px color-mix(in srgb, var(--k-3) 52%, transparent);
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 4px var(--k-1);
+	--k-trim: url('./art/blossoms.svg') 0 0 / 128px 14px repeat-x;
+	--k-trim-size: 14px;
+	--k-row-mark: var(--k-2);
+	--k-chip-text: var(--k-4);
+	--k-chip-quiet: var(--k-4);
+}
+:root[data-char='sakura'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 20%, transparent);
+}
+:root[data-char='sakura'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 56%, var(--w-line-strong));
+	box-shadow: 0 8px 26px color-mix(in srgb, var(--k-5) 50%, transparent);
+}
+:root[data-char='sakura'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 30px color-mix(in srgb, var(--k-1) 26%, transparent);
+}

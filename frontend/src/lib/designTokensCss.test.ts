@@ -23,7 +23,8 @@ function blocks(css: string): Block[] {
 	const re = /([^{}]+)\{([^{}]*)\}/g;
 	for (const match of css.matchAll(re)) {
 		// Text before the brace, minus any statements (@import …;) that precede the rule.
-		const selector = (match[1].split(';').pop() ?? '').trim().replace(/\s+/g, ' ');
+		// `.w-wears` is a profile wearing a theme: it shares these rules with <html> and is left out here.
+		const selector = (match[1].split(';').pop() ?? '').split(',').map((part) => part.trim().replace(/\s+/g, ' ')).filter((part) => !part.startsWith('.w-wears')).join(', ');
 		const decls = new Map<string, string>();
 		for (const decl of match[2].split(';')) {
 			const colon = decl.indexOf(':');
@@ -151,7 +152,8 @@ describe('theme character: radii and lift (§4.4, §4.5)', () => {
 
 	test('--w-shadow-1 is always a valid shadow, never none', () => {
 		const values = valuesOf(character, '--w-shadow-1');
-		expect(values.length).toBe(4);
+		// soft, light, pixel, contrast, the six newer looks and the fourteen older themes with a look of their own
+		expect(values.length).toBe(24);
 		for (const value of values) expect(value).not.toBe('none');
 		expect(block(character, ":root, :root[data-char='soft']").decls.get('--w-shadow-1')).toBe('0 0 0 0 transparent');
 		expect(block(character, ":root[data-mode='light']").decls.get('--w-shadow-1')).toBe(

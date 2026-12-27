@@ -7,8 +7,8 @@ const locale = (name: string) => JSON.parse(read(`../i18n/locales/${name}.json`)
 
 test('the profile shows the card after its actions, never on your own profile', () => {
 	const popout = read('UserPopoutImpl.svelte');
-	const card = popout.indexOf('{#if !isOwnProfile}<MemberTimeoutCard user={liveUser ?? user} />{/if}');
-	expect(card).toBeGreaterThan(popout.indexOf('<UserPopoutActions\n'));
+	expect(popout).toMatch(/\{#snippet personal\(\)\}\s*\{#if !isOwnProfile && liveUser\}<MemberTimeoutCard user=\{liveUser\} \/>\{\/if\}/);
+	expect(popout.indexOf('{@render personal()}')).toBeGreaterThan(popout.indexOf('{@render actions()}'));
 });
 
 test('the card never shows the words of the server', () => {

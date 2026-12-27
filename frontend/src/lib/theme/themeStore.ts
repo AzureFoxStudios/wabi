@@ -5,7 +5,7 @@
 
 import { writable, derived, get } from 'svelte/store';
 import { DEFAULT_THEME_ID, getThemeById, type Theme } from './themes';
-import { ambientFor } from './ambientOverride';
+import { ambientFor, dressTheme, NO_OVERRIDE, overrideApplies, sceneryFor, type Scenery } from './ambientOverride';
 import { buildCustomTheme } from './customTheme';
 import type { BackgroundImage, CustomTheme, ThemeAmbientOverride } from '../../types/theme';
 import { saveThemePreferences } from './themeApi';
@@ -45,14 +45,9 @@ function createThemeStore() {
 	return {
 		subscribe,
 
-		// Set theme ID (predefined theme)
+		// Set theme ID. The theme somebody made stays in the record, so they can come back to it ('custom').
 		setThemeId: (themeId: string) => {
-			update((state) => ({
-				...state,
-				themeId,
-				customTheme: themeId === 'custom' ? state.customTheme : null,
-				error: null
-			}));
+			update((state) => ({ ...state, themeId, error: null }));
 		},
 
 		// Set custom theme
@@ -157,20 +152,55 @@ function customThemeFor(custom: CustomTheme): Theme {
 
 let dressed: { theme: Theme; saved: ThemeAmbientOverride | null; result: Theme } | null = null;
 function withAmbient(theme: Theme, saved: ThemeAmbientOverride | null): Theme {
-	const ambient = ambientFor(theme, saved);
-	if (ambient === theme.ambient) return theme;
-	if (dressed?.theme !== theme || dressed.saved !== saved) dressed = { theme, saved, result: { ...theme, ambient } };
+	if (dressed?.theme !== theme || dressed.saved !== saved) dressed = { theme, saved, result: dressTheme(theme, ambientFor(theme, saved), sceneryFor(theme, saved)) };
 	return dressed.result;
 }
 
+/** The custom theme, while it is the one on screen: a kept one must not color the panels of another theme. */
+export const wornCustomTheme = (state: ThemeState): CustomTheme | null => (state.themeId === 'custom' ? state.customTheme : null);
+
+const chosenTheme = (state: ThemeState): Theme => {
+	const custom = wornCustomTheme(state);
+	return custom ? customThemeFor(custom) : getThemeById(state.themeId);
+};
+
 // Derived store: current active theme
-export const currentTheme = derived(themeStore, ($themeStore) => {
-	const theme =
-		$themeStore.themeId === 'custom' && $themeStore.customTheme
-			? customThemeFor($themeStore.customTheme)
-			: getThemeById($themeStore.themeId);
-	return withAmbient(theme, $themeStore.themeAmbient);
+export const currentTheme = derived(themeStore, ($themeStore) => withAmbient(chosenTheme($themeStore), $themeStore.themeAmbient));
+
+/** The theme somebody made, whether or not it is on screen; null when there is none. */
+export const ownTheme = derived(themeStore, ($themeStore) => ($themeStore.customTheme ? customThemeFor($themeStore.customTheme) : null));
+
+/** How much scenery shows, and what there is to show, on the theme on screen (Settings › Appearance). */
+export const sceneryChoice = derived(themeStore, ($themeStore) => {
+	const theme = chosenTheme($themeStore);
+	const saved = $themeStore.themeAmbient;
+	return {
+		scenery: sceneryFor(theme, saved),
+		/** False for a theme that is plain by itself. */
+		hasScenery: Boolean(theme.look) || (ambientFor(theme, saved)?.effect ?? 'none') !== 'none',
+		/** A background of their own is in place of the theme's. */
+		ownBackground: overrideApplies(theme, saved)
+	};
 });
+
+/** Keeps a choice that counts on every theme, and leaves each theme's background as it is. */
+export function setAmbientState(patch: Record<string, unknown>): void {
+	const saved = get(themeStore).themeAmbient;
+	themeStore.setThemeAmbient({ ...(saved ?? NO_OVERRIDE), state: { ...saved?.state, ...patch } });
+}
+
+export function setScenery(scenery: Scenery): void {
+	const state = get(themeStore);
+	const saved = state.themeAmbient;
+	// An older "None" stood for "hold still". Now that this says so, the theme gets its background back.
+	if (saved?.effect === 'none' && !saved.state?.scenery && overrideApplies(chosenTheme(state), saved)) clearOwnBackground();
+	setAmbientState({ scenery });
+}
+
+/** Back to the background each theme comes with. */
+export function clearOwnBackground(): void {
+	themeStore.setThemeAmbient({ ...NO_OVERRIDE, state: get(themeStore).themeAmbient?.state });
+}
 
 /** The one font every name is drawn in when that is switched on (Settings › Appearance), else null. */
 export const sharedNameFont = derived(themeStore, ($themeStore) =>

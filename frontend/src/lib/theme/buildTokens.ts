@@ -4,7 +4,7 @@
  * Backward compatible with existing themeManager.ts and component CSS
  */
 
-import type { Theme, ThemeColors, ThemeGradients, AmbientConfig, ThemeCharacter } from './themeTypes';
+import type { Theme, ThemeColors, ThemeGradients, AmbientConfig, ThemeCharacter, ThemeLook } from './themeTypes';
 
 // ============================================================================
 // Base Palette Definition
@@ -40,6 +40,8 @@ export interface BasePalette {
 	ambient?: AmbientConfig;
 	// Non-color personality (radius, borders, shadow, grain)
 	character?: ThemeCharacter;
+	/** Panel solidity, scenery extremes and paints of a look (lib/theme/looks.ts). */
+	look?: ThemeLook;
 	// Special overrides (for themes that don't follow standard patterns)
 	overrides?: { colors?: Partial<ThemeColors>; gradients?: Partial<ThemeGradients> };
 }
@@ -225,6 +227,7 @@ export function buildTheme(palette: BasePalette): Theme {
 		gradients,
 		ambient: palette.ambient,
 		character: palette.character,
+		look: palette.look,
 	};
 }
 

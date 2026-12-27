@@ -1,0 +1,45 @@
+/* Diamonds: cut stones on velvet. Paints: 1 ice, 2 white light, 3 shaded facet, 4 velvet, 5 dark. */
+:root[data-char='diamonds'],
+.w-wears[data-char='diamonds'] {
+	--w-serif: 'Bodoni Moda', 'Noto Serif Thai', 'Shippori Mincho', Georgia, serif;
+
+	--k-scene: var(--k-5) url('./art/diamonds.webp') center / cover no-repeat;
+	/* flat facets, each with its own light, hard edges between them */
+	--k-row:
+		linear-gradient(118deg, color-mix(in srgb, var(--k-1) 9%, transparent) 0 9%, transparent 9.3%),
+		linear-gradient(64deg, transparent 0 82%, color-mix(in srgb, var(--k-1) 34%, transparent) 82.3%),
+		linear-gradient(122deg, color-mix(in srgb, var(--k-3) 90%, transparent) 0 34%, color-mix(in srgb, var(--k-3) 58%, transparent) 34.3% 61%, color-mix(in srgb, var(--k-3) 76%, transparent) 61.3% 80%, color-mix(in srgb, var(--k-1) 40%, transparent) 80.3%);
+	--k-row-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-2) 44%, transparent), 0 6px 18px color-mix(in srgb, var(--k-5) 50%, transparent);
+	--k-key: linear-gradient(118deg, color-mix(in srgb, var(--k-1) 18%, transparent) 0 38%, color-mix(in srgb, var(--k-1) 8%, transparent) 38.4%);
+	--k-main: linear-gradient(118deg, var(--k-2) 0 30%, color-mix(in srgb, var(--k-1) 72%, var(--k-2)) 30.4% 64%, color-mix(in srgb, var(--k-1) 44%, var(--k-2)) 64.4%);
+	--k-main-text: var(--k-5);
+	--k-chip: linear-gradient(118deg, color-mix(in srgb, var(--k-3) 48%, var(--k-4)) 0 26%, var(--k-4) 26.4% 72%, color-mix(in srgb, var(--k-3) 44%, var(--k-4)) 72.4%);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 60%, transparent), 0 4px 18px color-mix(in srgb, var(--k-5) 50%, transparent);
+	--k-title-shadow: 0 0 20px color-mix(in srgb, var(--k-1) 46%, transparent);
+	--k-avatar-edge: 0 0 0 1.5px var(--k-5), 0 0 0 2.5px color-mix(in srgb, var(--k-2) 80%, transparent), 0 0 12px color-mix(in srgb, var(--k-1) 60%, transparent);
+	--k-trim: url('./art/pave.svg') 0 0 / 20px 10px repeat-x;
+	--k-trim-size: 10px;
+	--k-row-mark: var(--k-2);
+	--k-field: linear-gradient(118deg, color-mix(in srgb, var(--k-4) 62%, var(--k-5)) 0 22%, var(--k-5) 22.2% 78%, color-mix(in srgb, var(--k-4) 62%, var(--k-5)) 78.2%);
+}
+:root[data-char='diamonds'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 19%, transparent);
+}
+/* Brilliant cut: faces are eight-sided where the browser can cut a corner, rounded where it
+   cannot (the --w-avr radius in character.css is the size of the cut). */
+:root[data-char='diamonds'] :is(.message-avatar, .member-avatar, .user-avatar, [class*='avatar']),
+:root[data-char='diamonds'] :is(.message-avatar, .member-avatar, .user-avatar, [class*='avatar']) > :is(img, span, div) {
+	corner-shape: bevel;
+}
+:root[data-char='diamonds'] :is(.w-btn, .channel-sidebar .channel-item.active, .messages-pane .stream-day__label) {
+	corner-shape: bevel;
+}
+:root[data-char='diamonds'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 50%, var(--w-line-strong));
+	background: var(--k-field);
+	corner-shape: bevel;
+}
+:root[data-char='diamonds'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 30px color-mix(in srgb, var(--k-1) 26%, transparent);
+}

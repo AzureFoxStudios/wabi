@@ -8,7 +8,7 @@ describe('visual effects download when someone switches one on', () => {
 	test('nothing every visitor loads pulls in an effect', () => {
 		const everyone = [...eagerImports(read('../../routes/+layout.svelte')), ...eagerImports(read('./LocalVisualEffectsHost.svelte'))];
 		expect(everyone.length).toBeGreaterThan(10);
-		expect(everyone.filter((path) => /AmbientBackground|MouseFeeler\.svelte|built-in|registry/.test(path))).toEqual([]);
+		expect(everyone.filter((path) => /AmbientBackground|LookScene|sceneRenderer|MouseFeeler\.svelte|built-in|registry/.test(path))).toEqual([]);
 	});
 
 	test('the page where a background is picked lists them even if none was ever on', () => {

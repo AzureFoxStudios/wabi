@@ -17,7 +17,6 @@
 		type TranslatorMode,
 		type TranslatorModelId
 	} from '$lib/components/message/messageTranslator';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import AddonRow from './AddonRow.svelte';
 	import Switch from '../../ui/Switch.svelte';
 	import Select from '../../ui/Select.svelte';
@@ -25,7 +24,6 @@
 	export let localAddonControlMatches: (controlId: string) => boolean;
 	// Translator Assist is a bundled client add-on, so its row never depends on what the server lists.
 
-	const SECTION = ADDON_SECTION_LABELS.utilities;
 
 	const LOCAL_TRANSLATOR_DOCKER_COMMAND =
 		'docker run -d --name wabi-translate --restart unless-stopped -p 127.0.0.1:5000:5000 libretranslate/libretranslate:latest';
@@ -256,7 +254,6 @@
 		label={$_('utilities.translator_label')}
 		description={$_('utilities.translator_desc')}
 		enabled={translatorMode !== 'off'}
-		badge={SECTION}
 		onToggle={toggleTranslatorAddon}
 	>
 		{#snippet preferences()}
@@ -365,7 +362,6 @@
 		description={$_('utilities.aliases_desc')}
 		enabled={true}
 		locked={true}
-		badge={SECTION}
 	>
 		{#snippet preferences()}
 			<div class="addon-actions">
@@ -426,7 +422,6 @@
 		label={$_('utilities.chat_filter')}
 		description={$_('utilities.chat_filter_desc')}
 		enabled={$chatFilterStore.enabled}
-		badge={SECTION}
 		onToggle={toggleChatFilterEnabled}
 	>
 		{#snippet preferences()}
@@ -472,7 +467,6 @@
 		description="{$_('utilities.quotes_desc')}"
 		enabled={true}
 		locked={true}
-		badge={SECTION}
 	>
 		{#snippet preferences()}
 			<textarea

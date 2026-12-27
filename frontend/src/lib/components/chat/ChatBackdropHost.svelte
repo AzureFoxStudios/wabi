@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { themeStore, backgroundImageSetting, resolveEffectiveBackgroundImage } from '$lib/theme/themeStore';
+	import { themeStore, backgroundImageSetting, resolveEffectiveBackgroundImage, wornCustomTheme } from '$lib/theme/themeStore';
 	import { onMount } from 'svelte';
 	import ChatBackdrop from './ChatBackdrop.svelte';
 	import {
@@ -10,7 +10,7 @@
 
 	let settings: ChatBackdropSettings = loadChatBackdropSettings();
 	let revision = 0;
-	$: bg = resolveEffectiveBackgroundImage($backgroundImageSetting, $themeStore.customTheme);
+	$: bg = resolveEffectiveBackgroundImage($backgroundImageSetting, wornCustomTheme($themeStore));
 	$: settings = (revision, loadChatBackdropSettings(!!bg?.url));
 	$: video = !!bg?.url && /\.(mp4|webm|mov)(\?|$)/i.test(bg.url);
 

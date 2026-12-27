@@ -1,5 +1,12 @@
 import { isShowcaseMode } from "./mode";
-import { forumPosts, people, sceneFrom, sceneTime } from "./fixtures";
+import {
+  forumPosts,
+  gameBoards,
+  people,
+  profilePages,
+  sceneFrom,
+  sceneTime,
+} from "./fixtures";
 /** Installed before layouts mount. Unsupported API operations fail locally. */
 export function installShowcaseBoundary(): void {
   if (!isShowcaseMode()) return;
@@ -25,6 +32,8 @@ export function installShowcaseBoundary(): void {
       location.href,
     );
     if (url.pathname.startsWith("/api/")) {
+      // Nothing leaves this browser: the theme record is already in localStorage by the time it is sent.
+      if (url.pathname.startsWith("/api/user/theme")) return Response.json({});
       const forum = forumPosts(now);
       let data: unknown;
       if (/\/api\/channels\/[^/]+\/join$/.test(url.pathname))
@@ -69,6 +78,22 @@ export function installShowcaseBoundary(): void {
           ],
         };
       else if (/\/revisions$/.test(url.pathname)) data = { revisions: [] };
+      else if (/\/api\/user\/profile\/\d+\/page$/.test(url.pathname))
+        data = { page: profilePages[Number(url.pathname.split("/")[4])] ?? null };
+      else if (/\/api\/games\/profile\/\d+$/.test(url.pathname))
+        data = {
+          entries: gameBoards[Number(url.pathname.split("/")[4])] ?? [],
+          steamProfileUrl: null,
+        };
+      else if (/\/api\/server-center\/members\/\d+\/timeouts$/.test(url.pathname))
+        data = { timeouts: [], canLift: true };
+      else if (url.pathname === "/api/games/me")
+        data = {
+          revision: "showcase",
+          entries: gameBoards[9101],
+          steamId: null,
+          showSteamLink: false,
+        };
       else
         return Response.json(
           { error: "This action is unavailable in the isolated showcase." },

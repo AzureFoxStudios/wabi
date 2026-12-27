@@ -8,6 +8,7 @@ import type {
   UserView as ProtocolUserView,
   VoiceChannelSettings as ProtocolVoiceChannelSettings
 } from '../../../packages/wabi-protocol/src/index';
+import type { ProfilePageHint } from './profilePage/model';
 
 export type FileAttachment = ProtocolFileAttachment;
 export type MessageEntity = ProtocolMessageEntity;
@@ -122,6 +123,8 @@ export interface User {
   overlayOffsetY?: number;
   bio?: Exclude<ProtocolUserView['bio'], null>;
   statusMessage?: string;
+  /** What the small card needs of somebody's page (lib/profilePage); null when they have none. */
+  profilePage?: ProfilePageHint | null;
   joinedAt?: Exclude<ProtocolUserView['joinedAt'], null>;
   dbUserId?: Exclude<ProtocolUserView['dbUserId'], null>;
   roles?: Exclude<ProtocolUserView['roles'], null>;

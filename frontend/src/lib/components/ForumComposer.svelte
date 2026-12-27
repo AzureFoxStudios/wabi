@@ -9,6 +9,7 @@
 	import { composerDraftRealm } from '$lib/composerDraftState';
 	import type { ForumAttachment } from '$lib/forumStore';
 	import { uploadFileResumable } from './chat/uploadResumable';
+	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { confirmAction } from '$lib/confirm';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { inkFor } from '$lib/theme/identity';
@@ -59,6 +60,9 @@
 	let uploadedScope = JSON.stringify([composerDraftRealm(), channelId]);
 	let uploadProgress = 0;
 	let uploadError: string | null = null;
+	// The thumbnails arrive as they upload (lib/uploadArrival); nothing here waits for it.
+	const arrival = createArrivalRun();
+	$: if (selectedFiles.length > 0) arrival.warm();
 	setCategory(restored ? restored.category : initialCategory);
 	// The reply dock starts collapsed (a field-button), unless a kept draft is waiting in it.
 	let expanded = showTitle || hasContent();
@@ -238,12 +242,15 @@
 		try {
 			const uploaded: ForumAttachment[] = [];
 			isUploading = selectedFiles.some(file => !uploadedFiles.has(file));
+			if (isUploading) arrival.start(selectedFiles);
 			for (let i = 0; i < selectedFiles.length; i++) {
 				const file = selectedFiles[i];
 				let attachment = uploadedFiles.get(file);
 				if (!attachment) {
 					const result = await uploadFileResumable(file, submittingChannel || 'forum', (pct) => {
-						uploadProgress = Math.round(((i + pct / 100) / selectedFiles.length) * 100);
+						const overall = ((i + pct / 100) / selectedFiles.length) * 100;
+						uploadProgress = Math.round(overall);
+						arrival.progress(overall);
 					}, true, undefined, isCurrent);
 					attachment = { url: result.fileUrl, name: result.fileName || file.name,
 						size: result.fileSize ?? file.size, mime: file.type || 'image/*' };
@@ -276,6 +283,7 @@
 			transaction.finish();
 			isUploading = false;
 			isSubmitting = false;
+			arrival.drop();
 		}
 	}
 
@@ -430,6 +438,7 @@
 					{#each previews as preview, i}
 						<div class="forum-attach-thumb">
 							<img src={preview} alt={selectedFiles[i]?.name || $_('forum_composer.image_alt', { values: { n: i + 1 } })} />
+							{#if $arrival.views && $arrival.stage !== 'idle'}<svelte:component this={$arrival.views.Over} state={$arrival} index={i} />{/if}
 							<button
 								type="button"
 								class="forum-attach-remove"

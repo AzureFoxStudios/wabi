@@ -9,20 +9,26 @@ Durable UX rules for theme-related Settings. Not a ship log.
 - Customizer / effects: `ThemeCustomizer.svelte`, `effects/EffectsTab.svelte`
 - Preview: `ThemePreview.svelte` (derive from real theme colors)
 
+The contract is `docs/design/DESIGN_CONTRACT.md` §8.9; this is the short version.
+
 ## Hierarchy
 
-1. **Primary:** theme preset grid (all `THEMES` / built-ins with identity).
-2. **In-grid:** **Custom** card that opens customizer — not a buried section below.
-3. **Secondary:** “Tune theme” (or equivalent) disclosure for effects, per-panel colors, uniform font.
+Somebody who wants a simple theme picks one and is done. Everything finer is one step away.
 
-Do not stack Customizer + Effects + Font as equal permanent sections.
+1. **On show:** six themes (`FRONT_THEME_IDS`), always with the worn one and "Your own". Trying another theme never takes a card off the row.
+2. **Folded below them:** "17 more themes", in groups named after what a person looks for (`THEME_GROUPS`; every theme is in exactly one).
+3. **Under the themes:** Theme background (Moving / Still / Plain), then the disclosures "Fine-tune the moving background" and "Customize theme", then "Start over".
+4. **Other parts of the page** (the strip under its name): Reading, Chat & profiles, Effects.
+
+- A new control goes in the part it is about, not in a new section at the end. A page with more than about one screen of different topics gets parts (`SETTINGS_PARTS`); a long list of one kind of row gets `SettingsFold`.
+- What is not on show stays mounted, and "Search settings" must reach it: add the search entry with its `part`.
+- What an effect needs (sliders, colors) shows while that effect is on.
 
 ## Theme cards
 
-- Per-card `--card-accent` from theme accent.
-- Colored **top-edge** glow; stronger when active.
-- Active: ring + SVG checkmark (not text `✓` alone).
-- Optional ambient glow overlay if theme has effect ≠ none.
+- The preview is drawn from the theme's own roles (`themePreviewStyle`), its own title face and a thumbnail of its own picture. No colors picked for the card.
+- Active: outline + SVG check before the name.
+- Names wrap; they are never cut off.
 
 ## Controls
 
@@ -38,16 +44,13 @@ Human language descriptions (“How tightly messages pack together”), not tele
 
 ## Preview fidelity
 
-- Surfaces from actual theme (`bgSecondary` / raised / sunken), not generic gray panels.
+- Surfaces from the actual theme, not generic gray panels.
 - Badges/status from theme success/danger tokens — no hard-coded Discord greens/reds that fight the palette.
 - Prefer showing ambient influence where possible (frosted surfaces over canvas).
 
 ## Login coupling (related, not Settings)
 
-- `Login.svelte` picks a **full** random palette from `ALL_PALETTES`.
-- Never reintroduce a detached hard-coded effect name list while palettes set `ambient: none`.
-- `onMount` may be `async` for dynamic import.
-- Login chrome must stay translucent enough that ambient canvas is visible.
+- Login and boot wear the theme the person selected (Wabi Ink before one is). Never a random palette or a detached list of effects.
 
 ## Do not confuse
 

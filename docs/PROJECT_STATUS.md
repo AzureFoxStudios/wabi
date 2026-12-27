@@ -446,6 +446,31 @@ Focused tests and a static frontend build pass; local browser checks use a mock
 transport. A live two-account showcase, physical phones and native webviews
 remain acceptance work.
 
+## Theme looks, shorter settings pages and upload animations — on the branch `feature/theme-looks` only
+
+23 themes, 21 of them with a material and a moving picture of their own; Wabi Ink (the default) and High
+Contrast stay plain and still. Moving, Still or Plain is one choice for every theme and is saved with the
+account. Appearance, Privacy & security and Profile come in parts, Add-ons and Keyboard fold by kind, and
+Settings search opens whatever is folded away. That search still knows settings only by their English names.
+
+While pictures upload they go from black and white to color. There are five animations and a plain line. Each
+person picks one in Settings, and the pick is kept on that device.
+
+The old monitor (CRT) works on this branch. `main` has the code this branch started from, where moving its slider
+saved a number and did not change the screen; it came in on 15 September 2026. It is now a curved glass screen, and
+lighter than what was there. In Firefox and Zen the picture stays flat behind the glass, because Firefox curves it
+on the processor. A computer that cannot keep up gets less of it, and Settings says so.
+
+Profiles open as a page of their own: any theme, a picture frame, stickers and up to twelve blocks (about, top 8,
+favorite games, pictures, links and more). Games come from the person's own game board, with what both of you have and
+a Join button that types a message into the direct chat. No playtime and no "playing now" is shown, and Steam is not
+asked when somebody looks. Staff can take a page down. See [profile pages](features/PROFILE_DESIGNS.md#profile-pages).
+
+Checked in Chromium on Linux with demo content; the old monitor also in Firefox 162 and in WebKitGTK, the engine of
+the Linux desktop app, but not in the app itself. Profile pages were also run with
+two accounts on a real server in Chromium. Not checked: Safari, Zen, real phones, and the Spanish and Thai
+words by a native reader.
+
 ## Service access — in `main`, limits below
 
 Admin Roles now includes separate custom service roles, inline service/member

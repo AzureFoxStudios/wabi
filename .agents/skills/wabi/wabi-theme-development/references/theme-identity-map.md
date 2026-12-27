@@ -3,26 +3,35 @@
 Regenerate from `palettes.ts` + `AmbientBackground.svelte` when adding themes.
 Repo root: `<wabi-root>` (or `$WABI_ROOT`).
 
-## 16 presets
+## 23 presets
+
+Every one but Wabi Ink and High Contrast is a **look**: material, title face and scenery in `styles/looks/<character>.css`, listed in `lib/theme/looks.ts` (rules: DESIGN_CONTRACT §4.8). Newer looks are in `lookPalettes.ts`, the rest in `palettes.ts`.
 
 | UI name | palette `id` | ambient `effect` | Signature | Notes |
-|---------|--------------|------------------|-----------|--------|
-| Nebula | `dark` | `constellations` | Purple nebula / indigo default | `DEFAULT_PALETTE` |
-| Daylight | `light` | `none` | Warm parchment + amber | No ambient OK (readability) |
-| Midnight Blue | `blue` | `cyberpunk-grid` | Abyssal navy + cyan grid | Blue family #1 |
-| High Contrast | `high-contrast` | `none` | Pure black + electric amber | A11y; no ambient OK |
-| Forest | `forest` | `fireflies` | Deep emerald + firefly motes | |
-| Embers | `ember` | `embers` | Hot coals, ground glow, flares | Two-tone color/color2 |
-| Sakura | `sakura` | `sakura` | Pink petal fall | Uniqueness bar (motion); flutter+breathe remix 2026-08-23 |
-| Space | `space` | `stars` | Deep void + lifecycle fade stars | Not constellations |
-| Joker | `joker` | `joker` | Red/blue paint swirl | **Never label Balatro**; speed=1 = authentic game pace (GAME_PACE=0.2 baked into balatro.ts) |
-| The Spire | `spire` | `spire` | Night climb / peak | |
-| Matrix | `matrix` | `matrix` | Green digital rain | Uniqueness bar (glyphs); glitch-flicker remix 2026-08-23 (color2=#c8ffcf) |
-| Warp Speed | `warp` | `warp` | Hyperspace radial streaks | Blue family #2 |
-| Storm | `storm` | `storm` | Overcast steel + indigo | Blue family #3 |
-| Synapse | `synapse` | `synapse` | Neural cyan/indigo | Blue family #4; signal-packet remix 2026-08-23 |
-| Longcat | `longcat` | `longcat` | Pixelated neon ribbon tail winding through dark | Playful neon pink/cyan |
-| Diamonds | `diamonds` | `shimmer` | Ice-blue jewels on velvet; pulsing glint sweep + starburst sparkles | Added 2026-08-23 |
+|---|---|---|---|---|
+| Wabi Ink | `wabi-ink` | `none` | Washi grain, one gold brush stroke, Shippori Mincho | Default. Not a look: no downloads (`styles/ink.css`) |
+| Daylight | `light` | `none` | Window light and leaf shadows on paper; the selected row is a paper slip | No ambient OK (readability) |
+| Midnight Violet | `dark` | `constellations` | Page of a star atlas: rings, constellations, graduated edge |  |
+| Midnight Blue | `blue` | `cyberpunk-grid` | Sonar room: depth chart, corner marks, Chakra Petch | Blue family #1 |
+| High Contrast | `high-contrast` | `none` | Pure black + electric amber | A11y; never a look, no ambient |
+| Forest | `forest` | `fireflies` | Firs in mist, leaf-shaped keys and faces, canopy trim, Young Serif |  |
+| Embers | `ember` | `embers` | Charcoal with fire in the cracks, hot-iron row, Zilla Slab | Two-tone color/color2 |
+| Sakura | `sakura` | `sakura` | Cherry branches at dusk, garland trim, Kaisei Decol | Uniqueness bar (motion) |
+| Space | `space` | `stars` | Ringed planet, orbit-ring faces with a moon, Michroma | Not constellations |
+| Joker | `joker` | `joker` | Red/blue swirl, thick card edges, suits trim, Pixelify | Character is `pixel`. **Never label Balatro** |
+| The Spire | `spire` | `spire` | Lit tower and climb map, banner row, gold frames, Cinzel |  |
+| Matrix | `matrix` | `matrix` | Phosphor terminal: inverse row, scan lines, VT323 | Uniqueness bar (glyphs) |
+| Warp Speed | `warp` | `warp` | Star streaks, everything leans, Exo 2 italic | Blue family #2 |
+| Storm | `storm` | `storm` | Weather chart: isobars, fronts, rain on steel, Barlow Condensed | Blue family #3 |
+| Synapse | `synapse` | `synapse` | Stained neurons, signal on the row, Comfortaa | Blue family #4 |
+| Longcat | `longcat` | `longcat` | A very long cat, ears on every face, paw row, Mochiy Pop One | Playful neon pink/cyan |
+| Diamonds | `diamonds` | `shimmer` | Cut stones on velvet, facets, octagon faces, Bodoni Moda |  |
+| Frutiger Aero | `aero` | `bubbles` | Glass, sky and grass, Open Sans | `glass`, light |
+| Grunge | `grunge` | `dust` | Torn paper, tape, grit, Anton + Special Elite | `grit` |
+| Riso Zine | `riso` | `none` | Two misregistered inks, halftone, Dela Gothic One + Space Mono | `print`, light |
+| Loy Krathong · ลอยกระทง | `krathong` | `lanterns` | Full moon over the river, floating krathong, Fahkwang | `night`, Thai |
+| Pha Khao Ma · ผ้าขาวม้า | `khaoma` | `none` | Woven check cloth, fringe, Mali | `cloth`, light, Thai |
+| Ngan Wat · งานวัด | `nganwat` | `fireworks` | Temple fair at night, Ferris wheel, bulbs, Pattaya | `neon`, Thai |
 
 Aliases (old stored ids → current): see `THEME_ALIASES` in `themes.ts` (`midnight-blue`→`blue`, etc.).
 
@@ -39,11 +48,15 @@ Aliases (old stored ids → current): see `THEME_ALIASES` in `themes.ts` (`midni
 | `cyberpunk-grid` | CyberpunkGridEffect | `cyberpunk-grid.ts` | |
 | `storm` | StormEffect | `storm.ts` | |
 | `joker` | JokerEffect | `balatro.ts` | file name legacy; id=`joker` |
-| `spire` | SpireEffect | `spire.ts` | |
-| `warp` | WarpEffect | `warp.ts` | WebGL + CPU |
+| `spire` | SpireEffect | `spire.ts` | 2D; stars turning around the tower's tip, own sky and ridge without a look |
+| `warp` | WarpEffect | `warp.ts` | 2D streaks from one point ahead |
 | `matrix` | MatrixRainEffect | `matrix.ts` | glitch-flicker via color2 |
-| `longcat` | LongcatEffect | `longcat.ts` | 2D neon ribbon tail |
+| `longcat` | LongcatEffect | `longcat.ts` | 2D striped tail that follows its own path |
 | `shimmer` | ShimmerEffect | `shimmer.ts` | Diamonds; gem sprites + glint band |
+| `bubbles` | BubblesEffect | `bubbles.ts` | Frutiger Aero |
+| `dust` | DustEffect | `dust.ts` | Grunge |
+| `lanterns` | LanternsEffect | `lanterns.ts` | Loy Krathong |
+| `fireworks` | FireworksEffect | `fireworks.ts` | Ngan Wat |
 | `none` | — | — | skip canvas |
 
 Shared helpers: `webgl.ts`, `cpu.ts` (not effects).

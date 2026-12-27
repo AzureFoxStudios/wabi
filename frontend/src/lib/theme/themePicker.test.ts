@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { LOOKS } from './looks';
+import type { LookCharacter } from './themeTypes';
 import { THEMES } from './themes';
 import { characterFor, deriveRoles } from './roles';
 import {
 	BASE_SERIF,
 	CHARACTER_METRICS,
+	FRONT_THEME_IDS,
+	frontThemeIds,
 	PIXEL_SERIF,
-	themeCharacterWord,
 	themeChoiceAction,
 	themePickerGroups,
 	themePreviewAttributes,
@@ -53,10 +56,9 @@ function declared(body: string, property: string): string | null {
 describe('theme picker groups', () => {
 	const groups = themePickerGroups(THEMES);
 
-	test('the first view is Calm then Accessible & expressive, with High Contrast and Joker visible', () => {
-		expect(groups.map((group) => group.id)).toEqual(['calm', 'expressive', 'more']);
-		expect(groups[0].themes.map((theme) => theme.id)).toEqual(['wabi-ink', 'light', 'dark', 'blue', 'forest']);
-		expect(groups[1].themes.map((theme) => theme.id)).toEqual(['high-contrast', 'joker', 'sakura', 'ember', 'space']);
+	test('groups are named after what a person is looking for', () => {
+		expect(groups.map((group) => group.id)).toEqual(['simple', 'night', 'nature', 'style', 'thai']);
+		expect(groups[0].themes.map((theme) => theme.id)).toEqual(['wabi-ink', 'light', 'high-contrast']);
 	});
 
 	test('every theme appears exactly once across the groups', () => {
@@ -65,24 +67,40 @@ describe('theme picker groups', () => {
 		expect(ids.sort()).toEqual(Object.keys(THEMES).sort());
 	});
 
-	test('unknown ids in the first-view lists are skipped, not rendered as holes', () => {
-		const partial = { 'wabi-ink': THEMES['wabi-ink'], joker: THEMES.joker };
-		const [calm, expressive, more] = themePickerGroups(partial);
-		expect(calm.themes.map((theme) => theme.id)).toEqual(['wabi-ink']);
-		expect(expressive.themes.map((theme) => theme.id)).toEqual(['joker']);
-		expect(more.themes).toEqual([]);
+	test('an id without a theme is skipped, not rendered as a hole', () => {
+		const partial = themePickerGroups({ 'wabi-ink': THEMES['wabi-ink'], joker: THEMES.joker });
+		expect(partial.flatMap((group) => group.themes.map((theme) => theme.id))).toEqual(['wabi-ink', 'joker']);
 	});
 });
 
-describe('theme character word', () => {
-	test('names light, dark, pixel and motion themes truthfully', () => {
-		expect(themeCharacterWord(THEMES['wabi-ink'])).toBe('dark');
-		expect(themeCharacterWord(THEMES.light)).toBe('light');
-		expect(themeCharacterWord(THEMES.joker)).toBe('pixel');
-		expect(themeCharacterWord(THEMES.space)).toBe('motion');
-		expect(themeCharacterWord(THEMES['high-contrast'])).toBe('');
-		// A faint ambient (Midnight Violet's constellations) is still a still theme.
-		expect(themeCharacterWord(THEMES.dark)).toBe('dark');
+describe('the themes on show before the rest is folded out', () => {
+	test('six that exist, High Contrast among them, and not only plain ones', () => {
+		expect(FRONT_THEME_IDS).toHaveLength(6);
+		for (const id of FRONT_THEME_IDS) expect(THEMES[id], id).toBeDefined();
+		expect(FRONT_THEME_IDS).toContain('high-contrast');
+		expect(FRONT_THEME_IDS.filter((id) => THEMES[id].look && id !== 'light').length).toBeGreaterThanOrEqual(3);
+	});
+
+	test('always holds the theme that is worn and the one somebody made, and never grows', () => {
+		for (const worn of [...Object.keys(THEMES), 'custom', null]) {
+			for (const own of [true, false]) {
+				if (worn === 'custom' && !own) continue;
+				const front = frontThemeIds([], worn, own);
+				expect(front).toHaveLength(6);
+				expect(new Set(front).size).toBe(6);
+				if (worn) expect(front).toContain(worn);
+				expect(front.includes('custom')).toBe(own);
+			}
+		}
+	});
+
+	test('trying another theme does not take the last one off the row', () => {
+		const front = frontThemeIds([], 'sakura', false);
+		expect(frontThemeIds(front, 'light', false)).toBe(front);
+		expect(front).toContain('sakura');
+		// Folded out, the worn theme can be below: nothing on top moves under the pointer.
+		expect(frontThemeIds(front, null, false)).toBe(front);
+		expect(frontThemeIds(front, 'ember', false)).not.toContain('sakura');
 	});
 });
 
@@ -104,10 +122,12 @@ describe('theme previews draw each theme with its own roles', () => {
 		expect(daylight['--w-sig']).not.toBe(ink['--w-sig']);
 	});
 
-	test('the pixel theme previews in the pixel face; others in the base serif, even on a pixel page', () => {
+	test('the pixel theme and the looks preview in their own face; others in the base serif, even on a pixel page', () => {
 		expect(themePreviewStyle(THEMES.joker)).toContain(`--w-serif: ${PIXEL_SERIF}`);
 		for (const theme of Object.values(THEMES)) {
-			if (characterFor(theme) !== 'pixel') expect(themePreviewStyle(theme)).toContain(`--w-serif: ${BASE_SERIF}`);
+			const character = characterFor(theme);
+			if (character === 'pixel') continue;
+			expect(themePreviewStyle(theme)).toContain(`--w-serif: ${LOOKS[character as LookCharacter]?.serif ?? BASE_SERIF}`);
 		}
 		expect(declared(ruleBody(typographyCss, ':root'), '--w-serif')).toBe(BASE_SERIF);
 	});
@@ -121,7 +141,7 @@ describe('theme previews draw each theme with its own roles', () => {
 
 	test('preview attributes scope data-theme, data-char and data-mode to the preview', () => {
 		expect(themePreviewAttributes(THEMES.joker)).toEqual({ 'data-theme': 'joker', 'data-char': 'pixel', 'data-mode': 'dark' });
-		expect(themePreviewAttributes(THEMES.light)).toEqual({ 'data-theme': 'light', 'data-char': 'soft', 'data-mode': 'light' });
+		expect(themePreviewAttributes(THEMES.light)).toEqual({ 'data-theme': 'light', 'data-char': 'light', 'data-mode': 'light' });
 		for (const theme of Object.values(THEMES)) expect(themePreviewAttributes(theme)['data-char']).toBe(characterFor(theme));
 	});
 
@@ -129,7 +149,7 @@ describe('theme previews draw each theme with its own roles', () => {
 		const soft = ruleBody(characterCss, ":root[data-char='soft']");
 		expect(Number(declared(soft, '--w-rs'))).toBe(CHARACTER_METRICS.soft.rs);
 		expect(declared(soft, '--w-bw')).toBe(`${CHARACTER_METRICS.soft.bw}px`);
-		for (const character of ['ink', 'contrast', 'pixel'] as const) {
+		for (const character of ['ink', 'contrast', 'pixel', ...(Object.keys(LOOKS) as LookCharacter[])] as const) {
 			const body = ruleBody(characterCss, `:root[data-char='${character}']`);
 			expect(Number(declared(body, '--w-rs'))).toBe(CHARACTER_METRICS[character].rs);
 			expect(declared(body, '--w-bw') ?? `${CHARACTER_METRICS.soft.bw}px`).toBe(`${CHARACTER_METRICS[character].bw}px`);

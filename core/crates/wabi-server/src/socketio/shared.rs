@@ -2906,7 +2906,7 @@ async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, gue
     };
 
     let role = effective_user_role(state, user.db_user_id, is_registered.unwrap_or(false)).await;
-    let (banner_url, overlay_url, overlay_scale, overlay_ox, overlay_oy) = if let Some(db_id) = user.db_user_id {
+    let (banner_url, overlay_url, overlay_scale, overlay_ox, overlay_oy, profile_page) = if let Some(db_id) = user.db_user_id {
         let stored = state
             .app
             .wdb
@@ -2929,9 +2929,10 @@ async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, gue
             num("overlay_scale", 1.0).clamp(0.5, 3.0),
             num("overlay_offset_x", 0.0).clamp(-200.0, 200.0),
             num("overlay_offset_y", 0.0).clamp(-200.0, 200.0),
+            crate::api::profile_page::hint(&media),
         )
     } else {
-        (None, None, 1.0, 0.0, 0.0)
+        (None, None, 1.0, 0.0, 0.0, Value::Null)
     };
 
     let badges = badges_json_for(state, user.db_user_id.unwrap_or(0)).await;
@@ -2955,6 +2956,7 @@ async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, gue
         "overlayScale": overlay_scale,
         "overlayOffsetX": overlay_ox,
         "overlayOffsetY": overlay_oy,
+        "profilePage": profile_page,
         "usernameFont": username_font,
         "bio":         bio,
         "statusMessage": status_message,

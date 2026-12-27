@@ -1,0 +1,47 @@
+/* Pha Khao Ma: checked cotton with stitched seams on calico. Paints: 1 madder red, 2 indigo, 3 calico, 4 turmeric, 5 dark red. */
+:root[data-char='khaoma'],
+.w-wears[data-char='khaoma'] {
+	--w-serif: 'Mali', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-cloth: url('./art/khaoma.webp') 0 0 / 84px 84px;
+	--k-scene: var(--k-cloth);
+	--k-row: var(--k-1);
+	--k-row-edge: 0 2px 4px color-mix(in srgb, var(--k-5) 34%, transparent);
+	--k-key: var(--w-sink);
+	--k-key-edge: 0 1px 2px color-mix(in srgb, var(--k-5) 20%, transparent);
+	--k-main: var(--k-2);
+	--k-main-text: var(--k-3);
+	--k-chip: var(--w-sink);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-5) 22%, transparent), 0 2px 4px color-mix(in srgb, var(--k-5) 16%, transparent);
+	/* the end of the cloth, fringe down */
+	--k-trim: url('./art/fringe.svg') 0 100% / 24px 7px repeat-x, linear-gradient(var(--k-5), var(--k-5)) 0 9px / 100% 1px no-repeat, url('./art/khaoma.webp') 0 0 / 84px 84px content-box;
+	--k-trim-size: 16px;
+	--k-avatar-edge: 0 0 0 2px var(--k-3), 0 0 0 3.5px color-mix(in srgb, var(--k-1) 70%, transparent);
+	--k-row-text: var(--k-3);
+	--k-row-mark: var(--k-3);
+}
+:root[data-char='khaoma'] body {
+	--w-line: color-mix(in srgb, var(--k-5) 20%, transparent);
+}
+/* The cloth ends where its fringe begins. */
+@media (min-width: 769px) {
+	:root[data-char='khaoma'] :is(.app-container .main-content, .channel-sidebar-container .channel-sidebar, .right-panel-zone.pinned .right-panel-body)::before {
+		box-sizing: border-box;
+		padding-bottom: 6px;
+	}
+}
+/* The row you are in is a sewn-on patch: red cotton, calico thread. */
+:root[data-char='khaoma'] .channel-sidebar .channel-item.active {
+	outline: 1.5px dashed color-mix(in srgb, var(--k-3) 74%, transparent);
+	outline-offset: -4px;
+}
+:root[data-char='khaoma'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 72%, var(--w-line-strong));
+	outline: 1.5px dashed color-mix(in srgb, var(--k-1) 52%, transparent);
+	outline-offset: -5px;
+}
+:root[data-char='khaoma'] .messages-pane .stream-day__label {
+	outline: 1px dashed color-mix(in srgb, var(--k-1) 62%, transparent);
+	outline-offset: -3px;
+	padding-block: 4px;
+}

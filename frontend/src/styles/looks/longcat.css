@@ -1,0 +1,52 @@
+/* Longcat: stickers, paws and ears. Paints: 1 pink, 2 aqua, 3 lemon, 4 cream, 5 plum, 6 night. */
+:root[data-char='longcat'],
+.w-wears[data-char='longcat'] {
+	--w-serif: 'Mochiy Pop One', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-6) url('./art/longcat.webp') right center / cover no-repeat;
+	--k-row: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 66%, var(--k-4)), var(--k-1));
+	--k-row-edge: 0 0 0 2px var(--k-4), 0 4px 0 2px color-mix(in srgb, var(--k-5) 84%, transparent);
+	--k-key: color-mix(in srgb, var(--k-2) 12%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-2) 62%, var(--k-4)), var(--k-2));
+	--k-main-text: var(--k-5);
+	--k-chip: var(--k-4);
+	--k-chip-edge: 0 0 0 2px var(--k-1), 0 4px 0 1px color-mix(in srgb, var(--k-5) 90%, transparent);
+	--k-title-shadow: 0 2px 0 var(--k-5), 0 0 16px color-mix(in srgb, var(--k-1) 60%, transparent);
+	--k-avatar-edge: 0 0 0 2.5px var(--k-4);
+	--k-trim: url('./art/paws.svg') 0 0 / 68px 16px repeat-x;
+	--k-trim-size: 16px;
+	--k-row-text: var(--k-5);
+	--k-row-mark: var(--k-5);
+	--k-chip-text: var(--k-5);
+	--k-chip-quiet: var(--k-5);
+}
+:root[data-char='longcat'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 26%, transparent);
+}
+/* Everybody gets ears. */
+:root[data-char='longcat'] .messages-pane .message .message-avatar:not(.message-avatar-spacer)::before {
+	content: '';
+	position: absolute;
+	top: -10px;
+	right: 0;
+	left: 0;
+	z-index: -1;
+	height: 15px;
+	background: url('./art/ears.svg') center / 100% 100% no-repeat;
+	pointer-events: none;
+}
+:root[data-char='longcat'] .messages-pane .message .message-avatar {
+	isolation: isolate;
+}
+/* The row's tools and counts come up on the right, so the paw stays only while that end is empty. */
+:root[data-char='longcat'] .channel-sidebar .channel-item.active:not(:hover, :focus-within, .unread) {
+	background: url('./art/paw.svg') calc(100% - 9px) 50% / 18px no-repeat, var(--k-row);
+}
+:root[data-char='longcat'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 86%, var(--k-4));
+	box-shadow: 0 4px 0 1px color-mix(in srgb, var(--k-5) 90%, transparent);
+}
+:root[data-char='longcat'] .composer .composer__field:focus-within {
+	border-color: var(--k-2);
+	box-shadow: var(--w-ring), 0 4px 0 1px color-mix(in srgb, var(--k-5) 90%, transparent);
+}

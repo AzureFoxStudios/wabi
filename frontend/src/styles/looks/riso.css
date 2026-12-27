@@ -1,0 +1,49 @@
+/* Riso Zine: two inks on cream. Paints: 1 pink, 2 blue, 3 paper, 4 (spare), 5 dense blue. */
+:root[data-char='riso'],
+.w-wears[data-char='riso'] {
+	--w-serif: 'Dela Gothic One', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+	--w-mono: 'Space Mono', 'IBM Plex Mono', monospace;
+
+	--k-scene: var(--k-3) url('./art/riso.webp') center / cover no-repeat;
+	--k-row: var(--k-1);
+	--k-row-edge: 0 0 0 2px var(--k-5), 4px 4px 0 1px var(--k-2);
+	--k-key: var(--w-sink);
+	--k-key-edge: 3px 3px 0 var(--k-1);
+	--k-main: var(--k-5);
+	--k-main-text: var(--k-3);
+	--k-chip: var(--k-3);
+	--k-chip-edge: 0 0 0 2px var(--k-5), 4px 4px 0 1px var(--k-1);
+	/* The pink plate sits a little low and to the right of the blue one. */
+	--k-title-shadow: 2px 2px 0 color-mix(in srgb, var(--k-1) 72%, transparent);
+	/* halftone bleeding in from the top of the sheet, thinning out as it goes down */
+	--k-trim:
+		radial-gradient(circle, var(--k-1) 2.2px, transparent 2.6px) 0 -1px / 6px 5px repeat-x,
+		radial-gradient(circle, var(--k-1) 1.6px, transparent 2px) 3px 4px / 6px 5px repeat-x,
+		radial-gradient(circle, var(--k-1) 0.9px, transparent 1.3px) 0 9px / 6px 5px repeat-x;
+	--k-trim-size: 14px;
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 3px 3px 0 2px var(--k-1);
+	/* on a pink row everything prints in blue: the pink signature glyph would vanish */
+	--k-row-mark: var(--k-5);
+}
+:root[data-char='riso'] body {
+	--w-line: color-mix(in srgb, var(--k-5) 34%, transparent);
+}
+:root[data-char='riso'] .channel-sidebar .channel-item.active {
+	margin-right: 12px;
+}
+:root[data-char='riso'] .composer .composer__field {
+	border-color: var(--k-5);
+	box-shadow: 5px 5px 0 var(--k-1);
+}
+:root[data-char='riso'] .composer .composer__field:focus-within {
+	box-shadow: 5px 5px 0 var(--k-2);
+}
+/* The face is very wide: the community's name gets a size it fits in. */
+:root[data-char='riso'] .channel-sidebar .server-name {
+	font-size: calc(14px * var(--w-fs));
+}
+@media (max-width: 768px) {
+	:root[data-char='riso'] .stage-bar .stage-a__title {
+		font-size: calc(15px * var(--w-fs));
+	}
+}

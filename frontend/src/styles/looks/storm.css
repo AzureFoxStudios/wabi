@@ -1,0 +1,34 @@
+/* Storm: the weather office. Paints: 1 cold front, 2 rain light, 3 steel, 4 warm front, 5 dark cloud. */
+:root[data-char='storm'],
+.w-wears[data-char='storm'] {
+	--w-serif: 'Barlow Condensed', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-5) url('./art/storm.webp') center / cover no-repeat;
+	/* rain on the glass, over steel */
+	--k-row: repeating-linear-gradient(112deg, transparent 0 9px, color-mix(in srgb, var(--k-2) 11%, transparent) 9px 10px), linear-gradient(90deg, color-mix(in srgb, var(--k-3) 78%, var(--k-5)), color-mix(in srgb, var(--k-3) 52%, transparent));
+	--k-row-edge: inset 0 -2px 0 var(--k-1), inset 0 0 0 1px color-mix(in srgb, var(--k-2) 22%, transparent);
+	--k-key: color-mix(in srgb, var(--k-2) 8%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 72%, var(--k-2)), var(--k-1));
+	--k-main-text: var(--k-5);
+	--k-chip: color-mix(in srgb, var(--k-3) 82%, var(--k-5));
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-2) 32%, transparent), 0 6px 16px color-mix(in srgb, var(--k-5) 60%, transparent);
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3px color-mix(in srgb, var(--k-2) 46%, transparent);
+	/* a front moving through, as it is drawn on the chart */
+	--k-trim: url('./art/front.svg') 0 0 / 56px 13px repeat-x;
+	--k-trim-size: 13px;
+	--k-row-mark: var(--k-2);
+}
+:root[data-char='storm'] body {
+	--w-line: color-mix(in srgb, var(--k-2) 17%, transparent);
+}
+:root[data-char='storm'] :is(.stage-a__title, .stream-start__title, .channel-sidebar .server-name, .w-panel__name) {
+	letter-spacing: 0.02em;
+}
+:root[data-char='storm'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-2) 34%, var(--w-line-strong));
+	box-shadow: 0 10px 26px color-mix(in srgb, var(--k-5) 62%, transparent);
+}
+:root[data-char='storm'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 10px 30px color-mix(in srgb, var(--k-5) 66%, transparent);
+}

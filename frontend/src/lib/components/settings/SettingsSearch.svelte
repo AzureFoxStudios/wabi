@@ -11,6 +11,7 @@
 	import { _ as t } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
 	import { searchSettings, type ExtraPages, type SettingsSearchResult } from './settingsFrame';
+	import { searchLongLists } from './settingsLongLists';
 
 	interface Props {
 		canManageAdmin: boolean;
@@ -27,7 +28,8 @@
 	let active = $state(0);
 	let input: HTMLInputElement | null = $state(null);
 
-	const results = $derived(searchSettings(query, canManageAdmin, undefined, extra));
+	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+	const results = $derived([...searchSettings(query, canManageAdmin, undefined, extra), ...searchLongLists(query, mac)]);
 	const showResults = $derived(open && query.trim().length > 0);
 	const activeIndex = $derived(active < results.length ? active : 0);
 	const placeholder = $derived(translated('settings.search', 'Search settings'));
@@ -100,7 +102,7 @@
 		<div class="settings-search__pop w-pop">
 			{#if results.length}
 				<ul class="settings-search__list" id="settings-search-results" role="listbox" aria-label={placeholder}>
-					{#each results as result, index (result.tab + result.label)}
+					{#each results as result, index (`${result.tab} ${result.label} ${result.theme ?? ''}${result.within ? '?' : ''}`)}
 						<li
 							id="settings-search-option-{index}"
 							class="settings-search__option"
@@ -112,7 +114,7 @@
 							}}
 							onmouseenter={() => (active = index)}
 						>
-							<span class="settings-search__label">{result.label}</span>
+							<span class="settings-search__label">{result.within ? $t('settings.search_within', { values: { count: result.count ?? 0, query: result.within } }) : result.label}</span>
 							<span class="settings-search__page">{result.pageLabel}</span>
 						</li>
 					{/each}

@@ -166,6 +166,13 @@ describe('profile ⋯ menu (§8.9)', () => {
 		expect(impl).toContain("if (!user?.dbUserId || !canBanTarget || !browser) return;");
 	});
 
+	test('staff can take a page down, as one of the last rows', () => {
+		expect(ids({})).not.toContain('remove-page');
+		const rows = ids({ onRemovePage: () => {}, canManageRoles: true });
+		expect(rows).toContain('remove-page');
+		expect(rows.indexOf('remove-page')).toBeGreaterThan(rows.indexOf('role-member'));
+	});
+
 	test('every row label is sentence case', () => {
 		const rows = buildProfileMenu(input({ canManageRoles: true, friendState: 'friend', localNickname: 'x' }));
 		for (const entry of rows) {
@@ -182,8 +189,8 @@ describe('profile popout components', () => {
 
 	test('identity comes before the actions, and the note after them', () => {
 		const identity = impl.indexOf('class="pop-id"');
-		const actionRow = impl.indexOf('<UserPopoutActions');
-		const note = impl.indexOf('class="pop-note"');
+		const actionRow = impl.indexOf('{@render actions()}');
+		const note = impl.indexOf('{@render personal()}');
 		expect(identity).toBeGreaterThan(0);
 		expect(identity).toBeLessThan(actionRow);
 		expect(actionRow).toBeLessThan(note);
@@ -206,7 +213,7 @@ describe('profile popout components', () => {
 
 	test('Message is the one ink primary; there are no native prompts or confirms', () => {
 		expect(actions).toMatch(/class="w-btn w-btn--primary pop-actions__main"[^>]*on:click=\{onOpenDM\}/);
-		expect((actions.match(/w-btn--primary/g) ?? []).length).toBe(2); // one per branch (others, you)
+		expect((actions.match(/w-btn--primary/g) ?? []).length).toBe(3); // one per branch (others, your card, your full page)
 		for (const source of [impl, actions]) expect(source).not.toMatch(/window\.(alert|confirm|prompt)\(|\balert\(/);
 		expect(actions).toContain('confirmAction(');
 		expect(impl).toContain('confirmAction(');

@@ -1,0 +1,54 @@
+/* Space: seen from a window on the way out. Paints: 1 star blue, 2 cyan, 3 ring sand, 4 deep blue, 5 void. */
+:root[data-char='space'],
+.w-wears[data-char='space'] {
+	--w-serif: 'Michroma', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-5) url('./art/space.webp') center / cover no-repeat;
+	/* the lit edge of a planet, seen from close by */
+	--k-row: radial-gradient(130% 240% at 50% 268%, color-mix(in srgb, var(--k-1) 72%, var(--k-4)) 0 48%, color-mix(in srgb, var(--k-1) 90%, transparent) 49%, color-mix(in srgb, var(--k-4) 84%, transparent) 53%, color-mix(in srgb, var(--k-4) 46%, transparent));
+	--k-row-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-1) 30%, transparent);
+	--k-key: color-mix(in srgb, var(--k-1) 8%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 40%, var(--w-text)), var(--k-1));
+	--k-main-text: var(--k-5);
+	--k-chip: var(--k-5);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 52%, transparent), 0 0 20px color-mix(in srgb, var(--k-1) 26%, transparent);
+	--k-title-shadow: 0 0 22px color-mix(in srgb, var(--k-1) 52%, transparent);
+	--k-avatar-edge: 0 0 0 3px var(--k-5), 0 0 0 4px color-mix(in srgb, var(--k-1) 64%, transparent);
+	--k-row-mark: var(--w-text);
+	--k-field: color-mix(in srgb, var(--k-5) 88%, var(--k-4));
+}
+:root[data-char='space'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 19%, transparent);
+}
+/* A moon on every orbit, never quite in the same place. */
+:root[data-char='space'] .messages-pane .message .message-avatar:not(.message-avatar-spacer)::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	right: 0;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--k-3);
+	box-shadow: 0 0 0 2px var(--k-5), 0 0 9px var(--k-3);
+	pointer-events: none;
+}
+:root[data-char='space'] .messages-pane .message:nth-child(3n) .message-avatar::after {
+	top: auto;
+	right: auto;
+	bottom: 1px;
+	left: 1px;
+	background: var(--k-2);
+}
+:root[data-char='space'] .messages-pane .message:nth-child(3n + 1) .message-avatar::after {
+	right: auto;
+	left: 0;
+}
+:root[data-char='space'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 46%, var(--w-line-strong));
+	background: var(--k-field);
+}
+:root[data-char='space'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 34px color-mix(in srgb, var(--k-1) 26%, transparent);
+}

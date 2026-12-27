@@ -114,7 +114,7 @@ async function seedLocalMockState(mock: LocalMockSocket, username: string): Prom
 	};
 	try {
 		const saved = JSON.parse(localStorage.getItem(`${LOCAL_MOCK_PROFILE_KEY}:${username}`) || '{}');
-		for (const field of ['username', 'profilePicture', 'usernameFont', 'bio', 'statusMessage', 'bannerUrl', 'overlayUrl', 'overlayScale', 'overlayOffsetX', 'overlayOffsetY', 'color'] as const) {
+		for (const field of ['username', 'profilePicture', 'usernameFont', 'bio', 'statusMessage', 'bannerUrl', 'overlayUrl', 'overlayScale', 'overlayOffsetX', 'overlayOffsetY', 'color', 'profilePage'] as const) {
 			if (Object.hasOwn(saved, field)) (me as any)[field] = saved[field];
 		}
 	} catch { /* A broken local fixture must not prevent the preview opening. */ }

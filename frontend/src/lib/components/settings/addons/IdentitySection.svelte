@@ -13,14 +13,12 @@
 		removeCustomStatusPreset, resetCustomStatusPresetsToDefaults, setActiveCustomStatusPreset,
 		type CustomStatusPresetPresence
 	} from '$lib/customStatusPresets';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import { confirmAction } from '$lib/confirm';
 	import AddonRow from './AddonRow.svelte';
 	import Select from '../../ui/Select.svelte';
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.identity;
 
 	let customStatusPresetsEnabled = true;
 	let lastMessageDateEnabled = true;
@@ -131,7 +129,6 @@
 		label={$_('addon_identity.presets_label')}
 		description={$_('addon_identity.presets_desc')}
 		enabled={customStatusPresetsEnabled}
-		badge={SECTION}
 		onToggle={toggleCustomStatusPresetsAddon}
 	>
 		{#snippet preferences()}
@@ -224,7 +221,6 @@
 		label={$_('addon_identity.last_message_label')}
 		description={$_('addon_identity.last_message_desc')}
 		enabled={lastMessageDateEnabled}
-		badge={SECTION}
 		onToggle={toggleLastMessageDateAddon}
 	/>
 {/if}
@@ -235,7 +231,6 @@
 		label={$_('addon_identity.connections_label')}
 		description={$_('addon_identity.connections_desc')}
 		enabled={showConnectionsEnabled}
-		badge={SECTION}
 		onToggle={toggleShowConnectionsAddon}
 	/>
 {/if}
@@ -246,7 +241,6 @@
 		label={$_('addon_identity.notes_label')}
 		description={$_('addon_identity.notes_desc')}
 		enabled={userNotesEnabled}
-		badge={SECTION}
 		onToggle={toggleUserNotesAddon}
 	/>
 {/if}
@@ -257,7 +251,6 @@
 		label={$_('addon_identity.hide_nicknames_label')}
 		description={$_('addon_identity.hide_nicknames_desc')}
 		enabled={removeNicknamesEnabled}
-		badge={SECTION}
 		onToggle={toggleRemoveNicknamesAddon}
 	/>
 {/if}
@@ -268,7 +261,6 @@
 		label={$_('addon_identity.local_nicknames_label')}
 		description={$_('addon_identity.local_nicknames_desc')}
 		enabled={localNicknamesEnabled}
-		badge={SECTION}
 		onToggle={toggleLocalNicknamesAddon}
 	>
 		{#snippet preferences()}
@@ -292,7 +284,6 @@
 		label={$_('addon_identity.staff_tag_label')}
 		description={$_('addon_identity.staff_tag_desc')}
 		enabled={staffTagEnabled}
-		badge={SECTION}
 		onToggle={toggleStaffTagAddon}
 	/>
 {/if}
@@ -303,7 +294,6 @@
 		label={$_('addon_identity.top_role_label')}
 		description={$_('addon_identity.top_role_desc')}
 		enabled={topRoleEverywhereEnabled}
-		badge={SECTION}
 		onToggle={toggleTopRoleEverywhereAddon}
 	/>
 {/if}

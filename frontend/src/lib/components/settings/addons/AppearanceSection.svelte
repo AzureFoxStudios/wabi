@@ -6,13 +6,11 @@
 		setTimedThemeModeDarkThemeId, setTimedThemeModeDayStartHour, setTimedThemeModeEnabled,
 		setTimedThemeModeLightThemeId, setTimedThemeModeNightStartHour, timedThemeModeSettingsStore
 	} from '$lib/timedThemeMode';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import AddonRow from './AddonRow.svelte';
 	import Select from '../../ui/Select.svelte';
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.appearance;
 
 	let timedThemeModeEnabled = false;
 	let timedThemeDayStartHour = 7;
@@ -57,7 +55,6 @@
 		label={$_('as.name_styles')}
 		description={$_('as.name_styles_desc')}
 		enabled={$nameStylesVisible}
-		badge={SECTION}
 		onToggle={() => setNameStylesVisible(!$nameStylesVisible)}
 	/>
 {/if}
@@ -68,7 +65,6 @@
 		label={$_('as.timed_label')}
 		description={$_('as.timed_desc')}
 		enabled={timedThemeModeEnabled}
-		badge={SECTION}
 		onToggle={toggleTimedThemeModeAddon}
 	>
 		{#snippet preferences()}

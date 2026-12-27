@@ -282,6 +282,15 @@
 	box-shadow: var(--w-shadow-1);
 }
 
+/* Around the words of an upload and the pictures above them (lib/uploadArrival). Empty, it has no
+   height. While the pictures finish it keeps the height it had and folds with them. */
+.composer .composer__sending {
+	display: flow-root;
+}
+.composer .composer__sending--landing {
+	overflow: hidden;
+}
+
 /* Upload progress: the words and a 2px accent line, where the field is. While the bytes are
    still going up the row ends with Stop (a word, not a glyph), after the count. */
 .composer .composer__progress {
@@ -293,9 +302,16 @@
 .composer .composer__progress-words {
 	display: flex;
 	align-items: center;
+	/* As high as Stop, so the row does not move when Stop leaves it. */
+	min-height: 28px;
 	gap: 12px;
 	color: var(--w-mute);
 	font: var(--w-t-caption);
+}
+@media (pointer: coarse) {
+	.composer .composer__progress-words {
+		min-height: 44px;
+	}
 }
 .composer .composer__progress-count {
 	margin-inline-start: auto;

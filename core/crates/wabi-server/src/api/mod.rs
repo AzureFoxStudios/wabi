@@ -52,6 +52,7 @@ pub mod places;
 pub mod preview;
 pub mod push;
 pub mod privacy;
+pub(crate) mod profile_page;
 pub mod project_tasks;
 pub mod project_runs;
 pub mod public;
