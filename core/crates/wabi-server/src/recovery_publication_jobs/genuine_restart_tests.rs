@@ -291,6 +291,8 @@ pub async fn recorded(policy: &RecoveryNodeConfig) -> serde_json::Value {
     serde_json::to_value(state.checkpoints).unwrap()
 }
 
+// GOOD TEST. Caught: the clean-up task of a starting server could use live connections before
+// they were set up, and died. Seen as a rare failure; not repaired on 27 December 2026.
 /// The lib test itself never mutates process environment. Its exact ignored
 /// child receives a fresh explicit environment, preventing races with ordinary
 /// parallel workspace tests. The remote outer runner also owns descendants.
