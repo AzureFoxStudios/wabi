@@ -192,6 +192,10 @@ function normalizeChannel(raw: Channel | Record<string, unknown> | null | undefi
 		...(raw as Channel),
 		id,
 		type: type as Channel['type'],
+		// Socket snapshots use forceSpoiler. The HTTP refresh uses force_spoiler.
+		// Do not clear a known policy when a partial update omits this field.
+		...(typeof r.forceSpoiler === 'boolean' ? { forceSpoiler: r.forceSpoiler }
+			: typeof r.force_spoiler === 'boolean' ? { forceSpoiler: r.force_spoiler } : {}),
 		// Folder nesting (category parent) — accept camel or snake.
 		parentId:
 			(typeof r.parentId === 'string' && r.parentId) ||
