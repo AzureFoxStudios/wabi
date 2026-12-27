@@ -115,6 +115,34 @@
    "gate": "feature:wabi-lore"
   },
   {
+   "method": "DELETE",
+   "path": "/addons/lore/repos/{channel_id}/backup",
+   "handler": "remove",
+   "source": "core/crates/wabi-server/src/api/lore_backup.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/backup",
+   "handler": "show",
+   "source": "core/crates/wabi-server/src/api/lore_backup.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "PUT",
+   "path": "/addons/lore/repos/{channel_id}/backup",
+   "handler": "set_up",
+   "source": "core/crates/wabi-server/src/api/lore_backup.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/backup/run",
+   "handler": "start",
+   "source": "core/crates/wabi-server/src/api/lore_backup.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
    "method": "GET",
    "path": "/addons/lore/repos/{channel_id}/branches",
    "handler": "list_branches",

@@ -69,6 +69,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("ai_connections", "per_item", "admin:ai", &["ai_connections.json"]),
     ("invitations", "per_item", "settings:admin", &["join-invites-v1.json"]),
     ("lore_roles", "per_item", "lore", &["lore_roles.json#roles"]),
+    ("lore_git_backups", "per_item", "lore", &["lore_backups.json"]),
     ("service_roles", "per_item", "admin:roles", &[]),
     ("private_access_devices", "per_item", "admin:infrastructure", &[]),
     ("payment_blocks", "per_item", "admin:payments", &[]),

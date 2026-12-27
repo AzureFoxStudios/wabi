@@ -204,6 +204,9 @@ pub struct AppState {
     /// Lore addon service for version-controlled binary storage
     #[cfg(feature = "wabi-lore")]
     pub lore_service: RwLock<Option<Arc<crate::lore::LoreService>>>,
+    /// Where projects are backed up to, and how that went.
+    #[cfg(feature = "wabi-lore")]
+    pub lore_backups: crate::api::lore_backup::LoreBackups,
     /// Orders private-membership transitions against socket admission, snapshots
     /// and persisted call consent. Always acquire BEFORE call/voice/group locks.
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
@@ -657,6 +660,8 @@ impl AppState {
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
+        #[cfg(feature = "wabi-lore")]
+        let lore_backups = crate::api::lore_backup::LoreBackups::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
         let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
@@ -956,6 +961,8 @@ impl AppState {
             addon_switches,
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
+            #[cfg(feature = "wabi-lore")]
+            lore_backups,
             membership_gate: Default::default(),
             conversation_hidden,
             conversation_bots,

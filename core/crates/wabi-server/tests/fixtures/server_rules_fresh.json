@@ -77,6 +77,11 @@
       "reason": "per_item"
     },
     {
+      "home": "lore",
+      "id": "lore_git_backups",
+      "reason": "per_item"
+    },
+    {
       "home": "admin:roles",
       "id": "service_roles",
       "reason": "per_item"

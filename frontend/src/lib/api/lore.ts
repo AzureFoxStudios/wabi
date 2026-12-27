@@ -1435,3 +1435,36 @@ export async function fetchMyLoreAccess(token: string): Promise<string[] | null>
 	if (!Array.isArray(rights)) throw new Error(`Lore rights could not be read (${res.status})`);
 	return rights.filter((right): right is string => typeof right === 'string');
 }
+
+/** The Git backup of a project, as the owner of the server sees it. The token is never given out. */
+export interface LoreGitBackup {
+	address: string;
+	automatic: boolean;
+	branch: string;
+	/** Seconds since 1970. */
+	madeAt: number | null;
+	files: number;
+	leftOut: number;
+	leftOutNames: string[];
+	problem: string | null;
+	problemAt: number | null;
+	running: boolean;
+}
+
+async function gitBackup(token: string, channelId: number, method: string, body?: object, path = ''): Promise<LoreGitBackup | null> {
+	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/backup${path}`), {
+		method,
+		headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+		...(body ? { body: JSON.stringify(body) } : {})
+	});
+	const said = (await res.json().catch(() => ({}))) as { backup?: LoreGitBackup | null; error?: string };
+	if (!res.ok) throw loreError(said.error || `Git backup: ${res.status}`, res.status);
+	return said.backup ?? null;
+}
+
+export const getLoreGitBackup = (token: string, channelId: number) => gitBackup(token, channelId, 'GET');
+/** Without `token` the one that is there stays; the server asks for a new one with a new address. */
+export const setLoreGitBackup = (token: string, channelId: number, backup: { address: string; token?: string; automatic: boolean }) => gitBackup(token, channelId, 'PUT', backup);
+export const removeLoreGitBackup = (token: string, channelId: number) => gitBackup(token, channelId, 'DELETE');
+/** Starts it and comes back at once; `running` says when it is done. */
+export const runLoreGitBackup = (token: string, channelId: number) => gitBackup(token, channelId, 'POST', undefined, '/run');

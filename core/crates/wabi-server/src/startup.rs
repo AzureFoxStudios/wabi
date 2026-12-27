@@ -616,6 +616,20 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         });
     }
 
+    // Git backups of projects that changed.
+    #[cfg(feature = "wabi-lore")]
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                crate::api::lore_backup::make_what_is_due(&state).await;
+            }
+        });
+    }
+
     // Live room ephemeral reaper: evicts expired messages by TTL and enforces
     // the message cap for all live (session-only) channels every 5 seconds.
     {

@@ -36,6 +36,7 @@ use tracing::{debug, info, warn};
 
 mod confined_fs;
 mod git_remote;
+pub mod git_backup;
 mod unfinished;
 pub use unfinished::{sha256_of, ChangeKind, UnfinishedChange};
 use confined_fs::{InternalFile, RepoDir};
@@ -1210,6 +1211,7 @@ impl LoreService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        self.forget_git_backup(channel_id)?;
         self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != channel_id);
         self.ignore_filters.write().unwrap().remove(&channel_id);
 
