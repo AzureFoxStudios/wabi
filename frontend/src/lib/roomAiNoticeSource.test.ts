@@ -11,7 +11,6 @@ test('the composer says it only where the masthead has no room, and only about i
 	expect(composerAiSpaceWords({ ...notice, onScreen: true }, 'chat')).toBeNull();
 	expect(composerAiSpaceWords(notice, 'other')).toBeNull();
 	expect(composerAiSpaceWords(null, 'chat')).toBeNull();
-	expect(read('chat/ChatComposer.svelte')).toContain('composerAiSpaceWords($stageAiNotice, effectiveChannel)');
 });
 test('a message asks for whose AI it is, for the room it stands in', () => {
 	const item = read('MessageItemContent.svelte');

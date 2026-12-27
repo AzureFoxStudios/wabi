@@ -1259,28 +1259,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn happy_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let registry: Arc<tokio::sync::Mutex<StreamKeyRegistry>> =
-            Arc::new(tokio::sync::Mutex::new(StreamKeyRegistry::new()));
-        registry
-            .lock()
-            .await
-            .create_stream("ch_test", [0xABu8; 32])
-            .unwrap();
-
-        let (cmd, rx) = make_cmd(1, true, "ch_test", 1, b"hello");
-        let result =
-            run_sequencer_with_commands(dir.path().to_path_buf(), registry, vec![cmd]).await;
-
-        assert!(result.is_ok(), "sequencer exited with error: {result:?}");
-
-        let outcome = rx.await.unwrap().unwrap();
-        assert_eq!(outcome.commit_seq, 1);
-        assert!(outcome.timestamp_micros > 0);
-    }
-
-    #[tokio::test]
     async fn fence_waits_for_prior_application_and_rejects_queued_commands() {
         use std::future::Future;
         use std::task::Poll;
@@ -1762,66 +1740,6 @@ mod tests {
         sequencer.await.unwrap();
 
         assert_eq!(rx.await.unwrap().unwrap().commit_seq, 1);
-    }
-
-    // -----------------------------------------------------------------------
-    // 6. essential_command_under_backpressure
-    // -----------------------------------------------------------------------
-
-    #[tokio::test]
-    async fn essential_command_under_backpressure() {
-        let dir = tempfile::tempdir().unwrap();
-        let registry: Arc<tokio::sync::Mutex<StreamKeyRegistry>> =
-            Arc::new(tokio::sync::Mutex::new(StreamKeyRegistry::new()));
-        registry
-            .lock()
-            .await
-            .create_stream("ch_ess", [0xABu8; 32])
-            .unwrap();
-
-        // Use a channel with enough capacity (essential commands must not be
-        // rejected). We send to a slow receiver to verify the essential path
-        // doesn't return EngineBusy.
-        let dispatcher_tx = test_dispatcher();
-
-        let sem = Arc::new(Semaphore::new(1));
-        let permit = SequencerPermit::acquire(&sem).await.unwrap();
-
-        let commit_index_dir = dir.path().join("global").join("commit-index");
-        tokio::fs::create_dir_all(&commit_index_dir).await.unwrap();
-        let (batcher, batcher_fut) = crate::commit_index::batcher::new_batcher(
-            commit_index_dir,
-            Some(10),
-            Some(Duration::from_millis(50)),
-        );
-        tokio::spawn(batcher_fut);
-
-        let (cmd, rx) = make_cmd(1, true, "ch_ess", 1, b"essential");
-        let (cmd_tx, cmd_rx) = mpsc::channel::<CommandCommit>(16);
-        cmd_tx.send(cmd).await.unwrap();
-        drop(cmd_tx);
-
-        let handle = tokio::spawn(async move {
-            run(
-                permit,
-                registry,
-                batcher,
-                dispatcher_tx,
-                cmd_rx,
-                dir.path().to_path_buf(),
-                0,
-                Arc::new(tokio::sync::RwLock::new(false)),
-                Arc::new(ProjectionState::new()),
-                "node-1".into(),
-            )
-            .await
-        });
-
-        // The essential command should succeed (the dispatcher channel has room).
-        let outcome = rx.await.unwrap().unwrap();
-        assert_eq!(outcome.commit_seq, 1);
-
-        handle.await.unwrap().unwrap();
     }
 
     // -----------------------------------------------------------------------

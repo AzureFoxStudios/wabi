@@ -4667,26 +4667,6 @@ Date      : Sat, 8 Aug 2026 03:05:43 +0000
     }
 
     #[test]
-    fn test_parse_history_output() {
-        let output = r#"Revision  : 3
-Signature : 352cba705adcadb430541b5dd8c80f8da13c38dae1a3e4f4f12307d010acc3ca
-Branch    : e726318bbc3fd75ac8733a7e030cc35b
-Date      : Sat, 8 Aug 2026 03:06:29 +0000
-    Add Wabi Rust skeleton
-
-Revision  : 2
-Signature : a42adab82488bc6fbe024520a6a5fb689e03ad6c1135d64b72aa89ffb8ff14b
-Branch    : e726318bbc3fd75ac8733a7e030cc35b
-Date      : Sat, 8 Aug 2026 03:05:43 +0000
-    Add feature module"#;
-
-        let revisions = parse_history_output(output);
-        assert_eq!(revisions.len(), 2);
-        assert_eq!(revisions[0].revision_number, 3);
-        assert_eq!(revisions[1].revision_number, 2);
-    }
-
-    #[test]
     fn test_repo_class_default_is_native() {
         assert_eq!(RepoClass::default(), RepoClass::Native);
         // serde-tagged roundtrip

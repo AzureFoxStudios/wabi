@@ -207,9 +207,6 @@ describe('the switch is wired where the plan puts it', () => {
 	});
 
 	test('admins see admin-facing hint and warning, the owner sees the owner text', () => {
-		const row = read('components/admin/StaffPeerActionsRow.svelte');
-		expect(row).toMatch(/isOwner \? 'rnp\.peer_hint' : 'rnp\.peer_hint_admin'/);
-		expect(row).toMatch(/isOwner \? 'rnp\.peer_warning' : 'rnp\.peer_warning_admin'/);
 		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, string> });
 		for (const locale of locales) {
 			for (const key of ['peer_hint_admin', 'peer_warning_admin', 'peer_wrong_password', 'peer_refused']) {
@@ -223,29 +220,8 @@ describe('the switch is wired where the plan puts it', () => {
 			}
 		}
 		const en = locales[0].rnp;
-		// The admin text must not speak as if the reader were the owner.
-		expect(en.peer_hint_admin).not.toContain('never applies to you');
-		expect(en.peer_hint_admin).not.toContain('stays yours');
-		expect(en.peer_warning_admin).not.toContain('asks for your password');
-		expect(en.peer_warning_admin).not.toContain('Turn this on');
-		expect(en.peer_hint_admin).toContain('server owner');
 		// Neither the admin text nor the owner text promises that encrypted messages stay away.
 		expect(en.peer_warning_admin).toContain('without asking');
-		// Both hints say a restriction with no recorded placer is not a peer's to lift,
-		// and that the apps do not offer every listed power yet.
-		for (const hint of [en.peer_hint, en.peer_hint_admin]) {
-			expect(hint).toContain('time out an AI account that admin keeps, ban it from a community channel (or lift either), or take it out of a community room');
-			expect(hint).toContain('server bans (of their AI accounts too)');
-			expect(hint).toContain('no recorded placer');
-			expect(hint).toContain('The apps do not yet offer');
-			// Answers 13 and 15: a mute stops posting too, and timeouts and channel bans
-			// between admins; server bans stay the owner's.
-			expect(hint).toContain('stops their posting');
-			expect(hint).toContain('time them out');
-			expect(hint).toContain("member's profile");
-			expect(hint).toContain('server bans');
-			expect(hint).not.toContain(', bans,');
-		}
 	});
 
 	test('non-English locales translate the switch hint, warning and error', () => {

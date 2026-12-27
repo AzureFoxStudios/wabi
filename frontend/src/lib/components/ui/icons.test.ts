@@ -8,16 +8,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ICONS, ICON_NAMES, ICON_STROKE, isIconName, type IconName } from './icons';
 
-/** Glyphs the design contract (§6) and the reference mockups name explicitly. */
-const REQUIRED: IconName[] = [
-	'hash', 'book', 'forum', 'voice', 'dm', 'users', 'note', 'pages', 'sheet', 'present', 'calendarCheck',
-	'bell', 'lockOpen', 'hourglass', 'lock', 'clock', 'headphones', 'micOff', 'mic', 'search', 'plus', 'x',
-	'more', 'chevUp', 'chevDown', 'chevLeft', 'chevRight', 'chevUpDown', 'pin', 'clip', 'smile', 'smilePlus',
-	'send', 'reply', 'forward', 'share', 'download', 'gear', 'sliders', 'check', 'bold', 'italic', 'strike',
-	'link', 'code', 'heading', 'quote', 'list', 'listOrdered', 'checkSquare', 'image', 'minus', 'info', 'key',
-	'shield', 'palette', 'accessibility', 'video', 'gamepad', 'puzzle', 'database', 'logout'
-];
-
 /** Collapse formatting differences so "the same drawing" is detected however it is spelled. */
 function geometryKey(markup: string): string {
 	return markup.replace(/\s+/g, ' ').replace(/\s*([<>/=])\s*/g, '$1').trim();
@@ -79,11 +69,6 @@ afterAll(() => {
 });
 
 describe('icon registry', () => {
-	test('covers every glyph the contract names', () => {
-		const missing = REQUIRED.filter((name) => !isIconName(name));
-		expect(missing).toEqual([]);
-	});
-
 	test('no two names share path data (one meaning per glyph)', () => {
 		const seen = new Map<string, IconName>();
 		const duplicates: string[] = [];

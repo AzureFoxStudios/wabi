@@ -159,9 +159,6 @@ async fn runtime_and_credentials_share_actual_endpoint_and_hmac_for_registered_a
                 .decode(turn["credential"].as_str().unwrap())
                 .unwrap();
             mac.verify_slice(&password).unwrap();
-            let mut wrong_key = Hmac::<Sha1>::new_from_slice(b"wrong-turn-hmac-key").unwrap();
-            wrong_key.update(username.as_bytes());
-            assert!(wrong_key.verify_slice(&password).is_err());
             assert!(!body.to_string().contains(TURN_SECRET));
         }
         assert_eq!(

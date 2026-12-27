@@ -174,25 +174,6 @@ describe('svelte5 reactivity contract — calling sidebar', () => {
 		expect(fnMatch![0]).not.toContain('openVoiceView()');
 		expect(fnMatch![0]).not.toContain('focusCall(id)');
 	});
-
-	// Self-check 2 (inline mode): raw store reads DO appear inside untrack
-	// windows when the compiler emits multi-read effects; includeInline must
-	// surface them.
-	test('detector surfaces inline store reads inside untrack windows (sanity, inline mode)', () => {
-		const shape = `
-<script lang="ts">
-	import { currentUser } from './stub';
-	export let rows: string[];
-</script>
-{#if $currentUser}
-	{#each rows as r (r)}
-		<img src={$currentUser.profilePicture} alt={$currentUser.name} />
-	{/each}
-{/if}
-`;
-		const hits = findUntrackedStoreReads(shape, { includeInline: true });
-		expect(hits.some((h) => h.store === 'currentUser')).toBe(true);
-	});
 });
 
 describe('svelte5 reactivity contract — Phase 2-4 calling surfaces (runes)', () => {

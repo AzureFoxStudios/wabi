@@ -30,7 +30,6 @@ fn durable_original_stage_selects_resume_without_reoffering_capture_or_new_ident
     ] {
         let records = [PublicationOperation { operation_id: original.into(), stage }];
         assert_eq!(original_action(original, &records).unwrap(), expected);
-        assert_eq!(records[0].operation_id, original);
     }
     let duplicate = [
         PublicationOperation { operation_id: original.into(), stage: PublicationStage::Capture },

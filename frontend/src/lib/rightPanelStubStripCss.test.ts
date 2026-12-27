@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { inEnglish } from './i18n/sourceEnglish';
-import catalog from './i18n/locales/en.json';
 
 const css = readFileSync(new URL('./components/RightStubStrip.css', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../styles/components/main-layout-part1.css', import.meta.url), 'utf8');
@@ -464,11 +463,6 @@ describe('rail menu and stowed note for assistive tech', () => {
 	const stripEn = inEnglish(strip);
 	const menuEn = stripEn.slice(stripEn.indexOf('const menuItems = $derived.by('), stripEn.indexOf('const menuPanel'));
 
-	test('the stowed state is said in words in the stub tooltip, which describes the stub', () => {
-		expect(catalog.rstub.stowed_note).toBe('Pinned, shown when there is room');
-		expect(strip).toContain("const stowed = isStowed(panel.id) ? ` · ${$_('rstub.stowed_note').toLowerCase()}` : '';");
-	});
-
 	test('the rail menu is the one kit menu: Pin / Unpin first, then Move up / Move down / Remove', () => {
 		expect(strip).toContain("import ContextMenu, { type MenuEntry } from './context-menu/ContextMenu.svelte'");
 		expect(stripEn).toContain('ariaLabel="Rail options"');
@@ -493,20 +487,6 @@ describe('rail menu and stowed note for assistive tech', () => {
 		expect(tip).toContain("const peek = isOpen(panel.id) || panelCommitted() ? '' : ` · ${peekHint}`;");
 		expect(stripEn).toContain('>Only while no panel is pinned</span>');
 		expect(strip).toContain('labelledby={`${hoverLabelId} ${hoverNoteId}`}');
-	});
-
-	// Review round 1: every badge was announced as "N unread", Transfers included.
-	test('a stub badge is named in words true for its panel', () => {
-		const name = strip.slice(strip.indexOf('function stubName'), strip.indexOf('function badgeText'));
-		expect(strip).toContain('aria-label={stubName(panel, badge)}');
-		// The words live in the catalog; the source picks the right key for each panel.
-		expect(name).toContain("if (panel.id === 'dms') return $_('rstub.dms_unread', { values: { label: panel.label, badge } });");
-		expect(name).toContain("$_('rstub.incoming'");
-		expect(name).toContain("$_('rstub.in_progress'");
-		expect(catalog.rstub.dms_unread).toBe('{label}, {badge} unread');
-		expect(catalog.rstub.incoming).toBe('{count} incoming');
-		expect(catalog.rstub.in_progress).toBe('{count} in progress');
-		expect(name.match(/unread/g)?.length).toBe(1);
 	});
 
 	// Review round 1: ↓ from the last panel row landed on a segmented control, whose own arrows

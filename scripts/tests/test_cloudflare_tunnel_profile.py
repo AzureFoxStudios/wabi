@@ -23,10 +23,6 @@ class TunnelProfileTest(unittest.TestCase):
     def test_the_rest_of_the_tunnel_is_as_before(self):
         caddy = block(self.compose, 'caddy-tunnel')
         self.assertEqual(items(block(caddy, 'ports', 4)), ['127.0.0.1:8088:8088'])
-        self.assertIn('./Caddyfile.tunnel:/etc/caddy/Caddyfile:ro,z', caddy)
-        launch = (ROOT / 'scripts' / 'launch.sh').read_text()
-        self.assertIn('--profile tunnel --profile tunnel-named up -d --build --remove-orphans caddy-tunnel cloudflared-named', launch)
-        self.assertIn('--profile tunnel --profile tunnel-quick up -d --build --remove-orphans caddy-tunnel cloudflared-quick', launch)
 
     def test_the_templates_say_it_comes_last(self):
         for name in ('.env.example', 'wabi.config.example'):

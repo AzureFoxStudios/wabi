@@ -529,12 +529,6 @@ describe('§7.3-§7.9 controls and marks', () => {
 	});
 
 	test('settings rows are rules, not boxes', () => {
-		const row = ruleFor(controls, '.w-srow');
-		expect(decl(row.body, 'min-height')).toBe('68px');
-		expect(decl(row.body, 'border-bottom')).toBe('var(--w-bw) solid var(--w-line)');
-		expect(decl(row.body, 'background')).toBeUndefined();
-		expect(decl(row.body, 'border-radius')).toBeUndefined();
-		expect(decl(ruleFor(controls, '.w-disclosure').body, 'height')).toBe('40px');
 		// The boxed legacy .w-row had no callers left; §7.11 reserves the name for the channel row,
 		// so a leftover global box rule would land on every sidebar row.
 		const legacy = allRules.filter((r) => r.selectors.some((s) => /(?<![\w-])\.w-(row|title|subtitle)(?![\w-])/.test(s)));

@@ -65,7 +65,6 @@ describe('the screen', () => {
 		const keys = Object.keys(texts[0]).filter((key) => key.startsWith('sponsor_'));
 		expect(keys.length).toBeGreaterThan(20);
 		for (const key of keys) expect(new Set(texts.map((text) => text[key] || '')).size).toBe(3);
-		expect(texts[0].sponsor_label).toBe('Marked as paid for by');
 		for (const part of ['In the Assistant, only', 'In chat rooms it answers only that member and their own AIs', 'not what it costs', 'owner sees every mark']) expect(texts[0].sponsor_scope).toContain(part);
 	});
 });

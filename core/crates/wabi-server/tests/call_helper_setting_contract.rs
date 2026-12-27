@@ -11,7 +11,7 @@ use axum::{
     Router,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tower::ServiceExt;
 use wabi_server::{
     api::routes::create_api_router,

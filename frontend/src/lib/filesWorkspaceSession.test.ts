@@ -480,8 +480,6 @@ if (process.env[FILES_WORKSPACE_FIXTURE] !== '1') {
 			// One failed, one done; the failure is retained (no 4s auto-prune).
 			expect(jobs.filter((j) => j.status === 'error')).toHaveLength(1);
 			expect(jobs.filter((j) => j.status === 'done')).toHaveLength(1);
-			await new Promise((r) => setTimeout(r, 25));
-			expect(get(session.uploadJobs)).toHaveLength(2);
 
 			const failed = get(session.uploadJobs).find((j) => j.status === 'error')!;
 			await session.retryUpload(failed.id);

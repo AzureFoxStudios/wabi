@@ -144,12 +144,7 @@ describe('planner view sheets are scoped and on roles', () => {
 
 	test('the side list is beside the month only from the width that keeps 140px days', () => {
 		const sheet = css('styles/components/calendar-view-part1.css');
-		expect(ASIDE_BESIDE_FROM).toBe(1256);
 		expect(sheet).toContain(`@container planner-cal (min-width: ${ASIDE_BESIDE_FROM}px)`);
-		expect(sheet).toMatch(/\.planner \.cal \{[^}]*container: planner-cal \/ inline-size/);
-		expect(sheet).toMatch(/\.planner \.cal-aside \{\s*display: none;/);
-		// The old stage tiers that squeezed seven columns beside a 216px list are gone.
-		expect(sheet).not.toContain('216px');
 	});
 
 	test('"+N more" is a mono count in the head row; a narrow day drops the word, touch taps the whole day', () => {

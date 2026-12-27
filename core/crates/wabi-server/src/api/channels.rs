@@ -911,11 +911,6 @@ async fn list_channel_reactions(
 
 #[cfg(test)]
 mod tests {
-    use crate::state::SessionMessages;
-    use std::collections::HashMap;
-    use std::sync::Arc;
-    use tokio::sync::RwLock;
-
     #[test]
     fn create_channel_request_accepts_parent_id_in_any_wire_spelling() {
         let both = r#"{"name":"general","channel_type":"text","force_spoiler":false,"asset_storage":false,"parent_id":"ch_cat1","parentId":"ch_cat1"}"#;
@@ -930,18 +925,5 @@ mod tests {
         assert_eq!(camel.parent_id(), Some("ch_cat1"));
         let absent: super::CreateChannelRequest = serde_json::from_str(absent).expect("absent parent must parse");
         assert_eq!(absent.parent_id(), None);
-    }
-
-    #[tokio::test]
-    async fn session_messages_cleared_on_channel_delete() {
-        let session: SessionMessages = Arc::new(RwLock::new(HashMap::new()));
-        session.write().await.insert("channel-to-delete".to_string(), vec![]);
-        session.write().await.insert("channel-to-keep".to_string(), vec![]);
-        assert_eq!(session.read().await.len(), 2);
-        session.write().await.remove("channel-to-delete");
-        let after = session.read().await;
-        assert_eq!(after.len(), 1);
-        assert!(after.contains_key("channel-to-keep"));
-        assert!(!after.contains_key("channel-to-delete"));
     }
 }

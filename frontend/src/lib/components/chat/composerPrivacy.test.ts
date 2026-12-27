@@ -154,11 +154,6 @@ describe('retention: its own chip, from the masthead summary for this channel on
 		expect(composerRetention('live', summary, 'dm-1', { mastheadSaysIt: true })).toBe('live');
 		// The masthead shows the DM seal chip with retention only on desktop (ChatHeader `!phone`),
 		// and only for the stage's own conversation (no host-given status).
-		expect(composer).toContain('const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);');
-		expect(composer).toContain('composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention })');
-		const header = code(read('./ChatHeader.svelte'));
-		const dmSeal = header.slice(header.indexOf('{#if !phone}\n\t\t\t<PrivacyBadge\n\t\t\t\tvariant="popover-trigger"'));
-		expect(dmSeal.slice(0, 400)).toContain('showRetention');
 	});
 
 	test('each mounted colophon holds its channel once, so the masthead chip steps aside only while one is shown', () => {

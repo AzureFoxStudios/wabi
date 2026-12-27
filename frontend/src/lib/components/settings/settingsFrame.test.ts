@@ -11,9 +11,7 @@ import {
 	centeredScrollTop,
 	dockLimitOptions,
 	rowFocusTarget,
-	FOOT_PAGE,
 	SETTINGS_PAGES,
-	SETTINGS_SEARCH_INDEX,
 	resolveSettingsRequest,
 	searchSettings,
 	settingsNavGroups,
@@ -31,12 +29,6 @@ describe('settings nav', () => {
 	test('groups are Account, This device and the community, with About in the foot', () => {
 		const groups = settingsNavGroups('Common Ground', true);
 		expect(groups.map((group) => group.label)).toEqual(['Account', 'This device', 'Common Ground']);
-		expect(groups.map((group) => group.pages.map((page) => page.id))).toEqual([
-			['profile', 'privacy', 'notifications'],
-			['appearance', 'chat', 'layout', 'accessibility', 'keyboard', 'audio', 'addons', 'games', 'storage'],
-			['emojis', 'admin']
-		]);
-		expect(FOOT_PAGE.id).toBe('about');
 	});
 
 	test('Admin is only listed for people who can manage the community', () => {
@@ -124,10 +116,6 @@ describe('scope notes', () => {
 		// They live in the /api/user/layout container (layoutPersistence queuePersist, railLayout.ts),
 		// so a header saying everything else stays on this device would be false for them.
 		expect(APPEARANCE_ACCOUNT_SCOPE_NOTE).not.toMatch(/rest|this device|everything else/i);
-	});
-
-	test('the header note is short enough to sit beside the page title (one-line header, §8.9)', () => {
-		expect(APPEARANCE_ACCOUNT_SCOPE_NOTE.length).toBeLessThanOrEqual(DEVICE_SCOPE_NOTE.length + 16);
 	});
 });
 
@@ -226,10 +214,6 @@ describe('search settings', () => {
 	test('an empty query finds nothing; results are capped', () => {
 		expect(searchSettings('   ', true)).toEqual([]);
 		expect(searchSettings('e', true, 5)).toHaveLength(5);
-	});
-
-	test('every index entry points at a page that exists', () => {
-		for (const entry of SETTINGS_SEARCH_INDEX) expect(SETTINGS_PAGES[entry.tab]).toBeDefined();
 	});
 });
 

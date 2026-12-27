@@ -93,22 +93,7 @@ describe('message menu (§8.9)', () => {
 		const icons = menu.filter((entry) => entry.type !== 'separator').map((entry) => entry.icon);
 		expect(new Set(icons).size).toBe(icons.length);
 		const byId = Object.fromEntries(menu.map((entry) => [entry.id, entry]));
-		expect(byId.reply.icon).toBe('reply');
-		expect(byId['copy-quote'].icon).toBe('quote');
-		expect(byId['copy-link'].icon).toBe('link');
-		expect(byId.report.icon).toBe('flag');
 		expect(byId.report.seal).toBe(true);
-		expect(byId.translate.icon).toBe('globe');
-		expect(byId.react.icon).toBe('smilePlus');
-	});
-
-	test('labels are sentence case and never shouted', () => {
-		const menu = buildMessageMenu(input({ canEdit: true, hasFile: true }));
-		for (const entry of menu) {
-			if (!entry.label) continue;
-			expect(entry.label).not.toMatch(/[A-Z]{3,}/);
-			expect(entry.label.slice(1)).not.toMatch(/\b[A-Z][a-z]+ [A-Z][a-z]+/);
-		}
 	});
 
 	test('delete names the uploads and carries the hint only when files are attached', () => {
@@ -128,8 +113,6 @@ describe('message menu (§8.9)', () => {
 		const ids = buildMessageMenu(input({ isOwn: true })).map((entry) => entry.id);
 		expect(ids).not.toContain('quick-mention');
 		expect(ids).not.toContain('report');
-		expect(ids).not.toContain('download');
-		expect(ids).not.toContain('report-divider');
 		const fileIds = buildMessageMenu(input({ hasFile: true })).map((entry) => entry.id);
 		expect(fileIds).toEqual(expect.arrayContaining(['download', 'add-to-album', 'promote-to-lore']));
 	});

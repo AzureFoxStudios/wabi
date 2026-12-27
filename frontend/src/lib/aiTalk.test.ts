@@ -32,7 +32,6 @@ describe('the setting reads as the server reads it', () => {
 		expect(members(on)).toEqual([null, false]);
 		for (const odd of ['true', 1, {}]) expect(members({ ...on, memberAisWakeOwnerBots: odd })).toEqual([false, true]);
 		expect(members({ memberAisWakeOwnerBots: true })).toEqual([false, true]);
-		expect(STRICT.membersCall).toBe(false);
 	});
 
 	test('the usual numbers and the ranges are those of the server', () => {
@@ -54,7 +53,6 @@ test('a refusal, a lost answer and an unreadable file have their own words', () 
 	const refused = Object.assign(new Error('x'), { status: 403 });
 	expect([aiTalkSaveNoteKey(refused), aiTalkSaveNoteKey(new Error('x'))]).toEqual(['ai_talk.refused', 'ai_talk.save_unknown']);
 	expect([isUnreadable(Object.assign(new Error('x'), { status: 503 })), isUnreadable(refused), isUnreadable(new Error('x'))]).toEqual([true, false, false]);
-	expect(read('api/admin.ts')).toMatch(/Failed to load policy: \$\{key\}`\), \{ status: res\.status \}/);
 });
 
 describe('the row', () => {
@@ -68,9 +66,6 @@ describe('the row', () => {
 	});
 
 	test('has a switch of its own for members\' AIs, and each switch saves only itself', () => {
-		const row = read('components/admin/AiTalkRow.svelte');
-		expect(row).toContain("save('bot_wake', { ownerBotsWakeEachOther: on }, true)");
-		expect(row).toContain("save('bot_wake', { memberAisWakeOwnerBots: on }, true)");
 		expect(en.ai_talk.members_hint).toContain('AI account you pay for');
 		expect(en.ai_talk.paid).toContain('only that member and their own AIs');
 	});

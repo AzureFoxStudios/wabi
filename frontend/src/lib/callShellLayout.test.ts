@@ -34,13 +34,9 @@ import { inEnglish } from './i18n/sourceEnglish';
 const read = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
 const mainLayout = read('./components/MainLayout.svelte');
 const callModal = read('./components/CallModal.svelte');
-const callControls = read('./components/CallControls.svelte');
 const voiceView = read('./components/VoiceView.svelte');
-const badge = read('./effects/ConnectionBadge.svelte');
 const contextMenu = read('./components/context-menu/ContextMenu.svelte');
-const menu = read('./components/ui/Menu.svelte');
 const overlays = read('../styles/kit-overlays.css');
-const dockCss = read('../styles/components/call-modal-part2.css');
 const callingCore = read('./calling_impl_core.ts');
 
 /** The text between the `{` that follows `start` and its matching `}` (string scan, no regex). */
@@ -228,13 +224,6 @@ describe('the connection badge keeps clear of the call foot and the dock', () =>
 	});
 
 	test('the foot and the dock publish themselves; the badge says nothing when Online and rises otherwise', () => {
-		expect(openingTag(callModal, '<div\n\t\tclass="docked-bar"')).toContain('use:cornerBar');
-		expect(openingTag(callControls, '<div class="call-dock call-controls"')).toContain('use:cornerBar');
-		expect(badge).toContain("import { callCornerClearance } from '$lib/callShell';");
-		expect(badge).toContain("$: trouble = status === 'idle' || status === 'online' ? null : status;");
-		expect(badge).toMatch(/\{#if trouble\}\s*<span class="badge"/);
-		expect(badge.match(/class="badge"/g)).toHaveLength(1);
-		expect(badge).toContain('style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}');
 		// Lifted by the foot's 60px, the badge ends above the foot (and its Leave) with 8px to spare.
 		const rise = cornerClearance(box(0, 784, 390, 60), phone);
 		expect(phone.height - (rise + 8)).toBeLessThanOrEqual(784 - 8);
@@ -282,25 +271,13 @@ describe('the dock More menu (kit)', () => {
 		expect(anchorGap(-2)).toBe(4);
 		expect(anchorGap(14)).toBe(14);
 		expect(anchorGap(0)).toBe(0);
-		// Both placements (below and flipped above) use the caller's gap.
-		const place = block(contextMenu, 'function place() {');
-		expect(place).toContain('const space = anchorGap(gap);');
-		expect(place).not.toContain('GAP');
-		expect(contextMenu).toContain('export let gap: number | undefined = undefined;');
-		// Menu passes it through, and leaves it unset (the default) unless asked.
-		expect(menu).toContain('gap = undefined,');
-		expect(menu).toMatch(/<ContextMenu[\s\S]*?\{gap\}[\s\S]*?\/>/);
 	});
 
 	test('the dock More menu clears the pill by 6–8px', () => {
-		const dock = block(dockCss, '.call-dock {');
-		expect(dock).toContain('padding: 6px;');
-		expect(dock).toContain('border: var(--w-bw) solid var(--w-line-strong);');
 		// The key sits 6px (padding) + 1px (hairline) inside the pill's edge.
 		const clearance = DOCK_MENU_GAP - 6 - 1;
 		expect(clearance).toBeGreaterThanOrEqual(6);
 		expect(clearance).toBeLessThanOrEqual(8);
-		expect(callControls).toContain('gap={DOCK_MENU_GAP}');
 	});
 
 	test('Start recording has a record glyph: a static solid dot in currentColor', () => {

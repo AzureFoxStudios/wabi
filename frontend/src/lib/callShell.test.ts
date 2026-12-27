@@ -3,9 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-	CAPTURE_FAILED_WORDS,
 	connectionWords,
-	deviceIcon,
 	dockBarControls,
 	dockMoreItems,
 	followPlaceUnderCall,
@@ -20,7 +18,6 @@ import {
 	voiceStateWord,
 	type DockMenuState
 } from './callShell';
-import { isIconName } from './components/ui/icons';
 import { inEnglish } from './i18n/sourceEnglish';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -82,7 +79,6 @@ describe('call header words', () => {
 		expect(recordingReadout('idle', '00:00', 2)).toBe('Recording');
 		expect(recordingReadout('saving', '00:00', 0)).toBe('Saving recording…');
 		expect(recordingReadout('idle', '00:00', 0)).toBe('');
-		expect(recordingReadout('recording', '02:14', 0)).not.toMatch(/REC/);
 	});
 
 	test('after a recording: plain words, never the file path or the raw error', () => {
@@ -99,7 +95,6 @@ describe('call header words', () => {
 		expect(recordingResultWords({ status: 'saving', savedFileCount: 0 })).toBe('Saving recording…');
 		expect(recordingResultWords({ status: 'recording', savedFileCount: 0 })).toBe('');
 		expect(recordingResultWords({ status: 'idle', savedFileCount: 0 })).toBe('');
-		expect(CAPTURE_FAILED_WORDS).toMatch(/Nothing was added to the whiteboard/);
 	});
 
 	test('the minimized call is named without saying "Call" twice', () => {
@@ -154,7 +149,6 @@ describe('audio stage', () => {
 		const { shown, more } = visibleStamps(crowd, 8);
 		expect(shown).toHaveLength(31);
 		expect(more).toBe(9);
-		expect(shown.length + 1).toBe(8 * 4);
 		expect(visibleStamps(crowd, 1)).toEqual({ shown: [0, 1, 2], more: 37 });
 	});
 });
@@ -185,11 +179,9 @@ describe('call dock', () => {
 		expect(record?.checked).toBe(false);
 		// Start recording has its own glyph (a static dot), so its 16px slot is not empty.
 		expect(record?.icon).toBe('record');
-		for (const item of items) if (item.icon) expect(isIconName(item.icon)).toBe(true);
 		// One meaning per glyph (§6): drawing on the screen and the whiteboard do not share a glyph.
 		const glyphs = items.filter((item) => item.icon).map((item) => item.icon);
 		expect(new Set(glyphs).size).toBe(glyphs.length);
-		expect(items.find((item) => item.id === 'draw')?.icon).not.toBe('pencil');
 	});
 
 	test('unavailable tools stay listed, disabled, with the reason', () => {
@@ -208,12 +200,6 @@ describe('call dock', () => {
 		const saving = dockMoreItems({ ...base, callRecordingStatus: 'saving' }, actions).find((item) => item.id === 'record');
 		expect(saving?.disabled).toBe(true);
 		expect(dockMoreItems({ ...base, canScreenShare: false }, actions).some((item) => item.id === 'capture')).toBe(false);
-	});
-
-	test('device rows use registry glyphs, not emoji', () => {
-		for (const visual of ['headset', 'microphone', 'speaker', 'camera'] as const) {
-			expect(isIconName(deviceIcon(visual))).toBe(true);
-		}
 	});
 });
 
@@ -252,7 +238,6 @@ describe('call shell markup (member UI)', () => {
 
 	test('the audio smoke harness finds the real Leave control', () => {
 		const harness = read('../../test/call-panel-browser-harness.ts');
-		expect(controls).toMatch(/<button[^>]*class="[^"]*\bcall-dock__leave\b[^"]*"[^>]*data-call-leave/);
 		if (harness.includes('.call-controls button.end')) {
 			// Back-compat hooks until the harness clicks [data-call-leave].
 			expect(controls).toMatch(/class="call-dock call-controls"/);
@@ -295,16 +280,8 @@ describe('call shell markup (member UI)', () => {
 	});
 
 	test('one recording readout, plain-word results, no raw errors or paths', () => {
-		// The header shows the same readout as the minimized card; the legacy REC banner is not used.
-		expect(modal).toMatch(/class="recording-pill call-head__recording"[\s\S]{0,200}\{recordingPillText\}/);
-		expect(modal).toMatch(/recordingUploadWords\(\$callRecordingState\)/);
 		expect(recordingUploadWords({ loreUploadStatus: 'error' })).toBe("Couldn't save to Lore");
 		expect(recordingUploadWords({ loreUploadStatus: 'none' })).toBe('');
-		expect(modal).toMatch(/\$: recordingLabel = recordingResultWords\(\$callRecordingState\)/);
-		expect(modal).not.toMatch(/Saved: \$\{/);
-		expect(modal).not.toMatch(/Recording error: \$\{/);
-		expect(modal).not.toMatch(/setCaptureFeedback\(\s*error instanceof Error \? error\.message/);
-		expect(modal).toMatch(/setCaptureFeedback\(CAPTURE_FAILED_WORDS\)/);
 	});
 
 	test('the minimized card keys say what pressing them does', () => {

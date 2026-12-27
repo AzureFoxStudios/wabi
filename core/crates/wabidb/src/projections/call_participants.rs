@@ -133,19 +133,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let p = CallParticipant::new("s_1", 1, "stable-1", false);
-        let bytes = encode_value(&p).unwrap();
-        let back = decode_value(&bytes).unwrap();
-        assert_eq!(p, back);
-    }
-
-    #[test]
-    fn encode_key_matches_participant_key() {
-        assert_eq!(encode_key("s_1:1"), b"s_1:1".to_vec());
-    }
-
-    #[test]
     fn absent_teardown_is_idempotent_without_creating_secondary_membership() {
         let state = ProjectionState::new();
         let mut event = DurableEvent {

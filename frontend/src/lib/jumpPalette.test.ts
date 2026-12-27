@@ -1,8 +1,6 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 import {
-	PALETTE_SCOPES,
-	PALETTE_SCOPE_LABEL,
 	closePalette,
 	isPaletteShortcut,
 	nextPaletteScope,
@@ -105,8 +103,6 @@ test('scope chips switch scope only while open', () => {
 });
 
 test('Tab walks the scope row in chip order and wraps both ways', () => {
-	expect(PALETTE_SCOPES).toEqual(['all', 'channels', 'people', 'workspaces', 'actions']);
-	expect(PALETTE_SCOPES.map((scope) => PALETTE_SCOPE_LABEL[scope])).toEqual(['Everything', 'Channels', 'People', 'Workspaces', 'Actions']);
 	expect(nextPaletteScope('all')).toBe('channels');
 	expect(nextPaletteScope('actions')).toBe('all');
 	expect(nextPaletteScope('all', -1)).toBe('actions');

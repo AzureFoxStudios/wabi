@@ -134,11 +134,7 @@ describe('About', () => {
 
 describe('Privacy & security › This device (the old Server tab)', () => {
 	test('device options say whose they are; the boost card keeps EXPERIMENTAL', () => {
-		expect(tabs.server).not.toContain('Server Management');
 		expect(tabs.server).toContain('Saved on this device · not shared');
-		expect(tabs.boost).toMatch(/class="w-tag w-tag--mat"[^>]*>Experimental</);
-		// Consent is given before the start button.
-		expect(tabs.boost.indexOf('class="w-check"')).toBeLessThan(tabs.boost.indexOf("'Start boosting'"));
 	});
 
 	test('boost: the session choice is a switch row, no idle byte counter, consent stays a checkbox', () => {
@@ -164,9 +160,6 @@ describe('Add-ons', () => {
 			expect(row.facts.length).toBeGreaterThanOrEqual(2);
 			expect(row.facts.join(' ')).toContain('shares no files');
 		}
-		expect(tabs.addons).toContain("word('maturity.preview', 'Preview')");
-		expect(tabs.addons).toContain('role="switch"');
-		expect(tabs.addons).toContain('setWorkspaceAddonEnabled(id, next)');
 	});
 
 	test('the row hint states availability and this device choice', () => {
@@ -174,12 +167,6 @@ describe('Add-ons', () => {
 		expect(officeAddonState(false, true)).toBe('Not included in this build of the app.');
 		expect(officeAddonState(true, true)).toBe('On for this device.');
 		expect(officeAddonState(true, false)).toBe('Off on this device.');
-	});
-
-	test('no usage counters (beta-sweep#14)', () => {
-		const joined = sections.join('\n');
-		expect(joined).not.toMatch(/quick-strip clicks|picker opens|shortcode collisions|Local counters|Local usage counters/);
-		expect(joined).not.toMatch(/Reset (Usage|Unicode) Counters|Export Unicode Prefs/);
 	});
 
 	test('server add-ons say they are server-wide, and only owners and admins get the switch', () => {

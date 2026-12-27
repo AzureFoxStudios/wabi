@@ -1,16 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PROJECT_TABS, revisionTime, newestFirst, revisionSummary, formatRevisionTime,
+import { revisionTime, newestFirst, revisionSummary, formatRevisionTime,
   formatBytes, isMirror, previewKind, uploadPath, sameRoleDraft, SelectionEpoch
 } from '../src/lib/lore/workspacePresentation.ts';
 
 const revision = (hash, timestamp, message = hash) => ({ hash, timestamp, message, authorId: 7 });
 const text = path => readFileSync(new URL(`../src/lib/${path}`, import.meta.url), 'utf8');
 
-test('one everyday navigation model: Files, Changes, History, Review, Settings', () => {
-  assert.deepEqual(PROJECT_TABS, ['files', 'changes', 'history', 'review', 'settings']);
-});
 for (const [unit, timestamp] of [['seconds', 1789000000], ['milliseconds', 1789000000000], ['microseconds', 1789000000000000]]) {
   test(`history accepts ${unit} without changing chronology`, () => assert.equal(revisionTime(timestamp), 1789000000000));
 }

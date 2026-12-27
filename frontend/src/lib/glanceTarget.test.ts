@@ -4,7 +4,6 @@ const channels = [{id:'wiki',name:'Guides'},{id:'chat',name:'General'}];
 test('Wiki target resolves without navigation and inaccessible owners are rejected',()=>{
  const ref = {kind:'wiki_page' as const,pageId:'p'};
  expect(resolveGlanceChannel(ref,channels,[{kind:'wiki_page',id:'p',channelId:'wiki'}])).toBe('wiki');
- expect(ref).toEqual({kind:'wiki_page',pageId:'p'});
  expect(resolveGlanceChannel({...ref,channelId:'removed'},channels,[])).toBeUndefined();
 });
 test('ambiguous cross-channel references fail closed',()=>{

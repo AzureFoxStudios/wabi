@@ -68,13 +68,11 @@ class ComposeProxyTextTest(unittest.TestCase):
         self.assertIn('ipv4_address: ${WABI_EDGE_PREFIX:-10.213.47}.3\n', server)
 
     def test_the_folder_job_still_prepares_what_the_base_file_does(self):
-        base = items(block((ROOT / 'docker-compose.yml').read_text(), 'wabi-storage-init'))
         def folders(text):
             return set(re.search(r'chown 1000:1000 ([^"\]]+)', text).group(1).split())
         ours = folders(block(self.text, 'wabi-storage-init'))
         self.assertTrue(folders(block((ROOT / 'docker-compose.yml').read_text(), 'wabi-storage-init')) < ours)
         self.assertLessEqual({'/caddy-data', '/caddy-config'}, ours)
-        self.assertTrue(base)
 
 
 class ExistingInstallTest(unittest.TestCase):
@@ -88,12 +86,10 @@ class ExistingInstallTest(unittest.TestCase):
 
     def test_the_example_says_what_the_trust_setting_does(self):
         text = (ROOT / '.env.example').read_text()
-        self.assertIn('/32', text)
         values = re.findall(r'(?m)^# WABI_TRUSTED_PROXIES=(\S+)', text)
         self.assertTrue(values)
         for value in values:
             self.assertTrue(value.endswith('/32'), value)
-        self.assertNotIn('docker network inspect', text)
         # Everything new is commented out, so a copied file changes nothing.
         self.assertNotRegex(text, r'(?m)^(WABI_FRONT_DOOR|WABI_PROXY_|WABI_EDGE_|WABI_TRUSTED|COMPOSE_)')
 

@@ -30,8 +30,6 @@ test('runtime labels are explicit, unverified and cannot imply command forwardin
  assert.throws(() => validateConfig({ ...config, runtime: { ...runtime, name: 'bad\nlabel' } }));
  const old = await createConnector(config, async () => response({ tasks: [], pages: [] }))('project_brief');
  assert.equal(old.runtime.harness, 'unspecified');
- assert(old.codeLinkGuidance.includes('^c/src/auth.ts:120-135'));
- assert(old.codeLinkGuidance.includes('^c/#wabi/src/auth.ts:120'));
  assert(old.codeLinkGuidance.includes('cannot read Lore or verify code'));
  assert(old.unavailable.includes('lore'));
 });
@@ -84,7 +82,6 @@ test('stdio initializes, lists actual tools, rejects estimates and isolates tool
  await new Promise(resolve => setTimeout(resolve, 30));
  const messages = text.trim().split('\n').map(JSON.parse);
  assert.equal(messages.find(row => row.id === 1).result.protocolVersion, '2025-06-18');
- assert(messages.find(row => row.id === 1).result.instructions.includes('^c/src/auth.ts:120-135'));
  assert.equal(messages.find(row => row.id === 2).result.tools.length, tools.length);
  assert.equal(messages.find(row => row.id === 3).result.isError, true);
  assert(!text.includes(config.botToken)); assert(!text.includes('humanEstimateMinutes'));

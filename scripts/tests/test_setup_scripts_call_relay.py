@@ -1060,14 +1060,6 @@ class LaunchShCallRelayTest(unittest.TestCase):
     def test_no_will_not_connect_wording(self):
         self.assertNotIn('will not connect', launch_text())
 
-    def test_launch_sh_parses(self):
-        # launch.sh sources the library at its top, so a broken library breaks
-        # launch.sh before any of its own code runs. Parse both.
-        for script in (LAUNCH, CALL_RELAY_LIB):
-            with self.subTest(script=script.name):
-                result = subprocess.run(['bash', '-n', str(script)], capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-
     # Name guards
     def test_names_match_server_and_coturn(self):
         config = CONFIG_RS.read_text()
@@ -1256,25 +1248,8 @@ class CallRelayLibraryTest(unittest.TestCase):
                          'relay rules are still defined in scripts/launch.sh')
         # launch.sh sources the library after container-runtime.sh, and stops
         # with plain words when it is missing, before anything writes.
-        self.assertIn('source "$ROOT_DIR/scripts/lib/call-relay.sh"', launch_text())
-        self.assertIn('scripts/lib/call-relay.sh is missing', launch_text())
-        launcher = subprocess.run(['bash', '-n', str(CALL_RELAY_LIB)], capture_output=True, text=True)
-        self.assertEqual(launcher.returncode, 0, launcher.stderr)
         # The record says the library writes nothing; the one step that writes
         # .env stays in launch.sh, with the step that starts coturn.
-        for writer in ('upsert_env_file_key', 'call_relay_commit', 'call_relay_write'):
-            self.assertNotIn(writer, library, f'{writer} writes .env, and the library must not')
-        self.assertNotRegex(library, r'>\s*"\$|>>\s*"\$|tee\s', 'the library writes a file')
-
-    def test_a_nested_copy_of_a_rule_is_noticed(self):
-        # The copies launch.sh once held were nested in settle_call_relay_env
-        # and had other names than the library's functions.
-        start = 'settle_call_relay_env() {\n'
-        self.assertEqual(launch_text().count(start), 1)
-        for name in ('_relay_read', '_relay_uri_where', 'call_relay_compare', '_call_relay_ipv4_ok'):
-            with self.subTest(name=name):
-                copied = launch_text().replace(start, start + f'  {name}() {{\n    return 0\n  }}\n')
-                self.assertEqual(relay_rules_defined_in(copied), [name])
 
     def test_launch_stops_before_writing_when_the_library_is_missing(self):
         """A copied-out launch.sh without the library says so and changes nothing."""

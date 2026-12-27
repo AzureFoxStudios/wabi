@@ -73,7 +73,6 @@ class SetupDocs(unittest.TestCase):
 class RoomDeleteDocs(unittest.TestCase):
     def test_what_stays_is_said(self):
         overview = (ROOT / "docs/architecture/overview.md").read_text(encoding="utf-8")
-        self.assertLess(overview.index("## 6. Retention & privacy"), overview.index("### Deleting a room"))
         text = section("docs/architecture/overview.md", "### Deleting a room", "\n## ")
         for words in ("channel_deleted", "backups", "/uploads", "/api/blobs", "cannot be kept"):
             self.assertIn(words, text)

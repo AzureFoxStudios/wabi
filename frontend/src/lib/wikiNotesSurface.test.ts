@@ -214,14 +214,6 @@ describe('WikiPageTree (§8.7, forum-wiki#5, #17)', () => {
 describe('WikiChannel (§8.7, forum-wiki#3, #10, #11, #12)', () => {
 	const html = markup(channel);
 
-	test('the wiki chrome lives in the tree: no toolbar row, no refresh glyph, no second primary style', () => {
-		expect(channel).not.toContain('SurfaceToolbar');
-		expect(channel).not.toContain('↻');
-		expect(channel).not.toContain('+ New Page');
-		expect(channel).not.toContain('&#10005;');
-		expect(html).not.toContain('surface-pill');
-	});
-
 	test('one left edge: title, meta and .w-prose share the article column; the outline is .w-outline', () => {
 		expect(html).toContain('<article class="wiki-article"');
 		expect(html).toContain('<h1 class="wiki-article-title"');

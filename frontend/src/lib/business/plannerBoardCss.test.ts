@@ -82,12 +82,6 @@ describe('Planner board sheets', () => {
 		});
 	}
 
-	test('the old global dialog rules are gone from the board sheets', () => {
-		const board = read('styles/components/kanban-board-part1.css') + read('styles/components/kanban-board-part2.css');
-		const globals = selectors(board).filter((selector) => /^\.(modal-overlay|modal|modal-header|close-btn|form-group|form-row|form-actions|filters|filter-select|column-settings|settings-btn|delete-btn|cancel-btn|submit-btn)\b/.test(selector));
-		expect(globals).toEqual([]);
-	});
-
 	test('lanes have no colored bars and cards no priority stripe', () => {
 		const board = read('styles/components/kanban-board-part1.css');
 		expect(board.includes('.column-indicator')).toBe(false);

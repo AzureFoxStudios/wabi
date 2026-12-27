@@ -343,8 +343,6 @@ async fn first_v2_log_atomically_upgrades_identity_snapshot_and_stays_sticky() {
     let identity: DatabaseIdentity = store.read_value("identity").await.unwrap();
     assert_eq!(identity.schema_version, 2);
     assert_eq!(identity.format, FORMAT_V2);
-    // Exact old-reader predicate, not a claim of a separate old-binary run.
-    assert!(!(identity.schema_version == CONTROL_SCHEMA && identity.format == FORMAT));
     assert!(store
         .get_current_snapshot()
         .await

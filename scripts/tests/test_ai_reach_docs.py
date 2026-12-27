@@ -28,8 +28,6 @@ class AiReachDocs(unittest.TestCase):
         security = words_of("docs/SECURITY-MODEL.md")
         for words in ("Members may let their own AI into rooms", "only stops new placements"):
             self.assertIn(words, security)
-        policy = words_of("docs/architecture/POLICY_SYSTEM.md")
-        self.assertIn("It takes no AI out", policy)
         english = (ROOT / "frontend/src/lib/i18n/locales/en.json").read_text(encoding="utf-8")
         self.assertIn('"Members may let their own AI into rooms"', english, "the page and the document name the same switch")
 

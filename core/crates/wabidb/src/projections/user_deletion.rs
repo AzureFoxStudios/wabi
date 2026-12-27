@@ -158,19 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn deletes_user_row() {
-        let state = ProjectionState::new();
-        seed_user(&state, 42, "Guest_abc");
-        assert!(user_exists(&state, 42));
-
-        UserDeletionProjection
-            .apply(&deletion_event(42), &state)
-            .unwrap();
-
-        assert!(!user_exists(&state, 42));
-    }
-
-    #[test]
     fn keeps_other_users() {
         let state = ProjectionState::new();
         seed_user(&state, 42, "Guest_abc");

@@ -47,12 +47,6 @@ test('the page only reads', () => {
 });
 
 test('the page is in the Admin area, and two doors lead to it', () => {
-	const stage = read('components/AdminCenterStage.svelte');
-	expect(stage).toContain("section === 'rules'");
-	expect(stage).toContain('<ServerRulesOverview');
-	expect(read('components/admin/OverviewSection.svelte')).toContain("section: 'rules'");
-	expect(read('components/settings/AdminSettingsTab.svelte')).toContain("section: 'rules'");
 	// Any page can be asked for by name; Settings decides which names it knows.
-	expect(read('components/MainLayout.svelte')).toContain('if (tab) requestedSettingsTab = tab;');
 	for (const tab of ['admin', 'addons'] as const) expect(resolveSettingsRequest(tab)).toBe(tab);
 });

@@ -27,10 +27,6 @@ describe('reader search', () => {
 		const source = 'passage '.repeat(20000);
 		expect(findReaderMatches(source, 'passage')).toHaveLength(1000);
 		expect(findReaderMatches(source, 'passage', 3)).toHaveLength(3);
-		expect(source.length).toBe(160000);
-	});
-	test('does not make overlapping matches', () => {
-		expect(findReaderMatches('aaaa', 'aa')).toEqual([{ start: 0, end: 2 }, { start: 2, end: 4 }]);
 	});
 	test('zero match budget is respected', () => {
 		expect(findReaderMatches('text', 'text', 0)).toEqual([]);

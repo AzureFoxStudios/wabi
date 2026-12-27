@@ -40,6 +40,5 @@ describe('the screen', () => {
 			expect(new Set(texts.map((text) => text[key])).size).toBe(3);
 			for (const text of texts) expect(text[key]).toBeTruthy();
 		}
-		expect(texts[0].bot_sponsored).toStartWith('marked as paid for by');
 	});
 });

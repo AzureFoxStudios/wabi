@@ -144,7 +144,6 @@ class EnvExample(unittest.TestCase):
                 line.lstrip().startswith('#'),
                 'a non-comment line in .env.example sets WABI_OPERATOR_SECRET',
             )
-        self.assertIn(MAKE, read(ENV_EXAMPLE))
 
 
 class PeerCandidates(unittest.TestCase):

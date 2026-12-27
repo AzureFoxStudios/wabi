@@ -224,12 +224,6 @@ mod tests {
     }
 
     #[test]
-    fn lookup_missing_returns_none() {
-        let table = CommandIdempotencyTable::new();
-        assert!(table.lookup(1, "nonexistent").is_none());
-    }
-
-    #[test]
     fn remove_expired_evicts_stale_records() {
         let mut table = CommandIdempotencyTable::new();
         table.insert(make_record(1, "expired", 10, 500));

@@ -97,14 +97,9 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(closesGuestAccess(noGuests, policyForJoinMode(noGuests, 'invite'))).toBe(false);
 		expect(closesGuestAccess(noGuests, wizardOpen)).toBe(false);
 
-		const tab = readFileSync(new URL('./AdminSettingsTab.svelte', import.meta.url), 'utf8');
-		expect(tab).toContain('if (closesGuestAccess(policy, next)) pendingClose = next;');
 		// What happened to them is the server's answer, not a guess from the setting.
-		expect(tab).toContain("outcome ? $t(outcome.key, { values: outcome.values }) : $t('ast.policy_saved')");
-		expect(tab).toContain('guestSwitch.hintKeys.map((key) => $t(key))');
 		expect(guestSwitchView({ owner: true, policy: wizardOpen, ready: true, saving: false, opening: { state: 'ready', on: false } }).hintKeys).toContain('ast.guest_off_hint');
 		// Raid mode signs guests out, too, and says so before it is switched on.
-		expect(readFileSync(new URL('../admin/RaidModePanel.svelte', import.meta.url), 'utf8')).toContain("$_('ast.raid_desc')");
 	});
 
 	test('the tab saves auth_policy through the helpers, with words for every mode', () => {

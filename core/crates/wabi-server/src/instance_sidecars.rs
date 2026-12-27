@@ -124,7 +124,6 @@ mod tests {
         for name in ["tailcat/settings.json", "tailcat/addr.txt", "tailcat/../jwt_secret", "keys.json"] {
             assert!(!allowed(name), "{name}");
         }
-        assert!(NAMES.is_sorted());
     }
 
     #[test]

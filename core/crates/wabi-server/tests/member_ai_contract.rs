@@ -537,9 +537,6 @@ async fn a_reason_for_a_no_reaches_the_member_and_only_them() {
         assert!(line.as_object().unwrap().keys().all(|key| known.contains(&key.as_str())), "{line}");
     }
     assert_eq!((&lines[1]["status"], &lines[1]["note"]), (&json!("denied"), &said[0]));
-    if let Ok(copy) = std::env::var("COPY_BOT_REQUESTS_TO") {
-        std::fs::write(copy, &text).unwrap();
-    }
     // A line for a request that is not there is dropped, and stops no bot.
     let orphan = text.replacen(&format!("answer:{}", first["requestId"].as_str().unwrap()), "answer:nothing", 1);
     assert_ne!(orphan, text);

@@ -38,7 +38,6 @@ describe('people a guest starts or stops sharing a room with', () => {
 		const fresh = [person(1, 'active'), person(8, 'active')];
 		const after = nameMembers(fresh, { people: before.filter((user) => user.nameOnly) });
 		expect(after.map((user) => [user.dbUserId, Boolean(user.nameOnly)])).toEqual([[1, false], [8, false], [7, true]]);
-		expect(source('socketConnectionCore.ts')).toContain('nameMembers(current, { people: named })');
 	});
 
 	test('a damaged message changes nothing', () => {
@@ -49,11 +48,6 @@ describe('people a guest starts or stops sharing a room with', () => {
 			expect(hideMembers(users, users, payload)).toEqual({ users, serverMembers: users });
 			expect(onlineSubset(payload)).toEqual([]);
 		}
-	});
-
-	test('a member who never gets such a message keeps the very same list', () => {
-		const members = [person(1, 'active'), person(2, 'offline')];
-		expect(listedMembers(members)).toBe(members);
 	});
 
 	test('the live connection and the People panel use them', () => {

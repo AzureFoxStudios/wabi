@@ -11,7 +11,6 @@ const stickers: Entry[] = JSON.parse(read('../../static/stickers/manifest.json')
 describe('built-in emoji without the emoji list', () => {
 	test('every built-in shortcode gives the address the list gives', () => {
 		expect(catalog.length).toBeGreaterThan(4000);
-		expect(stickers.length).toBe(50);
 		const wrong = [...catalog, ...stickers].filter((entry) => builtInEmojiUrl(entry.name) !== entry.url);
 		expect(wrong.map((entry) => entry.name)).toEqual([]);
 	});

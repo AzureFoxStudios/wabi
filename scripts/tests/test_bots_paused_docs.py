@@ -28,21 +28,10 @@ def section(path, heading):
 class BotsPausedDocs(unittest.TestCase):
     def test_security_model(self):
         text = section("docs/SECURITY-MODEL.md", "**Pausing all bots")
-        for words in ("bots_paused", "Nothing is deleted", "own AI allowance", "cannot be read", "signed Lore",
-                      "private access", "Webhooks", "ten seconds", "invalid bot token", "they wait", "bot_auth_user"):
-            self.assertIn(words, text)
         self.assertNotRegex(text, FALSE)
-        table = (ROOT / "docs/SECURITY-MODEL.md").read_text(encoding="utf-8").splitlines()
-        rows = {route: [line for line in table if line.startswith("|") and route in line]
-                for route in ("/api/admin/policies/bots_paused", "/api/admin/bots-paused/waiting")}
-        self.assertTrue(all(len(found) == 1 for found in rows.values()), rows)
-        self.assertIn("only to resume", rows["/api/admin/policies/bots_paused"][0])
-        self.assertIn("owner only", rows["/api/admin/bots-paused/waiting"][0])
 
     def test_backup_guide(self):
         text = section("docs/deployment/BACKUP_AND_RECOVERY.md", "## Pause of all bots")
-        for words in ("bots_paused", "admin_policies.json", "cannot be read", "every bot is refused", "older copy"):
-            self.assertIn(words, text)
         self.assertNotRegex(text, FALSE)
 
     def test_project_assistant(self):

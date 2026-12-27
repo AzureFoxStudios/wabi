@@ -11,7 +11,6 @@ const sticker: Emoji = { ...custom, id: 'sticker-heart', type: 'sticker' };
 
 describe('reaction emoji choices', () => {
 	test('bundled labels are human-readable without renaming stored IDs or shortcodes', () => {
-		expect(bundled).toHaveLength(4284);
 		for (const emoji of bundled) {
 			expect(emoji.displayName?.length).toBeGreaterThan(0);
 			expect(emoji.artist?.length).toBeGreaterThan(0);

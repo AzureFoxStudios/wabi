@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import JSZip from 'jszip';
 import { buildDocxParts, markdownToDocx } from './docxExport';
 import { docxToMarkdown } from './docxImport';
-import { elements, firstElement, parseXml, textOf } from './xml';
+import { elements, parseXml } from './xml';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const buffer = async (blob: Blob) => blob.arrayBuffer();
@@ -176,5 +176,4 @@ test('an empty document says so rather than importing nothing silently', async (
 	const result = await docxToMarkdown(await makeDocx({ 'word/document.xml': doc('') }));
 	expect(result.markdown).toBe('');
 	expect(result.warnings).toContain('No text was found in this document.');
-	void firstElement; void textOf;
 });

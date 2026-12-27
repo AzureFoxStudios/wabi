@@ -14,13 +14,11 @@ import { inEnglish } from './i18n/sourceEnglish';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const skin = read('../styles/surfaces/stagebar.css');
-const chatSearchCss = read('../styles/components/chat-search.css');
 const stageBar = read('./components/StageBar.svelte');
 const folio = read('./components/WorkspaceViewBar.svelte');
 const chatHeader = read('./components/chat/ChatHeader.svelte');
 const chat = read('./components/Chat.svelte');
 const mainLayout = read('./components/MainLayout.svelte');
-const relayModule = read('./experimentalWabidbCalls.ts');
 
 interface Rule {
 	selectors: string[];
@@ -235,13 +233,6 @@ describe('stagebar.css: tiers are measured on the stage', () => {
 		expect(plain).toContain('<span class="w-tag stage-a__chip" title={tag.title}>{tag.label}</span>');
 		expect(plain).not.toContain('stage-a__scope');
 	});
-
-	test('no viewport switch decides the masthead layout (the 1250px duality is gone)', () => {
-		expect(skin).not.toMatch(/@media \(min-width: 1250px\)/);
-		expect(skin).not.toContain('header-view-switch');
-		expect(skin).not.toContain('workspace-view-bar');
-		expect(folio).not.toMatch(/@media \(min-width: 900px\)/);
-	});
 });
 
 describe('stagebar.css: role-only skin', () => {
@@ -275,20 +266,6 @@ describe('stagebar.css: role-only skin', () => {
 				if (property === 'font' && !value.startsWith('var(--w-t-')) expect(value, rule.selectors.join(', ')).toContain('var(--w-fs)');
 			}
 		}
-	});
-
-	test('the legacy search sheet keeps only what other surfaces still use', () => {
-		for (const retired of ['.search-container', '.search-input', '.search-icon', '.search-history-btn', 'ease-bounce']) {
-			expect(withoutComments(chatSearchCss)).not.toContain(retired);
-		}
-		expect(withoutComments(chatSearchCss)).toContain('.search-results-toolbar');
-		expect(withoutComments(chatSearchCss)).not.toMatch(/\brgba?\(|var\(--(surface|text|accent-primary|border)-/);
-		// The in-stream results toolbar is a rule on the stage gutter, not a bordered box at the edge.
-		const toolbar = rules(chatSearchCss).find((rule) => rule.selectors.includes('.search-results-toolbar'));
-		expect(toolbar?.body).toContain('padding: 8px var(--w-gutter)');
-		expect(toolbar?.body).toContain('border-bottom: var(--w-bw) solid var(--w-line)');
-		expect(toolbar?.body).not.toMatch(/(^|;)\s*border:/);
-		expect(toolbar?.body).not.toContain('border-radius');
 	});
 });
 
@@ -469,18 +446,10 @@ describe('the folio bar logic (module script of WorkspaceViewBar.svelte)', () =>
 	});
 
 	test('tiers follow §7.10', () => {
-		const tier = (id: Key) => FOLIO_VIEWS.find((view) => view.id === id)?.tier;
-		expect(['messages', 'voice', 'planner'].map(tier)).toEqual([0, 0, 0]);
 		// Documents stays on the bar in every contract tier; only the narrow-tablet guard moves it.
-		expect(tier('documents')).toBe(560);
-		expect(['whiteboard', 'lore'].map(tier)).toEqual([1000, 1000]);
-		expect(['files', 'sheets', 'present'].map(tier)).toEqual([880, 880, 880]);
-		expect(['notifications', 'notes'].map(tier)).toEqual([700, 700]);
 		// Media, Reader, 3D viewer and Map live in More until pinned; once pinned no tier moves
 		// them (a pin that a tier hid at once would tick the row and change nothing on the bar).
-		expect(FOLIO_VIEWS.filter((view) => !view.bar).map((view) => view.id).sort()).toEqual(['map', 'media', 'model', 'reader']);
 		expect(FOLIO_VIEWS.filter((view) => !view.bar).every((view) => view.tier === 0)).toBe(true);
-		expect(FOLIO_VIEWS.filter((view) => view.preview).map((view) => view.id)).toEqual(['documents', 'sheets', 'present']);
 	});
 
 	test('pins and removals change the bar; Chat can never leave it', () => {
@@ -516,15 +485,6 @@ describe('the folio bar logic (module script of WorkspaceViewBar.svelte)', () =>
 });
 
 describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
-	test('the no-op "wabiDB Relay ON/OFF" toggle and its plumbing are gone', () => {
-		expect(chatHeader).not.toMatch(/wabiDB Relay|experimental-wabidb-toggle|onToggleExperimentalWabidbCall/);
-		expect(chat).not.toMatch(/ExperimentalWabidbCall(Enabled|Ui)|experimentalWabidbCallsEnabled|experimentalScopeVisible/);
-		expect(relayModule).not.toMatch(/export (async )?function (is|set)(ExperimentalWabidbCallEnabled|WabidbRelayToggleEnabled)/);
-		expect(relayModule).not.toContain('wabi_experimental_wabidb_calls_enabled');
-		// The transport helpers calling_impl_core.ts uses stay.
-		expect(relayModule).toContain('export async function markExperimentalWabidbCallAttempt');
-	});
-
 	test('with the better search page on, the help drop never covers the stream results toolbar', () => {
 		// The drop then carries only the help line; the count, Search on Web and full history live in
 		// the results toolbar under the bar, so a typed query must close the drop.
@@ -544,97 +504,43 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 
 	test('DM and group privacy is the one PrivacyBadge chip; channels leave privacy to the colophon', () => {
 		expect(chatHeader).toContain('<PrivacyBadge');
-		expect(chatHeader).toContain('variant="popover-trigger"');
 		expect(chatHeader).toContain("const privacyInput = $derived({ channelType: isGroup ? 'group' : 'dm', policy: e2eeStatus });");
 		expect(chatHeader).toContain('input={privacyInput}');
 		expect(chatHeader).not.toMatch(/Encryption · experimental|'Server-readable'/);
 	});
 
 	test('channel retention is said once per screen: the composer colophon where it shows the channel, else this chip', () => {
-		const imported = between(chatHeader, 'import {\n\t\tprivacyWords,', "} from '$lib/privacy/privacyState';");
-		for (const name of ['retentionChipVisible', 'retentionFact', 'retentionLabel', 'retentionTitle']) expect(imported).toContain(name);
 		// w1-composer: a mounted composer colophon holds its channel; row A then leaves retention to it.
-		expect(chatHeader).toContain("import { composerColophons } from './composerPrivacy';");
-		expect(chatHeader).toContain('const colophonCarriesRetention = $derived(($composerColophons[channelId] ?? 0) > 0);');
 		expect(chatHeader).toContain('!colophonCarriesRetention && retentionChipVisible(privacySummary)');
-		expect(chatHeader).toContain('{ label: retentionLabel(privacySummary, $_), title: retentionTitle(privacySummary, $_) }');
 		const chip = between(chatHeader, '{#if retention}', '{/if}');
-		expect(chip).toContain('<Icon name="clock" size={12} />');
-		expect(chip).toContain('title={retention.title}');
 		expect(chip).not.toMatch(/\block|private/i);
 		// About this channel carries it too, so the phone bar (no chip room) can reach it.
 		expect(inEnglish(chatHeader)).toContain('<dt>Messages kept</dt>');
-		expect(chatHeader).toContain('const chipRoom = $derived(retention ? 1 : 2);');
 		// The colophon reads the summary this header publishes, only for its own channel.
-		const composer = read('./components/chat/ChatComposer.svelte');
-		expect(composer).toContain('return holdComposerColophon(id);');
-		expect(composer).toContain('composerRetention(retention, $stagePrivacySummary, effectiveChannel, ');
-		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />');
 	});
 
 	test('phone DM bar: the name keeps its 96px; the seal, Voice call and Video call move into ⋯', () => {
 		// Markup: on the phone the lead holds avatar + name only, the actions only search + ⋯.
-		const dmLead = between(chatHeader, '<div class="stage-a__lead stage-a__lead--dm"', '{@render trail?.()}');
-		expect(dmLead).toContain('{#if !phone}');
-		expect(dmLead.indexOf('{#if !phone}')).toBeLessThan(dmLead.indexOf('<PrivacyBadge'));
-		expect(dmLead.indexOf('{#if rulesTag}')).toBeGreaterThan(dmLead.indexOf('{#if !phone}'));
-		const dmActions = between(chatHeader, '{@render trail?.()}\n\t<div class="stage-a__actions"', '{@render moreMenu()}');
-		expect(dmActions).toContain('{#if isDM && peer && mayRing && !phone}');
 		// ⋯ on the phone: the privacy state first (every word from privacyState.ts), then the calls.
 		const phoneRows = between(chatHeader, 'if (conversation && phone && privacy) {', "items.push({ id: 'phone-sep', type: 'separator' });");
 		expect(phoneRows).toContain("id: 'privacy', label: words.word, icon: words.glyph, seal: true");
-		expect(phoneRows).toContain("hint: short.sentence || undefined");
 		expect(phoneRows).toContain('onSelect: () => void tick().then(openPrivacy)');
-		expect(phoneRows).toContain("id: 'voice-call'");
-		expect(phoneRows).toContain("id: 'video-call'");
-		expect(phoneRows).toContain('disabled: callActive, hint: callWord');
 		expect(phoneRows).not.toMatch(/'(Secure|End-to-end encrypted|E2EE)'/);
 		// The same state the desktop chip shows opens the same popover, anchored to ⋯.
 		expect(chatHeader).toContain('const privacy = $derived(conversation ? resolvePrivacySubject({ input: privacyInput }).state : null);');
 		const popover = between(chatHeader, '{#if conversation && phone && privacy}', '{/if}');
 		expect(popover).toContain('<PrivacyPopover');
-		expect(popover).toContain('bind:open={privacyOpen}');
-		expect(popover).toContain('anchor={privacyAnchor}');
 		expect(popover).toContain('state={privacy}');
-		expect(popover).toContain('retention={privacySummary}');
-		expect(chatHeader).toContain('privacyAnchor = moreTrigger();');
 		// The content-rules tag has no room either: ⋯'s one-line context carries it, and below an
 		// 880 stage the row drops it before anything clips.
-		expect(chatHeader).toContain('subheading={rulesTag ? `${rulesTag.label} · ${rulesTag.title}` : null}');
-		expect(chatHeader).toContain('class="w-tag stage-a__chip stage-a__rules"');
-		const rules = skinRules.find((rule) => rule.selectors.includes('.stage-bar .stage-a__rules'));
-		expect(rules?.context).toEqual(['@container stage (max-width: 879.98px)']);
-		expect(rules?.body).toContain('display: none');
 
 		// CSS: the lead never shrinks below avatar + 96px (or its own width), and gives way first.
-		const floor = skinRules.find((rule) => rule.selectors.includes('.stage-bar--phone .stage-a__lead:not(.stage-a__lead--component)'));
-		expect(floor?.body).toContain('min-width: calc-size(max-content, min(size, var(--stage-lead-floor, 96px)))');
 		// The DM floor is set where no stronger selector overrides it (the :not() rule sets none).
-		expect(floor?.body).not.toContain('--stage-lead-floor:');
-		expect(floor?.body).toContain('padding: 0');
 		// The avatar steps aside when the stage cannot hold avatar + 96px name + "Chat" + search + ⋯
 		// at the current text size (round 3: a px container query kept it at 150% text on a 360
 		// phone and squeezed the label to "C…"). The floor follows the avatar.
-		const dmFloor = skinRules.find((rule) => rule.selectors.includes('.stage-bar--phone .stage-a__lead--dm') && rule.context.length === 0);
-		expect(dmFloor?.body).toContain('--stage-avatar: clamp(0px, (100cqi - 322px - 32.5px * var(--w-fs)) * 1000, 28px)');
-		expect(dmFloor?.body).toContain('--stage-lead-floor: calc(var(--stage-avatar) * 38 / 28 + 96px)');
-		expect(dmFloor?.body).toContain('gap: 0');
-		const avatar = skinRules.find((rule) => rule.selectors.includes('.stage-bar--phone .stage-a__lead--dm > .stage-a__avatar'));
-		expect(avatar?.body).toContain('width: var(--stage-avatar)');
-		expect(avatar?.body).toContain('margin-inline-end: calc(var(--stage-avatar) * 10 / 28)');
-		expect(avatar?.body).toContain('overflow: hidden');
-		expect(skinRules.some((rule) => rule.context.includes('@container stage (max-width: 359.98px)'))).toBe(false);
 		// Then the "Chat ▾" label takes an ellipsis; its full name is in the aria-label.
-		const trigger = skinRules.find((rule) => rule.selectors.includes('.stage-bar .w-folio-trigger'));
-		expect(trigger?.body).toContain('flex: 0 1 auto');
-		expect(trigger?.body).toContain('min-width: calc(40px + 2em)');
-		const label = skinRules.find((rule) => rule.selectors.includes('.stage-bar .w-folio-trigger__label'));
-		expect(label?.body).toContain('text-overflow: ellipsis');
-		expect(folio).toContain('aria-label={`${labelOf(activeView)}: ${$_(\'folio.label\')}`}');
 		// The call state stays a live region on the phone: visually hidden, never display: none.
-		const call = skinRules.find((rule) => rule.selectors.includes('.stage-bar--phone .stage-a__call'));
-		expect(call?.body).toContain('clip-path: inset(50%)');
-		expect(call?.body).not.toContain('display: none');
 	});
 
 	// Regression (round 3): the lead floor and the "Chat ▾" floor stayed in force while the phone

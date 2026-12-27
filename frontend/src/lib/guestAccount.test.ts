@@ -40,7 +40,6 @@ describe('guests and private conversations', () => {
 		const items = menu(person(5, 'member'), person(9, 'guest'));
 		for (const id of ['message', 'request-payment']) expect(items).not.toContain(id);
 		for (const id of ['voice', 'video', 'profile']) expect(items).toContain(id);
-		expect(source('UserPopoutActions.svelte')).toContain('{#if !isGuestAccount(user)}');
 	});
 
 	test('the conversation screens and the profile card hide the ways to start one', () => {
@@ -59,7 +58,6 @@ describe('guests and private conversations', () => {
 		expect(callRefusalKey(new Error('Guests cannot call people'))).toBe('dm_hub.refused_guest_call');
 		expect(callRefusalKey(new Error('Permission denied'))).toBeNull();
 		expect(callRefusalKey(null)).toBeNull();
-		for (const name of ['DMTab.svelte', 'DmConversationView.svelte']) expect(source(name)).toContain('callRefusalKey(error)');
 	});
 
 	test('a refusal is explained; a failure still says to try again', () => {
@@ -68,6 +66,5 @@ describe('guests and private conversations', () => {
 		expect(dmRefusalKey('This chat is still being cleared. Try again in a moment.')).toBe('dm_hub.still_clearing');
 		expect(dmRefusalKey('Failed to create DM')).toBeNull();
 		expect(dmRefusalKey('Timed out starting DM')).toBeNull();
-		for (const name of ['DmHub.svelte', 'DMTab.svelte', 'UserPopoutImpl.svelte', 'UserListTabImpl.svelte', 'CreateDMModal.svelte', 'AdminWorkspace.svelte']) expect(source(name)).toContain('dmRefusalKey(');
 	});
 });

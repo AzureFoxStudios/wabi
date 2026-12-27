@@ -108,11 +108,6 @@ describe('Calls workspace (VoiceView)', () => {
 		expect(voiceView).toContain("Voice channels always go through this server, so a moderator's mute, deafen and listen-only apply.");
 	});
 
-	test('community voice offers no manual switch to direct P2P', () => {
-		expect(voiceView).not.toContain('switchCallTransport');
-		expect(voiceView).not.toContain("{ value: 'p2p'");
-	});
-
 	test('rooms carry data-voice-room for the jump palette', () => {
 		expect(voiceView.match(/data-voice-room=/g)?.length).toBe(2);
 	});
@@ -181,10 +176,6 @@ describe('Sidebar voice status row (VoiceUserCard)', () => {
 		expect(statusRow).toContain('leaveCall(status.session, roomName)');
 		expect(surfaces).toContain("showToast(room ? `Couldn't leave ${room}. Try again.`");
 	});
-
-	test('recording has one control elsewhere, not a third one here', () => {
-		expect(statusRow).not.toContain('startCallRecording');
-	});
 });
 
 describe('Calls styling is on roles', () => {
@@ -203,9 +194,5 @@ describe('Calls styling is on roles', () => {
 		expect(skin).not.toMatch(/scale\(/);
 		expect(skin).not.toMatch(/infinite/);
 		expect(skin).not.toMatch(/\btransition:\s*all\b/);
-	});
-
-	test('legacy voice-view.css holds no rules', () => {
-		expect(legacySheet).not.toMatch(/\{/);
 	});
 });

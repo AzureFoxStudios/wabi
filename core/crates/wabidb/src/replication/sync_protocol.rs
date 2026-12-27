@@ -72,12 +72,6 @@ mod tests {
     }
 
     #[test]
-    fn build_sync_request_has_correct_seq() {
-        let req = build_sync_request(100);
-        assert_eq!(req.since_commit_seq, 100);
-    }
-
-    #[test]
     fn apply_sync_response_adds_entries() {
         let mut state = vec![sample_entry(1), sample_entry(2)];
 

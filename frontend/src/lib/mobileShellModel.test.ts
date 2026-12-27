@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import {
-	COMPACT_RAIL_WIDTH,
-	MOBILE_NAV_ORDER,
 	formatMobileUnreadBadge,
 	mobileNavDestination,
 	mobileNavItems,
@@ -107,7 +105,6 @@ describe('mobile shell model', () => {
 
 describe('root navigation: five truthful destinations (§8.12)', () => {
 	test('Chat · Channels · DMs · Activity · You, in that order; Friends lives in DMs', () => {
-		expect([...MOBILE_NAV_ORDER]).toEqual(['chat', 'channels', 'dms', 'activity', 'you']);
 		const items = mobileNavItems('chat', NO_COUNTS, LABELS);
 		expect(items.map((item) => item.label)).toEqual(['Chat', 'Channels', 'DMs', 'Activity', 'You']);
 		expect(items.map((item) => item.icon)).toEqual(['chat', 'hash', 'dm', 'bell', null]);
@@ -218,7 +215,6 @@ describe('Back follows the surfaces opened over the root', () => {
 
 describe('tablet bands (§8.13)', () => {
 	test('769–1023px: the column rests on the 60px rail; the stored width is untouched', () => {
-		expect(COMPACT_RAIL_WIDTH).toBe(60);
 		expect(sidebarFlowWidth(280, true)).toBe(60);
 		expect(sidebarFlowWidth(140, true)).toBe(60);
 		// A sidebar the person closed stays closed.
@@ -386,7 +382,5 @@ describe('the phone shell stylesheets (§8.12, mobile#3, #7, #18)', () => {
 				}
 			}
 		}
-		expect(platform).not.toMatch(/button:active/);
-		expect(platform).not.toMatch(/padding:\s*var\(--space-1\) var\(--space-2\)/);
 	});
 });

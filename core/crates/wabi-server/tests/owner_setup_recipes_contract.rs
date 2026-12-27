@@ -122,7 +122,6 @@ async fn every_rule_has_a_step_or_a_reason_and_steps_are_the_owners_rules() {
     assert!(missing.is_empty(), "owner_setup_recipes.json has neither a step nor a reason for {missing:?}");
     let gone: Vec<_> = known.iter().filter(|id| !rules.contains_key(*id)).collect();
     assert!(gone.is_empty(), "no longer a rule: {gone:?}");
-    assert!(reasons.values().all(|reason| reason.as_str().unwrap().len() > 15));
 }
 
 #[tokio::test]

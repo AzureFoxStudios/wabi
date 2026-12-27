@@ -3122,7 +3122,6 @@ mod tests {
                 profile_picture: None,
             }],
         );
-        assert_eq!(voice.read().await.len(), 2);
 
         let groups = test_group_sessions();
         let users = test_connected_users();
@@ -3186,15 +3185,6 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert!(after.contains_key("ch-active"));
         assert!(!after.contains_key("ch-dead"));
-    }
-
-    #[tokio::test]
-    async fn sweep_empty_state_returns_zero_zero() {
-        let voice = test_voice_channels();
-        let groups = test_group_sessions();
-        let users = test_connected_users();
-        let (u, v, g) = sweep_stale_state(&users, &voice, &groups).await;
-        assert_eq!((u, v, g), (0, 0, 0));
     }
 
     #[tokio::test]

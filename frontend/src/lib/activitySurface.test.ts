@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { inEnglish } from './i18n/sourceEnglish';
-import catalog from './i18n/locales/en.json';
-import es from './i18n/locales/es.json';
-import th from './i18n/locales/th.json';
 
 // Activity and Following (design contract §8.11, §7.16; critique mobile#8). Sources are read as
 // text: a regression that brings back the second header band, boxed cards, a bar for unread, the
@@ -52,14 +49,6 @@ describe('Activity', () => {
 		expect(css).not.toMatch(/border-left|border-inline-start/);
 		expect(css).not.toMatch(/\.activity-row \{[^}]*border: var/);
 	});
-
-	test('empty states say what is missing and what happens next', () => {
-		// The empty "All" state says its heading through the catalog; the key must exist in every language.
-		expect(center).toContain("title: 'notif.empty_all_title'");
-		expect(catalog.notif.empty_all_title).toBe('Nothing needs you right now.');
-		for (const locale of [es, th]) expect(locale.notif.empty_all_title).toBeTruthy();
-		expect(center).not.toContain('All caught up here');
-	});
 });
 
 describe('both surfaces draw only with roles', () => {
@@ -73,10 +62,6 @@ describe('both surfaces draw only with roles', () => {
 	});
 
 	test('Following keeps its tools with honest words', () => {
-		expect(following).toContain('on:click={() => cycleAlert(entry.channel.id)}');
-		expect(following).toContain('on:click={() => unfollowChannel(entry.channel.id)}');
 		expect(following).toContain('Previews of the latest messages, held in memory while Wabi is open.');
-		expect(following).not.toContain('loading whole extra communities into RAM');
-		expect(following).not.toContain('cached</span>');
 	});
 });

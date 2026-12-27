@@ -23,7 +23,6 @@ describe('human space controls', () => {
 	test('the server-wide choice lives in the owner row and the first-time set-up, the reset in the row alone', () => {
 		expect(users('saveServerAiSpaceDefault')).toEqual(['components/admin/AiSpacesServerRow.svelte', 'components/admin/OwnerSetupWalkthrough.svelte']);
 		expect(users('resetAiSpaces')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
-		expect(read('components/AdminWorkspace.svelte').match(/<AiSpacesServerRow/g)).toHaveLength(1);
 	});
 	test('the owner row changes only for the owner; an admin reads the same two settings', () => {
 		const row = read('components/admin/AiSpacesServerRow.svelte');

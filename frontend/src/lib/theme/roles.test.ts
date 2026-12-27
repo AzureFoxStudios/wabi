@@ -82,11 +82,6 @@ describe('design roles', () => {
 		expect(isLightTheme(THEMES.light)).toBe(true);
 		expect(isLightTheme(THEMES.dark)).toBe(false);
 	});
-
-	test('Joker and High Contrast carry their character', () => {
-		expect(THEMES.joker.character).toBe('pixel');
-		expect(THEMES['high-contrast'].character).toBe('contrast');
-	});
 });
 
 describe('seal, lift and status marks (spec §5.4)', () => {

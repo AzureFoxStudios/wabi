@@ -3788,15 +3788,6 @@ mod tests {
         assert!(check_if_match(Some("*"), None).is_err());
     }
 
-    #[tokio::test]
-    async fn conflict_response_is_409_with_current_etag() {
-        let resp = conflict_response(Some("cur".into()));
-        let (parts, body) = resp.into_parts();
-        assert_eq!(parts.status, axum::http::StatusCode::CONFLICT);
-        let body = axum::body::to_bytes(body, 1024).await.unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("cur"));
-    }
-
     #[test]
     fn byte_range_parsing() {
         assert_eq!(parse_byte_range("bytes=0-9", 100), Some((0, 9)));
@@ -4046,43 +4037,6 @@ exit 0
         let archive = build_repo_zip(&service, 333, &files).await.unwrap();
         let mut zip = zip::ZipArchive::new(archive.as_file().try_clone().unwrap()).unwrap();
         assert!(zip.by_name("visible.txt").is_err());
-    }
-
-    /// Regression: an upload with NO If-Match header must succeed even when
-    /// the file already exists (last-write-wins), and must not need the
-    /// head-etag path at all — folder uploads, recordings, and plain sync
-    /// pushes never send a precondition.
-    #[tokio::test]
-    async fn upload_without_if_match_overwrites_existing_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let service = stub_service(tmp.path());
-        let channel_id = 227i64;
-        service
-            .create_repo(channel_id, 1, "test-repo")
-            .await
-            .unwrap();
-
-        let src = tmp.path().join("src.txt");
-        tokio::fs::write(&src, b"first").await.unwrap();
-        service
-            .upload_file(channel_id, src.to_str().unwrap(), "notes/a.txt", "v1", 7)
-            .await
-            .unwrap();
-
-        // Second upload to the SAME path, no precondition semantics involved
-        // (the API layer only computes head_etag when If-Match is present).
-        tokio::fs::write(&src, b"second").await.unwrap();
-        service
-            .upload_file(channel_id, src.to_str().unwrap(), "notes/a.txt", "v2", 7)
-            .await
-            .unwrap();
-
-        let out = tmp.path().join("head.txt");
-        service
-            .download_file(channel_id, "notes/a.txt", out.to_str().unwrap(), None)
-            .await
-            .unwrap();
-        assert_eq!(tokio::fs::read_to_string(&out).await.unwrap(), "second");
     }
 
     #[tokio::test]

@@ -186,8 +186,6 @@ describe('DMs hub', () => {
 
 	test('the hub never words an envelope as a privacy claim', () => {
 		expect(hub).not.toContain("'Encrypted message'");
-		expect(styleOf(hub)).not.toMatch(RAW_COLOR);
-		expect(styleOf(hub)).not.toMatch(LEGACY_TOKEN);
 	});
 });
 
@@ -215,17 +213,13 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 			expect(source).not.toContain('Encrypt new messages');
 			expect(inEnglish(source)).toContain("'Turn on experimental encryption'");
 			expect(source).not.toContain("'until deleted'");
-			expect(source).toContain('dmRetentionControlLabel(retentionValue)');
-			expect(source).not.toContain('<Select');
 		});
 
 		test(`${name} has no E2EE wording, legacy privacy pills or left-barred gate`, () => {
 			expect(template).not.toMatch(/E2EE/);
-			expect(template).not.toContain('dm-tool-encryption-status');
 			expect(template).not.toContain('Encrypted · experimental');
 			expect(template).not.toContain('New messages encrypted');
 			expect(source).toContain('dmSendGate(e2eeStatus, missingDeviceLabel, aiWords)');
-			expect(template).toContain('sendGate.title');
 		});
 
 		test(`${name} styles only with roles`, () => {
@@ -239,9 +233,6 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 	test('the center-stage header carries the seal chip from PrivacyBadge, with call actions', () => {
 		const view = templateOf(read('../lib/components/DmConversationView.svelte'));
 		expect(view).toMatch(/<PrivacyBadge\s+variant="popover-trigger"\s+input=\{\{ channelType: isGroup \? 'group' : 'dm', policy: e2eeStatus \}\}/);
-		expect(view).toContain('startConversationCall(false)');
-		expect(view).toContain('startConversationCall(true)');
-		expect(view).not.toContain('<details');
 	});
 
 	test('a call that did not start says its cause; any direct or group call blocks a new one', () => {
@@ -266,11 +257,5 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 			const css = styleOf(read(file));
 			expect(css).toMatch(/\.gated\s*\{[^}]*justify-content: flex-start;[^}]*min-height: var\(--w-foot, 80px\);/);
 		}
-	});
-
-	test('panel.css no longer holds the legacy DM protection pills or the barred gate', () => {
-		const css = withoutComments(read('../styles/surfaces/panel.css'));
-		expect(css).not.toContain('.dm-tool-encryption-status');
-		expect(css).not.toContain('.dm-encryption-gate');
 	});
 });

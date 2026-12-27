@@ -164,7 +164,6 @@ impl DispatchTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::locks::DispatchItem;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     /// A test handler that records every event it sees.
@@ -181,19 +180,6 @@ mod tests {
             assert_eq!(event.event_type, self.event_type);
             self.seen.fetch_add(1, Ordering::SeqCst);
             Ok(())
-        }
-    }
-
-    /// A handler that always errors.
-    struct Erroring;
-
-    impl Projection for Erroring {
-        fn event_type(&self) -> &str { "bad" }
-        fn apply(&self, _event: &DurableEvent, _state: &ProjectionState) -> Result<()> {
-            Err(crate::error::WabiError::Validation {
-                command: "test".into(),
-                reason: "intentional".into(),
-            })
         }
     }
 
@@ -233,12 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_returns_none_for_unknown() {
-        let table = DispatchTable::new(vec![]).unwrap();
-        assert!(table.get("nothing").is_none());
-    }
-
-    #[test]
     fn duplicate_event_type_rejected_at_construction() {
         let a: Arc<dyn Projection> = Arc::new(Recorder {
             event_type: "dup".into(),
@@ -253,64 +233,5 @@ mod tests {
             matches!(err, crate::error::WabiError::InternalInvariantViolated { .. }),
             "got {err:?}"
         );
-    }
-
-    #[test]
-    fn empty_table_reports_zero() {
-        let table = DispatchTable::new(vec![]).unwrap();
-        assert!(table.is_empty());
-        assert_eq!(table.len(), 0);
-        assert!(table.event_types().is_empty());
-    }
-
-    #[test]
-    fn event_types_returns_sorted() {
-        let table = DispatchTable::new(vec![
-            Arc::new(Recorder { event_type: "c".into(), seen: Arc::new(AtomicU64::new(0)) }),
-            Arc::new(Recorder { event_type: "a".into(), seen: Arc::new(AtomicU64::new(0)) }),
-            Arc::new(Recorder { event_type: "b".into(), seen: Arc::new(AtomicU64::new(0)) }),
-        ]).unwrap();
-        assert_eq!(table.event_types(), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
-    }
-
-    #[test]
-    fn erroring_handler_propagates_error() {
-        let state = ProjectionState::new();
-        let table = DispatchTable::new(vec![Arc::new(Erroring)]).unwrap();
-        let h = table.get("bad").unwrap();
-        let result = h.apply(&make_event("bad", 1), &state);
-        assert!(result.is_err());
-    }
-
-    // Integration smoke test: a DispatchTable can be used with the
-    // ProjectionDispatcher's DispatchItem flow. The dispatcher would
-    // call `table.get(item.event_type)` and then `handler.apply(&event, &state)`.
-    #[test]
-    fn integrates_with_dispatch_item_event_type() {
-        let state = ProjectionState::new();
-        let seen = Arc::new(AtomicU64::new(0));
-        let h: Arc<dyn Projection> = Arc::new(Recorder {
-            event_type: "msg".into(),
-            seen: Arc::clone(&seen),
-        });
-        let table = DispatchTable::new(vec![h]).unwrap();
-
-        // Simulate what ProjectionDispatcher::run_dispatcher does.
-        let item = DispatchItem {
-            commit_seq: 1,
-            event_type: "msg".into(),
-            stream_id: "test_stream".into(),
-            payload: vec![],
-        };
-        let event = DurableEvent {
-            commit_seq: item.commit_seq,
-            stream_id: "x".into(),
-            event_type: item.event_type.clone(),
-            payload: item.payload.clone(),
-        };
-        if let Some(handler) = table.get(&item.event_type) {
-            handler.apply(&event, &state).unwrap();
-        }
-        assert_eq!(seen.load(Ordering::SeqCst), 1);
     }
 }

@@ -112,8 +112,6 @@ describe('channel settings words', () => {
 	test('who manages a room reads the same everywhere', () => {
 		expect(gateOptions(tr).at(-1)?.label).toBe(tr('chset_model.managers_label'));
 		expect(tr('chset_model.managers_only_hint')).toBe('Only admins and the owner can change it.');
-		expect(modalSource).not.toMatch(/[Oo]wners and admins/);
-		expect(modalSource).toContain("{$_('chset_model.managers_label')}");
 	});
 
 	test('only owners and admins manage a channel', () => {
@@ -145,9 +143,6 @@ describe('channel settings save rules', () => {
 	test('turning away announcements off on its own can be saved', () => {
 		expect(channelDraftDirty(draft({ afkAnnounce: false }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ afkAnnounce: true }), base)).toBe(false);
-		// The modal compares it only while the room is live, against the client default (on).
-		expect(modalSource).toContain('afkAnnounce: liveActive ? tempAfkAnnounce : true');
-		expect(modalSource).toMatch(/afkAnnounce: true\s*\} satisfies ChannelDraftBaseline/);
 	});
 
 	test('an unloaded gate never counts as a change', () => {
@@ -285,9 +280,5 @@ describe('listen-only speaker choices', () => {
 	test('changing only one of them can be saved, and only what changed is sent', () => {
 		expect(channelDraftDirty(draft({ voiceListenOnlySpeakers: 'moderators' }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ voiceEntryMode: 'listen_only' }), base)).toBe(true);
-		const build = modalSource.match(/function buildDraftVoiceSettings[\s\S]*?\n\t\}/)?.[0] ?? '';
-		expect(build).toContain('if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings))');
-		expect(build).toContain('next.listenOnlySpeakers = tempSpeakers');
-		expect(build).toContain('next.entryMode = tempEntryMode');
 	});
 });

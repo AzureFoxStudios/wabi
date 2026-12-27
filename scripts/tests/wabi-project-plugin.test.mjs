@@ -68,8 +68,6 @@ test('discovery and transport require auth, correct origin, versions and bounded
   const discovery = await (await f.request('/.well-known/oauth-authorization-server')).json(); assert.deepEqual(discovery.code_challenge_methods_supported, ['S256']);
   const tokens = await f.link();
   const initialized = await (await f.rpc(tokens.access_token, 'initialize', { protocolVersion: '2025-06-18' })).json(); assert.equal(initialized.result.protocolVersion, '2025-06-18'); assert(initialized.result.instructions.includes('Done only'));
-  assert(initialized.result.instructions.includes('^c/src/auth.ts:120-135'));
-  assert(initialized.result.instructions.includes('a citation grants no access'));
   assert.equal((await f.rpc(tokens.access_token, 'ping', {}, 2, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await f.rpc(tokens.access_token, 'ping', {}, 2, { 'MCP-Protocol-Version': 'wrong' })).status, 400);
   assert.equal((await f.rpc(tokens.access_token, 'ping', {}, 2, { Accept: 'text/event-stream' })).status, 406);

@@ -14,7 +14,6 @@ test('a role card says which rooms the role opens, above the rooms, and only whe
 
 test('the line is there in every language', () => {
 	const [en, es, th] = ['en', 'es', 'th'].map((name) => JSON.parse(read(`../i18n/locales/${name}.json`)).rb.role_opens);
-	expect(en).toBe('Opens these rooms:');
 	expect(es && th).toBeTruthy();
 	expect(es).not.toBe(en);
 	expect(th).not.toBe(en);

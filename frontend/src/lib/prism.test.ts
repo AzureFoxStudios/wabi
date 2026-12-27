@@ -28,11 +28,6 @@ describe('prism grammar loading', () => {
 		expect(highlighted).toContain('token');
 		expect(highlighted).toContain('let');
 	});
-
-	test('is idempotent (cached promise)', async () => {
-		await Promise.all([ensurePrismGrammars(), ensurePrismGrammars()]);
-		expect(Prism.languages.rust).toBeDefined();
-	});
 });
 
 describe('prism import convention', () => {

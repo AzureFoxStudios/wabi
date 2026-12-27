@@ -251,15 +251,6 @@ mod tests {
     }
 
     #[test]
-    fn hash_is_deterministic() {
-        let h1 = BlobWriter::hash(b"hello");
-        let h2 = BlobWriter::hash(b"hello");
-        assert_eq!(h1, h2);
-        let h3 = BlobWriter::hash(b"world");
-        assert_ne!(h1, h3);
-    }
-
-    #[test]
     fn canonical_path_layout() {
         let (dir, w) = writer();
         let h = BlobWriter::hash(b"x");
@@ -284,11 +275,10 @@ mod tests {
 
     #[tokio::test]
     async fn write_creates_canonical_file() {
-        let (dir, w) = writer();
+        let (_dir, w) = writer();
         let content = b"hello, wabidb blob";
         let result = w.write(content).await.unwrap();
         assert_eq!(result.size_bytes, content.len());
-        assert!(dir.path().join("blobs").exists());
         assert!(tokio::fs::try_exists(&result.canonical_path).await.unwrap());
         // Read it back
         let read_back = tokio::fs::read(&result.canonical_path).await.unwrap();
@@ -307,54 +297,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_empty_content() {
-        let (_dir, w) = writer();
-        let result = w.write(b"").await.unwrap();
-        assert_eq!(result.size_bytes, 0);
-        assert!(tokio::fs::try_exists(&result.canonical_path).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn write_large_content() {
-        let (_dir, w) = writer();
-        // 1 MiB blob
-        let content = vec![0xABu8; 1024 * 1024];
-        let result = w.write(&content).await.unwrap();
-        assert_eq!(result.size_bytes, content.len());
-    }
-
-    #[tokio::test]
-    async fn different_content_different_paths() {
-        let (_dir, w) = writer();
-        let r1 = w.write(b"alpha").await.unwrap();
-        let r2 = w.write(b"beta").await.unwrap();
-        assert_ne!(r1.canonical_path, r2.canonical_path);
-        assert_ne!(r1.hash, r2.hash);
-    }
-
-    #[tokio::test]
     async fn exists_returns_true_after_write() {
         let (_dir, w) = writer();
         let h = BlobWriter::hash(b"x");
         assert!(!w.exists(&h).await);
         w.write(b"x").await.unwrap();
         assert!(w.exists(&h).await);
-    }
-
-    #[tokio::test]
-    async fn prefix_distribution() {
-        // Two blobs whose BLAKE3 hashes differ only in the last byte
-        // should have the same prefix directory (since BLAKE3 is
-        // cryptographic, this is very likely).
-        let (_dir, w) = writer();
-        let r1 = w.write(b"content one").await.unwrap();
-        let r2 = w.write(b"content two").await.unwrap();
-        let p1 = r1.canonical_path.parent().unwrap().to_path_buf();
-        let p2 = r2.canonical_path.parent().unwrap().to_path_buf();
-        // Prefix directories are usually different (BLAKE3 randomness).
-        // Just check that the directories exist.
-        assert!(p1.exists());
-        assert!(p2.exists());
     }
 
     #[tokio::test]

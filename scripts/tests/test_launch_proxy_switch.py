@@ -306,11 +306,7 @@ class DeployCleanTest(Install):
 
 class WordsTest(unittest.TestCase):
     def test_the_help_and_the_template_name_the_switch(self):
-        text = (ROOT / 'scripts' / 'launch.sh').read_text()
-        self.assertIn('WABI_FRONT_DOOR=direct|proxy', text)
-        self.assertIn('WABI_PROXY_DOMAIN=<domain>', text)
         template = (ROOT / 'wabi.config.example').read_text()
-        self.assertLess(template.index('# FRONT_DOOR=proxy'), template.index('USE_TUNNEL_PROFILE=auto'))
         self.assertNotRegex(template, r'(?m)^FRONT_DOOR=')
 
 

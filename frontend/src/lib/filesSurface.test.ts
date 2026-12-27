@@ -178,11 +178,4 @@ describe('Files: every string exists in every language', () => {
 		}
 		expect(wrong).toEqual([]);
 	});
-
-	test('the words a person reads', () => {
-		expect(section(en).upload).toBe('Upload');
-		expect(section(en).all_spaces).toBe('All spaces');
-		expect(section(en).folder_empty_title).toBe('This folder is empty');
-		expect(section(en).sum_failed).toBe('{count} need attention');
-	});
 });

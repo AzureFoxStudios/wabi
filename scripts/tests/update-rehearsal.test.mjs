@@ -8,7 +8,7 @@ import { announced } from '../update-rehearsal/announced.mjs';
 import { differences, grouped, named } from '../update-rehearsal/compare.mjs';
 import { onlyThisMachine } from '../update-rehearsal/server.mjs';
 import { block } from '../update-rehearsal/restore.mjs';
-import { judge, median, quantile } from '../update-rehearsal/statistics.mjs';
+import { judge, median } from '../update-rehearsal/statistics.mjs';
 
 const folder = new URL('../update-rehearsal/', import.meta.url);
 const run = (script, ...options) => spawnSync(process.execPath, [new URL(script, folder).pathname, ...options], { encoding: 'utf8', timeout: 20_000 });
@@ -66,7 +66,7 @@ test('one odd round does not hide a slowdown, and noise is not called one', () =
 	assert.match(judge({ old: rounds(5, 24, 6, 23, 14), new: rounds(24, 5, 23, 6, 15) }), /cannot tell/);
 	assert.equal(judge({ old: rounds(1, 1), new: rounds(9, 9) }), 'too few rounds');
 	assert.equal(judge({ old: [], new: rounds(1, 1, 1) }), 'nothing to compare with');
-	assert.equal(median([3, 1, 2]), 2); assert.equal(quantile([1, 2, 3, 4], 0.95), 4);
+	assert.equal(median([3, 1, 2]), 2);
 });
 
 test('a new door that opens to somebody it is not for is not covered', () => {

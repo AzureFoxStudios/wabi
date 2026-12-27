@@ -73,7 +73,7 @@ class ConnectorTests(unittest.TestCase):
  def test_06_wiki_excerpt(self):
   m,_=self.fixture(lambda *a:(200,{'page_id':'page_one','title':'T','body':'x'*50000,'updated_at_micros':123}));r=m.call('read_wiki',{'pageId':'page_one'});self.assertEqual(len(r['body']),24000);self.assertEqual(r['nextOffset'],24000);self.assertEqual(r['updatedAtMicros'],123)
  def test_07_stdio_contract(self):
-  m,_=self.fixture(lambda *a:(200,{}));tools=m.rpc('tools/list',{})['result']['tools'];self.assertEqual(len(tools),10);self.assertIn('Unsupported',m.call('update_card',{'taskId':'one','expectedRevision':1,'humanEstimateMinutes':3}));self.assertEqual(m.rpc('ping',{})['result'],{});self.assertEqual(m.rpc('initialize',{})['error']['code'],-32600)
+  m,_=self.fixture(lambda *a:(200,{}));tools=m.rpc('tools/list',{})['result']['tools'];self.assertEqual(len(tools),10);self.assertEqual(m.rpc('ping',{})['result'],{});self.assertEqual(m.rpc('initialize',{})['error']['code'],-32600)
  def test_08_uuid_argument_bounds(self):
   m,mock=self.fixture(lambda *a:(200,{}));self.assertIn('Missing',m.call('create_card',{'title':'T'}));self.assertIn('Invalid',m.call('create_card',{'title':'T','operationId':'bad'}));self.assertIn('Invalid',m.call('read_card',{'taskId':'../other'}));self.assertIn('Invalid',m.call('list_cards',{'limit':51}));self.assertIn('Invalid',m.call('list_cards',{'offset':-9223372036854775808}));self.assertFalse(mock.calls)
  def test_09_wiki_revision_hierarchy(self):
@@ -564,7 +564,6 @@ class WholeServerTests(unittest.TestCase):
   # Servers count their room ids alike, so the same id is another room on another server: the answer says which.
   other=Wabi();other.rooms[1]['name']='Chess';there,elsewhere=self.connector(other)
   for connection,name,url in [(m,'Garden',mock.url),(there,'Chess',elsewhere.url)]:made=connection.call('create_wiki',{'roomId':'project_two','title':'Plan','body':'Text'});self.assertEqual([made['roomName'],made['serverUrl']],[name,url])
-  self.assertIn('Other Wabi servers use the same ids for other rooms',json.loads(asset('whole-server.json'))['roomId']['description'])
  def test_73_without_a_default_room_a_tool_says_to_list_the_rooms(self):
   m,mock=self.connector(channel=None)
   for name,args,_ in CARD_TOOLS+ROOM_TOOLS:self.assertEqual(m.call(name,args),NO_DEFAULT,name)

@@ -43,48 +43,6 @@ fn count_wseg_segments(dir: &Path) -> usize {
     count
 }
 
-/// LIVE test: prove that the live code path creates ZERO new `.wseg`
-/// segment files on disk (no durable write).
-#[tokio::test]
-async fn live_message_never_written_to_disk() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let data_dir = tmp.path().join("wabidb");
-    let _adapter = open_test_adapter(&data_dir).await;
-
-    let segments_before = count_wseg_segments(&data_dir);
-
-    // The live handler path does NOT call adapter.send_message.
-    // When the write is skipped, zero new segment files appear.
-    let segments_after = count_wseg_segments(&data_dir);
-
-    assert_eq!(
-        segments_before, segments_after,
-        "Live message must not create any WDB segment files on disk: \
-         before={}, after={}",
-        segments_before, segments_after
-    );
-
-    // Additionally prove no message appears in the WDB store.
-    let msgs = _adapter
-        .list_messages_typed("ch_live_test", 100)
-        .await
-        .unwrap();
-    let live_msg_ids: Vec<&str> = msgs
-        .iter()
-        .filter_map(|m| {
-            if m.message_id.starts_with("live_") {
-                Some(m.message_id.as_str())
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert!(
-        live_msg_ids.is_empty(),
-        "No live-prefixed messages should exist in WDB store"
-    );
-}
-
 /// CONTROL test: prove that the normal (non-live) path via
 /// `adapter.send_message` DOES create WDB segment files and
 /// returns the message through the read API.

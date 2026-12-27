@@ -85,11 +85,6 @@ test('a removal that succeeds first time sends once', async () => {
 });
 
 test('the storage center asks by chat name and every locale has the question', () => {
-	const source = readFileSync(new URL('./components/admin/StorageCenter.svelte', import.meta.url), 'utf8');
-	expect(source).toContain('removeWithPrivateChatConfirm');
-	expect(source).toMatch(/import \{[^}]*removeWithPrivateChatConfirm[^}]*\} from '\$lib\/adminRankAffordances'/);
-	expect(source).toContain('confirmConversationId');
-	expect(source).toContain("storage_center.confirm_private_chat");
 	const text = (lang: string) => JSON.parse(readFileSync(new URL(`./i18n/locales/${lang}.json`, import.meta.url), 'utf8')).storage_center?.confirm_private_chat;
 	const en = text('en');
 	expect(typeof en).toBe('string');

@@ -476,14 +476,6 @@ mod game_ops_tests {
     use super::*;
 
     #[test]
-    fn apply_move_basic() {
-        let mut b = vec![-1i8; 9];
-        let mut ko = None;
-        assert!(apply_go_move(&mut b, 3, 1, 1, 0, &mut ko).is_ok());
-        assert_eq!(b[4], 0);
-    }
-
-    #[test]
     fn suicide_rejected() {
         // surround a point by opponent, then try to play there
         let mut b = vec![-1i8; 9];

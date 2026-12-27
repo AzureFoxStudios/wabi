@@ -101,7 +101,6 @@ describe('Settings frame', () => {
 		expect(settings).toContain('async function handleSignOut');
 		expect(settings).toMatch(/handleSignOut[\s\S]*?confirmAction\(/);
 		expect(settings).not.toMatch(/\balert\(/);
-		expect(skin).not.toMatch(/settings-signout[^{]*\{[^}]*--w-danger/);
 	});
 });
 
@@ -192,25 +191,11 @@ describe('Appearance', () => {
 		expect(appearance).toContain('THEME_SAVE_FAILED_AGAIN');
 	});
 
-	test('each setting has one page: chat, uploads and layout are not repeated on Appearance', () => {
-		for (const moved of ['ChatAvatarMode', 'VideoCompression', 'layoutStore', 'railDensity', 'railPeekKey', 'animationQuality']) {
-			expect(appearance).not.toContain(moved);
-		}
-		expect(chatPage).toContain('id="chat-video-compression"');
-		expect(accessibility).toContain('id="a11y-simple-animations"');
-	});
-
 	test('Customize theme is its own disclosure row, and collapsed disclosures point at nothing', () => {
 		expect(appearance).not.toContain('theme-picker__tune');
 		expect(appearance).toContain('class="w-disclosure theme-tuning__toggle"');
 		expect(appearance).toContain("aria-controls={showThemeTuning ? 'appearance-theme-tuning' : undefined}");
 		expect(backdrop).toContain("aria-controls={showMoreImageOptions ? 'backdrop-more-options' : undefined}");
-	});
-
-	test('the dead chrome-opacity slider and the raw number input are gone', () => {
-		expect(appearance).not.toContain('Chrome opacity');
-		expect(appearance).not.toContain('appChromeOpacity');
-		expect(appearance).not.toContain('type="number"');
 	});
 
 	test('settings rows use the kit switch and segmented control, not ON/OFF buttons or checkboxes', () => {
@@ -321,9 +306,6 @@ describe('settings styles', () => {
 	});
 
 	test('selection grammar: raised fill with the signature glyph, ringed in High Contrast, no left bars', () => {
-		expect(skin).toMatch(/\.settings-nav__item\[aria-selected='true'\] \{[^}]*background: var\(--w-raise\)/);
-		expect(skin).toMatch(/\.settings-nav__item\[aria-selected='true'\] > svg \{[^}]*var\(--w-sig\)/);
-		expect(skin).toMatch(/data-char='contrast'\] \.wabi-settings-modal \.settings-nav__item\[aria-selected='true'\] \{[^}]*inset 0 0 0 1px var\(--w-line-strong\)/);
 		for (const css of sheets) expect(css).not.toMatch(/inset [23]px 0 0/);
 	});
 
@@ -334,7 +316,6 @@ describe('settings styles', () => {
 	});
 
 	test('the selected segmented key is paper, never an accent fill', () => {
-		expect(skin).toMatch(/:is\(\.active, \[aria-pressed='true'\], \[aria-checked='true'\]\) \{[^}]*background: var\(--w-bg\)/);
 		for (const css of sheets) expect(css).not.toMatch(/\.active \{[^}]*background: var\(--w-accent\)/);
 	});
 

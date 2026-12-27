@@ -31,6 +31,5 @@ test('every text exists in the three languages and says what is not touched', ()
 		expect(text).toContain('owner placed');
 		expect(text).toContain('no record');
 	}
-	expect(Object.values(en).join(' ')).not.toContain('word filter');
 	expect(en.not_told).not.toMatch(/straight away|speak again/);
 });

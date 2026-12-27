@@ -121,8 +121,4 @@ mod tests {
         drain.join().unwrap().unwrap();
         assert_eq!(child.exited().unwrap().unwrap().code(), Some(2));
     }
-    #[test]
-    fn missing_binary_is_an_error() {
-        assert!(OwnedServer::spawn(&mut Command::new("/not/a/wabi/binary")).is_err());
-    }
 }

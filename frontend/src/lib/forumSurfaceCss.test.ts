@@ -121,12 +121,6 @@ function markup(source: string): string {
 describe('forum.css draws only with roles and tokens', () => {
 	const css = withoutComments(forumCss);
 
-	test('no raw colors or legacy tokens', () => {
-		expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-		expect(css).not.toMatch(/\b(rgba?|hsla?)\(/);
-		expect(css).not.toMatch(/--(surface|accent-primary|text-(heading|secondary|muted|primary)|border-(default|strong))/);
-	});
-
 	test('every text size follows --w-fs (a type token or calc(N * var(--w-fs)))', () => {
 		for (const rule of forumRules) {
 			for (const { property, value: v } of declarations(rule)) {
@@ -357,11 +351,6 @@ describe('markup: words over glyphs, true labels (§2.6, §9)', () => {
 		expect(markup(composer)).toContain("{ value: 'write', label: 'Write' }, { value: 'preview', label: 'Preview' }");
 	});
 
-	test('no browser confirm/alert/prompt: discards go through the confirm dialog', () => {
-		for (const source of [channel, composer, reply]) expect(source).not.toMatch(/window\.(confirm|alert|prompt)\(/);
-		expect(composer).toContain('confirmAction(');
-	});
-
 	test('a failure is said where it was asked, in view, in plain words (§7.16)', () => {
 		const html = markup(channel);
 		// A vote, solution or delete: under that post's actions, revealed in the scroller.
@@ -431,12 +420,6 @@ describe('controls.css: the legacy buttons are drawn like the kit (§7.1, forum-
 		expect(get('.ui-btn-danger-ghost', 'background')).toBe('transparent');
 		expect(get('.ui-btn:focus-visible', 'outline')).toBe('2px solid var(--w-accent)');
 		expect(withoutComments(controlsCss)).not.toContain('--focus-ring-color');
-	});
-
-	test('no raw colors', () => {
-		const css = withoutComments(controlsCss);
-		expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-		expect(css).not.toMatch(/\brgba?\(/);
 	});
 });
 

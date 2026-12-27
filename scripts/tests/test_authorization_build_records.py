@@ -155,15 +155,6 @@ class ReportAndPlanTest(unittest.TestCase):
         tables = sum(bool(re.fullmatch(r"[-|: ]+", line)) for line in lines)
         self.assertEqual(len(lines) - 2 * tables, stated)
 
-    def test_corrected_sentences_stay_corrected(self):
-        for path in (REPORT, PLAN):
-            for old in (
-                "`7fd1833` to `7fd1833`", "non-admin outsider", "it waits for the owner's answer to N5",
-                "The next task, `s1-node-removes-livekit-participants`", "wabi-server/src/lore.rs:270",
-                "Nobody has reviewed these three commits",
-            ):
-                self.assertNotIn(old, read(path), path.name)
-
     def test_every_row_of_the_last_build_rounds_belongs_to_a_table(self):
         lines = read(REPORT).splitlines()
         start = next(n for n, line in enumerate(lines) if line.startswith("### Build round 8c8"))

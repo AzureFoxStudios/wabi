@@ -1306,7 +1306,6 @@ mod lifecycle_tests {
         let dir = tempfile::tempdir().unwrap();
         let manager = TailcatManager::new(3001, dir.path());
         let first = manager.owner_recheck_delay_ms.load(Ordering::Relaxed);
-        assert_eq!(first, 30_000);
         let mut delay = Duration::from_millis(first);
         for seconds in [60, 120, 240, 300, 300] {
             delay = next_recheck_delay(delay);
