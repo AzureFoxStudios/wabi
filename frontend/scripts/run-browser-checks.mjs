@@ -53,6 +53,7 @@ const EXCLUDED = {
 	'ai-guardrails-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
 	'paused-ai-note-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
 	'project-ai-connection-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
+	'render-look-art.mjs': { reason: 'draws the art of the themes; it is not a check of the app' },
 	'showcase-screenshots.mjs': { reason: 'takes the showcase pictures; it is not a check of the app' },
 	'theme-token-dump.mjs': { reason: 'prints theme values for a person to read; it asserts nothing' },
 	'volunteer-boosters-field.mjs': { reason: 'a field trial that needs a configuration file naming a second machine' }
