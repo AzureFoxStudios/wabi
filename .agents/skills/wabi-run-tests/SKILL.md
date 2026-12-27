@@ -25,8 +25,9 @@ The rest of this page is for a single test, a small disk and reading a failure.
 | `supply-chain` | `scripts/security/*` pin, lifecycle-script and audit gates |
 
 `.github/workflows/build.yml` adds `build-server` (static frontend build,
-`cargo test --locked --workspace`, release build, a `GET /` smoke on port 3199,
-retention and desktop-host smokes) and `frontend-checks` (`npm ci`,
+release build, a `GET /` smoke on port 3199, retention and desktop-host smokes;
+for a release tag or a run by hand also `cargo test --locked --workspace`, which
+`ci.yml` runs for everything else) and `frontend-checks` (`npm ci`,
 `bun test --isolate src/lib`, a `TZ=America/New_York` calendar test, static
 build, `scripts/pwa-production-smoke.mjs` under `xvfb-run`). `core-browser-smokes.yml`
 runs the core browser smokes by name and every other browser check through
