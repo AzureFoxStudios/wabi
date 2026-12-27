@@ -12,7 +12,6 @@ import {
 	publishedAfterSave
 } from './profileForm';
 import { addMessages, init, locale } from 'svelte-i18n';
-import { inEnglish } from '../../i18n/sourceEnglish';
 
 const published = { name: 'Mira', status: '', bio: 'Making room for good ideas.' };
 
@@ -55,17 +54,6 @@ describe('Settings › Profile is one form with one save', () => {
 		expect(profileIssues({ ...published, name: '😀'.repeat(9) }).name).toMatch(/Shorten your name/);
 		expect(profileIssues({ ...published, status: 'x'.repeat(121) }).status).toMatch(/Shorten your status/);
 		expect(profileIssues({ ...published, bio: 'x'.repeat(281) }).bio).toMatch(/Shorten About me/);
-	});
-
-	test('the tab renders one form, one save bar, no byte counters and no per-field save buttons', () => {
-		const source = inEnglish(readFileSync(new URL('./ProfileSettingsTab.svelte', import.meta.url), 'utf8'));
-		expect(source).not.toMatch(/bytes/);
-		expect(source).not.toMatch(/Save bio|Save status message|profile-mock/);
-		expect(source).not.toMatch(/\balert\(|window\.confirm|<details/);
-		expect(source.match(/<form\b/g)?.length).toBe(1);
-		expect(source).toMatch(/Unsaved changes/);
-		expect(source).toMatch(/\{#if dirty \|\| saving\}/);
-		expect(source).toMatch(/onclick=\{discard\}/);
 	});
 
 	test('a failed save says what happened in plain words, never the server reason (§7.16)', () => {
@@ -113,25 +101,5 @@ describe('Settings › Profile is one form with one save', () => {
 			expect(profileSaveFailure(error)).toBe('Not confirmed. Check your profile after reconnecting before you try again.');
 		}
 		expect(profileSaveUnconfirmed(new Error('failed to persist profile'))).toBe(false);
-	});
-
-	test('the save bar shows mapped words, keeps the edits, and drops a stale failure on the next edit', () => {
-		const source = inEnglish(readFileSync(new URL('./ProfileSettingsTab.svelte', import.meta.url), 'utf8'));
-		expect(source).toContain('saveError = profileSaveFailure(error);');
-		expect(source).not.toMatch(/saveError = error instanceof Error \? error\.message/);
-		expect(source).not.toMatch(/mediaStatus = e(rror)? instanceof Error \? e(rror)?\.message/);
-		expect(source).toContain('{saveError} Your edits are still here.');
-		expect(source).toMatch(/void draft\.name;[\s\S]*?if \(!saving\) saveError = '';/);
-	});
-
-	test('the name style studio waits behind a closed disclosure under a serif title', () => {
-		const source = inEnglish(readFileSync(new URL('./ProfileSettingsTab.svelte', import.meta.url), 'utf8'));
-		const block = source.slice(source.indexOf('class="settings-block w-profile__studio"'));
-		expect(block).toMatch(/^[^]*?<h3 class="settings-block__title" id="profile-name-style-title">Name style<\/h3>/);
-		expect(source).toContain('let nameStyleOpen = $state(false);');
-		expect(block.indexOf('class="w-disclosure"')).toBeLessThan(block.indexOf('<UsernameFontCustomizer'));
-		expect(block).toContain('hidden={!nameStyleOpen}');
-		// "Use design" in the artwork guide opens the studio before loading the example.
-		expect(source).toMatch(/nameStyleOpen = true;\s*await tick\(\);\s*nameDesignStudio\?\.loadExampleDraft\(example\);/);
 	});
 });

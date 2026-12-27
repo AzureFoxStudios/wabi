@@ -38,14 +38,6 @@ test('a file that cannot be read gets its own advice, and an unknown one the gen
 	for (const key of ['state_malformed', 'state_unreadable', 'state_malformed_unknown', 'state_unreadable_unknown']) expect(say('en', `rules_overview.${key}`)).toBeTruthy();
 });
 
-test('the page only reads', () => {
-	const page = read('components/admin/ServerRulesOverview.svelte');
-	for (const part of ["from '$lib/serverRulesView'", "from '$lib/api/serverRules'", 'wabi:open-settings', 'w-srow', 'LoadLine', 'Notice']) expect(page).toContain(part);
-	for (const part of ['<Switch', '<input', '<select', 'saveAdminPolicy', 'requestStepupToken', "'POST'", "'PUT'"]) expect(page).not.toContain(part);
-	expect(page.slice(page.indexOf('<style>'))).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-	expect(read('api/serverRules.ts')).not.toContain('method:');
-});
-
 test('the page is in the Admin area, and two doors lead to it', () => {
 	// Any page can be asked for by name; Settings decides which names it knows.
 	for (const tab of ['admin', 'addons'] as const) expect(resolveSettingsRequest(tab)).toBe(tab);

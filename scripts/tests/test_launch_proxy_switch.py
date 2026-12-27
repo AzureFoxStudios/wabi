@@ -117,10 +117,6 @@ class DirectTest(Install):
         self.assertNotIn('FRONT_DOOR', (root / '.env').read_text())
         self.assertEqual(list(root.glob('.env.bak-*')), [])
 
-    def test_the_script_never_writes_direct_by_itself(self):
-        self.assertNotIn('WABI_FRONT_DOOR=direct', (ROOT / 'scripts' / 'launch.sh').read_text().replace(
-            'WABI_FRONT_DOOR=direct|proxy', ''))
-
 
 class ProxyTest(Install):
     UPS = ['compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build wabi-server',

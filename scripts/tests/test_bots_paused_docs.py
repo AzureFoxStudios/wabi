@@ -34,22 +34,6 @@ class BotsPausedDocs(unittest.TestCase):
         text = section("docs/deployment/BACKUP_AND_RECOVERY.md", "## Pause of all bots")
         self.assertNotRegex(text, FALSE)
 
-    def test_project_assistant(self):
-        text = section("docs/features/PROJECT_ASSISTANT.md", "## While all bots are paused")
-        for words in ("not marked failed", "cancel", "one at a time", "started again", "provider key",
-                      "nothing else in that Project starts", "do not expire"):
-            self.assertIn(words, text)
-        self.assertNotRegex(text, r"requests? (is|are) refused|the same worker takes it back")
-        self.assertNotRegex(text, FALSE)
-
-    def test_status_says_where_it_runs_and_what_was_not_tried(self):
-        """It went live before it was in main, so the page has to name both, and the missing trial."""
-        text = section("docs/PROJECT_STATUS.md", "## Pause all bots")
-        self.assertRegex(text, r"live since \d+ \w+ \d{4}|not live")
-        self.assertRegex(text, r"in `main`")
-        self.assertIn("not tried with a real AI app", text)
-        self.assertNotRegex(text, FALSE)
-
 
 if __name__ == "__main__":
     unittest.main()

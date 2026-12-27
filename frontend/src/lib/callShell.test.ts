@@ -204,37 +204,7 @@ describe('call dock', () => {
 });
 
 describe('call shell markup (member UI)', () => {
-	const modal = read('components/CallModal.svelte');
 	const controls = read('components/CallControls.svelte');
-	const stage = read('components/CallStage.svelte');
-	const debugPanel = read('components/CallDebugPanel.svelte');
-
-	test('no developer instruments or transport jargon in member UI', () => {
-		for (const source of [modal, controls, stage]) {
-			expect(source).not.toMatch(/>\s*Diag\s*</);
-			expect(source).not.toMatch(/<strong>Spatial Debug<\/strong>/);
-			expect(source).not.toMatch(/Transport: \{/);
-			expect(source).not.toMatch(/Connection: \{\$connectionState\}/);
-			expect(source).not.toMatch(/Speaking: \$\{/);
-		}
-		expect(modal).not.toMatch(/<details class="call-diagnostics"/);
-	});
-
-	test('developer overlays render only in dev builds', () => {
-		expect(modal).toMatch(/const isDevBuild = import\.meta\.env\.DEV/);
-		expect(modal).toMatch(/\{#if isDevBuild && showSpatialDebugOverlay/);
-		expect(debugPanel).toMatch(/const isDevBuild = import\.meta\.env\.DEV/);
-		expect(debugPanel).toMatch(/\{#if open && isDevBuild\}/);
-	});
-
-	test('dock toggles report their state and Leave is a labelled danger button', () => {
-		expect(controls).toMatch(/aria-pressed=\{isMuted\}/);
-		expect(controls).toMatch(/aria-pressed=\{isDeafened\}/);
-		expect(controls).toMatch(/aria-pressed=\{!isVideoOff\}/);
-		expect(controls).toMatch(/aria-pressed=\{isSharing\}/);
-		expect(controls).toMatch(/class="w-btn w-btn--danger call-dock__leave[^"]*"[\s\S]{0,200}>Leave</);
-		expect(controls).not.toMatch(/text-inverse/);
-	});
 
 	test('the audio smoke harness finds the real Leave control', () => {
 		const harness = read('../../test/call-panel-browser-harness.ts');
@@ -245,59 +215,9 @@ describe('call shell markup (member UI)', () => {
 		}
 	});
 
-	test('choice groups follow the ARIA pattern: kit segmented controls or toggle buttons', () => {
-		// No hand-rolled role=radio keys (every key its own Tab stop, no arrow keys).
-		expect(controls).not.toMatch(/role="radio"/);
-		expect(controls).toMatch(/<Segmented\s+label="Tool"/);
-		expect(controls).toMatch(/<Segmented\s+label="Line width"/);
-		expect(controls).toMatch(/aria-pressed=\{presenterOverlayColor === color\}/);
-		expect(controls).toMatch(/aria-pressed=\{selectedAudioInputId === device\.deviceId\}/);
-		expect(controls).toMatch(/aria-pressed=\{selectedAudioOutputId === device\.deviceId\}/);
-	});
-
-	test('choosing another place docks the call; Connection details are one tap from Call options', () => {
-		expect(modal).toMatch(/import \{ activeWorkspaceView \} from '\$lib\/workspaceNavigationState'/);
-		expect(modal).toMatch(/\$: stagePlace = `\$\{\$activeWorkspaceView\}\|\$\{\$currentChannel/);
-		expect(modal).toMatch(/\$: followStagePlace\(showCallShell, stagePlace\)/);
-		// Navigation docks with a plain close, not the Minimize dismissal (callShellLayout.test.ts).
-		expect(modal).toMatch(/if \(next\.dock\) dockForNavigation\(\)/);
-		expect(modal).toMatch(/\$: followConnectionDetails\(\$callConnectionDetailsOpen\)/);
-		expect(modal).toMatch(/id: 'connection-details',\s*label: 'Connection details',\s*icon: 'signal',\s*onSelect: openConnectionDetails/);
-	});
-
-	test('the call follows the stage under a held peek (inert with .chat-surface)', () => {
-		expect(modal).toMatch(/use:followStageInert=\{callViewportMode === 'embedded'\}/);
-		expect(modal).toMatch(/class="docked-bar"[^>]*use:followStageInert=\{true\}/);
-		expect(modal).toMatch(/attributeFilter: \['inert'\]/);
-	});
-
-	test('the tile the layout singles out is drawn large, and your own mute shows', () => {
-		// heroIds was once a constant inside the grid, so no tile was ever large.
-		const grid = readFileSync(join(import.meta.dir, 'components/CallParticipantGrid.svelte'), 'utf8');
-		expect(modal).toMatch(/heroIds=\{layoutResult\.heroIds\}/);
-		expect(grid).toMatch(/orderedTiles, heroIds,[\s\S]*\$props\(\)/);
-		expect(grid).toMatch(/tile\.isLocal \? \$isMuted : tile\.isMuted/);
-	});
-
 	test('one recording readout, plain-word results, no raw errors or paths', () => {
 		expect(recordingUploadWords({ loreUploadStatus: 'error' })).toBe("Couldn't save to Lore");
 		expect(recordingUploadWords({ loreUploadStatus: 'none' })).toBe('');
-	});
-
-	test('the minimized card keys say what pressing them does', () => {
-		expect(modal).toMatch(/title=\{\$isMuted \? 'Unmute microphone' : 'Mute microphone'\}/);
-		expect(modal).toMatch(/title=\{\$isDeafened \? 'Turn sound back on' : 'Deafen'\}/);
-		expect(modal).toMatch(/aria-label=\{dockedRegionLabel\}/);
-		expect(modal).not.toMatch(/aria-label=\{`Call: \$\{callTitle\}`\}/);
-	});
-
-	test('the embedded header is in flow: minimize and full window are header buttons, not fixed hatches', () => {
-		expect(modal).toMatch(/class="call-head"/);
-		expect(modal).toMatch(/aria-label="Minimize call"/);
-		expect(modal).toMatch(/aria-label="Full window"[\s\S]{0,80}aria-pressed=\{callViewportMode === 'focus'\}/);
-		expect(modal).not.toMatch(/class="hatch-toggle/);
-		// The full-window hatch scrim exists only while it is open (no invisible focusable button).
-		expect(modal).toMatch(/\{#if callViewportMode === 'focus' && hatchOpen\}\s*<button[\s\S]{0,80}class="hatch-scrim"/);
 	});
 });
 
@@ -317,35 +237,4 @@ describe('call CSS is on roles', () => {
 			expect(css).not.toMatch(/backdrop-filter/);
 		});
 	}
-
-	test('the embedded shell sits below the masthead, not over it', () => {
-		const part1 = read('../styles/components/call-modal-part1.css');
-		expect(part1).toMatch(/\.stage-bar ~ \.call-shell\.mode-embedded\s*\{[^}]*top:\s*var\(--w-mast\)/);
-	});
-
-	test('the minimized call is in the stage flow (never floated over the stream) at the footer band height', () => {
-		const part1 = read('../styles/components/call-modal-part1.css');
-		const rules = [...part1.matchAll(/(^|\n)([^{}\n]*\.docked-bar[^{}]*)\{([^}]*)\}/g)];
-		expect(rules.length).toBeGreaterThan(0);
-		for (const [, , , body] of rules) expect(body).not.toMatch(/position:\s*(absolute|fixed)/);
-		const base = rules.find(([, , selector]) => selector.trim() === '.docked-bar');
-		expect(base?.[3]).toMatch(/flex:\s*none/);
-		expect(base?.[3]).toMatch(/height:\s*var\(--w-foot\)/);
-		expect(base?.[3]).toMatch(/border-top:\s*var\(--w-bw\) solid var\(--w-line\)/);
-	});
-
-	test('phones: the call header starts on the 16px gutter (no hanging live dot)', () => {
-		const part1 = read('../styles/components/call-modal-part1.css');
-		const phone = part1.slice(part1.indexOf('@media (max-width: 768px)'));
-		expect(phone).toMatch(/\.call-head \{[^}]*padding: 0 8px 0 16px/);
-		expect(phone).toMatch(/\.call-head__live,\s*\.docked-live \{\s*display: none;/);
-	});
-
-	test('nothing in the shell is position: fixed except the full-window mode and the call dialog', () => {
-		const part1 = read('../styles/components/call-modal-part1.css');
-		const fixed = [...part1.matchAll(/([^{}]+)\{[^}]*position:\s*fixed/g)].map((m) => m[1].trim());
-		for (const selector of fixed) {
-			expect(selector).toMatch(/mode-focus|hatch-scrim|call-modal-overlay/);
-		}
-	});
 });

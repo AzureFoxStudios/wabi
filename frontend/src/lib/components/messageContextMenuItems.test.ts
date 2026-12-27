@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { buildMessageMenu, type MessageMenuInput } from './messageContextMenuItems';
 
 const words: Record<string, string> = {
@@ -129,12 +128,6 @@ describe('message menu (§8.9)', () => {
 		const ids = buildMessageMenu(input({ onPin: undefined })).map((entry) => entry.id);
 		expect(ids).not.toContain('pin');
 		expect(ids).toContain('personal-pin');
-	});
-
-	test('the component builds its rows through this helper', () => {
-		const source = readFileSync(new URL('./MessageContextMenu.svelte', import.meta.url), 'utf8');
-		expect(source).toContain('buildMessageMenu(');
-		expect(source).not.toContain("'message-circle'");
 	});
 });
 

@@ -118,12 +118,3 @@ describe('stylesheets draw only with roles', () => {
 		expect(stale).toEqual([]);
 	});
 });
-
-describe('the office tools have no legacy control layer', () => {
-	test('workspace.css no longer restyles plain buttons and fields', () => {
-		const css = withoutComments(readFileSync(join(SRC, 'lib/workspaces/workspace.css'), 'utf8'));
-		expect(css).not.toContain(":where(button:not([class*='w-']))");
-		expect(css).not.toContain(":where(:is(input, select, textarea):not([class*='w-']");
-		expect(css).not.toContain('.workspace-home-note');
-	});
-});

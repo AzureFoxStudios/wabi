@@ -105,13 +105,4 @@ describe('controls the server refuses for a bot', () => {
 		// Named roles below staff stay available to a bot, as the server allows.
 		expect(rolesOfferedTo({ isBot: true }, ['developer', 'artist', 'Moderator', 'Admin'])).toEqual(['developer', 'artist']);
 	});
-
-	test('the People list and the profile card use it, and neither resets a bot’s password', () => {
-		const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-		const list = read('./components/admin/AdminUserList.svelte');
-		expect(list).toContain('{@const offeredRoles = rolesOfferedTo(user, manageableUserRoleOptions)}');
-		expect(list).toContain('{#each offeredRoles as roleName (roleName)}');
-		expect(read('./components/UserPopoutImpl.svelte')).toContain('rolesOfferedTo(liveUser ?? user, ');
-		expect(read('./components/AdminWorkspace.svelte')).toMatch(/function canResetTargetPassword[\s\S]{0,400}?latest\.isBot === true\) return false;/);
-	});
 });

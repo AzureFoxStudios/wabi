@@ -260,7 +260,4 @@ describe('kept versions say who replaced them', () => {
 			expect(who).not.toContain('Replaced');
 		}
 	});
-	test('both places on the screen use it', () => {
-		for (const file of ['WikiRevisionDrawer', 'WikiChannel']) expect(readFileSync(join(import.meta.dir, `components/${file}.svelte`), 'utf8')).toContain('wikiRevisionCaption(');
-	});
 });

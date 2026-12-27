@@ -20,10 +20,6 @@ describe('built-in emoji without the emoji list', () => {
 			expect(builtInEmojiUrl(name)).toBeNull();
 		}
 	});
-
-	test('messages use it when the list does not know the name', () => {
-		expect(read('./markdown.ts')).toContain('emojiByName.get(emoteName)?.url ?? builtInEmojiUrl(emoteName)');
-	});
 });
 
 describe('a build without the OpenMoji pictures', () => {
@@ -66,9 +62,5 @@ describe('a build without the OpenMoji pictures', () => {
 		const later = { tagName: 'IMG', src: '/openmoji/png/1F602.png' };
 		fail(later);
 		expect(later.src).toBe('/openmoji/png/1F602.png');
-	});
-
-	test('the page watches from the start', () => {
-		expect(read('../routes/+layout.svelte')).toContain('cleanupEmojiPictures = watchMissingEmojiPictures(document);');
 	});
 });

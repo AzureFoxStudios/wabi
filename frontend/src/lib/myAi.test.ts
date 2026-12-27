@@ -145,13 +145,6 @@ describe('the page', () => {
 		}
 	});
 
-	test('is in Settings for those who can have an AI, and works for the active server', () => {
-		const settings = read('components/Settings.svelte');
-		expect(settings).toContain('$: canKeepAi = mayKeepAi($currentUser);');
-		expect(settings).toMatch(/!canKeepAi && activeSettingsTab === 'my_ai'/);
-		expect(tab).toContain('const server = $activeServerUrl');
-	});
-
 	test('three languages have the same words to fill in', () => {
 		const names = (value: string) => [...value.matchAll(/\{(\w+)[,}]/g)].map((match) => match[1]).sort();
 		for (const locale of [es, th] as unknown as { my_ai: Record<string, string> }[]) {

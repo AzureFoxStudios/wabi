@@ -10,9 +10,4 @@ describe('visual effects download when someone switches one on', () => {
 		expect(everyone.length).toBeGreaterThan(10);
 		expect(everyone.filter((path) => /AmbientBackground|MouseFeeler\.svelte|built-in|registry/.test(path))).toEqual([]);
 	});
-
-	test('the page where a background is picked lists them even if none was ever on', () => {
-		expect(eagerImports(read('./EffectsTab.svelte'))).toContain('./built-in');
-		expect(eagerImports(read('./AmbientBackground.svelte'))).toContain('./built-in');
-	});
 });

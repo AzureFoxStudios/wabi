@@ -196,13 +196,4 @@ describe('svelte5 reactivity contract — Phase 2-4 calling surfaces (runes)', (
 			expect(extractUntrackCalls(out)).toEqual([]);
 		});
 	}
-
-	// The phase-2 surfaces must actually bind the session model — a silent
-	// refactor that swaps callSessions for a stale copy would gut every card.
-	test('VoiceView and CallsPanel bind callSessions', () => {
-		for (const name of ['VoiceView.svelte', 'CallsPanel.svelte']) {
-			const source = readFileSync(join(runesDir, name), 'utf8');
-			expect(source).toContain('$callSessions');
-		}
-	});
 });

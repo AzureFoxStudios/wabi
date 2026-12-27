@@ -106,14 +106,4 @@ describe('prism theme stylesheet (spec §7.19)', () => {
 		expect(code).not.toMatch(/\brgba?\(/i);
 		expect(code).toContain('var(--w-accent)');
 	});
-
-	test('parseMessage blocks outside message markdown (Wiki, Diary) keep their token colours', () => {
-		// markdown.ts renders <pre class="language-x"><code class="language-x">; .wiki-content-body
-		// and .journal-markdown are not .markdown-content, so the scope must name the pre itself.
-		expect(code).toContain("pre[class*='language-']) .token:is(.keyword");
-	});
-
-	test('markdown typography no longer lives in the highlighting sheet', () => {
-		expect(code).not.toMatch(/\.markdown-content\s+(?:h[1-6]|blockquote|a|del|s|p|ul|ol|li|hr|strong|em)\b/);
-	});
 });

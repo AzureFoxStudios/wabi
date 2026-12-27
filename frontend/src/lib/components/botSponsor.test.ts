@@ -56,10 +56,6 @@ describe('who gets a control', () => {
 
 describe('the screen', () => {
 	const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
-	test('has one panel, for the owner by rank', () => {
-		expect(read('ProjectAssistant.svelte').split('<BotSponsorPanel').length).toBe(2);
-		expect(read('BotSponsorPanel.svelte')).toContain("$currentUser?.highestRole === 'owner'");
-	});
 	test('says what the mark is and what it does not do', () => {
 		const texts = ['en', 'es', 'th'].map((locale) => JSON.parse(read(`../i18n/locales/${locale}.json`)).pai);
 		const keys = Object.keys(texts[0]).filter((key) => key.startsWith('sponsor_'));

@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import unittest
 
-from front_door_files import ROOT, block, compose_command, compose_config, items
+from front_door_files import ROOT, block, compose_command, compose_config
 
 FILES = ['docker-compose.yml', 'docker-compose.tunnel-edge.yml']
 

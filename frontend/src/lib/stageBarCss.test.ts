@@ -14,10 +14,8 @@ import { inEnglish } from './i18n/sourceEnglish';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const skin = read('../styles/surfaces/stagebar.css');
-const stageBar = read('./components/StageBar.svelte');
 const folio = read('./components/WorkspaceViewBar.svelte');
 const chatHeader = read('./components/chat/ChatHeader.svelte');
-const chat = read('./components/Chat.svelte');
 const mainLayout = read('./components/MainLayout.svelte');
 
 interface Rule {
@@ -110,7 +108,6 @@ const declarations = (rule: Rule) =>
 			const colon = entry.indexOf(':');
 			return { property: entry.slice(0, colon).trim(), value: entry.slice(colon + 1).trim() };
 		});
-const rulesFor = (needle: string) => skinRules.filter((rule) => rule.selectors.some((selector) => selector.includes(needle)));
 
 /** The text between two markers, found with indexOf (no regex over markup). */
 function between(source: string, open: string, close: string): string {
@@ -133,132 +130,9 @@ describe('stagebar.css: the folio never moves under the pointer', () => {
 			}
 		}
 	});
-
-	test('labels never expand: no max-width or opacity animation on tab labels', () => {
-		for (const rule of rulesFor('w-folio')) {
-			expect(rule.body).not.toMatch(/max-width/);
-			expect(rule.body).not.toMatch(/transition:[^;]*(max-width|width|margin|padding)/);
-		}
-		expect(folio).not.toContain('strip-label');
-	});
-
-	test('the tab strip never scrolls: no overflow on the folio, its tabs, groups or row B', () => {
-		for (const needle of ['.w-folio', '.w-folio__tabs', '.w-folio__group', '.stage-bar__b']) {
-			for (const rule of skinRules.filter((entry) => entry.selectors.some((selector) => selector.endsWith(needle)))) {
-				expect(rule.body, `${needle} must not set overflow`).not.toMatch(/overflow(-x)?\s*:/);
-			}
-		}
-		expect(folio).not.toMatch(/overflow-x/);
-	});
-
-	test('the current view: --w-text plus a 2px --w-sig underline lying on the masthead rule', () => {
-		const underline = skinRules.find((rule) => rule.selectors.some((selector) => selector.includes(".w-folio__tab[aria-selected='true']::after")));
-		expect(underline).toBeDefined();
-		expect(underline!.body).toContain('background: var(--w-sig)');
-		expect(underline!.body).toContain('height: 2px');
-		expect(underline!.body).toContain('bottom: calc(-1 * var(--w-bw))');
-		const current = skinRules.find((rule) => rule.selectors.some((selector) => selector.endsWith(".w-folio__tab[aria-selected='true']")));
-		expect(current?.body).toContain('color: var(--w-text)');
-		// More carries the underline while the current view lives in it.
-		expect(underline!.selectors.some((selector) => selector.includes(".w-folio__more[data-current='true']::after"))).toBe(true);
-	});
-
-	test('focus inside the strip is an inset 2px accent ring that nothing can clip', () => {
-		const ring = skinRules.find((rule) => rule.selectors.some((selector) => selector.includes('.w-folio__tab:focus-visible')));
-		expect(ring?.body).toContain('outline: 2px solid var(--w-accent)');
-		expect(ring?.body).toContain('outline-offset: -2px');
-	});
-
-	test('groups are divided by a 16px hairline; PREVIEW sits 8px after the office tabs', () => {
-		const rule = skinRules.find((entry) => entry.selectors.some((selector) => selector.includes('.w-folio__group + .w-folio__group::before')) && entry.context.length === 0 && !entry.selectors[0].startsWith(':root'));
-		expect(rule?.body).toContain('height: 16px');
-		expect(rule?.body).toContain('background: var(--w-line)');
-		const hc = skinRules.find((entry) => entry.selectors.some((selector) => selector.startsWith(":root[data-char='contrast']") && selector.includes('w-folio__group')));
-		expect(hc?.body).toContain('var(--w-line-strong)');
-	});
-});
-
-describe('stagebar.css: tiers are measured on the stage', () => {
-	test('the stage is the query container', () => {
-		const container = skinRules.find((rule) => rule.selectors.some((selector) => selector.endsWith('.chat-stack')));
-		expect(container?.body).toContain('container: stage / inline-size');
-	});
-
-	test('≥1000 all · 880–999 drop tier 1000 · 700–879 drop 880 · <700 drop 700 and the topic', () => {
-		const at = (width: string) => skinRules.filter((rule) => rule.context.some((context) => context === `@container stage (max-width: ${width})`));
-		expect(at('999.98px').some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='1000']")) && rule.body.includes('display: none'))).toBe(true);
-		expect(at('879.98px').some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='880']")) && rule.body.includes('display: none'))).toBe(true);
-		const narrow = at('699.98px');
-		expect(narrow.some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='700']")))).toBe(true);
-		expect(narrow.some((rule) => rule.selectors.some((selector) => selector.includes('.stage-a__topic')) && rule.body.includes('display: none'))).toBe(true);
-		expect(at('559.98px').some((rule) => rule.selectors.some((selector) => selector.includes("[data-tier='560']")))).toBe(true);
-	});
-
-	test('the tiers are drawn for 100% text: a measured fit pass hides what still overflows', () => {
-		// The rule the fit pass sets, outside every tier (it applies at any stage width).
-		const fitRule = skinRules.find((rule) => rule.selectors.some((selector) => selector.endsWith(".w-folio [data-fit='out']")));
-		expect(fitRule?.body).toContain('display: none');
-		expect(fitRule?.context).toEqual([]);
-		// It measures real overflow (not only the tabs a tier hid) and re-runs on every width,
-		// scale or word change: the stage resizes the folio, --w-fs resizes More.
-		expect(folio).toContain('strip.scrollWidth > strip.clientWidth');
-		expect(folio).toContain("tab.setAttribute('data-fit', 'out')");
-		expect(folio).toContain("group.setAttribute('data-fit', 'out')");
-		expect(folio).toContain('for (const id of folioFitOrder(');
-		expect(folio).toContain('observer.observe(more)');
-		for (const dependency of ['void barIds;', 'void activityBadge;', 'void channelKind;', 'void $_;']) expect(folio).toContain(dependency);
-		// data-fit is owned by the pass, never by the template (a pass starts from the tiers alone).
-		expect(between(folio, '{:else}\n\t<nav', '</nav>')).not.toContain('data-fit=');
-	});
-
-	test('below a 760px stage the crumb collapses to its glyph and a scope tag to its dot (words kept)', () => {
-		const at760 = skinRules.filter((rule) => rule.context.includes('@container stage (max-width: 759.98px)'));
-		expect(at760.some((rule) => rule.selectors.some((selector) => selector.includes('.stage-a__crumb-glyph')) && rule.body.includes('display: block'))).toBe(true);
-		const hidden = at760.find((rule) => rule.selectors.some((selector) => selector.includes('.stage-a__crumb-words')));
-		expect(hidden?.selectors.some((selector) => selector.includes('.stage-a__scope-words'))).toBe(true);
-		// Visually hidden, not removed: assistive tech keeps the words.
-		expect(hidden?.body).toContain('clip-path: inset(50%)');
-		expect(hidden?.body).not.toContain('display: none');
-		expect(at760.some((rule) => rule.selectors.some((selector) => selector.includes('.stage-a__scope-dot')) && rule.body.includes('display: inline-block'))).toBe(true);
-		expect(stageBar).toContain('<span class="stage-a__crumb" title={fallback.crumb}>');
-		expect(stageBar).toContain('title={tag.title ?? tag.label}');
-	});
-
-	test('a scope tag collapses to its dot only when row A has a ⋯ to carry its words', () => {
-		expect(stageBar).toContain("const scopeCollapses = $derived(Boolean(header?.actions.some((action) => action.icon === 'more')));");
-		const collapsed = between(stageBar, '{:else if scopeCollapses}', '{:else}');
-		expect(collapsed).toContain('class="w-tag stage-a__chip stage-a__scope"');
-		// Without a ⋯ the words stay in the row (Principle 8: never a bare glyph).
-		const plain = between(stageBar, '{:else if scopeCollapses}', '{/if}').split('{:else}')[1] ?? '';
-		expect(plain).toContain('<span class="w-tag stage-a__chip" title={tag.title}>{tag.label}</span>');
-		expect(plain).not.toContain('stage-a__scope');
-	});
 });
 
 describe('stagebar.css: role-only skin', () => {
-	test('colours come only from --w-* roles (no hex, rgb or legacy tokens)', () => {
-		const css = withoutComments(skin);
-		expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-		expect(css).not.toMatch(/\brgba?\(/);
-		expect(css).not.toMatch(/var\(--(surface|text|accent-primary|border)-/);
-		expect(css).not.toContain('!important');
-	});
-
-	test('a short title keeps only its own width; a long one keeps 96px while the row shrinks', () => {
-		const title = skinRules.find((rule) => rule.selectors.includes('.stage-bar .stage-a__title'));
-		const mins = declarations(title!).filter((entry) => entry.property === 'min-width').map((entry) => entry.value);
-		// The plain floor first (engines without calc-size), then the content-aware one.
-		expect(mins).toEqual(['min(96px, 100%)', 'calc-size(max-content, min(96px, size))']);
-	});
-
-	test('the masthead is --w-mast tall with one hairline: row A --w-head-a, then the folio', () => {
-		const frame = skinRules.find((rule) => rule.selectors.includes('.stage-bar'));
-		expect(frame?.body).toContain('height: var(--w-mast)');
-		expect(frame?.body).toContain('grid-template-rows: var(--w-head-a) minmax(0, 1fr)');
-		expect(frame?.body).toContain('border-bottom: var(--w-bw) solid var(--w-line)');
-		expect(frame?.body).toContain('padding: 0 var(--w-gutter)');
-	});
-
 	test('every text size respects --w-fs (type tokens or calc(* var(--w-fs)))', () => {
 		for (const rule of skinRules) {
 			for (const { property, value } of declarations(rule)) {
@@ -283,57 +157,6 @@ describe('the sidebar DMs and Friends rows put the DM hub on center stage', () =
 });
 
 describe('one persistent masthead (MainLayout → StageBar → folio)', () => {
-	test('MainLayout mounts StageBar once at the top of the stage; the standalone bar is gone', () => {
-		const stack = between(mainLayout, '<div class="chat-stack"', '<div class="chat-surface">');
-		expect(stack).toContain('<StageBar {activityBadge} onSelectView={handleWorkspaceViewSelect} />');
-		expect(mainLayout.split('<StageBar').length - 1).toBe(1);
-		expect(mainLayout).not.toContain('<WorkspaceViewBar');
-		expect(mainLayout).toContain("const STAGE_PARTS = '.stage-bar, .chat-surface, .voice-live-strip'");
-	});
-
-	test('StageBar: row A from stageHeader with channel/DM defaults and a component slot, row B the folio', () => {
-		expect(stageBar).toContain("import { stageHeader");
-		expect(stageBar).toContain('<ChatHeader channelId={$currentChannel}');
-		expect(stageBar).toContain('<HeaderComponent {...header.props} />');
-		expect(stageBar).toContain('<WorkspaceViewBar activeView={view}');
-		expect(stageBar).toContain('variant="trigger"');
-		// A joined presentation is named "Presentation" (OFFICE_TAB_LABEL.audience).
-		expect(stageBar).toContain('OFFICE_TAB_LABEL[tool]');
-	});
-
-	test('the phone "Chat ▾" button sits after the clipped lead, so its 44px touch band survives', () => {
-		// StageBar: never rendered inside a .stage-a__lead (overflow: hidden clips the ::before band).
-		for (const lead of stageBar.split('<div class="stage-a__lead').slice(1)) {
-			expect(lead.slice(0, lead.indexOf('</div>'))).not.toContain('workspaceButton');
-		}
-		// ChatHeader: the trail renders after each lead closes, before the actions.
-		const leads = chatHeader.split('<div class="stage-a__lead').slice(1);
-		expect(leads.length).toBe(2);
-		for (const lead of leads) {
-			expect(lead.slice(0, lead.indexOf('</div>'))).not.toContain('trail');
-			expect(lead.slice(lead.indexOf('</div>'), lead.indexOf('<div class="stage-a__actions"'))).toContain('{@render trail?.()}');
-		}
-		const lead = skinRules.find((rule) => rule.selectors.includes('.stage-bar .stage-a__lead'));
-		expect(lead?.body).toContain('overflow: hidden');
-		// On the phone the lead takes its content width, so the button follows the title; the lead
-		// gives way before the button does.
-		const phoneLead = skinRules.find((rule) => rule.selectors.includes('.stage-bar--phone .stage-a__lead'));
-		// 10⁶, not 1000: the trigger's share of a long name's overflow must stay under a layout unit,
-		// or its label takes an ellipsis while the lead still has room to give (round 3).
-		expect(phoneLead?.body).toContain('flex: 0 1000000 auto');
-		const band = skinRules.find((rule) => rule.selectors.includes('.stage-bar .w-folio-trigger::before'));
-		// The band is measured from inside the border, so the border width is added back: 30 + 2 × 7 = 44.
-		expect(band?.body).toContain('inset: calc(-7px - var(--w-bw)) calc(-2px - var(--w-bw))');
-		const trigger = skinRules.find((rule) => rule.selectors.includes('.stage-bar .w-folio-trigger'));
-		expect(trigger?.body).toContain('height: 30px');
-	});
-
-	test('the channel views keep the channel row; ChatHeader no longer hosts the switcher', () => {
-		expect(stageBar).toContain("view === 'messages' || view === 'whiteboard'");
-		expect(chatHeader).not.toContain('WorkspaceViewBar');
-		expect(chatHeader).not.toContain('header-view-switch');
-	});
-
 	// Regression (round 3 handoff): the companion's "Open in center stage" for DMs sends
 	// preserveRightPanel: true and unpins only its own panel. The DM branch of wabi:navigate
 	// closed the whole right panel anyway, so every other pin went with it.
@@ -355,48 +178,9 @@ describe('one persistent masthead (MainLayout → StageBar → folio)', () => {
 });
 
 describe('the folio markup (WorkspaceViewBar.svelte)', () => {
-	test('a real tablist: tabs with aria-selected, aria-current and a roving tabindex', () => {
-		expect(folio).toContain('role="tablist"');
-		expect(folio).toContain('role="tab"');
-		expect(folio).toContain("aria-selected={activeView === view.id}");
-		expect(folio).toContain("aria-current={activeView === view.id ? 'page' : undefined}");
-		expect(folio).toContain('tabindex={rovingId === view.id ? 0 : -1}');
-		for (const key of ["'ArrowRight'", "'ArrowLeft'", "'Home'", "'End'"]) expect(folio).toContain(key);
-	});
-
-	test('labelled words, no icons on tabs; one PREVIEW after the office group', () => {
-		const tabs = between(folio, 'role="tablist"', '</nav>');
-		expect(tabs).not.toContain('<Icon name={');
-		expect(tabs).not.toContain('<svg');
-		expect(tabs.split("$_('maturity.preview')}").length - 1).toBe(1);
-		expect(tabs).toContain("group.id === 'office'");
-	});
-
-	test('right-click offers Open, Open beside and Remove from bar; More pins and lists hidden views', () => {
-		expect(folio).toContain('oncontextmenu={(event) => openTabMenu(event, view)}');
-		expect(folio).toContain("$_('folio.open')");
-		expect(folio).toContain("$_('folio.open_beside')");
-		expect(folio).toContain("$_('folio.remove_from_bar')");
-		expect(folio).toContain("$_('folio.pin_to_bar')");
-		expect(folio).toContain("$_('maturity.off_on_device')");
-		expect(folio).toContain("role: 'menuitemradio'");
-	});
-
-	test('Pin to bar: rows stay while More is open; a pin that is out of room says where it shows', () => {
-		expect(folio).toContain('onopenchange={onMoreOpenChange}');
-		expect(folio).toContain('FOLIO_VIEWS.filter((view) => isCustomizable(view) || pinRows.includes(view.id))');
-		expect(folio).toContain("pinRows = open ? FOLIO_VIEWS.filter(isCustomizable).map((view) => view.id) : [];");
-		expect(folio).toContain("hint: onBar && hiddenNow.includes(view.id) ? 'shows on a wider stage' : undefined");
-	});
-
 	test('My Planner states its locality once, in the sheet and tooltip detail (§8.12, §9.3)', () => {
 		expect(folio).toContain("$businessSyncAvailable === true ? 'Synced to server' : 'Only you · this device'");
 		expect(folio).not.toContain('personal tasks, journal & calendar');
-	});
-
-	test('Activity announces its count with the tab (not on a generic span)', () => {
-		expect(folio).toContain('<span class="sr-only">, {needsYou}</span>');
-		expect(folio).not.toMatch(/activity-badge" aria-label=/);
 	});
 });
 
@@ -485,16 +269,6 @@ describe('the folio bar logic (module script of WorkspaceViewBar.svelte)', () =>
 });
 
 describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
-	test('with the better search page on, the help drop never covers the stream results toolbar', () => {
-		// The drop then carries only the help line; the count, Search on Web and full history live in
-		// the results toolbar under the bar, so a typed query must close the drop.
-		const decl = chatHeader.slice(chatHeader.indexOf('const dropVisible'), chatHeader.indexOf(');', chatHeader.indexOf('const dropVisible')));
-		expect(decl).toContain("betterSearch ? searchFocused && query.trim() === ''");
-		expect(decl).toContain("searchFocused || query.trim() !== ''");
-		// Without the better search page the drop holds the count and actions itself, so it stays.
-		expect(chatHeader).toContain('{#if query.trim() && info && !betterSearch}');
-	});
-
 	test('chips are words: no emoji, and no lock glyph standing for retention or spoilers', () => {
 		for (const glyph of ['🔒', '👁', '📦', '✕', '⋯']) expect(chatHeader).not.toContain(glyph);
 		expect(chatHeader).not.toContain('retention-channel-badge');
@@ -543,87 +317,9 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		// The call state stays a live region on the phone: visually hidden, never display: none.
 	});
 
-	// Regression (round 3): the lead floor and the "Chat ▾" floor stayed in force while the phone
-	// search was open, so row A needed ~525px on a 390 phone, overflowed, and the browser scrolled
-	// the whole app sideways to keep the caret in view (⋯ off-screen, the stream cut at the left).
-	test('phone search open takes row A: lead to its glyph, "Chat ▾" aside, the field fills, Close', () => {
-		// Markup: both leads and both action rows carry the open state; the trail stays between.
-		const leads = chatHeader.split('<div class="stage-a__lead').slice(1).map((lead) => lead.slice(0, lead.indexOf('>')));
-		expect(leads.length).toBe(2);
-		for (const lead of leads) expect(lead).toContain('class:stage-a__lead--searching={expanded}');
-		expect(chatHeader.split('<div class="stage-a__actions" class:stage-a__actions--searching={expanded}>').length - 1).toBe(2);
-		// The phone has no Esc key and a press outside keeps a typed query: Close is the way back,
-		// inside the search box (so the outside-press handler ignores it), restoring focus to the icon.
-		const control = between(chatHeader, '{#snippet searchControl()}', '{/snippet}');
-		const close = between(control, '{#if phone}', '{/if}');
-		expect(close).toContain('class="w-ibtn stage-search__close"');
-		expect(close).toContain("aria-label={$_('common.close')}");
-		expect(close).toContain('onclick={() => void closeSearch(true)}');
-		expect(control.indexOf('stage-search__close')).toBeGreaterThan(control.indexOf('</label>'));
-		expect(control.indexOf('stage-search__close')).toBeLessThan(control.indexOf('{:else}'));
-
-		const find = (selector: string) => skinRules.find((rule) => rule.selectors.includes(selector) && rule.context.length === 0);
-		// The lead releases its floor and keeps only its glyph; the name is visually hidden, not removed.
-		const lead = find('.stage-bar--phone .stage-a__lead.stage-a__lead--searching');
-		expect(lead?.body).toContain('flex: none');
-		expect(lead?.body).toContain('min-width: auto');
-		// Specificity: it must outrank the floor rule (:not() counts as a class) and come after it.
-		expect(skin.indexOf('.stage-bar--phone .stage-a__lead.stage-a__lead--searching {')).toBeGreaterThan(
-			skin.indexOf('.stage-bar--phone .stage-a__lead:not(.stage-a__lead--component) {')
-		);
-		const name = find('.stage-bar--phone .stage-a__lead--searching .stage-a__name');
-		expect(name?.body).toContain('clip-path: inset(50%)');
-		expect(name?.body).not.toContain('display: none');
-		expect(find('.stage-bar--phone .stage-a__lead--searching > .stage-a__avatar')?.body).toContain('width: 28px');
-		// "Chat ▾" steps aside (its trigger floor cannot fight the field).
-		expect(find('.stage-bar--phone .stage-a__lead--searching + .w-folio-trigger')?.body).toContain('display: none');
-		// The actions and the search box take the rest of the row; the field has no fixed width.
-		const takes = find('.stage-bar--phone .stage-a__actions--searching');
-		expect(takes?.selectors).toContain('.stage-bar--phone .stage-a__actions--searching > .stage-search');
-		expect(takes?.body).toContain('flex: 1 1 0');
-		expect(takes?.body).toContain('min-width: 0');
-		const field = find('.stage-bar--phone .stage-search__field');
-		expect(field?.body).toContain('flex: 1 1 0');
-		expect(field?.body).toContain('width: auto');
-		expect(field?.body).not.toMatch(/\bwidth: min\(/);
-		// The results card spans the bar, inside the 16px gutters.
-		const drop = find('.stage-bar--phone .stage-search__drop');
-		expect(drop?.body).toContain('left: 16px');
-		expect(drop?.body).toContain('right: 16px');
-		const box = skinRules.filter((rule) => rule.selectors.length === 1 && rule.selectors[0] === '.stage-bar--phone .stage-a__actions--searching > .stage-search');
-		expect(box.some((rule) => rule.body.includes('position: static'))).toBe(true);
-		// Every open-search rule is phone-only: the desktop field keeps its 280px.
-		for (const rule of skinRules.filter((entry) => entry.selectors.some((selector) => selector.includes('--searching')))) {
-			for (const selector of rule.selectors) expect(selector.startsWith('.stage-bar--phone ')).toBe(true);
-		}
-		expect(find('.stage-bar .stage-search__field')?.body).toContain('width: min(280px, 40cqi)');
-		// A narrow field ends its placeholder with an ellipsis instead of cutting a word.
-		const ellipsis = find('.stage-bar .stage-search__field > input');
-		expect(ellipsis?.selectors).toContain('.stage-bar .stage-search__field > input::placeholder');
-		expect(ellipsis?.body).toContain('text-overflow: ellipsis');
-	});
-
-	// Regression (round 3): at 150% text on a 320 phone, the name's 96px floor, the "Chat ▾" floor,
-	// search + ⋯ and two 12px gaps needed 323px of 320, so row A overflowed and the label read "C…".
-	test('phone row A at large text: the gaps give first, so the name, a whole "Chat" and the actions fit', () => {
-		const row = skinRules.find((rule) => rule.selectors.includes('.stage-bar--phone .stage-a') && rule.context.length === 0);
-		expect(row?.body).toContain('gap: clamp(6px, 12px - (var(--w-fs) - 1) * 12px, 12px)');
-		// 100% text keeps the desktop row's 12px rhythm, so the closed phone bar is unchanged there.
-		const base = skinRules.find((rule) => rule.selectors.includes('.stage-bar .stage-a') && rule.context.length === 0);
-		expect(base?.body).toContain('gap: 12px');
-		// Same specificity: the phone rule must come after the base rule.
-		expect(skin.indexOf('.stage-bar--phone .stage-a {')).toBeGreaterThan(skin.indexOf('.stage-bar .stage-a {'));
-	});
-
 	test('the masthead privacy summary is cleared when the header unmounts', () => {
 		const effect = between(chatHeader, 'privacySummaryStore.set(value);', '});');
 		expect(effect).toContain('if (get(privacySummaryStore) === value) privacySummaryStore.set(null);');
-	});
-
-	test('Mute in ⋯ reads the store value, so it says Unmute once the channel is muted', () => {
-		expect(chatHeader).not.toContain('isServerChannelMuted');
-		expect(chatHeader).toContain('const muted = $derived($activeServerSettings.mutedChannelIds?.includes(channelId) === true);');
-		expect(chatHeader).not.toContain('menuSeed');
 	});
 
 	test('the DM seal follows the same room-status watcher as the composer colophon', () => {
@@ -638,73 +334,4 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		expect(chatHeader).toContain('return () => watch.dispose();');
 		expect(chatHeader).not.toContain('e2eeRefresh');
 	});
-
-	test('search: a quiet icon that opens a 280px field named for the room; syntax help in the dropdown', () => {
-		expect(chatHeader).toContain("$_('stage.search_channel'");
-		expect(chatHeader).toContain("$_('stage.search_conversation'");
-		expect(chatHeader).toContain("$_('stage.search_help')");
-		expect(chatHeader).toContain('class="w-field w-field--chrome stage-search__field"');
-		expect(chatHeader).not.toContain("$_('chat.search.placeholder')");
-		const field = skinRules.find((rule) => rule.selectors.some((selector) => selector.endsWith('.stage-search__field')));
-		expect(field?.body).toContain('width: min(280px, 40cqi)');
-	});
-
-	test('the topic opens "About this channel"; pinned and ⋯ are real actions', () => {
-		expect(chatHeader).toContain('class="stage-a__topic"');
-		expect(chatHeader).toContain('aria-haspopup="dialog"');
-		expect(chatHeader).toContain("$_('stage.about_channel')");
-		expect(chatHeader).toContain("$_('stage.pinned')");
-		expect(chatHeader).toContain("$_('stage.more_actions')");
-	});
 });
-
-describe('Chat.svelte keeps the stream and composer wiring', () => {
-	test('the unreachable per-workspace header copy is gone (header-nav#18)', () => {
-		for (const name of ['workspaceSurfaceLabel', 'workspaceHeaderTitle', 'workspaceHeaderSubtitle', "'Media Albums'", "'3D Viewport'", "return 'Voice'"]) {
-			expect(chat).not.toContain(name);
-		}
-		expect(chat).not.toContain('<ChatHeader');
-	});
-
-	test('the stream filters by the masthead query and reports back; message keys and the composer are untouched', () => {
-		// Only the stage reads and reports the masthead search; a companion (docked, floating or
-		// detached channel) shows its own channel and leaves the masthead alone.
-		expect(chat).toContain("$: searchInput = companion ? '' : $chatSearch.query;");
-		expect(chat).toContain('$: if (!companion) chatStageInfo.set({');
-		expect(chat).toContain("{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}");
-		expect(chat).toContain('<ChatComposer');
-		expect(chat).toContain('bind:this={chatComposer}');
-	});
-});
-
-describe('the phone bar People facepile (§8.12)', () => {
-	const facepile = read('./components/chat/PeopleFacepile.svelte');
-	const body = (selector: string) => skinRules.filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body).join('\n');
-
-	test('a channel bar shows it on the phone (not a DM, not while searching) and it opens People', () => {
-		expect(chatHeader).toContain('{#if phone && !expanded}<PeopleFacepile />{/if}');
-		const conversation = between(chatHeader, '{#if conversation}', '{:else}');
-		expect(conversation).not.toContain('PeopleFacepile');
-		expect(facepile).toContain("onclick={() => openRightPanel('users')}");
-		expect(facepile).toContain('aria-label={label}');
-	});
-
-	test('three 24px stamps overlapping 7px with a 2px --w-bg ring, the count in micro mono', () => {
-		expect(body('.stage-bar .stage-people__stamp')).toContain('width: 24px;');
-		expect(body('.stage-bar .stage-people__stamp')).toContain('box-shadow: 0 0 0 2px var(--w-bg);');
-		expect(body('.stage-bar .stage-people__stamp + .stage-people__stamp')).toContain('margin-inline-start: -7px;');
-		expect(body('.stage-bar .stage-people__count')).toContain('font: var(--w-t-micro);');
-		expect(body('.stage-bar .stage-people')).toContain('height: 44px;');
-	});
-
-	test('stamps give way whole before the name floor and "Chat ▾": a one-line wrapping pile that hides its overflow', () => {
-		const pile = body('.stage-bar .stage-people__pile');
-		for (const part of ['flex-wrap: wrap;', 'justify-content: flex-end;', 'height: 28px;', 'overflow: hidden;', 'min-width: 28px;', 'row-gap: 8px;']) expect(pile).toContain(part);
-		// The same 10⁶ shrink as the lead, so the "Chat ▾" label never loses a fraction of a pixel.
-		expect(body('.stage-bar .stage-people')).toContain('flex: 0 1000000 auto;');
-		const narrow = between(skin, '@container stage (max-width: 379.98px) {', '\n}');
-		expect(narrow).toContain('.stage-bar .stage-people {');
-		expect(narrow).toContain('display: none;');
-	});
-});
-

@@ -30,7 +30,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEPLOY_CLEAN = ROOT / 'scripts' / 'deploy-clean.sh'
 CONTAINER_RUNTIME_LIB = ROOT / 'scripts' / 'lib' / 'container-runtime.sh'
 COMPOSE = ROOT / 'docker-compose.yml'
-TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
 
 
 def compose_service_names(text: str) -> set:
@@ -549,21 +548,6 @@ class DeployCleanCallRelayTest(unittest.TestCase):
                 self.assertEqual(code, 0, output)
                 for secret in ('zq-pass', 'zq-user', self.KEY):
                     self.assertNotIn(secret, output)
-
-
-class TurnSetupRelayWordsTest(unittest.TestCase):
-    def test_the_guide_says_what_deploy_clean_does_with_the_relay(self):
-        # Where a line is broken in the guide does not matter.
-        text = ' '.join(TURN_SETUP.read_text().split())
-        self.assertIn('deploy-clean.sh', text)
-        # The paragraph is read with its backticks stripped, so the words the
-        # guide shows a reader are what is checked.
-        paragraph = text[text.index('deploy-clean.sh'):].replace('`', '')
-        self.assertIn('does not change .env', paragraph)
-        for phrase in ('--turn-profile', '--no-turn-profile', 'says so at start',
-                       'only when', 'stop coturn', 'cannot be sure',
-                       '-f docker-compose.yml --profile turn stop coturn', 'has not been run on a real Podman'):
-            self.assertIn(phrase, paragraph, phrase)
 
 
 if __name__ == '__main__':

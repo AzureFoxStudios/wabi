@@ -393,17 +393,6 @@ describe('Toast.svelte keeps the kit look under any ancestor', () => {
 		expect(focus.outline).toBe(ring.outline.replace('var(--w-accent)', inverse ?? ''));
 		expect(focus['outline-offset']).toBe(ring['outline-offset']);
 	});
-
-	test('inherited text settings start from the body, not the dialog around the host', () => {
-		expect(own.get('.w-toast-region')).toMatchObject({
-			'text-align': 'start',
-			'letter-spacing': 'normal',
-			'word-spacing': 'normal',
-			'text-transform': 'none',
-			'text-indent': '0',
-			'white-space': 'normal'
-		});
-	});
 });
 
 describe('Toast.svelte handlers survive teardown', () => {

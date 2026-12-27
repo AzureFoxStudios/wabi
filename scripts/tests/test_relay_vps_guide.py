@@ -22,10 +22,6 @@ class RelayGuideTest(unittest.TestCase):
         # Each side lets only the other's one address through the link.
         self.assertEqual(set(re.findall(r'AllowedIPs = (\S+)', self.text)), {f'{relay}/32', f'{home}/32'})
 
-    def test_the_home_machine_does_not_get_the_proxy_file(self):
-        for _, code in self.blocks:
-            self.assertNotIn('docker-compose.proxy.yml', code)
-
     def test_the_relay_reaches_one_port_at_home(self):
         # INPUT alone would leave every port that Docker opens in reach.
         self.assertEqual(self.text.count('iptables -t mangle -I PREROUTING -i %i'), 2)

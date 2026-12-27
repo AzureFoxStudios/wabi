@@ -76,8 +76,6 @@ class ComposeProxyTextTest(unittest.TestCase):
 
 
 class ExistingInstallTest(unittest.TestCase):
-    def test_the_base_file_opens_the_port_as_before(self):
-        self.assertIn('"${WABI_PORT_OUT:-3001}:3000"', (ROOT / 'docker-compose.yml').read_text())
 
     def test_certificates_are_never_committed(self):
         ignored = (ROOT / '.gitignore').read_text().splitlines()

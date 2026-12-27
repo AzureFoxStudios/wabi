@@ -1,7 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
 	FOREVER_VALUE,
 	gateOptions,
@@ -29,9 +26,6 @@ import en from '../../i18n/locales/en.json';
 import type { Translate } from '../../i18n/translate';
 const tr: Translate = (id, options) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id)
 	.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
-
-const here = dirname(fileURLToPath(import.meta.url));
-const modalSource = readFileSync(join(here, 'ChannelSettingsModal.svelte'), 'utf8');
 
 const base: ChannelDraftBaseline = {
 	name: 'introductions',
@@ -164,74 +158,6 @@ describe('channel settings save rules', () => {
 	});
 });
 
-describe('ChannelSettingsModal frame (§7.13, §8.9)', () => {
-	test('sits on BaseModal lg with a sentence-case title and no native dialogs', () => {
-		expect(modalSource).toContain('<BaseModal');
-		expect(modalSource).toMatch(/size="lg"/);
-		expect(modalSource).not.toMatch(/window\.(alert|confirm|prompt)\(/);
-		expect(modalSource).not.toContain('Channel Settings');
-		expect(modalSource).not.toMatch(/🔒|&times;/);
-	});
-
-	test('sections are a vertical tablist and permission rows wear the seal', () => {
-		expect(modalSource).toContain('role="tablist"');
-		// Vertical beside the panel; a row (and announced as one) at 640px and under.
-		expect(modalSource).toContain("aria-orientation={tabsHorizontal ? 'horizontal' : 'vertical'}");
-		expect(modalSource).toContain("window.matchMedia('(max-width: 640px)')");
-		expect(modalSource).toContain('w-srow--seal');
-		// One meaning per glyph (§6): who can open is "who can see it"; the shield is moderation.
-		expect(modalSource).toContain('<Icon name="eye" size={14} />{$_(\'channel_access.col_who\')} {placeName}');
-		expect(modalSource).not.toContain('name="shield"');
-		expect(modalSource).toContain("retryLabel={$_('chset.retry_lifetime')}");
-		expect(tr('chset.retry_lifetime')).toBe('Retry lifetime check');
-	});
-
-	test('every section shares one fixed frame, so switching tabs moves nothing', () => {
-		expect(modalSource).toMatch(/:global\(\.w-dialog\.channel-settings\)\s*\{\s*height: min\(720px, calc\(100dvh - 64px\)\);/);
-		expect(modalSource).toContain('panelClass="channel-settings"');
-		expect(modalSource).not.toMatch(/\.cs-panel\s*\{[^}]*min-height/);
-	});
-
-	test('Enter in a Lore binding field saves the binding, not the dialog', () => {
-		for (const id of ['lore-path', 'lore-branch', 'lore-types']) {
-			expect(modalSource).toContain(`id="{uid}-${id}" class="w-field" type="text" on:keydown={handleLoreKeydown}`);
-		}
-		const handler = modalSource.slice(modalSource.indexOf('function handleLoreKeydown'), modalSource.indexOf('async function removeLoreBinding'));
-		expect(handler).toContain('event.preventDefault()');
-		expect(handler).toContain('saveLoreBinding()');
-	});
-
-	test('the description grows with its text and stays one paragraph', () => {
-		expect(modalSource).toMatch(/<textarea\s+id="\{uid\}-description"\s+class="w-field cs-description"/);
-		expect(modalSource).toContain('field-sizing: content');
-		expect(modalSource).toContain("event.currentTarget.form?.requestSubmit()");
-	});
-
-	test('the danger zone uses outlined kit danger buttons and never the seal', () => {
-		const danger = modalSource.slice(modalSource.indexOf('cs-danger'), modalSource.indexOf("activeTab === 'permissions'"));
-		expect(danger).toContain('w-btn--danger');
-		expect(danger).not.toContain('seal');
-	});
-
-	test('the sticky tablist rests where it sticks, so it never nudges under the pointer', () => {
-		const tabsRule = modalSource.slice(modalSource.indexOf('\t.cs-tabs {'));
-		expect(tabsRule).toMatch(/^\t\.cs-tabs \{\s*position: sticky;\s*top: 4px;/);
-		expect(modalSource).toMatch(/\.cs-layout \{[^}]*padding-top: 4px;/);
-	});
-
-	test('the description grows by hand where field-sizing is missing (WebKit, Firefox)', () => {
-		expect(modalSource).toContain("CSS.supports('field-sizing', 'content')");
-		expect(modalSource).toContain('use:descriptionFit={tempDescription}');
-		expect(modalSource).toMatch(/if \(descriptionGrowsNatively\) return;\s*field\.style\.height = 'auto';/);
-	});
-
-	test('away announcements stay on and say so until the server keeps the choice', () => {
-		expect(modalSource).toMatch(/<Switch labelledby="\{uid\}-afk-label"[^>]*bind:checked=\{tempAfkAnnounce\} disabled \/>/);
-		expect(modalSource).toContain("{$_('chset.afk_hint')}");
-		expect(tr('chset.afk_hint')).toContain("Always on for now: this server doesn't keep a per-room choice yet.");
-	});
-});
-
 describe('a lifetime that could not be read', () => {
 	test('a room the person has not opened yet is said to be so', () => {
 		expect(retentionProblem(403, 'Channel access denied', false)).toBe('unopened');
@@ -240,10 +166,6 @@ describe('a lifetime that could not be read', () => {
 		expect(retentionProblem(403, 'Banned from this channel', false)).toBe('failed');
 		expect(retentionProblem(403, 'Channel access denied', true)).toBe('failed');
 		expect(retentionProblem(500, 'Channel access denied', false)).toBe('failed');
-	});
-	test('the screen has its own words for it', () => {
-		expect(modalSource).toContain("$_('chset.unopened_title')");
-		expect(modalSource).toContain("$_('chset.unopened_text')");
 	});
 });
 

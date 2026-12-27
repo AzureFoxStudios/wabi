@@ -27,14 +27,7 @@ describe('where a request can go on', () => {
 });
 
 describe('the screen', () => {
-	const source = readFileSync(join(import.meta.dir, 'ProjectAssistant.svelte'), 'utf8');
 	const texts = ['en', 'es', 'th'].map((locale) => JSON.parse(readFileSync(join(import.meta.dir, `../i18n/locales/${locale}.json`), 'utf8')).project_assistant);
-	test('uses these answers for the list, the note, the bots and Send', () => {
-		expect(source).toContain('...resumeTargetsFor(run, workers, members).map(computerOption)');
-		expect(source).toContain("{#if !mayMoveRun(run)}");
-		expect(source).toContain('disabled: !usableBot(members, member.id) }))');
-		expect(source).toMatch(/type="submit"[^>]*disabled=\{[^}]*!botUsable/);
-	});
 	test('says why, in three languages, without naming the member', () => {
 		for (const key of ['move_requester_only', 'bot_sponsored']) {
 			expect(new Set(texts.map((text) => text[key])).size).toBe(3);

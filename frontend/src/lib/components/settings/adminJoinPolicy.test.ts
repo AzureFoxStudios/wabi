@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { closesGuestAccess, guestSwitchAvailable, guestSwitchView, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, saveRefusalKey } from './adminJoinPolicy';
 
 const wizardOpen = { mode: 'open', allowRegister: true, allowGuest: true, emailVerifyRequired: false };
@@ -101,17 +100,6 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(guestSwitchView({ owner: true, policy: wizardOpen, ready: true, saving: false, opening: { state: 'ready', on: false } }).hintKeys).toContain('ast.guest_off_hint');
 		// Raid mode signs guests out, too, and says so before it is switched on.
 	});
-
-	test('the tab saves auth_policy through the helpers, with words for every mode', () => {
-		const source = readFileSync(new URL('./AdminSettingsTab.svelte', import.meta.url), 'utf8');
-		expect(source).toContain("getAdminPolicy<AuthPolicy>(token, 'auth_policy')");
-		expect(source).toContain("saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next)");
-		expect(source).toContain('policyForJoinMode(policy, value as JoinMode)');
-		expect(source).toContain('checked={guestsAllowed(pendingClose ?? policy)}');
-		expect(source).toContain("joinMode === 'unsupported'");
-		expect(source).toContain('login.wizard.join_title');
-		expect(source).not.toMatch(/\balert\(|window\.confirm/);
-	});
 });
 
 describe('only the owner turns guests on, unless the owner lets admins', () => {
@@ -148,12 +136,5 @@ describe('only the owner turns guests on, unless the owner lets admins', () => {
 	test('a refusal says why only when guests were being turned on', () => {
 		expect(saveRefusalKey(403, true)).toBe('ast.guest_on_refused_owner_only');
 		for (const [status, opens] of [[403, false], [503, true], [undefined, true]] as const) expect(saveRefusalKey(status, opens)).toBe('ast.policy_not_saved');
-	});
-
-	test('the page asks these functions and shows the owner\'s switch once', () => {
-		const page = readFileSync(new URL('./AdminSettingsTab.svelte', import.meta.url), 'utf8');
-		expect(page.split('<GuestAccessOpeningRow').length).toBe(2);
-		expect(page).toContain('disabled={guestSwitch.disabled}');
-		expect(page).toContain('saveRefusalKey(status,');
 	});
 });

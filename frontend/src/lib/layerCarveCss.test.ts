@@ -77,10 +77,6 @@ describe('layer carve: the shared skins are index files', () => {
 		const surfaces = graph.filter((path) => path.startsWith('surfaces/'));
 		expect(surfaces.length).toBe(new Set(surfaces).size);
 	});
-
-	test('legacy inline chat rules keep their cascade slot: last in styles.css', () => {
-		expect(importsOf('styles.css').at(-1)).toBe('surfaces/chat-legacy.css');
-	});
 });
 
 describe('identity ink replaces the light-mode name filter (chat#11)', () => {

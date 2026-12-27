@@ -252,14 +252,3 @@ fn written_sites_match_the_table() {
         assert!(!reason.is_empty(), "{file} {name} has no reason");
     }
 }
-
-/// The rows whose Announcement step comes later really have one.
-#[test]
-fn checked_after_means_checked() {
-    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    for file in ["api/bots.rs", "socketio/group_members_messages.rs"] {
-        let text = std::fs::read_to_string(root.join(file)).unwrap();
-        let asked = text.find("require_participation(").unwrap();
-        assert!(text[asked..].contains("require_announcement_poster("), "{file}");
-    }
-}

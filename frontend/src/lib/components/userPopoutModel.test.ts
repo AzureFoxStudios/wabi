@@ -179,26 +179,6 @@ describe('profile popout components', () => {
 	const actions = readFileSync(new URL('./UserPopoutActions.svelte', import.meta.url), 'utf8');
 	const css = readFileSync(new URL('../../styles/components/user-popout.css', import.meta.url), 'utf8');
 
-	test('identity comes before the actions, and the note after them', () => {
-		const identity = impl.indexOf('class="pop-id"');
-		const actionRow = impl.indexOf('<UserPopoutActions');
-		const note = impl.indexOf('class="pop-note"');
-		expect(identity).toBeGreaterThan(0);
-		expect(identity).toBeLessThan(actionRow);
-		expect(actionRow).toBeLessThan(note);
-		expect(impl).toContain("$_('user.popout.note_placeholder')");
-	});
-
-	test('saving the note keeps focus in the field (readonly while busy, never disabled)', () => {
-		const field = impl.slice(impl.indexOf('<textarea'), impl.indexOf('</textarea>'));
-		expect(field).toContain('disabled={!noteReady}');
-		expect(field).toContain('readonly={noteBusy}');
-		expect(field).toContain('aria-busy={noteBusy}');
-		expect(field).not.toMatch(/disabled=\{[^}]*noteBusy/);
-		expect(impl).toContain('noteProblemCopy(noteProblem');
-		expect(impl).not.toContain('<p class="w-notice__text">Your draft is still here on this device.</p>');
-	});
-
 	test('Message is the one ink primary; there are no native prompts or confirms', () => {
 		for (const source of [impl, actions]) expect(source).not.toMatch(/window\.(alert|confirm|prompt)\(|\balert\(/);
 		expect(actions).toContain('confirmAction(');

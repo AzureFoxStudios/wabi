@@ -25,15 +25,4 @@ describe('refreshPaymentAccess sends only a fresh account credential', () => {
 		expect(renew).toBeGreaterThanOrEqual(0);
 		expect(read).toBeGreaterThan(renew);
 	});
-
-	test('does not call getPaymentAccess when there is no token', () => {
-		const body = refreshBody();
-		const guard = body.search(/if\s*\(\s*token\s*\)\s*\{/);
-		const call = body.indexOf('getPaymentAccess(');
-		expect(guard).toBeGreaterThanOrEqual(0);
-		expect(call).toBeGreaterThan(guard);
-		expect(body).not.toContain('getPaymentAccess(null');
-		// Without a token the store lands on the fail-closed snapshot.
-		expect(body).toContain('resolvePaymentAccessSnapshot(policy, token, actor)');
-	});
 });

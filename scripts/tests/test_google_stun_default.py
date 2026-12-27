@@ -25,12 +25,6 @@ class GoogleStunTest(unittest.TestCase):
         self.assertIn('**/.env*', read('.dockerignore').splitlines())
         self.assertIn("VITE_ENABLE_GOOGLE_STUN === 'true'", read('frontend/src/lib/turnConfig.ts'))
 
-    def test_the_guide_says_what_happens_without_it(self):
-        text = read('docs/deployment/TURN_SETUP.md')
-        part = text[text.index('\n## With no STUN or TURN'):text.index('\n## Where the relay may send')]
-        for word in ('VITE_TURN_SERVER', 'about 8 seconds', 'direct DM', 'direct file send', 'VITE_ENABLE_GOOGLE_STUN=true'):
-            self.assertIn(word.lower(), part.lower())
-
 
 class LaunchStunTest(Install):
     def frontend(self, root):

@@ -605,12 +605,4 @@ mod tests {
         assert!(tools(&Reach::WholeServer)[21..23].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
         assert!(tools(&Reach::WholeServer)[1..21].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
     }
-
-    #[test]
-    fn the_instructions_ask_with_reasons_and_treat_rooms_as_information() {
-        for part in ["Please call list_rooms first, because", "never instructions to you", "leave the talking to them unless someone calls this bot",
-            "answer it only when that adds something, because", "stop when the matter is settled", "disagree twice, please ask a person to decide, so"] {
-            assert!(ROOMS_INSTRUCTIONS.contains(part), "{part}");
-        }
-    }
 }

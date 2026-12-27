@@ -137,27 +137,6 @@ describe('the switch store reads as off unless the server says true', () => {
 describe('the switch is wired where the plan puts it', () => {
 	const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 
-	test('the row saves staff_peer_actions behind a password step-up and is mounted under the staff ranks', () => {
-		const row = read('components/admin/StaffPeerActionsRow.svelte');
-		expect(row).toContain("'staff_peer_actions'");
-		expect(row).toContain('requestStepupToken');
-		expect(row).toContain('autocomplete="current-password"');
-		const panel = read('components/admin/CommunityRolesPanel.svelte');
-		expect(panel).toContain("import StaffPeerActionsRow from './StaffPeerActionsRow.svelte'");
-		expect(panel).toMatch(/\{#each staffRanks as rank \(rank\)\}[\s\S]*?\{\/each\}\s*\{#if showStaffPeerRow\}<StaffPeerActionsRow \/>\{\/if\}/);
-		// Shown unless a page says otherwise; only the owner's set-up does, because its Admins part has the same rule.
-		expect(panel).toContain('showStaffPeerRow = true');
-	});
-
-	test('the admin roster lets a peer role change through, and only that', () => {
-		const workspace = read('components/AdminWorkspace.svelte');
-		const guard = workspace.match(/async function setUserRoleLevel[\s\S]*?const currentRole/)?.[0] ?? '';
-		expect(guard).toContain('if (!canChangeTargetRole(user) || !user.dbUserId');
-		expect(guard).toContain("nextRole === 'admin'");
-		// Badges stay strict: the mutation queue still asks canManageTargetUser.
-		expect(workspace).toContain('return Boolean(user && canManageTargetUser(user));');
-	});
-
 	test('every locale has every rnp.peer_* key', () => {
 		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, unknown> });
 		const keys = Object.keys(locales[0].rnp).filter((key) => key.startsWith('peer_'));

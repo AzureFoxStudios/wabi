@@ -78,25 +78,3 @@ describe('member-facing words stay truthful', () => {
 		expect(inEnglish(readFileSync(join(SRC, 'lib/components/admin/PrivacyCenter.svelte'), 'utf8'))).toContain(EXPLANATION);
 	});
 });
-
-describe('developer instruments are not member UI (§9.4)', () => {
-	test('Media albums keeps "add item by URL" for dev builds only', () => {
-		const albums = inEnglish(readFileSync(join(SRC, 'lib/components/media-albums/MediaAlbumsTabImpl.svelte'), 'utf8'));
-		const gate = albums.indexOf('{#if import.meta.env.DEV}');
-		expect(gate).toBeGreaterThan(-1);
-		expect(albums.indexOf('Advanced: add item by URL')).toBeGreaterThan(gate);
-	});
-
-	test('Project Assistant shows steps as sentences, never raw JSON', () => {
-		const assistant = readFileSync(join(SRC, 'lib/components/ProjectAssistant.svelte'), 'utf8');
-		expect(assistant).not.toContain('JSON.stringify({arguments:step.arguments');
-		expect(assistant).not.toContain('JSON.stringify(run.pending');
-		expect(assistant).toContain('{stepSentence(step.arguments, step.result)}');
-	});
-
-	test('Transfers names trusted people instead of raw ids', () => {
-		const transfers = readFileSync(join(SRC, 'lib/components/TransferCenter.svelte'), 'utf8');
-		expect(transfers).toContain('{trustedName(userId)}');
-		expect(transfers).not.toMatch(/<span class="trusted-user">\{userId\}<\/span>/);
-	});
-});

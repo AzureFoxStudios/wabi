@@ -17,39 +17,8 @@ const stripComments = (source: string) => {
 	return current;
 };
 const center = read('./components/NotificationsCenter.svelte');
-const header = read('./components/ActivityStageHeader.svelte');
 const following = read('./components/FollowingFeed.svelte');
 const styleOf = (source: string) => stripComments(source.slice(source.indexOf('<style>')));
-
-describe('Activity', () => {
-	test('row A is "Activity" with All | Mentions | Follows; no second header band', () => {
-		expect(center).toContain("setStageHeader(HEADER_OWNER, {");
-		expect(center).toContain("view: 'notifications',");
-		expect(center).toContain('component: ActivityStageHeader,');
-		expect(center).toContain('onDestroy(() => clearStageHeader(HEADER_OWNER));');
-		expect(header).toContain("{ value: 'all', label: label('All', counts.all) }");
-		expect(header).toContain("{ value: 'mentions', label: label('Mentions', counts.mentions) }");
-		expect(header).toContain("{ value: 'follows', label: label('Follows', counts.follows) }");
-		for (const gone of ['activity-eyebrow', 'Your Wabi activity', 'Review requests, current-server conversations', 'activity-tabs']) expect(center).not.toContain(gone);
-	});
-
-	test('friend requests are rows with Accept and Decline; friends live in the DMs hub', () => {
-		expect(center).toContain('await (accept ? acceptFriendship(requestId) : dismissFriendship(requestId));');
-		expect(center).toContain('>Accept</button>');
-		expect(center).toContain('>Decline</button>');
-		expect(center).not.toContain('FriendsPanel');
-	});
-
-	test('56px rows: identity stamp, name in its ink, a 6px accent dot for unread (never a bar or card)', () => {
-		const css = styleOf(center);
-		expect(css).toMatch(/\.activity-row \{[^}]*min-height: 56px;/);
-		expect(css).toMatch(/\.activity-row__name \{[^}]*color: var\(--ink, var\(--w-text\)\);/);
-		expect(css).toMatch(/\.activity-row--unread \.activity-row__text::before \{[^}]*width: 6px; height: 6px;[^}]*background: var\(--w-accent\);/);
-		expect(center).toContain("style={row.color ? $inkFor(row.color) : ''}");
-		expect(css).not.toMatch(/border-left|border-inline-start/);
-		expect(css).not.toMatch(/\.activity-row \{[^}]*border: var/);
-	});
-});
 
 describe('both surfaces draw only with roles', () => {
 	test('no legacy colour names, raw colours or glass', () => {

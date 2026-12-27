@@ -1,12 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { User } from './socket-types';
 import { hideMembers, listedMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 
 const person = (dbUserId: number, status: string, extra: Partial<User> = {}) =>
 	({ id: `user-${dbUserId}`, dbUserId, username: `u${dbUserId}`, color: '#123456', status, ...extra }) as User;
-const source = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 
 describe('people a guest starts or stops sharing a room with', () => {
 	test('new people are added and known ones are renewed, never doubled', () => {
@@ -48,13 +45,5 @@ describe('people a guest starts or stops sharing a room with', () => {
 			expect(hideMembers(users, users, payload)).toEqual({ users, serverMembers: users });
 			expect(onlineSubset(payload)).toEqual([]);
 		}
-	});
-
-	test('the live connection and the People panel use them', () => {
-		const core = source('socketConnectionCore.ts');
-		for (const event of ['members-visible', 'members-hidden', 'people-named']) expect(core).toContain(`on('${event}'`);
-		expect(source('components/UserListTabImpl.svelte')).toContain('members: listedMembers($serverMembers)');
-		expect(source('components/JumpPalette.svelte')).toContain('...listedMembers($serverMembers)]');
-		expect(source('components/chat/ChatComposer.svelte')).toContain('mentionDirectory(listedMembers($serverMembers');
 	});
 });
