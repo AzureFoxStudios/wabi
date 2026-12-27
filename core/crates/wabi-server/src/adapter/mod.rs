@@ -1983,14 +1983,14 @@ impl WabiStore for WdbAdapter {
                 // The projection (`channel_updated`) applies only the provided fields.
                 let row = &payload["row"];
                 let channel_id = row.get("channel_id").and_then(|v| v.as_str()).unwrap_or("");
-                let pl = serde_json::json!({
-                    "channel_id": channel_id,
-                    "name": row.get("name"),
-                    "description": row.get("description"),
-                    "force_spoiler": row.get("force_spoiler"),
-                    "position": row.get("position"),
-                    "parent_id": row.get("parent_id"),
-                });
+                // A field that was not sent stays out: a null parent_id means
+                // "take the room out of its folder".
+                let mut pl = serde_json::json!({ "channel_id": channel_id });
+                for field in ["name", "description", "force_spoiler", "position", "parent_id"] {
+                    if let Some(value) = row.get(field) {
+                        pl[field] = value.clone();
+                    }
+                }
                 self.run(
                     0,
                     "ingest_channel_update",

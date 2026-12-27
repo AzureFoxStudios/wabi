@@ -9,6 +9,7 @@
 	import { deviceProofHeader } from '$lib/deviceProof';
 	import { savedServers } from '$lib/savedServerStore';
 	import { makeInvitation, parseInvitation, parseJoinAddress } from '$lib/hostInvites';
+	import { schemeFor } from '$lib/serverUrl';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
@@ -131,7 +132,8 @@
 				parseInvitation(join);
 				await goto(`/join#ticket=${encodeURIComponent(join.trim())}`);
 			} else {
-				const server = parseJoinAddress(join);
+				const typed = join.trim();
+				const server = parseJoinAddress(!typed || /^https?:\/\//i.test(typed) ? typed : `${schemeFor(typed)}://${typed}`);
 				await checkCommunityForJoin(server);
 				openCommunity(server);
 			}

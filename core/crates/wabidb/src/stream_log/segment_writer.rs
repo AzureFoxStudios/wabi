@@ -15,7 +15,7 @@ use crate::format::record::{padding_for, RecordHeader, HEADER_LEN};
 use crate::storage::fsync::fsync_dir;
 use std::path::{Path, PathBuf};
 use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 /// Default maximum segment size before rotation (64 MiB).
 const MAX_SEGMENT_SIZE: u64 = 64 * 1024 * 1024;
@@ -72,6 +72,22 @@ impl SegmentWriter {
             cursor: 0,
             _stream_id: stream_id,
         })
+    }
+
+    /// Continue a segment this process wrote and closed at `length` bytes.
+    /// `None` when the file is gone or has another length: then the stream
+    /// needs a new segment.
+    pub(crate) async fn reopen(path: PathBuf, length: u64, stream_id: String) -> Result<Option<Self>> {
+        let mut file = match File::options().write(true).open(&path).await {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if file.metadata().await?.len() != length {
+            return Ok(None);
+        }
+        file.seek(std::io::SeekFrom::Start(length)).await?;
+        Ok(Some(Self { file, path, cursor: length, _stream_id: stream_id }))
     }
 
     /// Append a record to the segment.

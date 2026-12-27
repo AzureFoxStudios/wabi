@@ -263,7 +263,11 @@ export class SocketManager {
 	private fastReconnectCount = 0;
 
 	constructor() {
-		this.heartbeat = new SocketHeartbeat(() => this.socketInstance?.disconnect());
+		this.heartbeat = new SocketHeartbeat(() => {
+			// Our own disconnect() counts as a wish to stay offline, so the retry is asked for here.
+			this.destroySocket();
+			this.scheduleReconnect();
+		});
 		this.reconnect = new SocketReconnectionManager();
 		onAuthSessionCleared((server) => {
 			// Asked by whose rooms are in memory: a sign-out may have ended the connection first.

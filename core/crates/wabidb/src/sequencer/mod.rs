@@ -15,6 +15,7 @@
 //!    in that command has applied successfully.
 
 pub mod event_envelope;
+mod open_writers;
 pub mod run_command;
 pub mod types;
 
@@ -34,7 +35,7 @@ use crate::error::{Result, WabiError};
 use crate::format::record::RecordHeader;
 pub use crate::sequencer::types::ReplayEnvelope;
 use crate::storage::fsync::create_dir_durable;
-use crate::stream_log::segment_writer::SegmentWriter;
+use open_writers::OpenWriters;
 
 pub use types::*;
 
@@ -298,14 +299,6 @@ fn segment_id_from_path(path: &Path) -> Result<u64> {
 }
 
 // ---------------------------------------------------------------------------
-// Writer cache entry
-// ---------------------------------------------------------------------------
-
-struct WriterEntry {
-    writer: SegmentWriter,
-}
-
-// ---------------------------------------------------------------------------
 // Run — the sequencer's main event loop
 // ---------------------------------------------------------------------------
 
@@ -328,7 +321,7 @@ struct WriterEntry {
 ///
 /// 1. Assign a monotonic `commit_seq` (burned on failure per §2.4).
 /// 2. For each event: encrypt with the stream's key, write to the stream's
-///    `.wseg` segment via [`SegmentWriter`], record a [`StreamRef`].
+///    `.wseg` segment via `OpenWriters`, record a [`StreamRef`].
 /// 3. Flush (fsync) every segment writer touched by this command, so the
 ///    bytes the commit index references are durable BEFORE the index entry
 ///    is fsynced (WAL ordering).
@@ -372,7 +365,7 @@ pub async fn run(
     local_node_id: String,
 ) -> Result<()> {
     crate::engine::node_identity::validate(&local_node_id)?;
-    let mut writers: HashMap<String, WriterEntry> = HashMap::new();
+    let mut writers = OpenWriters::default();
     let mut next_commit_seq: u64 = initial_commit_seq.saturating_add(1).max(1);
     let mut deferred: Option<CommandCommit> = None;
 
@@ -621,9 +614,7 @@ pub async fn run(
     }
 
     // Graceful shutdown: close all open writers.
-    for (_stream_id, entry) in writers.drain() {
-        let _ = entry.writer.close().await;
-    }
+    writers.close_all().await;
 
     Ok(())
 }
@@ -665,7 +656,7 @@ struct PreparedCommand {
 
 async fn prepare_command(
     key_registry: &Arc<tokio::sync::Mutex<StreamKeyRegistry>>,
-    writers: &mut HashMap<String, WriterEntry>,
+    writers: &mut OpenWriters,
     batcher: &BatcherHandle,
     data_dir: &Path,
     command: &CommandCommit,
@@ -742,13 +733,13 @@ async fn prepare_command(
         payload_hashes.push(*payload_hash.as_bytes());
 
         // Get or create the segment writer for this stream.
-        let entry = get_or_create_writer(writers, data_dir, event).await?;
+        let writer = writers.for_event(data_dir, event).await?;
 
         // Write the record.
-        let offset = entry.writer.append(&header, &ciphertext).await?;
+        let offset = writer.append(&header, &ciphertext).await?;
 
         // Record the StreamRef.
-        let segment_id = segment_id_from_path(entry.writer.path())?;
+        let segment_id = segment_id_from_path(writer.path())?;
         event_refs.push(StreamRef {
             stream_id_hash: stream_hash,
             stream_kind: event.stream_kind,
@@ -763,10 +754,9 @@ async fn prepare_command(
         crash_point("crash_mid_stream_write");
 
         // Rotate segment if full.
-        if entry.writer.is_full() {
-            let closed = writers.remove(&event.stream_id);
-            if let Some(entry) = closed {
-                entry.writer.close().await?;
+        if writer.is_full() {
+            if let Some(full) = writers.remove(&event.stream_id) {
+                full.close().await?;
             }
         }
     }
@@ -776,10 +766,10 @@ async fn prepare_command(
     // segment byte it references must be on stable storage first (WAL
     // ordering). Without this, a power loss after the index fsync can leave
     // an acknowledged commit pointing at page-cache-only segment bytes.
-    // (Writers rotated out above were closed, which flushes them.)
+    // (Writers closed above, full or to make room, were flushed by that.)
     for event in &command.events {
-        if let Some(entry) = writers.get_mut(&event.stream_id) {
-            entry.writer.flush().await?;
+        if let Some(writer) = writers.get_mut(&event.stream_id) {
+            writer.flush().await?;
         }
     }
 
@@ -872,29 +862,6 @@ async fn finalize_command(
 }
 
 // ---------------------------------------------------------------------------
-// Writer cache helper
-// ---------------------------------------------------------------------------
-
-/// Return the existing writer for `stream_id`, or open a new segment.
-async fn get_or_create_writer<'a>(
-    writers: &'a mut HashMap<String, WriterEntry>,
-    data_dir: &Path,
-    event: &EventToWrite,
-) -> Result<&'a mut WriterEntry> {
-    let stream_id = event.stream_id.as_str();
-    if !writers.contains_key(stream_id) {
-        // Resolve the directory only when opening a writer: the raw/encoded
-        // choice is made once per segment, not on every append.
-        let events_dir = stream_events_dir(data_dir, event.stream_kind, stream_id)?;
-        create_dir_durable(data_dir, &events_dir).await?;
-        let writer = SegmentWriter::open(&events_dir, stream_id.to_string()).await?;
-        writers.insert(stream_id.to_string(), WriterEntry { writer });
-    }
-    // SAFETY: we just ensured the entry exists.
-    Ok(writers.get_mut(stream_id).unwrap())
-}
-
-// ---------------------------------------------------------------------------
 // Crash-injection hooks (wabidb-72 / test-harness feature)
 // ---------------------------------------------------------------------------
 
@@ -948,6 +915,7 @@ pub fn crash_point(name: &str) {
 #[cfg(test)]
 mod stream_dir_name_tests {
     use super::*;
+    use crate::stream_log::segment_writer::SegmentWriter;
 
     /// Server stream ids that contain `:` (Task 1.0j). Several are written on
     /// first boot, which is why the Authority could not start on Windows.
@@ -1132,6 +1100,7 @@ mod stream_dir_name_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream_log::segment_writer::SegmentWriter;
     use crate::format::record::{RecordHeader, RecordKind};
     use std::sync::Arc;
     use std::time::Duration;
