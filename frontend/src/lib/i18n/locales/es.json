@@ -3375,6 +3375,23 @@
     "sub_one": "{count} subproyecto",
     "sub_other": "{count} subproyectos"
   },
+  "ssp": {
+    "title": "Capturas de juegos",
+    "hint": "Las capturas nuevas de una carpeta de este ordenador entran solas en este álbum mientras Wabi está abierto. Las que hiciste antes no se envían. Las verá quien pueda ver este álbum.",
+    "no_folder": "Aún no has elegido una carpeta.",
+    "folder": "Carpeta: {path}",
+    "choose": "Elegir una carpeta",
+    "use": "Usar la carpeta de {game}",
+    "folder_failed": "No se pudo usar esa carpeta",
+    "start": "Enviar aquí las capturas nuevas",
+    "here_instead": "Enviarlas aquí",
+    "stop": "Dejar de enviar",
+    "elsewhere": "Ahora van al álbum {name}.",
+    "on": "Activado. {count, plural, =0 {Todavía no se ha enviado ninguna.} one {# enviada desde que se abrió Wabi.} other {# enviadas desde que se abrió Wabi.}}",
+    "problem_folder": "Ahora no se puede leer la carpeta",
+    "problem_album": "Este álbum no acepta imágenes nuevas tuyas",
+    "problem_some": "Una captura no se pudo enviar y se dejó fuera"
+  },
   "crt": {
     "light": "Fósforo ligero",
     "arcade": "Monitor de arcade",

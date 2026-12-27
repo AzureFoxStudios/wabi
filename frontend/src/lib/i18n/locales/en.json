@@ -3375,6 +3375,23 @@
     "sub_one": "{count} sub-project",
     "sub_other": "{count} sub-projects"
   },
+  "ssp": {
+    "title": "Game screenshots",
+    "hint": "New screenshots from a folder on this computer go into this album by themselves while Wabi is open. Ones you took before are not sent. Everybody who can see this album sees them.",
+    "no_folder": "No folder is chosen yet.",
+    "folder": "Folder: {path}",
+    "choose": "Choose a folder",
+    "use": "Use the {game} folder",
+    "folder_failed": "That folder could not be used",
+    "start": "Send new screenshots here",
+    "here_instead": "Send them here instead",
+    "stop": "Stop sending",
+    "elsewhere": "They go to the album {name} now.",
+    "on": "On. {count, plural, =0 {None sent yet.} one {# sent since Wabi started.} other {# sent since Wabi started.}}",
+    "problem_folder": "The folder can't be read right now",
+    "problem_album": "This album doesn't take new pictures from you",
+    "problem_some": "A screenshot could not be sent and was left out"
+  },
   "crt": {
     "light": "Light phosphor",
     "arcade": "Arcade monitor",
