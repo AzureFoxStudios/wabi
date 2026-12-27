@@ -62,6 +62,14 @@ jobs:
           export WABI_TEST_PWSH
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
+      # These need nothing but Node. update-rehearsal.test.mjs also needs the packages of the
+      # web app, so only `node scripts/check.mjs` runs it.
+      - name: Tests of the Node scripts and of the service worker
+        run: |
+          node --test scripts/tests/agent-inbox.test.mjs scripts/tests/agent-settled.test.mjs \
+            scripts/tests/desktop-host-evidence.test.mjs scripts/tests/revocable-media-sw.test.mjs \
+            scripts/tests/turn-credential-lifetime-proof.test.mjs
+
   test:
     runs-on: ubuntu-latest
     # The test programs of the whole workspace, with debug details, no longer fit on
