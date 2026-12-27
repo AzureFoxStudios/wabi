@@ -2796,6 +2796,20 @@
    "gate": null
   },
   {
+   "method": "DELETE",
+   "path": "/user/profile/{id}/page",
+   "handler": "super::profile_page::remove_page",
+   "source": "core/crates/wabi-server/src/api/user.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/user/profile/{id}/page",
+   "handler": "super::profile_page::read_page",
+   "source": "core/crates/wabi-server/src/api/user.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/user/settings",
    "handler": "get_settings",
