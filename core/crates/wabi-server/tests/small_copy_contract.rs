@@ -18,7 +18,7 @@ use private_chat_server::Server;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use tower::ServiceExt;
-use wabi_server::app_router::build_app_router;
+use wabi_server::{app_router::build_app_router, upload_links::Link};
 
 const SMALL: &[u8] = b"RIFF\x10\0\0\0WEBPVP8 made up";
 
@@ -195,9 +195,10 @@ async fn without_plain_links_the_copy_needs_the_photos_link() {
     for query in ["?size=small", "?lk=0&size=small"] {
         assert_eq!(open(&server, &name, query, None).await.0, StatusCode::UNAUTHORIZED, "{query}");
     }
-    let (status, answer) = server.call("POST", "/upload/links", server.ben, json!({"names": [name]})).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    let link = answer["links"][&name]["url"].as_str().unwrap().split_once('?').unwrap().1.to_owned();
+    // Made here: the sign-ins of this fixture are of the old kind, which get no links.
+    let now = chrono::Utc::now().timestamp();
+    let link = Link { user_id: server.ben as i64, sign_in: uuid::Uuid::new_v4().to_string(), issued_at: now, expires_at: now + 3600 };
+    let link = link.address(&server.state.config.jwt_secret, &name).split_once('?').unwrap().1.to_owned();
     let (status, _, bytes) = open(&server, &name, &format!("?{link}&size=small"), None).await;
     assert_eq!((status, bytes.as_slice()), (StatusCode::OK, SMALL));
     assert_eq!(open(&server, &name, &format!("?{link}"), None).await.2, BYTES);
