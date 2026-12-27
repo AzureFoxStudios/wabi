@@ -106,6 +106,9 @@ export interface Emoji {
   isCustom: boolean;
   type?: 'emoji' | 'sticker';
   source?: 'default' | 'openmoji' | 'custom';
+  /** Bundled emoji only: the group to browse it in and its place there. See emojiGroups.ts. */
+  group?: string;
+  order?: number;
 }
 
 export interface User {
