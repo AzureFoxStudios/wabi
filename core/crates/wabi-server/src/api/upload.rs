@@ -704,6 +704,11 @@ async fn add_small_copy(
     use crate::small_copies::{Kind, SmallCopy};
     // The same answer for a photo of somebody else and for none at all.
     let not_yours = || AppError::NotFound("You have no such photo here".into());
+    // No recorded upload has such a name. The copy's own name is made of this one, so it is refused
+    // here too, whatever the record says.
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return Err(not_yours());
+    }
     let photo = state
         .upload_registry
         .get(&filename)

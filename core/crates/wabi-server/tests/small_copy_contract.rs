@@ -93,7 +93,9 @@ async fn only_the_uploader_adds_one_and_only_a_small_picture() {
     for user in [server.ben, server.owner, server.guest] {
         assert_eq!(add(&server, user, &name, size, SMALL).await, StatusCode::NOT_FOUND);
     }
-    assert_eq!(add(&server, server.anna, "missing.jpg", size, SMALL).await, StatusCode::NOT_FOUND);
+    for missing in ["missing.jpg", "..%2Fmissing.jpg", "..%5Cmissing.jpg", "%2Fmissing.jpg"] {
+        assert_eq!(add(&server, server.anna, missing, size, SMALL).await, StatusCode::NOT_FOUND, "{missing}");
+    }
     for (size, bytes) in [("", SMALL), ("?width=0&height=640", SMALL), ("?width=960&height=99999", SMALL), (size, b"<svg xmlns=".as_slice()), (size, b"")] {
         assert_eq!(add(&server, server.anna, &name, size, bytes).await, StatusCode::BAD_REQUEST, "{size}");
     }
