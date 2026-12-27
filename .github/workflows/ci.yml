@@ -32,6 +32,32 @@ jobs:
       - name: Fresh Compose install and restart
         run: node scripts/authority-compose-smoke.mjs --runtime docker --image wabi-candidate:ci
 
+  # The scripts, set-up programs and documents. These tests need no build, so they run beside
+  # the Rust tests instead of making them wait.
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+
+      - name: Reject tracked operator state
+        run: python3 scripts/check-runtime-files.py
+
+      # Shared Media Node controller is intentionally Python-stdlib-only. The tests
+      # of scripts/setup-forWindows.ps1 need PowerShell 7 and are skipped without
+      # it, so the step stops by itself when the runner has none.
+      - name: Shared Media Node controller and set-up script tests
+        run: |
+          if ! WABI_TEST_PWSH="$(command -v pwsh)"; then
+            echo "::error::pwsh (PowerShell 7) is not on this runner, so the tests of scripts/setup-forWindows.ps1 would be skipped."
+            exit 1
+          fi
+          export WABI_TEST_PWSH
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+
   test:
     runs-on: ubuntu-latest
     # The test programs of the whole workspace, with debug details, no longer fit on
@@ -56,22 +82,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Reject tracked operator state
-        run: python3 scripts/check-runtime-files.py
-
-      # Shared Media Node controller is intentionally Python-stdlib-only. The tests
-      # of scripts/setup-forWindows.ps1 need PowerShell 7 and are skipped without
-      # it, so the step stops by itself when the runner has none.
-      - name: Shared Media Node controller and set-up script tests
-        run: |
-          if ! WABI_TEST_PWSH="$(command -v pwsh)"; then
-            echo "::error::pwsh (PowerShell 7) is not on this runner, so the tests of scripts/setup-forWindows.ps1 would be skipped."
-            exit 1
-          fi
-          export WABI_TEST_PWSH
-          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-
-      # --- Frontend: install from committed lockfile, then test + type-check ---
+      # --- Frontend: only what the server embeds. Its unit tests and type check
+      #     run in frontend-checks (build.yml), for the same commits ---
       - name: Install frontend deps
         working-directory: frontend
         run: npm ci --no-audit --no-fund
@@ -80,23 +92,8 @@ jobs:
         run: npm audit --audit-level=high
         continue-on-error: true
 
-      - name: Install bun (for bun test + svelte-check)
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Runtime toolchain fingerprint (Node2Shell floor)
-        run: node scripts/security/toolchain-fingerprint.mjs --require-bun
-
-      - name: Frontend unit tests
-        working-directory: frontend
-        run: bun test --isolate src/lib
-
-      - name: Frontend svelte-check
-        working-directory: frontend
-        run: bun run check
-
       # wabi-server uses rust_embed for frontend/build, so the static SPA must
-      # exist before cargo check/test compile the server crate.
+      # exist before cargo test compiles the server crate.
       - name: Build frontend assets for Rust embedding
         working-directory: frontend
         run: |
@@ -108,19 +105,28 @@ jobs:
         working-directory: frontend
         run: node scripts/check-first-visit.mjs
 
-      # --- Compile smoke after generating the assets required by wabi-server ---
-      - name: Cargo check
-        run: cargo check --workspace
-
       # --- Full Rust test suite (wabidb crash/power-loss/property tests run in
       #     tempfile temp dirs — never touch real data/) ---
-      - name: Cargo test
-        run: cargo test --workspace
-
-      - name: Disposable Authority backup and restore
+      # `cargo test` runs one test program after the other, and there are over 200. nextest
+      # runs the same tests out of all programs side by side, each in a process of its own.
+      - name: Install cargo-nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1
         run: |
-          cargo build -p wabi-server --bin wabi-server
-          node scripts/authority-backup-restore-smoke.mjs --binary target/debug/wabi-server
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cargo-nextest.tar.gz"
+          curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$archive" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
+      - name: Rust tests
+        run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Examples in the Rust documentation (nextest leaves them out)
+        run: cargo test --locked --workspace --doc
+
+      # The tests above have already built this server; building it alone would compile it again.
+      - name: Disposable Authority backup and restore
+        run: node scripts/authority-backup-restore-smoke.mjs --binary target/debug/wabi-server
 
       - name: Disposable Authority timed retention and restart
         run: node scripts/authority-retention-smoke.mjs --binary target/debug/wabi-server

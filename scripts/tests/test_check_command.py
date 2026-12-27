@@ -24,6 +24,8 @@ class CheckCommandTest(unittest.TestCase):
         code = re.sub(r'^\s*//.*$|/\*\*.*?\*/|\s//.*$', '', SOURCE, flags=re.M)
         words = ' '.join(re.findall(r"'([^'\n]*)'", code))
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        # GitHub runs the tests of `cargo test --workspace` with nextest, and the examples in the documentation after it.
+        workflow = workflow.replace('cargo nextest run --locked --workspace', 'cargo test --locked --workspace').replace('--workspace --doc', '--workspace')
         steps = re.findall(r'(?:run:|^ {10}) *((?:python3 |bun |cargo test|node scripts/check)[^\n|]*)', workflow, re.M)
         left_out = ('npm_audit_gate', 'toolchain-fingerprint', 'authority-')  # network, version of Bun, own servers
         missing = []

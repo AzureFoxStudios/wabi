@@ -91,7 +91,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
         # Without PowerShell the tests of setup-forWindows.ps1 are skipped, and
         # the step would still pass. An empty WABI_TEST_PWSH counts as not set.
         tests = "python3 -m unittest discover -s scripts/tests -p 'test_*.py'"
-        script = step_script(job_blocks()['test'], tests)
+        script = step_script(job_blocks()['scripts'], tests)
         for has_pwsh in (True, False):
             with self.subTest(has_pwsh=has_pwsh), tempfile.TemporaryDirectory() as tmp:
                 tools = pathlib.Path(tmp)
@@ -112,7 +112,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
                     self.assertNotIn('tests run', done.stdout)
 
     def test_existing_jobs_still_present(self):
-        self.assertTrue({'container-install', 'test', 'supply-chain'} <= set(job_blocks()))
+        self.assertTrue({'container-install', 'scripts', 'test', 'supply-chain'} <= set(job_blocks()))
 
     def test_browser_checks_get_the_tools_and_the_server_they_need(self):
         workflow = CI.with_name('core-browser-smokes.yml').read_text()
