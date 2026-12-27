@@ -19,7 +19,7 @@ The rest of this page is for a single test, a small disk and reading a failure.
 | Job | Runs |
 |---|---|
 | `scripts` | `python3 scripts/check-runtime-files.py`; `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (needs `pwsh`) |
-| `test` | `npm ci` in `frontend/`; `STATIC_BUILD=1 npm run build` (+ `test -f build/index.html`); `cargo test --locked --workspace`; then backup/restore, retention and restart smokes (`scripts/authority-backup-restore-smoke.mjs`, `scripts/authority-retention-smoke.mjs`, `scripts/authority-message-restart-smoke.mjs`) against the `target/debug/wabi-server` those tests built |
+| `test` | `npm ci` in `frontend/`; `STATIC_BUILD=1 npm run build` (+ `test -f build/index.html`); `cargo nextest run --locked --workspace --no-fail-fast` and `cargo test --locked --workspace --doc`, which together are the tests of `cargo test --locked --workspace`; then backup/restore, retention and restart smokes (`scripts/authority-backup-restore-smoke.mjs`, `scripts/authority-retention-smoke.mjs`, `scripts/authority-message-restart-smoke.mjs`) against the `target/debug/wabi-server` those tests built |
 | `features-full` | frontend static build, `cargo check --locked -p wabi-server --features full`, `cargo test --locked -p wabi-server --features wabi-lore --lib -- lore`, and each `core/crates/wabi-server/tests/lore_*.rs` plus `wabi_sync_contract.rs` with `--features wabi-lore --test <name>` (they are `#![cfg(feature = "wabi-lore")]`, so the workspace run compiles them to nothing) |
 | `power-loss` | `cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored`, then `cargo test --locked -p wabidb --features test-harness --lib` (crash-injection tests are `#[ignore]` and need the feature; no other job runs them) |
 | `container-install` | Docker image build + `scripts/authority-compose-smoke.mjs` |
@@ -54,6 +54,9 @@ CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked --workspace --
   `cd frontend && STATIC_BUILD=1 npm run build`.
 - Run a single target the way the error line tells you, e.g.
   `cargo test -p wabi-server --test channel_access_contract`.
+- CI runs these tests with [nextest](https://nexte.st), each in a process of its
+  own. `cargo test` runs the tests of one file as threads of one process. A test
+  that passes in only one of the two depends on its neighbours: repair it.
 
 ## Known environment-only failures (`cargo test -p wabi-server`)
 

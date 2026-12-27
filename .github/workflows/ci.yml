@@ -101,8 +101,22 @@ jobs:
 
       # --- Full Rust test suite (wabidb crash/power-loss/property tests run in
       #     tempfile temp dirs — never touch real data/) ---
-      - name: Cargo test
-        run: cargo test --locked --workspace
+      # `cargo test` runs one test program after the other, and there are over 200. nextest
+      # runs the same tests out of all programs side by side, each in a process of its own.
+      - name: Install cargo-nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cargo-nextest.tar.gz"
+          curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$archive" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
+      - name: Rust tests
+        run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Examples in the Rust documentation (nextest leaves them out)
+        run: cargo test --locked --workspace --doc
 
       # The tests above have already built this server; building it alone would compile it again.
       - name: Disposable Authority backup and restore
