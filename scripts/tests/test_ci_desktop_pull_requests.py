@@ -52,6 +52,15 @@ class DesktopPullRequestTest(unittest.TestCase):
         self.assertIn('"compression":"zlib"', quick[0])
         self.assertEqual(BUILD.count('"compression"'), 1)
 
+    def test_the_downloads_of_main_keep_their_folders(self):
+        # A download starts below the folder that all its paths share. One path from the folder
+        # of a pull request would put main's Mac installer three folders deeper.
+        for event in ('push', 'workflow_dispatch'):
+            lists = re.findall(r'\n          path: \|\n((?: {12}.*\n)+)', desktop_build(event))
+            self.assertEqual(len(lists), 3)
+            for paths in lists:
+                self.assertEqual(len({path.split('/bundle/')[0] for path in paths.split()}), 1, paths)
+
     def test_only_a_push_can_publish(self):
         for name in ('release', 'dev-channel'):
             self.assertRegex(job(name), r"^    if: .* && github\.event_name == 'push'$|^    if: .* && github\.event_name == 'push'\n")

@@ -240,8 +240,7 @@ jobs:
         with:
           name: wabi-desktop-macos${{ github.event_name == 'pull_request' && '-unoptimised' || '' }}
           path: |
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/**/*.dmg
-            src-tauri/target/release/bundle/dmg/**/*.dmg
+            src-tauri/target/${{ github.event_name == 'pull_request' && 'release' || 'universal-apple-darwin/release' }}/bundle/dmg/**/*.dmg
             src-tauri/target/universal-apple-darwin/release/bundle/macos/**/*.app.tar.gz
             src-tauri/target/universal-apple-darwin/release/bundle/**/*.sig
           if-no-files-found: error
