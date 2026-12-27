@@ -80,6 +80,8 @@ window.ready = true;
 const files = new Map(); // name -> what was asked for it
 const refused = new Set();
 let sent = 0, free = 0;
+/** While this waits, no file is answered. */
+let answers = Promise.resolve();
 const reset = () => { files.clear(); sent = 0; };
 /** Like app_router.rs: refusals, then 304, then the bytes; all files share one line. */
 async function upload(request, response) {
@@ -87,6 +89,7 @@ async function upload(request, response) {
 	const name = pathname.split('/').pop(), copied = search.endsWith('size=small');
 	const bytes = copied ? small : photo, asked = copied ? `${name} small` : name;
 	files.set(asked, [...(files.get(asked) ?? []), request.method]);
+	await answers;
 	if (refused.has(name)) return response.writeHead(410).end('File has been revoked');
 	const etag = `"${copied ? 'small' : 'sha256'}-${name}"`;
 	const headers = { 'content-type': 'image/png', 'cache-control': 'private, no-cache', etag, vary: 'origin' };
@@ -253,7 +256,17 @@ try {
 	assert.ok((await page.evaluate(() => window.opened.pop())).endsWith('/uploads/copied0.png'), 'a tap opens the photo itself');
 	// The next visit keeps its room from the start, as the message says how large the photo is.
 	await visit();
-	const told = await page.evaluate(() => { window.enter('copied'); return Math.round(document.querySelector('.inline-image').getBoundingClientRect().height); });
+	// Measured in the second frame, while no photo is there yet: what keeps the room starts just after mounting.
+	let answer;
+	answers = new Promise((resolve) => { answer = resolve; });
+	const [told, there] = await page.evaluate(async () => {
+		window.enter('copied');
+		for (let frame = 0; frame < 2; frame += 1) await new Promise(requestAnimationFrame);
+		const image = document.querySelector('.inline-image');
+		return [Math.round(image.getBoundingClientRect().height), image.naturalWidth];
+	});
+	answer();
+	assert.equal(there, 0, 'control: the photo is not there yet');
 	assert.ok(Math.abs(told - final[0]) <= 2, `room kept ${told}, needed ${final[0]}`);
 	await allShown();
 	assert.ok((await kept()).includes('/uploads/copied0.png?size=small'));
