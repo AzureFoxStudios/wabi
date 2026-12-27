@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Runs every browser check script in this directory that no other CI job runs, a few at a time.
 //
-//   node scripts/run-browser-checks.mjs [--jobs 2] [--list] [script name …]
+//   node scripts/run-browser-checks.mjs [--jobs 2] [--part 1/4] [--list] [script name …]
 //
 // A script belongs to the run as soon as it imports Playwright: a new one is included unless it is
 // named in EXCLUDED with a reason. Names given on the command line run even when excluded.
 // Each script gets a virtual display of its own: two browser windows on one display take the focus
 // from each other, which cancels drags and closes menus in the middle of a check. Without xvfb-run
 // the scripts use your screen, one at a time.
+// --part 2/4 runs the second quarter, so that several machines can share the work.
 // The full-app scripts start a disposable Authority from WABI_SMOKE_SERVER_BINARY (default
 // target/debug/wabi-server). WABI_SMOKE_CHROMIUM_PATH picks the browser (default: Playwright's).
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { partOf } from './browser-check-part.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
 const project = fileURLToPath(new URL('../../', import.meta.url));
@@ -68,11 +70,12 @@ function refuse(message) {
 }
 
 const args = process.argv.slice(2);
-let jobs = 2, list = false;
+let jobs = 2, list = false, part = '1/1';
 const named = [];
 while (args.length) {
 	const arg = args.shift();
 	if (arg === '--jobs') jobs = Number(args.shift());
+	else if (arg === '--part') part = args.shift();
 	else if (arg === '--list') list = true;
 	else if (arg.startsWith('-')) refuse(`Unknown option ${arg}`);
 	else named.push(arg.split('/').at(-1));
@@ -90,7 +93,8 @@ for (const [name, { workflow, reason }] of Object.entries(EXCLUDED)) {
 	}
 }
 for (const name of named) if (!found.includes(name)) refuse(`No browser check script named ${name}`);
-const selected = named.length ? named : found.filter(name => !(name in EXCLUDED));
+const selected = partOf(named.length ? named : found.filter(name => !(name in EXCLUDED)), part);
+if (!selected) refuse('--part needs the number of this part and of all parts, like 2/4');
 if (list) {
 	for (const name of selected) console.log(`run   ${name}`);
 	if (!named.length) for (const [name, { workflow, reason }] of Object.entries(EXCLUDED)) console.log(`skip  ${name}: ${reason ?? `runs in ${workflow}`}`);
