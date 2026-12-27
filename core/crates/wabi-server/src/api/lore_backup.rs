@@ -15,6 +15,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use wabi_lore::git_backup::{check_address, BackupMade, BackupProblem, BRANCH};
+use wabidb::engine::wabi_store::WabiStore;
 
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
@@ -47,6 +48,9 @@ struct Backup {
     problem: Option<String>,
     #[serde(default)]
     problem_at: Option<i64>,
+    /// When files were brought back from it.
+    #[serde(default)]
+    restored_at: Option<i64>,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -115,6 +119,45 @@ impl Drop for NoLongerRuns<'_> {
 async fn make(state: &AppState, channel_id: i64, look: bool) {
     let backups = &state.lore_backups;
     let _turn = backups.turn.lock().await;
+    make_now(state, channel_id, look).await;
+}
+
+/// Brings one version back into the empty project, and says so. A backup right after it
+/// shows that both sides hold the same.
+async fn bring_back(state: &AppState, channel_id: i64, commit: String) {
+    let backups = &state.lore_backups;
+    let _turn = backups.turn.lock().await;
+    let (Ok(Some(backup)), Some(lore)) = (backups.of(channel_id), state.lore_service.read().await.clone()) else { return };
+    if *state.owner_user_id.read().await != Some(backup.owner) { return; }
+    let went = {
+        *backups.runs() = Some(channel_id);
+        let _runs = NoLongerRuns(backups);
+        match lore.git_restore(channel_id, backup.owner, &backup.address, &commit).await {
+            Ok(repo) => state.wdb.lore_create_repo(channel_id, &repo.repo_name, &repo.lore_server_url, backup.owner).await.map_err(|error| {
+                tracing::error!(channel_id, %error, "a project that came back from its backup could not be written down");
+                BackupProblem::Here
+            }),
+            Err(problem) => Err(problem),
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let brought = went.is_ok();
+    let saved = backups.saved.update(|all| {
+        let Some(kept) = all.projects.get_mut(&channel_id.to_string()) else { return };
+        match went {
+            Ok(_) => kept.restored_at = Some(now),
+            Err(problem) => write_down(kept, Err(problem), now),
+        }
+    });
+    if let Err(error) = saved {
+        tracing::warn!(channel_id, %error, "how bringing back a backup went could not be saved");
+    }
+    if brought { make_now(state, channel_id, true).await; }
+}
+
+/// `make`, by who has the turn.
+async fn make_now(state: &AppState, channel_id: i64, look: bool) {
+    let backups = &state.lore_backups;
     let (Ok(Some(backup)), Some(lore)) = (backups.of(channel_id), state.lore_service.read().await.clone()) else { return };
     if *state.owner_user_id.read().await != Some(backup.owner) { return; }
     *backups.runs() = Some(channel_id);
@@ -195,7 +238,7 @@ fn shown(state: &AppState, channel_id: i64, owner: i64) -> Result<Json<serde_jso
         "address": backup.address, "automatic": backup.automatic, "branch": BRANCH,
         "madeAt": backup.made_at, "commit": backup.commit, "files": backup.files,
         "leftOut": backup.left_out, "leftOutNames": backup.left_out_names,
-        "problem": backup.problem, "problemAt": backup.problem_at,
+        "problem": backup.problem, "problemAt": backup.problem_at, "restoredAt": backup.restored_at,
         "running": *state.lore_backups.runs() == Some(channel_id),
     }));
     Ok(Json(serde_json::json!({ "backup": backup })))
@@ -229,6 +272,10 @@ async fn set_up(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel
             return Err(AppError::BadRequest("A read-only copy of a repository elsewhere is not backed up from here".into()));
         }
         of.lore_backups.saved.update(|all| {
+            // Two projects in one branch would take turns replacing each other's files.
+            if all.projects.iter().any(|(project, other)| *project != channel_id.to_string() && other.owner == owner && same_place(&other.address, &address)) {
+                return Err(AppError::Conflict("Another project is backed up there".into()));
+            }
             let before = all.projects.get(&channel_id.to_string()).filter(|before| before.address == address && before.owner == owner);
             // A token is never sent to an address it was not given for.
             let Some(token) = token.or_else(|| before.map(|before| before.token.clone())) else {
@@ -239,6 +286,46 @@ async fn set_up(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel
             Ok(())
         }).map_err(unsaved)??;
         shown(&of, channel_id, owner)
+    }).await
+}
+
+fn same_place(one: &str, other: &str) -> bool {
+    let plain = |address: &str| address.trim_end_matches('/').trim_end_matches(".git").to_lowercase();
+    plain(one) == plain(other)
+}
+
+/// The versions that can be brought back.
+async fn versions(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<i64>) -> Result<Json<serde_json::Value>> {
+    let (of, owner) = (state.clone(), auth.user_id);
+    as_owner(&state, &auth, channel_id, async move {
+        let set_up = of.lore_backups.of(channel_id)?.is_some_and(|backup| backup.owner == owner);
+        let versions = match of.lore_service.read().await.clone() {
+            Some(lore) if set_up => lore.git_backup_versions(channel_id).await,
+            _ => vec![],
+        };
+        Ok(Json(serde_json::json!({ "versions": versions })))
+    }).await
+}
+
+#[derive(Deserialize)]
+struct BringBack {
+    commit: String,
+}
+
+/// Starts it and answers at once, as `start` does.
+async fn restore(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<i64>, Json(wanted): Json<BringBack>) -> Result<Json<serde_json::Value>> {
+    let (of, owner) = (state.clone(), auth.user_id);
+    as_owner(&state, &auth, channel_id, async move {
+        if of.lore_backups.of(channel_id)?.is_none_or(|backup| backup.owner != owner) {
+            return Err(AppError::NotFound("No Git backup is set up here".into()));
+        }
+        let mut answer = shown(&of, channel_id, owner)?;
+        if of.lore_backups.runs().is_some() {
+            return Err(AppError::Conflict("A backup runs now".into()));
+        }
+        tokio::spawn(async move { bring_back(&of, channel_id, wanted.commit).await });
+        answer.0["backup"]["running"] = true.into();
+        Ok(answer)
     }).await
 }
 
@@ -271,4 +358,6 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/repos/{channel_id}/backup", routing::get(show).put(set_up).delete(remove))
         .route("/repos/{channel_id}/backup/run", routing::post(start))
+        .route("/repos/{channel_id}/backup/versions", routing::get(versions))
+        .route("/repos/{channel_id}/backup/restore", routing::post(restore))
 }

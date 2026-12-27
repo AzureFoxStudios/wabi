@@ -2028,7 +2028,16 @@
     "problem_refused": "That site did not take the files. It may have a size limit, or the branch may be protected.",
     "problem_read_only_copy": "This project is itself a read-only copy.",
     "problem_no_repo": "This project has no files any more.",
-    "problem_here": "Something went wrong on this server. Its log says what."
+    "problem_here": "Something went wrong on this server. Its log says what.",
+    "taken": "Another project is already backed up there. Give each project a repository of its own.",
+    "restoring": "Bringing the files back…",
+    "restored": "Files brought back on {when}",
+    "empty_title": "This project is empty, and the backup holds files",
+    "empty_text": "Nothing in the backup was changed. You can bring its files back into this project.",
+    "version": "Version",
+    "restore": "Bring the files back",
+    "problem_not_empty": "Files can be brought back into an empty project only. Nothing here was changed.",
+    "problem_no_version": "The backup has no such version any more. Press Back up now to look again."
   },
   "lore_project": {
     "linked_missing": "The linked file is not available in this project.",

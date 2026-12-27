@@ -3,12 +3,12 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { confirmAction } from '$lib/confirm';
-	import { getLoreGitBackup, removeLoreGitBackup, runLoreGitBackup, setLoreGitBackup, type LoreGitBackup } from '$lib/api/lore';
+	import { getLoreGitBackup, getLoreGitBackupVersions, removeLoreGitBackup, restoreLoreGitBackup, runLoreGitBackup, setLoreGitBackup, type LoreGitBackup, type LoreGitBackupVersion } from '$lib/api/lore';
 	import Notice from '$lib/components/ui/Notice.svelte';
 
-	let { channelId, getToken }: { channelId: number; getToken: () => string | null } = $props();
+	let { channelId, getToken, onrestored }: { channelId: number; getToken: () => string | null; onrestored?: () => void } = $props();
 
-	const PROBLEMS = ['address', 'sign_in', 'not_found', 'moved', 'unreachable', 'refused', 'read_only_copy', 'no_repo'];
+	const PROBLEMS = ['address', 'sign_in', 'not_found', 'moved', 'unreachable', 'refused', 'read_only_copy', 'no_repo', 'not_empty', 'no_version'];
 	let backup = $state<LoreGitBackup | null>(null);
 	let loaded = $state(false);
 	let failed = $state<unknown>(null);
@@ -18,6 +18,10 @@
 	let address = $state('');
 	let secret = $state('');
 	let automatic = $state(true);
+	let versions = $state<LoreGitBackupVersion[]>([]);
+	let chosen = $state('');
+	/** Files are on their way back; what `restoredAt` was before. */
+	let bringing = $state<{ before: number | null } | null>(null);
 	let gone = false;
 	let later: ReturnType<typeof setTimeout> | undefined;
 
@@ -30,7 +34,26 @@
 		backup = next;
 		loaded = true;
 		clearTimeout(later);
-		if (next?.running) later = setTimeout(() => void load(), 2000);
+		if (next?.running) { later = setTimeout(() => void load(), 2000); return; }
+		if (bringing && (next?.restoredAt ?? null) !== bringing.before) onrestored?.();
+		bringing = null;
+		if (next?.problem === 'empty') void loadVersions();
+	}
+
+	async function loadVersions() {
+		const token = getToken();
+		if (!token) return;
+		try {
+			const found = await getLoreGitBackupVersions(token, channelId);
+			if (gone) return;
+			versions = found;
+			if (!found.some((version) => version.commit === chosen)) chosen = found[0]?.commit ?? '';
+		} catch (error) { if (!gone) failed = error; }
+	}
+
+	async function restore() {
+		bringing = { before: backup?.restoredAt ?? null };
+		if (!(await act((token) => restoreLoreGitBackup(token, channelId, chosen)))) bringing = null;
 	}
 
 	async function load() {
@@ -47,7 +70,7 @@
 		wrong = '';
 		try { take(await work(token)); return true; }
 		catch (error) {
-			if (!gone) wrong = (error as { status?: number })?.status === 400 ? $_('lore_backup.check_input') : $_('lore_backup.not_saved');
+			if (!gone) wrong = $_(`lore_backup.${{ 400: 'check_input', 409: 'taken' }[(error as { status?: number })?.status ?? 0] ?? 'not_saved'}`);
 			return false;
 		} finally { busy = false; }
 	}
@@ -97,14 +120,23 @@
 	{:else if backup}
 		<dl>
 			<dt>{$_('lore_backup.address')}</dt><dd>{backup.address}</dd>
-			<dt>{$_('lore_backup.last')}</dt><dd role="status">{backup.running ? $_('lore_backup.running') : backup.madeAt ? $_('lore_backup.made', { values: { when: when(backup.madeAt), count: backup.files } }) : $_('lore_backup.never')}</dd>
+			<dt>{$_('lore_backup.last')}</dt><dd role="status">{backup.running ? $_(bringing ? 'lore_backup.restoring' : 'lore_backup.running') : backup.madeAt ? $_('lore_backup.made', { values: { when: when(backup.madeAt), count: backup.files } }) : $_('lore_backup.never')}</dd>
 			<dt>{$_('lore_backup.next')}</dt><dd>{backup.automatic ? $_('lore_backup.after_changes') : $_('lore_backup.by_hand')}</dd>
 		</dl>
-		{#if problem && !backup.running}<Notice title={$_('lore_backup.failed', { values: { when: when(backup.problemAt ?? 0) } })} text={problem} />{/if}
+		{#if backup.restoredAt && !backup.running && backup.problem !== 'empty'}<p>{$_('lore_backup.restored', { values: { when: when(backup.restoredAt) } })}</p>{/if}
+		{#if backup.problem === 'empty' && !backup.running}
+			<Notice tone="info" title={$_('lore_backup.empty_title')} text={$_('lore_backup.empty_text')} />
+			{#if versions.length}
+				<form class="lw-backup" onsubmit={(event) => { event.preventDefault(); void restore(); }}>
+					<label><span class="w-label">{$_('lore_backup.version')}</span><select class="w-field" bind:value={chosen} disabled={busy}>{#each versions as version (version.commit)}<option value={version.commit}>{when(version.at)}</option>{/each}</select></label>
+					<div class="lw-acts"><button type="submit" class="w-btn w-btn--sm w-btn--primary" disabled={busy || !chosen}>{$_('lore_backup.restore')}</button></div>
+				</form>
+			{/if}
+		{:else if problem && !backup.running}<Notice title={$_('lore_backup.failed', { values: { when: when(backup.problemAt ?? 0) } })} text={problem} />{/if}
 		{#if backup.leftOut}<Notice tone="warn" title={$_('lore_backup.left_out', { values: { count: backup.leftOut } })} text={backup.leftOutNames.join(', ')} />{/if}
 		{#if wrong}<Notice title={wrong} />{/if}
 		<div class="lw-acts">
-			<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={busy || backup.running} onclick={() => void act((token) => runLoreGitBackup(token, channelId))}>{$_('lore_backup.now')}</button>
+			<button type="button" class="w-btn w-btn--sm" class:w-btn--primary={backup.problem !== 'empty'} disabled={busy || backup.running} onclick={() => void act((token) => runLoreGitBackup(token, channelId))}>{$_('lore_backup.now')}</button>
 			<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={edit}>{$_('lore_backup.change')}</button>
 			<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => void remove()}>{$_('lore_backup.remove')}</button>
 		</div>

@@ -1448,19 +1448,24 @@ export interface LoreGitBackup {
 	leftOutNames: string[];
 	problem: string | null;
 	problemAt: number | null;
+	/** When files were last brought back from it. */
+	restoredAt?: number | null;
 	running: boolean;
 }
+/** One version of the backup; `at` in seconds since 1970. */
+export interface LoreGitBackupVersion { commit: string; at: number }
 
-async function gitBackup(token: string, channelId: number, method: string, body?: object, path = ''): Promise<LoreGitBackup | null> {
+async function askGitBackup<T>(token: string, channelId: number, method: string, body?: object, path = ''): Promise<T> {
 	const res = await fetchWithTimeout(loreUrl(`/repos/${channelId}/backup${path}`), {
 		method,
 		headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
 		...(body ? { body: JSON.stringify(body) } : {})
 	});
-	const said = (await res.json().catch(() => ({}))) as { backup?: LoreGitBackup | null; error?: string };
+	const said = (await res.json().catch(() => ({}))) as T & { error?: string };
 	if (!res.ok) throw loreError(said.error || `Git backup: ${res.status}`, res.status);
-	return said.backup ?? null;
+	return said;
 }
+const gitBackup = async (...of: Parameters<typeof askGitBackup>) => (await askGitBackup<{ backup?: LoreGitBackup | null }>(...of)).backup ?? null;
 
 export const getLoreGitBackup = (token: string, channelId: number) => gitBackup(token, channelId, 'GET');
 /** Without `token` the one that is there stays; the server asks for a new one with a new address. */
@@ -1468,3 +1473,7 @@ export const setLoreGitBackup = (token: string, channelId: number, backup: { add
 export const removeLoreGitBackup = (token: string, channelId: number) => gitBackup(token, channelId, 'DELETE');
 /** Starts it and comes back at once; `running` says when it is done. */
 export const runLoreGitBackup = (token: string, channelId: number) => gitBackup(token, channelId, 'POST', undefined, '/run');
+/** Newest first. */
+export const getLoreGitBackupVersions = async (token: string, channelId: number) => (await askGitBackup<{ versions?: LoreGitBackupVersion[] }>(token, channelId, 'GET', undefined, '/versions')).versions ?? [];
+/** Into an empty project only. Starts it and comes back at once, like `runLoreGitBackup`. */
+export const restoreLoreGitBackup = (token: string, channelId: number, commit: string) => gitBackup(token, channelId, 'POST', { commit }, '/restore');

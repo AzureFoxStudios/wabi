@@ -81,6 +81,31 @@ try {
 		await app.picture(page, 'git-backup-made');
 		ok('a finished one says when, how many files and what was left out');
 
+		// An empty project with a backup that holds files: they can come back.
+		const at = Math.floor(Date.now() / 1000), said = { address: 'https://git.invalid/garden/copy.git', automatic: true, branch: 'wabi-backup', madeAt: null, files: 0, leftOut: 0, leftOutNames: [], problem: 'empty', problemAt: at, restoredAt: null, running: false };
+		const back = { ...said, madeAt: at, files: 148, problem: null, problemAt: null, restoredAt: at };
+		let asked = null;
+		await page.unroute('**/backup/run');
+		await page.route('**/backup/run', (route) => route.fulfill({ json: { backup: said } }));
+		await page.route('**/backup/versions', (route) => route.fulfill({ json: { versions: [{ commit: 'b'.repeat(40), at }, { commit: 'a'.repeat(40), at: at - 86400 }] } }));
+		await page.route('**/backup/restore', async (route) => {
+			asked = route.request().postDataJSON();
+			await page.route('**/backup', (next) => next.request().method() === 'GET' ? next.fulfill({ json: { backup: back } }) : next.continue());
+			await route.fulfill({ json: { backup: { ...said, running: true } } });
+		});
+		await card.getByRole('button', { name: 'Back up now' }).click();
+		await card.getByText('This project is empty, and the backup holds files').waitFor();
+		await card.getByLabel('Version').selectOption('a'.repeat(40));
+		await app.picture(page, 'git-backup-restore');
+		await card.getByRole('button', { name: 'Bring the files back' }).click();
+		await card.getByText('Bringing the files back…').waitFor();
+		await card.getByText('Files brought back on').waitFor();
+		assert.deepEqual(asked, { commit: 'a'.repeat(40) });
+		assert.equal(await card.getByLabel('Version').count(), 0);
+		await app.picture(page, 'git-backup-restored');
+		ok('an empty project offers the versions of the backup and brings one back');
+
+		await page.unroute('**/backup');
 		await card.getByRole('button', { name: 'Remove', exact: true }).click();
 		await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click();
 		await card.getByRole('button', { name: 'Set up a backup' }).waitFor();

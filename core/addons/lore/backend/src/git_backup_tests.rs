@@ -119,6 +119,109 @@ async fn every_backup_is_one_more_commit_with_the_files_byte_for_byte() {
     assert_eq!(there.text(&["rev-parse", "main"]), theirs, "no other branch is touched");
 }
 
+/// A stand-in for the `lore` program: it says yes to everything. As the real one does, it
+/// finds no new files in a whole folder unless it is told to look.
+fn stand_in(data: &Path) -> PathBuf {
+    let program = data.join("lore-stand-in");
+    std::fs::write(&program, "#!/bin/sh\ncase \"$*\" in\n *'stage .') exit 21 ;;\n *commit*) printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nCommit succeeded\\n' ;;\n *'branch list'*) echo '* main' ;;\nesac\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+fn everything_in(tree: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    RepoDir::open(tree).unwrap().content_files().unwrap().into_iter().map(|name| { let held = std::fs::read(tree.join(&name)).unwrap(); (name, held) }).collect()
+}
+
+/// The way back, as somebody walks it whose server is gone: another server, a new and empty
+/// project, the same address and token. The other repository has a `main` of its own.
+async fn restore_on_another_server(program: impl Fn(&Path) -> PathBuf) {
+    let there = git_server(None).await;
+    let work = tempfile::tempdir().unwrap();
+    outside(work.path(), &["init", "-q", "-b", "main"]);
+    outside(work.path(), &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+    outside(work.path(), &["push", "-q", there.folder.path().join("copy.git").to_str().unwrap(), "main"]);
+
+    let old = tempfile::tempdir().unwrap();
+    let (lore, tree) = service(old.path()).await;
+    std::fs::create_dir_all(tree.join("deep/er")).unwrap();
+    for (name, held) in [("deep/er/ä song.txt", &b"one\r\ntwo\n$Id$\r\n"[..]), (".gitattributes", b"* text=auto eol=crlf ident\n"), (".gitignore", b"kept.bin\n"), ("kept.bin", &[0, 13, 10, 255]), ("nothing", b"")] {
+        std::fs::write(tree.join(name), held).unwrap();
+    }
+    std::fs::write(tree.join("large.bin"), (0..20_000_000u32).map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8).collect::<Vec<u8>>()).unwrap();
+    let good = everything_in(&tree);
+    let first = lore.git_backup_to(7, there.place(), TOKEN, false).await.unwrap();
+    std::fs::write(tree.join("kept.bin"), "spoiled").unwrap();
+    std::fs::remove_file(tree.join(".gitignore")).unwrap();
+    let spoiled = everything_in(&tree);
+    let second = lore.git_backup_to(7, there.place(), TOKEN, false).await.unwrap();
+
+    for (commit, wanted) in [(&second.commit, &spoiled), (&first.commit, &good)] {
+        let new = tempfile::tempdir().unwrap();
+        let lore = LoreService::new(LoreConfig { mode: crate::LoreMode::Embedded, lore_data_dir: new.path().join("lore"), lore_binary_path: program(new.path()), ..LoreConfig::default() });
+        lore.create_repo(9, 1, "songs").await.unwrap();
+        assert!(lore.git_backup_versions(9).await.is_empty());
+        assert_eq!(lore.git_restore(9, 1, "backup", commit).await.err(), Some(BackupProblem::NoVersion));
+        // An empty project never goes on top of a backup that holds files.
+        for _ in 0..2 { assert_eq!(lore.git_backup_to(9, there.place(), TOKEN, false).await, Err(BackupProblem::Empty)); }
+        assert_eq!(there.text(&["rev-parse", BRANCH]), second.commit);
+        let versions: Vec<String> = lore.git_backup_versions(9).await.into_iter().map(|version| version.commit).collect();
+        assert_eq!(versions, [second.commit.clone(), first.commit.clone()]);
+        for no in [there.text(&["rev-parse", "main"]).as_str(), "HEAD", "--all"] {
+            assert_eq!(lore.git_restore(9, 1, "backup", no).await.err(), Some(BackupProblem::NoVersion), "{no}");
+        }
+
+        let back = lore.git_restore(9, 1, "backup", commit).await.unwrap();
+        assert_eq!(back.repo_name, "songs");
+        assert!(everything_in(&back.working_tree) == *wanted, "every file is back, byte for byte");
+        assert!(!new.path().join("lore/.wabi-restore-9").exists());
+        // Files that are there are never written over.
+        assert_eq!(lore.git_restore(9, 1, "backup", commit).await.err(), Some(BackupProblem::NotEmpty));
+        // From here the backup goes on: the newest version is already there, an older one goes on top.
+        let next = lore.git_backup_to(9, there.place(), TOKEN, true).await.unwrap();
+        assert_eq!(next.changed, commit != &second.commit);
+        assert_eq!(there.text(&["rev-list", "--count", BRANCH]), if next.changed { "3" } else { "2" });
+
+        // And the project works on: a file goes in and comes out.
+        let after = new.path().join("after");
+        std::fs::write(&after, "after").unwrap();
+        lore.upload_file(9, after.to_str().unwrap(), "after.txt", "One more", 1).await.unwrap();
+        assert_eq!(std::fs::read(back.working_tree.join("after.txt")).unwrap(), b"after");
+    }
+}
+
+#[tokio::test]
+async fn a_backup_comes_back_on_another_server_byte_for_byte() {
+    restore_on_another_server(stand_in).await;
+}
+
+/// The same with the real program: docs/testing/LORE_REAL_BINARY_CHECKS.md.
+#[tokio::test]
+#[ignore = "needs the real lore program in WABI_LORE_REAL_BINARY"]
+async fn a_backup_comes_back_with_the_real_lore_program() {
+    let program = PathBuf::from(std::env::var("WABI_LORE_REAL_BINARY").expect("WABI_LORE_REAL_BINARY"));
+    restore_on_another_server(|_| program.clone()).await;
+}
+
+#[tokio::test]
+async fn files_that_wabi_does_not_take_are_not_brought_back_and_nothing_stays_behind() {
+    let (data, there, work) = (tempfile::tempdir().unwrap(), git_server(None).await, tempfile::tempdir().unwrap());
+    // Somebody else wrote to the branch.
+    outside(work.path(), &["init", "-q", "-b", BRANCH]);
+    std::fs::create_dir(work.path().join(".lore")).unwrap();
+    std::fs::write(work.path().join(".lore/config"), "theirs").unwrap();
+    outside(work.path(), &["add", "."]);
+    outside(work.path(), &["commit", "-q", "-m", "theirs"]);
+    outside(work.path(), &["push", "-q", there.folder.path().join("copy.git").to_str().unwrap(), BRANCH]);
+    let lore = LoreService::new(LoreConfig { mode: crate::LoreMode::Embedded, lore_data_dir: data.path().join("lore"), lore_binary_path: stand_in(data.path()), ..LoreConfig::default() });
+    lore.create_repo(9, 1, "songs").await.unwrap();
+    assert_eq!(lore.git_backup_to(9, there.place(), TOKEN, false).await, Err(BackupProblem::Empty));
+    let commit = there.text(&["rev-parse", BRANCH]);
+    assert_eq!(lore.git_restore(9, 1, "backup", &commit).await.err(), Some(BackupProblem::Here));
+    assert!(!data.path().join("lore/.wabi-restore-9").exists());
+    assert!(crate::working_tree_is_pristine(&data.path().join("lore/9")).await);
+}
+
 /// After a move to another computer, or a write by somebody else, the backup goes on top.
 #[tokio::test]
 async fn a_backup_goes_on_from_what_the_branch_holds() {

@@ -137,8 +137,22 @@
   },
   {
    "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/backup/restore",
+   "handler": "restore",
+   "source": "core/crates/wabi-server/src/api/lore_backup.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "POST",
    "path": "/addons/lore/repos/{channel_id}/backup/run",
    "handler": "start",
+   "source": "core/crates/wabi-server/src/api/lore_backup.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
+   "path": "/addons/lore/repos/{channel_id}/backup/versions",
+   "handler": "versions",
    "source": "core/crates/wabi-server/src/api/lore_backup.rs",
    "gate": "feature:wabi-lore"
   },

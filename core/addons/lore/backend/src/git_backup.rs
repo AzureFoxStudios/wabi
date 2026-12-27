@@ -7,7 +7,7 @@
 
 use crate::confined_fs::RepoDir;
 use crate::git_remote::{approved_address, bridge_command, isolated_command, validate_url, GitBridge};
-use crate::{LoreService, RepoClass};
+use crate::{LoreImportError, LoreRepo, LoreService, RepoClass};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -26,6 +26,8 @@ const TIME: Duration = Duration::from_secs(30 * 60);
 const GITHUB_FILE_LIMIT: u64 = 100 * 1024 * 1024;
 /// How many names of files that were left out are given back.
 const NAMED: usize = 20;
+/// How many versions of the backup are offered.
+const VERSIONS: &str = "200";
 
 /// Why a backup was not made. The codes are the page's; it has the words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,13 @@ pub enum BackupProblem {
     /// A read-only copy of a repository elsewhere is not backed up from here.
     ReadOnlyCopy,
     NoRepo,
+    /// The project holds no files and the backup does: that is somebody who wants them
+    /// back, or an accident. Neither is written over the backup.
+    Empty,
+    /// Files are brought back into an empty project only.
+    NotEmpty,
+    /// The backup has no such version.
+    NoVersion,
     /// Something here went wrong; the log says what.
     Here,
 }
@@ -60,6 +69,9 @@ impl BackupProblem {
             Self::Refused => "refused",
             Self::ReadOnlyCopy => "read_only_copy",
             Self::NoRepo => "no_repo",
+            Self::Empty => "empty",
+            Self::NotEmpty => "not_empty",
+            Self::NoVersion => "no_version",
             Self::Here => "here",
         }
     }
@@ -74,6 +86,13 @@ pub struct BackupMade {
     /// Too large for the place the backup goes to.
     pub left_out: usize,
     pub left_out_names: Vec<String>,
+}
+
+/// One version of the backup. `at` is in seconds since 1970.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BackupVersion {
+    pub commit: String,
+    pub at: i64,
 }
 
 pub fn check_address(address: &str) -> std::result::Result<(), BackupProblem> {
@@ -113,7 +132,7 @@ impl LoreService {
             BackupProblem::Here
         };
         // Git works in other folders, so its own must have a whole address.
-        let git = Git { dir: std::path::absolute(self.config.lore_data_dir.join(dir_name(channel_id))).map_err(|error| here(error.into()))? };
+        let git = self.backup_git(channel_id).map_err(here)?;
         let (tree, files) = {
             // Nothing in the project changes while it is read.
             let _io = self.io_gate.lock().await;
@@ -169,6 +188,10 @@ impl LoreService {
                 git.ask(&["update-ref", REF, parent]).await.map_err(here)?;
                 return Ok(made(parent.clone(), false));
             }
+            if files.names.is_empty() && files.too_large.is_empty() {
+                git.ask(&["update-ref", REF, parent]).await.map_err(here)?;
+                return Err(BackupProblem::Empty);
+            }
         }
         let message = format!("Backup from Wabi, {}", chrono::Utc::now().format("%Y-%m-%d %H:%M UTC"));
         let mut commit = vec!["commit-tree", &tree, "-m", &message];
@@ -181,6 +204,50 @@ impl LoreService {
             tracing::warn!(channel_id, %error, "Lore backup: tidying up its copy failed");
         }
         Ok(made(commit, true))
+    }
+
+    /// Git works in other folders, so its own must have a whole address.
+    fn backup_git(&self, channel_id: i64) -> Result<Git> {
+        Ok(Git { dir: std::path::absolute(self.config.lore_data_dir.join(dir_name(channel_id)))? })
+    }
+
+    /// The versions of the backup that this server knows since its last look there, newest first.
+    pub async fn git_backup_versions(&self, channel_id: i64) -> Vec<BackupVersion> {
+        let Ok(git) = self.backup_git(channel_id) else { return vec![] };
+        if !git.dir.is_dir() { return vec![]; }
+        let said = git.ask(&["log", "--first-parent", "-n", VERSIONS, "--format=%H %ct", REF, "--"]).await.unwrap_or_default();
+        said.lines().filter_map(|line| {
+            let (commit, at) = line.split_once(' ')?;
+            Some(BackupVersion { commit: commit.to_owned(), at: at.parse().ok()? })
+        }).collect()
+    }
+
+    /// Makes one version of the backup the files of this project, which must be empty.
+    /// The files come out byte for byte as they went in. It reads what the last look at
+    /// the other side brought here, so it needs no token.
+    pub async fn git_restore(&self, channel_id: i64, created_by: i64, address: &str, commit: &str) -> std::result::Result<LoreRepo, BackupProblem> {
+        let here = |error: anyhow::Error| {
+            tracing::warn!(channel_id, %error, "a Lore backup could not be brought back");
+            BackupProblem::Here
+        };
+        let repo = self.get_repo(channel_id).await.ok_or(BackupProblem::NoRepo)?;
+        let git = self.backup_git(channel_id).map_err(here)?;
+        if !is_hash(commit) || !git.dir.is_dir() || git.ask(&["merge-base", "--is-ancestor", commit, REF]).await.is_err() {
+            return Err(BackupProblem::NoVersion);
+        }
+        // Beside the projects: a large one does not fit into a temporary folder in memory.
+        let folder = std::path::absolute(self.config.lore_data_dir.join(format!(".wabi-restore-{channel_id}"))).map_err(|error| here(error.into()))?;
+        // A stop in the middle leaves it behind.
+        match std::fs::remove_dir_all(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(here(error.into())),
+            _ => {}
+        }
+        self.import_files(channel_id, created_by, &repo.repo_name, address, &folder, |_| async { Ok(()) }, async {
+            git.give(commit, &folder).await.map_err(LoreImportError::from)
+        }).await.map_err(|error| match error {
+            LoreImportError::RepoExists | LoreImportError::TreeExists => BackupProblem::NotEmpty,
+            error => here(anyhow::anyhow!("{error}")),
+        })
     }
 }
 
@@ -236,6 +303,23 @@ impl Git {
         let mut command = self.command(bridge_command(&self.dir));
         command.args(args);
         Ok(String::from_utf8(run(command, None).await?)?.trim().to_owned())
+    }
+
+    /// Writes the files of one version into an empty folder. The `info/attributes` that
+    /// `take` wrote counts here too, before any `.gitattributes` among the files.
+    async fn give(&self, commit: &str, folder: &Path) -> Result<()> {
+        let list = self.dir.join("restore-index");
+        let work = |args: &[&str]| {
+            let mut command = self.command(isolated_command(folder));
+            command.args(["-c", "core.symlinks=false"]).arg("--work-tree").arg(folder).env("GIT_INDEX_FILE", &list).args(args);
+            command
+        };
+        let written = async {
+            run(work(&["read-tree", "--reset", commit]), None).await?;
+            run(work(&["checkout-index", "--all", "--quiet"]), None).await
+        }.await;
+        for left in ["restore-index", "restore-index.lock"] { let _ = std::fs::remove_file(self.dir.join(left)); }
+        written.map(|_| ())
     }
 
     async fn tree_of(&self, commit: &str) -> Result<String> {

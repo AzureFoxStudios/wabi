@@ -2028,7 +2028,16 @@
     "problem_refused": "Ese sitio no aceptó los archivos. Puede tener un límite de tamaño o la rama puede estar protegida.",
     "problem_read_only_copy": "Este proyecto ya es una copia de solo lectura.",
     "problem_no_repo": "Este proyecto ya no tiene archivos.",
-    "problem_here": "Algo falló en este servidor. Su registro dice qué."
+    "problem_here": "Algo falló en este servidor. Su registro dice qué.",
+    "taken": "Otro proyecto ya se copia ahí. Usa un repositorio para cada proyecto.",
+    "restoring": "Recuperando los archivos…",
+    "restored": "Archivos recuperados el {when}",
+    "empty_title": "Este proyecto está vacío y la copia tiene archivos",
+    "empty_text": "No se ha cambiado nada en la copia. Puedes recuperar sus archivos en este proyecto.",
+    "version": "Versión",
+    "restore": "Recuperar los archivos",
+    "problem_not_empty": "Los archivos solo se pueden recuperar en un proyecto vacío. Aquí no se ha cambiado nada.",
+    "problem_no_version": "La copia ya no tiene esa versión. Pulsa Copiar ahora para volver a mirar."
   },
   "lore_project": {
     "linked_missing": "El archivo vinculado no está disponible en este proyecto.",

@@ -35,7 +35,7 @@ async fn only_the_owner_sets_it_up_and_the_token_is_never_given_out() {
     let path = format!("/addons/lore/repos/{}/backup", project(&w).await);
     let good = at("https://git.invalid/owner/copy.git");
     for person in [w.admin, w.hana] {
-        for (method, path, body) in [(Method::GET, path.clone(), Value::Null), (Method::PUT, path.clone(), good.clone()), (Method::DELETE, path.clone(), Value::Null), (Method::POST, format!("{path}/run"), Value::Null)] {
+        for (method, path, body) in [(Method::GET, path.clone(), Value::Null), (Method::PUT, path.clone(), good.clone()), (Method::DELETE, path.clone(), Value::Null), (Method::POST, format!("{path}/run"), Value::Null), (Method::GET, format!("{path}/versions"), Value::Null), (Method::POST, format!("{path}/restore"), json!({"commit": "a"}))] {
             assert_eq!(w.call(method.clone(), &path, &w.person(person), body).await.0, 403, "{method} {path}");
         }
     }
@@ -58,6 +58,7 @@ async fn only_the_owner_sets_it_up_and_the_token_is_never_given_out() {
     let admin = w.person(w.admin);
     assert_eq!(w.call(Method::GET, &path, &admin, Value::Null).await.1["backup"], Value::Null);
     assert_eq!(w.call(Method::POST, &format!("{path}/run"), &admin, Value::Null).await.0, 404);
+    assert_eq!(w.call(Method::POST, &format!("{path}/restore"), &admin, json!({"commit": "a"})).await.0, 404);
     assert_eq!(w.call(Method::PUT, &path, &admin, json!({"address": "https://git.invalid/owner/copy.git", "automatic": true})).await.0, 400);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(w.file("lore_backups.json")).unwrap().permissions().mode() & 0o777, 0o600);
@@ -85,4 +86,60 @@ async fn it_is_still_set_up_after_a_restart_says_what_went_wrong_and_goes_with_t
     assert_eq!((&shown["problem"], &shown["madeAt"], &shown["running"]), (&json!("unreachable"), &Value::Null, &json!(false)), "{shown}");
     assert_eq!(w.call(Method::DELETE, &format!("/addons/lore/repos/{repo}?mode=detach"), &owner, Value::Null).await.0, 200);
     assert!(!std::fs::read_to_string(w.file("lore_backups.json")).unwrap().contains(TOKEN));
+}
+
+/// Finding the versions and writing them out is tested in `wabi_lore::git_backup`; here the
+/// copy that a look at the other side leaves on this server is made by hand.
+#[tokio::test]
+async fn the_owner_brings_a_version_back_into_an_empty_project_only() {
+    let w = world().await;
+    let repo = project(&w).await;
+    let owner = w.person(w.owner);
+    let path = format!("/addons/lore/repos/{repo}/backup");
+    assert_eq!(w.call(Method::PUT, &path, &owner, at("https://git.invalid/owner/copy.git")).await.0, 200);
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git").arg("--git-dir").arg(w.file(&format!("lore/.wabi-backup-{repo}"))).arg("--work-tree").arg(w.file("theirs"))
+            .args(["-c", "user.name=x", "-c", "user.email=x@localhost"]).args(args).current_dir(w.file("theirs")).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    std::fs::create_dir(w.file("theirs")).unwrap();
+    std::fs::write(w.file("theirs/song.txt"), "la la\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["checkout", "-q", "-b", "wabi-backup"]);
+    git(&["add", "song.txt"]);
+    git(&["commit", "-q", "-m", "one"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    git(&["config", "core.bare", "true"]);
+
+    let (status, said) = w.call(Method::GET, &format!("{path}/versions"), &owner, Value::Null).await;
+    assert_eq!((status, &said["versions"][0]["commit"], said["versions"].as_array().unwrap().len()), (200, &json!(commit), 1), "{said}");
+    let bring = || async {
+        assert_eq!(w.call(Method::POST, &format!("{path}/restore"), &owner, json!({"commit": commit})).await.0, 200);
+        for _ in 0..400 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let shown = w.call(Method::GET, &path, &owner, Value::Null).await.1["backup"].clone();
+            if shown["running"] == false && shown["problem"] != Value::Null { return shown; }
+        }
+        panic!("it never ended");
+    };
+    let shown = bring().await;
+    // The files are there; the look at `.invalid` right after it finds nobody.
+    assert!(shown["restoredAt"].is_i64() && shown["problem"] == "unreachable", "{shown}");
+    assert_eq!(std::fs::read_to_string(w.file(&format!("lore/{repo}/song.txt"))).unwrap(), "la la\n");
+    assert_eq!(w.call(Method::GET, &format!("/addons/lore/repos/{repo}/files/song.txt"), &owner, Value::Null).await.0, 200);
+
+    std::fs::write(w.file(&format!("lore/{repo}/song.txt")), "newer\n").unwrap();
+    for _ in 0..100 {
+        if bring().await["problem"] == "not_empty" { break; }
+    }
+    assert_eq!(std::fs::read_to_string(w.file(&format!("lore/{repo}/song.txt"))).unwrap(), "newer\n");
+
+    // One place holds one project.
+    let other = w.room("Other", ChannelKind::Lore, &[w.owner]).await;
+    let other = i64::from_str_radix(other.strip_prefix("ch_").unwrap(), 16).unwrap();
+    w.state.lore_service.read().await.clone().unwrap().create_repo(other, w.owner as i64, "other").await.unwrap();
+    for same in ["https://git.invalid/owner/copy.git", "https://GIT.invalid/owner/copy/"] {
+        assert_eq!(w.call(Method::PUT, &format!("/addons/lore/repos/{other}/backup"), &owner, at(same)).await.0, 409, "{same}");
+    }
 }
