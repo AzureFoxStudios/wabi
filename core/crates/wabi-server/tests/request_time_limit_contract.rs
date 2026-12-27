@@ -75,6 +75,8 @@ async fn a_file_may_take_longer_than_the_time_limit_while_it_arrives() {
     assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
+// GOOD TEST. Caught: an upload that ran out of time was sometimes answered 400 instead of 408.
+//   Fixed in e803f56ed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_stops_or_only_trickles_does_not_stay() {
     std::env::set_var("WABI_HTTP_TIMEOUT_SECS", "1");

@@ -2175,6 +2175,8 @@ mod tests {
         );
     }
 
+    // GOOD TEST. Caught: a message that names extra-b.png counted as still using b.png. Fixed in
+    //   3cf351e12.
     #[test]
     fn a_file_is_in_use_while_another_live_message_names_it() {
         let state = ProjectionState::new();

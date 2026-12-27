@@ -504,6 +504,8 @@ fn product_code(source: &str) -> String {
     kept + rest
 }
 
+// GOOD TEST. Caught: a second place checked bot keys, so a paused bot could act through it.
+//   Fixed in fda12795d.
 /// One door: the pause sits where a bot key becomes an account, so a second
 /// place that reads bot keys would be a way around it. This is a text check;
 /// it cannot see a header read some other way.

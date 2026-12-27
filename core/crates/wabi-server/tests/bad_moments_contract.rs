@@ -164,6 +164,8 @@ async fn a_damaged_switch_for_something_optional_means_off() {
     assert!(s.state.bot_policy.allows_unprompted(s.bot, "somewhere").await);
 }
 
+// GOOD TEST. Caught: after a merge, the owner was not told about a damaged owner_handover.json.
+//   Fixed in 65f383cdb.
 #[tokio::test]
 async fn every_damaged_file_is_named_to_the_owner_and_admins_without_its_content() {
     let s = Server::start().await;

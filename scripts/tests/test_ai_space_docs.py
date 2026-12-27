@@ -46,6 +46,8 @@ class AiSpaceDocs(unittest.TestCase):
         self.assertFalse(false_claims("Private DMs and groups can never be a human space."))
         self.assertFalse(false_claims("A human space is not private from whoever runs the server."))
 
+    # GOOD TEST. Caught: a security document said two opposite things about private rooms. Fixed
+    #   in 28a346489.
     def test_no_doc_claims_too_much(self):
         for path in CHECKED:
             self.assertEqual(false_claims((ROOT / path).read_text(encoding="utf-8")), [], path)

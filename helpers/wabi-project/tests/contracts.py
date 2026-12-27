@@ -612,6 +612,8 @@ class WholeServerTests(unittest.TestCase):
    for status,words in [(404,'Wabi request failed (404).'),(413,'Wabi request failed (413).'),(409,'Conflict: reload the current revision before editing.')]:answer[0]=(status,{});self.assertEqual(m.call('create_wiki',{'title':'T','body':'B'}),words)
    reads=[None];m,_=self.connector(Wabi(lambda method,path,body:None if path=='/bot/rooms' else reads[0]),flags)
    for reads[0],words in [((504,{}),'Wabi request failed (504).'),((200,b'{"tasks":',{'Content-Length':'500'}),'Invalid Wabi response. For a write, check its outcome before retrying.')]:self.assertEqual(m.call('list_cards'),words)
+ # GOOD TEST. Caught: the guide for an AI had grown over its limit of 1,800 characters. Fixed in
+ #   fb7247ee1.
  def test_89_the_instructions_ask_politely_give_reasons_and_keep_the_rule_about_content_plain(self):
   text=asset('whole-server-instructions.txt');asks=[line for line in re.split(r'(?<=[.])\s+',text) if 'please' in line.lower()]
   for topic in ['list_rooms','not on the list','talk among themselves','from one room into another','adds something','disagree twice','on cards','outcome of a write']:self.assertEqual(len([line for line in asks if topic in line]),1,topic)

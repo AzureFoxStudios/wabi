@@ -562,6 +562,7 @@ mod tests {
         assert_eq!(words(AppError::TooMuch { status: axum::http::StatusCode::BAD_REQUEST, code, message }), message);
     }
 
+    // GOOD TEST. Caught: the helper kept an old copy of the texts for an AI.
     #[test]
     fn the_bundled_texts_are_the_helpers_own() {
         let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../helpers/wabi-project");

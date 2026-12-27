@@ -44,6 +44,7 @@ describe('what a report offers', () => {
 		expect(failed.indexOf('await refresh()')).toBeGreaterThan(-1);
 		expect(failed.lastIndexOf('error =')).toBeGreaterThan(failed.indexOf('await refresh()'));
 	});
+	// GOOD TEST. Caught: a new style gave the state of a report the warning colour again.
 	test('the state label sets its own text colour; a shared .status rule once made it unreadable', () => {
 		expect(center).toMatch(/\.status\s*\{[^}]*(?<![-\w])color:\s*var\(--w-text\)/);
 	});
