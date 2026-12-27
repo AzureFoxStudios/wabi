@@ -15,7 +15,7 @@ function nativeBridge() {
 		metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
 		transformCallback: () => ++id, unregisterCallback() {}, convertFileSrc: (path) => path,
 		async invoke(command, args) {
-			if (command === 'game_screenshots_folders') return { chosen: native.chosen, found: [{ game: 'FINAL FANTASY XIV', path: '/home/someone/ffxiv/screenshots' }] };
+			if (command === 'game_screenshots_folders') return { chosen: native.chosen, found: [{ game: 'FINAL FANTASY XIV', path: '/games/ffxiv/screenshots' }] };
 			if (command === 'game_screenshots_use') return (native.chosen = args.path);
 			if (command === 'game_screenshots_new') return native.pictures.filter((one) => one.modified > args.since);
 			if (command === 'game_screenshots_read') return Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0)).buffer;
@@ -58,7 +58,7 @@ try {
 	await panel.locator('summary').click();
 	assert.ok(await panel.getByRole('button', { name: 'Send new screenshots here' }).isDisabled(), 'a folder comes first');
 	await panel.getByRole('button', { name: 'Use the FINAL FANTASY XIV folder' }).click();
-	await panel.getByText('/home/someone/ffxiv/screenshots').waitFor();
+	await panel.getByText('/games/ffxiv/screenshots').waitFor();
 	await app.picture(page, 'game-screenshots-folder');
 	await panel.getByRole('button', { name: 'Send new screenshots here' }).click();
 	await panel.getByText('None sent yet').waitFor();
