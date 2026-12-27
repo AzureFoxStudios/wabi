@@ -14,7 +14,7 @@ use crate::crypto::stream_key_registry::StreamKeyRegistry;
 use crate::engine::locks::ProjectionState;
 use crate::engine::replay::replay_projections;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
-use crate::error::Result;
+use crate::error::{Result, WabiError};
 use crate::format::record::RecordKind;
 use crate::projections::barrier::LinearizabilityBarrier;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
@@ -41,9 +41,7 @@ async fn open(path: &Path) -> WabiDbEngine {
     loop {
         match WabiDbEngine::open(config(path)).await {
             Ok(engine) => return engine,
-            Err(error) if tokio::time::Instant::now() < deadline
-                && error.to_string().to_lowercase().contains("lock") =>
-            {
+            Err(WabiError::AlreadyRunning) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Err(error) => panic!("engine open failed: {error}"),
