@@ -12,7 +12,7 @@ const html = (type: Block['type'], more: Partial<Block>) => render(Block as neve
 
 test('markup stays text', () => {
 	const shown = html('about', { title: '<b>hi</b>', text: '<script>alert(1)</script><img src=x onerror=alert(1)>' });
-	expect(shown).not.toMatch(/<script|<img|<b>/);
+	for (const tag of ['<script', '<img', '<b>']) expect(shown.toLowerCase()).not.toContain(tag);
 	expect(shown).toContain('&lt;script>');
 });
 

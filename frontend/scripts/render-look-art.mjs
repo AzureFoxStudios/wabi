@@ -2,7 +2,7 @@
 // Draws the scenery of the looks (src/styles/looks/art) from the code in scripts/look-art.
 //   node scripts/render-look-art.mjs [id ...]
 // Needs a Chromium with a window (Xvfb is fine). SHOWCASE_CHROME names another browser binary.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -12,14 +12,17 @@ const out = fileURLToPath(new URL('../src/styles/looks/art/', import.meta.url));
 // Quality per picture: soft skies compress well, grain does not.
 const PICTURES = { aero: 0.8, grunge: 0.5, riso: 0.72, krathong: 0.8, khaoma: 0.9, nganwat: 0.78, grit: 0.8,
 	light: 0.72, dark: 0.74, blue: 0.7, forest: 0.74, ember: 0.66, sakura: 0.74, space: 0.72, spire: 0.72, matrix: 0.55, warp: 0.62, storm: 0.7, synapse: 0.6, longcat: 0.84, diamonds: 0.76, pixel: 0.7 };
-const ids = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(PICTURES);
+const asked = process.argv.slice(2);
+const ids = Object.keys(PICTURES).filter((id) => !asked.length || asked.includes(id));
+const drawings = new Map(readdirSync(here).filter((name) => name.endsWith('.js')).map((name) => [name, here + name]));
 
 const server = createServer((request, response) => {
 	const name = request.url.slice(1);
 	if (!name) return response.setHeader('content-type', 'text/html').end("<!doctype html><style>@font-face{font-family:Anton;src:url(/anton.woff2)}</style>");
 	if (name === 'anton.woff2') return response.end(readFileSync(new URL('../node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2', import.meta.url)));
-	if (!/^[\w-]+\.js$/.test(name)) return response.writeHead(404).end();
-	response.setHeader('content-type', 'text/javascript').end(readFileSync(here + name));
+	const drawing = drawings.get(name);
+	if (!drawing) return response.writeHead(404).end();
+	response.setHeader('content-type', 'text/javascript').end(readFileSync(drawing));
 }).listen(0, '127.0.0.1');
 await new Promise((done) => server.once('listening', done));
 const browser = await chromium.launch({ headless: false, executablePath: process.env.SHOWCASE_CHROME, args: ['--disable-gpu'] });
