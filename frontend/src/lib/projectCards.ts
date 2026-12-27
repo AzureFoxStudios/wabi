@@ -78,14 +78,15 @@ export function cardChanges(before: readonly ProjectCard[] | null, after: readon
 /**
  * Where each card goes in a conversation: before the first message written after it, or after the
  * last one. `slots[i]` are the cards before message `i`; the extra last slot is the end.
- * With `older`, earlier messages are not loaded, and neither are the cards from that time shown.
+ * With `older`, earlier messages are not loaded, and neither are the cards from that time shown;
+ * `newer` says the same of the end, where they would otherwise pile up out of their time.
  */
-export function placeCards(cards: readonly ProjectCard[], times: readonly number[], older = false): ProjectCard[][] {
+export function placeCards(cards: readonly ProjectCard[], times: readonly number[], older = false, newer = false): ProjectCard[][] {
 	const slots: ProjectCard[][] = Array.from({ length: times.length + 1 }, () => []);
 	let at = 0;
 	for (const card of cards) {
 		while (at < times.length && times[at] <= cardTime(card)) at++;
-		if (at === 0 && older && times.length) continue;
+		if (times.length && ((at === 0 && older) || (at === times.length && newer))) continue;
 		slots[at].push(card);
 	}
 	return slots;
@@ -333,10 +334,22 @@ export function followCardArrivals(): Readable<ProjectArrivals[]> {
 	});
 }
 
-/** What Activity shows. One feed for the stage and the dock, so both hold the same cards. */
-export const cardArrivals = followCardArrivals();
-
-/** Activity is moving between the stage and the dock: what it collected goes with it. */
-export function carryCardArrivals(): void {
-	setTimeout(cardArrivals.subscribe(() => {}), 2000);
+/** A feed that goes on for a moment after its last listener left. */
+export function lingering<T>(feed: Readable<T>, ms: number): Readable<T> {
+	return {
+		subscribe(run, invalidate) {
+			const stop = feed.subscribe(run, invalidate);
+			return () => {
+				const linger = feed.subscribe(() => {});
+				stop();
+				setTimeout(linger, ms);
+			};
+		}
+	};
 }
+
+/**
+ * What Activity shows: one feed for the stage, the dock and a floating panel. Moving from one to the
+ * other closes the old one first, and what it collected must not be lost with it.
+ */
+export const cardArrivals = lingering(followCardArrivals(), 2000);

@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from 'bun:test';
-import { get } from 'svelte/store';
+import { get, readable } from 'svelte/store';
 import { connected, socket } from './socketConnectionState';
 
 let account: number | null = 1;
@@ -13,7 +13,7 @@ mock.module('./authSession', () => ({
 }));
 mock.module('./serverUrl', () => ({ getServerUrl: () => server }));
 mock.module('./api/channelAccess', () => ({ fetchChannel: async (id: string, url: string) => { joined.push(id); return respond(url); } }));
-const { cardChanges, cardsToShow, followCardArrivals, followProjectCards, frontCard, placeCards, workerOf } = await import('./projectCards');
+const { cardChanges, cardsToShow, followCardArrivals, followProjectCards, frontCard, lingering, placeCards, workerOf } = await import('./projectCards');
 const { ROOM_CHANGED } = await import('./roomChanges');
 type Card = Parameters<typeof workerOf>[0];
 
@@ -48,6 +48,25 @@ test('a card stands before the first message written after it, or at the end', (
 test('cards older than the loaded messages wait until those are loaded', () => {
 	expect(placeCards([card('a', 5), card('b', 15)], [10, 20], true).map(ids)).toEqual([[], ['b'], []]);
 	expect(placeCards([card('a', 5)], [], true).map(ids)).toEqual([['a']]);
+});
+
+test('cards newer than the loaded messages wait too, while the reader is far back', () => {
+	const cards = [card('a', 5), card('b', 15), card('c', 25)];
+	expect(placeCards(cards, [10, 20], true, true).map(ids)).toEqual([[], ['b'], []]);
+	expect(placeCards(cards, [10, 20], true, false).map(ids)).toEqual([[], ['b'], ['c']]);
+});
+
+test('Activity keeps what it collected while it moves, and lets go when it stays closed', async () => {
+	let starts = 0, ends = 0;
+	const feed = lingering(readable(0, () => { starts++; return () => { ends++; }; }), 20);
+	const leaveStage = feed.subscribe(() => {});
+	leaveStage();
+	const leaveDock = feed.subscribe(() => {});
+	await new Promise((done) => setTimeout(done, 40));
+	expect([starts, ends]).toEqual([1, 0]);
+	leaveDock();
+	await new Promise((done) => setTimeout(done, 40));
+	expect([starts, ends]).toEqual([1, 1]);
 });
 
 test('cards put away leave the conversation, the rest stand in the order they were made', () => {

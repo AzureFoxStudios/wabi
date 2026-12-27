@@ -30,6 +30,7 @@ server.stdout.pipe(log); server.stderr.pipe(log);
 let browser, vite, passed = false;
 const pages = {};
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const closeCard = async page => { await page.keyboard.press('Escape'); await page.locator('#project-card-form').waitFor({ state: 'detached' }); };
 try {
 	let ready = false;
 	for (let attempt = 0; attempt < 150 && !ready; attempt++) {
@@ -63,6 +64,7 @@ try {
 	const make = (who, title, status = 'todo') => call(who, 'POST', `/api/projects/${channelId}/tasks`,
 		{ operationId: randomUUID(), title, description: '', status, priority: 'medium' });
 	await make(kai, 'Book the room');
+	const oldCardMade = Date.now();
 
 	process.env.VITE_SOCKET_URL = backend;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
@@ -122,6 +124,8 @@ try {
 	assert.equal(await row('Book the room').count(), 0, 'Activity does not list a card from before it was open');
 
 	// One card after another, the way somebody works through a list.
+	// Activity counts what was made shortly before the first news too (FIRST_LOOK_MS): be past that.
+	await pause(Math.max(0, oldCardMade + 16_000 - Date.now()));
 	const cut = (Date.now() - filming) / 1000;
 	const made = [];
 	for (const title of ['Hang the street portraits', 'Print the captions', 'Invite local artists']) {
@@ -268,15 +272,17 @@ try {
 	// Pressing a card opens it on the board, from the Discussion and from Activity.
 	await card('Print the captions').focus();
 	await talk.keyboard.press('Enter');
-	await talk.locator('.shared-task-editor').waitFor();
-	assert.equal(await talk.locator('.shared-task-editor input').first().inputValue(), 'Print the captions');
-	await talk.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();
+	await talk.locator('#project-card-form').waitFor();
+	assert.equal(await talk.locator('#card-title').inputValue(), 'Print the captions');
+	await closeCard(talk);
 	await newsCard('Frame 12').focus();
 	await news.keyboard.press('Enter');
-	await news.locator('.shared-task-editor').waitFor();
-	assert.equal(await news.locator('.shared-task-editor input').first().inputValue(), 'Frame 12');
+	await news.locator('#project-card-form').waitFor();
+	assert.equal(await news.locator('#card-title').inputValue(), 'Frame 12');
 
 	// Activity steps aside: docked beside another chat, it keeps receiving while its reader talks there.
+	// The bursts above used up what an AI may write in one minute; the next part needs a fresh one.
+	await pause(61_000);
 	const beside = await open('beside', ana, { recordVideo: { dir: out, size: { width: 1280, height: 800 } } });
 	const besideFrom = Date.now();
 	// People steps aside, so that Activity has the dock to itself.
@@ -322,10 +328,21 @@ try {
 	await panelCard('Sweep the stage').waitFor();
 	await pause(1200);
 	await panelCard('Sweep the stage').click();
-	await beside.locator('.shared-task-editor').waitFor();
-	assert.equal(await beside.locator('.shared-task-editor input').first().inputValue(), 'Sweep the stage');
+	await beside.locator('#project-card-form').waitFor();
+	assert.equal(await beside.locator('#card-title').inputValue(), 'Sweep the stage');
 	assert.equal(await panel.count(), 1, 'the panel stays');
-	await beside.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();
+	await closeCard(beside);
+	// Lifted out over the page and put back, it keeps its cards and still receives.
+	await beside.locator('.right-panel').getByRole('button', { name: 'Float over the page' }).first().click();
+	const floating = beside.locator('.float[data-panel-id="activity"]');
+	await floating.locator('.card').filter({ hasText: 'Sweep the stage' }).waitFor();
+	await make(bot, 'Oil the hinges');
+	await floating.locator('.card').filter({ hasText: 'Oil the hinges' }).waitFor();
+	await pause(1200);
+	await beside.screenshot({ path: `${out}/activity-floating.png` });
+	await floating.getByRole('button', { name: 'Put back beside the page' }).click();
+	await panelCard('Oil the hinges').waitFor();
+	assert.equal(await panelCard('Sweep the stage').count(), 1, 'the cards are still there back in the dock');
 
 	// The board's own stack. What came in while it was in use has not been seen, so dismissing keeps it.
 	const tray = beside.locator('.tray');
@@ -341,8 +358,8 @@ try {
 	assert.equal(await tray.locator('.face').count(), 1, 'only the seen cards are put away');
 	// A card opened from the stack and closed again gives the focus back; later cards still come up.
 	await tray.locator('.deck').click();
-	await beside.locator('.shared-task-editor').waitFor();
-	await beside.locator('.shared-task-editor').getByRole('button', { name: 'Close card editor' }).click();
+	await beside.locator('#project-card-form').waitFor();
+	await closeCard(beside);
 	await beside.mouse.move(640, 300);
 	await make(bot, 'Stack three');
 	await tray.locator('.selected .face').filter({ hasText: 'Stack three' }).waitFor();

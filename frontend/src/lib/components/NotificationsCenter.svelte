@@ -28,7 +28,7 @@
 	import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { messageMentionsUser } from '$lib/notificationDisplay';
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
-	import { cardArrivals, cardTime, carryCardArrivals, type ProjectArrivals } from '$lib/projectCards';
+	import { cardArrivals, cardTime, type ProjectArrivals } from '$lib/projectCards';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
 	import { resolveDmOtherUser } from '$lib/dmConversations';
 	import { inkFor } from '$lib/theme/identity';
@@ -214,7 +214,6 @@
 	};
 	/** Move it out of the way: Activity docks, and the stage goes back to the chat. */
 	function openBeside(): void {
-		carryCardArrivals();
 		openRightPanel('activity');
 		window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'chat', stage: 'channel', preserveRightPanel: true } }));
 	}

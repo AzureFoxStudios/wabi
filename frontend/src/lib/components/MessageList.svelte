@@ -2054,9 +2054,9 @@
 
 	// Day rules, the unread rule and grouping for the rows actually drawn (§7.17, streamMarks.ts).
 	// They render inside the keyed #each below; keys are untouched.
-	// Earlier messages are out of sight: cards from that time would pile up above the first row.
+	// Messages out of sight, earlier or later: cards from that time would pile up at that end.
 	$: olderOutOfSight = visibleMessageStart > 0 || hasMoreServerHistory;
-	$: cardSlots = placeCards(projectCards.cards, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight);
+	$: cardSlots = placeCards(projectCards.cards, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight, $channelHasNewerHistory[historyKey] ?? false);
 	/** Cards made on the day a message opens belong under that day's rule, the ones before it above. */
 	function splitAtDay(slot: typeof projectCards.cards, day: string | undefined) {
 		const under = day ? slot.filter((card) => localDayKey(cardTime(card)) === day) : slot;
