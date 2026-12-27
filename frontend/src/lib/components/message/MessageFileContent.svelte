@@ -25,6 +25,8 @@
 		isZipFile,
 		type AlbumAnnouncement
 	} from './messageItemUtils';
+	import { isBookFile } from '$lib/bookFile';
+	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
 	import { holdPhotoSpace, loadWhenNear } from './photoSpace';
 	import { isOpenedSpoiler } from './spoilerClick';
@@ -500,7 +502,7 @@
 							</div>
 						</div>
 					{:else}
-						<!-- A file is its name, type and size; the card's one action downloads it (§7.19). -->
+						<!-- A file is its name, type and size; the card downloads it (§7.19), and a book also opens in the Reader. -->
 						<div class="file-attachment">
 							<span class="file-glyph" aria-hidden="true">
 								<Icon name="file" size={30} stroke={1.5} />
@@ -510,6 +512,11 @@
 								<span class="file-name" title={message.fileName}>{message.fileName}</span>
 								<span class="file-size">{fileMeta(message.fileName, message.fileSize)}{#if message.attachmentEncryption}<span class="file-sealed">{$_('messages.encrypted')}</span>{/if}</span>
 							</span>
+							{#if isBookFile(message.fileName) && !isEncryptedAttachment(message)}
+								<button type="button" class="file-read w-ibtn" aria-label={$_('rti.open_in_reader', { values: { name: message.fileName } })} title={$_('rti.open_in_reader', { values: { name: message.fileName } })} on:click={() => void openUploadedBook(message.fileName || '', plainFileUrl(message.fileUrl))}>
+									<Icon name="bookOpen" size={18} />
+								</button>
+							{/if}
 							<a
 								href={getFileUrl(message.fileUrl)}
 								target="_blank"

@@ -69,7 +69,7 @@
 	$: edited = forumVersionNote(reply, formatForumTime);
 </script>
 
-<article class="forum-reply" class:is-solution={isSolution} aria-label={`Reply from ${authorName}`}>
+<article class="forum-reply" data-forum-post={reply.post_id} class:is-solution={isSolution} aria-label={`Reply from ${authorName}`}>
 	<span class="forum-av forum-av--28" style={$inkFor(author?.color || author?.roleColor)} aria-hidden="true">
 		{#if author?.profilePicture}<ProfileMedia src={mediaUrl(author.profilePicture)} alt="" />{:else}{(authorName.trim().charAt(0) || '?').toUpperCase()}{/if}
 	</span>

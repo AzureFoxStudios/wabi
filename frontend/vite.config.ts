@@ -81,6 +81,8 @@ export default defineConfig({
 		// other assets keep the default 4KB behavior (undefined = default).
 		assetsInlineLimit: (filePath: string) => (filePath.includes('worklet') ? false : undefined)
 	},
+	// Bundled ahead, the address of pdf.js's worker file is lost on the development server.
+	optimizeDeps: { exclude: ['pdfjs-dist'] },
 	server: {
 		// Plain localhost only. If you need a public URL, set PUBLIC_URL env
 		// var to your own domain — don't hardcode ngrok or any other tunnel.

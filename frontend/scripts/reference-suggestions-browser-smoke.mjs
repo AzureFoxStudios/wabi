@@ -4,7 +4,7 @@
 //   node scripts/reference-suggestions-browser-smoke.mjs
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { createServer } from './browser-check-setup.mjs';
@@ -16,12 +16,13 @@ const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-refe
 const loreData = await mkdtemp(`${tmpdir()}/wabi-reference-lore-`);
 const server = await emptyServer({ env: process.env.WABI_SMOKE_LORE ? { HOME: loreData, WABI_LORE_ENABLED: 'true', WABI_LORE_MODE: 'embedded', WABI_LORE_BINARY_PATH: process.env.WABI_SMOKE_LORE, WABI_LORE_DATA_DIR: `${loreData}/data` } : {} });
 const proxy = Object.fromEntries(['/api', '/socket.io', '/uploads', '/health', '/readyz'].map((path) => [path, { target: server.origin, ws: path === '/socket.io' }]));
-const vite = await createServer({ server: { host: '127.0.0.1', port: 0, proxy } });
+// node_modules may be a link to another checkout's.
+const vite = await createServer({ server: { host: '127.0.0.1', port: 0, proxy, fs: { allow: ['..', await realpath('node_modules')] } } });
 await vite.listen();
 const base = vite.resolvedUrls.local[0].replace(/\/$/, '');
 const ok = (what) => console.log(`ok  ${what}`);
 async function api(path, token, body, method = 'POST') {
-	const response = await fetch(server.origin + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+	const response = await fetch(server.origin + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body) });
 	const data = await response.json().catch(() => null);
 	assert(response.ok, `${path}: ${response.status} ${JSON.stringify(data)}`);
 	return data;
@@ -42,6 +43,7 @@ let lore = Boolean(process.env.WABI_SMOKE_LORE);
 if (lore) {
 	await api('/api/addons/lore/repos', owner.accessToken, { channelId: project, repoName: 'app' });
 	for (const path of ['src/water.ts', 'docs/My plan (old).md']) await api(`/api/addons/lore/repos/${project}/files/${encodeURIComponent(path)}`, owner.accessToken, 'one\ntwo\nthree\n', 'PUT');
+	if (process.env.WABI_SMOKE_BOOK) await api(`/api/addons/lore/repos/${project}/files/books%2Fgarden.pdf`, owner.accessToken, await readFile(process.env.WABI_SMOKE_BOOK), 'PUT');
 }
 
 const browser = await chromium.launch({ executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
@@ -63,12 +65,13 @@ try {
 	const go = async (who, room) => { await who.getByText(room, { exact: true }).first().click(); };
 	await go(page, 'garden');
 	const field = page.locator('.chat-container .composer__input');
+	const send = async () => { await field.press('Enter'); await page.waitForFunction(() => document.querySelector('.chat-container .composer__input').value === ''); };
 	const rows = page.locator('.mention-suggestion'), labels = page.locator('.mention-suggestion .mention-label');
 	await field.waitFor();
 
 	await field.pressSequentially('see ^');
 	await rows.first().waitFor();
-	assert.deepEqual(await labels.allInnerTexts(), ['^w/', '^f/', '^c/']);
+	assert.deepEqual(await labels.allInnerTexts(), ['^w/', '^f/', '^c/', '^b/']);
 	await page.screenshot({ path: `${shots}/1-menu.png` });
 	await field.press('Enter');
 	assert.equal(await field.inputValue(), 'see ^w/');
@@ -82,7 +85,7 @@ try {
 	await field.pressSequentially('and ^f/water');
 	await labels.getByText('Watering questions').waitFor();
 	await field.press('Enter');
-	await field.press('Enter');
+	await send();
 	const sent = page.locator('.chat-container [data-ref-kind="wiki_page"]');
 	await sent.waitFor();
 	assert.equal(await sent.innerText(), 'Wiki · Watering guide');
@@ -93,13 +96,13 @@ try {
 		await labels.getByText('My plan (old).md').waitFor();
 		await page.screenshot({ path: `${shots}/3-code.png` });
 		await field.press('Tab');
-		await field.press('Enter');
+		await send();
 		await field.pressSequentially('^c/water');
 		await labels.getByText('water.ts').waitFor();
 		await field.press('Tab');
 		await field.press('Backspace');
 		await field.pressSequentially(':2-3');
-		await field.press('Enter');
+		await send();
 		await page.locator('.chat-citation', { hasText: 'src/water.ts:2-3' }).waitFor();
 		await page.locator('.chat-citation', { hasText: 'docs/My plan (old).md' }).waitFor();
 		assert.deepEqual(await page.locator('.chat-container .code-reference').allInnerTexts(), ['docs/My plan (old).md', 'src/water.ts:2-3']);
@@ -130,6 +133,29 @@ try {
 		await other.getByText('three').first().waitFor();
 		await other.screenshot({ path: `${shots}/5-file.png` });
 		ok('a code link opens the file');
+	}
+
+	if (lore && process.env.WABI_SMOKE_BOOK) {
+		await go(page, 'garden');
+		await field.pressSequentially('^b/');
+		await labels.getByText('garden.pdf').waitFor();
+		assert.deepEqual(await labels.allInnerTexts(), ['garden.pdf']);
+		await field.press('Tab');
+		await send();
+		await page.locator('.chat-citation', { hasText: 'garden.pdf' }).click();
+		await page.locator('.drawn-page img[src^="blob:"]').first().waitFor();
+		await page.waitForTimeout(1500);
+		await page.screenshot({ path: `${shots}/8-book.png` });
+		await go(page, 'garden');
+		await page.locator('.composer input[type="file"]:not([data-media-input]), .chat-composer input[type="file"]:not([data-media-input])').first().setInputFiles(process.env.WABI_SMOKE_BOOK);
+		await page.waitForTimeout(1500);
+		await field.press('Enter');
+		const read = page.getByRole('button', { name: 'Open garden.pdf in the Reader' });
+		await read.waitFor();
+		await page.screenshot({ path: `${shots}/9-card.png` });
+		await read.click();
+		await page.locator('.drawn-page img[src^="blob:"]').first().waitFor();
+		ok('a book in a project and one sent in chat open in the Reader');
 	}
 
 	await go(page, 'talk');
