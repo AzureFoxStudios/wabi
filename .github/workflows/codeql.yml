@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   analyze:
-    name: Analyze (${{ matrix.language }})
+    name: Analyze (${{ matrix.language }}${{ matrix.part && format(', {0}', matrix.part) }})
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql
     #   - https://gh.io/supported-runners-and-hardware-resources
@@ -55,8 +55,51 @@ jobs:
           build-mode: none
         - language: python
           build-mode: none
+        # One scan of all Rust code takes 21 minutes, so three machines share it. No finding is
+        # lost: the server, the desktop app and the small projects do not use each other's code.
+        # Each part leaves out the folders of the other two, so a folder that nobody thought of
+        # is scanned three times, not never. scripts/tests/test_ci_codeql_parts.py checks that.
         - language: rust
           build-mode: none
+          leave-out: >-
+            src-tauri
+            crates/wabi-voice
+            helpers/wabi-project
+            scripts/host-safety
+            addons/compliance/server-auditor/backend
+            addons/media/screen-share/backend
+            addons/payments-core/backend
+            core/addons/mesh
+            core/addons/persistence-disk
+            core/addons/server-map
+        - language: rust
+          build-mode: none
+          part: desktop app
+          category: /language:rust-desktop
+          leave-out: >-
+            core/addons
+            core/crates
+            crates/wabi-core
+            crates/wabi-sync
+            helpers/wabi-project
+            scripts/host-safety
+            addons/compliance/server-auditor/backend
+            addons/media/screen-share/backend
+            addons/payments-core/backend
+        - language: rust
+          build-mode: none
+          part: small projects
+          category: /language:rust-small
+          leave-out: >-
+            src-tauri
+            crates
+            core/crates
+            core/addons/lore
+            core/addons/payments-crypto
+            core/addons/payments-eu
+            core/addons/payments-us
+            core/addons/tailcat
+            core/addons/webhooks
         # CodeQL supports the following values keywords for 'language': 'actions', 'c-cpp', 'csharp', 'go', 'java-kotlin', 'javascript-typescript', 'python', 'ruby', 'rust', 'swift'
         # Use `c-cpp` to analyze code written in C, C++ or both
         # Use 'java-kotlin' to analyze code written in Java, Kotlin or both
@@ -74,6 +117,10 @@ jobs:
     # or others). This is typically only required for manual builds.
     # - name: Setup runtime (example)
     #   uses: actions/setup-example@v1
+
+    - name: Leave the other parts' folders to them
+      if: matrix.leave-out
+      run: printf '  - %s\n' ${{ matrix.leave-out }} >> .github/codeql/codeql-config.yml
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
@@ -110,4 +157,4 @@ jobs:
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
       with:
-        category: "/language:${{matrix.language}}"
+        category: ${{ matrix.category || format('/language:{0}', matrix.language) }}
