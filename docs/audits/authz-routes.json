@@ -2740,6 +2740,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/upload/small/{filename}",
+   "handler": "add_small_copy",
+   "source": "core/crates/wabi-server/src/api/upload.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/url-preview",
    "handler": "preview::url_preview",

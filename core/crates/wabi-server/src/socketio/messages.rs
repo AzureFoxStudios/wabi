@@ -420,7 +420,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         ).await;
     }
 
-    let message_view = if e2ee {
+    let mut message_view = if e2ee {
         json!({
             "id": message_id.clone(), "user": username, "userId": stable_id.clone(), "senderStableId": stable_id,
             "color": color, "text": text, "timestamp": timestamp, "bornAt": timestamp, "type": "text",
@@ -442,6 +442,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
             "entities": cmd.get("entities"),
         })
     };
+    state.app.small_copies.mark(&mut message_view);
 
     {
         // Kept nowhere else, so a delete that is closing a file must see it here.
@@ -600,7 +601,9 @@ async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, 
         if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
         let uname = m.author_username.clone().filter(|s| !s.is_empty())
             .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
-        crate::message_content::stored_message_view(&m, &uname)
+        let mut view = crate::message_content::stored_message_view(&m, &uname);
+        state.app.small_copies.mark(&mut view);
+        view
     }).collect()
 }
 

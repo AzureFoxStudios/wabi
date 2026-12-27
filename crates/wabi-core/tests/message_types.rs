@@ -5,7 +5,7 @@ use wabi_core::{
     AttachmentStorageScheme, ChannelMessageWindowEvent, ChannelType, FileAttachment,
     HistoryDirection, HistoryLoadedEvent, MessageCreateCommand,
     MessageCreatedEvent, MessageEntity, MessageEntityKind,
-    MessageType, MessageView, OfflineMessagesEvent,
+    MessageType, MessageView, OfflineMessagesEvent, SmallCopyMeta,
 };
 
 #[test]
@@ -166,6 +166,7 @@ fn file_attachment_metadata_serializes_current_payload_shape() {
             stored_size: 42,
             at_rest_encrypted: true,
         }),
+        small_copy: None,
     };
 
     let value = serde_json::to_value(attachment).unwrap();
@@ -284,6 +285,11 @@ fn message_view_serializes_current_client_message_shape() {
             file_size: 42,
             attachment_encryption: None,
             attachment_storage: None,
+            small_copy: Some(SmallCopyMeta {
+                width: 960,
+                height: 640,
+                encryption: None,
+            }),
         }]),
         attachment_encryption: Some(AttachmentEncryptionMeta {
             scheme: AttachmentEncryptionScheme::DmE2eeV1,
@@ -303,6 +309,7 @@ fn message_view_serializes_current_client_message_shape() {
             stored_size: 42,
             at_rest_encrypted: false,
         }),
+        small_copy: None,
         is_pinned: Some(true),
         is_edited: Some(false),
         encrypted: Some(true),
@@ -347,7 +354,8 @@ fn message_view_serializes_current_client_message_shape() {
             "files": [{
                 "fileUrl": "/uploads/file.png",
                 "fileName": "file.png",
-                "fileSize": 42
+                "fileSize": 42,
+                "smallCopy": { "width": 960, "height": 640 }
             }],
             "attachmentEncryption": {
                 "scheme": "dm-e2ee-v1",
@@ -422,6 +430,7 @@ fn message_created_event_serializes_current_socket_payload_shape() {
             files: None,
             attachment_encryption: None,
             attachment_storage: None,
+            small_copy: None,
             is_pinned: None,
             is_edited: None,
             encrypted: None,
@@ -527,6 +536,7 @@ fn message_window_events_serialize_current_socket_payloads() {
         files: None,
         attachment_encryption: None,
         attachment_storage: None,
+        small_copy: None,
         is_pinned: None,
         is_edited: None,
         encrypted: None,
