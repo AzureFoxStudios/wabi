@@ -283,13 +283,17 @@ describe('the links an app holds', () => {
 		expect(state.asked).toHaveLength(before);
 	});
 
-	test('an answer that comes after a sign-out is thrown away', async () => {
-		const { state, links } = world();
+	test('what one person looked at is not asked for as the next one', async () => {
+		const { state, links, tokenOf } = world();
 		links.signedFor(A, '/uploads/a.png');
 		links.clear(A);
-		state.tokens[A] = null;
+		state.tokens[A] = tokenOf(2);
 		await settle();
+		expect(state.asked).toEqual([]);
+		// The next person starts with nothing, and gets their own answer.
 		expect(links.mode(A)).toBe('unknown');
+		expect(await links.requestSigned(A, '/uploads/b.png')).toContain('/uploads/b.png?lk=1');
+		expect(state.asked.map(({ auth, names }) => [auth, names])).toEqual([[`Bearer ${tokenOf(2)}`, ['b.png']]]);
 	});
 });
 
