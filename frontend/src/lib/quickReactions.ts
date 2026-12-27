@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import { expressionScope } from './stickers/preferences';
 import { get, writable } from 'svelte/store';
 
 export interface QuickReactionSettings {
@@ -93,34 +94,39 @@ function sanitizeQuickReactionSettings(
 	};
 }
 
-function safeReadQuickReactionSettings(): QuickReactionSettings {
-	if (!browser) return { ...DEFAULT_QUICK_REACTION_SETTINGS };
+const scopedKey = (scope: string) => QUICK_REACTION_SETTINGS_KEY + '.v2.' + scope;
+
+function safeReadQuickReactionSettings(scope: string): QuickReactionSettings {
+	if (!scope) return { ...DEFAULT_QUICK_REACTION_SETTINGS };
 	try {
-		const raw = localStorage.getItem(QUICK_REACTION_SETTINGS_KEY);
-		if (!raw) return { ...DEFAULT_QUICK_REACTION_SETTINGS };
-		const parsed = JSON.parse(raw) as Partial<QuickReactionSettings>;
-		return sanitizeQuickReactionSettings(parsed);
+		const raw = localStorage.getItem(scopedKey(scope));
+		if (raw) return sanitizeQuickReactionSettings(JSON.parse(raw));
+		// The old device-wide setting has no owner. Preserve the on/off switch,
+		// but never resolve its unscoped custom IDs against a different server.
+		const legacy = JSON.parse(localStorage.getItem(QUICK_REACTION_SETTINGS_KEY) ?? '{}');
+		return sanitizeQuickReactionSettings({ enabled: legacy?.enabled });
 	} catch {
 		return { ...DEFAULT_QUICK_REACTION_SETTINGS };
 	}
 }
 
-function safeWriteQuickReactionSettings(value: QuickReactionSettings): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(QUICK_REACTION_SETTINGS_KEY, JSON.stringify(value));
-	} catch {
-		// best-effort persistence
-	}
-}
-
-export const quickReactionSettingsStore = writable<QuickReactionSettings>(
-	safeReadQuickReactionSettings()
-);
+export const quickReactionSettingsStore = writable<QuickReactionSettings>({ ...DEFAULT_QUICK_REACTION_SETTINGS });
 
 if (browser) {
-	quickReactionSettingsStore.subscribe((settings) => {
-		safeWriteQuickReactionSettings(sanitizeQuickReactionSettings(settings));
+	let scope = '';
+	expressionScope.subscribe(next => {
+		if (scope === next) return;
+		scope = '';
+		quickReactionSettingsStore.set(safeReadQuickReactionSettings(next));
+		scope = next;
+	});
+	let ready = false;
+	quickReactionSettingsStore.subscribe(settings => {
+		if (scope && ready) {
+			try { localStorage.setItem(scopedKey(scope), JSON.stringify(sanitizeQuickReactionSettings(settings))); }
+			catch { /* This session still has the preference. */ }
+		}
+		ready = true;
 	});
 }
 

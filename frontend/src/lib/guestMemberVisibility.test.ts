@@ -61,6 +61,7 @@ describe('people a guest starts or stops sharing a room with', () => {
 		for (const event of ['members-visible', 'members-hidden', 'people-named']) expect(core).toContain(`on('${event}'`);
 		expect(source('components/UserListTabImpl.svelte')).toContain('members: listedMembers($serverMembers)');
 		expect(source('components/JumpPalette.svelte')).toContain('...listedMembers($serverMembers)]');
-		expect(source('components/chat/ChatComposer.svelte')).toContain('mentionDirectory(listedMembers($serverMembers');
+		expect(source('components/chat/ChatComposer.svelte')).toContain('<TextSuggestions');
+		expect(source('components/TextSuggestions.svelte')).toContain('mentionDirectory(listedMembers($serverMembers), $users)');
 	});
 });

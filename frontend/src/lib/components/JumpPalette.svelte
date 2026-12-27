@@ -28,6 +28,7 @@
 -->
 <script lang="ts">
 	import { listedMembers } from '$lib/guestMemberVisibility';
+	import { consumeKey, revealOption, suggestionKey } from '$lib/suggestions/navigation';
 	import { tick, untrack } from 'svelte';
 	import { get, type Writable } from 'svelte/store';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -430,7 +431,8 @@
 	/** Keep the highlighted row in view after a keyboard move (never on hover: nothing moves under the pointer). */
 	function revealActive(): void {
 		void tick().then(() => {
-			if (activeIndex >= 0) document.getElementById(optionId(activeIndex))?.scrollIntoView({ block: 'nearest' });
+			const row = activeIndex >= 0 && document.getElementById(optionId(activeIndex));
+			if (body && row) revealOption(body, row);
 		});
 	}
 
@@ -464,33 +466,16 @@
 		input?.focus({ preventScroll: true });
 	}
 
-	function move(step: number): void {
-		if (!flat.length) return;
-		active = (activeIndex + step + flat.length) % flat.length;
-		revealActive();
-	}
-
 	function onKeydown(event: KeyboardEvent): void {
-		if (event.isComposing) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		const action = suggestionKey(event, flat.length, activeIndex, false);
+		if (action && typeof action === 'object') {
+			consumeKey(event);
+			active = action.move;
+			revealActive();
+			return;
+		}
 		switch (event.key) {
-			case 'ArrowDown':
-				event.preventDefault();
-				move(1);
-				break;
-			case 'ArrowUp':
-				event.preventDefault();
-				move(-1);
-				break;
-			case 'PageDown':
-				event.preventDefault();
-				if (flat.length) active = Math.min(flat.length - 1, activeIndex + 5);
-				revealActive();
-				break;
-			case 'PageUp':
-				event.preventDefault();
-				if (flat.length) active = Math.max(0, activeIndex - 5);
-				revealActive();
-				break;
 			case 'Enter': {
 				event.preventDefault();
 				const result = flat[activeIndex];

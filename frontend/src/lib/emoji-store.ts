@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import type { Emoji } from './socket-types';
 import { resolveServerAssetUrl } from './serverAssetUrl';
+import { bundledSticker, bundledStickers } from './stickers/catalog';
 import { standardNames } from './emojiShortcodes';
 
 export const emojis = writable<Emoji[]>([]);
@@ -67,13 +68,35 @@ const SEARCH_ALIASES: Record<string, string[]> = {
 	'question mark': ['question', 'help', 'confused']
 };
 
-export function getEmojiSearchTerms(emoji: Emoji): string[] {
-	const standard = emoji.isCustom || (emoji.type || 'emoji') !== 'emoji' ? [] : standardNames(emoji.id);
-	const base = [emoji.name, emoji.displayName || '', emoji.category || '', ...standard];
-	const normalized = base.map((term) => term.toLowerCase().replace(/[_-]+/g, ' '));
-	const aliases = normalized.flatMap((term) => [term, ...term.split(/\s+/)])
-		.flatMap((term) => SEARCH_ALIASES[term] || []);
-	return [...new Set([...base, ...normalized, ...aliases].map((term) => term.trim().toLowerCase()).filter(Boolean))];
+// The catalog can contain thousands of names. Avoid building intermediate
+// arrays of aliases for each word when preparing the first search.
+const simpleTerm = /^[a-z0-9+]+$/;
+function includeTerm(output: Set<string>, raw?: string) {
+	if (!raw) return;
+	const term = raw.trim().toLowerCase();
+	if (!term) return;
+	output.add(term);
+	const normalized = simpleTerm.test(term) ? term : term.replace(/[_-]+/g, ' ').trim();
+	if (!normalized) return;
+	output.add(normalized);
+	const includeAliases = (word: string) => {
+		if (Object.hasOwn(SEARCH_ALIASES, word)) for (const alias of SEARCH_ALIASES[word]) output.add(alias);
+	};
+	includeAliases(normalized);
+	if (normalized.includes(' ')) for (const word of normalized.split(/\s+/)) includeAliases(word);
+}
+
+export function getEmojiSearchTerms(emoji: Emoji, names?: readonly string[]): string[] {
+	const terms = new Set<string>();
+	includeTerm(terms, emoji.name);
+	includeTerm(terms, emoji.displayName);
+	includeTerm(terms, emoji.category);
+	if (emoji.type === 'sticker') {
+		for (const tag of bundledSticker(emoji.name, emoji.url)?.tags ?? []) includeTerm(terms, tag);
+	} else if (!emoji.isCustom && emoji.source !== 'custom') {
+		for (const alias of names ?? standardNames(emoji.id)) includeTerm(terms, alias);
+	}
+	return [...terms];
 }
 
 /**
@@ -143,7 +166,7 @@ export async function initEmojis(): Promise<void> {
 	// Keep any custom emotes already merged from the server.
 	const existing = get(emojis);
 	const custom = existing.filter((e) => e.isCustom);
-	emojis.set([...bundled, ...custom]);
+	emojis.set([...bundled, ...bundledStickers, ...custom]);
 }
 
 let emojiLoadPromise: Promise<void> | null = null;

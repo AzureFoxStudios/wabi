@@ -1,5 +1,5 @@
 import { shownUrl } from './fileLinks/uploadLinkStore';
-import { marked, Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
+import { marked, Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).
 import Prism from '$lib/prism';
@@ -243,10 +243,30 @@ const quoteRest: TokenizerAndRendererExtension = {
  * from the shared `marked`, which the Word export also reads tokens from and would not know
  * these tokens.
  */
+// Leave Markdown syntax, link destinations, image attributes and code to the parser.
+// The renderer receives just the visible prose and still goes through the usual sanitizer.
+function renderEmoteText(this: Renderer, token: Tokens.Text | Tokens.Escape | Tokens.Tag): string | false {
+	if (token.type !== 'text' || token.tokens || token.escaped || !token.text.includes(':')) return false;
+	const escaped = Renderer.prototype.text.call(this, token);
+	let previousEnd = -1;
+	return escaped.replace(/:(custom\/)?([a-zA-Z0-9_+-]+):/g, (match, explicit, emoteName, at: number) => {
+		if (at !== previousEnd && /[\w:/]/.test(escaped.charAt(at - 1))) return match;
+		const standard = !explicit && standardEmoji(emoteName);
+		const emote = emotes.get(emoteName);
+		const emojiUrl = emojiByName.get(emoteName)?.url ?? builtInEmojiUrl(emoteName);
+		const url = emote?.url ?? emojiUrl;
+		if (!standard && (!url || !isSafeUrl(url))) return match;
+		previousEnd = at + match.length;
+		if (standard) return standard;
+		const style = emote ? (emote.type === 'animated' ? 'emote emote-animated' : 'emote') : 'emoji-inline';
+		return '<img src="' + escapeHtml(shownUrl(url!)) + '" alt="' + match + '" class="' + style + '" title="' + match + '">';
+	});
+}
+
 export const documentMarked = new Marked({ breaks: true, gfm: true });
-documentMarked.use({ renderer }, { extensions: [subtext, timestamp] });
+documentMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp] });
 export const messageMarked = new Marked({ breaks: true, gfm: true });
-messageMarked.use({ renderer }, { extensions: [subtext, timestamp, underline, quoteRest] });
+messageMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp, underline, quoteRest] });
 
 /**
  * Parse markdown and replace emotes
@@ -518,24 +538,6 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 		html = text; // Fallback to plain text
 	}
 
-
-	// Replace emote codes with images (custom emotes uploaded by users)
-	html = html.replace(/:([a-zA-Z0-9_+-]+):/g, (match, emoteName, at: number) => {
-		// A standard name comes first, so nothing uploaded can change what :joy: means.
-		const standard = /[\w:/]/.test(html.charAt(at - 1)) ? undefined : standardEmoji(emoteName);
-		if (standard) return standard;
-		const emote = emotes.get(emoteName);
-		if (emote && isSafeUrl(emote.url)) {
-			return `<img src="${escapeHtml(shownUrl(emote.url))}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;
-		}
-		// If not an emote, check if it's an emoji. The list may not be loaded yet, so Wabi's own
-		// emoji are also known by name alone.
-		const emojiUrl = emojiByName.get(emoteName)?.url ?? builtInEmojiUrl(emoteName);
-		if (emojiUrl && isSafeUrl(emojiUrl)) {
-			return `<img src="${escapeHtml(shownUrl(emojiUrl))}" alt=":${escapeHtml(emoteName)}:" class="emoji-inline" title=":${escapeHtml(emoteName)}:">`;
-		}
-		return match; // Return original if neither emote nor emoji found
-	});
 
 	for (const replacement of replacements) {
 		html = html.split(replacement.token).join(replacement.html);

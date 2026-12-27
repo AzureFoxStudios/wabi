@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ValueSuggestions from '$lib/suggestions/ValueSuggestions.svelte';
+  let titleField = $state<HTMLInputElement>();
 	import { canLaunchSteam } from '$lib/desktopEmbeds';
   import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
@@ -41,7 +43,7 @@
     generation:authSessionGeneration(getServerUrl()),token:getAuthToken(getServerUrl()) }));
   const dirty = $derived(!!saved && (JSON.stringify(draft)!==JSON.stringify(saved.entries) || showLink!==saved.showSteamLink));
   const filtered = $derived(library.filter(g=>g.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).slice(0,100));
-  const titleSuggestions = $derived(newTitle.trim().length >= 2 ? library.filter(game=>game.title.toLocaleLowerCase().includes(newTitle.trim().toLocaleLowerCase())).slice(0,12) : []);
+  const titleSuggestions = $derived(library.map(game => game.title));
   const sharedCount = $derived(draft.filter(g=>g.visibility==='server').length);
   function fail(e: unknown) { if(alive && client.active()) error=e instanceof Error?e.message:$_('games_ws.could_not_complete'); }
   function apply(next: GameBoard) {saved=next;draft=structuredClone($state.snapshot(next.entries));showLink=next.showSteamLink;}
@@ -150,12 +152,12 @@
     {:else if tab==='board' || !own}
       {#if own}
         <form class="add" onsubmit={(e)=>{e.preventDefault();addManual();}}>
-          <label class="entry"><span class="w-label">{$_('games_ws.game_title')}</span><input class="w-field" required maxlength="120" bind:value={newTitle} placeholder={$_('games_ws.add_any_game')} list="available-game-titles" disabled={busy} /></label>
+          <label class="entry"><span class="w-label">{$_('games_ws.game_title')}</span><input class="w-field" required maxlength="120" bind:value={newTitle} placeholder={$_('games_ws.add_any_game')} autocomplete="off" bind:this={titleField} disabled={busy} /></label>
           <label class="entry"><span class="w-label">{$_('games_ws.game_identifier')} <span class="faint">{$_('games_ws.optional')}</span></span><input class="w-field" bind:value={newId} placeholder={$_('games_ws.paste_link')} disabled={busy} /></label>
           <button class="w-btn" type="submit" disabled={busy || draft.length>=64}><Icon name="plus" />{$_('games_ws.add_game')}</button>
           <p class="note">{$_('games_ws.manual_hint')}</p>
         </form>
-        <datalist id="available-game-titles">{#each titleSuggestions as game (game.key)}<option value={game.title}></option>{/each}</datalist>
+        <ValueSuggestions field={titleField} choices={titleSuggestions} label={$_('games_ws.game_title')} minimum={2} />
       {/if}
       <header class="rule">
         <h3>{own?$_('games_ws.your_games'):$_('games_ws.game_board')}{#if draft.length}<span class="w-count">{draft.length}</span>{/if}</h3>

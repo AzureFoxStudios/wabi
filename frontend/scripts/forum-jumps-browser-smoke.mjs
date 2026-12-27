@@ -87,6 +87,9 @@ try {
 	await page.screenshot({ path: `${shots}/2-arrived.png` });
 	ok('a reply that arrives moves nothing and is counted');
 	await page.locator('.jumps').getByText('1 new').click(); await at('Fourth');
+	// An instant scroll changes geometry before the browser dispatches scroll.
+	// The unread counter only changes after that event and the Svelte update.
+	await page.locator('.jumps .w-btn').waitFor({ state: 'detached', timeout: 3000 });
 	assert.equal(await page.locator('.jumps .w-btn').count(), 0);
 
 	await page.reload();

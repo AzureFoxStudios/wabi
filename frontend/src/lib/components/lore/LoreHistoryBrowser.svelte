@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ValueSuggestions from '$lib/suggestions/ValueSuggestions.svelte';
+	let pathField = $state<HTMLInputElement>();
 	import { _ } from '$lib/i18n';
 	import { onDestroy, untrack } from 'svelte';
 	import { getLoreFileHistory, getLoreFileDiff, getSignedLoreUrl, type LoreRevision, type LoreFileInfo } from '$lib/api/lore';
@@ -86,10 +88,10 @@
 	<header class="hb-top">
 		{#if onBack}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={onBack}><Icon name="arrowLeft" size={16} />{$_('lore_project.back_to_commits')}</button>{/if}
 		<form onsubmit={(event) => { event.preventDefault(); void loadPath(); }}>
-			<label class="w-field w-field--chrome hb-path"><Icon name="file" /><input list={`lore-history-paths-${channelId}`} bind:value={path} oninput={pathChanged} aria-label={$_('lore_history.file_path')} placeholder="docs/README.md" required /></label>
+			<label class="w-field w-field--chrome hb-path"><Icon name="file" /><input autocomplete="off" bind:this={pathField} bind:value={path} oninput={pathChanged} aria-label={$_('lore_history.file_path')} placeholder="docs/README.md" required /></label>
 			<button class="w-btn w-btn--sm" disabled={busy || !path.trim()}>{$_('lore_history.load_versions')}</button>
 		</form>
-		<datalist id={`lore-history-paths-${channelId}`}>{#each files.filter(file => file.path.toLowerCase().includes(path.toLowerCase())).slice(0, 100) as file (file.path)}<option value={file.path}></option>{/each}</datalist>
+		<ValueSuggestions field={pathField} choices={files.map(file => file.path)} label={$_('lore_history.file_path')} minimum={0} limit={100} />
 	</header>
 	<section class="hb-list" aria-label={$_('lore_history.aria_list')}>
 		<label class="w-field w-field--chrome"><Icon name="search" /><input type="search" bind:value={query} aria-label={$_('lore_history.search_sr')} placeholder={$_('lore_history.search_placeholder')} /></label>

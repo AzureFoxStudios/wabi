@@ -167,12 +167,12 @@ small.md-subtext strong {
 }
 
 /* emotes inline with the text */
-.markdown-content .emote {
+.markdown-content :is(.emote, .emoji-inline) {
 	display: inline-block;
 	width: auto;
-	height: 1.5em;
-	max-width: 128px;
-	max-height: 128px;
-	margin: 0 0.1em;
-	vertical-align: middle;
+	height: 1.25em;
+	max-width: 2.5em;
+	object-fit: contain;
+	margin: 0 0.05em;
+	vertical-align: -0.22em;
 }

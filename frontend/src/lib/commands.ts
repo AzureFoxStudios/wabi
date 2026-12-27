@@ -1,3 +1,4 @@
+import { matchRank, ranked } from './suggestions/matching';
 import { brandName } from '$lib/branding';
 
 export interface Command {
@@ -271,11 +272,10 @@ export function getMatchingCommands(input: string): Command[] {
 	if (!input.startsWith('/')) return [];
 
 	const commandName = input.slice(1).toLowerCase();
-	return COMMANDS.filter(
-		cmd =>
-			cmd.name.startsWith(commandName) ||
-			cmd.aliases?.some(alias => alias.startsWith(commandName))
-	);
+	return ranked(COMMANDS, command => {
+		const rank = matchRank(commandName, [command.name, ...command.aliases ?? []]);
+		return rank > 1 ? Infinity : rank * 2 + Number(Boolean(commandName) && command.name !== commandName);
+	});
 }
 
 export function formatCommandHelp(): string {

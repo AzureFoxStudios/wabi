@@ -11,8 +11,9 @@
  * A plain-text page (`markdown: false`) keeps the reading face but none of the Markdown tools:
  * no line styles, no formatting keys, no bubble, no Insert.
  */
+import { writingCompletion } from './writingCompletion';
 import { EditorView, placeholder as placeholderText } from '@codemirror/view';
-import type { Extension } from '@codemirror/state';
+import { Prec, type Extension } from '@codemirror/state';
 import { caretReporter, selectionReporter, viewHandle, writingSurface, type CaretLine, type WritingSelection } from './writingSurface';
 
 export class WritingController {
@@ -31,6 +32,8 @@ export class WritingController {
 	/** Set by the selection bubble: moves focus into it (Alt F10), says if it could. */
 	focusBubble: () => boolean = () => false;
 
+	/** Editor-specific transactions stay in CodeMirror so local history and Yjs see the same edit. */
+	completion?: { handleKey(event: KeyboardEvent): boolean; update(): void; close(): void };
 	readonly markdown: boolean;
 	readonly extension: Extension;
 
@@ -45,6 +48,24 @@ export class WritingController {
 			: options.placeholder ? placeholderText(options.placeholder) : [];
 		this.extension = [
 			text,
+			Prec.highest(EditorView.domEventHandlers({
+				keydown: (event, view) => {
+					if (event.ctrlKey && event.code === 'Space' && !event.isComposing && !event.shiftKey &&
+						!event.altKey && !event.metaKey && this.completion && view.state.facet(writingCompletion).length) {
+						this.completion.update();
+						return true;
+					}
+					return this.completion?.handleKey(event) ?? false;
+				}
+			})),
+			EditorView.updateListener.of(update => {
+				if (!this.completion || (!update.docChanged && !update.selectionSet)) return;
+				if (update.transactions.some(t => t.isUserEvent('input.complete'))) return;
+				// Pasting, undo, programmatic replacements and remote edits invalidate the request.
+				if (update.docChanged && update.view.hasFocus && update.transactions.some(t =>
+					t.isUserEvent('input.type') || t.isUserEvent('delete'))) this.completion.update();
+				else this.completion.close();
+			}),
 			viewHandle((view) => {
 				this.view = view;
 			}),

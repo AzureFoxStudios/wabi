@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { catalogCharacter } from '$lib/builtInEmoji';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Message, Emoji, User } from '$lib/socket';
 	import { _ } from '$lib/i18n';
@@ -50,6 +51,7 @@
 				emoji,
 				roleName,
 				text: reactionText(emojiId, emoji),
+				glyph: emoji && catalogCharacter(emoji),
 				label: roleName
 					? `${roleHint} (${name}, ${userIds.length})`
 					: `${name}, ${userIds.length}: ${presentation.tooltip}`,
@@ -74,7 +76,9 @@
 				title={reaction.tooltip}
 				on:click={() => { if (canReact) onToggleReaction(message.id, reaction.emojiId); }}
 			>
-				{#if reaction.emoji?.url && !broken[reaction.emojiId]}
+				{#if reaction.glyph}
+					<span class="w-react__emoji" aria-hidden="true">{reaction.glyph}</span>
+				{:else if reaction.emoji?.url && !broken[reaction.emojiId]}
 					<img
 						src={shownUrl(reaction.emoji.url)}
 						alt={reaction.emoji.displayName || reaction.emoji.name}

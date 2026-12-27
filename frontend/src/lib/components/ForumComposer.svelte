@@ -282,7 +282,7 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (suggestions?.handleKey(e)) return;
+		if (e.isComposing || e.keyCode === 229 || suggestions?.handleKey(e)) return;
 		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			void handleSubmit();
@@ -425,7 +425,8 @@
 					aria-label={showTitle ? $_('forum_composer.post') : replyTo ? $_('forum_composer.reply_to_aria', { values: { name: replyTo } }) : $_('messages.actions.reply')}
 					aria-keyshortcuts="Control+Enter"
 					on:keydown={handleKeydown}
-					on:input={() => { autosize(); suggestions?.update(); }}
+					on:input={event => { autosize(); if (!(event instanceof InputEvent && event.isComposing)) suggestions?.update(); }}
+					on:compositionend={() => suggestions?.update()}
 					on:blur={() => suggestions?.close()}
 				></textarea>
 				<TextSuggestions bind:this={suggestions} field={textarea} bind:value={bodyValue} />

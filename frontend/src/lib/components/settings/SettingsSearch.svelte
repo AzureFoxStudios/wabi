@@ -9,6 +9,7 @@
 -->
 <script lang="ts">
 	import { _ as t } from '$lib/i18n';
+	import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import { searchSettings, type ExtraPages, type SettingsSearchResult } from './settingsFrame';
 
@@ -24,12 +25,13 @@
 
 	let query = $state('');
 	let open = $state(false);
-	let active = $state(0);
+	let list = $state<SuggestionList>();
+	const resultsId = $props.id();
 	let input: HTMLInputElement | null = $state(null);
 
 	const results = $derived(searchSettings(query, canManageAdmin, undefined, extra));
 	const showResults = $derived(open && query.trim().length > 0);
-	const activeIndex = $derived(active < results.length ? active : 0);
+	const rows = $derived(results.map(({ label, tab, pageLabel }) => ({ key: tab + ':' + label, label, hint: pageLabel })));
 	const placeholder = $derived(translated('settings.search', 'Search settings'));
 
 	function translated(key: string, fallback: string): string {
@@ -44,29 +46,17 @@
 	function pick(result: SettingsSearchResult): void {
 		query = '';
 		open = false;
-		active = 0;
 		onpick(result);
 	}
 
 	function handleKeydown(event: KeyboardEvent): void {
-		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-			if (!results.length) return;
-			event.preventDefault();
-			open = true;
-			const step = event.key === 'ArrowDown' ? 1 : -1;
-			active = (activeIndex + step + results.length) % results.length;
-		} else if (event.key === 'Enter') {
-			const result = results[activeIndex];
-			if (!result) return;
-			event.preventDefault();
-			pick(result);
-		} else if (event.key === 'Escape' && (showResults || query)) {
-			// Clear the search first; with nothing typed, Escape closes Settings.
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key === 'Escape' && (showResults || query)) {
 			event.preventDefault();
 			event.stopPropagation();
 			query = '';
 			open = false;
-		}
+		} else list?.handleKey(event);
 	}
 </script>
 
@@ -80,48 +70,24 @@
 			role="combobox"
 			aria-label={placeholder}
 			aria-expanded={showResults}
-			aria-controls={showResults ? 'settings-search-results' : undefined}
+			aria-controls={showResults ? resultsId : undefined}
 			aria-autocomplete="list"
-			aria-activedescendant={showResults && results.length ? `settings-search-option-${activeIndex}` : undefined}
 			{placeholder}
 			autocomplete="off"
 			spellcheck="false"
 			oninput={() => {
 				open = true;
-				active = 0;
+				list?.reset();
 			}}
 			onfocus={() => (open = true)}
-			onblur={() => window.setTimeout(() => (open = false), 120)}
+			onblur={() => (open = false)}
 			onkeydown={handleKeydown}
 		/>
 		{#if variant === 'desk' && !query}<kbd class="w-kbd" aria-hidden="true">/</kbd>{/if}
 	</label>
-	{#if showResults}
-		<div class="settings-search__pop w-pop">
-			{#if results.length}
-				<ul class="settings-search__list" id="settings-search-results" role="listbox" aria-label={placeholder}>
-					{#each results as result, index (result.tab + result.label)}
-						<li
-							id="settings-search-option-{index}"
-							class="settings-search__option"
-							role="option"
-							aria-selected={index === activeIndex}
-							onmousedown={(event) => {
-								event.preventDefault();
-								pick(result);
-							}}
-							onmouseenter={() => (active = index)}
-						>
-							<span class="settings-search__label">{result.label}</span>
-							<span class="settings-search__page">{result.pageLabel}</span>
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="settings-search__empty" id="settings-search-results" role="status">
-					Nothing in Settings matches “{query.trim()}”.
-				</p>
-			{/if}
-		</div>
+	{#if showResults && input}
+		<SuggestionList bind:this={list} controlsId={resultsId} field={input} items={rows} kind="search" label={placeholder}
+			empty={$t('expressions.no_matches', { values: { query: query.trim() } })}
+			onpick={(index) => pick(results[index])} onclose={() => (open = false)} />
 	{/if}
 </div>

@@ -162,6 +162,7 @@ export const ICONS = {
 	rowAdd: '<rect x="3" y="4" width="18" height="7" rx="1"/><path d="M12 15v6M9 18h6"/>',
 	columnAdd: '<rect x="4" y="3" width="7" height="18" rx="1"/><path d="M15 12h6M18 9v6"/>',
 	chart: '<path d="M3 3v18h18M8 17v-5M13 17V8M18 17v-9"/>',
+	speaker: '<path d="M11 4 6 9H3v6h3l5 5zM15 8.5a5 5 0 0 1 0 7M18 5a10 10 0 0 1 0 14"/>',
 	play: '<path d="M7 4.5v15l12-7.5z"/>',
 	pause: '<path d="M9 5v14M15 5v14"/>',
 	shapeRect: '<rect x="4" y="6" width="16" height="12" rx="1"/>',

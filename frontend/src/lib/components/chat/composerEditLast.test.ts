@@ -35,9 +35,11 @@ test('the composer uses that same test to find the last message to edit', () => 
 // /command list were left open because the outside-click handler only closed the emoji picker and
 // the @mention list.
 test('clicking away closes the :emoji suggestions and the /command list, but not clicks inside them', () => {
-	expect(composer).toContain("showEmojiSuggestions = false; showCommandPalette = false;");
-	expect(composer).toContain(".closest?.('.emoji-suggestions, .command-palette')");
-	expect(composer).toContain('textareaElement?.contains(target)');
+	const list = readFileSync(new URL('../../suggestions/SuggestionList.svelte', import.meta.url), 'utf8');
+	expect(composer).toContain('field={textareaElement} providers={editingMessage ? proseProviders : chatProviders}');
+	expect(list).toContain("document.addEventListener('pointerdown', outside, true)");
+	expect(list).toContain('!node.contains(e.target as Node) && !host.contains(e.target as Node)');
+	expect(list).toContain("document.removeEventListener('pointerdown', outside, true)");
 });
 
 // "DM message field unable to maintain shape": the field's height was recomputed only on the input event, so a

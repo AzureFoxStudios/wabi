@@ -239,7 +239,7 @@ describe('ChatComposer markup (§7.20)', () => {
 		expect(composer).not.toMatch(/const sock = getSocket\(\)/);
 		// The field asks before the member writes; every send path asks after it hands off.
 		expect(composer).toContain('onfocus={() => { isTextareaFocused = true; composerVisible = true; recheckRoomPrivacy(); }}');
-		expect(composer.match(/finally \{ transaction\.finish\(\); recheckRoomPrivacy\(\); \}/g)?.length).toBe(3);
+		expect(composer.match(/finally \{ transaction\.finish\(\); recheckRoomPrivacy\(\); \}/g)?.length).toBe(4);
 	});
 
 	test('upload progress announces its words once; the percentage is a progressbar value, not live', () => {
@@ -298,7 +298,7 @@ describe('composer CSS (roles only, no override layers)', () => {
 		expect(body).not.toMatch(/composer__colophon[^{]*\{[^}]*height:\s*\d/);
 	});
 
-	test('the emoji container is an anchor, not a frame: the panel sizes it and is never clipped (r1 blocker)', () => {
+	test('the picker fits the visible viewport and its unframed anchor leaves the panel and shadow unclipped', () => {
 		const body = rulesOf(skin);
 		const block = (selector: string) => {
 			const at = body.indexOf(`${selector} {`);
@@ -306,15 +306,17 @@ describe('composer CSS (roles only, no override layers)', () => {
 			return body.slice(at, body.indexOf('}', at));
 		};
 		const container = block('.composer .emoji-picker-container');
-		for (const frame of ['overflow', 'max-height', 'border', 'background', 'box-shadow']) expect(container).not.toContain(frame);
-		expect(container).toContain('right: 0;');
-		// The panel sits in its anchor's flow on every width (EmojiPicker's own absolute/fixed
-		// positioning would collapse the anchor, or cover the field on phones).
+		// The top layer has default padding, borders and overflow. Reset them
+		// explicitly. Position and width follow the draft and visual viewport.
+		for (const decl of ['position: fixed;', 'inset: auto;', 'padding: 0;', 'border: 0;', 'background: transparent;',
+			'overflow: visible;', 'max-height: none;', 'max-width: none;']) expect(container).toContain(decl);
+		expect(container).not.toContain('box-shadow');
 		const panel = block('.composer .emoji-picker-container > .emoji-picker');
-		for (const decl of ['position: relative;', 'inset: auto;', 'width: min(480px, calc(100vw - 24px));']) expect(panel).toContain(decl);
-		expect(body).toContain('.composer .emoji-picker-container > :is(.emoji-picker, .emoji-picker-loading),');
+		for (const decl of ['position: relative;', 'inset: auto;', 'width: 100%;', 'height: var(--picker-height, min(520px, 70dvh));']) expect(panel).toContain(decl);
+		const frame = block('.composer .emoji-picker-container > :is(.emoji-picker, .emoji-picker-loading)');
+		for (const decl of ['border:', 'background:', 'box-shadow:']) expect(frame).toContain(decl);
 		// No rule frames or clips the container anywhere else.
-		expect(body).not.toMatch(/emoji-picker-container\s*(,|\{)[^}]*(overflow|\bborder\s*:|max-height|box-shadow)/);
+		expect(body.match(/emoji-picker-container\s*(?:,|\{)/g)).toHaveLength(1);
 	});
 
 	test('one line keeps the field at 48px for any edge width, and the band at 80px up to 125% text', () => {
