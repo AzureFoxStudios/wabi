@@ -13,8 +13,8 @@ import type { Message } from '$lib/socket-types';
 import { messageUnderExperimentalEncryption } from '$lib/privacy/contentEgress';
 import { E2EE_MESSAGE_PREFIX } from '$lib/e2eeEnvelope';
 
-/** The server keeps at most this many characters (Unicode scalar values, Rust `chars()`) of a disclosed snapshot. */
-export const DISCLOSED_SNAPSHOT_MAX_CHARS = 12_000;
+/** The server keeps at most this many characters (Unicode scalar values, Rust `chars()`) of a disclosed snapshot: as many as a message may have (`MAX_TEXT_CHARS`). */
+export const DISCLOSED_SNAPSHOT_MAX_CHARS = 20_000;
 
 export type ReportRequestBody = {
 	channelId: string;
@@ -69,4 +69,10 @@ export function disclosedText(raw: string): { text: string; truncated: boolean }
 	const points = Array.from(trimmed);
 	if (points.length <= DISCLOSED_SNAPSHOT_MAX_CHARS) return { text: trimmed, truncated: false };
 	return { text: points.slice(0, DISCLOSED_SNAPSHOT_MAX_CHARS).join('').trimEnd(), truncated: true };
+}
+
+/** Why a report was not taken. A 429 is this person's own number of open reports, unless it is the server's limit for requests in a moment. */
+export function reportRefusalKey(status: number, answer: unknown): string {
+	const tooManyOpen = status === 429 && (answer as { type?: unknown } | null)?.type !== 'RateLimitExceeded';
+	return tooManyOpen ? 'report.too_many_open' : 'report.server_rejected';
 }

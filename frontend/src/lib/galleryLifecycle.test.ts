@@ -310,6 +310,60 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			workspace.dispose();
 		});
 
+		test('a quiet look brings a new picture without a loading state, and keeps everything when it cannot', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			let rows = [row(1, 1)];
+			albumsResult = [album(1)];
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: rows });
+			await workspace.loadGallery('channel-a');
+			const loading: boolean[] = [];
+			workspace.galleryLoadingStore.subscribe((now) => loading.push(now));
+			const names = () => get(workspace.galleryItemsStore).map((i) => i.attachmentName);
+
+			const before = get(workspace.galleryItemsStore);
+			expect(await workspace.refresh('channel-a')).toBe(true);
+			expect(get(workspace.galleryItemsStore)).toBe(before);
+
+			rows = [row(1, 1), row(1, 2)];
+			expect(await workspace.refresh('channel-a')).toBe(true);
+			expect(names()).toEqual(['pic-2.png', 'pic-1.png']);
+
+			// One album that cannot be read must not take its pictures off the page.
+			albumsResult = [album(1), album(2)];
+			itemsImpl = async (albumId) => {
+				if (albumId === 1) throw new Error('album 1 exploded');
+				return { album: album(albumId), items: [row(2, 9)] };
+			};
+			await workspace.refresh('channel-a');
+			albumsResult = new Error('offline');
+			await workspace.refresh('channel-a');
+			expect(names()).toEqual(['pic-2.png', 'pic-1.png']);
+			expect(get(workspace.galleryErrorStore)).toBeNull();
+			expect(get(workspace.galleryWarningStore)).toBeNull();
+			expect(loading).toEqual([false]);
+			workspace.dispose();
+		});
+
+		test('a quiet look for a gallery that was left is dropped', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: [row(albumId, 1)] });
+			await workspace.loadGallery('channel-a');
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => { release = resolve; });
+			itemsImpl = async (albumId) => { await gate; return { album: album(albumId), items: [row(albumId, 8, 'left.png')] }; };
+			const look = workspace.refresh('channel-a');
+			await Promise.resolve();
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: [row(albumId, 2, 'here.png')] });
+			await workspace.loadGallery('channel-b');
+			release();
+			expect(await look).toBe(false);
+			expect(get(workspace.galleryItemsStore).map((i) => i.attachmentName)).toEqual(['here.png']);
+			workspace.dispose();
+		});
+
 		test('logout/session clear retires gallery state and fences late writes', async () => {
 			resetDeps();
 			const workspace = createGalleryWorkspace();

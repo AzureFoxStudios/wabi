@@ -1,0 +1,41 @@
+import pathlib
+import re
+import unittest
+
+WORKFLOWS = pathlib.Path(__file__).resolve().parents[2] / '.github' / 'workflows'
+
+
+def every_push():
+    """{'ci.yml/test': its lines without comments, ...} for the two workflows without a path filter."""
+    jobs = {}
+    for name in ('build.yml', 'ci.yml'):
+        _, _, text = (WORKFLOWS / name).read_text().partition('\njobs:\n')
+        for block in re.split(r'^(?=  [a-z][\w-]*:\n)', text, flags=re.M)[1:]:
+            lines = [line for line in block.splitlines() if not line.lstrip().startswith('#')]
+            jobs[f'{name}/{lines[0].strip(" :")}'] = '\n'.join(lines)
+    return jobs
+
+
+class TestsSideBySideTest(unittest.TestCase):
+    """Until December 2026 one job of ci.yml did all of this in a row and took 29 minutes."""
+
+    def where(self, command):
+        return [job for job, lines in every_push().items() if command in lines]
+
+    def test_the_rust_tests_do_not_wait_for_the_script_tests(self):
+        self.assertEqual(self.where("unittest discover -s scripts/tests -p 'test_*.py'"), ['ci.yml/scripts'])
+        self.assertIn('ci.yml/test', self.where('cargo test --locked --workspace'))
+
+    def test_the_frontend_tests_and_the_type_check_run_once(self):
+        for command in ('bun test --isolate src/lib', 'bun run check'):
+            with self.subTest(command=command):
+                self.assertEqual(self.where(command), ['build.yml/frontend-checks'])
+
+    def test_the_rust_job_compiles_the_workspace_once(self):
+        # `cargo test` compiles all that `cargo check` does, and leaves target/debug/wabi-server
+        # behind for the smoke checks. Another selection of packages would compile it again.
+        self.assertEqual(re.findall(r'\bcargo \w+', every_push()['ci.yml/test']), ['cargo test'])
+
+
+if __name__ == '__main__':
+    unittest.main()

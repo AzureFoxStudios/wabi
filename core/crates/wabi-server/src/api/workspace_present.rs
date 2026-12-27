@@ -344,10 +344,11 @@ async fn start(
     auth: AuthUser,
     Json(input): Json<Start>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &input.id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
-    admit(&state,&auth).await?;valid_id(&input.id)?;let _lock=state.runtime.gate.lock().await;require_cap(&state,"present")?;
+    let _turn=turn;registered(&state,&auth).await?;valid_id(&input.id)?;require_cap(&state,"present")?;
     if state.app.wdb.workspace_get(&format!("session:{}",input.id))?.is_some(){let(_,session)=load_current(&state,&input.id,auth.user_id).await?;if session.owner_user_id!=auth.user_id as u64{return Err(missing());}return Ok(Json(response(&state,&session,auth.user_id,None).await));}
     let(_,artifact)=artifact(&state,&input.artifact_id)?;if artifact.kind!="present"||role(&state,&artifact,auth.user_id).await.is_none_or(|role|role<Role::Editor){return Err(missing());}
     require_edit_participation(&state,&artifact,&auth).await?;
@@ -371,13 +372,14 @@ async fn read(
     Path(id): Path<String>,
     Query(query): Query<Read>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            let _turn = turn;
+            registered(&state, &auth).await?;
             valid_id(&id)?;
-            let _lock = state.runtime.gate.lock().await;
             require_cap(&state, "present")?;
             let (_, session) = load_current(&state, &id, auth.user_id).await?;
             Ok(Json(
@@ -398,13 +400,14 @@ async fn heartbeat(
     Path(id): Path<String>,
     Json(input): Json<Beat>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            let _turn = turn;
+            registered(&state, &auth).await?;
             valid_id(&id)?;
-            let _lock = state.runtime.gate.lock().await;
             require_cap(&state, "present")?;
             let (_, session) = load_current(&state, &id, auth.user_id).await?;
             if session.controller != auth.user_id as u64 {
@@ -457,13 +460,14 @@ async fn control(
     Path(id): Path<String>,
     Json(input): Json<Control>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            let _turn = turn;
+            registered(&state, &auth).await?;
             valid_id(&id)?;
-            let _lock = state.runtime.gate.lock().await;
             require_cap(&state, "present")?;
             let (row, mut session) = load_current(&state, &id, auth.user_id).await?;
             if let Some(channel) = &session.channel_id {
@@ -636,14 +640,15 @@ async fn question(
     Path(id): Path<String>,
     Json(input): Json<QuestionAction>,
 ) -> Result<Json<Value>> {
+    let turn = turn(&state, &auth, &id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            let _turn = turn;
+            registered(&state, &auth).await?;
             valid_id(&id)?;
             valid_id(&input.id)?;
-            let _lock = state.runtime.gate.lock().await;
             require_cap(&state, "present")?;
             let (row, mut session) = load_current(&state, &id, auth.user_id).await?;
             if let Some(channel) = &session.channel_id {

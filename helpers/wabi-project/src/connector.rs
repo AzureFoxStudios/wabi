@@ -17,7 +17,7 @@ const NO_DEFAULT_ROOM: &str =
     "This connection has no default room. Call list_rooms and pass one of its roomId values.";
 const ROOM_NOT_OPEN: &str = "This room is not open to this connection. Call list_rooms and use one of the rooms it gives; do not try others.";
 const SERVER_TOO_OLD: &str = "This Wabi server is too old to list a bot’s rooms; update it, or start this connector without --whole-server.";
-const ANSWER_REFUSED: &str = "Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer a message once, in the same room, that calls it by @-mention and is at most 15 minutes old. A person can call it in any room, another AI only in a room marked as an AI space and within the owner’s limits. may_i_answer says which of these it was.";
+const ANSWER_REFUSED: &str = "Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer only a message in the same room that calls it by @-mention and is at most 15 minutes old: a person’s with up to five posts, another AI’s once. A person can call it in any room, another AI only in a room marked as an AI space and within the owner’s limits. may_i_answer says which of these it was.";
 const NO_SUCH_MESSAGE: &str = "There is no such message in this room to read on from";
 const SERVER_TOO_OLD_TO_READ_ON: &str = "This Wabi server is too old to read on from a message; leave afterMessageId out.";
 const SERVER_TOO_OLD_TO_ASK: &str = "This Wabi server is too old to say this in advance; use reply_in_chat, which says whether it takes the answer.";

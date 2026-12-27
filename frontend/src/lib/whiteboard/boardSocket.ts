@@ -112,9 +112,10 @@ function listenForSaves(socket: Socket): void {
 		const boardId = payload?.boardId;
 		if (!boardId) return;
 		const document = unconfirmed.get(boardId);
-		if (payload.code !== 'RATE_LIMITED') {
+		// Any other refusal can be that of a live change.
+		if (payload.code === 'VERSION_CONFLICT') {
 			unconfirmed.delete(boardId);
-		} else if (document) {
+		} else if (document && payload.code === 'RATE_LIMITED') {
 			setTimeout(() => {
 				if (unconfirmed.get(boardId) === document && getSocket() === socket) saveWhiteboardSnapshot(boardId, document);
 			}, SAVE_AGAIN_MS);

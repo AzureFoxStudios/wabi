@@ -169,6 +169,8 @@ pub struct AppState {
     pub bot_conversations: crate::bot_conversation::BotConversations,
     /// AI apps the owner connected to a Project, and who allowed them.
     pub ai_connections: crate::ai_connections::AiConnections,
+    /// What members' own computers report, and what their AIs ask of them.
+    pub ai_dispatch: crate::ai_dispatch::AiDispatch,
     pub member_ai_use: crate::member_ai_use::MemberAiUse,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
@@ -224,6 +226,8 @@ pub struct AppState {
     pub member_ais: crate::member_ai::MemberAis,
     /// Forum, wiki and card writes of AI accounts in the last minute.
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
+    /// What each account wrote in wikis and forums in the last hour.
+    pub writing_budget: crate::writing_limits::WritingBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -938,6 +942,7 @@ impl AppState {
             bot_policy,
             bot_conversations: Default::default(),
             ai_connections,
+            ai_dispatch: Default::default(),
             member_ai_use: Default::default(),
             upload_registry,
             live_encrypted_files: Default::default(),
@@ -963,6 +968,7 @@ impl AppState {
             owner_addresses: Default::default(),
             member_ais,
             bot_write_budget: Default::default(),
+            writing_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

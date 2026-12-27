@@ -58,6 +58,11 @@
       "reason": "The fixed address docker-compose.proxy.yml gives its own Caddy container. No real host."
     },
     {
+      "path": "frontend/scripts/missing-browser-parts-browser-smoke.mjs",
+      "values": ["100.64.0.1"],
+      "reason": "The browser check maps this example address to 127.0.0.1, because a browser treats 127.0.0.1 itself like https. An empty server takes requests from a page on it."
+    },
+    {
       "path": "scripts/tests/test_setup_scripts_call_relay.py",
       "values": ["192.168.1.10", "10.0.0.5", "100.64.0.1", "172.16.0.1", "172.17.0.2"],
       "reason": "Unit-test fixtures: one address inside each of 192.168/16, 10/8, 100.64/10 and 172.16/12 that launch.sh must treat as private and keep the call relay off for, and a Docker-network address as the private half of a public/private TURN_EXTERNAL_IP pair. No real host."

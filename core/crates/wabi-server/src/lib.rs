@@ -17,6 +17,7 @@ pub mod blobs;
 pub mod bootstrap_guard;
 pub mod bot_delivery;
 pub mod ai_connections;
+pub mod ai_dispatch;
 pub mod bot_conversation;
 pub mod bot_policy;
 pub mod bot_registry;
@@ -84,6 +85,7 @@ pub mod upload_registry;
 pub mod upload_uses;
 pub mod web_push;
 pub mod websocket;
+pub mod writing_limits;
 // Test binaries only: the one wabi-consensus fork gate source, included
 // rather than copied or exported. This crate's test child spawns and the
 // flock acquisitions racing them go through it (see that file).

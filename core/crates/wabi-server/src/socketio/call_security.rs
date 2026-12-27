@@ -327,26 +327,70 @@ pub fn dm_link_clear_user(stable_id: &str) {
         .write()
         .expect("dm link lock")
         .retain(|(a, b)| a != stable_id && b != stable_id);
-    rings.retain(|(caller, callee)| caller != stable_id && callee != stable_id);
+    rings.retain(|(caller, callee), _| caller != stable_id && callee != stable_id);
+}
+
+/// A call that rings for somebody: since when, and what `call-incoming` said,
+/// for a device of theirs that connects while it rings.
+#[derive(Clone, Debug)]
+pub struct OpenRing {
+    since: std::time::Instant,
+    call: Value,
+    /// Their last device went away while it rang.
+    left: bool,
+}
+
+/// The app rings no longer than this (INCOMING_RING_LIMIT_MS in callRinging.ts).
+/// The caller gives up earlier; this is for a ring that nobody ended.
+const RING_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
+
+impl OpenRing {
+    pub fn new(call: Value) -> Self {
+        Self { since: std::time::Instant::now(), call, left: false }
+    }
+
+    fn call_at(&self, now: std::time::Instant) -> Option<&Value> {
+        (now.duration_since(self.since) < RING_LIMIT).then_some(&self.call)
+    }
+
+    /// A decline names the ring it is for, since it can arrive after the next one began. An older app names none.
+    fn is_meant_by(&self, decline: &Value) -> bool {
+        decline.get("ringId").map_or(true, |id| self.call.get("ringId") == Some(id))
+    }
+}
+
+impl GroupCallSession {
+    /// The last device of somebody is gone. While it rings for them the invitation stays, because a
+    /// phone that changes its connection is back in a moment: `init` tells it. True when it ends here.
+    fn invited_left(&mut self, account: &str, now: std::time::Instant) -> bool {
+        let Some(ring) = self.invited_participants.get_mut(account) else { return false };
+        ring.left = true;
+        ring.call_at(now).is_none() && self.invited_participants.remove(account).is_some()
+    }
+
+    /// Whoever did not come back while it rang is invited no more, and can be rung again.
+    fn forget_who_left(&mut self, now: std::time::Instant) {
+        self.invited_participants.retain(|_, ring| !ring.left || ring.call_at(now).is_some());
+    }
 }
 
 /// Directional (caller, callee) pairs of a DM call that is still ringing.
 /// A ring lets the callee answer or decline and the caller cancel; it is not
 /// signalling consent. Only the callee's answer turns it into a call link.
-fn dm_call_rings() -> &'static std::sync::RwLock<HashSet<(String, String)>> {
-    static RINGS: std::sync::OnceLock<std::sync::RwLock<HashSet<(String, String)>>> =
+fn dm_call_rings() -> &'static std::sync::RwLock<HashMap<(String, String), OpenRing>> {
+    static RINGS: std::sync::OnceLock<std::sync::RwLock<HashMap<(String, String), OpenRing>>> =
         std::sync::OnceLock::new();
-    RINGS.get_or_init(|| std::sync::RwLock::new(HashSet::new()))
+    RINGS.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
 }
 
-pub fn dm_ring_remember(caller: &str, callee: &str) {
+pub fn dm_ring_remember(caller: &str, callee: &str, call: Value) {
     if caller == callee || caller.is_empty() || callee.is_empty() {
         return;
     }
     dm_call_rings()
         .write()
         .expect("dm ring lock")
-        .insert((caller.to_string(), callee.to_string()));
+        .insert((caller.to_string(), callee.to_string()), OpenRing::new(call));
 }
 
 /// Forget the ring; true when `caller` was ringing `callee`.
@@ -355,6 +399,14 @@ pub fn dm_ring_forget(caller: &str, callee: &str) -> bool {
         .write()
         .expect("dm ring lock")
         .remove(&(caller.to_string(), callee.to_string()))
+        .is_some()
+}
+
+/// The callee's decline: forget the ring it is meant for; true when it still rang.
+fn dm_ring_decline(caller: &str, callee: &str, decline: &Value) -> bool {
+    let mut rings = dm_call_rings().write().expect("dm ring lock");
+    let pair = (caller.to_string(), callee.to_string());
+    rings.get(&pair).is_some_and(|ring| ring.is_meant_by(decline)) && rings.remove(&pair).is_some()
 }
 
 /// The callee's answer: consume the ring and link the pair in one step, so a
@@ -363,7 +415,7 @@ pub fn dm_ring_forget(caller: &str, callee: &str) -> bool {
 /// is ring then link, as in `dm_link_clear_user`.
 pub fn dm_ring_accept(caller: &str, callee: &str) -> bool {
     let mut rings = dm_call_rings().write().expect("dm ring lock");
-    if !rings.remove(&(caller.to_string(), callee.to_string())) {
+    if rings.remove(&(caller.to_string(), callee.to_string())).is_none() {
         return false;
     }
     dm_call_links()
@@ -377,7 +429,7 @@ pub fn dm_ring_exists(caller: &str, callee: &str) -> bool {
     dm_call_rings()
         .read()
         .expect("dm ring lock")
-        .contains(&(caller.to_string(), callee.to_string()))
+        .contains_key(&(caller.to_string(), callee.to_string()))
 }
 
 /// Accounts this account is ringing or being rung by, so a disconnect can
@@ -386,7 +438,7 @@ pub fn dm_ring_peers(stable_id: &str) -> Vec<String> {
     dm_call_rings()
         .read()
         .expect("dm ring lock")
-        .iter()
+        .keys()
         .filter_map(|(caller, callee)| {
             if caller == stable_id { Some(callee.clone()) }
             else if callee == stable_id { Some(caller.clone()) }
@@ -611,7 +663,7 @@ mod call_security_tests {
             is_video_call: false,
             has_ever_established: false,
             last_invite_sender_id: String::new(),
-            invited_participants: HashSet::new(),
+            invited_participants: HashMap::new(),
             connected_participants: GroupCallParticipants::default(),
         }
     }
@@ -799,11 +851,35 @@ mod call_security_tests {
     }
 
     #[test]
+    fn a_ring_that_nobody_ended_runs_out() {
+        let ring = OpenRing::new(json!({"userId": "user-30"}));
+        let after = |seconds| ring.call_at(ring.since + std::time::Duration::from_secs(seconds));
+        assert_eq!(after(44), Some(&json!({"userId": "user-30"})));
+        assert_eq!(after(45), None);
+    }
+
+    #[test]
+    fn who_went_away_while_it_rang_can_be_rung_again_once_that_ring_has_run_out() {
+        let mut session = empty_group("g");
+        for account in ["user-31", "user-32"] {
+            session.invited_participants.insert(account.to_string(), OpenRing::new(json!({})));
+        }
+        let after = |seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        assert!(!session.invited_left("user-31", after(10)) && !session.invited_left("user-33", after(10)));
+        session.forget_who_left(after(40));
+        assert_eq!(session.invited_participants.len(), 2, "it still rings");
+        // Who is there and lets it ring is not rung again by each person who joins.
+        session.forget_who_left(after(46));
+        assert!(session.invited_participants.keys().eq(["user-32"]));
+        assert!(session.invited_left("user-32", after(46)) && session.invited_participants.is_empty());
+    }
+
+    #[test]
     fn dm_ring_accept_turns_one_ring_into_one_link() {
         // Distinct ids from the other tests — the registry is global.
         assert!(!dm_ring_accept("user-20", "user-21"), "no ring, no link");
         assert!(!dm_link_exists("user-20", "user-21"));
-        dm_ring_remember("user-20", "user-21");
+        dm_ring_remember("user-20", "user-21", json!({}));
         assert!(!dm_ring_accept("user-21", "user-20"), "only the callee answers");
         assert!(dm_ring_accept("user-20", "user-21"));
         assert!(!dm_ring_exists("user-20", "user-21"));

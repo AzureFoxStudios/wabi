@@ -46,8 +46,9 @@ audit list shows every change with who/when. Nothing here ever requires restarti
   for a moment. An admin revokes or blocks only its own devices and those of accounts
   it outranks (the owner's and another admin's need the owner), and only the owner lifts a
   block on an admin's own device: the admin can neither re-allow nor forget it while blocked.
-- **A ban ends private access too** (on the audit branch only, 22 December
-  2026). While an account is banned from the server or switched off, its devices cannot use the
+- **A ban ends private access too** (in `main` since 24 December 2026, built 22 December
+
+   2026). While an account is banned from the server or switched off, its devices cannot use the
   private connection. This starts as soon as the ban is saved. When the ban is lifted, the devices
   work again without registering, unless somebody blocked or forgot them. A channel ban or a
   timeout does not affect private access. The owner's devices are never cut off this way. The

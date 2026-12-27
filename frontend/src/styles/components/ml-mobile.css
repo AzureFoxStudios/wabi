@@ -170,6 +170,10 @@
 		.model-container {
 			padding: 0.2rem 0;
 		}
+		/* The highest a photo gets: the room kept for one that is still loading follows it. */
+		.image-container {
+			--media-h: 180px;
+		}
 
 		.gif {
 			max-width: 100%;
@@ -314,6 +318,9 @@
 		.inline-video,
 		.gif {
 			max-height: 140px;
+		}
+		.image-container {
+			--media-h: 140px;
 		}
 
 		.emoji-large {

@@ -73,7 +73,7 @@ still frame is not guaranteed to be identical across browsers. Artist draft
 previews show the draft even when the viewer hides published cosmetics, while
 still respecting motion preferences.
 
-## Profile pages (branch `feature/theme-looks` only)
+## Profile pages
 
 A member can turn the full profile into a page of their own. It has:
 
@@ -180,8 +180,8 @@ these distinctions clear when planning a showcase:
 | Large profile cards and complete profile side panel | Candidate implemented; live multi-account and native acceptance remain open |
 | Super reactions | Not implemented; an animated reaction effect is more than a server emoji |
 | Emoji confetti | Separate effect, not implemented |
-| Profile-wide effects and profile frames | On the branch `feature/theme-looks`: a profile wears any theme with its moving background, and one of five frames |
-| Dedicated links and profile widgets | On the branch `feature/theme-looks`: links with their real host, games, lists, pictures and more, all filled in by hand |
+| Profile-wide effects and profile frames | Implemented; device checks open. A profile wears any theme with its moving background, and one of five frames |
+| Dedicated links and profile widgets | Implemented; device checks open. Links with their real host, games, lists, pictures and more, all filled in by hand |
 | Verified connections | Not implemented. A Steam profile link is shown when its owner switches it on; no other service is connected |
 | Server-specific profile variants | Every Wabi server already has its own account and profile; nothing is shared between them |
 | Custom typing effects | Optional later work, not part of this 1.0 profile pass |

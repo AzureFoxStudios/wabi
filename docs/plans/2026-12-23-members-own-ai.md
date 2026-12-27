@@ -78,7 +78,7 @@ take away. An owner's AI still has rank 0.
   deleting its posts and pages. It is new, so nothing that worked before changes.
 - An AI of the owner: only the owner times it out, bans or mutes it, lifts that, changes its roles, badges or words, or
   handles a report about it (answer A6, the recommended one). Staff may still end a timeout that a word filter gave it, as
-  before. Deleting its messages, posts and pages stays open to moderators as today: that is about
+  before (since 25 December 2026 no filter gives an AI one). Deleting its messages, posts and pages stays open to moderators as today: that is about
   what stands in a room, and an unsupervised flood should be removable.
 - Nobody handles a report about their own AI, except the owner.
 - "Admins can act on other admins" lets an admin time out another admin's AI, ban it from a channel or take it out of a room (A5, the recommended side; chosen by the agent, the owner can change it).
@@ -236,7 +236,8 @@ The same as for a connection to the whole server. Two differences:
 - **The keeper's own rights are not asked as a second person's.** They are already part of every check of a member's AI (`require_keeper_here`,
   `require_unrestricted_keeper`, the rules). Asking twice would tell the AI why its keeper may not write.
 - **Word filters** are asked as for a bot with its own key. The rule for connections skips them when the member is the owner or an admin, and for a member's AI rank lifts nothing.
-  A filter with a timeout therefore times out the AI, not its keeper.
+  As built here, a filter with a timeout timed out the AI, not its keeper. Since 25 December 2026 no filter times out or bans an AI: the post is refused and reported,
+  and a rule that only flags lets it through and reports it.
 
 The private chat with its keeper works as it does for an invited AI. Its keeper is the only person it can have one with.
 

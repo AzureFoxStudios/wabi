@@ -1,5 +1,5 @@
-import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
+import { signIn } from './boardFiles';
 import type { WhiteboardViewport } from './boardTypes';
 import type { ImageElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
@@ -40,21 +40,11 @@ async function readImageDimensions(file: File): Promise<{ width: number; height:
 export async function uploadWhiteboardImage(boardId: string, file: File): Promise<UploadedWhiteboardImage> {
 	const formData = new FormData();
 	formData.append('file', file, file.name);
-	const token = getAuthToken();
-	const sessionId = token ? null : getGuestSessionId();
-	const headers: HeadersInit = {};
-	if (token) {
-		headers.Authorization = `Bearer ${token}`;
-	}
-	if (!token && sessionId) {
-		headers['X-Session-Id'] = sessionId;
-	}
-
 	const response = await fetch(
 		`${getServerUrl()}/api/whiteboard/boards/${encodeURIComponent(boardId)}/images`,
 		{
 		method: 'POST',
-		headers,
+		headers: signIn(),
 		body: formData
 		}
 	);

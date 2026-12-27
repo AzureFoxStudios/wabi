@@ -143,8 +143,16 @@ pub async fn status(app: &Router, secret: &str) -> Value {
     value
 }
 pub async fn publish(app: &Router, secret: &str, capture: &str) -> Value {
-    let (code, queued) = request(app, "POST", PUBLICATIONS, "127.0.0.1:33001", Some(secret),
-        Body::from(json!({"captureJobId":capture}).to_string())).await;
+    // The status names no active job a moment before the task of the last one has ended, and only
+    // then does the server take the next.
+    let (code, queued) = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let answer = request(app, "POST", PUBLICATIONS, "127.0.0.1:33001", Some(secret),
+                Body::from(json!({"captureJobId":capture}).to_string())).await;
+            if answer.0 != StatusCode::CONFLICT { return answer; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("the last publication never ended");
     assert_eq!(code, StatusCode::ACCEPTED, "{queued}");
     assert_eq!(queued["captureJobId"], capture);
     assert_eq!(queued["operationId"], uuid::Uuid::parse_str(capture).unwrap().simple().to_string());

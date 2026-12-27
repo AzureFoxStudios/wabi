@@ -2,7 +2,9 @@ import type { User } from '$lib/socket';
 import type { MessageEntity } from '$lib/socket-types';
 import { channels } from '$lib/channelStore';
 import { get } from 'svelte/store';
-import { searchObjectRefs } from '$lib/objectRefRegistry';
+import { searchObjectRefs, slugify, type ObjectRefKind } from '$lib/objectRefRegistry';
+import { searchCodeFiles, type ReferenceSection } from '$lib/referenceSources';
+import { codeReferenceText } from '$lib/codeReferences';
 import type { MentionSuggestion } from './types';
 import type { GameSelection } from '$lib/games/model';
 import { applyGameMention, suggestSharedGames } from './gameMentionSuggestions';
@@ -22,12 +24,39 @@ export interface MentionResult {
 	suggestions: MentionSuggestion[];
 }
 
-const OBJECT_KIND_BY_NS: Record<string, MentionSuggestion['kind']> = {
+const OBJECT_KIND_BY_NS: Record<string, ObjectRefKind> = {
 	f: 'forum_post',
 	w: 'wiki_page',
 	g: 'gallery_work',
 	m: 'place'
 };
+const NS_BY_OBJECT_KIND = { forum_post: 'f', wiki_page: 'w', gallery_work: 'g' } as const;
+
+/** `^`, `^gui`, `^w/gui` or `^c/#project/src/a` right before the cursor. Not the one in 2^10. */
+const REFERENCE_AT_CARET = /(?:^|[\s(\[{>"'])\^(?:([fwgmc])\/)?(\S*)$/;
+
+/** The kinds of room whose contents are needed for what is being typed. */
+export function referenceSectionsNeeded(beforeCaret: string): ReferenceSection[] {
+	const typed = REFERENCE_AT_CARET.exec(beforeCaret);
+	if (!typed) return [];
+	if (typed[1]) return typed[1] === 'm' ? [] : [typed[1] as ReferenceSection];
+	return typed[2] ? ['w', 'f', 'g'] : [];
+}
+
+function referenceMenu(): MentionSuggestion[] {
+	const types = new Set(get(channels).map((channel) => channel.type));
+	return ([['w', 'wiki'], ['f', 'forum'], ['g', 'gallery'], ['c', 'lore']] as const)
+		.filter(([, type]) => types.has(type))
+		.map(([section]) => ({ key: `menu-${section}`, label: `^${section}/`, value: `^${section}/`, kind: 'reference_menu' as const }));
+}
+
+function codeSuggestions(query: string, limit: number): MentionSuggestion[] {
+	const rooms = get(channels);
+	return searchCodeFiles(query.replace(/^#/, ''), limit).flatMap(({ channelId, project, path }) => {
+		const room = rooms.find((channel) => channel.id === channelId);
+		return room ? [{ key: `code-${channelId}-${path}`, label: path.slice(path.lastIndexOf('/') + 1), value: codeReferenceText(room, path, rooms), kind: 'code' as const, detail: `${project} · ${path}`, channelId, path }] : [];
+	});
+}
 
 function channelSuggestions(query: string, limit: number): MentionSuggestion[] {
 	const q = query.toLowerCase();
@@ -43,17 +72,18 @@ function channelSuggestions(query: string, limit: number): MentionSuggestion[] {
 		}));
 }
 
-function objectSuggestions(query: string, limit: number): MentionSuggestion[] {
-	return searchObjectRefs(query, limit).map((rec) => {
-		const kind = (rec.kind as MentionSuggestion['kind']) ?? 'forum_post';
-		return {
-			key: `${kind}-${rec.id}`,
-			label: rec.slug,
-			value: rec.slug,
-			kind,
-			detail: rec.title
-		};
-	});
+function objectSuggestions(query: string, limit: number, kind?: ObjectRefKind): MentionSuggestion[] {
+	const rooms = new Map(get(channels).map((channel) => [channel.id, channel.name]));
+	return searchObjectRefs(query, limit, kind).map((rec) => ({
+		key: `${rec.kind}-${rec.id}`,
+		label: rec.title,
+		// A title in Thai or another script leaves no slug.
+		value: rec.kind === 'place' ? rec.slug : `${NS_BY_OBJECT_KIND[rec.kind]}/${rec.slug || slugify(rec.id)}`,
+		targetId: rec.id,
+		kind: rec.kind,
+		channelId: rec.channelId,
+		detail: rooms.get(rec.channelId) ? `#${rooms.get(rec.channelId)}` : rec.subtitle
+	}));
 }
 
 export function computeMentionSuggestions(
@@ -66,14 +96,27 @@ export function computeMentionSuggestions(
 ): MentionResult {
 	const beforeCaret = input.slice(0, caret);
 
-	// Detect the last trigger char: @ (user) # (channel) ^ (object).
+	const reference = REFERENCE_AT_CARET.exec(beforeCaret);
+	// A path may hold # and @, so a link that has begun comes before those signs.
+	if (reference && (reference[1] || !/[#@]/.test(reference[2]))) {
+		const [, section, typed] = reference;
+		const tokenStart = beforeCaret.lastIndexOf('^', caret - typed.length - 1);
+		const token = beforeCaret.slice(tokenStart);
+		const suggestions = (
+			section === 'c' ? codeSuggestions(typed, 8)
+				: section ? objectSuggestions(typed, 8, OBJECT_KIND_BY_NS[section])
+				: typed ? objectSuggestions(typed, 8) : referenceMenu()
+			// What is already written in full needs no list, and Enter sends it.
+		).filter((suggestion) => suggestion.kind !== 'code' || suggestion.value !== token);
+		return { show: suggestions.length > 0, tokenStart, suggestions };
+	}
+
+	// Detect the last trigger char: @ (user) # (channel).
 	const lastAt = beforeCaret.lastIndexOf('@');
 	const lastHash = beforeCaret.lastIndexOf('#');
-	const lastCaret = beforeCaret.lastIndexOf('^');
 	const triggers = [
 		{ ch: '@', idx: lastAt, mode: 'user' as const },
-		{ ch: '#', idx: lastHash, mode: 'channel' as const },
-		{ ch: '^', idx: lastCaret, mode: 'object' as const }
+		{ ch: '#', idx: lastHash, mode: 'channel' as const }
 	];
 	// Only consider the nearest trigger before the caret.
 	triggers.sort((a, b) => b.idx - a.idx);
@@ -110,23 +153,7 @@ export function computeMentionSuggestions(
 		return { show: suggestions.length > 0, tokenStart: trigger.idx, suggestions };
 	}
 
-	if (trigger.mode === 'channel') {
-		const suggestions = channelSuggestions(query, 8);
-		return { show: suggestions.length > 0, tokenStart: trigger.idx, suggestions };
-	}
-
-	// object mode: support optional namespace prefix f/ w/ g/ m/
-	let nsKind: MentionSuggestion['kind'] | undefined;
-	let q = query;
-	const ns = query.match(/^([fwgm])\/(.*)$/);
-	if (ns) {
-		nsKind = OBJECT_KIND_BY_NS[ns[1]];
-		q = ns[2].toLowerCase();
-	}
-	let suggestions = objectSuggestions(q, 8);
-	if (nsKind) {
-		suggestions = suggestions.filter((s) => s.kind === nsKind);
-	}
+	const suggestions = channelSuggestions(query, 8);
 	return { show: suggestions.length > 0, tokenStart: trigger.idx, suggestions };
 }
 
@@ -141,6 +168,7 @@ function mentionPrefix(kind: MentionSuggestion['kind']): string {
 function toMessageEntityKind(
 	kind: MentionSuggestion['kind']
 ): MessageEntity['kind'] {
+	if (kind === 'code' || kind === 'reference_menu') return 'user';
 	// Protocol MessageEntityKind has no "special"; treat as user mention.
 	if (kind === 'special') return 'user';
 	if (kind === 'game') return 'user';
@@ -159,6 +187,16 @@ export function applyMentionToInput(
 	if (suggestion.kind === 'game') {
 		return applyGameMention(input, entities, suggestion, tokenStart, caret);
 	}
+	if (suggestion.kind === 'reference_menu' || suggestion.kind === 'code') {
+		// The menu's row opens the next list; a file is a link by its text alone.
+		const text = suggestion.kind === 'code' ? `${suggestion.value} ` : suggestion.value;
+		const shift = text.length - (caret - tokenStart);
+		return {
+			input: before + text + after,
+			entities: entities.filter((e) => e.end <= tokenStart || e.start >= caret).map((e) => (e.start >= caret ? { ...e, start: e.start + shift, end: e.end + shift } : e)),
+			cursor: tokenStart + text.length
+		};
+	}
 	const mentionText = `${mentionPrefix(suggestion.kind)}${suggestion.value} `;
 	const newInput = before + mentionText + after;
 	const cursor = before.length + mentionText.length;
@@ -167,7 +205,7 @@ export function applyMentionToInput(
 		start: tokenStart,
 		end: tokenStart + mentionText.length - 1,
 		// Prefer place/object id when present; else value/label for users/channels.
-		targetId: suggestion.place?.id ?? suggestion.value ?? suggestion.label,
+		targetId: suggestion.place?.id ?? suggestion.targetId ?? suggestion.value ?? suggestion.label,
 		label: suggestion.label,
 		displayText: mentionText.trimEnd(),
 		layerId: suggestion.poi?.layerId ?? null,

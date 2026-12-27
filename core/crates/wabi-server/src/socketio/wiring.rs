@@ -39,6 +39,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         .build_layer();
     // Keep a direct handle for HTTP routes that must broadcast immediately.
     app_for_broadcast.set_socket_io(io.clone());
+    announce_room_changes(&app_for_broadcast);
 
     // Layers run outermost first: authorize_socket_connect, then the
     // middleware that installs every handler, both before the library inserts
@@ -304,7 +305,20 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "create-dm", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; on_create_dm(socket, data, s, io).await })
+                    scoped_socket_event(Event::new(Kind::Ordinary, "create-dm", &data), s.app.instance_operations.clone(), socket.clone(), async move {
+                        // Before the gate: what is left of a chat both people deleted goes in short
+                        // turns, and everybody else gets on in between.
+                        let who = socket.extensions.get::<SioIdentity>().filter(|handshake| !handshake.is_guest).map(|handshake| handshake.user_id);
+                        let other = data.get("targetUserId").and_then(Value::as_str).and_then(|id| id.strip_prefix("user-").unwrap_or(id).parse::<i64>().ok());
+                        if let (Some(who), Some(other)) = (who, other) {
+                            let chat = crate::api::ai_private_chat::chat_id(who, other);
+                            if let Err(error) = crate::conversation_erase::finish_before_opening(&s.app, &chat).await {
+                                warn!("[sio] create-dm: {} is not completely erased yet: {}", chat, error);
+                            }
+                        }
+                        let _membership = s.app.membership_gate.clone().write_owned().await;
+                        on_create_dm(socket, data, s, io).await
+                    })
                 }
             });
 

@@ -3,6 +3,7 @@
 //! Every bot chat post must answer a trigger: a recent message from a person,
 //! in the same channel, that @-mentions the bot. Text a bot reads in one
 //! channel therefore cannot make it post anywhere a person did not call it.
+//! After a call, that person's next messages count too (`follows_a_call`).
 //! The owner can allow unprompted posts (for example scheduled summaries) in
 //! specific channels; those exceptions live in `<data_dir>/bot_post_policy.json`.
 //!
@@ -24,6 +25,11 @@ use std::path::PathBuf;
 
 /// A trigger older than this cannot authorize a bot reply.
 pub const TRIGGER_MAX_AGE_MICROS: i64 = 15 * 60 * 1_000_000;
+/// A person who called a bot goes on talking with it without a new call, as long
+/// as no pause between their own messages is longer than this.
+pub const FOLLOW_UP_MICROS: i64 = 5 * 60 * 1_000_000;
+/// How far back in a room a follow-up looks for its call.
+pub const FOLLOW_UP_LOOKBACK: u64 = 100;
 /// Rotate the audit log when it grows past this size.
 pub const AUDIT_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Most audit entries returned by one read.
@@ -394,6 +400,41 @@ pub fn mentions(text: &str, name: &str) -> bool {
     false
 }
 
+/// Whether the text calls anybody with an @, whoever that is.
+fn calls_somebody(text: &str) -> bool {
+    let mut before = ' ';
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let starts = !before.is_ascii_alphanumeric() && !matches!(before, '_' | '-' | '.' | '@');
+        if c == '@' && starts && chars.peek().is_some_and(|next| next.is_alphanumeric() || *next == '_') {
+            return true;
+        }
+        before = c;
+    }
+    false
+}
+
+/// Whether a message without a call still talks to the bot. `said` is what its
+/// author wrote in the room up to and with that message, newest first, as (time,
+/// text). Their newest call decides: it must name the bot, and no pause since
+/// then may pass `FOLLOW_UP_MICROS`. Calling somebody else ends it.
+pub fn follows_a_call<'a>(said: impl IntoIterator<Item = (i64, &'a str)>, names: &[&str]) -> bool {
+    let mut later = None;
+    for (at, text) in said {
+        if later.is_some_and(|later: i64| later.saturating_sub(at) > FOLLOW_UP_MICROS) {
+            return false;
+        }
+        if names.iter().any(|name| mentions(text, name)) {
+            return true;
+        }
+        if calls_somebody(text) {
+            return false;
+        }
+        later = Some(at);
+    }
+    false
+}
+
 fn persist(path: &std::path::Path, data: &PolicyData) -> Result<()> {
     let temporary = path.with_file_name(format!(".bot_post_policy-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> Result<()> {
@@ -460,6 +501,26 @@ mod tests {
         assert!(!mentions("@@hermes-bot", "hermes-bot"));
         assert!(!mentions("hermes-bot without an at sign", "hermes-bot"));
         assert!(!mentions("@hermes-bot", ""));
+    }
+
+    #[test]
+    fn a_follow_up_needs_no_new_call_until_a_long_pause_or_a_call_to_another() {
+        let minute = 60_000_000;
+        let follows = |said: &[(i64, &str)]| follows_a_call(said.iter().map(|(at, text)| (at * minute, *text)), &["claude", "claude-wabi"]);
+        assert!(follows(&[(1, "and tomorrow?"), (0, "@claude what is for dinner?")]));
+        assert!(follows(&[(1, "and tomorrow?"), (0, "@chatgpt @Claude-Wabi hello")]));
+        // Each message starts the time again, up to the limit itself.
+        assert!(follows(&[(14, "c"), (9, "b"), (5, "a"), (0, "@claude hi")]));
+        assert!(!follows(&[(6, "late"), (0, "@claude hi")]));
+        assert!(!follows(&[(12, "c"), (6, "b"), (5, "a"), (-1, "@claude hi")]));
+        // The newest call decides.
+        assert!(!follows(&[(2, "go on"), (1, "@chatgpt you too"), (0, "@claude hi")]));
+        assert!(!follows(&[(1, "@chatgpt you too"), (0, "@claude hi")]));
+        assert!(follows(&[(2, "go on"), (1, "@claude you"), (0, "@chatgpt hi")]));
+        // An address or a lone sign is no call to somebody else.
+        assert!(follows(&[(1, "mail x@example.com @ noon"), (0, "@claude hi")]));
+        assert!(!follows(&[(0, "nobody was called")]));
+        assert!(!follows(&[]));
     }
 
     #[tokio::test]

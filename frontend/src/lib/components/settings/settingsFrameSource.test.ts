@@ -38,6 +38,16 @@ describe('Settings frame', () => {
 		expect(settings).not.toContain('modal-overlay wabi-settings-overlay');
 	});
 
+	/* Settings sits in <body>, above the app's own layer. A picker drawn inside the app is behind it
+	   whatever its z-index: on a phone "Change picture" then seemed to do nothing (25 December 2026). */
+	test('the profile picture picker opens above Settings, not behind it', () => {
+		const picker = read('../AvatarEditor.svelte');
+		expect(settings).toMatch(/<AvatarEditor[^>]*overlayZIndex=\{'var\(--z-settings-nested\)'\}/);
+		expect(picker).toMatch(/<BaseModal \{isOpen\} \{overlayZIndex\}/);
+		expect(picker).not.toContain('class="modal-overlay"');
+		expect(read('../BaseModal.svelte')).toContain('use:portal={portalTarget}');
+	});
+
 	test('the nav is a vertical tablist of tabs with one tab stop', () => {
 		expect(settings).toContain('role="tablist" aria-orientation="vertical"');
 		expect(settings).toContain('role="tab"');

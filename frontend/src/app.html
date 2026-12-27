@@ -13,6 +13,31 @@
 		<meta name="description" content="Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review." />
 		<title data-wabi-brand-title>Wabi</title>
 		<script>
+			// What the app counts on, and some browsers leave out. First of all scripts.
+			// Plain http, as in a home network, has no randomUUID: the Planner did not open, no group could be made.
+			if (!crypto.randomUUID) {
+				crypto.randomUUID = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (digit) =>
+					(digit ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (digit / 4)))).toString(16)
+				);
+			}
+			// With all cookies blocked, even looking at the storage fails. Then this page remembers until it is closed.
+			for (const name of ['localStorage', 'sessionStorage']) {
+				try {
+					void window[name].length;
+				} catch (_) {
+					const kept = Object.create({
+						get length() { return Object.keys(this).length; },
+						key(index) { return Object.keys(this)[index] ?? null; },
+						getItem(key) { return Object.keys(this).includes(String(key)) ? this[key] : null; },
+						setItem(key, value) { this[key] = String(value); },
+						removeItem(key) { delete this[key]; },
+						clear() { for (const key of Object.keys(this)) delete this[key]; }
+					});
+					Object.defineProperty(window, name, { configurable: true, value: kept });
+				}
+			}
+		</script>
+		<script>
 			// Early shell flag so first paint can skip desktop chrome on phones / PWA.
 			(() => {
 				try {

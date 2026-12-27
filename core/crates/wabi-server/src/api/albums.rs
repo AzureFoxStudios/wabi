@@ -149,18 +149,18 @@ struct CreateAlbumPayload {
 }
 
 #[derive(Debug, Deserialize)]
-struct AddItemPayload {
+pub(super) struct AddItemPayload {
     #[serde(alias = "attachmentUrl")]
-    attachment_url: String,
+    pub(super) attachment_url: String,
     #[serde(alias = "attachmentName")]
-    attachment_name: String,
+    pub(super) attachment_name: String,
     #[serde(alias = "attachmentSize")]
-    attachment_size: Option<i64>,
+    pub(super) attachment_size: Option<i64>,
     #[serde(alias = "attachmentMime")]
-    attachment_mime: Option<String>,
+    pub(super) attachment_mime: Option<String>,
     #[serde(alias = "messageId")]
-    message_id: Option<String>,
-    caption: Option<String>,
+    pub(super) message_id: Option<String>,
+    pub(super) caption: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,31 +324,97 @@ async fn add_item(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_item_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
-            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
-            let item_id = state
-                .wdb
-                .add_item(
-                    &album_id,
-                    &crate::upload_uses::plain_upload_path(&payload.attachment_url),
-                    &payload.attachment_name,
-                    payload.caption.as_deref(),
-                    payload.attachment_size,
-                    payload.attachment_mime.as_deref(),
-                    auth.user_id as u64,
-                )
-                .await?;
-            let item = state
-                .wdb
-                .list_items(&album_id)
-                .await?
-                .into_iter()
-                .find(|i| i.item_id == item_id)
-                .ok_or_else(|| {
-                    AppError::Internal("Item missing after projection acknowledgment".into())
-                })?;
-            Ok(Json(json!({ "item": item_json_with_people(&state, &item).await })))
+            let item = append_admitted_item(&state, &auth, &album, payload).await?;
+            Ok(Json(json!({ "item": item })))
         })
         .await
+}
+
+/// After every other check: the room's rules for contributions and for albums.
+async fn append_admitted_item(
+    state: &AppState,
+    auth: &AuthUser,
+    album: &wabidb::domain::Album,
+    payload: AddItemPayload,
+) -> Result<Value> {
+    crate::bot_surface_limits::admit_write(state, auth, &album.scope_id).await?;
+    let item_id = state.wdb.add_item(
+        &album.album_id,
+        &crate::upload_uses::plain_upload_path(&payload.attachment_url),
+        &payload.attachment_name,
+        payload.caption.as_deref(),
+        payload.attachment_size,
+        payload.attachment_mime.as_deref(),
+        auth.user_id as u64,
+    ).await?;
+    let item = state.wdb.list_items(&album.album_id).await?
+        .into_iter().find(|item| item.item_id == item_id)
+        .ok_or_else(|| AppError::Internal("Item missing after projection acknowledgment".into()))?;
+    Ok(item_json_with_people(state, &item).await)
+}
+
+/// Called with the Gallery member and bot admission held. Select the same
+/// album as the Gallery UI or create one when this room has never had an album.
+pub(super) async fn publish_gallery_image(
+    state: &AppState,
+    auth: &AuthUser,
+    channel_id: &str,
+    payload: AddItemPayload,
+) -> Result<Value> {
+    let channel = super::conversation_bots::require_contribution_write(state, auth.user_id, auth.is_bot, channel_id, "album_item_add").await?;
+    let _encryption_policy = super::e2ee::admit_album_write(state, &channel, auth.user_id).await?;
+    let albums = state.wdb.list_albums("channel", channel_id).await?;
+    let newest = albums.into_iter().max_by_key(|album| album.updated_at_micros);
+    let album = match newest {
+        Some(album) => album,
+        None => {
+            crate::bot_surface_limits::admit_write(state, auth, channel_id).await?;
+            let id = state.wdb.create_album("channel", channel_id, &channel.name, auth.user_id as u64).await?;
+            state.wdb.get_album("channel", channel_id, &id).await?
+                .ok_or_else(|| AppError::Internal("Album missing after projection acknowledgment".into()))?
+        }
+    };
+    let item = append_admitted_item(state, auth, &album, payload).await?;
+    Ok(json!({ "albumId": album.album_id, "item": gallery_item(&item) }))
+}
+
+fn gallery_item(item: &Value) -> Value {
+    json!({
+        "itemId": item["id"],
+        "fileName": item["attachment_name"],
+        "fileSize": item["attachment_size"],
+        "mimeType": item["attachment_mime"],
+        "caption": item["caption"],
+        "addedBy": item["added_by"],
+    })
+}
+
+pub(super) async fn list_for_gallery(
+    state: &AppState,
+    channel_id: &str,
+    album_id: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> Result<Value> {
+    let rows = match album_id {
+        None => {
+            let mut albums = state.wdb.list_albums("channel", channel_id).await?;
+            albums.sort_by_key(|album| (std::cmp::Reverse(album.updated_at_micros), album.album_id.clone()));
+            albums.iter().map(|album| json!({ "albumId": album.album_id, "name": album.name })).collect()
+        }
+        Some(album_id) => {
+            state.wdb.get_album("channel", channel_id, album_id).await?
+                .ok_or_else(|| AppError::NotFound("Album not found in this Gallery".into()))?;
+            let mut items = state.wdb.list_items(album_id).await?;
+            items.sort_by_key(|item| (item.sort_order, item.item_id.clone()));
+            let mut listed = Vec::with_capacity(items.len());
+            for item in &items {
+                listed.push(gallery_item(&item_json_with_people(state, item).await));
+            }
+            listed
+        }
+    };
+    Ok(super::ai_tools::slice(rows, &json!({"offset": offset, "limit": limit})))
 }
 
 async fn delete_item(

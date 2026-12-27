@@ -2,7 +2,7 @@ import type { Socket } from 'socket.io-client';
 import { get } from 'svelte/store';
 import { isDeafened, isMuted } from './callingStateStores';
 import { VoiceTimeoutError } from './voiceTimeout';
-import { isMutedByRoom, rememberVoiceAdmission, setMutedByRoom } from './voiceAdmissionState';
+import { isMutedByRoom, keepRoomMute, keptRoomMute, rememberVoiceAdmission, setMutedByRoom } from './voiceAdmissionState';
 
 type AdmissionSocket = Pick<Socket, 'id' | 'connected' | 'on' | 'off' | 'emit'>;
 export type VoiceAdmissionReply = {
@@ -38,10 +38,13 @@ export async function requestVoiceAdmission(
   // press of the button while the server is being asked must never be undone.
   const keeps = staying || listeningOnly;
   const start = get(isMuted);
-  const own = () => ({
-    muted: (keeps || get(isMuted) !== start) && get(isMuted) && !isMutedByRoom(),
-    deafened: get(isDeafened)
-  });
+  const own = () => {
+    const kept = keptRoomMute(); // during a call the button is about the call, not about the room
+    return {
+      muted: kept ? kept.muted && !kept.byRoom : (keeps || get(isMuted) !== start) && get(isMuted) && !isMutedByRoom(),
+      deafened: get(isDeafened)
+    };
+  };
   let sent = own();
   const reply = await requestAdmission(
     socket,
@@ -62,8 +65,9 @@ export async function requestVoiceAdmission(
   const now = own();
   if (!listeningOnly) {
     const byRoom = admission.mutedOnEntry || admission.listeningOnly;
-    setMutedByRoom(!now.muted && !admission.serverMuted && byRoom);
-    isMuted.set(now.muted || admission.serverMuted || byRoom);
+    const next = { muted: now.muted || admission.serverMuted || byRoom, byRoom: !now.muted && !admission.serverMuted && byRoom };
+    if (keptRoomMute()) keepRoomMute(next);
+    else { setMutedByRoom(next.byRoom); isMuted.set(next.muted); }
   }
   if (now.muted !== sent.muted || now.deafened !== sent.deafened) socket.emit('voice-self-state', now);
   return reply;

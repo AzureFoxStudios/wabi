@@ -31,6 +31,7 @@
 	import { initRelaySelector } from '$lib/relaySelector';
 	import { startupMark, startupMeasure } from '$lib/startupProfiler';
 	import { initEmojis } from '$lib/emoji-store';
+	import { watchMissingEmojiPictures } from '$lib/builtInEmoji';
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
 	import { startSocketErrorToasts } from '$lib/socketErrorToasts';
@@ -70,6 +71,7 @@ let relayInitTimer: ReturnType<typeof setTimeout> | null = null;
 let onlineHandler: (() => void) | null = null;
 let cleanupInstallPrompt: (() => void) | null = null;
 let cleanupUploadKeeper: (() => void) | null = null;
+let cleanupEmojiPictures: (() => void) | null = null;
 let cleanupSwNav: (() => void) | null = null;
 let cleanupMobileShell: (() => void) | null = null;
 let cleanupSwUpdate: (() => void) | null = null;
@@ -201,6 +203,7 @@ function isLocalPreviewHost(): boolean {
 	onMount(async () => {
 		startupMark('layout:onMount:start');
 		cleanupUploadKeeper = startUploadKeeper();
+		cleanupEmojiPictures = watchMissingEmojiPictures(document);
 		if (isShowcaseMode()) { initEmojis(); return; }
 
 		cleanupInstallPrompt = startInstallPromptCapture();
@@ -325,6 +328,7 @@ function isLocalPreviewHost(): boolean {
 
 	onDestroy(() => {
 		cleanupUploadKeeper?.();
+		cleanupEmojiPictures?.();
 		if (cleanupInstallPrompt) {
 			cleanupInstallPrompt();
 			cleanupInstallPrompt = null;

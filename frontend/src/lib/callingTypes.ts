@@ -22,6 +22,8 @@ export interface Call {
 }
 
 export interface IncomingCall {
+	/** This ringing and no other: the same person can ring again a moment later. Absent from an older server. */
+	ringId?: string;
 	userId: string;
 	username: string;
 	isVideoCall: boolean;

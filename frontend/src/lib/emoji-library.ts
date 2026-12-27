@@ -1,4 +1,5 @@
 import { getEmojiSearchTerms } from './emoji-store';
+import { standardNames } from './emojiShortcodes';
 import type { Emoji } from './socket-types';
 
 export type EmojiLibraryCollection =
@@ -120,6 +121,8 @@ function searchRank(emoji: Emoji, query: string): number {
 	if (!normalized) return 0;
 	const label = labelFor(emoji);
 	if (label === normalized) return 0;
+	// `joy` is 😂 itself; `joystick` only begins with it.
+	if (!emoji.isCustom && (emoji.type || 'emoji') === 'emoji' && standardNames(emoji.id).includes(normalized.replace(/ /g, '_'))) return 0;
 	if (label.startsWith(normalized)) return 1;
 	if (getEmojiSearchTerms(emoji).some((term) => term === normalized)) return 2;
 	if (isEssentialEmoji(emoji)) return 3;

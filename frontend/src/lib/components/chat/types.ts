@@ -10,7 +10,12 @@ export type MentionSuggestion = {
 	key: string;
 	label: string;
 	value: string;
-	kind: 'special' | 'user' | 'place' | 'channel' | 'forum_post' | 'wiki_page' | 'gallery_work' | 'game';
+	kind: 'special' | 'user' | 'place' | 'channel' | 'forum_post' | 'wiki_page' | 'gallery_work' | 'game' | 'code' | 'reference_menu';
+	/** The room a linked item is in. */
+	channelId?: string;
+	path?: string;
+	/** The linked item's id; `value` is what is written. */
+	targetId?: string;
 	gameKey?: string;
 	detail?: string;
 	place?: PlaceRecord;

@@ -4,7 +4,7 @@
 	main window: hooks.client.ts starts that before anything here runs (detachedSession.ts).
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { _ } from '$lib/i18n';
 	import { tryRefresh } from '$lib/api/authRefresh';
@@ -12,12 +12,14 @@
 	import { brandName } from '$lib/branding';
 	import { channelIdOfPanel } from '$lib/channelDockPanelIds';
 	import { channels } from '$lib/channelStore';
+	import { confirmAction } from '$lib/confirm';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import WorkspacePanelHost from '$lib/components/WorkspacePanelHost.svelte';
 	import WorkspacePanelIcon from '$lib/components/WorkspacePanelIcon.svelte';
 	import { readDetachedPanel } from '$lib/detachedPanels';
-	import { detachedEnded, returnToMain } from '$lib/detachedSession';
+	import { detachedEnded, draftsKept, holdDrafts, returnToMain } from '$lib/detachedSession';
 	// Hears a sign-out in another window, also while no panel here needs notes.
 	import '$lib/notes/scope';
 	import { panelCount } from '$lib/panelStage';
@@ -25,7 +27,9 @@
 	import { currentUser, disconnect, initSocket } from '$lib/socket';
 	import { initializeTheme, syncThemeToLocalStorage, watchThemeChanges } from '$lib/theme/initTheme';
 	import { startTimedThemeModeScheduler } from '$lib/timedThemeMode';
-	import { closeSelf } from '$lib/windowing/windowLink';
+	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { draftsToMove, hasUnsent } from '$lib/windowing/windowDrafts';
+	import { askBeforeClosing, closeSelf } from '$lib/windowing/windowLink';
 	import { canAccessWorkspacePanel } from '$lib/workspacePanels';
 	import '$lib/components/RightPanel.css';
 
@@ -49,6 +53,26 @@
 	// Stopped is stopped: nothing here stays connected to a session that is over.
 	$effect(() => {
 		if ($detachedEnded) disconnect();
+	});
+
+	onMount(() => {
+		const stopAsking = askBeforeClosing(hasUnsent, () => confirmAction({
+			title: $_('detached.close_title'), body: $_('detached.close_text'), confirm: $_('detached.close'), cancel: $_('common.cancel'), danger: true
+		}));
+		const stopHolding = holdDrafts({
+			typed: () => draftsToMove(isDesktopTauri()),
+			close: async () => {
+				// Taken down first: an editor in it may ask about its own words, which the main window has.
+				ready = false;
+				await tick();
+				await stopAsking();
+				await closeSelf();
+			}
+		});
+		return () => {
+			stopHolding();
+			void stopAsking();
+		};
 	});
 
 	onMount(() => {
@@ -114,6 +138,9 @@
 				</Tooltip>
 			</div>
 		</header>
+		{#if $draftsKept}
+			<div class="detached__kept"><Notice tone="warn" title={$_(`detached.kept_${$draftsKept}`)} /></div>
+		{/if}
 		{#if ready}
 			<div class="right-panel detached__body">
 				<div class="panel-stack-content"><WorkspacePanelHost {panel} /></div>
@@ -161,6 +188,10 @@
 		width: 18px;
 		height: 18px;
 		color: var(--w-sig);
+	}
+	.detached__kept {
+		flex: none;
+		padding: 0 12px 8px;
 	}
 	.detached__body {
 		flex: 1;

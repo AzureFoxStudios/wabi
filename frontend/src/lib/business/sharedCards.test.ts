@@ -2,6 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { cardDraft, cardFields, draftChanged, mergeCardDraft, type ProjectCard } from './sharedCards';
 
 const noon = (day: string) => new Date(`${day}T12:00:00`).getTime();
+function inZone<T>(zone: string, run: () => T): T {
+	const previous = process.env.TZ;
+	process.env.TZ = zone;
+	try {
+		return run();
+	} finally {
+		if (previous === undefined) delete process.env.TZ;
+		else process.env.TZ = previous;
+	}
+}
 const card: ProjectCard = {
 	taskId: 'task_1', channelId: 'ch_1', title: 'Fire the second kiln', description: 'Cone 6',
 	status: 'in_progress', priority: 'high', dueDateMillis: noon('2026-12-24'), assigneeUserId: 7,
@@ -22,6 +32,35 @@ describe('shared card drafts', () => {
 		expect(cardFields(cardDraft(null, 'ideas'))).toEqual({
 			title: '', description: '', status: 'ideas', priority: 'medium', dueDateMillis: null, assigneeUserId: null,
 			notes: '', checklist: [], relatedTaskIds: [], humanEstimateMinutes: null, blockedReason: null, decision: null
+		});
+	});
+
+	test.each(['Pacific/Auckland', 'Pacific/Kiritimati', 'Asia/Bangkok', 'Europe/Berlin', 'America/Los_Angeles'])('dates stay where they are when a card is opened and saved in %s', (zone) => {
+		inZone(zone, () => {
+			for (const day of ['2026-06-30', '2026-12-31']) {
+				let held: ProjectCard = { ...card, dueDateMillis: noon(day), decision: { ...card.decision!, deadlineMillis: noon(day) } };
+				expect([cardDraft(held).dueDate, cardDraft(held).decisionDeadline]).toEqual([day, day]);
+				for (let saves = 0; saves < 3; saves++) held = { ...held, ...cardFields(cardDraft(held)) };
+				expect([held.dueDateMillis, held.decision?.deadlineMillis]).toEqual([noon(day), noon(day)]);
+			}
+		});
+	});
+
+	test('the form names the day the board names, also for a plain date set by an app', () => {
+		for (const zone of ['America/Los_Angeles', 'Pacific/Auckland']) {
+			inZone(zone, () => expect(cardDraft({ ...card, dueDateMillis: Date.parse('2026-12-31') }).dueDate).toBe('2026-12-31'));
+		}
+	});
+
+	test('saving a card dated by a teammate far away does not move its day for them', () => {
+		const theirs = inZone('Europe/Berlin', () => noon('2026-12-30'));
+		const held: ProjectCard = { ...card, dueDateMillis: theirs, decision: { ...card.decision!, deadlineMillis: theirs } };
+		inZone('Pacific/Auckland', () => {
+			const draft = { ...cardDraft(held), notes: 'Read' };
+			const kept = cardFields(draft, draft.status, held);
+			expect([kept.dueDateMillis, kept.decision?.deadlineMillis]).toEqual([theirs, theirs]);
+			const moved = cardFields({ ...draft, dueDate: '2027-01-02', decisionDeadline: '' }, draft.status, held);
+			expect([moved.dueDateMillis, moved.decision?.deadlineMillis]).toEqual([noon('2027-01-02'), null]);
 		});
 	});
 

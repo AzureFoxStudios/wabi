@@ -24,7 +24,7 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
 
         let departure = session.connected_participants.leave_socket(&socket.id.to_string());
         let was_connected = departure.as_ref().is_some_and(|(_, last)| *last);
-        let was_invited = if departure.is_none() { session.invited_participants.remove(&my_stable_id) } else { false };
+        let was_invited = if departure.is_none() { session.invited_participants.remove(&my_stable_id).is_some() } else { false };
 
         if !was_invited && departure.is_none() {
             return;
@@ -38,7 +38,7 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
                 && !session.has_ever_established);
 
         let pending = if should_cleanup && !session.invited_participants.is_empty() {
-            let inv: Vec<String> = session.invited_participants.iter().cloned().collect();
+            let inv: Vec<String> = session.invited_participants.keys().cloned().collect();
             let sender = session.last_invite_sender_id.clone();
             Some((inv, sender))
         } else {
@@ -122,7 +122,7 @@ async fn on_group_call_stop_ringing(socket: SocketRef, data: Value, state: SioSt
         if !session.connected_participants.contains_socket(&my_stable_id, &socket.id.to_string()) {
             return;
         }
-        if !session.invited_participants.remove(&target_user_id) {
+        if session.invited_participants.remove(&target_user_id).is_none() {
             return;
         }
 

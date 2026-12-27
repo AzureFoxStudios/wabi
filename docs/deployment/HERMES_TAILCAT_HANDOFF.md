@@ -56,7 +56,7 @@
   addressed to its exact host and port (`127.0.0.1:<proxyPort>` or `localhost:<proxyPort>`) and
   refuses, with 403 and before dialling the server, any request carrying another web page's
   `Origin` (`null` included).
-  Since 23 December 2026, on the audit branch only, it also wants a key that is new for every
+  Since 23 December 2026, in `main` since 24 December, it also wants a key that is new for every
   connection and that only the Wabi app has. Anything else gets 403. A switch on the person's own
   computer (Settings → Privacy & security → Private access, "Let other programs on this computer
   use private access") lets other programs in without the key; it is off by default, works at once,

@@ -199,6 +199,20 @@ fn origin_of(url: &reqwest::Url) -> Option<String> {
     })
 }
 
+/// What the log says about a refusal. Apple names its reason in the answer
+/// (`{"reason":"BadJwtToken"}`); only a plain word of it is repeated, because
+/// the answer comes from outside.
+fn refusal(status: u16, answer: &[u8]) -> String {
+    let reason = serde_json::from_slice::<serde_json::Value>(answer)
+        .ok()
+        .and_then(|body| body.get("reason")?.as_str().map(str::to_owned))
+        .filter(|word| (1..=40).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_alphanumeric()));
+    match reason {
+        Some(reason) => format!("push service returned {status} ({reason})"),
+        None => format!("push service returned {status}"),
+    }
+}
+
 pub async fn send(
     vapid_key: &SigningKey,
     vapid_public_b64: &str,
@@ -243,10 +257,14 @@ pub async fn send(
         request = request.header("Topic", topic);
     }
     match request.body(body).send().await {
-        Ok(response) => match response.status().as_u16() {
+        Ok(mut response) => match response.status().as_u16() {
             200..=299 => SendOutcome::Delivered,
             404 | 410 => SendOutcome::Gone,
-            status => SendOutcome::Failed(format!("push service returned {status}")),
+            status => {
+                // The first piece is enough: the answers are one short line.
+                let answer = response.chunk().await.ok().flatten().unwrap_or_default();
+                SendOutcome::Failed(refusal(status, &answer))
+            }
         },
         Err(error) => SendOutcome::Failed(format!("push request failed: {}", error.without_url())),
     }
@@ -372,6 +390,14 @@ mod tests {
         VerifyingKey::from(&key)
             .verify(format!("{h}.{c}").as_bytes(), &signature)
             .expect("signature must verify against the advertised key");
+    }
+
+    #[test]
+    fn a_refusal_names_the_reason_and_repeats_nothing_else() {
+        assert_eq!(refusal(403, br#"{"reason":"BadJwtToken"}"#), "push service returned 403 (BadJwtToken)");
+        for other in [&b""[..], b"<html>no</html>", br#"{"reason":"a b\nWARN forged"}"#, br#"{"reason":7}"#, br#"["reason"]"#] {
+            assert_eq!(refusal(403, other), "push service returned 403");
+        }
     }
 
     #[test]

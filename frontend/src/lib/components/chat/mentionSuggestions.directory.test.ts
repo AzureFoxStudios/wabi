@@ -1,7 +1,8 @@
 import {test,expect,mock} from 'bun:test';
 import {writable} from 'svelte/store';
 mock.module('$lib/channelStore',()=>({channels:writable([])}));
-mock.module('$lib/objectRefRegistry',()=>({searchObjectRefs:()=>[]}));
+mock.module('$lib/objectRefRegistry',()=>({searchObjectRefs:()=>[],slugify:(text:string)=>text}));
+mock.module('$lib/referenceSources',()=>({searchCodeFiles:()=>[]}));
 const {mentionDirectory,computeMentionSuggestions}=await import('./mentionSuggestions');
 import type {User} from '$lib/socket-types';
 const user=(id:string,dbUserId:number,username:string,handle?:string)=>({id,dbUserId,username,handle}) as User;

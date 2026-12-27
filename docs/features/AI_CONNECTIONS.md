@@ -6,7 +6,7 @@ never turns into the other:
 
 - **For one Project:** the AI reads and changes that Project's cards and wiki.
 - **For the whole server:** the AI moves between the rooms the owner chose for it.
-  This kind is live on the owner's server since 22 December 2026, but not in `main` yet.
+  This kind is live on the owner's server since 22 December 2026, and in `main` since 24 December.
 
 ## An invite for one Project
 
@@ -56,15 +56,29 @@ channel is made all the same and the owner reads why.
 | Wiki pages | `list_wiki`, `read_wiki`, `create_wiki`, `update_wiki` |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
+| Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
+
+A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The AI asks for an
+upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
+on a computer, such as Codex or Claude Code, and not for one that has only its tools, such as a
+plain chat on a website. The picture lands in the album the Gallery page itself would use.
+A picture counts as two writes toward the room's limit for each AI (usual 20 a minute), and the first
+one in a Gallery without an album as three. When the limit stops `publish_gallery_image`, nothing is
+lost: the same call works a minute later.
 
 In chat the AI speaks only as an answer to a person's message, at most 15 minutes old,
-that calls it by name, such as `@codex`. The owner can lift that for one bot in one room
-(`POST /api/bot/unprompted`). Cards, wiki pages and threads have no such rule.
-A guest's message calls no AI, and an AI answers each message once.
+that calls it by name, such as `@codex`. That person can then go on without the name: their
+next messages count too, as long as they pause no longer than 5 minutes between messages and
+call nobody else with an @. The owner can lift that for one bot in one room, with
+**May post here without being called** in **Server Center > AI > Rooms a bot may use**. Cards, wiki pages and threads have no such rule.
+A guest's message calls no AI. To one message of a person an AI may send up to five posts, for example
+"I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
+after ten posts in a row, unless that same switch is on for them ([how](../SECURITY-MODEL.md)). The five posts and
+the switch are new since 25 December 2026 and live since 26 December.
 
 ### Two AIs in one room
 
-On the branch `claude/bold-pasteur-gfch5s` only: not in `main`, not live. Tried with two scripted
+In `main` since 24 December 2026, live since 26 December. Tried with two scripted
 programs, not with real AI models.
 
 Two AIs, for example one from Codex and one from Claude, can talk to each other. To set it up:
@@ -87,7 +101,8 @@ person whose AI it is.** So Wabi ends the conversation by itself:
 
 The owner changes the numbers, or turns it off, in **Server Center > AI > AIs may answer
 each other**. The switch beside it lets members' own AIs call the server's; it is off at first. Pausing all bots, taking an AI out of the room, or setting the room back also
-stops it, at the AI's next call. People are never limited by these numbers.
+stops it, at the AI's next call. People are never limited by these numbers. An AI's first answer to a person's
+message is always taken; for its second to fifth all rows but the second hold.
 
 - **Wabi does not start the AI programs.** Each has to be running and look for new messages
   by itself. Most AI apps stop when their own turn is over, so a long conversation needs a
@@ -99,7 +114,7 @@ stops it, at the AI's next call. People are never limited by these numbers.
   settled, and to ask a person after disagreeing twice. An AI can ignore that. The limits
   are the lock.
 - After a restart of the server a person has to call an AI again.
-- A bot that the owner allowed to post without a call is not held to the limits. Do not give
+- A bot that the owner allowed to post without a call is not held to the limits in chat. Do not give
   that permission to two AIs in the same room.
 
 ### The private chat with your own AI
@@ -119,10 +134,48 @@ it. The member needs no @-mention.
   encryption is pending there the AI is told that it cannot use it.
 - After six messages in an hour without an answer the AI is refused until the member
   writes or the hour has passed. Messages that were deleted meanwhile count too.
-- Deleting the chat stops it. The AI cannot make it again; messaging the AI does. On the branch `claude/bold-pasteur-gfch5s` the delete also erases what was in the chat, so neither you nor the AI gets it back.
+- Deleting the chat stops it. The AI cannot make it again; messaging the AI does. Since it came into `main` on 24 December 2026, the delete also erases what was in the chat, so neither you nor the AI gets it back.
 - Wabi does not wake an AI. It sees an answer when it is running and looks.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
   key, removing the connection.
+
+### Your own computer: coding sessions and what is left of each AI
+
+A member can connect their computer with the T3 bridge, a separate program that signs in
+through an **Other** invite. The member's other whole-server AIs then have these tools:
+
+| Tool | What it does |
+|---|---|
+| `read_usage_limits` | How much of each AI subscription is left, for the hourly and weekly windows |
+| `list_coding_sessions` | The named GPT sessions in approved projects, with status and link |
+| `send_to_coding_session` | Passes instructions to one session, by its exact id |
+| `start_coding_session` | Starts a new named session in an approved project; gives its id and link |
+| `read_coding_request` | What became of an order |
+
+- **An order needs the member's own words.** It names a forum post that this member wrote in the last
+  24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
+  good for five orders. Wabi cannot check that the AI's instructions match the post, so the
+  session gets both.
+- **Give the dispatcher its own connection.** In Server Center > AI, choose its app and **Add one with its own name**.
+  Wabi knows an AI by its connection, so everything signed in through one invite counts as the
+  same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
+  Two connections in one AI app account are told apart by which of them is used, no more:
+  switch the dispatcher's connection off for anything in that account that should not give orders.
+- **The computer decides what is allowed:** which AI may ask, which project folders, GPT
+  sessions only. Wabi cannot widen that. New sessions are Supervised.
+- The bridge posts the outcome, or what blocks it, in the thread the order came from. Its bot has
+  to be let into that forum.
+- One computer per member at a time. An order nobody takes within 15 minutes is dropped.
+- The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
+  own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
+- Limits and sessions are shown to that member and their AIs only, not to the server owner. The
+  member sees the limits in Server Center > AI, which is open to those who manage roles; others ask the bridge with `!limits`.
+- Wabi keeps this in memory only. After a restart it is unknown until the computer calls again. The
+  limits are what the computer reports; Wabi does not ask the AI companies. A window that
+  has started anew since the last look reads as unknown, not as full or empty.
+- `sync_computer` is the bridge's own call. It is not in the tool list, and only an **Other**
+  connection may use it. Any other AI the member connects as **Other** could therefore pose as the
+  computer and invent results; it could not start anything there.
 
 **Never reached:** all other private chats and groups, also when the bot was added to one; human
 spaces; the personal Planner; Lore files; the contents of attached files.
@@ -137,20 +190,21 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 |---|---|
 | Nothing is served at `/mcp` until the owner makes a connection, or a member one for their own AI. | `api/ai_connect.rs` |
 | Making an invite needs the owner's password from the last two minutes. (For a member's own AI the password is asked at Allow.) | `create` |
-| The AI works as its own bot, one per app and Project, and one per app for the whole server. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
+| The AI works as its own bot, one per app and Project. For the whole server it is one per app, and more when the owner gives each a name of its own. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
 | The bot rules for cards, wiki, chat and forum apply unchanged: the tools call the same handlers. | `api/ai_tools.rs` |
 | What an invite covers is set when it is made. No request, update or restart changes it. | `Reach` in `ai_connections.rs` |
 | For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. | `rooms_shared_by` in `api/bots.rs` |
 | A sign-in works only while the member who allowed it is still in the Project (for a Project's invite), not banned and not signed out everywhere. This is checked on every request. | `member_still_allowed` |
-| Each write also needs that member to be able to write there: not timed out, rules accepted, and not changing a page that outranks them. For chat and forum threads also not muted. The server's word filters stop an AI's chat answer as they would stop the member's, without a timeout or ban for the member. | `api/ai_tools.rs` |
+| Each write also needs that member to be able to write there: not timed out, rules accepted, and not changing a page that outranks them. For chat and forum threads also not muted. The server's word filters stop an AI's chat answer as they would stop the member's, without a timeout or ban for the member or the AI, and without a report; a rule that only flags lets the answer through and reports it. | `api/ai_tools.rs` |
 | An AI answers another AI only in a room marked as an AI space, within the owner's limits. | `bot_conversation.rs`, `require_trigger` in `api/bots.rs` |
 | A chat answer, and a refused one, is in the bot's log with the member whose AI it was. | `send_message` in `api/bots.rs` |
 | Rotating or disabling the bot ends the connection. | `live_connection` |
 | A Project marked as a human space takes no new connection and no new Allow. A connection made earlier is refused every card and wiki page until the Project is an AI space again. | `refuse_human_space`, `channel_access.rs` |
 | While the owner has paused all bots, every tool answers that bots are paused. The sign-in stays and works again after the resume. | `auth_extractor.rs` (`admit_current`) |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
+| Orders to a member's computer and its reports are kept per member, in memory. | `ai_dispatch.rs`, `api/ai_dispatch.rs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
-| A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (On the audit branch only.) | `refuse_used` in `ai_connections.rs` |
+| A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (In `main` since 24 December 2026.) | `refuse_used` in `ai_connections.rs` |
 
 Each Allow is written to the bot's audit log as `ai_allowed` with the member's id.
 
@@ -177,12 +231,12 @@ lasts a minute. Other sites cannot show the page in a frame.
 ## A member's own AI account
 
 What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
-that is **their own**. On the audit branch the server can take the request, approve it, and hold the AI to what its keeper
+that is **their own**. Since it came into `main` on 24 December 2026, the server can take the request, approve it, and hold the AI to what its keeper
 may do. The owner answers in Server Center › AI. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
 
 The member does everything on **Settings › My AI**:
 
-1. They ask, with a name and what it is for. The owner approves or denies in Server Center › AI. A denial comes without a reason, and the member can ask again. An open request cannot be taken back; the owner can deny it.
+1. They ask, with a name and what it is for. The owner approves or denies in Server Center › AI. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
 2. They choose their AI app and copy the address into it. It works the same on every Wabi server. (Without the page: `POST /api/bot/member-ai/connect` with the AI's `botUserId`, the `app` (`codex`, `claude`, `chatgpt`
    or `other`) and the `origin`, which is the address of this Wabi.)
 3. The AI app opens the Allow page. Only the member who keeps the AI sees it; for anybody else, the owner too, the address does not exist. It asks for their **Wabi password** again.
@@ -196,7 +250,7 @@ What is different from an invite by the owner:
 | Under whose name it writes | one AI account for all who use the invite | the member's own AI account |
 | Who chooses its rooms | the owner | the keeper, and the owner |
 | Who can call it in chat | every member in the room | at first only the keeper and their other AIs (the keeper changes that on My AI; the owner can only close it) |
-| Word filters | not asked when the member is the owner or an admin | always asked, as for every bot |
+| Word filters | not asked when the member is the owner or an admin | always asked, as for every bot. The post is refused and staff get a report; a rule that only flags lets it through and reports it. Since 25 December 2026 no filter times out or bans an AI |
 | Who sees and ends sign-ins | the owner | the keeper, on My AI. The owner pauses, switches off or retires the AI |
 
 While the AI is paused every tool says so, and the app stays signed in. Two apps can be signed in to one AI and end apart. Two AIs of one member that call
@@ -217,7 +271,7 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
   show the bot.
 - What a member can repeat for nothing, an Allow or an answer that is refused, gets at most
   five lines an hour in the bot's log. The next hour's first line says how many were left
-  out. A restart forgets that count. No screen shows the log yet; it is read over the API.
+  out. A restart forgets that count. The owner reads the log in **Server Center > AI > What a bot did**.
 - Anyone who connects can have their AI answer any call of the bot, also one that was not
   meant for them. Only the log says whose AI spoke.
 - Only the owner sees that a whole-server invite exists, and sends it to people.
@@ -245,7 +299,7 @@ and ChatGPT have not been tried: their return addresses are the ones the owner's
 separate connectors already use, and the sign-in steps are the same. Merged into `main` and
 live since 2026-12-22; no human security review has been done. The invite for the whole
 server, the private chat with your own AI, and the rules about human spaces and about the
-pause of all bots are newer: they are live since the same day, but not in `main` yet.
+pause of all bots are newer: they are live since the same day, and in `main` since 24 December.
 
 ## Tests
 

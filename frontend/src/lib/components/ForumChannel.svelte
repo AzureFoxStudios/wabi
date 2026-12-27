@@ -10,10 +10,10 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { closeOnBack } from '$lib/actions/closeOnBack';
-	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
 	import { get } from 'svelte/store';
 	import { currentChannel, channels, currentUser } from '$lib/socket';
 	import { createForumWorkspace, type ForumPost } from '$lib/forumStore';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { inkFor } from '$lib/theme/identity';
 	import { confirmAction } from '$lib/confirm';
 	import {
@@ -43,7 +43,7 @@
 	import EmptyState from './ui/EmptyState.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	const forumWorkspace = createForumWorkspace();
-	const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, loadThreads, loadPosts, createThread, createPost, votePost, markSolution, renameForumCategory, deleteForumPost, formatForumTime, getDefaultCategories, categorizeThread, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } = forumWorkspace;
+	const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, renameForumCategory, deleteForumPost, formatForumTime, getDefaultCategories, categorizeThread, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } = forumWorkspace;
 
 	import ForumPostRow from './ForumPostRow.svelte';
 	import ForumReply from './ForumReply.svelte';
@@ -391,13 +391,6 @@
 		}
 	}
 
-	// Threads and replies of others appear while the room is looked at, not only after leaving it.
-	onMount(() => refreshWhileSeen(() => {
-		if (!effectiveChannel || $forumLoadingStore) return;
-		void loadThreads(effectiveChannel, true);
-		if (selectedThread) void loadPosts(effectiveChannel, selectedThread.thread_id, true);
-	}));
-
 	function retryThread() {
 		forumErrorStore.set(null);
 		if (effectiveChannel && selectedThread) loadPosts(effectiveChannel, selectedThread.thread_id);
@@ -420,7 +413,7 @@
 	}
 
 	// C2: deep-link handoff after threads load — peek first, take only on hit
-	$: if (draftSurface === 'center' && effectiveChannel && allThreads.length > 0) {
+	$: if ((draftSurface === 'center' || draftSurface === 'project') && effectiveChannel && allThreads.length > 0) {
 		const pending = $pendingNav;
 		if (
 			pending?.kind === 'forum_post' &&
@@ -546,6 +539,20 @@
 			return '';
 		}
 	}
+
+	// What others write appears by itself; never during the reader's own action, not in a glance.
+	let live: RoomWatch | undefined;
+	onMount(() => {
+		if (draftSurface === 'glance') return;
+		live = watchRoom({
+			kind: 'forum',
+			channelId: () => effectiveChannel,
+			busy: () => actionsInFlight > 0 || get(forumLoadingStore),
+			look: async () => !effectiveChannel || refresh(effectiveChannel)
+		});
+		return () => live?.stop();
+	});
+	$: if (actionsInFlight === 0 && !isLoading) live?.settled();
 
 	onDestroy(() => {
 		forumWorkspace.dispose();

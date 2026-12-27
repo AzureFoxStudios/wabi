@@ -6,8 +6,7 @@ import type { BBox, Handle } from './coords';
 import { boardToScreen } from './coords';
 import type { WhiteboardLayer } from './boardTypes';
 import { sortWhiteboardLayers, WHITEBOARD_BLEND_MODES } from './layers';
-import { getAuthToken, getGuestSessionId } from '$lib/authSession';
-import { getServerUrl } from '$lib/serverUrl';
+import { boardFile } from './boardFiles';
 import { strokeWidthAt } from './tools';
 import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
@@ -23,38 +22,14 @@ import { ensureBoardFont, getActiveFontScope, getFontEpoch, resolveFontFamily } 
 const imageCache = new Map<string, HTMLImageElement>();
 const imageLoadCache = new Map<string, Promise<void>>();
 
-function resolveImageUrl(src: string): string {
-	try {
-		return new URL(src, getServerUrl()).toString();
-	} catch {
-		return src;
-	}
+/** A picture that was put on a board is a file of the board: only who is signed in and may open it gets it. */
+function protectedImage(src: string): ReturnType<typeof boardFile> {
+	const file = boardFile(src);
+	return file && /\/api\/whiteboard\/boards\/[^/]+\/files\/[^/]+$/.test(new URL(file.url).pathname) ? file : null;
 }
 
-function isProtectedWhiteboardImage(src: string): boolean {
-	try {
-		const resolved = new URL(resolveImageUrl(src));
-		return /\/api\/whiteboard\/boards\/[^/]+\/files\/[^/]+$/.test(resolved.pathname);
-	} catch {
-		return false;
-	}
-}
-
-async function loadProtectedImage(img: HTMLImageElement, src: string): Promise<void> {
-	const token = getAuthToken();
-	const sessionId = token ? null : getGuestSessionId();
-	const headers: HeadersInit = {};
-	if (token) {
-		headers.Authorization = `Bearer ${token}`;
-	}
-	if (!token && sessionId) {
-		headers['X-Session-Id'] = sessionId;
-	}
-
-	const response = await fetch(resolveImageUrl(src), {
-		method: 'GET',
-		headers
-	});
+async function loadProtectedImage(img: HTMLImageElement, { url, headers }: NonNullable<ReturnType<typeof boardFile>>): Promise<void> {
+	const response = await fetch(url, { method: 'GET', headers });
 	if (!response.ok) {
 		throw new Error(`Failed to load protected whiteboard image (${response.status})`);
 	}
@@ -69,12 +44,14 @@ async function loadProtectedImage(img: HTMLImageElement, src: string): Promise<v
 	img.src = objectUrl;
 }
 
-export function preloadImage(src: string): HTMLImageElement {
+export function preloadImage(address: string): HTMLImageElement {
+	// Anybody who can draw writes this. One picture without an address must not keep the whole board from being drawn.
+	const src = typeof address === 'string' ? address : '';
 	let img = imageCache.get(src);
 	if (!img) {
 		img = new Image();
 		img.addEventListener('load', pictureLoaded);
-		if (!isProtectedWhiteboardImage(src)) {
+		if (!protectedImage(src)) {
 			const picture = img;
 			picture.crossOrigin = 'anonymous';
 			// Not in the page, so nothing else gives it a new link when one is needed.
@@ -89,10 +66,11 @@ export function preloadImage(src: string): HTMLImageElement {
 		}
 		imageCache.set(src, img);
 	}
-	if (isProtectedWhiteboardImage(src) && !img.src && !imageLoadCache.has(src)) {
+	const file = img.src || imageLoadCache.has(src) ? null : protectedImage(src);
+	if (file) {
 		imageLoadCache.set(
 			src,
-			loadProtectedImage(img, src)
+			loadProtectedImage(img, file)
 				.catch((error) => {
 					console.warn('[Whiteboard] Failed to preload protected image:', error);
 				})

@@ -37,6 +37,18 @@ export function isMutedByRoom(): boolean {
 	return mutedByRoom;
 }
 
+/**
+ * The mute this person has in the voice room, while the mute button is about a direct or group call
+ * taken from it. Null when there is no such call.
+ */
+let roomMute: { muted: boolean; byRoom: boolean } | null = null;
+export function keepRoomMute(value: { muted: boolean; byRoom: boolean } | null): void {
+	roomMute = value;
+}
+export function keptRoomMute(): { muted: boolean; byRoom: boolean } | null {
+	return roomMute;
+}
+
 function places(value: unknown): VoicePlace[] {
 	if (!Array.isArray(value)) return [];
 	return value.map((place) => ({

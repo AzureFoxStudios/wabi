@@ -9,6 +9,7 @@ import {
 	loadBotRooms,
 	readBotRoomAccess,
 	saveBotRooms,
+	saveUnprompted,
 	type BotRoomDeps
 } from './botRoomAccess';
 
@@ -31,6 +32,7 @@ function rig(options: {
 	reads?: Fault[];
 } = {}) {
 	const granted = new Set(options.granted ?? []);
+	const unprompted = new Set(options.unprompted ?? []);
 	const faults: Record<string, Fault[]> = structuredClone(options.faults ?? {});
 	const reads = [...(options.reads ?? [])];
 	const sent: string[] = [];
@@ -51,7 +53,8 @@ function rig(options: {
 			return 'proof-1';
 		},
 		fetch: async (url, init) => {
-			expect(url.startsWith(`${origin}/api/bot/channel-access`)).toBe(true);
+			const posting = url === `${origin}/api/bot/unprompted`;
+			expect(posting || url.startsWith(`${origin}/api/bot/channel-access`)).toBe(true);
 			const headers = init.headers as Record<string, string>;
 			bearers.push(headers.Authorization);
 			if (init.method === 'GET') {
@@ -63,18 +66,19 @@ function rig(options: {
 				if (fault?.status) return new Response(JSON.stringify({ error: fault.error ?? 'no' }), { status: fault.status });
 				return Response.json({
 					botUserId: BOT,
-					channels: [...granted].map((channelId) => ({ channelId, name: channelId, kind: 'Text', unprompted: (options.unprompted ?? []).includes(channelId) })),
+					channels: [...granted].map((channelId) => ({ channelId, name: channelId, kind: 'Text', unprompted: unprompted.has(channelId) })),
 					privateChatCount: 2
 				});
 			}
 			const body = JSON.parse(String(init.body)) as { botUserId: number; channelId: string; allow: boolean };
 			expect(body.botUserId).toBe(BOT);
-			const step = `${body.allow ? '+' : '-'}${body.channelId}`;
+			const step = `${posting ? 'posting ' : ''}${body.allow ? '+' : '-'}${body.channelId}`;
 			sent.push(step);
 			proofs[step] = headers['X-Stepup-Token'];
 			world.onSend(step);
 			const fault = faults[body.channelId]?.shift();
-			const apply = () => { if (body.allow) granted.add(body.channelId); else granted.delete(body.channelId); };
+			const rooms = posting ? unprompted : granted;
+			const apply = () => { if (body.allow) rooms.add(body.channelId); else rooms.delete(body.channelId); };
 			if (fault?.appliesAnyway) apply();
 			if (fault?.throws) throw new TypeError('Failed to fetch');
 			if (fault?.status) return new Response(JSON.stringify({ error: fault.error ?? 'no' }), { status: fault.status });
@@ -236,6 +240,38 @@ describe('saving a bot’s rooms', () => {
 		expect(await r.save(['a'], [])).toEqual({ kind: 'notSent', reason: 'signIn' });
 		expect(await r.save([], ['a'])).toEqual({ kind: 'notSent', reason: 'signIn' });
 		expect(r.sent).toEqual([]);
+	});
+});
+
+describe('posting without being called', () => {
+	const allow = (r: ReturnType<typeof rig>, channelId: string, wanted: boolean) =>
+		saveUnprompted({ origin, botUserId: BOT, channelId, allow: wanted, isCurrent: () => r.world.current }, r.deps);
+
+	test('is sent for one room, with no password, and shown as the server lists it', async () => {
+		const r = rig({ granted: ['news', 'talk'], unprompted: ['talk'] });
+		const on = await allow(r, 'news', true);
+		if (on.kind !== 'done') throw new Error(on.kind);
+		expect([...on.access.rooms.values()].map((room) => [room.id, room.unprompted])).toEqual([['news', true], ['talk', true]]);
+		expect(on.failed).toEqual([]);
+		const off = await allow(r, 'talk', false);
+		expect(off).toMatchObject({ kind: 'done', failed: [] });
+		expect(r.sent).toEqual(['posting +news', 'read', 'posting -talk', 'read']);
+		expect(Object.values(r.proofs)).toEqual([undefined, undefined]);
+	});
+
+	test('what the server did not take is named, and a yes it does not list is one', async () => {
+		const refused = rig({ granted: ['news'], faults: { news: [{ status: 403 }, { ignored: true }, { throws: true, appliesAnyway: true }] } });
+		expect(await allow(refused, 'news', true)).toMatchObject({ kind: 'done', failed: [{ id: 'news', wanted: true, reason: 'owner' }] });
+		expect(await allow(refused, 'news', true)).toMatchObject({ kind: 'done', failed: [{ id: 'news', wanted: true, reason: 'refused' }] });
+		expect(await allow(refused, 'news', true)).toMatchObject({ kind: 'done', failed: [] });
+		expect(await allow(rig({ granted: ['news'], reads: [{ throws: true }] }), 'news', true)).toEqual({ kind: 'unread', reason: 'network' });
+	});
+
+	test('an answer for another server or account is dropped', async () => {
+		const r = rig({ granted: ['news'] });
+		r.world.onSend = () => { r.world.current = false; };
+		expect(await allow(r, 'news', true)).toEqual({ kind: 'stopped' });
+		expect(r.sent).toEqual(['posting +news']);
 	});
 });
 

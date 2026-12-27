@@ -1,7 +1,7 @@
 import { fetchUpload } from '../fileLinks/fetchSigned';
 import { writable } from 'svelte/store';
-import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
+import { boardFile, signIn } from './boardFiles';
 
 /**
  * Board-scoped custom fonts. Fonts are uploaded per board (privacy model: no
@@ -79,23 +79,6 @@ function notifyLoaded(): void {
 	}
 }
 
-function resolveUrl(fileUrl: string): string {
-	try {
-		return new URL(fileUrl, getServerUrl()).toString();
-	} catch {
-		return fileUrl;
-	}
-}
-
-function authHeaders(): HeadersInit {
-	const token = getAuthToken();
-	const sessionId = token ? null : getGuestSessionId();
-	const headers: HeadersInit = {};
-	if (token) headers.Authorization = `Bearer ${token}`;
-	if (!token && sessionId) headers['X-Session-Id'] = sessionId;
-	return headers;
-}
-
 async function ensureFontLoaded(boardId: string, record: FontRecord): Promise<void> {
 	if (record.status !== 'pending') return;
 	record.status = 'loading' as FontRecord['status'];
@@ -104,7 +87,9 @@ async function ensureFontLoaded(boardId: string, record: FontRecord): Promise<vo
 			record.status = 'error';
 			return;
 		}
-		const response = await fetchUpload(resolveUrl(record.fileUrl), { headers: authHeaders() });
+		const file = boardFile(record.fileUrl);
+		if (!file) throw new Error('the font is not a file of this server');
+		const response = await fetchUpload(file.url, { headers: file.headers });
 		if (!response.ok) throw new Error(`font fetch failed (${response.status})`);
 		const buffer = await response.arrayBuffer();
 		const face = new FontFace(record.family, buffer);
@@ -139,7 +124,7 @@ export async function loadFontsForBoard(boardId: string): Promise<void> {
 	if (!boardId) return;
 	try {
 		const response = await fetch(`${getServerUrl()}/api/whiteboard/boards/${encodeURIComponent(boardId)}/fonts`, {
-			headers: authHeaders()
+			headers: signIn()
 		});
 		if (!response.ok) return;
 		const payload = await response.json().catch(() => null);
@@ -190,7 +175,7 @@ export async function uploadWhiteboardFont(boardId: string, file: File): Promise
 	formData.append('file', file, file.name);
 	const response = await fetch(`${getServerUrl()}/api/whiteboard/boards/${encodeURIComponent(boardId)}/fonts`, {
 		method: 'POST',
-		headers: authHeaders(),
+		headers: signIn(),
 		body: formData
 	});
 	const payload = await response.json().catch(() => ({}));

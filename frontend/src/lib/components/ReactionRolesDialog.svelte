@@ -26,6 +26,8 @@
 	}
 	$: if (!visible) loadedFor = null;
 	$: problem = reactionRulesProblem(rules);
+	// An empty list where none is known: the list may not have loaded, and saving it would remove what is stored.
+	$: nothing = rules.length === 0 && !(messageId && $reactionRoleMessages[messageId]);
 
 	function addRow(): void {
 		rules = [...rules, { emojiId: '', roleId: choices[0]?.id ?? '' }];
@@ -38,7 +40,7 @@
 	}
 
 	async function save(): Promise<void> {
-		if (!messageId || !channelId || busy || problem) return;
+		if (!messageId || !channelId || busy || problem || nothing) return;
 		busy = true;
 		error = '';
 		try {
@@ -81,7 +83,7 @@
 	{/if}
 	<div class="rr-actions">
 		<button type="button" class="w-btn w-btn--quiet" disabled={busy} on:click={onClose}>{$_('common.cancel')}</button>
-		<button type="button" class="w-btn w-btn--primary" disabled={busy || Boolean(problem)} on:click={() => void save()}>{$_('reaction_roles.save')}</button>
+		<button type="button" class="w-btn w-btn--primary" disabled={busy || Boolean(problem) || nothing} on:click={() => void save()}>{$_('reaction_roles.save')}</button>
 	</div>
 </BaseModal>
 

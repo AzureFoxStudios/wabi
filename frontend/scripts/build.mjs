@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
@@ -25,6 +26,12 @@ if (!env.STATIC_BUILD) {
 }
 
 const appRoot = fileURLToPath(new URL('../', import.meta.url));
+
+// The emoji pictures are not in Git. Only the Docker build fetches them by itself.
+if (!existsSync(join(appRoot, 'static', 'openmoji', 'png', '1F602.png'))) {
+	console.warn('\n⚠️  The emoji pictures are missing, so this build shows each device\'s own emoji instead.');
+	console.warn('    To include them, run this in frontend/ and build again: sh scripts/fetch-openmoji.sh\n');
+}
 const viteCliPath = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
 const result = spawnSync(process.execPath, [viteCliPath, 'build'], {
 	cwd: appRoot,

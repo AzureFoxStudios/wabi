@@ -23,6 +23,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
 	import { previewUnicodeEmojiConversion, unicodeEmojiSettingsStore } from '$lib/unicodeEmojis';
+	import { nextStandardShortcode, standardEmoji, suggestStandardEmoji } from '$lib/emojiShortcodes';
 	import { placeRegistry } from '$lib/placeStore';
 	import { loadPlaceRegistry, rebaseMessageEntitiesForText, reconcileMessageEntities, splitEntitiesForChunks } from '$lib/placeRegistry';
 	import { createDM, dmPanelSignal, getDMChannelIdForUser, serverMembers } from '$lib/socket';
@@ -39,7 +40,8 @@ import type { MediaAlbum } from '$lib/api';
 	import FileUploadPreview from './FileUploadPreview.svelte';
 	import MentionSuggestions from './MentionSuggestions.svelte';
 	import EmojiSuggestions from './EmojiSuggestions.svelte';
-	import { applyMentionToInput, computeMentionSuggestions, mentionDirectory } from './mentionSuggestions';
+	import { applyMentionToInput, computeMentionSuggestions, mentionDirectory, referenceSectionsNeeded } from './mentionSuggestions';
+	import { loadReferences } from '$lib/referenceSources';
 	import { loadSharedGamesForMentions } from '$lib/games/mentions';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
@@ -295,7 +297,9 @@ import type { MediaAlbum } from '$lib/api';
 	const hintId = `composer-hint-${composerUid}`;
 	const newlineHintShown = $derived(isTextareaFocused && messageInput.length === 0);
 	const sendReady = $derived((selectedFiles.length > 0 || Boolean(messageInput.trim())) && !isUploading && !isSending && !commandBusy && sendCooldownUntil <= Date.now());
-	const sendLabel = $derived(selectedFiles.length > 0 ? $_('chat_composer.send_selected_media') : $_('chat.compose.send_message'));
+	// With files selected the send key is the one way to send them, so it is named for what it
+	// will do ("Upload 3 files") instead of the message it would otherwise send.
+	const sendLabel = $derived(selectedFiles.length === 1 ? $_('chat.upload.upload_files_one', { values: { count: 1 } }) : selectedFiles.length > 1 ? $_('chat.upload.upload_files_many', { values: { count: selectedFiles.length } }) : $_('chat.compose.send_message'));
 	const canCapture = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
 	const attachItems = $derived.by<MenuEntry[]>(() => {
 		const items: MenuEntry[] = [{ id: 'file', label: $_('chat.compose.upload_file'), icon: 'upload', onSelect: () => fileInput?.click() }];
@@ -349,6 +353,7 @@ import type { MediaAlbum } from '$lib/api';
 		messageInput = next.text; gifCaptionInput = next.gifCaption; composerEntities = next.entities;
 		previousComposerInput = next.text; replyingTo = next.reply; markAsSpoiler = next.spoiler;
 		createAlbumFromUpload = next.createAlbum; uploadAlbumName = next.albumName;
+		if (next.editing?.id !== editingMessage?.id) editingMessage = next.editing;
 	}
 
 	export function focus(): void { textareaElement?.focus(); }
@@ -366,7 +371,9 @@ import type { MediaAlbum } from '$lib/api';
 		});
 	});
 	export function handleCommandPaletteKeyDown(key: string): boolean { return commandPalette?.handleKeyDown(key) || false; }
-	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (operationCurrent() && prepared.length > 0) applySelectedFiles(prepared, mode); }
+	// Files are sent with the send key or Enter, so staging them puts the cursor in the field: a
+	// caption can be typed and Enter sends. Not on phones, where focus would raise the keyboard.
+	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
 		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
@@ -381,14 +388,46 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function autoResizeTextarea() { if (!textareaElement) return; textareaElement.style.height = 'auto'; textareaElement.style.height = `${Math.min(textareaElement.scrollHeight, composerMaxHeight())}px`; }
 	function handleInput() { autoResizeTextarea(); const now = Date.now(); if (now - lastTypingEmit >= TYPING_THROTTLE_MS) { sendTyping(true, effectiveChannel); lastTypingEmit = now; } if (typingTimeout) clearTimeout(typingTimeout); typingTimeout = setTimeout(() => sendTyping(false, effectiveChannel), 1000) as unknown as number; }
+	/** `:joy:` becomes 😂 as soon as it is finished, also in pasted text. */
+	function replaceStandardShortcodes(): void {
+		const before = messageInput;
+		let caret = textareaElement?.selectionStart ?? before.length;
+		for (let found = nextStandardShortcode(messageInput); found; found = nextStandardShortcode(messageInput)) {
+			const next = `${messageInput.slice(0, found.start)}${found.emoji}${messageInput.slice(found.end)}`;
+			composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
+			if (caret >= found.end) caret += found.emoji.length - (found.end - found.start);
+			else if (caret > found.start) caret = found.start + found.emoji.length;
+			messageInput = next;
+		}
+		if (messageInput === before) return;
+		previousComposerInput = messageInput;
+		if (textareaElement) {
+			textareaElement.value = messageInput;
+			textareaElement.setSelectionRange(caret, caret);
+		}
+	}
 	function handleInputChange() {
 		syncComposerEntities();
+		replaceStandardShortcodes();
 		if (gameMentionsScope !== currentGameMentionsScope()) {
 			sharedGameMentions = [];
 			gameMentionsLoaded = false;
 		}
 		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
-		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
+		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); const needed = referenceSectionsNeeded(messageInput.slice(0, caret)); if (needed.length) void loadReferences(needed, showLoadedReferences); }
+	}
+	/** More rooms have answered: the open list grows, and the chosen row stays chosen. */
+	function showLoadedReferences(): void {
+		if (!operationCurrent() || !textareaElement || document.activeElement !== textareaElement) return;
+		const caret = textareaElement.selectionStart ?? messageInput.length;
+		if (!referenceSectionsNeeded(messageInput.slice(0, caret)).length) return;
+		const result = computeMentionSuggestions(messageInput, caret, [], $currentUser?.id);
+		if (!result.show) return;
+		const chosen = showMentionSuggestions ? mentionSuggestions[mentionSelectedIndex]?.key : undefined;
+		mentionTokenStart = result.tokenStart;
+		mentionSuggestions = result.suggestions;
+		mentionSelectedIndex = Math.max(0, result.suggestions.findIndex((suggestion) => suggestion.key === chosen));
+		showMentionSuggestions = true;
 	}
 	async function loadGameMentionChoices(): Promise<void> {
 		if (gameMentionsLoading || gameMentionsLoaded) return;
@@ -408,7 +447,9 @@ import type { MediaAlbum } from '$lib/api';
 		const match = messageInput.slice(0, caret).match(/(^|\s):([\w+_-]*)$/);
 		if (!match) { showEmojiSuggestions = false; emojiSuggestions = []; return; }
 		const query = (match[2] || '').toLowerCase();
-		emojiSuggestions = ($emojis as unknown as Emoji[]).filter((emoji) => (emoji.type || 'emoji') === 'emoji' && emoji.name.toLowerCase().startsWith(query)).slice(0, 12);
+		const standard = suggestStandardEmoji(query, 8) as unknown as Emoji[];
+		const custom = ($emojis as unknown as Emoji[]).filter((emoji) => (emoji.type || 'emoji') === 'emoji' && emoji.isCustom && !standardEmoji(emoji.name) && emoji.name.toLowerCase().startsWith(query));
+		emojiSuggestions = [...standard, ...custom].slice(0, 12);
 		emojiSuggestionSelectedIndex = 0;
 		showEmojiSuggestions = emojiSuggestions.length > 0;
 	}
@@ -418,16 +459,21 @@ import type { MediaAlbum } from '$lib/api';
 		const emoji = emojiSuggestions[index];
 		if (!match || !emoji) return;
 		const start = caret - match[0].length + match[1].length;
-		messageInput = `${messageInput.slice(0, start)}:${emoji.name}: ${messageInput.slice(caret)}`;
+		const put = `${standardEmoji(emoji.name) ?? `:${emoji.name}:`} `;
+		const next = `${messageInput.slice(0, start)}${put}${messageInput.slice(caret)}`;
+		composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
+		messageInput = next;
+		previousComposerInput = messageInput;
 		showEmojiSuggestions = false;
 		await tick();
 		textareaElement?.focus();
-		textareaElement?.setSelectionRange(start + emoji.name.length + 3, start + emoji.name.length + 3);
+		textareaElement?.setSelectionRange(start + put.length, start + put.length);
 	}
 	async function applyMentionSuggestion(index: number) {
 		if (!textareaElement || index < 0 || index >= mentionSuggestions.length || mentionTokenStart < 0) return;
 		const caret = textareaElement.selectionStart ?? messageInput.length;
-		const applied = applyMentionToInput(messageInput, composerEntities, mentionSuggestions[index], mentionTokenStart, caret);
+		const chosen = mentionSuggestions[index];
+		const applied = applyMentionToInput(messageInput, composerEntities, chosen, mentionTokenStart, caret);
 		messageInput = applied.input;
 		composerEntities = applied.entities;
 		previousComposerInput = messageInput;
@@ -436,6 +482,8 @@ import type { MediaAlbum } from '$lib/api';
 		await tick();
 		textareaElement.focus();
 		textareaElement.setSelectionRange(applied.cursor, applied.cursor);
+		// The menu's row leads to the list it names.
+		if (chosen.kind === 'reference_menu') handleInputChange();
 	}
 	function handleKeyDown(e: KeyboardEvent) {
 		if (showEmojiSuggestions) {
@@ -681,7 +729,8 @@ import type { MediaAlbum } from '$lib/api';
 		} catch {
 			// best-effort; recency memory must never block inserting the emoji
 		}
-		const token = `:${emoji.name}:`;
+		// A standard emoji goes in as itself, so everybody sees it, also where its picture is missing.
+		const token = (emoji.isCustom || emoji.type === 'sticker' ? undefined : standardEmoji(emoji.name)) ?? `:${emoji.name}:`;
 		const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput);
 		const next = needsSpace ? `${messageInput} ${token}` : `${messageInput}${token}`;
 		composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
@@ -902,7 +951,7 @@ import type { MediaAlbum } from '$lib/api';
 		{#if showMentionSuggestions && mentionSuggestions.length > 0}<MentionSuggestions suggestions={mentionSuggestions} selectedIndex={mentionSelectedIndex} bind:container={mentionMenuContainer} onApply={applyMentionSuggestion} />{/if}
 		{#if showEmojiSuggestions}<EmojiSuggestions suggestions={emojiSuggestions} selectedIndex={emojiSuggestionSelectedIndex} onApply={applyEmojiSuggestion} />{/if}
 		<EditReplyStatus {editingMessage} {replyingTo} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
-		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} onUploadSelectedFiles={uploadSelectedFiles} />{/if}
+		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
 		<div class="composer__sending" class:composer__sending--landing={$arrival.stage === 'landing'} style:height={$arrival.stage === 'landing' ? `${$arrival.height}px` : null} bind:this={sendingBox}>
 			{#if $arrival.views && $arrival.stage !== 'idle'}
 				{@const Pictures = $arrival.views.Row}
@@ -961,7 +1010,7 @@ import type { MediaAlbum } from '$lib/api';
 						><Icon name="smile" /></button>
 					</Tooltip>
 				{/if}
-				<Tooltip text={sendLabel} shortcut={sendReady && selectedFiles.length === 0 ? 'Enter' : undefined}>
+				<Tooltip text={sendLabel} shortcut={sendReady ? 'Enter' : undefined}>
 					<button
 						type="button"
 						class="w-ibtn composer__send"

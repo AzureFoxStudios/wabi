@@ -60,6 +60,9 @@ COPY --from=frontend-builder /app/build ./frontend/build
 # quick start works everywhere.
 ARG WABI_SOURCE_REVISION
 ENV WABI_SOURCE_REVISION=${WABI_SOURCE_REVISION}
+# 3 is what a Cargo release uses anyway. Only the install check of a pull
+# request passes 0: it tests this recipe, and nobody keeps the image.
+ARG CARGO_PROFILE_RELEASE_OPT_LEVEL=3
 RUN cargo build --locked --release -p wabi-server \
  && cp target/release/wabi-server /wabi-server
 

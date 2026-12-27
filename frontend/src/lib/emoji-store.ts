@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import type { Emoji } from './socket-types';
 import { resolveServerAssetUrl } from './serverAssetUrl';
+import { standardNames } from './emojiShortcodes';
 
 export const emojis = writable<Emoji[]>([]);
 
@@ -67,7 +68,8 @@ const SEARCH_ALIASES: Record<string, string[]> = {
 };
 
 export function getEmojiSearchTerms(emoji: Emoji): string[] {
-	const base = [emoji.name, emoji.displayName || '', emoji.category || ''];
+	const standard = emoji.isCustom || (emoji.type || 'emoji') !== 'emoji' ? [] : standardNames(emoji.id);
+	const base = [emoji.name, emoji.displayName || '', emoji.category || '', ...standard];
 	const normalized = base.map((term) => term.toLowerCase().replace(/[_-]+/g, ' '));
 	const aliases = normalized.flatMap((term) => [term, ...term.split(/\s+/)])
 		.flatMap((term) => SEARCH_ALIASES[term] || []);

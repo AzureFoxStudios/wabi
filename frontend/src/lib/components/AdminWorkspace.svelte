@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { _ } from '$lib/i18n';
+	import { dmRefusalKey } from '$lib/guestAccount';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
@@ -57,6 +59,7 @@
 	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
+	import AiLimitsPanel from './admin/AiLimitsPanel.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import MemberAiRequestsPanel from './admin/MemberAiRequestsPanel.svelte';
@@ -137,7 +140,7 @@
 		join: joinChannel,
 		openNotes: () => layoutStore.openNotes(),
 		leaveAdmin: () => layoutStore.setCenterPanelView('chat'),
-		changed: ({ pendingUserId, error }) => { messagePendingUserId = pendingUserId; messageActionError = error; }
+		changed: ({ pendingUserId, error }) => { messagePendingUserId = pendingUserId; const refusal = dmRefusalKey(error); messageActionError = refusal ? $_(refusal) : error; }
 	});
 	let roleBusyUserIds: number[] = $state([]);
 	let roleActionError = $state('');
@@ -945,6 +948,7 @@
 {:else if section === 'ai'}
 	{#if canManageRoles}
 		<BotKeysAfterHandover />
+		<AiLimitsPanel />
 		<ServerAiPanel />
 		<BotsPausedRow />
 		<MemberAiRequestsPanel />

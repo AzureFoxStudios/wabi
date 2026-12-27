@@ -369,8 +369,8 @@ async fn made_note(w: &World, notes: &str, who: &str) {
     w.call(Method::POST, notes, who, json!({"content": json!({"title": "T", "text": "First"}).to_string()})).await;
 }
 
-/// While AIs wait for a person in a thread, none of them goes on by changing what
-/// it wrote before. It can still take something back.
+/// While AIs wait for a person in a thread, none of them goes on in what it wrote
+/// before, but for its newest post there. It can still take something back.
 #[tokio::test]
 async fn an_ai_that_waits_does_not_go_on_in_its_earlier_posts() {
     let w = world().await;
@@ -383,11 +383,9 @@ async fn an_ai_that_waits_does_not_go_on_in_its_earlier_posts() {
     let at = |post: &str| format!("/forum/{forum}/threads/{t}/posts/{post}");
     assert_eq!(w.call(Method::PUT, &at(&first), &bot.key, json!({"body": "Better"})).await.0, 200);
     let second = id(&post(&w, &forum, &t, &bot.key).await.1);
-    for own in [&first, &second] {
-        let (status, why) = w.call(Method::PUT, &at(own), &bot.key, json!({"body": "And another thing"})).await;
-        assert_eq!(status, 403, "{why}");
-        assert!(why["error"].as_str().unwrap().starts_with(WAIT), "{why}");
-    }
+    let (status, why) = w.call(Method::PUT, &at(&first), &bot.key, json!({"body": "And another thing"})).await;
+    assert_eq!(status, 403, "{why}");
+    assert!(why["error"].as_str().unwrap().starts_with(WAIT), "{why}");
     assert_eq!(w.state.wdb.get_forum_post(&forum, &t, &first).await.unwrap().unwrap().body, "Better");
     assert_eq!(w.call(Method::DELETE, &at(&second), &bot.key, json!({})).await.0, 200);
     let mine = id(&post(&w, &forum, &t, &milo).await.1);
@@ -404,6 +402,95 @@ async fn an_ai_that_waits_does_not_go_on_in_its_earlier_posts() {
     assert_eq!(status, 200, "{why}");
     assert_eq!(w.call(Method::PUT, &at(&t), &bot.key, sorted("Other words")).await.0, 403);
     assert_eq!(w.call(Method::PUT, &at(&mine), &milo, json!({"body": "Edited"})).await.0, 200);
+}
+
+/// A list of what is done, kept up to date in one post, goes on while AIs wait.
+#[tokio::test]
+async fn an_ai_that_waits_keeps_its_newest_post_up_to_date() {
+    let w = world().await;
+    let forum = w.room("Forum", ChannelKind::Forum, &[w.milo]).await;
+    let (a, b) = (w.bot("a", &[&forum]).await, w.bot("b", &[&forum]).await);
+    w.limits(2, 600).await;
+    let t = id(&thread(&w, &forum, &a.key).await.1);
+    let status = id(&post(&w, &forum, &t, &b.key).await.1);
+    assert_eq!(post(&w, &forum, &t, &b.key).await.0, 403);
+    let at = |post: &str| format!("/forum/{forum}/threads/{t}/posts/{post}");
+    for (post, bot) in [(&t, &a), (&status, &b), (&t, &a)] {
+        let (code, why) = w.call(Method::PUT, &at(post), &bot.key, json!({"body": "Two of three done"})).await;
+        assert_eq!(code, 200, "{why}");
+    }
+    assert_eq!(w.call(Method::PUT, &at(&status), &a.key, json!({"body": "Mine now"})).await.0, 403, "somebody else's");
+    assert_eq!(posts(&w, &forum, &t).await, 2);
+    // Each change is one of its writes.
+    w.limits(2, 2).await;
+    w.state.bot_write_budget.pass_a_minute_for_tests();
+    for code in [200, 200, 429] {
+        assert_eq!(w.call(Method::PUT, &at(&t), &a.key, json!({"body": "Done"})).await.0, code);
+    }
+}
+
+/// In a forum that mostly bots write in, a member who answers in any thread is there.
+#[tokio::test]
+async fn a_members_reply_in_any_thread_ends_the_wait_for_new_threads() {
+    let w = world().await;
+    let forum = w.room("News", ChannelKind::Forum, &[w.milo]).await;
+    let elsewhere = w.room("Elsewhere", ChannelKind::Forum, &[w.milo]).await;
+    let bot = w.bot("news", &[&forum]).await;
+    let (milo, guest) = (w.person(w.milo), w.guest("Guest_z", &forum).await);
+    w.limits(2, 600).await;
+    let t = id(&thread(&w, &forum, &bot.key).await.1);
+    // A bot's own replies are no new threads, and end nothing.
+    assert_eq!(post(&w, &forum, &t, &bot.key).await.0, 200);
+    assert_eq!(thread(&w, &forum, &bot.key).await.0, 200);
+    assert_eq!(thread(&w, &forum, &bot.key).await.0, 403);
+    w.state.wdb.create_forum_post(&forum, &t, "Hello", guest, None).await.unwrap();
+    let other = id(&thread(&w, &elsewhere, &milo).await.1);
+    assert_eq!(post(&w, &elsewhere, &other, &milo).await.0, 200);
+    let (status, why) = thread(&w, &forum, &bot.key).await;
+    assert!(status == 403 && why["error"].as_str().unwrap().starts_with(WAIT), "{why}");
+    let reply = id(&post(&w, &forum, &t, &milo).await.1);
+    // Taken back, it was still said.
+    assert_eq!(w.call(Method::DELETE, &format!("/forum/{forum}/threads/{t}/posts/{reply}"), &milo, json!({})).await.0, 200);
+    for code in [200, 200, 403] {
+        assert_eq!(thread(&w, &forum, &bot.key).await.0, code);
+    }
+}
+
+/// The owner let one bot write in one room without being called. It does not wait
+/// there, and its limits a minute and an hour hold.
+#[tokio::test]
+async fn a_bot_that_may_post_uncalled_does_not_wait_in_that_forum() {
+    let w = world().await;
+    let forum = w.room("News", ChannelKind::Forum, &[w.milo]).await;
+    let other = w.room("Other", ChannelKind::Forum, &[w.milo]).await;
+    let (news, plain) = (w.bot("news", &[&forum, &other]).await, w.bot("plain", &[&forum]).await);
+    w.limits(1, 600).await;
+    let allow = |allow: bool| { let w = &w; let body = json!({"botUserId": news.id, "channelId": forum, "allow": allow}); async move {
+        assert_eq!(w.call(Method::POST, "/bot/unprompted", &w.person(w.owner), body).await.0, 200);
+    }};
+    allow(true).await;
+    let mut t = String::new();
+    for _ in 0..3 {
+        let (status, made) = thread(&w, &forum, &news.key).await;
+        assert_eq!(status, 200, "{made}");
+        t = id(&made);
+        assert_eq!(post(&w, &forum, &t, &news.key).await.0, 200);
+    }
+    // Its posts count for the others, and the permission is for that room only.
+    assert_eq!(thread(&w, &forum, &plain.key).await.0, 403);
+    assert_eq!(post(&w, &forum, &t, &plain.key).await.0, 403);
+    assert_eq!(thread(&w, &other, &news.key).await.0, 200);
+    assert_eq!(thread(&w, &other, &news.key).await.0, 403);
+    w.limits(1, 2).await;
+    w.state.bot_write_budget.pass_a_minute_for_tests();
+    for code in [200, 200, 429] {
+        assert_eq!(thread(&w, &forum, &news.key).await.0, code);
+    }
+    w.state.bot_write_budget.pass_a_minute_for_tests();
+    let long = json!({"title": "T", "body": "a".repeat(200_001)});
+    assert_eq!(w.call(Method::POST, &format!("/forum/{forum}/threads"), &news.key, long).await.0, 400);
+    allow(false).await;
+    assert_eq!(thread(&w, &forum, &news.key).await.0, 403);
 }
 
 /// Incident reports share the limit of their room, and so do files. Files without a room

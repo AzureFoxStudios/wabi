@@ -18,15 +18,17 @@ The rest of this page is for a single test, a small disk and reading a failure.
 
 | Job | Runs |
 |---|---|
-| `test` | `python3 scripts/check-runtime-files.py`; `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`; `npm ci` in `frontend/`; `bun test --isolate src/lib`; `bun run check`; `STATIC_BUILD=1 npm run build` (+ `test -f build/index.html`); `cargo check --workspace`; `cargo test --workspace`; then backup/restore and retention smokes (`scripts/authority-backup-restore-smoke.mjs`, `scripts/authority-retention-smoke.mjs`) against `target/debug/wabi-server` |
+| `scripts` | `python3 scripts/check-runtime-files.py`; `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (needs `pwsh`) |
+| `test` | `npm ci` in `frontend/`; `STATIC_BUILD=1 npm run build` (+ `test -f build/index.html`); `cargo test --locked --workspace`; then backup/restore, retention and restart smokes (`scripts/authority-backup-restore-smoke.mjs`, `scripts/authority-retention-smoke.mjs`, `scripts/authority-message-restart-smoke.mjs`) against the `target/debug/wabi-server` those tests built |
 | `features-full` | frontend static build, `cargo check --locked -p wabi-server --features full`, `cargo test --locked -p wabi-server --features wabi-lore --lib -- lore`, and each `core/crates/wabi-server/tests/lore_*.rs` plus `wabi_sync_contract.rs` with `--features wabi-lore --test <name>` (they are `#![cfg(feature = "wabi-lore")]`, so the workspace run compiles them to nothing) |
 | `power-loss` | `cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored`, then `cargo test --locked -p wabidb --features test-harness --lib` (crash-injection tests are `#[ignore]` and need the feature; no other job runs them) |
 | `container-install` | Docker image build + `scripts/authority-compose-smoke.mjs` |
 | `supply-chain` | `scripts/security/*` pin, lifecycle-script and audit gates |
 
 `.github/workflows/build.yml` adds `build-server` (static frontend build,
-`cargo test --locked --workspace`, release build, a `GET /` smoke on port 3199,
-retention and desktop-host smokes) and `frontend-checks` (`npm ci`,
+release build, a `GET /` smoke on port 3199, retention and desktop-host smokes;
+for a release tag or a run by hand also `cargo test --locked --workspace`, which
+`ci.yml` runs for everything else) and `frontend-checks` (`npm ci`,
 `bun test --isolate src/lib`, a `TZ=America/New_York` calendar test, static
 build, `scripts/pwa-production-smoke.mjs` under `xvfb-run`). `core-browser-smokes.yml`
 runs the core browser smokes by name and every other browser check through
@@ -111,7 +113,8 @@ bun run check                 # svelte-kit sync && svelte-check
   `READER_CHROMIUM_PATH`): check the script header.
   `node scripts/run-browser-checks.mjs [name …]` (from `frontend/`)
   sets them all, gives each script its own display, runs a few at a time and
-  prints a failing script's output; `--list` shows what it runs and what it leaves out and why. It needs
+  prints a failing script's output; `--list` shows what it runs and what it leaves out and why, and
+  `--part 2/4` runs one of the four parts that CI shares out over machines. It needs
   `target/debug/wabi-server` (or `WABI_SMOKE_SERVER_BINARY`) with the static
   frontend embedded, both built with the same `WABI_SOURCE_REVISION`.
 

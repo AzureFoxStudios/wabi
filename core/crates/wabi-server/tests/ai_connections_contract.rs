@@ -760,9 +760,10 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 28);
         for tool in tools {
-            assert!(["list_rooms", "message_my_person", "read_my_private_chat"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            // The Gallery tools have their own tests, at `gallery`.
+            assert!(["list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
     }
@@ -829,6 +830,42 @@ async fn a_whole_server_connection_is_a_separate_choice_of_the_owner() {
     let (status, seen) = w.json(Method::GET, path, &owner, json!(null)).await;
     assert_eq!((status, &seen["connections"][0]["id"], &seen["connections"][0]["botName"]), (StatusCode::OK, &json!(id), &json!("codex")));
     assert_eq!(w.json(Method::GET, path, &token(&w.state, w.member, false, false), json!(null)).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_named_connection_is_an_ai_of_its_own_and_leaves_the_first_alone() {
+    let w = world().await;
+    let make = |name: Value| {
+        let mut ask = json!({"app": "chatgpt", "origin": ORIGIN});
+        if !name.is_null() { ask["name"] = name; }
+        w.proven(Method::POST, "/api/ai-connections/server", ask)
+    };
+    let first = make(Value::Null).await.1;
+    let (_, tokens) = w.sign_in(first["id"].as_str().unwrap()).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let (status, named) = make(json!("@Rosie")).await;
+    assert_eq!(status, StatusCode::OK, "{named}");
+    assert_ne!((&named["id"], &named["botUserId"]), (&first["id"], &first["botUserId"]));
+    let bot = named["botUserId"].as_u64().unwrap();
+    assert_eq!(w.state.wdb.get_user(bot).await.unwrap().unwrap().username, "Rosie");
+    // Asked again, each request gives its own one, and nobody is signed out.
+    assert_eq!(make(Value::Null).await.1["id"], first["id"]);
+    assert_eq!(make(json!("rosie")).await.1["id"], named["id"]);
+    assert_eq!(w.rpc(first["id"].as_str().unwrap(), access, "ping", json!({})).await.0, StatusCode::OK);
+    let owner = token(&w.state, w.owner, false, false);
+    let listed = w.json(Method::GET, "/api/ai-connections/server", &owner, json!(null)).await.1;
+    assert_eq!(listed["connections"].as_array().unwrap().len(), 2);
+    // A person's name, another app's AI and an empty name are refused, and nothing is lost.
+    w.state.wdb.create_user("Someone", Some("someone"), "x").await.unwrap();
+    assert_eq!(make(json!("someone")).await.0, StatusCode::CONFLICT);
+    assert!(make(json!(" ")).await.0.is_client_error());
+    let other = w.proven(Method::POST, "/api/ai-connections/server", json!({"app": "codex", "origin": ORIGIN, "name": "Rosie"})).await;
+    assert_eq!(other.0, StatusCode::CONFLICT);
+    // The first one stopped: a new one takes its place, and the named one stays.
+    w.state.bot_registry.disable(first["botUserId"].as_u64().unwrap()).await.unwrap();
+    let again = make(Value::Null).await.1;
+    assert!(again["id"] != first["id"] && again["id"] != named["id"], "{again}");
+    assert_eq!(make(json!("Rosie")).await.1["id"], named["id"]);
 }
 
 #[tokio::test]
@@ -900,7 +937,8 @@ async fn an_ai_moves_between_the_rooms_with_one_sign_in() {
 #[tokio::test]
 async fn a_bot_speaks_in_chat_only_when_a_person_calls_it() {
     let r = rooms().await;
-    let plain = r.w.say(&r.chat, r.w.member, "nothing for you here").await;
+    // Not from the member: their last message called the bot, so theirs would follow it.
+    let plain = r.w.say(&r.chat, r.w.owner, "nothing for you here").await;
     let elsewhere = r.w.room("Attic", ChannelKind::Text, &[r.w.owner, r.w.member]).await;
     let other = r.w.say(&elsewhere, r.w.member, "@codex hello").await;
     for (message, why) in [(&plain, "@-mention"), (&other, "not in this channel"), (&"none".to_string(), "not in this channel")] {
@@ -927,6 +965,28 @@ async fn a_bot_speaks_in_chat_only_when_a_person_calls_it() {
     let (status, _) = r.w.json(Method::POST, "/api/bot/unprompted", &owner, json!({"botUserId": r.bot, "channelId": r.chat, "allow": true})).await;
     assert_eq!(status, StatusCode::OK);
     r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": plain, "text": "Hi"})).await;
+}
+
+/// After a call the same person goes on without one, in that room, until they call somebody else.
+#[tokio::test]
+async fn a_person_who_called_the_bot_goes_on_without_calling_again() {
+    let r = rooms().await;
+    let answer = |room: &str, message: &str| json!({"roomId": room, "messageId": message, "text": "Soup"});
+    let next = r.w.say(&r.chat, r.w.member, "and tomorrow?").await;
+    let other_person = r.w.say(&r.chat, r.w.owner, "I would like cake").await;
+    r.tool("reply_in_chat", answer(&r.chat, &next)).await;
+    // The bot's own answer in between changes nothing.
+    let later = r.w.say(&r.chat, r.w.member, "with bread?").await;
+    r.tool("reply_in_chat", answer(&r.chat, &later)).await;
+    assert!(r.refused("reply_in_chat", &answer(&r.chat, &other_person)).await.contains("@-mention"));
+
+    let to_another = r.w.say(&r.chat, r.w.member, "@chatgpt what do you say?").await;
+    let after = r.w.say(&r.chat, r.w.member, "go on").await;
+    for message in [&to_another, &after] {
+        assert!(r.refused("reply_in_chat", &answer(&r.chat, message)).await.contains("@-mention"));
+    }
+    // What was said while the bot was called can still be answered.
+    r.tool("reply_in_chat", answer(&r.chat, &later)).await;
 }
 
 /// The overlap: open to the bot and open to the member. Everything else is one answer.
@@ -1088,6 +1148,10 @@ async fn pausing_all_bots_stops_every_tool_of_a_whole_server_ai() {
     calls.push(("list_cards", json!({"roomId": "ch_999999"})));
     calls.push(("list_rooms", json!({"limit": 999})));
     calls.push(("no_such_tool", json!({})));
+    calls.push(("read_usage_limits", json!({})));
+    calls.push(("list_coding_sessions", json!({})));
+    calls.push(("send_to_coding_session", json!({})));
+    calls.push(("sync_computer", json!({})));
     r.w.pause(true).await;
     for (name, args) in &calls {
         let said = r.refused(name, args).await;
@@ -1879,4 +1943,291 @@ async fn a_missing_settings_file_ends_no_sign_in_of_an_ai_app() {
     assert_eq!(w.rpc(&id, &access, "ping", json!({})).await.0, StatusCode::OK);
     let (status, said) = w.renew(&id, &client, &refresh).await;
     assert_eq!(status, StatusCode::OK, "the member has to allow the app again: {said}");
+}
+
+// ── Pictures in a Gallery ───────────────────────────────────────────────────
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n a picture of beans";
+
+/// A Gallery the AI and its member are both in.
+async fn gallery(r: &Rooms) -> String {
+    let room = r.w.room("Bean pictures", ChannelKind::Gallery, &[r.w.owner, r.w.member]).await;
+    r.w.room_access(r.bot, &room, true).await;
+    room
+}
+
+fn picture(room: &str, size: usize) -> Value {
+    json!({"roomId": room, "fileName": "beans.png", "fileSize": size, "mimeType": "image/png"})
+}
+
+/// Sends bytes as an AI does: with the upload token and nothing else.
+async fn put(w: &World, receipt: &Value, offset: usize, bytes: &[u8]) -> (StatusCode, Value) {
+    let url = format!("{}{offset}", receipt["chunkUrl"].as_str().unwrap());
+    let path = url.strip_prefix(ORIGIN).expect("the server's own address");
+    let mut request = Request::builder().method(Method::PUT).uri(path)
+        .header("content-type", "application/octet-stream")
+        .header("x-upload-token", receipt["uploadToken"].as_str().unwrap())
+        .body(Body::from(bytes.to_vec())).unwrap();
+    request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 9, 0, 1], 9))));
+    let response = w.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn publish(room: &str, receipt: &Value) -> Value {
+    json!({"roomId": room, "uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"], "caption": "First harvest"})
+}
+
+#[tokio::test]
+async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    assert_eq!(r.tool("list_gallery", json!({"roomId": room})).await["total"], 0);
+
+    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    // In two parts, the second where the first ended.
+    let (status, first) = put(&r.w, &receipt, 0, &PNG[..20]).await;
+    assert_eq!((status, &first["uploadedBytes"]), (StatusCode::OK, &json!(20)), "{first}");
+    assert!(r.refused("publish_gallery_image", &publish(&room, &receipt)).await.len() > 5, "half a picture");
+    assert_eq!(put(&r.w, &receipt, 20, &PNG[20..]).await.0, StatusCode::OK);
+    let done = r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+    assert_eq!(done["item"]["caption"], "First harvest", "{done}");
+
+    // What the Gallery page asks for, as the member: the album, its item, the file.
+    let member = token(&r.w.state, r.w.member, false, false);
+    let (status, albums) = r.w.json(Method::GET, &format!("/api/albums?scopeType=channel&scopeId={room}"), &member, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{albums}");
+    assert_eq!(albums["albums"].as_array().unwrap().len(), 1, "{albums}");
+    let (status, items) = r.w.json(Method::GET, &format!("/api/albums/{}/items", done["albumId"].as_str().unwrap()), &member, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{items}");
+    assert_eq!(items["items"][0]["attachment_name"], "beans.png", "{items}");
+    let file = items["items"][0]["attachment_url"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    assert_eq!(std::fs::read(std::path::Path::new(&r.w.state.config.uploads_dir).join(file)).unwrap(), PNG);
+
+    // The AI sees it too, and a second picture goes in the same album.
+    let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
+    assert_eq!((&listed["total"], &listed["items"][0]["fileName"]), (&json!(1), &json!("beans.png")), "{listed}");
+    let next = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    assert_eq!(put(&r.w, &next, 0, PNG).await.0, StatusCode::OK);
+    assert_eq!(r.tool("publish_gallery_image", publish(&room, &next)).await["albumId"], done["albumId"]);
+    // One upload is one picture.
+    r.refused("publish_gallery_image", &publish(&room, &next)).await;
+    assert_eq!(r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await["total"], 2);
+}
+
+/// A project holds its own forum and gallery beside its cards and wiki.
+#[tokio::test]
+async fn a_project_has_a_forum_and_a_gallery_of_its_own() {
+    let r = rooms().await;
+    let room = r.w.project.clone();
+    let thread = r.tool("create_thread", json!({"roomId": room, "title": "Which beans?", "body": "Runner or broad"})).await;
+    let threads = r.tool("list_threads", json!({"roomId": room})).await;
+    assert!(threads["items"].as_array().unwrap().iter().any(|item| item["threadId"] == thread["threadId"]), "{threads}");
+    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    r.tool("publish_gallery_image", json!({"roomId": room, "uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]})).await;
+    assert_eq!(r.tool("list_gallery", json!({"roomId": room})).await["total"], 1);
+}
+
+#[tokio::test]
+async fn what_does_not_belong_in_a_gallery_stays_out() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let other = r.w.room("Other pictures", ChannelKind::Gallery, &[r.w.owner, r.w.member]).await;
+    r.w.room_access(r.bot, &other, true).await;
+    let closed = r.w.room("Closed pictures", ChannelKind::Gallery, &[r.w.owner, r.w.member]).await;
+
+    for (name, args) in [("prepare_gallery_image", picture(&r.chat, PNG.len())), ("list_gallery", json!({"roomId": r.chat}))] {
+        assert!(r.refused(name, &args).await.contains("kind gallery"), "{name}");
+    }
+    assert_eq!(r.refused("prepare_gallery_image", &picture(&closed, PNG.len())).await, NOT_OPEN);
+    for (key, value) in [("mimeType", json!("image/svg+xml")), ("mimeType", json!("text/html")), ("fileName", json!("../beans.png")), ("fileSize", json!(10_485_761))] {
+        let mut args = picture(&room, PNG.len());
+        args[key] = value.clone();
+        r.refused("prepare_gallery_image", &args).await;
+    }
+    // A page that says it is a picture.
+    let page = b"<html><script>beans()</script></html>";
+    let receipt = r.tool("prepare_gallery_image", picture(&room, page.len())).await;
+    assert_eq!(put(&r.w, &receipt, 0, page).await.0, StatusCode::OK);
+    assert!(r.refused("publish_gallery_image", &publish(&room, &receipt)).await.contains("does not match"));
+    // A wrong token, and an upload made for another room.
+    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    let mut wrong = receipt.clone();
+    wrong["uploadToken"] = json!("nonsense");
+    assert_ne!(put(&r.w, &wrong, 0, PNG).await.0, StatusCode::OK);
+    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    r.refused("publish_gallery_image", &publish(&room, &wrong)).await;
+    r.refused("publish_gallery_image", &publish(&other, &receipt)).await;
+    // Another member with the same invite, so the same bot, cannot publish it.
+    for place in [&room, &r.w.project] {
+        r.w.state.wdb.add_channel_member(place, r.w.outsider, MemberRole::Member).await.unwrap();
+    }
+    let (_, tokens) = r.w.sign_in_as(&r.id, r.w.outsider).await;
+    let said = r.w.refused(&r.id, tokens["access_token"].as_str().unwrap(), "publish_gallery_image", publish(&room, &receipt)).await;
+    assert!(said.contains("not found"), "{said}");
+    for place in [&room, &other] {
+        assert_eq!(r.tool("list_gallery", json!({"roomId": place})).await["total"], 0);
+    }
+    r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+}
+
+/// The write limit of the room holds for pictures. A picture it stops is not lost: the
+/// same call works a minute later, and the Gallery names the AI that added it.
+#[tokio::test]
+async fn a_picture_that_meets_the_write_limit_goes_in_a_minute_later() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let limit = async |writes: u32| {
+        let body = json!({"forumWaitAfter": 10, "writesPerMinutePerRoom": writes});
+        assert_eq!(r.w.json(Method::POST, "/api/admin/policies/bot_surface_limits", &owner, body).await.0, StatusCode::OK);
+        r.w.state.bot_write_budget.pass_a_minute_for_tests();
+    };
+    limit(1).await;
+    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    for _ in 0..2 {
+        assert!(r.refused("publish_gallery_image", &publish(&room, &receipt)).await.contains("write limit in this room"));
+    }
+    assert!(r.refused("prepare_gallery_image", &picture(&room, PNG.len())).await.contains("write limit in this room"));
+    // The album is new, so this one takes two.
+    limit(2).await;
+    let done = r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+    let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
+    assert_eq!((&listed["total"], &listed["items"][0]["addedBy"]), (&json!(1), &json!(r.bot)), "{listed}");
+}
+
+#[tokio::test]
+async fn whatever_stops_an_ai_stops_its_pictures() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    let writes = [("prepare_gallery_image", picture(&room, PNG.len())), ("publish_gallery_image", publish(&room, &receipt))];
+
+    let list = r.w.state.get_blacklist().await.unwrap();
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    list.restrict_channel(&room, r.w.member as i64, "cool off", Some(later)).await.unwrap();
+    for (name, args) in &writes {
+        assert!(r.refused(name, args).await.contains("timed out"), "{name}");
+    }
+    list.remove_channel_restriction(&room, r.w.member as i64, true).await.unwrap();
+
+    r.w.pause(true).await;
+    for (name, args) in writes.iter().chain([&("list_gallery", json!({"roomId": room}))]) {
+        assert!(r.refused(name, args).await.contains("Bots are paused"), "{name}");
+    }
+    r.w.pause(false).await;
+
+    r.w.room_access(r.bot, &room, false).await;
+    for (name, args) in &writes {
+        assert_eq!(r.refused(name, args).await, NOT_OPEN, "{name}");
+    }
+    r.w.room_access(r.bot, &room, true).await;
+    r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+}
+
+// ── Coding sessions on the member's own computer ────────────────────────────
+
+fn computer(updates: Value) -> Value {
+    json!({"report": {
+        "computerId": "laptop", "projects": [{"projectId": "p1", "title": "Garden app"}],
+        "sessions": [{"sessionId": "mcp:launch:1", "title": "Beans (GPT)", "projectId": "p1", "status": "completed", "model": "gpt", "link": "https://app.t3.codes/threads/e/1", "waitingForPerson": false, "updatedAt": "2026-12-26T08:00:00Z"}],
+        "limits": [{"provider": "codex", "checkedAtMillis": 1, "windows": [{"id": "weekly", "windowMinutes": 10080, "usedPercent": 22, "resetsAtMillis": 4_000_000_000_000_i64}]}],
+        "updates": updates,
+    }})
+}
+
+/// `rooms()` with a second connection of the same member: the bridge on their computer.
+async fn with_bridge() -> (Rooms, String, String) {
+    let r = rooms().await;
+    let (id, bot) = r.w.server_connection_of("other").await;
+    r.w.room_access(bot, &r.forum, true).await;
+    let (_, tokens) = r.w.sign_in(&id).await;
+    (r, id, tokens["access_token"].as_str().unwrap().to_owned())
+}
+
+async fn asks(r: &Rooms, author: u64) -> String {
+    let thread = r.thread["threadId"].as_str().unwrap();
+    r.w.state.wdb.create_forum_post(&r.forum, thread, "Please let GPT look at the beans", author, None).await.unwrap()
+}
+
+fn order(r: &Rooms, post: &str) -> Value {
+    json!({"operationId": uuid::Uuid::new_v4().to_string(), "sessionId": "mcp:launch:1", "instructions": "Look at the beans", "roomId": r.forum, "threadId": r.thread["threadId"], "postId": post})
+}
+
+#[tokio::test]
+async fn an_order_goes_from_one_ai_to_the_members_computer_and_its_outcome_comes_back() {
+    let (r, id, access) = with_bridge().await;
+    let post = asks(&r, r.w.member).await;
+    assert!(r.refused("send_to_coding_session", &order(&r, &post)).await.contains("not connected"));
+    r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+    // The computer is told which of the member's AIs there are, by account, and not itself.
+    let known = r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["ais"].clone();
+    let caller = r.w.state.ai_connections.connection(&r.id).await.unwrap().bot_user_id;
+    assert_eq!(known, json!([{"id": caller, "name": "codex"}]));
+    let seen = r.tool("list_coding_sessions", json!({})).await;
+    assert_eq!((&seen["computerConnected"], &seen["sessions"][0]["title"], &seen["sessions"][0]["projectTitle"]), (&json!(true), &json!("Beans (GPT)"), &json!("Garden app")));
+    let limits = r.tool("read_usage_limits", json!({})).await;
+    assert_eq!(limits["providers"][0]["windows"][0]["leftPercent"], 78.0);
+
+    let sent = order(&r, &post);
+    let (answer, _) = tokio::join!(r.tool("send_to_coding_session", sent.clone()), async {
+        loop {
+            let got = r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+            if let Some(request) = got["requests"].get(0) {
+                assert_eq!((&request["kind"], &request["sessionId"], &request["askedBy"], &request["origin"]["threadId"]), (&json!("send"), &json!("mcp:launch:1"), &json!("codex"), &r.thread["threadId"]));
+                assert_eq!(request["askedById"], json!(caller));
+                assert!(request["origin"]["postText"].as_str().unwrap().contains("look at the beans"));
+                r.w.tool(&id, &access, "sync_computer", computer(json!([{"requestId": request["requestId"], "stage": "working", "sessionId": "mcp:launch:1", "link": "https://app.t3.codes/threads/e/1"}]))).await;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    });
+    assert_eq!((&answer["stage"], &answer["sessionId"], &answer["link"]), (&json!("working"), &json!("mcp:launch:1"), &json!("https://app.t3.codes/threads/e/1")));
+    r.w.tool(&id, &access, "sync_computer", computer(json!([{"requestId": sent["operationId"], "stage": "done", "sessionId": null, "link": null, "text": "They grow"}]))).await;
+    let done = r.tool("read_coding_request", json!({"requestId": sent["operationId"]})).await;
+    assert_eq!((&done["stage"], &done["text"]), (&json!("done"), &json!("They grow")));
+}
+
+#[tokio::test]
+async fn an_order_needs_a_fresh_post_of_the_member_themself() {
+    let (r, id, access) = with_bridge().await;
+    r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+    // Somebody else's words, the AI's own thread, and a post that is not there.
+    let others = asks(&r, r.w.owner).await;
+    for post in [others.as_str(), r.thread["threadId"].as_str().unwrap(), "post_99999"] {
+        assert!(r.refused("send_to_coding_session", &order(&r, post)).await.contains("wrote themselves"), "{post}");
+    }
+    let own = asks(&r, r.w.member).await;
+    let mut chat = order(&r, &own);
+    chat["roomId"] = json!(r.chat);
+    assert!(r.refused("send_to_coding_session", &chat).await.contains("wrote themselves"));
+    let mut start = order(&r, &own);
+    start.as_object_mut().unwrap().remove("sessionId");
+    start["projectId"] = json!("p2");
+    start["title"] = json!("Peas");
+    assert!(r.refused("start_coding_session", &start).await.contains("not approved"));
+    assert_eq!(r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["requests"], json!([]), "nothing reached the computer");
+}
+
+#[tokio::test]
+async fn only_the_members_own_ais_and_screen_see_their_computer() {
+    let (r, id, access) = with_bridge().await;
+    r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+    // The same invite, another person.
+    let (_, tokens) = r.w.sign_in_as(&r.id, r.w.owner).await;
+    let theirs = tokens["access_token"].as_str().unwrap();
+    assert_eq!(r.w.tool(&r.id, theirs, "read_usage_limits", json!({})).await["providers"], json!([]));
+    assert_eq!(r.w.tool(&r.id, theirs, "list_coding_sessions", json!({})).await["sessions"], json!([]));
+    for (who, count) in [(r.w.member, 1), (r.w.owner, 0)] {
+        let (status, seen) = r.w.json(Method::GET, "/api/ai-connections/limits", &token(&r.w.state, who, false, false), Value::Null).await;
+        assert_eq!((status, seen["providers"].as_array().unwrap().len()), (StatusCode::OK, count));
+    }
+    // An AI cannot pass for the computer, and is not offered the bridge's call.
+    assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("Only the bridge"));
+    assert!(!r.w.rpc(&id, &access, "tools/list", json!({})).await.1.to_string().contains("sync_computer"));
 }

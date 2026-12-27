@@ -351,6 +351,10 @@
       "announcement_staff_only": "Solo los moderadores y cargos superiores publican en este canal de anuncios. Puedes leer y reaccionar."
     },
     "mentions": {
+      "menu_w": "Páginas de la wiki",
+      "menu_f": "Hilos del foro",
+      "menu_g": "Imágenes de la galería",
+      "menu_c": "Archivos del proyecto",
       "kind_mention": "Mención",
       "kind_user": "Usuario"
     },
@@ -1209,6 +1213,8 @@
     "other_rooms": "Otras salas",
     "removed_by_moderator": "Un moderador te sacó de la sala de voz {room}.",
     "removed_by_moderator_unnamed": "Un moderador te sacó de la sala de voz.",
+    "ended_no_connection": "La llamada terminó: la conexión con el servidor no volvió.",
+    "ended_alone": "La llamada terminó: la aplicación de la otra persona ya no responde.",
     "listen": "Escuchar",
     "join": "Unirse",
     "joining": "Uniéndose…",
@@ -1259,6 +1265,7 @@
     "click_forward": "haz clic para traerlo al frente",
     "move_hint": "Las teclas de flecha mueven esta ventana. Mayús y las flechas cambian su tamaño.",
     "window": "Abrir en su propia ventana",
+    "files_left": "Los archivos que elegiste en la otra ventana no se movieron. Elígelos de nuevo aquí.",
     "window_failed": "No se pudo abrir la ventana. Si tu navegador la bloqueó, permite las ventanas emergentes de este sitio e inténtalo de nuevo.",
     "pin": "Fijar",
     "unpin": "Desfijar",
@@ -1643,6 +1650,12 @@
     "desktop_only_title": "Esta pizarra solo está disponible en la app de escritorio",
     "desktop_only_note": "El propietario de la pizarra desactivó la visualización web.",
     "view_only": "Solo lectura: se necesita la app de escritorio para editar esta pizarra",
+    "away": "Sin conexión",
+    "away_text": "Lo que dibujes se queda en esta pizarra y se guarda cuando vuelva la conexión. Hasta entonces, deja esta página abierta.",
+    "kept_both": "Dos versiones de lo mismo",
+    "kept_both_text": "{count, plural, one {Tú y otra persona cambiaron lo mismo mientras no tenías conexión. Las dos versiones están en la pizarra.} other {Tú y otra persona cambiaron las mismas # cosas mientras no tenías conexión. Las dos versiones están en la pizarra.}}",
+    "paint_held": "Lo que has pintado aún no se ha guardado",
+    "paint_held_text": "Los demás no lo ven. Hasta que se guarde, deja esta página abierta.",
     "no_channel_title": "Ningún canal seleccionado",
     "no_channel_desc": "Abre un canal y cambia a su pestaña de pizarra para empezar a dibujar juntos.",
     "canvas_label": "Lienzo de la pizarra",
@@ -2947,7 +2960,7 @@
     "files_added": "Los archivos se añaden al álbum elegido y se publican en el chat.",
     "name_shows": "Este nombre aparece en el chat y en la pestaña Álbumes.",
     "spoiler_channel": "Canal con spoilers",
-    "mark_spoiler_aria": "Marcar subidas como spoiler",
+    "remove_all": "Quitar todo",
     "pause_file": "Pausar {name}"
   },
   "profile_art": {
@@ -6553,7 +6566,6 @@
   },
   "chat_composer": {
     "send_cooldown": "El envío se ha pausado un momento. Tu mensaje sigue aquí.",
-    "send_selected_media": "Enviar los archivos seleccionados",
     "create_payment_request": "Crear solicitud de pago",
     "empty_after_processing": "El mensaje está vacío después de procesarlo.",
     "command_not_sent": "No se pudo enviar el comando. Inténtalo de nuevo.",
@@ -6610,6 +6622,7 @@
     "pending_failed": "No se pudo iniciar la conversación. No se envió nada. Inténtalo de nuevo en un momento.",
     "refused_guest": "Los invitados no pueden iniciar conversaciones privadas. Con una cuenta puedes escribir a las personas de aquí.",
     "refused_target": "Esta persona no puede recibir mensajes privados. Solo pueden los miembros registrados.",
+    "still_clearing": "Este chat todavía se está borrando. Inténtalo de nuevo en un momento.",
     "guest_text": "Las conversaciones privadas son para miembros registrados. Como invitado puedes participar en las salas.",
     "show": "Mostrar",
     "friends_requests_label": "{label}, {count} {noun} de amistad",
@@ -7030,6 +7043,7 @@
     "err_load": "No se pudieron cargar las conexiones de IA."
   },
   "pw": {
+    "settings": "Ajustes del proyecto",
     "channel_bar": "Título del canal y vistas",
     "aria": "Espacio de trabajo del proyecto",
     "choose": "Elegir proyecto",
@@ -7445,6 +7459,11 @@
     "estimate": "{hours} h · estimación humana",
     "aria_plan": "Plan compartido del proyecto",
     "refresh": "Actualizar tablero",
+    "one_new_card": "1 tarjeta nueva",
+    "new_cards": "{n} tarjetas nuevas",
+    "preview_card": "{title} · {column} · Creada por {name}",
+    "queue_keys": "Usa las flechas para recorrer las tarjetas, Intro para abrir, Esc para volver al tablero o Supr para ocultar la pila.",
+    "dismiss_queue": "Ocultar tarjetas nuevas",
     "new_card": "Nueva tarjeta",
     "on_board": "en el tablero",
     "percent_complete": "{p} % completado",
@@ -7833,6 +7852,8 @@
     "status_resolved": "resuelto",
     "status_dismissed": "descartado",
     "flagged_message": "Mensaje marcado",
+    "refused_post": "Mensaje rechazado",
+    "refused_no_copy": "El mensaje del bot fue rechazado, así que no está en el canal, y no se guardó ninguna copia.",
     "reported_message": "Mensaje informado",
     "by_author": "de",
     "safety_rule": "Regla de seguridad",
@@ -7974,6 +7995,10 @@
     "unreachable": "La ventana principal no respondió. Esta la necesita para mantener la sesión.",
     "try_again": "Reintentar",
     "close": "Cerrar ventana",
+    "close_title": "¿Cerrar esta ventana?",
+    "close_text": "Lo que escribiste aquí no se ha enviado y se perderá. Para conservarlo, devuelve el panel junto a la página.",
+    "kept_busy": "Este panel se queda aquí porque en la ventana principal se está escribiendo otra página de la wiki; guárdala o ciérrala primero.",
+    "kept_other_account": "Este panel se queda aquí porque la ventana principal no tiene la sesión iniciada con la misma cuenta.",
     "no_permission": "Este panel no está disponible para tu cuenta.",
     "stopped_title": "Esta ventana se ha detenido"
   },
@@ -8609,6 +8634,7 @@
     "session_ended": "Tu sesión en este servidor ha terminado. No se envió nada.",
     "not_sent": "No se pudo enviar el informe",
     "server_rejected": "El servidor no lo aceptó. Inténtalo de nuevo o avisa directamente a un moderador.",
+    "too_many_open": "Has enviado muchos informes que el personal aún no ha cerrado. Espera a que atienda algunos o avisa directamente a un moderador.",
     "unreachable": "No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
     "reason_spam": "Spam",
     "reason_harassment": "Acoso",
@@ -8627,7 +8653,7 @@
     "unreadable": "Este dispositivo no pudo descifrar este mensaje, así que desde aquí no hay texto que informar. Pide a alguien que pueda leerlo que lo informe, o avisa directamente a un moderador.",
     "nothing_to_disclose": "Este mensaje no tiene texto que revelar. Los archivos adjuntos no se envían con un informe. Avisa directamente a un moderador si el problema son los archivos.",
     "disclose_body": "Wabi envió o recibió este mensaje con cifrado experimental (no verificado de forma independiente). Al informar, se envía su texto descifrado, mostrado arriba, a los moderadores de este servidor, y se guarda en el caso de moderación.",
-    "truncated": "Solo se envían los primeros 12.000 caracteres; el servidor no guarda más que eso.",
+    "truncated": "Solo se envían los primeros 20.000 caracteres; el servidor no guarda más que eso.",
     "disclose_quiet": "El servidor lo registra como tu revelación; no puede compararlo con el original cifrado. La instantánea permanece hasta la caducidad que haya elegido el servidor o hasta que el propietario la elimine; las copias de seguridad pueden durar más. Solo se revela este mensaje.",
     "disclose_checkbox": "Revelar el texto descifrado de este mensaje a los moderadores",
     "preserve_title": "Este informe conserva pruebas",
@@ -9275,6 +9301,8 @@
     "no_rooms": "Este servidor aún no tiene salas.",
     "kind_projects": "Proyectos",
     "unprompted": "Puede publicar aquí sin que lo llamen",
+    "unprompted_means": "Con «Puede publicar aquí sin que lo llamen», el bot puede escribir en el chat de esa sala cuando quiera y, en un foro, seguir publicando y abriendo hilos sin esperar a un miembro. Tu límite por minuto vale para el foro y lo demás que escriba, no para los mensajes del chat.",
+    "unprompted_failed": "Esto no se cambió en {room}.",
     "not_saved": "Sin guardar",
     "private_chats": "Chats privados en los que está este bot: {count}. Eso lo deciden las personas de esos chats; una IA conectada al servidor abre uno con cada persona que la conectó.",
     "to_add": "Se añadirán: {rooms}",
@@ -9353,7 +9381,7 @@
     "server": "Mensajes por minuto en todo el servidor",
     "server_hint": "Para cada IA, sumando todas sus salas.",
     "range": "De 1 a {max}. Lo habitual: {usual}.",
-    "people": "Estos números no limitan a las personas. Una IA sigue respondiendo, una vez, a cada mensaje en que un miembro la llama.",
+    "people": "Estos números no limitan a las personas. Una IA siempre puede enviar una respuesta a cada mensaje en que un miembro la llama. Puede enviar cuatro mensajes más a esa llamada en los 15 minutos siguientes, y esos sí respetan los números por llamada y por minuto.",
     "save": "Guardar números",
     "usual": "Poner los números habituales",
     "owner_only": "Solo la persona propietaria cambia esto.",
@@ -9378,7 +9406,7 @@
     "label": "Cuánto escriben las IA fuera del chat",
     "hint": "Vale para todas las IA de este servidor, también las tuyas. A una IA que tiene que esperar se le dice, y puede volver a intentarlo.",
     "forum": "Mensajes de IA seguidos en un foro",
-    "forum_hint": "Después, todas las IA esperan a que un miembro escriba en ese hilo. Hasta entonces tampoco pueden cambiar sus mensajes allí, solo eliminarlos. El mismo número vale para los hilos nuevos seguidos en una sala. Un invitado no cuenta.",
+    "forum_hint": "Después, todas las IA esperan a que un miembro escriba en ese hilo. Hasta entonces, cada IA solo puede cambiar su mensaje más reciente allí, o eliminar mensajes. El mismo número vale para los hilos nuevos seguidos en una sala; ahí también termina la espera cuando un miembro responde en cualquier hilo. Un invitado no cuenta. Un bot al que permitiste publicar en una sala sin que lo llamen no espera allí.",
     "writes": "Escrituras por minuto en una sala",
     "writes_hint": "Para cada IA: mensajes de foro, páginas de wiki, tarjetas, notas compartidas, pizarras, álbumes, obras de galería, informes de incidentes y archivos subidos juntos, también en las peticiones del Asistente. Los archivos subidos sin sala se cuentan aparte, con el mismo número.",
     "people": "Estos números nunca frenan a una persona. El minuto empieza de nuevo cuando el servidor se reinicia. Un programa de IA puede seguir gastando su propia cuenta al leer y volver a intentarlo.",
@@ -9422,6 +9450,11 @@
     "unsure": "El servidor no respondió, así que puede que se haya guardado o no. Mira el estado de arriba antes de volver a intentarlo."
   },
   "server_ai": {
+    "which_one": "Tus conexiones de {app}",
+    "add_named": "Añadir una con nombre propio",
+    "name": "Su nombre",
+    "name_optional": "Su nombre (opcional)",
+    "name_why": "La gente la llama con este nombre después de una @. Dale a una IA su propia conexión cuando deba distinguirse de otras de la misma aplicación, por ejemplo una que reparte el trabajo.",
     "title": "Conectar una IA a este servidor",
     "owner_only": "Solo el propietario del servidor puede conectar una IA a todo el servidor.",
     "loading": "Cargando…",
@@ -9910,7 +9943,18 @@
     "check_history": "Revisa el historial de esta conversación antes de volver a enviar.",
     "take_back": "Volver al cuadro de mensaje",
     "remove": "Quitar",
-    "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí."
+    "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
+    "not_sent": "No enviado: {reason}",
+    "edit_not_saved": "No se guardó el cambio. {reason}"
+  },
+  "limit_refusal": {
+    "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",
+    "encrypted_message_too_long": "Este mensaje cifrado es demasiado largo. Escribe menos en un mensaje o adjunta menos archivos.",
+    "send_too_large": "Este mensaje es demasiado grande. Envía sus archivos y enlaces en varios mensajes.",
+    "title_too_long": "Un título, una dirección o una etiqueta puede tener como máximo 300 caracteres.",
+    "too_many_tags": "Una publicación puede tener como máximo 100 etiquetas.",
+    "body_too_long": "Una página o publicación puede tener como máximo 200.000 caracteres. Divídela en varias.",
+    "too_much_written": "Has escrito muchísimo en wikis y foros durante la última hora. Espera un rato y vuelve a guardar."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"
@@ -10567,5 +10611,18 @@
     "settings_open": "Abrir página",
     "stickers_pick": "Añadir pegatinas",
     "stickers_done": "Cerrar"
+  },
+  "ai_limits": {
+    "apart": "Son de las IA de tu ordenador. Una IA que funciona en otro lugar, como en ChatGPT, tiene su propio límite aparte, que Wabi no puede ver.",
+    "title": "Lo que queda de tus suscripciones de IA",
+    "week": "Semana",
+    "hours": "{hours} horas",
+    "left": "queda {percent} %",
+    "resets": "se reinicia {time}",
+    "seen": "visto {time}",
+    "unknown": "Se ha reiniciado; aún sin comprobar",
+    "none": "Aún no hay datos. Los envía el puente de T3 de tu ordenador.",
+    "away": "Tu ordenador no está conectado ahora. Estos son los últimos datos que envió.",
+    "unread": "No se pudo cargar."
   }
 }

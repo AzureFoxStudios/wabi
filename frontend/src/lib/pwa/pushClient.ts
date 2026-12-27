@@ -305,7 +305,8 @@ export async function getPushPreferences(): Promise<PushPreferences> {
 	}
 }
 
-export async function setPushPreferences(prefs: PushPreferences): Promise<boolean> {
+/** What is left out keeps the value the server has. */
+export async function setPushPreferences(prefs: Partial<PushPreferences>): Promise<boolean> {
 	const token = getAuthToken();
 	if (!token) return false;
 	try {

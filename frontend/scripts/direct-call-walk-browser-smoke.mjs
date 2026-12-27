@@ -1,5 +1,6 @@
 // A walk through direct calls: ring, answer, decline, no answer, busy, mute, deafen, other devices, hanging
-// up, closing the tab, reloading, signing out, a guest, and somebody banned during the call.
+// up, a server that restarts, closing the tab, reloading, signing out, a guest, and somebody banned during
+// the call.
 // Real browser pages, made-up cameras and microphones and an empty server of its own.
 //   node scripts/direct-call-walk-browser-smoke.mjs
 // WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
@@ -9,7 +10,7 @@ import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
 const lab = await startCallLab(chromium, { mode });
-const { step, person, state, quiet, ringing, decline, silenced, end } = callWalk(lab, mode);
+const { step, person, state, quiet, ringing, decline, reconnects, silenced, end } = callWalk(lab, mode);
 /** Another tab of the same person, signed in the same way. */
 const secondTab = (one) => person(one.name, { account: one.account });
 
@@ -168,6 +169,29 @@ try {
 			for (const one of [ann, bob]) await until(`${one.name} has closed every connection`, () => one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')));
 		}
 	});
+	await step('the server restarts while it rings: the ringing stops', async () => {
+		await ann.ring(bob); await ringing(bob, ann);
+		await lab.server.restart();
+		await quiet(bob, 'after the restart'); await lab.ended(ann);
+		await Promise.all([ann, bob, eve].map((one) => one.ready()));
+	});
+	if (mode === 'wabidb') await step('the server restarts during a call through it: the two hear and see each other again, and one hangs up for both', async () => {
+		await lab.connect(ann, bob, true);
+		await lab.server.restart();
+		await Promise.all([ann, bob, eve].map((one) => one.ready()));
+		for (const [one, other] of [[ann, bob], [bob, ann]]) await one.sees(other, { sound: true, camera: 'moving' }, 'after the restart', 40_000);
+		await ann.hangUp(); await lab.ended(ann, bob);
+		assert.equal((await bob.state()).notice, null);
+	});
+	if (mode === 'auto') await step('the server restarts during a direct call and one hangs up: the other is not left alone in it', async () => {
+		await lab.connect(ann, bob);
+		await lab.server.restart();
+		await Promise.all([ann, bob, eve].map((one) => one.ready()));
+		await bob.sees(ann, { sound: true }, 'after the restart');
+		await ann.hangUp(); await lab.ended(ann);
+		await until('bob is told that ann is not there', async () => /no longer answers/.test((await bob.state()).notice ?? ''), 90_000);
+		await lab.ended(bob);
+	});
 	await step('reloading during a call ends it for both', async () => {
 		await lab.connect(ann, bob);
 		await bob.page.reload(); await bob.ready();
@@ -200,6 +224,32 @@ try {
 		await lab.ended(ann); await quiet(bob, 'after the other device declined'); await quiet(other, 'after declining');
 		await other.context.close();
 	});
+	await step('the connection of a phone is replaced while it rings, and another device is opened: both ring, and it can be answered', async () => {
+		// Another tab keeps bob present, as his old connection does until the server notices.
+		const tab = await secondTab(bob);
+		await ann.ring(bob); await ringing(bob, ann);
+		assert.equal(await reconnects(bob), 0, 'the ringing paused');
+		const late = await secondTab(bob);
+		await ringing(late, ann); await ringing(bob, ann);
+		await bob.answer();
+		await ann.sees(bob, { sound: true }, 'answered over a new connection'); await bob.sees(ann, { sound: true }, 'answered over a new connection');
+		await quiet(tab, 'after bob answered'); await quiet(late, 'after bob answered');
+		await ann.hangUp(); await lab.ended(ann, bob);
+		await tab.context.close(); await late.context.close();
+	});
+	for (const [declines, when] of [['away', 'while the connection is away'], ['lost', 'on a connection that is gone, which the app has not noticed yet']]) {
+		await step(`declined ${when}: the caller is told, and it does not ring again`, async () => {
+			const tab = await secondTab(bob);
+			await ann.ring(bob); await ringing(bob, ann); await ringing(tab, ann);
+			await reconnects(bob, { declines });
+			await state(ann, { notice: /declined/ }, `after bob declined ${when}`);
+			await lab.ended(ann); await quiet(bob, `after declining ${when}`); await quiet(tab, 'after bob declined');
+			// The next call of the same person rings.
+			await ann.ring(bob); await ringing(bob, ann); await ringing(tab, ann);
+			await decline(bob); await lab.ended(ann); await quiet(tab, 'after bob declined the next call');
+			await tab.context.close();
+		});
+	}
 	await step('a guest answers a member, and cannot call', async () => {
 		const open = await lab.api('/admin/policies/auth_policy', { token: ann.account.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } });
 		assert.equal(open.status, 200, 'the owner lets guests in');

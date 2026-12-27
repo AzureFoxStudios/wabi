@@ -3,6 +3,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
 import { getServerUrl } from '$lib/serverUrl';
 import { groupMembership } from './groupAccess';
+import { limitRefusalText } from './limitRefusal';
 import { serverMembers, users, type User } from '$lib/socket';
 
 export interface WikiPage {
@@ -35,7 +36,7 @@ export interface WikiRevision {
 export type WikiRefusal = { status: number; reason: string };
 async function refusalOf(res: Response): Promise<WikiRefusal> {
 	const answer = await res.json().catch(() => null) as { error?: unknown } | null;
-	return { status: res.status, reason: typeof answer?.error === 'string' ? answer.error : '' };
+	return { status: res.status, reason: limitRefusalText(answer) ?? (typeof answer?.error === 'string' ? answer.error : '') };
 }
 
 export function createWikiWorkspace() {
@@ -46,6 +47,7 @@ export function createWikiWorkspace() {
 	const wikiChannelId = writable<string | null>(null);
 	let loadRequestId = 0;
 	let revisionRequestId = 0;
+	let loadFailed = false;
 
 	const wikiPagesStore = wikiPages;
 	const wikiRevisionsStore = wikiRevisions;
@@ -142,14 +144,52 @@ export function createWikiWorkspace() {
 			const data = await res.json();
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			const pages: WikiPage[] = (data.pages || []).map((p: Record<string, unknown>) => normalizeWikiPage(p));
+			loadFailed = false;
 			wikiPages.set(pages);
 		} catch (err) {
 			if (requestId !== loadRequestId || !isCurrent() || quiet) return;
+			loadFailed = true;
 			wikiError.set(err instanceof Error ? err.message : 'Failed to load wiki pages');
 			wikiPages.set([]);
 		} finally {
 			if (requestId === loadRequestId && isCurrent()) wikiLoading.set(false);
 		}
+	}
+
+	/**
+	 * What others wrote since, for a wiki that stays open. It says nothing while it runs or when it
+	 * fails. `hold` is asked again when the answer is here: while a page is being edited nothing is
+	 * replaced, because saving compares against the page as it was when the edit began, and a newer
+	 * copy here would let the save overwrite somebody else's change without a word.
+	 * Answers false when it was set aside and another look is still due.
+	 */
+	async function refresh(channelId: string, openPageId: () => string | null, hold: () => boolean): Promise<boolean> {
+		const current = capture(channelId);
+		if (!current()) return true;
+		if (get(wikiLoading) || hold()) return false;
+		const requestId = loadRequestId;
+		const shown = get(wikiPages);
+		const read = async (path: string, field: string): Promise<Record<string, unknown>[] | null> => {
+			const res = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/pages${path}`, { headers: headers() });
+			const rows = res.ok ? (await res.json())[field] : null;
+			return Array.isArray(rows) ? rows : null;
+		};
+		try {
+			const pages = (await read('', 'pages'))?.map(normalizeWikiPage);
+			if (!current() || requestId !== loadRequestId || get(wikiPages) !== shown || hold()) return false;
+			if (!pages) return true;
+			if (loadFailed) { loadFailed = false; wikiError.set(null); }
+			if (JSON.stringify(pages) === JSON.stringify(shown)) return true;
+			wikiPages.set(pages);
+
+			const open = openPageId();
+			const version = (list: WikiPage[]) => list.find((page) => page.pageId === open)?.updatedAtMicros;
+			if (!open || version(pages) === undefined || version(pages) === version(shown)) return true;
+			const revisionRequest = revisionRequestId;
+			const revisions = (await read(`/${encodeURIComponent(open)}/revisions`, 'revisions'))?.map(normalizeWikiRevision);
+			if (revisions && current() && revisionRequest === revisionRequestId && openPageId() === open) wikiRevisions.set(revisions);
+		} catch { /* The next look tries again. What is on the page stays. */ }
+		return true;
 	}
 
 	async function loadRevisions(channelId: string, pageId: string): Promise<void> {
@@ -293,7 +333,7 @@ export function createWikiWorkspace() {
 		}
 	}
 
-	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, findWikiAuthor, formatWikiTime, dispose };
+	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, refresh, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, findWikiAuthor, formatWikiTime, dispose };
 }
 
 // Compatibility facade for non-view callers and presentation helpers.

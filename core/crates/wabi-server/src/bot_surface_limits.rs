@@ -8,8 +8,10 @@
 //!   registered member writes. Counted from the stored posts, so a restart changes
 //!   nothing. A removed post still counts as what it was: an AI cannot make room
 //!   for itself by deleting, and a person's word is not undone by it. While they
-//!   wait in a thread they do not change their posts there either, or two of them
-//!   could go on talking in old ones; they can take them back;
+//!   wait in a thread, each can still change its newest post there, which adds
+//!   none, and take posts back. For new threads, a member's reply in any thread
+//!   of the room ends the wait. A bot that the owner lets post in this room
+//!   without being called does not wait there; its posts count for the others;
 //! - each AI account has so many writes a minute in one room. In memory, for each
 //!   account and room apart; a restart begins the minute again.
 
@@ -20,10 +22,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use wabidb::{
-    engine::wabi_store::WabiStore,
-    projections::forum::{ForumPostRecord, ForumProjection},
-};
+use wabidb::{domain::Channel, engine::wabi_store::WabiStore, projections::forum::ForumProjection};
 
 use crate::{
     auth_extractor::AuthUser,
@@ -130,38 +129,49 @@ pub async fn admit_write(state: &AppState, auth: &AuthUser, room: &str) -> Resul
     take(state, auth, room, current(&state.config.data_dir).await)
 }
 
-/// `admit_write` for a new or changed post in `thread`, or for a new thread. Hold the lock
-/// that orders the posts of that thread (or the threads of the room) from here to
-/// the write, or two AIs could both take the last turn.
-pub async fn admit_forum_post(state: &AppState, auth: &AuthUser, room: &str, thread: Option<&str>) -> Result<()> {
+/// `admit_write` for a new post in `thread`, for a changed one that is not the AI's
+/// newest there, or for a new thread. Hold the lock that orders the posts of that
+/// thread (or the threads of the room) from here to the write, or two AIs could
+/// both take the last turn.
+pub async fn admit_forum_post(state: &AppState, auth: &AuthUser, channel: &Channel, thread: Option<&str>) -> Result<()> {
     if !auth.is_bot {
         return Ok(());
     }
+    let room = channel.channel_id.as_str();
     let limits = current(&state.config.data_dir).await;
-    let projections = state.wdb.engine().projection_state();
-    let (posts, wait) = match thread {
-        Some(thread) => (ForumProjection::list_posts(&projections, room, thread, true)?, WAIT_IN_THREAD),
-        None => (ForumProjection::list_threads(&projections, room, true)?, WAIT_FOR_THREAD),
-    };
-    if ais_in_a_row(state, posts).await? >= limits.forum_wait_after {
-        return Err(AppError::Forbidden(wait.into()));
+    // As in chat, the permission never counts in a DM or group.
+    if crate::channel_access::is_conversation(channel.channel_kind)
+        || !state.bot_policy.allows_unprompted(auth.user_id as u64, room).await
+    {
+        let projections = state.wdb.engine().projection_state();
+        let (posts, wait) = match thread {
+            Some(thread) => {
+                let posts = ForumProjection::list_posts(&projections, room, thread, true)?;
+                (posts.iter().map(|post| (post.author_user_id, post.created_at_micros, true)).collect(), WAIT_IN_THREAD)
+            }
+            None => (ForumProjection::authors(&projections, room), WAIT_FOR_THREAD),
+        };
+        if ais_in_a_row(state, posts).await? >= limits.forum_wait_after {
+            return Err(AppError::Forbidden(wait.into()));
+        }
     }
     take(state, auth, room, limits)
 }
 
 /// How many of the latest posts are by AI accounts, up to the last one by a
 /// registered member. A guest, or an account that is gone, neither counts nor
-/// ends the row, as in chat.
-async fn ais_in_a_row(state: &AppState, mut posts: Vec<ForumPostRecord>) -> Result<u32> {
-    posts.sort_by_key(|post| std::cmp::Reverse(post.created_at_micros));
+/// ends the row, as in chat. Each post is its author, its time and whether it
+/// counts when an AI wrote it.
+async fn ais_in_a_row(state: &AppState, mut posts: Vec<(u64, i64, bool)>) -> Result<u32> {
+    posts.sort_by_key(|(_, at, _)| std::cmp::Reverse(*at));
     let mut row = 0;
-    for post in posts {
-        if state.bot_registry.is_bot(post.author_user_id).await {
-            row += 1;
+    for (author, _, counts) in posts {
+        if state.bot_registry.is_bot(author).await {
+            row += u32::from(counts);
             if row >= MAX_IN_A_ROW {
                 break;
             }
-        } else if state.wdb.get_user(post.author_user_id).await?.is_some_and(|user| !crate::guest_departure::is_guest_row(&user)) {
+        } else if state.wdb.get_user(author).await?.is_some_and(|user| !crate::guest_departure::is_guest_row(&user)) {
             break;
         }
     }

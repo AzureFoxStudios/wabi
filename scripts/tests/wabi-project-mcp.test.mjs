@@ -362,7 +362,7 @@ test('whole server: a chat answer names its message, is refused plainly and is n
  for (const [args, field] of [[{ messageId: '', text: 'x' }, 'messageId'], [{ messageId: 'msg_3', text: '' }, 'text'], [{ messageId: 'msg_3', text: 'x'.repeat(4001) }, 'text']]) await assert.rejects(call('reply_in_chat', { roomId: 'room_chat', ...args }), { message: `Invalid argument: ${field}` });
  assert.deepEqual(state.calls, []);
  const refused = wabi({ answer: method => method === 'POST' ? response({ error: 'The trigger message is too old' }, 403) : undefined });
- await assert.rejects(refused.call('reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hi' }), { message: 'Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer a message once, in the same room, that calls it by @-mention and is at most 15 minutes old. A person can call it in any room, another AI only in a room marked as an AI space and within the owner’s limits. may_i_answer says which of these it was.' });
+ await assert.rejects(refused.call('reply_in_chat', { roomId: 'room_chat', messageId: 'msg_1', text: 'Hi' }), { message: 'Wabi refused this answer. Unless the server owner has allowed this bot to post unasked in this room, it may answer only a message in the same room that calls it by @-mention and is at most 15 minutes old: a person’s with up to five posts, another AI’s once. A person can call it in any room, another AI only in a room marked as an AI space and within the owner’s limits. may_i_answer says which of these it was.' });
  assert.equal(refused.state.calls.filter(([method]) => method === 'POST').length, 1);
 });
 test('whole server: threads are listed, read, started and answered, within bounds', async () => {

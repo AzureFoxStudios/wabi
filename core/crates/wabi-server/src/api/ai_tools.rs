@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{ai_connect::Member, ai_private_chat, bots, forum, messages, project_tasks, wiki};
+use super::{ai_connect::Member, ai_dispatch, ai_gallery, ai_private_chat, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -59,9 +59,16 @@ fn tools(reach: &Reach) -> Vec<Value> {
         tool["inputSchema"]["properties"]["roomId"] = rooms["roomId"].clone();
         out.push(tool);
     }
+    let gallery: Vec<Value> = serde_json::from_str(ai_gallery::TOOLS).expect("bundled Gallery tools");
+    for mut tool in gallery {
+        tool["inputSchema"]["properties"]["roomId"] = rooms["roomId"].clone();
+        out.push(tool);
+    }
     // Not in the helper, which works for no particular person.
     let own: Vec<Value> = serde_json::from_str(PRIVATE_CHAT).expect("bundled private chat tools");
     out.extend(own);
+    let computer: Vec<Value> = serde_json::from_str(ai_dispatch::TOOLS).expect("bundled computer tools");
+    out.extend(computer);
     out
 }
 
@@ -84,7 +91,7 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
                 "serverInfo": {"name": "wabi", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": match connection.reach {
                     Reach::Project(_) => INSTRUCTIONS.to_owned(),
-                    Reach::WholeServer | Reach::OwnAi => format!("{}\n\n{PRIVATE_CHAT_INSTRUCTIONS}", ROOMS_INSTRUCTIONS.trim_end()),
+                    Reach::WholeServer | Reach::OwnAi => format!("{}\n\n{PRIVATE_CHAT_INSTRUCTIONS}\n\n{}", ROOMS_INSTRUCTIONS.trim_end(), ai_dispatch::INSTRUCTIONS),
                 },
             })
         }
@@ -110,6 +117,7 @@ fn words(error: AppError) -> String {
         AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => format!("Access refused. {why}"),
         AppError::Unauthorized(_) => "Access refused. This connection has ended.".into(),
         AppError::BadRequest(why) | AppError::NotFound(why) | AppError::TooManyRequests(why) => why,
+        AppError::TooMuch { message, .. } => message.into(),
         other => {
             tracing::warn!(error = %other, "AI connection tool failed");
             "Wabi could not finish this. For a write, read the card or page before trying again.".into()
@@ -152,6 +160,9 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
         Reach::Project(_) => vec![],
         Reach::WholeServer | Reach::OwnAi => bots::rooms_shared_with(&state, &bot, &member).await.map_err(words)?,
     };
+    if name == ai_dispatch::SYNC && !matches!(connection.reach, Reach::Project(_)) {
+        return ai_dispatch::sync(&state, &bot, member, connection, &args).await.map_err(words);
+    }
     let tools = tools(&connection.reach);
     let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("Unknown Project tool.")?;
     validate(tool, &args)?;
@@ -164,16 +175,23 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
             if matches!(name, "message_my_person" | "read_my_private_chat") {
                 return private_chat(state, bot, member, name, &args).await.map_err(words);
             }
+            if ai_dispatch::is_mine(name) {
+                return ai_dispatch::run(state, bot, member, rooms, name, &args).await.map_err(words);
+            }
             let asked = args.as_object_mut().and_then(|args| args.remove("roomId")).ok_or(ROOM_NEEDED)?;
             rooms.into_iter().find(|room| room["id"] == asked).ok_or(ROOM_NOT_OPEN)?
         }
     };
     let channel = room["id"].as_str().unwrap_or("");
-    // Anything not marked read-only counts as a write.
-    if tool["annotations"]["readOnlyHint"] != true {
-        member_may_write(&state, member, channel, name, &args).await.map_err(words)?;
-    }
-    let done = run(state, bot, member, &tools, channel, name, args).await;
+    let done = if ai_gallery::handles(name) {
+        ai_gallery::call(state, bot, member, channel.into(), name, args, connection.origin.clone()).await
+    } else {
+        // Anything not marked read-only counts as a write.
+        if tool["annotations"]["readOnlyHint"] != true {
+            member_may_write(&state, member, channel, name, &args).await.map_err(words)?;
+        }
+        run(state, bot, member, &tools, channel, name, args).await
+    };
     if matches!(connection.reach, Reach::Project(_)) {
         return done.map_err(words);
     }
@@ -252,7 +270,7 @@ fn list(value: &mut Value, key: &str) -> Vec<Value> {
 
 /// The read handlers of the wiki and the forum rely on their route guard; this
 /// is the same check.
-async fn room_reader<'a>(state: &'a Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<tokio::sync::OwnedRwLockReadGuard<()>> {
+pub(super) async fn room_reader<'a>(state: &'a Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<tokio::sync::OwnedRwLockReadGuard<()>> {
     let membership = state.membership_gate.clone().read_owned().await;
     let _credential = bot.admit_current(state).await?;
     crate::channel_access::require_access(state, bot.user_id, channel).await?;
@@ -483,7 +501,7 @@ fn chat_message(message: &Value, args: &Value) -> Value {
     row
 }
 
-fn slice(rows: Vec<Value>, args: &Value) -> Value {
+pub(super) fn slice(rows: Vec<Value>, args: &Value) -> Value {
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;
     let limit = args["limit"].as_u64().unwrap_or(25) as usize;
     let total = rows.len();
@@ -539,6 +557,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_ai_is_told_what_is_too_long() {
+        let (code, message) = crate::message_content::text_refusal(&"a".repeat(20_001)).unwrap();
+        assert_eq!(words(AppError::TooMuch { status: axum::http::StatusCode::BAD_REQUEST, code, message }), message);
+    }
+
+    #[test]
     fn the_bundled_texts_are_the_helpers_own() {
         let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../helpers/wabi-project");
         // A container build copies only the server's own folders.
@@ -575,10 +599,11 @@ mod tests {
         let whole = names(Reach::WholeServer);
         assert_eq!(whole[0], "list_rooms");
         assert_eq!(whole[1..11], project);
-        assert_eq!(whole[11..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "message_my_person", "read_my_private_chat"]);
+        assert_eq!(whole[11..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "message_my_person", "read_my_private_chat",
+            "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request"]);
         // The private chat is the member's own: nothing to choose.
-        assert!(tools(&Reach::WholeServer)[18..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
-        assert!(tools(&Reach::WholeServer)[1..18].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        assert!(tools(&Reach::WholeServer)[21..23].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[1..21].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
     }
 
     #[test]
