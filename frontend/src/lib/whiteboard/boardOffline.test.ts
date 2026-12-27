@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 
 // What is drawn while the connection is away must survive its return, next to what others drew
 // meanwhile and without what they erased. A board counts as saved when the server says so.
@@ -57,7 +57,13 @@ const sorted = (value: Any): Any => Array.isArray(value) ? value.map(sorted)
 
 const { createSyncSession } = await import('./boardSync');
 const { boardStore } = await import('./boardStore');
-const wait = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Time passes on the test's own clock, and what became due finishes in between. */
+const wait = async (ms = 5) => {
+	for (let left = ms; left > 0; left -= 50) {
+		jest.advanceTimersByTime(Math.min(left, 50));
+		for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+	}
+};
 const rect = (id: string, more = {}) => ({ id, type: 'rect', x: 0, y: 0, width: 1, height: 1, zIndex: 0, layerId: 'layer-default', ...more }) as Any;
 const shown = () => boardStore.getSnapshotDocument().elements as Any[];
 const ids = (elements: Any[] = shown()) => elements.map((one) => one.id).sort();
@@ -81,12 +87,14 @@ async function open(channel: string, elements: Any[] = []) {
 }
 
 describe('a whiteboard whose connection goes away and comes back', () => {
+	beforeEach(() => { jest.useFakeTimers(); });
 	afterEach(async () => {
 		Object.assign(server, { answers: true, refuses: '', slow: false, later: [] });
 		connect(); await wait();
 		for (const session of sessions) session.destroy();
 		sessions = [];
 		await wait(); disconnect();
+		jest.useRealTimers();
 	});
 
 	test('what was drawn meanwhile is saved, next to what others drew and without what they erased', async () => {
@@ -117,7 +125,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		}
 		expect(kept('restart').canvasBgColor).toBe('#fff8e7');
 		expect([dirty(), saves()]).toEqual([false, 1]);
-	}, 10_000);
+	});
 
 	test('a save the server never answered is not taken for done', async () => {
 		connect();
@@ -132,7 +140,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		await wait(20);
 		expect(ids(kept('silent').elements)).toEqual(['mine', 'old']);
 		expect(dirty()).toBe(false);
-	}, 10_000);
+	});
 
 	test('a save that takes longer than ten seconds: what is drawn meanwhile is not lost', async () => {
 		connect();
@@ -157,7 +165,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(ids()).toEqual(['old', 'one', 'three', 'two']);
 		expect(ids(kept('slow').elements)).toEqual(['old', 'one', 'three', 'two']);
 		expect(dirty()).toBe(false);
-	}, 20_000);
+	});
 
 	test('the board as it was before a save is not the answer to it, when it was asked for earlier', async () => {
 		connect();
@@ -180,7 +188,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(ids()).toEqual(['old', 'one']);
 		expect(kept('late').elements.map(({ id, x }: Any) => [id, x])).toEqual([['old', 0], ['one', 0]]);
 		expect(dirty()).toBe(false);
-	}, 20_000);
+	});
 
 	test('a live change that is refused does not count as an answer to a save', async () => {
 		connect();
@@ -199,7 +207,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		await wait(2100);
 		expect(ids(kept('live').elements)).toEqual(['old', 'one', 'theirs', 'two']);
 		expect(dirty()).toBe(false);
-	}, 10_000);
+	});
 
 	test('a save the server dropped without a word is made again, also with nothing more drawn', async () => {
 		connect();
@@ -213,7 +221,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(ids(kept('dropped').elements)).toEqual(['mine', 'old']);
 		await wait(2100);
 		expect(dirty()).toBe(false);
-	}, 20_000);
+	});
 
 	test('one saved before the connection broke is not there twice', async () => {
 		connect();
@@ -248,7 +256,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(ids(kept('crossed').elements)).toEqual(['mine', 'old', 'theirs']);
 		expect(ids()).toEqual(['mine', 'old', 'theirs']);
 		expect(dirty()).toBe(false);
-	}, 10_000);
+	});
 
 	test('leaving the board while away keeps what was drawn, and it is saved without coming back', async () => {
 		connect();
@@ -306,7 +314,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		boardStore.addElement(rect('mine'));
 		await wait(2100);
 		expect(ids(kept('twice').elements)).toEqual(['mine', 'old']);
-	}, 10_000);
+	});
 
 	test('a refused save is not sent over and over', async () => {
 		connect();
@@ -317,5 +325,5 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(saves()).toBe(1);
 		expect(seen).toEqual(['READ_ONLY']);
 		expect(ids()).toEqual(['mine', 'old']);
-	}, 10_000);
+	});
 });
