@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type ComponentProps } from 'svelte';
 	import type { Message } from '$lib/socket';
 	import {
 		getTranslatorSettings,
@@ -12,6 +12,12 @@
 	import { keepReasonFor } from '$lib/privacy/contentEgress';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 
+	type Props = Omit<ComponentProps<typeof MessageItemContent>, 'message'> & {
+		message: Message;
+		ownMessage?: boolean;
+		[key: string]: unknown;
+	};
+
 	let {
 		message,
 		messageDomId = '',
@@ -21,16 +27,7 @@
 		ownMessage = false,
 		editText = '',
 		...rest
-	} = $props<{
-		message: Message;
-		messageDomId?: string;
-		translatedText?: string;
-		translationLoading?: boolean;
-		translationSourceLang?: string;
-		ownMessage?: boolean;
-		editText?: string;
-		[key: string]: unknown;
-	}>();
+	}: Props = $props();
 
 	let translatorSettings = $state<TranslatorSettings>(getTranslatorSettings());
 	let isNearViewport = $state(false);
