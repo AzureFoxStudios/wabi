@@ -27,8 +27,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.23.4
+      # A pull request builds the image without optimisation, which takes half
+      # the time: what it checks is the recipe and the install, not the speed.
       - name: Build the source-only Authority image
-        run: docker build --build-arg WABI_SOURCE_REVISION -t wabi-candidate:ci -f core/crates/wabi-server/Dockerfile .
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ github.event_name == 'pull_request' && '0' || '3' }}
+        run: docker build --build-arg WABI_SOURCE_REVISION --build-arg CARGO_PROFILE_RELEASE_OPT_LEVEL -t wabi-candidate:ci -f core/crates/wabi-server/Dockerfile .
       - name: Fresh Compose install and restart
         run: node scripts/authority-compose-smoke.mjs --runtime docker --image wabi-candidate:ci
 
