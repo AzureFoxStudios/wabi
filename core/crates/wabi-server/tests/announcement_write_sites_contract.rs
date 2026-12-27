@@ -100,6 +100,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/project_tasks.rs", "claim_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "create_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "update_task", KindNeverAnnouncement, "require_project comes first"),
+    ("api/upload.rs", "add_small_copy", Contribution, "adds or changes something others in the room see"),
     ("api/upload.rs", "finalize_upload", Contribution, "adds or changes something others in the room see"),
     ("api/upload.rs", "start_upload", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
