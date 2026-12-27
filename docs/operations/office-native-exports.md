@@ -65,11 +65,12 @@ results say **Download requested**, not **Saved to disk**.
 
 ## Verification
 
-`office-native-exports.yml` runs real temporary-file tests on Linux, Windows and
-macOS, plus a Linux build/test of the actual Tauri command and both registration
-entry points. Tests cover original retention on partial write, pre-commit
-cancellation, concurrent destination creation, symlink/directory rejection,
-Unicode/Windows filename handling, bounded payloads and temporary-file cleanup.
+The desktop job of `build.yml` runs real temporary-file tests on Linux, Windows
+and macOS. `office-native-exports.yml` adds a Linux build/test of the actual
+Tauri command and both registration entry points. Tests cover original retention
+on partial write, pre-commit cancellation, concurrent destination creation,
+symlink/directory rejection, Unicode/Windows filename handling, bounded payloads
+and temporary-file cleanup.
 
 `fileExportCore.test.ts` verifies byte preservation, success/cancellation/error
 receipts, no automatic fallback/retry, bounded concurrent work and truthful
