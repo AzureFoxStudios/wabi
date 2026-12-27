@@ -320,6 +320,7 @@ async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService,
 /// Broadcast `lore:file-changed` to the channel's socket room (wire id).
 /// Follows the retention-reaper pattern (state.sio handle, fire-and-forget).
 async fn emit_lore_file_changed(state: &AppState, channel_id: i64, payload: serde_json::Value) {
+    state.lore_backups.note_change();
     let room = format!("ch_{:x}", channel_id);
     let io = state.socket_io();
     if let Some(io) = io {
@@ -569,6 +570,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
         .route("/recordings", axum::routing::post(upload_recording))
+        // The Git backup, for the owner of the server
+        .merge(super::lore_backup::routes())
         .with_state(state)
 }
 
@@ -728,13 +731,14 @@ impl LoreChange {
             })
             .await
             .map_err(|_| AppError::Internal("Lore change task failed".into()))??;
+        state.lore_backups.note_change();
         // Made and written down. Somebody who was banned or signed out meanwhile hears nothing more.
         drop(crate::channel_access::admit_mutation(state, &auth).await?);
         Ok(made)
     }
 }
 
-async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
+pub(super) async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
     let ch_str = format!("ch_{:x}", channel_id);
     crate::auth_extractor::ensure_active_principal(state, user_id).await?;
     crate::channel_access::require_access(state, user_id, &ch_str).await?;
@@ -1126,6 +1130,7 @@ async fn delete_repo(
                 // not recorded once a repo is detached.
                 state.wdb.lore_delete_repo(channel_id, auth.user_id).await?;
                 lore.detach_repo(channel_id).await;
+                state.lore_backups.forget(channel_id);
                 info!(channel_id, "Lore repo detached via API (working tree kept)");
                 return Ok(Json(
                     serde_json::json!({ "status": "ok", "mode": "detached" }),
@@ -1135,6 +1140,7 @@ async fn delete_repo(
             lore.delete_repo(channel_id).await?;
 
             state.wdb.lore_delete_repo(channel_id, auth.user_id).await?;
+            state.lore_backups.forget(channel_id);
 
             info!(channel_id, "Lore repo deleted via API");
             Ok(Json(

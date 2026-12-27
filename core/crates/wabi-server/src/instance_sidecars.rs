@@ -2,7 +2,8 @@
 //! This is not a whole-instance checkpoint or a promotion certificate.
 //! `jwt_secret` (the key that signs every sign-in) is deliberately not a
 //! sidecar: the copy never receives it (owner answer 43); the operator sets it
-//! by hand on a switch-over. Of the private-access add-on only `keys.json` is
+//! by hand on a switch-over. `lore_backups.json` stays behind as well: it holds
+//! tokens for other sites, and two servers must not write one Git backup. Of the private-access add-on only `keys.json` is
 //! carried: the public keys of the devices and which of them are blocked. Its
 //! other files, and the private keys of any other program, stay behind.
 

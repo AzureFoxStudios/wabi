@@ -111,9 +111,6 @@ pub struct AppState {
     /// and updated with each policy change; the fast sweep never rereads the
     /// complete sidecar on every tick.
     pub fast_retention_channels: Arc<RwLock<HashSet<String>>>,
-    /// Voice room -> its open breakout rooms, which keep chat as long as it does.
-    /// In memory like the breakouts themselves; held only for a moment.
-    pub(crate) open_breakouts: Arc<std::sync::Mutex<HashMap<String, Vec<String>>>>,
     /// channel_id -> frontend label (e.g. "5s", "24h") for channel-updated payloads
     pub channel_auto_delete_label: Arc<RwLock<HashMap<String, String>>>,
     /// Per-channel live room TTL in milliseconds. Default: 10 minutes.
@@ -207,6 +204,9 @@ pub struct AppState {
     /// Lore addon service for version-controlled binary storage
     #[cfg(feature = "wabi-lore")]
     pub lore_service: RwLock<Option<Arc<crate::lore::LoreService>>>,
+    /// Where projects are backed up to, and how that went.
+    #[cfg(feature = "wabi-lore")]
+    pub lore_backups: crate::api::lore_backup::LoreBackups,
     /// Orders private-membership transitions against socket admission, snapshots
     /// and persisted call consent. Always acquire BEFORE call/voice/group locks.
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
@@ -660,6 +660,8 @@ impl AppState {
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
+        #[cfg(feature = "wabi-lore")]
+        let lore_backups = crate::api::lore_backup::LoreBackups::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
         let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
@@ -918,7 +920,6 @@ impl AppState {
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::Mutex::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
-            open_breakouts: Default::default(),
             channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
@@ -960,6 +961,8 @@ impl AppState {
             addon_switches,
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
+            #[cfg(feature = "wabi-lore")]
+            lore_backups,
             membership_gate: Default::default(),
             conversation_hidden,
             conversation_bots,

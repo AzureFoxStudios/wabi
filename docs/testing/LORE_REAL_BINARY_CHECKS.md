@@ -1,6 +1,12 @@
 # Lore checks against the real `lore` program
 
-Written 2026-11-11. **Not yet run.** Nothing below has been executed against the real program; this page says how to do it and what to send back.
+Written 2026-11-11. **First run 2026-12-27** with lore 0.8.6 on Linux: all 8 checks passed. What they showed:
+
+- `lore stage .` stages nothing without `--scan`, so Git import had never worked with the real program. Fixed; `git_backup_tests.rs::a_backup_comes_back_with_the_real_lore_program` covers it (`cargo test -p wabi-lore --lib real_lore -- --ignored`, same variable).
+- q5: after a stop on a review branch, the next direct upload lands on that branch and not on the mainline. Not fixed.
+- q6: a review upload during a staged batch is refused, but leaves the project on the review branch, so the batch is sealed there. Not fixed.
+- q7: the program writes in place on a branch switch, so the guard on running downloads is needed.
+- Uploading identical bytes again answers with an error ("Nothing staged for commit").
 
 ## Why
 

@@ -36,6 +36,7 @@ use tracing::{debug, info, warn};
 
 mod confined_fs;
 mod git_remote;
+pub mod git_backup;
 mod unfinished;
 pub use unfinished::{sha256_of, ChangeKind, UnfinishedChange};
 use confined_fs::{InternalFile, RepoDir};
@@ -1210,6 +1211,7 @@ impl LoreService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        self.forget_git_backup(channel_id)?;
         self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != channel_id);
         self.ignore_filters.write().unwrap().remove(&channel_id);
 
@@ -3023,10 +3025,42 @@ impl LoreService {
         F: FnOnce(LoreRepo) -> Fut,
         Fut: std::future::Future<Output = std::result::Result<(), String>>,
     {
-        let _io = self.io_gate.lock().await;
         git_remote::validate_source_target(upstream_url).map_err(|e| {
             LoreImportError::Other(LoreError::InvalidImportUrl(e.to_string()).into())
         })?;
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "wabi-lore-import-{}",
+            uuid::Uuid::new_v4()
+        ));
+        self.import_files(channel_id, created_by, name, upstream_url, &tmp_dir, may_adopt, async {
+            // 1. Clone upstream into a temp dir.
+            let cloned = git_remote::clone_into(upstream_url, &tmp_dir).await.map_err(LoreImportError::from)?;
+            if !cloned.status.success() {
+                return Err(LoreImportError::CloneFailed(String::from_utf8_lossy(&cloned.stderr).trim().to_string()));
+            }
+            Ok(())
+        }).await
+    }
+
+    /// The part every import shares: `fill` puts the files into the new folder
+    /// `tmp_dir`, and they become the channel's Lore project. Nothing stays in
+    /// `tmp_dir` when it fails.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn import_files<F, Fut>(
+        &self,
+        channel_id: i64,
+        created_by: i64,
+        name: &str,
+        source: &str,
+        tmp_dir: &std::path::Path,
+        may_adopt: F,
+        fill: impl std::future::Future<Output = Result<(), LoreImportError>>,
+    ) -> Result<LoreRepo, LoreImportError>
+    where
+        F: FnOnce(LoreRepo) -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<(), String>>,
+    {
+        let _io = self.io_gate.lock().await;
         if let Some(existing) = self.get_repo(channel_id).await {
             // Ask the caller's rule against the registration found here,
             // under the gate, before any clone (owner's answer 35).
@@ -3055,30 +3089,28 @@ impl LoreService {
             return Err(LoreImportError::TreeExists);
         }
 
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "wabi-lore-import-{}",
-            uuid::Uuid::new_v4()
-        ));
-        tokio::fs::create_dir_all(&tmp_dir).await.map_err(LoreImportError::from)?;
-
-        // 1. Clone upstream into a temp dir.
-        let clone_out = match git_remote::clone_into(upstream_url, &tmp_dir).await {
-            Ok(output) => output,
-            Err(error) => {
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
-                return Err(LoreImportError::from(error));
-            }
-        };
-        if !clone_out.status.success() {
-            let stderr = String::from_utf8_lossy(&clone_out.stderr);
-            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
-            return Err(LoreImportError::CloneFailed(stderr.trim().to_string()));
+        tokio::fs::create_dir_all(tmp_dir).await.map_err(LoreImportError::from)?;
+        let imported = async {
+            fill.await?;
+            self.adopt_files(channel_id, created_by, name, source, tmp_dir.to_path_buf()).await
+        }.await;
+        if imported.is_err() {
+            let _ = tokio::fs::remove_dir_all(tmp_dir).await;
         }
+        imported
+    }
 
+    async fn adopt_files(
+        &self,
+        channel_id: i64,
+        created_by: i64,
+        name: &str,
+        upstream_url: &str,
+        tmp_dir: PathBuf,
+    ) -> Result<LoreRepo, LoreImportError> {
         // Imported trees cannot supply Lore/Wabi furniture or links. This
         // must precede every CLI/sidecar write, not just the final publication.
         if let Err(error) = RepoDir::open(&tmp_dir).and_then(|dir| dir.validate_import()) {
-            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
             return Err(LoreImportError::Other(error.into()));
         }
 
@@ -3123,7 +3155,8 @@ impl LoreService {
         run_lore(
             &self.config.lore_binary_path,
             &tmp_dir,
-            &["stage", "."],
+            // Without `--scan` the program stages only what it was told of before: nothing.
+            &["stage", "--scan", "."],
             self.config.mode
         )
         .await
@@ -3145,7 +3178,6 @@ impl LoreService {
             // Only a pristine tree adopted above may be replaced; re-check
             // here in case something wrote files during the clone.
             if !working_tree_is_pristine(&working_tree).await {
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
                 return Err(LoreImportError::TreeExists);
             }
             tokio::fs::remove_dir_all(&working_tree)
@@ -3174,7 +3206,6 @@ impl LoreService {
                 .map_err(LoreImportError::from)?;
             if !copy.status.success() {
                 let stderr = String::from_utf8_lossy(&copy.stderr);
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
                 let _ = tokio::fs::remove_dir_all(&working_tree).await;
                 return Err(LoreImportError::Other(anyhow::anyhow!(
                     "failed to move imported repo into place: {}",
@@ -3801,7 +3832,7 @@ mod tests {
         assert_eq!(saved.imported_from, imported.imported_from);
         let calls = std::fs::read_to_string(calls).unwrap();
         assert!(calls.contains("repository create"));
-        assert!(calls.contains("stage ."));
+        assert!(calls.contains("stage --scan ."));
         assert!(calls.contains("commit Initial import"));
         assert!(matches!(service.import_from_git(42, 1, "Overwrite", source.path().to_str().unwrap(), |_| async { Ok(()) }).await, Err(LoreImportError::RepoExists)));
     }

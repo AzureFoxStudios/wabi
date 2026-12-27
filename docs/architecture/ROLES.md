@@ -148,7 +148,7 @@ In `main` since 24 December 2026.
 
 - The owner can always speak in a listen-only room. No setting an admin can change silences the owner.
 - A mute or deafen holds in the room where it was put and in every voice room under it, its breakout rooms included. It is lifted where it was put. A voice room that is placed under another one takes on the mutes of the room above.
-- How long chat is kept: when a voice room is set to keep its chat shorter than a voice room under it, that one follows. A longer time above changes nothing below. Breakout rooms follow both ways until the server restarts, or until somebody gives one its own time; after a restart they are ordinary rooms under the voice room (built 24 December 2026; in `main` since 24 December).
+- How long chat is kept: a time somebody gave a room always stays that room's, whatever is chosen for the voice room around it. Only breakout rooms take on the time of the voice room they were opened from, longer and shorter, also after a restart, until somebody gives one its own time or moves it out (the owner's decision of 27 December 2026; not in `main` yet). Before that, any voice room inside another was shortened with it; the owner's server had no such room.
 - While anybody is muted or deafened in the room above, only the owner can take a voice room out from under it.
 - A person's own mute and deafen come along when they are moved. A mute that only the room caused does not.
 - A staff mute wins over the listen-only choice. A timed-out person cannot be in a voice room at all (see [Mutes and timeouts](#mutes-and-timeouts)).

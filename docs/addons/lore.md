@@ -363,6 +363,10 @@ and the Lore router at `/addons/lore` within it).
 | `POST` | `/api/addons/lore/repos/import` | Files-only git import (body: `{ channelId, name, upstreamUrl }`). Returns repo or `409` (repo exists) / `502` (clone failed) / `400` with the validation reason when the URL is not an acceptable public HTTPS Git URL (test: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::invalid_import_url_is_400_with_the_reason`). |
 | `POST` | `/api/addons/lore/repos/{channel_id}/external` | Register a read-only external mirror pointer (body: `{ name, upstreamUrl }`). |
 | `POST` | `/api/addons/lore/repos/{channel_id}/mirror/refresh` | Invalidate the mirror fetch cache (next read re-fetches upstream). Webhook receiver target. |
+| `GET` `PUT` `DELETE` | `/api/addons/lore/repos/{channel_id}/backup` | The Git backup of this project (§14.4a). Owner of the server only. `PUT` body: `{ address, token?, automatic }`. The token is never given back. |
+| `POST` | `/api/addons/lore/repos/{channel_id}/backup/run` | Start a Git backup now; answers at once, `GET …/backup` says how it went. |
+| `GET` | `/api/addons/lore/repos/{channel_id}/backup/versions` | The versions of the backup, newest first: `{ versions: [{ commit, at }] }`. Owner only. |
+| `POST` | `/api/addons/lore/repos/{channel_id}/backup/restore` | Bring one version back into this empty project. Body: `{ commit }`. Owner only; answers at once, as `run` does. |
 | `POST` | `/api/addons/lore/repos/{channel_id}/snapshot` | Commit current staged state + record a revision. |
 
 > **Mirror repos are read-only pointers.** Every write endpoint on a `Mirror`
@@ -959,6 +963,28 @@ over. For a channel that wants the old history browsable, register the same
 upstream as an external mirror (`POST .../external`) so the reads come from
 upstream while Wabi keeps its own native repo for writes. The upstream URL is
 recorded in `LoreRepo.imported_from` (test: `core/addons/lore/backend/src/lib.rs::tests::real_git_import_adopts_empty_auto_created_native_repo`).
+
+### 14.4a Git backup
+
+*Built 27 December 2026 on `local/owner-requests`; not in `main`, not live.*
+
+A project keeps a second copy of its files in a Git repository elsewhere, so that a problem with Lore costs nothing. The owner of the server sets it up in the project's Settings: the https address and an access token of that site.
+
+- Each backup is one commit on top of the last one, in the branch `wabi-backup`. Nothing is ever forced, and no other branch is touched (tests: `core/addons/lore/backend/src/git_backup_tests.rs`, against a real Git server).
+- It holds the files as they are now, byte for byte. Lore's own history is not carried over; the history of the backup starts with its first commit.
+- With "Back up by itself after changes" it runs a few minutes after a change, and once after a start. After a failure it waits half an hour. "Back up now" runs at once.
+- Files over 100 MB are left out where GitHub is the target, because GitHub refuses the whole backup otherwise. The screen names them.
+- Only the owner of the server sees, sets up or starts it, and only as a member of the project's channel. The token is in `lore_backups.json` (mode 0600), is sent only to that address, and is never given out again (tests: `core/crates/wabi-server/tests/lore_backup_contract.rs`). When somebody else becomes the owner, backups stand still until that person sets them up.
+- Detaching or deleting the project forgets the address and the token. What was sent stays in the other repository.
+- A read-only copy of an outside repository (§14.3) is not backed up.
+
+**Bringing files back.** Make a new project (or use one that is empty), and enter the same address and token under Git backup. Wabi sees that the project is empty while the backup holds files, leaves the backup as it is, and offers its versions by date (the newest 200). The chosen one becomes the project's files, byte for byte, and the backup goes on from there. A project that holds files is never written over. To go back to an older version while the old project is still there, remove the backup in the old one first: one repository serves one project.
+
+Without Wabi, `git clone --branch wabi-backup <address>` gives the same files; the project's own `.gitattributes` can change line endings in such a clone.
+
+What does not come back, because it is not in the backup: Lore's own history and other branches, files that Wabi leaves out under `.wabiignore` and `.loreignore` and those two files, empty folders, the mark that a file is a program, files over 100 MB with GitHub, and the project's settings in Wabi.
+
+Tests: `core/addons/lore/backend/src/git_backup_tests.rs::a_backup_comes_back_on_another_server_byte_for_byte`, and the same with the real program (`a_backup_comes_back_with_the_real_lore_program`, run on 27 December 2026 with lore 0.8.6, passed). Not tried yet: a real GitHub repository.
 
 ### 14.5 Embedded mode
 
