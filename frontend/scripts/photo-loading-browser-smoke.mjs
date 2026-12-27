@@ -1,6 +1,7 @@
 // Photos in a room, in headful Chromium with the real service worker and the real message components:
 // only those near the screen are loaded, a second visit sends no bytes, a removed photo is gone, and
-// an encrypted picture is decrypted once. The files come over a line of 20 Mbit/s.
+// an encrypted picture is decrypted once. A photo with a small copy shows that one until it is opened.
+// The files come over a line of 20 Mbit/s.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -15,8 +16,8 @@ const scratch = await mkdtemp('/tmp/wabi-photo-loading-');
 const PHOTOS = 40;
 const LINE = 20_000_000 / 8;
 
-/** A picture of noise, which no compression makes smaller: 600 × 400, 720 kB. */
-function noise(width, height) {
+/** A picture of noise, which no compression makes smaller: 600 × 400, 720 kB. With noise in one row of `every`, about that part of it. */
+function noise(width, height, every = 1) {
 	const chunk = (type, data) => {
 		const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), end = Buffer.alloc(4);
 		head.writeUInt32BE(data.length); end.writeUInt32BE(crc32(body));
@@ -24,19 +25,39 @@ function noise(width, height) {
 	};
 	const header = Buffer.alloc(13);
 	header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header.set([8, 2, 0, 0, 0], 8);
-	const rows = Buffer.concat(Array.from({ length: height }, () => Buffer.concat([Buffer.from([0]), randomBytes(width * 3)])));
-	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows, { level: 0 })), chunk('IEND', Buffer.alloc(0))]);
+	const rows = Buffer.concat(Array.from({ length: height }, (_, row) => Buffer.concat([Buffer.from([0]), row % every ? Buffer.alloc(width * 3) : randomBytes(width * 3)])));
+	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows, { level: every === 1 ? 0 : 1 })), chunk('IEND', Buffer.alloc(0))]);
 }
 const photo = noise(600, 400);
+const small = noise(600, 400, 7);
 
 const entry = `
 import '${appPage}';
 import { mount, unmount } from 'svelte';
 import Photos from '/src/lib/components/message/MessageFileContent.svelte';
 import { forgetMediaCopies } from '/src/lib/fileLinks/mediaCopies.ts';
+import { makeSmallCopy } from '/src/lib/components/chat/smallCopy.ts';
 const noop = () => {};
 const room = document.querySelector('#room');
 let shown = [];
+const sealed = (fileId) => ({ scheme: 'dm-e2ee-v1', iv: 'aXY=', fileId, epoch: 1, mimeType: 'image/png' });
+window.opened = [];
+/** A drawn "photo" of 12 megapixels, as a phone sends it, and what the app makes of it. */
+window.copy = async (type, seeThrough = false) => {
+	const canvas = Object.assign(document.createElement('canvas'), { width: 4000, height: 3000 });
+	const draw = canvas.getContext('2d');
+	if (!seeThrough) {
+		const sky = draw.createLinearGradient(0, 0, 4000, 3000);
+		for (const [at, color] of [[0, '#6af'], [0.5, '#fc9'], [1, '#253']]) sky.addColorStop(at, color);
+		draw.fillStyle = sky;
+		draw.fillRect(0, 0, 4000, 3000);
+	}
+	for (let index = 0; index < 30000; index += 1) { draw.fillStyle = 'hsl(' + (index * 37) % 360 + ' 40% 50%)'; draw.fillRect((index * 7919) % 4000, (index * 104729) % 3000, 40, 9); }
+	const file = new File([await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92))], 'photo', { type });
+	const made = await makeSmallCopy(file);
+	const picture = made && await createImageBitmap(made.blob);
+	return { photo: file.size, copy: made?.blob.size, type: made?.blob.type, width: made?.width, height: made?.height, drawn: picture && [picture.width, picture.height] };
+};
 window.leave = () => { for (const view of shown) unmount(view); shown = []; room.textContent = ''; };
 window.enter = (kind) => {
 	for (let index = 0; index < ${PHOTOS}; index += 1) {
@@ -45,10 +66,11 @@ window.enter = (kind) => {
 		const name = kind + index + '.png';
 		if (kind === 'plain') { const image = row.appendChild(new Image()); image.src = '/uploads/' + name; continue; }
 		const message = { id: name, user: 'iris', timestamp: 1, type: 'file', text: '', fileUrl: '/uploads/' + name, fileName: name, fileSize: ${photo.length},
-			...(kind === 'sealed' && { attachmentEncryption: { scheme: 'dm-e2ee-v1', iv: 'aXY=', fileId: name, epoch: 1, mimeType: 'image/png' } }) };
+			...(kind.startsWith('sealed') && { attachmentEncryption: sealed(name) }),
+			...(kind.endsWith('copied') && { smallCopy: { width: 600, height: 400, ...(kind.startsWith('sealed') && { encryption: sealed('small-' + name) }) } }) };
 		shown.push(mount(Photos, { target: row, props: { message, currentChannel: 'dm-1', albumAnnouncement: null, albumAnnouncementUploadName: null,
 			onHandleAlbumActivate: noop, onHandleAlbumAnnouncementKeydown: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
-			onEnlargeImage: noop, onEnlargeVideo: noop, onOpenBlendImportSettings: noop, onDownloadAttachment: noop, onImageContextMenu: noop } }));
+			onEnlargeImage: (url) => { window.opened.push(url); }, onEnlargeVideo: noop, onOpenBlendImportSettings: noop, onDownloadAttachment: noop, onImageContextMenu: noop } }));
 	}
 };
 window.forget = forgetMediaCopies;
@@ -61,16 +83,18 @@ let sent = 0, free = 0;
 const reset = () => { files.clear(); sent = 0; };
 /** Like app_router.rs: refusals, then 304, then the bytes; all files share one line. */
 async function upload(request, response) {
-	const name = new URL(request.url, 'http://wabi.test').pathname.split('/').pop();
-	files.set(name, [...(files.get(name) ?? []), request.method]);
+	const { pathname, search } = new URL(request.url, 'http://wabi.test');
+	const name = pathname.split('/').pop(), copied = search.endsWith('size=small');
+	const bytes = copied ? small : photo, asked = copied ? `${name} small` : name;
+	files.set(asked, [...(files.get(asked) ?? []), request.method]);
 	if (refused.has(name)) return response.writeHead(410).end('File has been revoked');
-	const etag = `"sha256-${name}"`;
+	const etag = `"${copied ? 'small' : 'sha256'}-${name}"`;
 	const headers = { 'content-type': 'image/png', 'cache-control': 'private, no-cache', etag, vary: 'origin' };
 	if (request.headers['if-none-match'] === etag) return response.writeHead(304, headers).end();
-	response.writeHead(200, { ...headers, 'content-length': photo.length });
+	response.writeHead(200, { ...headers, 'content-length': bytes.length });
 	if (request.method === 'HEAD') return response.end();
-	for (let at = 0; at < photo.length && !response.destroyed; at += 65_536) {
-		const piece = photo.subarray(at, at + 65_536);
+	for (let at = 0; at < bytes.length && !response.destroyed; at += 65_536) {
+		const piece = bytes.subarray(at, at + 65_536);
 		free = Math.max(free, performance.now()) + piece.length / LINE * 1000;
 		await new Promise((resolve) => setTimeout(resolve, free - performance.now()));
 		response.write(piece);
@@ -84,12 +108,12 @@ const plugin = {
 	resolveId(id, from) {
 		if (id === '/photo-entry.js' || id === '$app/environment') return `\0${id}`;
 		// The keys of a room come from a server; what is checked here is how often a picture is decrypted.
-		if (/(^\$lib|\/lib)\/e2ee(\.ts)?$/.test(id) && from?.includes('E2eeImage.svelte')) return '\0decrypt';
+		if (/(^\$lib|\/lib)\/e2ee(\.ts)?$/.test(id) && /E2eeImage\.svelte|smallCopy\.ts/.test(from ?? '')) return '\0decrypt';
 	},
 	load(id) {
 		if (id === '\0/photo-entry.js') return entry;
 		if (id === '\0$app/environment') return 'export const browser = true, dev = true, building = false, version = "check";';
-		if (id === '\0decrypt') return 'export async function decryptAttachmentBlob(room, blob) { window.decrypted = (window.decrypted ?? 0) + 1; return new Blob([blob], { type: "image/png" }); }';
+		if (id === '\0decrypt') return 'export async function decryptAttachmentBlob(room, blob) { window.decrypted = (window.decrypted ?? 0) + 1; return new Blob([blob], { type: "image/png" }); } export const encryptAttachmentForChannel = null;';
 	},
 	configureServer(server) {
 		server.middlewares.use(async (request, response, next) => {
@@ -136,7 +160,7 @@ try {
 		return rows.length > 0 && rows.every((row) => { const image = row.querySelector('img'); return image?.complete && image.naturalWidth === 600; });
 	});
 	const settled = async () => { for (let before = -1; before !== sent + files.size;) { before = sent + files.size; await page.waitForTimeout(700); } };
-	const kept = () => page.evaluate(async () => (await (await caches.open('media-cache-v5')).keys()).map(({ url }) => new URL(url).pathname));
+	const kept = () => page.evaluate(async () => (await (await caches.open('media-cache-v5')).keys()).map(({ url }) => new URL(url).pathname + new URL(url).search));
 	const numbers = {};
 
 	// As it was: no worker copies, every photo at once.
@@ -213,9 +237,55 @@ try {
 	await page.evaluate(() => window.enter('sealed'));
 	await page.locator('.row').first().locator('.e2ee-fallback').waitFor();
 
+	await page.evaluate(() => { window.leave(); window.forget(); });
+	refused.clear();
+	await page.waitForTimeout(300);
+
+	// With small copies: a first visit sends those only, and the photo comes when it is opened.
+	await visit();
+	numbers.copied = { ms: await enter('copied') };
+	await settled();
+	numbers.copied.sent = sent;
+	numbers.copied.photos = files.size;
+	assert.ok([...files.keys()].every((name) => name.endsWith(' small')), `a full photo was loaded: ${[...files.keys()]}`);
+	assert.ok(numbers.copied.sent < numbers.first.sent / 3, `${numbers.copied.sent} bytes with copies, ${numbers.first.sent} without`);
+	await page.locator('.inline-image').first().click();
+	assert.ok((await page.evaluate(() => window.opened.pop())).endsWith('/uploads/copied0.png'), 'a tap opens the photo itself');
+	// The next visit keeps its room from the start, as the message says how large the photo is.
+	await visit();
+	const told = await page.evaluate(() => { window.enter('copied'); return Math.round(document.querySelector('.inline-image').getBoundingClientRect().height); });
+	assert.ok(Math.abs(told - final[0]) <= 2, `room kept ${told}, needed ${final[0]}`);
+	await allShown();
+	assert.ok((await kept()).includes('/uploads/copied0.png?size=small'));
+	refused.add('copied0.png');
+	await visit();
+	await page.evaluate(() => window.enter('copied'));
+	await page.waitForFunction(() => { const image = document.querySelector('.inline-image'); return image.complete && image.naturalWidth === 0; });
+	await settled();
+	assert.ok(!(await kept()).some((path) => path.startsWith('/uploads/copied0.png')), 'the copy of a removed photo is deleted');
+
+	// Encrypted, the same: the photo is loaded and decrypted when it is opened, once.
+	await visit();
+	await enter('sealedcopied');
+	await settled();
+	assert.ok([...files.keys()].every((name) => name.endsWith(' small')), `a full encrypted photo was loaded: ${[...files.keys()]}`);
+	const copies = await page.evaluate(() => window.decrypted);
+	for (let turn = 0; turn < 2; turn += 1) {
+		await page.locator('.inline-image').first().click();
+		await page.waitForFunction(() => window.opened.length === 1);
+		assert.equal(await page.evaluate(async () => (await fetch(window.opened.pop())).blob().then(({ size }) => size)), photo.length, 'a tap opens the photo itself');
+	}
+	assert.equal(await page.evaluate(() => window.decrypted), copies + 1);
+
+	// What the sender's app makes of a photo.
+	numbers.made = await page.evaluate(() => window.copy('image/jpeg'));
+	assert.deepEqual([numbers.made.type, numbers.made.width, numbers.made.height, numbers.made.drawn], ['image/webp', 960, 720, [960, 720]]);
+	assert.ok(numbers.made.copy <= 500 * 1024 && numbers.made.copy < numbers.made.photo / 4, JSON.stringify(numbers.made));
+	assert.equal((await page.evaluate(() => window.copy('image/png', true))).type, 'image/webp', 'a see-through picture stays one');
+
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify(numbers));
-	console.log('PASS photos: near the screen only, no bytes twice, removed ones gone, encrypted ones decrypted once');
+	console.log('PASS photos: near the screen only, small copies first, no bytes twice, removed ones gone, encrypted ones decrypted once');
 } finally {
 	await browser?.close();
 	await vite?.close();

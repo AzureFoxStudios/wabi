@@ -1647,6 +1647,7 @@ keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
 - **A copy is shown only after the server has said, for that very request, that the file may still be opened and is
   unchanged** (304). A file that was closed, whose link ran out, or that asks for a sign-in the request does not have is
   refused as before, and the refusal deletes the copy. Without a connection no copy is shown.
+- The small copy of a photo is kept beside it by the same rules, and both are deleted together.
 - Copies are also deleted when the message is deleted while the app is open, when a channel is cleared, at a sign-out
   in that browser, and with every update of the app.
 - **What this does not do:** a photo that is removed while the app is closed keeps its copy on the device until the app
@@ -1658,6 +1659,22 @@ keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
 - Files from before the server recorded their digest are never kept (`no-store`). Nor are parts of a film.
 - The desktop app talks to its server without this worker. There the web view's own cache has followed the server's
   `private, no-cache` since the digests came: it asks each time too, but the app cannot delete from it.
+
+**The small copy of a photo** (built on the branch `claude/photo-previews`, 27 December 2026, not in `main` yet; code:
+`small_copies.rs`, `frontend/src/lib/components/chat/smallCopy.ts`; tests: `small_copy_contract`). The app that sends a photo of
+more than 150 KB also makes a copy of at most 960 pixels a side, and the message list shows that one until somebody opens the photo.
+
+- **It has no address of its own.** It is asked for under the photo's address with `size=small` behind it, so the sign-in, a
+  signed link and the closing (410) of the photo decide about it. It lies in `uploads/.small/` and is erased wherever the
+  photo's bytes are erased. A server that is stopped between the two erases it at its next start. Where a photo stays, as after
+  its message ran out, the copy stays too.
+- Only the account that uploaded the photo can add it, once, while the photo is open and it may still upload into the room.
+- **The sender's app makes it**, so a changed app can send a copy that shows something else than the photo. The full photo is
+  one tap away, and it is what a report and a download use.
+- **In an encrypted room the copy is encrypted too**, and its size and key travel inside the message. But only photos get one, so
+  whoever runs the server can now tell which encrypted files are photos of some size. Before, it saw only a file and its length.
+- An older server ignores the folder and shows the photos themselves. While one runs, erasing a photo leaves its copy on the
+  disk, where nothing opens it, until a server with this code starts again.
 
 **A deleted room closes its files too** (in `main` since 24 December 2026, built 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless

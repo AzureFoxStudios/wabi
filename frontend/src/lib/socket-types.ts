@@ -5,6 +5,7 @@ import type {
   FileAttachment as ProtocolFileAttachment,
   MessageEntity as ProtocolMessageEntity,
   MessageView as ProtocolMessageView,
+  SmallCopyMeta,
   UserView as ProtocolUserView,
   VoiceChannelSettings as ProtocolVoiceChannelSettings
 } from '../../../packages/wabi-protocol/src/index';
@@ -26,6 +27,7 @@ type MessageOptionalProtocolField =
   | 'files'
   | 'attachmentEncryption'
   | 'attachmentStorage'
+  | 'smallCopy'
   | 'isPinned'
   | 'isEdited'
   | 'encrypted'
@@ -50,6 +52,7 @@ export interface Message extends Omit<ProtocolMessageView, MessageOptionalProtoc
   files?: FileAttachment[];
   attachmentEncryption?: AttachmentEncryptionMeta;
   attachmentStorage?: AttachmentStorageMeta;
+  smallCopy?: SmallCopyMeta;
   isPinned?: boolean;
   isEdited?: boolean;
   encrypted?: boolean;

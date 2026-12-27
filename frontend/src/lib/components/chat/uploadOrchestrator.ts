@@ -9,6 +9,8 @@ import {
 	type AttachmentStorageMetadata,
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
+import { addSmallCopy } from './smallCopy';
+import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
 
 export type UploadedFileRecord = {
 	fileUrl: string;
@@ -17,7 +19,11 @@ export type UploadedFileRecord = {
 	mimeType?: string | null;
 	attachmentStorage?: AttachmentStorageMetadata;
 	attachmentEncryption?: E2eeAttachmentMeta;
+	smallCopy?: SmallCopyMeta;
 };
+
+/** The keys of small copies travel in the encrypted message, which has a limit (256 KB): with more files than this, none get one. */
+const MOST_SEALED_COPIES = 100;
 
 export interface UploadOrchestratorContext {
 	files: File[];
@@ -114,6 +120,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			ctx.signal
 		);
 		assertCurrent();
+		// Before the message goes, so that everybody gets the copy first.
+		const smallCopy = e2eeUpload && totalFiles > MOST_SEALED_COPIES ? undefined : await addSmallCopy({ file, fileUrl: result.fileUrl, channelId, encrypted: Boolean(attachmentEncryption), signal: ctx.signal });
+		assertCurrent();
 		completedFiles++;
 
 		// Original filename/MIME/size live only inside the encrypted message
@@ -125,7 +134,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			fileSize: file.size,
 			mimeType: file.type || null,
 			attachmentStorage: result.attachmentStorage,
-			attachmentEncryption
+			attachmentEncryption,
+			smallCopy
 		});
 	}
 
@@ -183,6 +193,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				fileSize: f.fileSize,
 				attachmentStorage: f.attachmentStorage,
 				attachmentEncryption: f.attachmentEncryption,
+				smallCopy: f.smallCopy,
 				replyTo: replyToId,
 				isSpoiler: markAsSpoiler,
 				entities: captionEntities
