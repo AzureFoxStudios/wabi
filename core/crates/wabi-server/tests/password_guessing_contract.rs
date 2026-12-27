@@ -277,27 +277,26 @@ async fn unknown_names_guests_bots_and_accounts_answer_and_slow_down_alike() {
     assert!(seen.iter().all(|answers| answers == &seen[0]), "{seen:#?}");
 }
 
-/// The hash is what takes time. Compare medians, with a wide margin: without
-/// the matching work an unknown name answers hundreds of times faster.
+/// The hash is what takes time. Compare the quickest answers, with a wide margin: without
+/// the matching work an unknown name answers hundreds of times faster. The names take turns,
+/// so a machine that is busy for a while slows all of them.
 #[tokio::test]
 async fn an_unknown_name_takes_as_long_as_a_real_one() {
     let server = server().await;
     let strong = bcrypt::hash("strong-pw", bcrypt::DEFAULT_COST).unwrap();
     server.state.wdb.create_user("strong", None, &strong).await.unwrap();
-    let mut medians = vec![];
-    for name in ["strong", "member", "visitor", "nobody"] {
-        let mut times = vec![];
-        for _ in 0..FREE_TRIES {
+    let names = ["strong", "member", "visitor", "nobody"];
+    let mut quickest = [f64::INFINITY; 4];
+    for _ in 0..FREE_TRIES {
+        for (name, best) in names.into_iter().zip(&mut quickest) {
             let start = std::time::Instant::now();
             assert_eq!(server.login(HOME, name, "guess").await.status, StatusCode::UNAUTHORIZED);
-            times.push(start.elapsed().as_secs_f64());
+            *best = best.min(start.elapsed().as_secs_f64());
         }
-        times.sort_by(f64::total_cmp);
-        medians.push(times[times.len() / 2]);
     }
-    for median in &medians {
-        let ratio = median / medians[0];
-        assert!((0.4..2.5).contains(&ratio), "{medians:?}");
+    for time in &quickest {
+        let ratio = time / quickest[0];
+        assert!((0.4..2.5).contains(&ratio), "{quickest:?}");
     }
 }
 

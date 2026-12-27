@@ -344,7 +344,10 @@ fn full_router_automatically_reconciles_original_genuine_capture_intent() {
         "isolated restart child stdoutBase64={} stderrBase64={} exit={:?} expired={}",
         base64::engine::general_purpose::STANDARD.encode(&output),
         base64::engine::general_purpose::STANDARD.encode(&errors), status.code(), expired).unwrap();
-    assert!(!expired && status.success(), "isolated genuine restart child failed");
+    // What went wrong in plain words: the output above is encoded, and a log is often searched or cut.
+    let said = String::from_utf8_lossy(&errors);
+    let why = said.lines().skip_while(|line| !line.contains("panicked at")).take(4).collect::<Vec<_>>().join(" ");
+    assert!(!expired && status.success(), "isolated genuine restart child failed (expired: {expired}): {why}");
     assert!(output.len() <= 4 * 1024 * 1024 && errors.len() <= 4 * 1024 * 1024);
     assert!(String::from_utf8(output).unwrap().contains("test result: ok. 1 passed; 0 failed; 0 ignored;"));
 }

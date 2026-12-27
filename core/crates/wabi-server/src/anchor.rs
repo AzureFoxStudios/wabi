@@ -1630,9 +1630,10 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_websocket_unavailable_response_hides_private_upstream() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
+        // Held but never listening: it refuses, and no other test can get the port meanwhile.
+        let closed = tokio::net::TcpSocket::new_v4().unwrap();
+        closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = closed.local_addr().unwrap();
         let authority_url = format!("http://{addr}");
         let (anchor_url, anchor_handle) = spawn_anchor(authority_url.clone()).await;
         let request = format!(
