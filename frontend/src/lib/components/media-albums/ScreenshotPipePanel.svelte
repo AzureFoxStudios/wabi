@@ -16,6 +16,9 @@
 	let choosing = $state(false);
 	const target = $derived($screenshotState.target);
 	const here = $derived(!!target && target.albumId === albumId && target.server === getServerUrl());
+	let open = $state(false);
+	// Shown at once for the album that gets them; what the person opens stays open.
+	$effect(() => { if (here) open = true; });
 	const others = $derived(folders.found.filter((one) => one.path !== folders.chosen));
 
 	async function pick(ask: () => Promise<string | null>) {
@@ -40,7 +43,7 @@
 	});
 </script>
 
-<details class="screenshots" open={here} data-testid="game-screenshots">
+<details class="screenshots" bind:open data-testid="game-screenshots">
 	<summary>{$_('ssp.title')}</summary>
 	<p>{$_('ssp.hint')}</p>
 	<p class="screenshots__folder">{folders.chosen ? $_('ssp.folder', { values: { path: folders.chosen } }) : $_('ssp.no_folder')}</p>
