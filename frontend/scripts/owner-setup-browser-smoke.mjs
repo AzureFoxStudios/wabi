@@ -330,6 +330,7 @@ try {
 	await writeFile(file, 'not json');
 	await page.getByRole('button', { name: 'Review set-up choices' }).click();
 	await setup(page).getByText('The server cannot read its settings file').waitFor();
+	await tab(page, 'admins').click();
 	assert.equal(await panel(page).locator('fieldset:not(:disabled)').count(), 0);
 	await tab(page, 'bots').click();
 	assert.equal(await panel(page).locator('fieldset:not(:disabled)').count(), 1, 'what rooms are is in a file of its own');

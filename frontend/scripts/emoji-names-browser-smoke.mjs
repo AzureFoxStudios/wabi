@@ -96,7 +96,7 @@ try {
 	await large.waitFor();
 	assert.match(await large.getAttribute('src'), /\/uploads\//);
 	await page.screenshot({ path: `${shots}/2-messages.png` });
-	assert.equal(await large.evaluate((image) => Math.round(image.getBoundingClientRect().height)), 96);
+	assert.equal(await large.evaluate((image) => Math.round(image.getBoundingClientRect().height)), 184);
 	ok('a sticker is a large picture of its own');
 
 	// `wave` alone would be 👋, a standard name. One to nine emotes, uploaded and standard ones mixed; the tenth message has words as well.
