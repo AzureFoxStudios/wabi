@@ -11,7 +11,7 @@ import { waitForAppShell } from './smoke-shell.mjs';
 
 const server = await emptyServer();
 const base = server.origin;
-const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/project-workflow-`);
+const shots = await mkdtemp(`${process.env.WABI_SMOKE_SCREENSHOTS ?? tmpdir()}/project-workflow-`);
 const passed = [];
 const ok = (what) => { passed.push(what); console.log(`ok  ${what}`); };
 async function ask(path, token, body, method = body ? 'POST' : 'GET', extra = {}) {
