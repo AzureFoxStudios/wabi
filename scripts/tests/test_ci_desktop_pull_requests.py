@@ -20,6 +20,12 @@ def desktop_build(event):
     return CHOICE.sub(choose, job('build-tauri'))
 
 
+def systems(event):
+    """What each system is built with, by the name of its installers."""
+    choice = re.search(r"include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}", BUILD, re.S)
+    return {entry['artifact-platform']: entry['args'] for entry in json.loads(choice.group(1 if event == 'pull_request' else 2))}
+
+
 class DesktopPullRequestTest(unittest.TestCase):
     """A pull request only has to show that the app builds, packages and passes its native checks.
     Until December 2026 each push built installers fit for release: 53 minutes on a Mac."""
@@ -28,15 +34,15 @@ class DesktopPullRequestTest(unittest.TestCase):
         for event in ('push', 'workflow_dispatch'):
             seen = desktop_build(event)
             self.assertIn('CARGO_PROFILE_RELEASE_OPT_LEVEL: 3\n', seen)
-            self.assertIn('args: --target universal-apple-darwin\n', seen)
-            self.assertNotIn('--bundles', seen)
+            self.assertEqual(systems(event), {'macos': '--target universal-apple-darwin', 'linux': '', 'windows': ''})
             self.assertNotIn('unoptimised\n', seen)
             self.assertNotRegex(seen, r'cargo test .*--release')
 
     def test_a_pull_request_does_not_optimise_and_its_installers_say_so(self):
         seen = desktop_build('pull_request')
         self.assertIn('CARGO_PROFILE_RELEASE_OPT_LEVEL: 0\n', seen)
-        self.assertNotIn('args: --target', seen)
+        # No Mac: docs/deployment/BUILD-NATIVE.md, "Mac".
+        self.assertEqual(systems('pull_request'), {'linux': '--bundles deb,appimage', 'windows': ''})
         names = re.findall(r'^          name: (.*)$', seen, re.M)
         self.assertEqual(names, [f'wabi-desktop-{system}-unoptimised' for system in ('linux', 'windows', 'macos')])
         # The same profile as the app, or every dependency is compiled twice.

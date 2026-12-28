@@ -64,6 +64,7 @@ The active execution plan is the [production-pilot finishing campaign](plans/202
 ### Desktop
 
 - Keep Windows/macOS/Linux packaging reproducible.
+- Bring the Mac back to the checks of pull requests. It is off since 28 December 2026: [why and how](deployment/BUILD-NATIVE.md#mac-not-checked-on-pull-requests).
 - Exercise upgrades, native sidecars, file permissions, notifications, local workspace watchers, and private-access tooling on real machines.
 - Treat signing/notarization/installer certification as separate release gates from “Cargo compiled.”
 
