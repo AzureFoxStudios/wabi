@@ -539,5 +539,135 @@
       "destructiveHint": false,
       "openWorldHint": true
     }
+  },
+  {
+    "name": "list_automations",
+    "description": "Rules of this Project that make a card when something happens. Only state on does anything. runs shows what each did lately.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "suggested",
+            "on",
+            "off"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "suggest_automation",
+    "description": "Suggest a rule: when something happens, make one card. It does nothing until a person turns it on, and there is no way to turn it on from here. when schedule needs weekdays (mon,thu), minuteOfDay (480 is 08:00) and utcOffsetMinutes (420 is Bangkok); card_finished may take titleHas; card_due takes daysBefore; form takes questions, one on each line. {title} in cardTitle stands for the card, review, decision or first answer that set it off. A card given to an AI with assigneeUserId shows up in its next_cards. Reuse the same operationId UUID if reconciling an uncertain request.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "when": {
+          "type": "string",
+          "enum": [
+            "schedule",
+            "card_finished",
+            "card_ready",
+            "card_due",
+            "review_approved",
+            "review_changes_requested",
+            "decision_agreed",
+            "form"
+          ]
+        },
+        "weekdays": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "minuteOfDay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "utcOffsetMinutes": {
+          "type": "integer",
+          "minimum": -840,
+          "maximum": 840
+        },
+        "titleHas": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "daysBefore": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "questions": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "cardTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cardDescription": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "urgent"
+          ]
+        },
+        "assigneeUserId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "dueInDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 366
+        }
+      },
+      "required": [
+        "operationId",
+        "name",
+        "when",
+        "cardTitle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
   }
 ]

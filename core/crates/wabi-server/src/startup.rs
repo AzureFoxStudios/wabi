@@ -797,6 +797,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         );
     }
     let _storage_watch = spawn_storage_watch(&state);
+    crate::project_rules::spawn(state.clone());
     // Lists the disk refused (it was full, for example) are saved once it takes them again.
     let lists = state.clone();
     tokio::spawn(async move {

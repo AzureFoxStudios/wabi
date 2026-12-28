@@ -19,6 +19,7 @@ pub mod bot_delivery;
 pub mod ai_connections;
 pub mod ai_dispatch;
 pub mod project_presence;
+pub mod project_rules;
 pub mod bot_conversation;
 pub mod bot_policy;
 pub mod bot_registry;

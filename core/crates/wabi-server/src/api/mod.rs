@@ -65,6 +65,7 @@ pub(crate) mod profile_page;
 mod project_briefing;
 mod project_decisions;
 mod project_reviews;
+mod project_rules;
 mod project_search;
 mod project_workroom;
 pub mod project_tasks;

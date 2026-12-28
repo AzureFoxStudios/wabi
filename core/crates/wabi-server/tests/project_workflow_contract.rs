@@ -194,7 +194,7 @@ async fn a_catch_up_tells_what_moved_and_nothing_of_another_room() {
 
     // Who cannot open the Project gets nothing of it.
     let milo = w.person(w.milo);
-    for path in ["briefing", "decisions", "reviews", "workroom"] {
+    for path in ["briefing", "decisions", "reviews", "workroom", "automations"] {
         assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.other), &milo, Value::Null).await.0, 200);
         assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.other), &bot.key, Value::Null).await.0, 200);
     }
@@ -492,4 +492,122 @@ async fn a_search_finds_every_kind_and_nothing_of_a_closed_room() {
     for bad in ["q=", "q=a", "q=teal&kind=secret"] {
         assert_eq!(w.call(Method::GET, &path(&w.project, bad), &hana, Value::Null).await.0, 400, "{bad}");
     }
+}
+
+fn rule_for(trigger: Value) -> Value {
+    json!({"operationId": uuid::Uuid::new_v4(), "name": "Check it", "trigger": trigger, "card": {"title": "Check: {title}", "priority": "high", "dueInDays": 2}, "turnOn": true})
+}
+async fn new_rule(w: &World, who: &str, body: Value) -> (u16, Value) {
+    w.call(Method::POST, &format!("/projects/{}/automations", w.project), who, body).await
+}
+async fn switch(w: &World, who: &str, rule: &Value, state: &str) -> (u16, Value) {
+    let path = format!("/projects/{}/automations/{}", w.project, rule["ruleId"].as_str().unwrap());
+    w.call(Method::PUT, &path, who, json!({"expectedRevision": rule["revision"], "state": state})).await
+}
+async fn made(w: &World) -> Vec<String> {
+    wabi_server::project_rules::look(&w.state, chrono::Utc::now().timestamp_micros()).await;
+    w.state.wdb.list_project_tasks(&w.project).unwrap().into_iter().filter(|card| card.task_id.starts_with("task_auto_")).map(|card| card.title).collect()
+}
+
+#[tokio::test]
+async fn an_automation_makes_one_card_for_each_cause_and_only_once_a_person_turned_it_on() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let hana = w.person(w.hana);
+    let guest = w.as_guest(w.guest("visitor", &w.project).await);
+    let finished = json!({"kind": "card_finished", "titleHas": "roof"});
+    assert_eq!(new_rule(&w, &bot.key, rule_for(finished.clone())).await.0, 403);
+    assert_eq!(new_rule(&w, &guest, rule_for(finished.clone())).await.0, 403);
+    let mut idea = rule_for(finished);
+    idea["turnOn"] = json!(false);
+    idea["card"]["assigneeUserId"] = json!(bot.id);
+    let (status, rule) = new_rule(&w, &bot.key, idea).await;
+    assert_eq!((status, &rule["state"]), (200, &json!("suggested")), "{rule}");
+    let early = card(&w, &hana, "Roof, first", json!({"status": "done"})).await;
+    assert!(made(&w).await.is_empty(), "a suggestion does nothing");
+    assert_eq!(switch(&w, &bot.key, &rule, "on").await.0, 403);
+    let (status, rule) = switch(&w, &hana, &rule, "on").await;
+    assert_eq!((status, &rule["turnedOnByUserId"]), (200, &json!(w.hana)));
+    assert!(made(&w).await.is_empty(), "what happened before does not count");
+
+    let roof = card(&w, &hana, "Mend the roof", json!({})).await;
+    card(&w, &hana, "Mend the door", json!({"status": "done"})).await;
+    assert_eq!(change(&w, &hana, &roof, json!({"status": "done"})).await.0, 200);
+    assert_eq!(made(&w).await, ["Check: Mend the roof"]);
+    assert_eq!(made(&w).await.len(), 1, "looked at again");
+    let w = w.restart().await;
+    let hana = w.person(w.hana);
+    assert_eq!(made(&w).await.len(), 1, "and after a restart");
+    let check = w.state.wdb.list_project_tasks(&w.project).unwrap().into_iter().find(|card| card.task_id.starts_with("task_auto_")).unwrap();
+    assert_eq!((check.assignee_user_id, check.created_by_user_id, check.priority.as_str()), (Some(bot.id as u64), w.hana, "high"));
+    // Finishing what the rule made does not set it off again.
+    assert_eq!(change(&w, &hana, &check.task_id, json!({"status": "done"})).await.0, 200);
+    assert_eq!(made(&w).await.len(), 1);
+
+    // It does no more than the person who turned it on may do here.
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    assert_eq!(change(&w, &hana, &early, json!({"status": "todo"})).await.0, 200);
+    assert_eq!(change(&w, &hana, &early, json!({"status": "done"})).await.0, 200);
+    w.state.get_blacklist().await.unwrap().restrict_channel(&w.project, w.hana as i64, "cool off", Some(later)).await.unwrap();
+    assert_eq!(made(&w).await.len(), 1);
+    let (_, all) = w.call(Method::GET, &format!("/projects/{}/automations", w.project), &w.person(w.milo), Value::Null).await;
+    assert_eq!((&all["automations"][0]["state"], &all["automations"][0]["runs"][0]["outcome"]), (&json!("off"), &json!("no_right")), "{all}");
+}
+
+#[tokio::test]
+async fn a_form_makes_a_card_and_an_agreed_decision_or_a_free_card_sets_a_rule_off() {
+    let w = world().await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    for bad in [
+        json!({"kind": "schedule", "weekdays": [], "minuteOfDay": 1, "utcOffsetMinutes": 0}),
+        json!({"kind": "schedule", "weekdays": [7], "minuteOfDay": 1, "utcOffsetMinutes": 0}),
+        json!({"kind": "schedule", "weekdays": [1], "minuteOfDay": 1440, "utcOffsetMinutes": 0}),
+        json!({"kind": "form", "questions": []}),
+        json!({"kind": "run_a_program"}),
+    ] {
+        assert!([400, 422].contains(&new_rule(&w, &hana, rule_for(bad.clone())).await.0), "{bad}");
+    }
+    let (_, form) = new_rule(&w, &hana, rule_for(json!({"kind": "form", "questions": [{"label": "What is broken?", "required": true}, {"label": "Where?"}]}))).await;
+    let path = format!("/projects/{}/automations/{}/form", w.project, form["ruleId"].as_str().unwrap());
+    let fill = |answers: Value| json!({"operationId": uuid::Uuid::new_v4(), "expectedRevision": form["revision"], "answers": answers});
+    assert_eq!(w.call(Method::POST, &path, &milo, fill(json!([" ", "Kitchen"]))).await.0, 400);
+    assert_eq!(w.call(Method::POST, &path, &milo, fill(json!(["Tap"]))).await.0, 409);
+    let sent = fill(json!(["The tap", "Kitchen"]));
+    for _ in 0..2 {
+        let (status, said) = w.call(Method::POST, &path, &milo, sent.clone()).await;
+        assert_eq!(status, 200, "{said}");
+    }
+    let cards = w.state.wdb.list_project_tasks(&w.project).unwrap();
+    assert_eq!((cards.len(), cards[0].title.as_str(), cards[0].created_by_user_id), (1, "Check: The tap", w.milo));
+    assert!(cards[0].description.contains("**Where?**\nKitchen"));
+    let (_, off) = switch(&w, &hana, &form, "off").await;
+    assert_eq!(w.call(Method::POST, &path, &milo, fill(json!(["Tap", ""]))).await.0, 409);
+    assert_eq!(switch(&w, &hana, &off, "deleted").await.0, 200);
+    assert_eq!(switch(&w, &hana, &off, "on").await.0, 404);
+
+    for kind in ["decision_agreed", "card_ready"] {
+        assert_eq!(new_rule(&w, &hana, rule_for(json!({"kind": kind}))).await.0, 200);
+    }
+    decide(&w, &hana, json!({"question": "Which tap?", "approve": true})).await;
+    decide(&w, &hana, json!({"question": "Only an idea?"})).await;
+    let buy = card(&w, &hana, "Buy the tap", json!({})).await;
+    card(&w, &hana, "Fit the tap", json!({"waitsOnTaskIds": [buy]})).await;
+    assert_eq!(change(&w, &hana, &buy, json!({"status": "done"})).await.0, 200);
+    let mut cards = made(&w).await;
+    cards.sort();
+    assert_eq!(cards, ["Check: Fit the tap", "Check: The tap", "Check: Which tap?"]);
+}
+
+#[tokio::test]
+async fn a_rule_stops_after_enough_cards_in_one_day() {
+    let w = world().await;
+    let hana = w.person(w.hana);
+    assert_eq!(new_rule(&w, &hana, rule_for(json!({"kind": "card_finished"}))).await.0, 200);
+    for at in 0..23 {
+        card(&w, &hana, &format!("Card {at}"), json!({"status": "done"})).await;
+    }
+    assert_eq!(made(&w).await.len(), 20);
+    let rule = &w.state.wdb.list_project_rules(&w.project).unwrap()[0];
+    assert_eq!(rule.runs.len(), 23);
+    assert_eq!(made(&w).await.len(), 20);
 }

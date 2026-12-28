@@ -6,7 +6,7 @@ use crate::{
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::{
-        forum, gallery, incidents, project_decisions, project_handovers, project_reviews, project_runs, project_tasks,
+        forum, gallery, incidents, project_decisions, project_handovers, project_reviews, project_rules, project_runs, project_tasks,
         room_placement, room_writes, wiki,
     },
     sequencer::types::{EventToWrite, RoomOwnerPrecondition},
@@ -43,6 +43,7 @@ pub fn is_room_event(event_type: &str) -> bool {
             | "project_decision_saved"
             | "project_review_saved"
             | "project_handover_saved"
+            | "project_rule_saved"
     )
 }
 
@@ -81,6 +82,7 @@ fn parent_room(event: &EventToWrite) -> Result<String> {
         "project_task_created" | "project_task_updated" => {
             project_tasks::decode_record(bytes)?.channel_id
         }
+        project_rules::EVENT => project_rules::decode_event(bytes)?.rule.channel_id,
         project_handovers::EVENT => project_handovers::decode_event(bytes)?.handover.channel_id,
         project_reviews::EVENT => project_reviews::decode_record(bytes)?.channel_id,
         project_decisions::EVENT => project_decisions::decode_event(bytes)?.decision.channel_id,
@@ -226,6 +228,7 @@ pub(crate) mod tests {
             created_at_micros: 1,
             is_deleted: false,
         });
+        let rule = project_rules::encode_event(&project_rules::tests::saved(room));
         let handover = project_handovers::encode_event(&project_handovers::tests::saved(room));
         let review = project_reviews::encode_record(&project_reviews::tests::sample(room));
         let decision = project_decisions::encode_event(&project_decisions::tests::saved(room));
@@ -306,6 +309,7 @@ pub(crate) mod tests {
             ("project_decision_saved", &decision),
             ("project_review_saved", &review),
             ("project_handover_saved", &handover),
+            ("project_rule_saved", &rule),
             ("project_run_updated", &run),
             ("project_worker_updated_v1", &worker),
         ]
@@ -401,6 +405,7 @@ pub(crate) mod tests {
             Box::new(project_decisions::ProjectDecisionProjection),
             Box::new(project_reviews::ProjectReviewProjection),
             Box::new(project_handovers::ProjectHandoverProjection),
+            Box::new(project_rules::ProjectRuleProjection),
             Box::new(project_runs::ProjectRunProjection),
             Box::new(project_runs::ProjectWorkerProjection),
         ];

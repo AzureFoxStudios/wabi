@@ -33,6 +33,7 @@ pub mod payments;
 pub mod project_decisions;
 pub mod project_handovers;
 pub mod project_reviews;
+pub mod project_rules;
 pub mod project_tasks;
 pub mod project_runs;
 pub mod query;

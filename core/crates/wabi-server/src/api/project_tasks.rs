@@ -25,6 +25,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .merge(super::project_reviews::routes())
         .merge(super::project_workroom::routes())
         .merge(super::project_search::routes())
+        .merge(super::project_rules::routes())
         .merge(super::project_briefing::routes())
         .route(
             "/{channel_id}/tasks",

@@ -51,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, project_decisions, project_handovers, project_reviews, project_tasks, wiki},
+    projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, project_decisions, project_handovers, project_reviews, project_rules, project_tasks, wiki},
 };
 
 use crate::{sidecar_store::SidecarStore, state::AppState, upload_registry::UploadKind};
@@ -448,6 +448,7 @@ fn row_uses(
                 .is_none_or(|page| !page.is_deleted)
         }
         project_tasks::INDEX_NAME => gone_rooms.is_empty() || there(&project_tasks::decode_record(value)?.channel_id),
+        project_rules::INDEX_NAME => gone_rooms.is_empty() || there(&project_rules::decode_record(value)?.channel_id),
         project_handovers::INDEX_NAME => gone_rooms.is_empty() || there(&project_handovers::decode_record(value)?.channel_id),
         project_reviews::INDEX_NAME => gone_rooms.is_empty() || there(&project_reviews::decode_record(value)?.channel_id),
         project_decisions::INDEX_NAME => gone_rooms.is_empty() || there(&project_decisions::decode_record(value)?.channel_id),

@@ -2160,6 +2160,34 @@
   },
   {
    "method": "GET",
+   "path": "/projects/{channel_id}/automations",
+   "handler": "list_rules",
+   "source": "core/crates/wabi-server/src/api/project_rules.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/automations",
+   "handler": "create_rule",
+   "source": "core/crates/wabi-server/src/api/project_rules.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/projects/{channel_id}/automations/{rule_id}",
+   "handler": "change_rule",
+   "source": "core/crates/wabi-server/src/api/project_rules.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/automations/{rule_id}/form",
+   "handler": "fill_in",
+   "source": "core/crates/wabi-server/src/api/project_rules.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/projects/{channel_id}/briefing",
    "handler": "briefing",
    "source": "core/crates/wabi-server/src/api/project_briefing.rs",

@@ -102,6 +102,23 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 - Nothing is indexed or stored, and the words are not written down. Each search reads the rooms anew, at most 40,000 messages from the newest back; `olderMessagesNotRead` says when that was not all. Two searches run at once on a server, others wait. A large community will want an index later.
 - It does not read inside files, Lore files, or old wiki revisions.
 
+### Automations
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| List them with their last runs | `GET /api/projects/CHANNEL_ID/automations` | none |
+| Suggest or make one | `POST /api/projects/CHANNEL_ID/automations` | `operationId` UUID, `name`, `trigger`, `card`, optional `turnOn` |
+| Turn on or off, change, remove | `PUT /api/projects/CHANNEL_ID/automations/RULE_ID` | `expectedRevision`, `state` (`on`, `off`, `deleted`), optional `name`, `trigger` and `card` together |
+| Fill in its form | `POST /api/projects/CHANNEL_ID/automations/RULE_ID/form` | `operationId` UUID, `expectedRevision`, `answers` in the order of the questions |
+
+- An automation does one thing: when its trigger happens, it makes one card in the same Project. It runs no program, calls no address, sends no message and changes no other card. To give work to an AI, let the card go to that AI; it then stands in its `next_cards`.
+- `trigger.kind` is `schedule` (`weekdays` from 0 for Monday, `minuteOfDay`, `utcOffsetMinutes`), `form` (`questions`), `card_finished` (optional `titleHas`), `card_ready`, `card_due` (`daysBefore`), `review_approved`, `review_changes_requested` or `decision_agreed`. `{title}` in the card's title stands for what set it off.
+- **Rights.** Only a signed-in person turns one on, changes or removes it. An AI account can suggest one, which does nothing. It acts for the person who turned it on. When that person can no longer write in the Project, it turns itself off and says so. Anybody who can write here can fill in a form; the card is then theirs.
+- **Exactly once.** The card and the note that this cause was handled are one event, so a crash or a second look makes no second card. What happened before it was turned on does not count.
+- **Bounded.** At most 20 cards a day for each automation, 100 for a form, and 50 automations in a Project. Finishing a card that an automation made does not set off `card_finished`.
+- The server looks every 30 seconds. After downtime it catches up on the last day and no further.
+- The clock time is kept with the UTC offset of whoever saved it. Where clocks change in summer, save it again after the change.
+
 ### Catch up
 
 `GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which work waits for a look, which cards are in progress, and what changed after that moment: cards, decisions, reviews, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.

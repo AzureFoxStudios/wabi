@@ -1733,6 +1733,7 @@ fn build_type_registry(
     use crate::projections::project_decisions::ProjectDecisionProjection;
     use crate::projections::project_handovers::ProjectHandoverProjection;
     use crate::projections::project_reviews::ProjectReviewProjection;
+    use crate::projections::project_rules::ProjectRuleProjection;
     use crate::projections::project_tasks::ProjectTaskProjection;
     use crate::projections::project_runs::{ProjectRunProjection, ProjectWorkerProjection};
     use crate::projections::reactions::ReactionsProjection;
@@ -1915,6 +1916,12 @@ fn build_type_registry(
             handler: Arc::new(ProjectHandoverProjection),
             index_name: "project_handovers",
             record_type_name: "wabidb::projections::project_handovers::ProjectHandoverRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["project_rule_saved"],
+            handler: Arc::new(ProjectRuleProjection),
+            index_name: "project_rules",
+            record_type_name: "wabidb::projections::project_rules::ProjectRuleRecord",
         },
         ProjectionRegistration {
             event_types: &[
