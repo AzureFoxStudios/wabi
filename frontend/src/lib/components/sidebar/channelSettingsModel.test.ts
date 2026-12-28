@@ -47,6 +47,7 @@ const base: ChannelDraftBaseline = {
 	renderWindow: 250,
 	gate: OPEN_TO_ALL,
 	aiSpace: '',
+	announcementAis: [],
 	afkAnnounce: true
 };
 const draft = (patch: Partial<ChannelDraft> = {}): ChannelDraft => ({ ...base, retention: undefined, liveFields: [], ...patch });
@@ -153,6 +154,9 @@ describe('channel settings save rules', () => {
 		expect(channelDraftDirty(draft({ aiSpace: null }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ aiSpace: 'human' }), { ...base, aiSpace: null })).toBe(false);
 		expect(channelDraftDirty(draft({ aiSpace: 'human' }), base)).toBe(true);
+		expect(channelDraftDirty(draft({ announcementAis: null }), base)).toBe(false);
+		expect(channelDraftDirty(draft({ announcementAis: [7] }), { ...base, announcementAis: null })).toBe(false);
+		expect(channelDraftDirty(draft({ announcementAis: [7] }), base)).toBe(true);
 	});
 
 	test('the section list moves with arrows, Home and End', () => {

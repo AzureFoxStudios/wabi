@@ -784,6 +784,7 @@ async fn delete_channel(
                 forget_channel_retention(&state, channel_id).await;
             }
             deleted_ids.retain(|channel_id| gone.contains(channel_id));
+            crate::api::server_center::forget_announcement_channels(&state, &deleted_ids).await;
             {
                 let mut session = state.session_messages.write().await;
                 for channel_id in &deleted_ids {

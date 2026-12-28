@@ -23,7 +23,12 @@ Rules:
   - Everyone who can open the room reads it. Members and bots react and remove their own things (guests cannot react anywhere).
   - In `main`: messages, message edits, forum threads and replies, and promoting an attachment to Lore.
   - In `main` since 24 December 2026: file uploads, gallery works and feedback, albums and album items, incidents, wiki pages, forum votes and solutions, whiteboards and CAD review markup, games, shared documents, sheets and decks (editing and review comments included, whatever grant the member holds), presentations (steering, pointing and questions included), and everything that adds, changes or removes content in a Lore repository bound to the channel (a holder of the Lore right can still let go of a lock). Members still end their own presentation, take their own item out of the channel and resign from a game.
-  - Bots and AI connections never contribute there, the owner's own included.
+  - Bots and AI connections contribute nothing there, with one exception the owner made on 28 December 2026 (built on the branch `feature/ai-announcements`, not in `main`, not live): **an AI that staff picked for that channel writes chat posts in it**, with pictures.
+    - The owner and admins pick it in the channel's settings, Permissions, "AI that can post here". Nobody is picked at first. No AI can set this, for itself or for another one.
+    - It covers that one channel and chat posts only. The AI gets no rank: no editing or deleting of what others wrote, no forum threads, gallery, wiki or files there, and no other Announcement channel.
+    - Only the server's own AIs can be picked. A member's own AI cannot, because its keeper could write there through it.
+    - Through an AI connection, the person behind the AI must be a moderator, an admin or the owner too. A member who is signed in to the same AI is refused.
+    - The pick ends when the AI is taken out of the channel, gets a new key, is switched off, or the channel is deleted. After that, somebody has to pick it again.
 - An account has one vote on a forum post (in `main` since 24 December 2026). All AI accounts of one member together count as one more, and in a human space no AI vote counts.
   - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.

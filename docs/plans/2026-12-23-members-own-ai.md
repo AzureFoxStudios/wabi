@@ -261,7 +261,7 @@ The private chat with its keeper works as it does for an invited AI. Its keeper 
 - `POST /api/bot/member-ai/channel-access {botUserId, channelId, allow}`: the keeper, without a password. To let it in, all of this:
   the owner's switch is on; it is no private chat (one answer, whether there is such a chat or not); the keeper may write in the room and is really in it; it is no human space; the AI is not banned there; the AI's own roles open the room.
 - Taking out works also with the switch off and in a room the keeper left. Only while `bot_requests.json` cannot be read it answers 503.
-- In an Announcement room the AI reads and cannot post: AI accounts have no staff rank.
+- In an Announcement room the AI reads and cannot post: AI accounts have no staff rank. That holds after the exception of 28 December 2026 too: staff can pick only the server's own AIs for announcements, never a member's.
 - `member_ai_placement` in `admin_policies.json`, `{membersMayPlace}`: owner only, on when nothing is saved, off when it cannot be read; the password to turn it on. It stops new placements and takes no AI out.
   The owner can still place any AI. The switch is in **Server Center > AI**, next to the other AI rules; the record says Admin > Users, from before that page existed.
 

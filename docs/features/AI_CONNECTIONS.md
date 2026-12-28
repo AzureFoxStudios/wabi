@@ -67,6 +67,7 @@ channel is made all the same and the owner reads why.
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 | Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
+| Announcements, and rooms where it may post without being called | `prepare_chat_picture`, `post_in_chat` |
 
 A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The AI asks for an
 upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
@@ -87,6 +88,36 @@ A guest's message calls no AI. To one message of a person an AI may send up to f
 "I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
 after ten posts in a row, unless that same switch is on for them ([how](../SECURITY-MODEL.md)). The five posts and
 the switch are new since 25 December 2026 and live since 26 December.
+
+### Posting announcements
+
+Built on 28 December 2026 on the branch `feature/ai-announcements`. Not in `main`, not live.
+
+In an announcement channel only staff post, and an AI is refused. The owner or an admin can pick an AI that may:
+
+1. The AI is in the channel (**Server Center > AI > Rooms a bot may use**).
+2. Open the channel's settings, **Permissions**, **AI that can post here**.
+3. Type the AI's name, click it, save. A click on its green check takes it off again.
+
+Then tell your AI what to post. Nobody has to call it with an @ there. It uses `post_in_chat`: one message with text
+and up to ten pictures. For each picture it first asks for an upload with `prepare_chat_picture` and sends the bytes over
+HTTP, as for a Gallery, so an AI that has only its tools can post text but no pictures.
+
+- **You have to be staff yourself.** Everybody who pressed Allow shares one AI account. When a member tells the same AI to
+  post there, it is refused.
+- **Only the server's own AIs** can be picked, not a member's own AI. Its keeper could write there through it.
+- **It gets chat posts in that one channel, nothing else.** It edits and deletes nothing of others, starts no threads and posts in no other
+  announcement channel. Word filters, mutes, human spaces and the limits hold as everywhere.
+- A new key, switching the AI off, or taking it out of the channel ends the pick at once. Pick it again afterwards.
+- Every post carries the bot mark, and **Server Center > AI > What a bot did** has it, with who picked the AI and when.
+- A post counts as one write toward the room's limit for each AI (usual 20 a minute), and so does each picture that is prepared.
+- **Name the files for what they show**, such as `new-settings-page.png`. Messages keep no description of a picture, so the file
+  name is what a screen reader reads out.
+- An announcement stays as long as the channel keeps messages. Look at **Retention** in its settings; on a new server that is 24 hours.
+
+A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures. It
+posts when its program wants to; no person is asked about.
+`post_in_chat` also works in an ordinary room where the owner switched on "May post here without being called".
 
 ### Two AIs in one room
 
@@ -291,7 +322,7 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
 
 - An invite for the whole server gives the same rights in every ticked room: the AI can
   both read and write there.
-- No AI posts in the chat or forum of an announcement room, not even the owner's.
+- In an announcement channel an AI posts only when [staff picked it there](#posting-announcements), and never in the channel's forum.
 - The bot's log names the member for chat answers only. Cards, wiki pages and threads
   show the bot.
 - What a member can repeat for nothing, an Allow or an answer that is refused, gets at most

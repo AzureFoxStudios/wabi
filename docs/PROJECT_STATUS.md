@@ -240,6 +240,13 @@ each AI subscription is left. An order needs a forum post the member wrote. The 
 separate program, carries it out. See
 [Your own computer](features/AI_CONNECTIONS.md#your-own-computer-coding-sessions-and-what-is-left-of-each-ai).
 
+**AIs that post announcements, with pictures (28 December, on the branch `feature/ai-announcements` only, not in `main`, not live):**
+built by an AI agent. The owner or an admin picks an AI in the settings of an announcement channel, and that AI
+then writes chat posts there, text and up to ten pictures in one message, when a staff member tells it to. Nobody is
+picked at first, only the server's own AIs can be picked, and it gets nothing else in that channel. Tried on a
+disposable server with a small scripted AI client in Chromium on Linux, at desktop and phone width. Not tried: a real AI app, a real
+phone, and the Spanish and Thai words by a native reader. See [Posting announcements](features/AI_CONNECTIONS.md#posting-announcements).
+
 **An invite for the whole server (live since 22 December, in `main`
 since 24 December 2026):** the owner makes one
 invite in Server Center > AI and can leave rooms out. The AI can also write privately to the

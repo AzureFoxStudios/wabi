@@ -134,7 +134,7 @@ try {
 	await shot(ownerPage, 'room-roles-settings');
 	const chip = access.getByRole('button', { name: `Remove ${band.name}` });
 	await chip.waitFor();
-	const marks = () => chip.locator('.role-chip__mark svg').evaluateAll((both) => both.map((mark) => Number(getComputedStyle(mark).opacity)));
+	const marks = () => chip.locator('.pick-chip__mark svg').evaluateAll((both) => both.map((mark) => Number(getComputedStyle(mark).opacity)));
 	assert.deepEqual(await marks(), [1, 0], 'a picked role has its check');
 	await chip.hover();
 	await ownerPage.waitForTimeout(300);

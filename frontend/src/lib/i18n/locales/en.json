@@ -15,7 +15,8 @@
     "search": "Search",
     "loading": "Loading…",
     "unsaved_changes": "Unsaved changes",
-    "delete": "Delete"
+    "delete": "Delete",
+    "remove_named": "Remove {name}"
   },
   "settings": {
     "title": "Settings",
@@ -7756,7 +7757,6 @@
     "next_page": "Next page",
     "page_of": "Page {current} of {total}",
     "image_of": "Image {current} of {total}",
-    "page_of": "Page {current} of {total}",
     "continuous": "Continuous scroll",
     "reading_position": "Reading position",
     "through": "{p}% through document",
@@ -10352,6 +10352,8 @@
     "did_new_key": "Got a new key; the old one stopped working",
     "did_unprompted": "May write in a room without being asked",
     "did_prompted": "May write in a room only when asked",
+    "did_announcer": "May post announcements in a channel",
+    "did_no_announcer": "May not post announcements in a channel any more",
     "did_sponsor": "The note about who pays for it was changed"
   },
   "recovery_codes": {
@@ -10914,12 +10916,23 @@
   },
   "role_pick": {
     "find": "Type a role name",
-    "remove": "Remove {name}",
     "none": "No role called “{query}”",
     "already": "gets in anyway",
     "staff_too": "Moderators, admins and the owner always get in.",
     "no_roles": "No roles of your own yet. Make them in Admin › Roles.",
     "unknown": "Deleted role"
+  },
+  "announce_ai": {
+    "label": "AI that can post here",
+    "hint": "Only the AIs you pick. A connected AI posts here when you or other staff tell it to. A bot with its own key posts when it wants. Every post says “server AI”.",
+    "nobody": "No AI posts here",
+    "find": "Type an AI's name",
+    "none": "No AI called “{query}” in this channel",
+    "all_picked": "All AIs of this channel are picked",
+    "no_ais": "No AI of this server is in this channel. The owner lets one in under Admin › AI. Members' own AIs can't post here.",
+    "load_failed": "Couldn't check which AIs can post here",
+    "save_failed": "Couldn't change which AIs can post here",
+    "save_failed_text": "The list is as it was. Your other changes are still here."
   },
   "gfind": {
     "taken": "Already on your profile",

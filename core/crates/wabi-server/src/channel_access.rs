@@ -782,6 +782,30 @@ pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: C
     announcement_poster(state, user_id, false, kind).await
 }
 
+/// The same rule for a bot's own chat post, with the owner's exception of 28 December
+/// 2026: an AI that the owner or an admin picked for this Announcement channel posts in
+/// it. Only one of the server's own AIs, and only with the key it was picked with. It is
+/// no rank: editing, forum threads, files and everything else ask the functions beside
+/// this one, which know nothing of the list. Whoever the AI speaks for is asked apart.
+/// An unreadable list refuses.
+///
+/// Asks nothing about access to the channel; the caller has. Never waits on the registry
+/// lock, so it may run under a held bot credential.
+pub(crate) async fn require_bot_poster(state: &AppState, bot: &AuthUser, channel: &Channel) -> Result<()> {
+    if bot.is_bot && channel.channel_kind == ChannelKind::Announcement {
+        let id = bot.user_id as u64;
+        match crate::api::server_center::posts_announcements(state, id, &bot.jti, &channel.channel_id).await {
+            Ok(true) if matches!(state.member_ais.of(id), Ok(None)) => return Ok(()),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(%error, "the list of AIs that post announcements cannot be read");
+                return Err(AppError::Internal("Channel posting rule could not be checked".into()));
+            }
+        }
+    }
+    announcement_poster(state, bot.user_id, bot.is_bot, channel.channel_kind).await
+}
+
 /// Creating or changing anything other readers of a community channel see:
 /// `require_participation`, and in an Announcement channel also staff rank
 /// (answer 14). Reactions and removing your own work do not use this.

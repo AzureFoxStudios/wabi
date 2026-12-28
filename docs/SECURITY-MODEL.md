@@ -886,6 +886,23 @@ since 24 December, live since 26 December).
   Handlers that only remove something keep `require_participation`. A bot ranks 0
   there. `tests/announcement_write_sites_contract.rs` lists every call; it does
   not see a writer that uses `require_access` alone.
+- One exception (28 December 2026, on the branch `feature/ai-announcements`, not live): an AI
+  that the owner or an admin picked for the channel writes chat posts there.
+  `channel_access::require_bot_poster` is the only check that reads the list, and only
+  the chat post and the pictures of such a post ask it; the test above fails when another write does.
+  - A pick is stored with the SHA-256 fingerprint of the AI's key, so a new key or switching
+    the AI off ends it without a write. A list that cannot be read refuses. An older
+    version ignores the list and drops it at its next save.
+  - The list is changed with a person's sign-in and admin rank, asked again under the
+    membership writer. A bot key is no sign-in there. A change sends what to add and
+    what to remove, so an old screen does not bring a lost pick back.
+  - Over an AI connection the member behind the AI is asked for staff rank too, at every call.
+    Without that, one Allow would let any member write announcements through the shared account.
+  - A member's own AI is refused when it is picked and again when it posts.
+  - A picture belongs to the AI account and the member who prepared it. Another member of the
+    same connection, or another AI, cannot use it in a post. Everything but the text is
+    asked before the files move. A post that is then refused for its text leaves the files
+    stored without a message, like a member's upload that was never sent.
 - Deleting a community channel is the owner's alone unless `channel_deletion`
   says `adminsMayDelete: true`. The owner is asked about before the file is read.
   The delete reads the setting while it holds the membership writer, and the save

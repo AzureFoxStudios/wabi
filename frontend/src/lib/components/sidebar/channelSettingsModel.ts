@@ -2,6 +2,7 @@
  * Words and small decisions for the Channel settings dialog (design contract §7.13, §8.9, §9).
  * Kept out of the component so the copy and the save rules can be tested without a DOM.
  */
+import { samePicked } from '$lib/announcementAis';
 import { retentionLabel } from '$lib/privacy/privacyState';
 import type { Translate } from '$lib/i18n/translate';
 import type { SelectOption } from '$lib/components/ui/Select.svelte';
@@ -228,6 +229,8 @@ export interface ChannelDraftBaseline {
 	gate: RoomAccess | null;
 	/** Human space or AI space; null until the server has said what it is. */
 	aiSpace: string | null;
+	/** The AIs that may post in an announcement channel; null until known, and in other kinds. */
+	announcementAis: number[] | null;
 	/** Live rooms: post a line when someone goes away or comes back. The client default is on. */
 	afkAnnounce: boolean;
 }
@@ -246,6 +249,7 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 	if ((draft.name.trim() || base.name) !== base.name) return true;
 	if (draft.gate !== null && base.gate !== null && !sameAccess(draft.gate, base.gate)) return true;
 	if (draft.aiSpace !== null && base.aiSpace !== null && draft.aiSpace !== base.aiSpace) return true;
+	if (draft.announcementAis && base.announcementAis && !samePicked(draft.announcementAis, base.announcementAis)) return true;
 	return (
 		draft.description !== base.description ||
 		draft.forceSpoiler !== base.forceSpoiler ||
