@@ -1363,7 +1363,9 @@ impl WabiStore for WdbAdapter {
             self.require_local_room_owner(&m.channel_id, "delete_message")?;
             m.is_deleted = true;
             m.edited_at_micros = Some(now_micros());
-            let record = MessageRecord::from(m);
+            let mut record = MessageRecord::from(m);
+            // The event must not write the deleted text once more.
+            record.erase_content();
             let payload = encode_record(&record);
             let commit_seq = self
                 .run_room(
@@ -1378,9 +1380,8 @@ impl WabiStore for WdbAdapter {
                     None,
                 )
                 .await?;
-            // The delete is a soft delete: the `message_deleted` event hides
-            // the message from the read model and the original record stays
-            // in the segment. The trait returns (), so the commit seq is
+            // The `message_deleted` event empties the message in the read
+            // model. The original record stays in the encrypted segment. The trait returns (), so the commit seq is
             // deliberately unused here.
             let _ = commit_seq;
         }

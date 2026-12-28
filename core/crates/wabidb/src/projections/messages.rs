@@ -41,6 +41,18 @@ pub struct MessageRecord {
     pub extras: MessageExtras,
 }
 
+impl MessageRecord {
+    /// Take out everything a person wrote or attached. What stays says that
+    /// there was a message: ids, room, author, times and the deleted mark.
+    pub fn erase_content(&mut self) {
+        self.encrypted_body_ref.clear();
+        self.edit_history.clear();
+        self.files.clear();
+        self.extras = MessageExtras::default();
+        self.is_spoiler = false;
+    }
+}
+
 /// Version 1 of the layout, and the last one written without a header. Never
 /// change it. Borrows when encoding, owns when decoding.
 #[derive(Serialize)]
@@ -432,6 +444,19 @@ fn version_key(channel_id: &str, created_at_micros: i64, commit_seq: u64, messag
     key
 }
 
+/// Store an edited or deleted message in place of everything stored for it, so
+/// the text that was edited out or deleted is not kept. A deleted message is
+/// stored without its content, also when an older build's event still has it.
+fn replace_versions(state: &ProjectionState, mut record: MessageRecord, commit_seq: u64) -> Result<()> {
+    if record.is_deleted {
+        record.erase_content();
+    }
+    state.read_model().erase(|conn| {
+        read_model::delete_versions(conn, &record.channel_id, &record.message_id)
+    })?;
+    store_version(state, &record, commit_seq)
+}
+
 /// Store one event's version of a message: it becomes the latest row, and a
 /// version row is added. Both rows hold the same bytes and take their id from
 /// `record`, so the tables cannot disagree about a message's id.
@@ -804,12 +829,13 @@ impl MessagesProjection {
 
     fn apply_edited(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let update: MessageRecord = decode_record(&event.payload)?;
-        store_version(state, &update, event.commit_seq)
+        replace_versions(state, update, event.commit_seq)
     }
 
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let update: MessageRecord = decode_record(&event.payload)?;
-        store_version(state, &update, event.commit_seq)
+        let mut update: MessageRecord = decode_record(&event.payload)?;
+        update.is_deleted = true;
+        replace_versions(state, update, event.commit_seq)
     }
 
     fn apply_channel_cleared(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
@@ -842,7 +868,7 @@ impl MessagesProjection {
         for mut record in records {
             record.is_deleted = true;
             record.edited_at_micros = Some(clear.cleared_at_micros);
-            store_version(state, &record, event.commit_seq)?;
+            replace_versions(state, record, event.commit_seq)?;
         }
         Ok(())
     }
@@ -1492,10 +1518,9 @@ mod tests {
         );
 
         let removed = MessagesProjection::compact(&state);
-        // The latest row plus both versions (create and delete). Before the
-        // read model this was 6: the channel, author and ID index entries
-        // were separate rows.
-        assert_eq!(removed, 3);
+        // The latest row and its one version: the delete already removed the
+        // version the create had stored.
+        assert_eq!(removed, 2);
         // After compaction: only 2 entries remain.
         assert_eq!(
             MessagesProjection::list_messages(&state, "ch_01", true)
