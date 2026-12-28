@@ -1,6 +1,6 @@
 # Forums: labels, scores and awards
 
-On a branch, not in `main` yet.
+In `main` since 28 December 2026.
 
 ## Labels
 

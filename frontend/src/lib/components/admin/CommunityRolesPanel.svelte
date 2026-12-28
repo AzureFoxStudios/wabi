@@ -2,7 +2,6 @@
 	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
-	import { channels } from '$lib/socket';
 	import { normalizeListedRoles, refreshRoleHolders } from '$lib/serverRoles';
 	import { channelAccessPolicyVersion } from '$lib/channelAccessPolicyVersion';
 	import StaffPeerActionsRow from './StaffPeerActionsRow.svelte';
@@ -31,7 +30,6 @@
 	/** Unsaved edits on this screen: a change made elsewhere must not replace them. */
 	let dirty = $state(false);
 	$effect(() => { ondirtychange?.(dirty); });
-	const rooms = $derived($channels.filter(channel => !['dm', 'group', 'reception'].includes(channel.type)));
 
 	async function request(path: string, init: RequestInit = {}, server = $activeServerUrl) {
 		const token = getAuthToken(server);
@@ -89,7 +87,9 @@
 			const data = await request('/community-roles', { method: 'PUT', body: JSON.stringify({
 				expectedRevision: revision,
 				roles: roles.map(role => ({ ...role, name: role.name.trim(), description: role.description.trim() })),
-				...(channelRoles ? { channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([channel, role]) => role && currentRoomIds.has(channel))) } : {})
+				// Every entry goes back, also for a room this app does not list yet: one that is left
+				// out opens to everybody. The server drops the ones of deleted rooms.
+				...(channelRoles ? { channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([, role]) => role)) } : {})
 			}) }, server);
 			if (server !== $activeServerUrl) return;
 			revision = data.revision;

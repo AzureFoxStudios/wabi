@@ -219,7 +219,7 @@ In `main` since 24 December 2026.
 
 ## Labels and awards of forums
 
-On a branch, not in `main` yet. `forum_extras.json` in the data directory holds the labels staff set for each forum, and the awards people gave: which post, who gave it, who got it, when, and the reason in their words. Scores are not in it; they are counted from the posts and votes in the database.
+In `main` since 28 December 2026. `forum_extras.json` in the data directory holds the labels staff set for each forum, and the awards people gave: which post, who gave it, who got it, when, and the reason in their words. Scores are not in it; they are counted from the posts and votes in the database.
 
 - **Missing:** every forum is without set labels, and nobody has given an award. Labels that threads carry are in the database and stay. People can give the awards they earned once more.
 - **Cannot be read:** the server starts and forums work, without set labels and awards. Neither can be changed, and Wabi never writes over the file. Put a backup back and restart. To begin anew, stop the server and move the file away.
@@ -306,7 +306,7 @@ The sidecar holds readable note text for server-readable rooms and signed cipher
 
 ## An unfinished community set-up
 
-On the branch `claude/community-blueprints` only. `community_setup.json` holds the plan of a set-up while it is built. Keep it with the matching database. Rooms that were made and not opened yet are closed to everybody, also after a restore; Admin › Channels offers to go on or to take them back. An older server does not know that they are closed, and does not start when the server has more than 16 listed roles: finish or take back a set-up, and use the backup from before the update, before you go back to an older version.
+In `main` since 28 December 2026. `community_setup.json` holds the plan of a set-up while it is built. Keep it with the matching database. Rooms that were made and not opened yet are closed to everybody, also after a restore; Admin › Channels offers to go on or to take them back. An older server does not know that they are closed, and does not start when the server has more than 16 listed roles: finish or take back a set-up, and use the backup from before the update, before you go back to an older version.
 
 ## Choices about private chats
 

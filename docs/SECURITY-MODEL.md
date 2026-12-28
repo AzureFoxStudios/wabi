@@ -1664,7 +1664,7 @@ plain links are on or off.
 - A download that has begun runs to its end, and copies people have already saved
   are theirs.
 
-**Copies the app keeps on a device** (built on the branch `claude/faster-chat-photos`, 24 December 2026, not in `main` yet; code:
+**Copies the app keeps on a device** (built 24 December 2026; code:
 `frontend/static/sw.js`, `frontend/src/lib/fileLinks/mediaCopies.ts`; tests: `scripts/tests/revocable-media-sw.test.mjs`,
 `mediaCopies.test.ts`). Until then the web app threw every file away after showing it and loaded it again each time. Now it
 keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
@@ -1685,7 +1685,7 @@ keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
 - The desktop app talks to its server without this worker. There the web view's own cache has followed the server's
   `private, no-cache` since the digests came: it asks each time too, but the app cannot delete from it.
 
-**The small copy of a photo** (built on the branch `claude/photo-previews`, 27 December 2026, not in `main` yet; code:
+**The small copy of a photo** (in `main` since 28 December 2026; code:
 `small_copies.rs`, `frontend/src/lib/components/chat/smallCopy.ts`; tests: `small_copy_contract`). The app that sends a photo of
 more than 150 KB also makes a copy of at most 960 pixels a side, and the message list shows that one until somebody opens the photo.
 

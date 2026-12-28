@@ -30,7 +30,7 @@ The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a bounded card/wiki 
 
 ## What waits for what, what was agreed, what waits for a look, who is at work, and Catch up
 
-**Maturity:** candidate on a branch since 28 December 2026. Not in `main`, not on any server.
+**Maturity:** in `main` since 28 December 2026.
 
 ### Cards that wait for others
 
@@ -143,7 +143,7 @@ An open Board, Wiki, Forum or Gallery shows what somebody else wrote without a r
 
 ## Cards in the conversation
 
-On a branch, not merged or deployed. Cards made in a Project also show where people are talking, so nobody has to watch the board. The Board keeps its own stack of new cards.
+In `main` since 28 December 2026. Cards made in a Project also show where people are talking, so nobody has to watch the board. The Board keeps its own stack of new cards.
 
 - **In the Project's Discussion** a card stands between the messages, at the moment it was made, with who made it. Cards made between two messages lie in one horizontal row, each newer one over the older; the card that came in or was claimed last lies open in front, and hovering, the arrow keys or a tap bring an older one out. It is drawn from the board's record (`GET .../tasks`), not posted as a message: it raises no unread count or push, cannot be replied to, and is not in message search. A change of column shows on the card, and while it is In progress with an assignee it carries that person's stamp ("Ana has claimed this card"). Archived and set-aside cards leave the conversation. A row draws its newest 40 cards until the rest are asked for. Cards from before the oldest loaded message, or after the newest one while newer messages are not loaded, appear once those messages are loaded. A docked Discussion shows the same.
 - **In Activity**, cards other people make in any Project the account can open appear while Activity is open: one entry per Project ("Kai added 3 cards to #exhibition"), with the cards under it in the same overlapping row, their titles and the claim stamp. Titles show whatever the message preview setting says; that setting is about messages. The entry raises no badge, and leaving Activity clears it.

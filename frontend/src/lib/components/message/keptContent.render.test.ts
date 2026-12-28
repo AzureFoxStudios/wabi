@@ -128,7 +128,7 @@ describe('a message of only emotes', () => {
 	test('one sent as a picture has the size of one, a sticker its own', () => {
 		expect(renderMessage(emote, TEXT)).toMatch(/<img[^>]*class="emoji-large[^>]*data-emotes="1"/);
 		const sticker = renderMessage({ ...emote, emojiUrl: '/stickers/fire.png', emojiName: 'twemoji_fire', text: ':twemoji_fire:' }, TEXT);
-		expect(sticker).toMatch(/<img[^>]*class="emoji-large is-sticker/);
+		expect(sticker).toContain('class="sticker-player');
 		expect(sticker).not.toContain('data-emotes');
 	});
 
