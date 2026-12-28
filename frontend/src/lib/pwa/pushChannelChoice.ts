@@ -7,13 +7,18 @@ import { get, writable } from 'svelte/store';
 import { ensureChannelMembership } from '$lib/api/channelAccess';
 import { getApiBase } from '$lib/api/utils';
 import { getStoredDbUserId } from '$lib/authSession';
-import { changePushChannelPrefs, getPushChannelPrefs } from './pushClient';
 
 export type PushChannelChoice = {
 	/** `failed` must not read as "all off": nobody knows what is on. */
 	state: 'loading' | 'ready' | 'failed';
 	on: ReadonlySet<string>;
 };
+
+/**
+ * Asked for when it is used, never with the app: signing in asks for this file by itself, and if it
+ * were one of the app's own files, a line that drops it at that moment would keep the app shut.
+ */
+const pushClient = () => import('./pushClient');
 
 const EMPTY: ReadonlySet<string> = new Set();
 /** Joining a folder's channels at once would be a burst of requests. */
@@ -34,7 +39,7 @@ export async function loadPushChannelChoice(): Promise<void> {
 		owner = asked;
 		pushChannelChoice.set({ state: 'loading', on: EMPTY });
 	}
-	const on = await getPushChannelPrefs();
+	const on = await pushClient().then((client) => client.getPushChannelPrefs()).catch(() => null);
 	if (mine !== turn || asked !== whose()) return;
 	pushChannelChoice.set(on ? { state: 'ready', on: new Set(on) } : { state: 'failed', on: EMPTY });
 }
@@ -65,7 +70,7 @@ export async function switchPushChannels(ids: string[], on: boolean): Promise<Pu
 	}
 	const changed = wanted.filter((id) => !closed.includes(id));
 	if (changed.length === 0) return { saved: true, changed, closed };
-	const after = await changePushChannelPrefs(on ? changed : [], on ? [] : changed);
+	const after = await pushClient().then((client) => client.changePushChannelPrefs(on ? changed : [], on ? [] : changed)).catch(() => null);
 	if (!after || asked !== whose()) return { saved: false };
 	// A load that was asked for before this change may still answer; it is out of date now.
 	turn += 1;

@@ -7,9 +7,9 @@ import { startApp } from './signed-in-page.mjs';
 const app = await startApp(chromium);
 const { api } = app;
 
-/** A window wide enough for the list beside the thread, which notes every post that slid in. */
+/** A window wide enough for the list beside the thread, with both side panels open, which notes every post that slid in. */
 async function device() {
-	const context = await app.device({ viewport: { width: 1600, height: 900 } });
+	const context = await app.device({ viewport: { width: 2000, height: 1000 } });
 	await context.addInitScript(() => {
 		window.slidIn = [];
 		document.addEventListener('animationstart', (event) => { if (event.animationName === 'forum-arrive') window.slidIn.push(event.target.textContent); });
