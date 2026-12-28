@@ -25,6 +25,8 @@
 	.cover--on { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; container-type: inline-size; background: var(--w-sink); }
 	/* A container takes no size from what is in it; the nearest one outside sets the blur instead. */
 	.cover--on.cover--hug { width: auto; height: auto; container-type: normal; }
+	/* What has no picture, or none that loads, still gets a cover to press. */
+	.cover--on.cover--hug { min-width: 240px; min-height: 160px; }
 	/* Blurred past the edge, so nothing sharp is left along it. */
 	.cover--on > :global(:not(.cover__says)) { filter: blur(max(20px, 9cqi)) saturate(0.6); scale: 1.2; pointer-events: none; }
 	.cover__says { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: color-mix(in srgb, var(--w-bg) 55%, transparent); color: var(--w-text); font: var(--w-t-label); }

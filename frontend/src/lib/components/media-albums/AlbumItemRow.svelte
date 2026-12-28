@@ -22,6 +22,7 @@
 	export let onDelete: (itemId: number) => void = () => {};
 	/** Still under its spoiler cover for this person. */
 	export let covered = false;
+	export let onUncover: () => void = () => {};
 	export let onSpoiler: (item: MediaAlbumItem) => void = () => {};
 	export let onDragStart: () => void = () => {};
 	export let onDragEnd: () => void = () => {};
@@ -64,21 +65,25 @@
 			{/if}
 			</SpoilerCover>
 		</button>
+	{:else if covered}
+		<button type="button" class="item-preview" title={$_('gallery.show_spoiler')} aria-label={$_('gallery.show_spoiler')} on:click={onUncover}><SpoilerCover on small><span></span></SpoilerCover></button>
 	{:else}
 		<a
 			class="item-preview"
 			href={resolveAlbumAssetUrl(item.attachmentUrl)}
 			target="_blank"
 			rel="noreferrer"
-			title={covered ? $_('gallery.spoiler') : item.attachmentName}
+			title={item.attachmentName}
 		>
 			<div class="item-preview-fallback">{albumItemKindLabel(item)}</div>
 		</a>
 	{/if}
 	<div class="item-main">
-		<a href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">
-			{covered ? $_('gallery.spoiler') : item.attachmentName}
-		</a>
+		{#if covered}
+			<button type="button" class="item-hidden" title={$_('gallery.show_spoiler')} on:click={onUncover}>{$_('gallery.spoiler')}</button>
+		{:else}
+			<a href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">{item.attachmentName}</a>
+		{/if}
 		<div class="item-kind-pill">{albumItemKindLabel(item)}</div>
 		{#if item.caption && !covered}
 			<div class="item-caption">{item.caption}</div>

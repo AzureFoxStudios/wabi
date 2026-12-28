@@ -328,6 +328,14 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.media-albums-tab .item-hidden {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--w-mute);
+	font: var(--w-t-label);
+	cursor: pointer;
+}
 .media-albums-tab .item-main a:hover {
 	text-decoration: underline;
 	text-underline-offset: 3px;
