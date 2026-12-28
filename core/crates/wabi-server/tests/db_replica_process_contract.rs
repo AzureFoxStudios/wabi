@@ -1279,6 +1279,7 @@ async fn both_versions_of_an_album_item_reach_the_receiver() {
             created_at_micros: 1,
             is_deleted,
             added_by_user_id: adder,
+            is_spoiler: false,
         };
         let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         source

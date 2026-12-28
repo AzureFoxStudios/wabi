@@ -527,7 +527,9 @@ fn validate(tool: &Value, args: &Value) -> std::result::Result<(), String> {
         if rule.is_null() {
             return Err(format!("Unsupported argument: {key}"));
         }
-        let valid = if rule["type"] == "integer" {
+        let valid = if rule["type"] == "boolean" {
+            value.is_boolean()
+        } else if rule["type"] == "integer" {
             value.as_i64().is_some_and(|n| {
                 n >= rule["minimum"].as_i64().unwrap_or(0) && rule["maximum"].as_i64().is_none_or(|max| n <= max)
             })

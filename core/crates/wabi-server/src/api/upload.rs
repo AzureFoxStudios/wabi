@@ -510,6 +510,7 @@ pub(super) async fn publish_gallery_upload(
     upload_id: String,
     upload_token: String,
     caption: Option<&str>,
+    spoiler: bool,
 ) -> Result<serde_json::Value> {
     let req = CompleteUploadRequest { upload_id, upload_token };
     let session = completable_session(state, auth, &req, Some(member)).await?;
@@ -529,6 +530,7 @@ pub(super) async fn publish_gallery_upload(
             attachment_mime: Some(session.mime_type.clone()),
             message_id: None,
             caption: caption.map(str::to_owned),
+            spoiler,
         },
     ).await?;
     forget_completed_upload(state, &session).await;

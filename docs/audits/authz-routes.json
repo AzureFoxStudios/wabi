@@ -696,6 +696,13 @@
    "gate": null
   },
   {
+   "method": "PUT",
+   "path": "/albums/{id}/items/{item_id}/spoiler",
+   "handler": "set_item_spoiler",
+   "source": "core/crates/wabi-server/src/api/albums.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/auth/change-password",
    "handler": "handle_change_password",
