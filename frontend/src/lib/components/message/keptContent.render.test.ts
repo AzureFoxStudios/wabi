@@ -116,6 +116,29 @@ describe('a kept text message', () => {
 	});
 });
 
+describe('a message of only emotes', () => {
+	const emote = { type: 'emoji', emojiUrl: '/uploads/wave.png', emojiName: 'wave', text: ':wave:' };
+
+	test('tells the style sheet how many there are; words beside them keep the normal size', () => {
+		expect(renderMessage({ text: '😂' }, TEXT)).toContain('data-emotes="1"');
+		expect(renderMessage({ text: '😂 🔥' }, DM)).toContain('data-emotes="2"');
+		expect(renderMessage({ text: '😂 yes' }, TEXT)).not.toContain('data-emotes');
+	});
+
+	test('one sent as a picture has the size of one, a sticker its own', () => {
+		expect(renderMessage(emote, TEXT)).toMatch(/<img[^>]*class="emoji-large[^>]*data-emotes="1"/);
+		const sticker = renderMessage({ ...emote, emojiUrl: '/stickers/fire.png', emojiName: 'twemoji_fire', text: ':twemoji_fire:' }, TEXT);
+		expect(sticker).toMatch(/<img[^>]*class="emoji-large is-sticker/);
+		expect(sticker).not.toContain('data-emotes');
+	});
+
+	test('after an edit the new words show, not the old picture', () => {
+		const html = renderMessage({ ...emote, text: 'see you there', isEdited: true }, TEXT);
+		expect(html).toContain('see you there');
+		expect(html).not.toContain('emoji-large');
+	});
+});
+
 describe('kept media of every message type', () => {
 	test('a protocol-relative GIF waits for a click', () => {
 		const html = renderMessage({ type: 'gif', gifUrl: '//t.example.net/x.gif', text: '', ...encrypted }, DM);
