@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { pasteTable } from '$lib/tablePaste';
 
 	/** Initial text when entering edit mode */
 	export let editText: string;
@@ -39,6 +40,7 @@
 		class="edit-textarea"
 		rows="3"
 		use:begin
+		on:paste={pasteTable}
 		on:keydown={(e) => {
 			if (e.key === 'Enter' && !e.shiftKey) {
 				e.preventDefault();

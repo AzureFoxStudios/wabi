@@ -10402,5 +10402,9 @@
     "none": "Nothing reported yet. The T3 bridge on your computer reports it.",
     "away": "Your computer is not connected now. These are the last numbers it sent.",
     "unread": "This could not be loaded."
+  },
+  "table_paste": {
+    "done": "Pasted as a table.",
+    "plain": "Use plain text"
   }
 }

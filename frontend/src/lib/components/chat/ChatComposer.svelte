@@ -14,6 +14,7 @@
 	import { _ } from '$lib/i18n';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { showToast } from '$lib/toast';
+	import { pasteTable } from '$lib/tablePaste';
 	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
@@ -499,6 +500,8 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function handleCommandSelect(command: Command) { messageInput = `/${command.name} `; resetComposerEntityState(); showCommandPalette = false; textareaElement?.focus(); }
 	async function handlePaste(e: ClipboardEvent) {
+		// First: Excel puts a picture of the cells beside them.
+		if (pasteTable(e)) return;
 		const items = e.clipboardData?.items;
 		if (!items) return;
 		const files: File[] = [];

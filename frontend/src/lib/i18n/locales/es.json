@@ -10402,5 +10402,9 @@
     "none": "Aún no hay datos. Los envía el puente de T3 de tu ordenador.",
     "away": "Tu ordenador no está conectado ahora. Estos son los últimos datos que envió.",
     "unread": "No se pudo cargar."
+  },
+  "table_paste": {
+    "done": "Pegado como tabla.",
+    "plain": "Usar texto sin formato"
   }
 }

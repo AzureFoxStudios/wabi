@@ -154,7 +154,8 @@
 			if (!body) return;
 			const root = getComputedStyle(document.documentElement);
 			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
-			const limit = 22 * (Number.parseFloat(root.fontSize) || 16) * scale;
+			// A table is looked over at one glance, so it gets twice the room before it folds.
+			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
 		const observer = new ResizeObserver(measure);

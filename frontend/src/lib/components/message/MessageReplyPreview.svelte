@@ -2,10 +2,12 @@
 	import type { Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
+	import { tablesAsText } from '$lib/messageTables';
 
 	export let replyToMsg: Message | undefined = undefined;
 	/** The quoted message when it is not loaded: nothing is known but its id. */
 	export let quotedId = '';
+	$: words = tablesAsText(replyToMsg?.text ?? '');
 	$: targetId = replyToMsg?.id ?? quotedId;
 	export let onJumpToMessage: (messageId: string) => void;
 
@@ -37,7 +39,7 @@
 			{:else if isE2eeEnvelopeText(replyToMsg.text)}
 				<span class="sr-only">{$_('messages.opening_encrypted')}</span>
 			{:else if replyToMsg.text}
-				{replyToMsg.text.substring(0, 100)}{replyToMsg.text.length > 100 ? '...' : ''}
+				{words.substring(0, 100)}{words.length > 100 ? '...' : ''}
 			{:else if replyToMsg.type === 'gif'}
 				GIF
 			{:else if replyToMsg.type === 'emoji'}

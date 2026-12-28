@@ -288,4 +288,15 @@ jobs:
 
       - name: Browser checks
         working-directory: frontend
+        env:
+          WABI_E2E_SHOTS: ${{ runner.temp }}
         run: node scripts/run-browser-checks.mjs --jobs 2 --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+      # Tables in chat, dark and light, on a computer and a phone, for a person to look at.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: chat-tables-pictures-${{ matrix.part }}
+          path: ${{ runner.temp }}/wabi-chat-tables-shots-*
+          if-no-files-found: ignore
+          retention-days: 14

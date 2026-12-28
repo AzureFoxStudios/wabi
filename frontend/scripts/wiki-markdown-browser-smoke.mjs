@@ -30,7 +30,8 @@ try {
 		return {
 			headers: [...document.querySelectorAll('th')].map(node => node.textContent),
 			cells: [...document.querySelectorAll('td')].map(node => node.textContent),
-			chatUnchanged: chatFirst === chatAgain && !chatAgain.includes('<table'),
+			chatApart: chatFirst === chatAgain && chatAgain.includes('class="md-table"') && !wiki.includes('md-table'),
+			chatKept: parseMessage(source, [], { remoteImages: false }) === chatFirst,
 			unsafeTags: unsafeDocument.querySelectorAll('script,iframe,object,embed').length,
 			unsafeAttributes: [...unsafeDocument.querySelectorAll('*')].flatMap(node => [...node.attributes]).filter(attribute => /^on/i.test(attribute.name) || /javascript:/i.test(attribute.value)).length,
 			codePreserved: new DOMParser().parseFromString(code, 'text/html').querySelector('pre')?.textContent.includes('first\n  indented')
@@ -38,11 +39,12 @@ try {
 	});
 	assert.deepEqual(result.headers, ['Day', 'Gathering']);
 	assert.deepEqual(result.cells, ['Monday', 'Open studio']);
-	assert.equal(result.chatUnchanged, true, 'Wiki cache entries do not alter chat rendering');
+	assert.equal(result.chatApart, true, 'chat and wiki each draw a table their own way, also from the cache');
+	assert.equal(result.chatKept, true, 'an encrypted room draws the same table');
 	assert.equal(result.unsafeTags, 0, 'unsafe elements remain removed');
 	assert.equal(result.unsafeAttributes, 0, 'event handlers and unsafe URLs remain removed');
 	assert.equal(result.codePreserved, true, 'code whitespace remains intact');
-	console.log('PASS: Wiki tables retain headings/cells, chat behavior is unchanged, unsafe markup remains removed, code whitespace is preserved.');
+	console.log('PASS: Wiki tables retain headings/cells, chat draws its own, unsafe markup remains removed, code whitespace is preserved.');
 } finally {
 	await context.close();
 	await browser.close();
