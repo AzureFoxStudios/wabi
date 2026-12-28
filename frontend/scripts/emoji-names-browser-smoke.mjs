@@ -31,7 +31,7 @@ const owner = await api('/api/auth/register', null, { username: 'gardener', hand
 const made = await api('/api/channels', owner.accessToken, { name: 'garden', channel_type: 'text' });
 const room = made.channelId ?? made.channel_id ?? made.id ?? made.channel?.id;
 const picture = await readFile(new URL('../static/icon-192.png', import.meta.url));
-for (const [name, type] of [['joy', 'sticker'], ['seal_joy', 'sticker'], ['wave', 'emoji']]) {
+for (const [name, type] of [['joy', 'sticker'], ['seal_joy', 'sticker'], ['tabby_wave', 'emoji']]) {
 	const form = new FormData();
 	for (const [key, value] of Object.entries({ name, displayName: name, category: 'Sprouts', type })) form.append(key, value);
 	form.append('file', new Blob([picture], { type: 'image/png' }), `${name}.png`);
@@ -99,21 +99,23 @@ try {
 	assert.equal(await large.evaluate((image) => Math.round(image.getBoundingClientRect().height)), 96);
 	ok('a sticker is a large picture of its own');
 
-	// One to nine emotes, uploaded and standard ones mixed; the tenth message has words as well.
-	const only = Array.from({ length: 9 }, (_, index) => ':wave:' + '😂'.repeat(index));
-	for (const content of [...only, 'hello :wave: there']) await api('/api/messages', owner.accessToken, { channel_id: room, content });
+	// `wave` alone would be 👋, a standard name. One to nine emotes, uploaded and standard ones mixed; the tenth message has words as well.
+	const only = Array.from({ length: 9 }, (_, index) => ':tabby_wave:' + '😂'.repeat(index));
+	for (const content of [...only, 'hello :tabby_wave: there']) await api('/api/messages', owner.accessToken, { channel_id: room, content });
 	const inWords = messages.locator('.markdown-content', { hasText: 'hello' }).locator('img.emoji-inline');
 	await inWords.waitFor();
-	/** Of each message with `:wave:` in it: how high the picture is, and how large the 😂 beside it. */
+	/** Of each message with `:tabby_wave:` in it: how high the picture is, and how large the 😂 beside it. */
 	const sizes = () => messages.locator('.markdown-content:has(img.emoji-inline)').evaluateAll((bodies) => bodies.map((body) => {
 		const { height } = body.querySelector('img').getBoundingClientRect();
-		return { height: Math.round(height * 10) / 10, text: parseFloat(getComputedStyle(body.querySelector('p')).fontSize), fits: body.scrollWidth <= body.clientWidth + 1, lines: Math.round(body.getBoundingClientRect().height) };
+		return { height: Math.round(height * 10) / 10, text: parseFloat(getComputedStyle(body.querySelector('p')).fontSize), fits: body.scrollWidth <= body.clientWidth + 1 };
 	}));
 	const measured = {};
 	for (const [where, viewport] of Object.entries({ computer: { width: 1200, height: 900 }, phone: { width: 390, height: 844 } })) {
 		await page.setViewportSize(viewport);
+		await inWords.waitFor();
 		await page.waitForTimeout(500);
 		const found = measured[where] = await sizes();
+		console.log(where, JSON.stringify(found));
 		assert.equal(found.length, 10, where);
 		assert.deepEqual(found.slice(0, 8).map(({ text }) => text), [52, 45, 39, 34, 29, 25, 21, 18], where);
 		assert.equal(found[8].height, found[9].height, `${where}: nine emotes have the size they have between words`);
@@ -124,11 +126,10 @@ try {
 		await inWords.scrollIntoViewIfNeeded();
 		await page.screenshot({ path: `${shots}/3-sizes-${where}.png` });
 	}
-	console.log(JSON.stringify(measured));
 	ok('only emotes: one is large, each further one makes them smaller, from nine on they are normal');
 
 	await page.setViewportSize({ width: 1200, height: 900 });
-	await composer.pressSequentially(':wave:');
+	await composer.pressSequentially(':tabby_wave:');
 	await composer.press('Escape');
 	await page.locator('.chat-container .composer__send').click();
 	await large.nth(1).waitFor();
