@@ -65,6 +65,8 @@ const ROUTES: &[Line] = &[
     // Server Center.
     (Admin, "GET", "/server-center/channel-gates", ""),
     (Admin, "PUT", "/server-center/channel-gates/{channel_id}", r#"{"minRole":"mod"}"#),
+    (Admin, "GET", "/server-center/announcement-ais/{channel_id}", ""),
+    (Admin, "PUT", "/server-center/announcement-ais/{channel_id}", r#"{"add":[BOT]}"#),
     (Admin, "GET", "/server-center/privacy", ""),
     (Admin, "PUT", "/server-center/privacy", r#"{"analyticsMode":"off","defaultRetention":"24h","externalProcessing":"none","privateContentAutomation":false,"reportEvidencePreservation":"explicit_report"}"#),
     (Admin, "GET", "/server-center/safety", ""),

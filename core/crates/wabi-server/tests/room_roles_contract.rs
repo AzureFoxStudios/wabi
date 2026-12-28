@@ -83,7 +83,7 @@ async fn roles_that_cannot_open_a_room_make_no_room() {
     assert_eq!(save_roles(&w, role_list(&[PAINTER, BAKER]), None).await.0, 200);
     for (more, status) in [
         (json!({"role_ids": ["community-nobody"]}), 400), (json!({"role_ids": [PAINTER, PAINTER]}), 400),
-        (json!({"role_ids": [PAINTER], "min_role": "moderator"}), 400), (json!({"role_ids": [PAINTER], "channel_type": "category"}), 400),
+        (json!({"role_ids": [PAINTER], "min_role": "moderator"}), 400), (json!({"role_ids": ["community-nobody"], "channel_type": "category"}), 400),
         (json!({"role_ids": PAINTER}), 422), (json!({"role_ids": []}), 200),
     ] {
         let (got, answer) = make(&w, "refused", more.clone()).await;
@@ -91,6 +91,30 @@ async fn roles_that_cannot_open_a_room_make_no_room() {
     }
     let (_, rooms) = w.call(Method::GET, "/channels", &w.person(w.owner), Value::Null).await;
     assert_eq!(rooms["channels"].as_array().unwrap().iter().filter(|room| room["name"] == "refused").count(), 1, "only the one without a role");
+}
+
+#[tokio::test]
+async fn a_room_in_a_folder_takes_over_every_role_of_the_folder() {
+    let w = world().await;
+    assert_eq!(save_roles(&w, role_list(&[PAINTER, BAKER]), None).await.0, 200);
+    give(&w, w.milo, &[BAKER]).await;
+    let (status, folder) = make(&w, "workshop", json!({"role_ids": [PAINTER, BAKER], "channel_type": "category"})).await;
+    assert_eq!((status, &folder["role_ids"]), (200, &json!([PAINTER, BAKER])), "{folder}");
+    let inside = async |name: &str, more: Value| {
+        let mut body = json!({"parent_id": folder["id"]});
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let (status, made) = make(&w, name, body).await;
+        assert_eq!(status, 200, "{made}");
+        made["id"].as_str().unwrap().to_owned()
+    };
+    let room = inside("tools", json!({})).await;
+    assert_eq!(roles_of(&w, &room).await, json!([PAINTER, BAKER]));
+    assert!(sees(&w, w.milo, &room).await, "the second role of the folder opens it too");
+    assert!(!sees(&w, w.hana, &room).await && !sees(&w, w.hana, folder["id"].as_str().unwrap()).await);
+    assert_eq!(joins(&w, w.hana, &room).await, 404);
+    // A choice of its own holds.
+    assert_eq!(roles_of(&w, &inside("ovens", json!({"role_ids": [BAKER]})).await).await, json!([BAKER]));
+    assert!(sees(&w, w.hana, &inside("open day", json!({"folder_access": false})).await).await);
 }
 
 #[tokio::test]
