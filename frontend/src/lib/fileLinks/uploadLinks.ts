@@ -34,9 +34,27 @@ export function uploadNameOf(path: string | null | undefined): string | null {
 	return new TextEncoder().encode(name).length <= 255 ? name : null;
 }
 
+/**
+ * What stands behind the address of a photo to get its small copy, always at the very end (the server
+ * has the same rule, `small_copies.rs`). It names no other file: links, renewing and removing go by the
+ * photo, and `plainUploadUrl` gives the photo.
+ */
+const SMALL = /[?&]size=small$/;
+
+export const isSmallUrl = (url: string): boolean => SMALL.test(url);
+export const photoUrl = (url: string): string => url.replace(SMALL, '');
+
+/** The address of the small copy, for a file of a Wabi server; every other address as it is. */
+export function smallUrl(address: string): string {
+	const url = realUrl(address);
+	if (isSmallUrl(url) || /^(data|blob):/i.test(url) || !/(^|\/)uploads\/[^/?#]+(\?[^#]*)?$/.test(url)) return address;
+	const small = `${url}${url.includes('?') ? '&' : '?'}size=small`;
+	return isWaiting(address) ? waitingUrl(small) : small;
+}
+
 /** An address without its signed part and without the mark; every other address as it is. */
 export function plainUploadUrl(address: string): string {
-	const url = realUrl(address);
+	const url = photoUrl(realUrl(address));
 	const at = url.indexOf('?');
 	if (at < 0 || !/(^|\/)uploads\/[^/?#]+$/.test(url.slice(0, at))) return url;
 	const query = url.slice(at + 1).split('#')[0];

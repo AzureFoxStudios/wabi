@@ -75,6 +75,7 @@ pub mod secret_compare;
 pub mod secrets;
 pub mod seen_files;
 pub mod sidecar_store;
+pub mod small_copies;
 pub mod small_files;
 pub mod socketio;
 pub mod standby;

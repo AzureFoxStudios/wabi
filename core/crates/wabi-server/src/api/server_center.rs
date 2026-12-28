@@ -2952,6 +2952,14 @@ async fn delete_storage_file(
             "Upload revocation could not be saved",
         );
     }
+    // First, so that asking again after an error finds the file still there.
+    if let Err(error) = state.small_copies.remove(&filename).await {
+        tracing::error!(%error, file=%filename, "failed to remove the small copy of an upload");
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Upload could not be deleted from disk",
+        );
+    }
     let removed = match tokio::fs::remove_file(&target).await {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,

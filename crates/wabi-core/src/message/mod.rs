@@ -94,6 +94,8 @@ pub struct MessageView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_storage: Option<AttachmentStorageMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_copy: Option<SmallCopyMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_edited: Option<bool>,

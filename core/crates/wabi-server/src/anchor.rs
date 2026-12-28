@@ -316,9 +316,11 @@ async fn forward(
 fn cacheable_upload_key(uri: &axum::http::Uri, headers: &HeaderMap) -> Option<String> {
     // The key is the file name alone. The parts of a signed link, and the mark
     // of an updated app, only say who asks; the Authority judges them on the
-    // probe before any cached byte is given out.
+    // probe before any cached byte is given out. The small copy of a photo has
+    // other bytes under the same name, so it is passed through and not kept.
     let path = uri.path();
-    if uri.query().is_some_and(|query| crate::upload_uses::plain_upload_path(&format!("{path}?{query}")) != path)
+    if uri.query().is_some_and(|query| crate::small_copies::split_query(query).1)
+        || uri.query().is_some_and(|query| crate::upload_uses::plain_upload_path(&format!("{path}?{query}")) != path)
         || [
             header::RANGE,
             header::IF_RANGE,
@@ -936,6 +938,18 @@ mod tests {
         assert!(allows_revalidated_upload_cache(&headers));
         headers.append(header::CACHE_CONTROL, "NO-STORE".parse().unwrap());
         assert!(!allows_revalidated_upload_cache(&headers));
+    }
+
+    #[test]
+    fn a_small_copy_is_never_kept_under_the_name_of_its_photo() {
+        let link = format!("lk=1&le=5&lu=7&lsi=ab&li=1&ls={}", "0c".repeat(32));
+        for query in ["lk=0", link.as_str()] {
+            let photo = format!("/uploads/art.bin?{query}").parse().unwrap();
+            assert_eq!(cacheable_upload_key(&photo, &HeaderMap::new()).as_deref(), Some("art.bin"));
+            let small = format!("/uploads/art.bin?{query}&size=small").parse().unwrap();
+            assert_eq!(cacheable_upload_key(&small, &HeaderMap::new()), None);
+        }
+        assert_eq!(cacheable_upload_key(&"/uploads/art.bin?size=small".parse().unwrap(), &HeaderMap::new()), None);
     }
 
     #[test]

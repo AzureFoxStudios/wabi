@@ -174,6 +174,7 @@ pub struct AppState {
     pub member_ai_use: crate::member_ai_use::MemberAiUse,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
+    pub small_copies: crate::small_copies::SmallCopies,
     pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
     pub upload_links: crate::upload_links::UploadLinkSettings,
     pub pending_closings: Arc<crate::upload_uses::PendingClosings>,
@@ -774,6 +775,10 @@ impl AppState {
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
             .await?;
+        let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
+        small_copies
+            .forget_erased(Path::new(&config.uploads_dir), |name| upload_registry.is_closed_for_good(name, wdb.engine()))
+            .await;
         let community_root_key = crate::secrets::resolve_root_key(&wdb_data_dir)?;
         let community_roster = CommunityRosterStore::open_canonical(
             &config.data_dir,
@@ -948,6 +953,7 @@ impl AppState {
             ai_dispatch: Default::default(),
             member_ai_use: Default::default(),
             upload_registry,
+            small_copies,
             live_encrypted_files: Default::default(),
             upload_links,
             pending_closings,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
-	batchNames, dropLongerThan, interpretSignResponse, isWaiting, linkEnd, markedPlainPath, needsRenewal, plainUploadText, plainUploadUrl, realUrl, uploadNameOf, waitingUrl
+	batchNames, dropLongerThan, interpretSignResponse, isSmallUrl, isWaiting, linkEnd, markedPlainPath, needsRenewal, photoUrl, plainUploadText, plainUploadUrl, realUrl, smallUrl, uploadNameOf, waitingUrl
 } from './uploadLinks';
 import { createUploadLinks } from './uploadLinkStore';
 import { fetchUpload } from './fetchSigned';
@@ -38,6 +38,22 @@ describe('addresses', () => {
 		]) expect(plainUploadUrl(url)).toBe(plain);
 		expect(plainUploadText(`see ${A}/uploads/a.png${SIGNED} and (/uploads/b.png?lk=0), ok?`)).toBe(`see ${A}/uploads/a.png and (/uploads/b.png), ok?`);
 		expect(plainUploadText('no file here?lk=1')).toBe('no file here?lk=1');
+	});
+
+	test('the small copy goes by the address of its photo', () => {
+		for (const photo of ['/uploads/a.jpg', '/uploads/a.jpg?lk=0', `${A}/uploads/a.jpg${SIGNED}`]) {
+			const small = smallUrl(photo);
+			expect(small.endsWith(photo.includes('?') ? '&size=small' : '?size=small')).toBe(true);
+			expect([smallUrl(small), photoUrl(small)]).toEqual([small, photo]);
+			expect([isSmallUrl(small), isSmallUrl(photo)]).toEqual([true, false]);
+			expect(plainUploadUrl(small)).toBe(plainUploadUrl(photo));
+			expect(uploadNameOf(small.replace(A, ''))).toBe('a.jpg');
+			// While its link is on the way.
+			expect(realUrl(smallUrl(waitingUrl(photo)))).toBe(small);
+			expect(isWaiting(smallUrl(waitingUrl(photo)))).toBe(true);
+		}
+		for (const other of ['', 'blob:https://a.example/uploads/1', 'data:image/png;base64,AA/uploads/AA', 'https://b.example/x.png']) expect(smallUrl(other)).toBe(other);
+		expect(plainUploadText(`see /uploads/a.jpg${SIGNED}&size=small now`)).toBe('see /uploads/a.jpg now');
 	});
 
 	test('every file address in a style or srcset is rewritten, and nothing else', () => {
