@@ -4509,19 +4509,19 @@
     "all_cards": "All cards",
     "without_date": "without a date",
     "new_on": "New card on {date}",
-    "none_dated": "No card has a date yet. Add one to a day here, or give a card a due date.",
+    "none_dated": "No due dates yet. Add a card to a day or set a due date on an existing card.",
     "day_empty": "No cards on this day.",
     "cards_one": "1 card",
     "cards_many": "{n} cards",
     "card_aria": "{title}, {details}. Open card",
     "moved": "Moved “{title}” to {date}",
     "move_failed": "Could not move “{title}”. Its date is unchanged.",
-    "move_conflict": "Somebody just changed “{title}”, so its date was not moved. Try again.",
+    "move_conflict": "Someone updated “{title}”. Check its due date and try again.",
     "open_failed": "Could not open that card.",
     "planner_show": "Show my project cards",
-    "planner_note": "Cards with your name on them come from your projects. They stay in the project, and everyone there sees what you change on them.",
+    "planner_note": "These cards are assigned to you. Everyone in the original project can see your changes.",
     "ticked": "Marked “{title}” done in {project}",
-    "tick_failed": "Could not change “{title}”. It may have changed in the project; look at it there."
+    "tick_failed": "Couldn’t update “{title}”. Open the project to check the latest version."
   },
   "project_schedule": {
     "idea": "Idea",
