@@ -14,9 +14,11 @@
 		label: string;
 		/** Off for a server that cannot keep roles with a room: then only the ranks are offered. */
 		withRoles?: boolean;
+		/** A new room in a folder: nothing picked is the folder's people, and everybody is a pick of its own. */
+		inFolder?: boolean;
 		onchange: (access: RoomAccess) => void;
 	}
-	let { access, label, withRoles = true, onchange }: Props = $props();
+	let { access, label, withRoles = true, inFolder = false, onchange }: Props = $props();
 
 	const roles = $derived(withRoles ? $listedRoles : []);
 
@@ -27,9 +29,9 @@
 	<PickList
 		{label}
 		picked={pickedAccess(access, $listedRoles, $_)}
-		find={(query) => accessChoices(access, roles, query, $_)}
+		find={(query) => accessChoices(access, roles, query, $_, inFolder)}
 		placeholder={$_('role_pick.find')}
-		emptyText={$_('chset_model.gate_all')}
+		emptyText={$_(inFolder ? 'chset_model.gate_folder' : 'chset_model.gate_all')}
 		noneText={(query) => $_('role_pick.none', { values: { query } })}
 		alreadyText={$_('role_pick.already')}
 		listNote={withRoles && !roles.length ? $_('role_pick.no_roles') : ''}

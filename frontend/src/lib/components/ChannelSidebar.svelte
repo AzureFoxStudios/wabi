@@ -62,6 +62,8 @@
 	import UnifiedChannelList from './sidebar/UnifiedChannelList.svelte';
 	import {
 		buildMixedRoot,
+		unfoldedRoot,
+		withoutEmptyFolders,
 		channelNoun,
 		communityUnreadIds,
 		deleteConfirmCopy,
@@ -302,6 +304,7 @@
 		...planningChannelsAll,
 	].filter(ch => (ch.type as string | undefined) !== 'category');
 	$: mixedRootItems = buildMixedRoot($channels, unifiedSidebarChannels);
+	$: shownRootItems = canCreateChannel ? mixedRootItems : withoutEmptyFolders(mixedRootItems);
 	/** Community channels with unread messages: what CHANNELS › Mark all read clears (never DMs). */
 	$: communityUnread = communityUnreadIds($channelUnreadCounts, $channels);
 	/** Unread across DM + group DM channels only — badge for Messages hub. */
@@ -1397,8 +1400,8 @@
 		</div>
 		{#if isTextSectionExpanded}
 		<div class="section-body" bind:this={channelSectionEl} transition:slide={sectionSlideParams}>
-	{#each mixedRootItems as item (item.id)}
-		<div class="mixed-root-item" animate:flip={rootFlipParams}>
+	{#each unfoldedRoot(shownRootItems, collapsedCategories) as item (item.id)}
+		<div class="mixed-root-item" style:--folder-depth={item.kind === 'folder' ? Math.min(item.within.length, 3) : 0} animate:flip={rootFlipParams}>
 		{#if item.kind === 'folder'}
 		<div
 			class="category-row"

@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	buildMixedRoot,
+	unfoldedRoot,
+	withoutEmptyFolders,
 	filterMixedRoot,
 	resolveDropGap,
 	FOLDER_EDGE_BAND_PX,
@@ -71,6 +73,24 @@ describe('buildMixedRoot', () => {
 		const mixed = buildMixedRoot([folder], []);
 		expect(mixed).toHaveLength(1);
 		expect(mixed[0]).toMatchObject({ kind: 'folder', id: 'empty' });
+	});
+
+	test('a folder in a folder knows where it stands and folds away with it', () => {
+		const year = ch({ id: 'year', name: 'M1', type: 'category', position: 0 });
+		const klass = ch({ id: 'class', name: 'M1/1', type: 'category', parentId: 'year', position: 1 });
+		const lost = ch({ id: 'lost', name: 'M2/1', type: 'category', parentId: 'not-shown', position: 2 });
+		const loop = ch({ id: 'loop', name: 'loop', type: 'category', parentId: 'loop', position: 3 });
+		const mixed = buildMixedRoot([year, klass, lost, loop], []);
+		expect(mixed.map((item) => item.kind === 'folder' && item.within)).toEqual([[], ['year'], [], []]);
+		expect(unfoldedRoot(mixed, new Set(['year'])).map((item) => item.id)).toEqual(['year', 'lost', 'loop']);
+		expect(unfoldedRoot(mixed, new Set(['class']))).toHaveLength(4);
+	});
+
+	test('folders without a room are left out, and those on the way to one are not', () => {
+		const folder = (id: string, position: number, parentId?: string) => ch({ id, name: id, type: 'category', position, parentId });
+		const room = ch({ id: 'english', name: 'English', parentId: 'class', position: 0 });
+		const mixed = buildMixedRoot([folder('year', 0), folder('class', 1, 'year'), folder('next-year', 2), room], [room]);
+		expect(withoutEmptyFolders(mixed).map((item) => item.id)).toEqual(['year', 'class']);
 	});
 
 	test('filterMixedRoot keeps a folder when a child matches', () => {

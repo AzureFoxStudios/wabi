@@ -14,7 +14,7 @@
  */
 import { MAX_INTERFACE_SCALE, MIN_INTERFACE_SCALE } from '$lib/accessibility';
 import { ACCESSIBILITY_TEXT_SIZES, SETTINGS_PAGES, type SettingsTab } from '$lib/components/settings/settingsFrame';
-import { themeCharacterWord, themePickerGroups } from '$lib/theme/themePicker';
+import { themePickerGroups, themePreviewAttributes } from '$lib/theme/themePicker';
 import { THEMES } from '$lib/theme/themes';
 import type { Command } from '$lib/commands';
 import { get } from 'svelte/store';
@@ -210,7 +210,7 @@ export function settingsCommandChoices(input: string): Command[] | null {
 				.map((item) => row(slug(item.name), item === NO_BACKGROUND ? 'No moving background' : 'Moving background', 'appearance -background'));
 		}
 		return [
-			...themes.filter((theme) => starts(theme.id, theme.name)).map((theme) => row(`-${slug(theme.name)}`, ['Theme', themeCharacterWord(theme)].filter(Boolean).join(' · '))),
+			...themes.filter((theme) => starts(theme.id, theme.name)).map((theme) => row(`-${slug(theme.name)}`, `Theme · ${themePreviewAttributes(theme)['data-mode']}`)),
 			...ownBackgrounds.filter((item) => starts(item.id, item.name)).map((item) => row(`-${slug(item.name)}`, 'Moving background')),
 			...(starts('background') ? [{ ...row('-background', 'Only the moving background, by name'), runs: false }] : [])
 		];

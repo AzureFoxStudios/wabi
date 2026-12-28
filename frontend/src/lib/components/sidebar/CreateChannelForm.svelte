@@ -18,7 +18,7 @@
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
 	import { roomCanNotify } from '$lib/pwa/pushChannels';
-	import { hasChannelGate, OPEN_TO_ALL, type RoomAccess } from './channelSettingsModel';
+	import { FOR_EVERYBODY, hasChannelGate, OPEN_TO_ALL, type RoomAccess } from './channelSettingsModel';
 	import RoleAccessPicker from './RoleAccessPicker.svelte';
 
 	export let showCreateInput: boolean;
@@ -59,6 +59,9 @@
 	export let onSubmit: () => void | Promise<void>;
 	export let onCancel: () => void = () => {};
 	export let canCreate = false;
+
+	/** In a folder that is there already, a room starts for the same people as the folder. */
+	$: inFolder = newChannelType !== 'category' && folderChoice !== 'none' && folderChoice !== '__new__';
 
 	let inputEl: HTMLInputElement | null = null;
 
@@ -217,7 +220,7 @@
 		{#if hasChannelGate(newChannelType)}
 			<div class="create-gap">
 				<span class="w-label">{$_('channel_access.col_who')}</span>
-				<RoleAccessPicker {access} label={$_('channel_access.col_who')} onchange={onAccessChange} />
+				<RoleAccessPicker access={!inFolder && access.minRole === FOR_EVERYBODY ? OPEN_TO_ALL : access} {inFolder} label={$_('channel_access.col_who')} onchange={onAccessChange} />
 			</div>
 			{#if canMarkAi}
 				<div class="create-gap">

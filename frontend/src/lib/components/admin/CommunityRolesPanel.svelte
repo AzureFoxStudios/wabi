@@ -7,7 +7,9 @@
 	import { channelAccessPolicyVersion } from '$lib/channelAccessPolicyVersion';
 	import StaffPeerActionsRow from './StaffPeerActionsRow.svelte';
 
-	type CommunityRole = { id: string; name: string; description: string; selfAssignable: boolean };
+	type CommunityRole = { id: string; name: string; description: string; selfAssignable: boolean; hidden: boolean };
+	/** As the server counts them. */
+	const MAX_ROLES = 256;
 	/** The fixed staff ranks, shown at the top of the one list (read-only here). */
 	let { staffRanks = [], showStaffPeerRow = true, ondirtychange, onsaved }: {
 		staffRanks?: string[];
@@ -29,7 +31,7 @@
 	/** Unsaved edits on this screen: a change made elsewhere must not replace them. */
 	let dirty = $state(false);
 	$effect(() => { ondirtychange?.(dirty); });
-	const rooms = $derived($channels.filter(channel => !['dm', 'group', 'category', 'reception'].includes(channel.type)));
+	const rooms = $derived($channels.filter(channel => !['dm', 'group', 'reception'].includes(channel.type)));
 
 	async function request(path: string, init: RequestInit = {}, server = $activeServerUrl) {
 		const token = getAuthToken(server);
@@ -58,9 +60,9 @@
 	}
 
 	function addRole() {
-		if (roles.length >= 16) return;
+		if (roles.length >= MAX_ROLES) return;
 		const unique = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-		roles = [...roles, { id: `community-${unique}`, name: '', description: '', selfAssignable: false }];
+		roles = [...roles, { id: `community-${unique}`, name: '', description: '', selfAssignable: false, hidden: false }];
 		saved = ''; dirty = true;
 	}
 	function updateRole(id: string, field: 'name' | 'description', value: string) {
@@ -68,7 +70,11 @@
 		saved = ''; dirty = true;
 	}
 	function setSelfAssignable(id: string, value: boolean) {
-		roles = roles.map(role => role.id === id ? { ...role, selfAssignable: value } : role);
+		roles = roles.map(role => role.id === id ? { ...role, selfAssignable: value, hidden: value ? false : role.hidden } : role);
+		saved = ''; dirty = true;
+	}
+	function setHidden(id: string, value: boolean) {
+		roles = roles.map(role => role.id === id ? { ...role, hidden: value } : role);
 		saved = ''; dirty = true;
 	}
 	function removeRole(id: string) {
@@ -80,7 +86,6 @@
 		const server = $activeServerUrl;
 		saving = true; error = ''; saveFailed = false; saved = '';
 		try {
-			const currentRoomIds = new Set(rooms.map(room => room.id));
 			const data = await request('/community-roles', { method: 'PUT', body: JSON.stringify({
 				expectedRevision: revision,
 				roles: roles.map(role => ({ ...role, name: role.name.trim(), description: role.description.trim() })),
@@ -127,10 +132,11 @@
 					<label>{$_('community_roles.role_name')}<input class="w-field" maxlength="40" value={role.name} oninput={event => updateRole(role.id, 'name', event.currentTarget.value)} placeholder={$_('community_roles.role_name_ph')} /></label>
 					<label>{$_('community_roles.role_for')}<input class="w-field" maxlength="240" value={role.description} oninput={event => updateRole(role.id, 'description', event.currentTarget.value)} placeholder={$_('community_roles.role_for_ph')} /></label>
 					<label class="self-pick"><input type="checkbox" checked={role.selfAssignable} onchange={event => setSelfAssignable(role.id, event.currentTarget.checked)} /><span>{$_('community_roles.self_pick')}</span></label>
+					{#if !role.selfAssignable}<label class="self-pick hide-role"><input type="checkbox" checked={role.hidden} onchange={event => setHidden(role.id, event.currentTarget.checked)} /><span>{$_('community_roles.hidden')}</span></label>{/if}
 					<button type="button" class="w-btn w-btn--quiet" onclick={() => removeRole(role.id)} aria-label={$_('community_roles.remove', { values: { name: role.name || $_('community_roles.new_role') } })}>{$_('community_roles.remove_btn')}</button>
 				</div>
 			{/each}
-			<button type="button" class="w-btn add" onclick={addRole} disabled={roles.length >= 16}>{$_('community_roles.add_role')}</button>
+			<button type="button" class="w-btn add" onclick={addRole} disabled={roles.length >= MAX_ROLES}>{$_('community_roles.add_role')}</button>
 		</div>
 		{#if roles.length}<p class="rooms-note">{$_('community_roles.rooms_note')}</p>{/if}
 		<!-- Beside the button: the list above it can be longer than the screen. -->
@@ -155,11 +161,12 @@
 	.role-row--fixed strong { color: var(--w-text); font: var(--w-t-label); }
 	.role-row--fixed span { color: var(--w-mute); font: var(--w-t-small); }
 	.self-pick { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; gap: 8px; color: var(--w-text); font: var(--w-t-small); }
+	.hide-role { grid-row: 3; }
 	.self-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--w-accent); }
 	.rooms-note { margin: 0 0 10px; }
 	@media (max-width: 650px) {
 		.role-row { grid-template-columns: minmax(0, 1fr); }
 		.role-row > .w-btn { justify-self: start; }
-		.self-pick { grid-column: auto; grid-row: auto; }
+		.self-pick, .hide-role { grid-column: auto; grid-row: auto; }
 	}
 </style>

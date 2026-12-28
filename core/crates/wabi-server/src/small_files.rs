@@ -61,6 +61,8 @@ pub const FILES: &[SmallFile] = &[
         |state| crate::bot_registry::read_file(&at(state, "bots.json")).is_err()),
     file("channel_retention.json", "how long each room keeps its messages", "",
         |state| crate::api::retention_policy::all(&state.config.data_dir).is_err()),
+    file("community_setup.json", "the community set-up that is being built, and the last ones that were",
+        "Rooms of a set-up that was not finished stay closed until it is repaired.", |state| state.community_setups.file_is_damaged()),
     file("conversation_bot_workspace.json", "in which private chats a bot may use shared work", "",
         |state| state.conversation_bots.file_is_damaged()),
     file("conversation_hidden.json", "which private chats people deleted for themselves", "",

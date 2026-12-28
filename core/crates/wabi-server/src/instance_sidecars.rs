@@ -25,6 +25,7 @@ pub const NAMES: &[&str] = &[
     "bots.json",
     "channel_retention.json",
     "community_roster.json",
+    "community_setup.json",
     "conversation_bot_workspace.json",
     "conversation_hidden.json",
     "conversation_notes.json",
@@ -72,7 +73,7 @@ const TAILCAT_KEYS: &str = "tailcat/keys.json";
 
 /// Names a receiver from before December 2026 refuses.
 pub fn is_new(name: &str) -> bool {
-    ["ai_spaces.json.damaged", "forum_extras.json", TAILCAT_KEYS, "upload_closings.json"].contains(&name)
+    ["ai_spaces.json.damaged", "community_setup.json", "forum_extras.json", TAILCAT_KEYS, "upload_closings.json"].contains(&name)
 }
 
 /// `name` as one part of an address.

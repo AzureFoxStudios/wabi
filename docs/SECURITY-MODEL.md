@@ -56,8 +56,11 @@ CI runs `python3 scripts/check-runtime-files.py` against tracked pathnames. It r
 `channel_access.rs` is shared by REST content and Socket.IO channel helpers.
 Channel existence and persisted `channel_members` determine access; DM-like
 ID strings cannot create membership. Both `Dm` and `GroupDm` have no server
-owner/admin override. Ordinary channels retain the existing admin override;
-there is no persisted ordinary-channel private/min-role policy today.
+owner/admin override. Ordinary channels retain the existing admin override.
+An ordinary channel can ask for a lowest staff rank or for one listed role
+(`server_center.json`; [ROLES.md](architecture/ROLES.md)). A room that a
+community set-up has not opened yet is closed to everybody
+([COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md)).
 
 - Authenticated channel discovery lists ordinary channels and only the caller's
   conversations. Discovery does not grant content access. Self-join is available
@@ -457,6 +460,9 @@ the key they had at the handover (`GET /api/bot/keys-after-handover`), in Server
 until each has a new key or they say "I know". The handover notes which key each bot has (when it was made, never the key or
 its hash), so a clock that was wrong hides none. A note from before that is still read by its time. Bots that are switched off, members' own AIs and connected AI apps are not in it:
 nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
+
+An invitation can be for a group and carry one listed role, which opens rooms and gives no power over the
+server. Everybody who holds the link gets that role. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md#coming-in).
 
 **The password proof from the desktop app (in `main` since 24 December 2026).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so

@@ -4,6 +4,7 @@ import {
 	accessChoices,
 	accessWords,
 	dropAccess,
+	FOR_EVERYBODY,
 	OPEN_TO_ALL,
 	pickAccess,
 	pickedAccess,
@@ -27,7 +28,8 @@ import {
 	retentionProblem,
 	retentionValue,
 	type ChannelDraft,
-	type ChannelDraftBaseline
+	type ChannelDraftBaseline,
+	type RoomAccess
 } from './channelSettingsModel';
 import en from '../../i18n/locales/en.json';
 import type { Translate } from '../../i18n/translate';
@@ -255,4 +257,16 @@ describe('who can open a room', () => {
 		expect(accessWords(OPEN_TO_ALL, roles, tr)).toBe(tr('chset_model.gate_all'));
 		expect(pickedAccess({ minRole: '', roleIds: ['community-gone'] }, roles, tr)[0].label).toBe('Deleted role');
 	});
+});
+
+test('a new room in a folder starts for the same people, and everybody is a choice of its own', () => {
+	const words = (key: string) => key;
+	const ids = (access: RoomAccess, inFolder: boolean) => accessChoices(access, [], '', words, inFolder).map((choice) => choice.id);
+	expect(ids(OPEN_TO_ALL, false)).toEqual(['member', 'moderator', 'admin']);
+	expect(ids(OPEN_TO_ALL, true)).toEqual([FOR_EVERYBODY, 'member', 'moderator', 'admin']);
+	const everybody = pickAccess({ minRole: '', roleIds: ['community-a'] }, FOR_EVERYBODY);
+	expect(everybody).toEqual({ minRole: FOR_EVERYBODY, roleIds: [] });
+	expect(pickedAccess(everybody, [], words)).toEqual([{ id: FOR_EVERYBODY, label: 'chset_model.gate_all' }]);
+	expect(pickAccess(everybody, 'community-a')).toEqual({ minRole: '', roleIds: ['community-a'] });
+	expect(dropAccess(everybody, FOR_EVERYBODY)).toEqual(OPEN_TO_ALL);
 });

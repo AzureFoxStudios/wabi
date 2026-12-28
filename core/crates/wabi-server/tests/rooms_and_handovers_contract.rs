@@ -288,7 +288,7 @@ async fn the_role_of_a_new_room_is_checked_like_a_later_change() {
     let w = world().await;
     for (more, status) in [
         (json!({"min_role": "owner"}), 400), (json!({"min_role": 7}), 422),
-        (json!({"min_role": "moderator", "channel_type": "category"}), 400), (json!({"min_role": "admin", "channel_type": "reception"}), 400),
+        (json!({"min_role": "admin", "channel_type": "reception"}), 400),
         (json!({"ai_space": "human", "channel_type": "category"}), 400), (json!({"ai_space": "nobody"}), 422),
         (json!({"min_role": ""}), 200), (json!({"min_role": null, "ai_space": null}), 200), (json!({"min_role": "member"}), 200),
     ] {
@@ -298,6 +298,10 @@ async fn the_role_of_a_new_room_is_checked_like_a_later_change() {
     for who in [w.moderator, w.hana] {
         assert_eq!(new_room(&w, who, "a room", json!({"min_role": "moderator"})).await.0, 401);
     }
+    // A folder can be closed too: then its name is not told either.
+    assert_eq!(new_room(&w, w.admin, "staff-folder", json!({"min_role": "moderator", "channel_type": "category"})).await.0, 200);
+    assert!(listed(&w, &w.person(w.moderator)).await.contains("staff-folder"));
+    assert!(!listed(&w, &w.person(w.hana)).await.contains("staff-folder"));
     // The later change finds and lifts it.
     let (_, made) = new_room(&w, w.admin, "later-open", json!({"min_role": "moderator"})).await;
     let path = format!("/server-center/channel-gates/{}", made["id"].as_str().unwrap());

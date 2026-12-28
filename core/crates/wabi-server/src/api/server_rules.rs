@@ -57,7 +57,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("server_identity", "content", "admin:branding", &["admin_policies.json#frontend_app_metadata"]),
     ("translator", "content", "settings:admin", &["admin_policies.json#translator_assist"]),
     ("room_gates", "per_item", "admin:moderation", &["server_center.json#channelMinRoles", "server_center.json#channelCommunityRoles", "server_center.json#channelExtraRoles"]),
-    ("community_roles", "per_item", "admin:roles", &["server_center.json#communityRoles", "server_center.json#reactionRoles"]),
+    ("community_roles", "per_item", "admin:roles", &["server_center.json#communityRoles", "server_center.json#reactionRoles", "server_center.json#waitForRole"]),
     ("room_retention", "per_item", "none", &["channel_retention.json"]),
     ("voice_rooms", "per_item", "none", &["voice_policies.json", "voice_listen_only_speakers.json"]),
     ("room_ai_marks", "per_item", "admin:ai", &["ai_spaces.json#rooms"]),
@@ -623,7 +623,7 @@ mod tests {
     /// Files a copy of the server carries that hold what people did or made,
     /// or what machines are paired: no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "conversation_hidden.json", "job_queue.json",
+        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "job_queue.json",
         "media_rooms.json", "node_registry.json", "owner_handover.json", "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json",
         "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];

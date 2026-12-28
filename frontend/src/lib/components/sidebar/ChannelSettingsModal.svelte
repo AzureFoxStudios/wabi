@@ -258,7 +258,7 @@
 	/** Older servers keep a rank with a room, but take no roles here. */
 	let gateTakesRoles = false;
 	let gateServer = '';
-	$: gateApplies = hasChannelGate(channelKind);
+	$: gateApplies = hasChannelGate(channelKind) || isFolder;
 
 	async function gateRequest(path: string, init: RequestInit, server: string): Promise<Record<string, unknown>> {
 		const token = getAuthToken(server);
@@ -331,7 +331,7 @@
 	}
 
 	function ensureAiSpaceLoaded(): void {
-		if (isStaff && gateApplies && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
+		if (isStaff && gateApplies && !isFolder && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
 	}
 
 	// ---------------------------------------------------------------- AIs that post announcements
@@ -1164,7 +1164,7 @@
 								<p class="w-srow__label" id="{uid}-gate-label"><Icon name="eye" size={14} />{$_('channel_access.col_who')} {placeName}</p>
 								<p class="w-srow__hint">
 									{isStaff
-										? $_('chset.gate_staff_hint')
+										? $_(isFolder ? 'community_roles.folder' : 'chset.gate_staff_hint')
 										: $_('chset.gate_member_hint')}
 								</p>
 							</div>
@@ -1188,7 +1188,7 @@
 						{#if saveError === 'gate'}
 							<Notice class="cs-notice" title={$_('chset.gate_save_title')} text={$_('chset.gate_save_text')} />
 						{/if}
-						{#if isStaff}
+						{#if isStaff && !isFolder}
 							<div class="w-srow w-srow--seal cs-ai-row">
 								<div class="w-srow__text">
 									<p class="w-srow__label"><Icon name="users" size={14} />{$_('ai_space.label')}</p>
