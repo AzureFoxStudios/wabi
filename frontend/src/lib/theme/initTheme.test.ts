@@ -23,6 +23,8 @@ beforeAll(() => {
 afterAll(() => { Object.assign(globalThis, saved); });
 
 // The app shell reads currentTheme for as long as it is shown, and it starts after the watcher.
+// GOOD TEST. Caught: after a rewrite of the themes, a chosen theme no longer showed at once.
+//   Fixed in e9377a8bc.
 test('a chosen theme applies at once while another component watches currentTheme', async () => {
 	const { watchThemeChanges } = await import('./initTheme');
 	const { currentTheme, themeStore } = await import('./themeStore');

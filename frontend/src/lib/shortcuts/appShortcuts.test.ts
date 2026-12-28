@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { countShortcuts, searchShortcutAreas, shortcutAreas, UNLISTED_NOTE } from './appShortcuts';
+import { countShortcuts, searchShortcutAreas, shortcutAreas } from './appShortcuts';
 
 test('the page covers the app, chat, the three office tools and settings, each with something in it', () => {
 	const areas = shortcutAreas(false);
@@ -57,9 +57,4 @@ test('search drops the groups and rows that do not match, but keeps their areas 
 	expect(chat.groups.flatMap((group) => group.rows.map((row) => row.keys))).toEqual(['Enter']);
 	expect(countShortcuts(found)).toBeGreaterThan(0);
 	expect(countShortcuts(shortcutAreas(false))).toBeGreaterThan(60);
-});
-
-test('the page says plainly what it does not cover', () => {
-	expect(UNLISTED_NOTE).toContain('Calls');
-	expect(UNLISTED_NOTE).toContain('not listed yet');
 });

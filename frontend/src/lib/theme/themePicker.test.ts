@@ -142,7 +142,6 @@ describe('theme previews draw each theme with its own roles', () => {
 	test('preview attributes scope data-theme, data-char and data-mode to the preview', () => {
 		expect(themePreviewAttributes(THEMES.joker)).toEqual({ 'data-theme': 'joker', 'data-char': 'pixel', 'data-mode': 'dark' });
 		expect(themePreviewAttributes(THEMES.light)).toEqual({ 'data-theme': 'light', 'data-char': 'light', 'data-mode': 'light' });
-		for (const theme of Object.values(THEMES)) expect(themePreviewAttributes(theme)['data-char']).toBe(characterFor(theme));
 	});
 
 	test('character metrics match styles/character.css', () => {

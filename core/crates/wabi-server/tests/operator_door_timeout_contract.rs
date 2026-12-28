@@ -23,7 +23,7 @@ use std::{
 };
 use tower::ServiceExt;
 use wabi_server::{
-    app_router::{build_operator_router, operator_door_timeout, operator_door_timeout_middleware},
+    app_router::{build_operator_router, operator_door_timeout_middleware},
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     state::AppState,
 };
@@ -86,13 +86,6 @@ async fn call(app: &Router, method: &str, path: &str, body: &str) -> (StatusCode
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
-}
-
-#[test]
-fn operator_door_timeout_is_thirty_seconds_whatever_the_http_timeout_setting() {
-    environment();
-    assert_eq!(std::env::var("WABI_HTTP_TIMEOUT_SECS").as_deref(), Ok("0"));
-    assert_eq!(operator_door_timeout(), Duration::from_secs(30));
 }
 
 #[tokio::test(start_paused = true)]

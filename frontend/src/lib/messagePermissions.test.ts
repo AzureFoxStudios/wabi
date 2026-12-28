@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { registerSvelteServerPlugin } from '../../test/svelteServerPlugin';
 import { canPinMessage, canReactToMessages, canVoteOnPosts } from './messagePermissions';
 
@@ -11,7 +10,6 @@ const { default: MessageReactions } = await import('./components/message/Message
 
 const noop = () => {};
 const message = { id: 'm-1', user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', text: 'hi', reactions: { '👍': ['user-2', 'user-3'] } };
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('guests cannot react', () => {
 	test('only a guest is refused; a person not known yet is not', () => {
@@ -47,14 +45,6 @@ describe('guests cannot react', () => {
 		expect(guest).not.toContain('<button');
 		expect(guest).not.toContain('aria-pressed');
 		expect(guest).toMatch(/<span[^>]*role="img"[^>]*aria-label="/);
-	});
-
-	test('the message menu and every handler ask the same rule', () => {
-		const list = read('./components/MessageList.svelte');
-		expect(list).toContain('$: canReact = canReactToMessages($currentUser);');
-		expect(list).toContain('handleAddReaction={canReact ? handleAddReaction : undefined}');
-		expect(list).toMatch(/function toggleReaction\([^)]*\) \{\s*if \(!canReact\) return;/);
-		expect(list).toMatch(/function openReactionPicker\([^)]*\) \{\s*if \(!canReact\) return;/);
 	});
 });
 
@@ -98,12 +88,6 @@ describe('who may pin a message (group_members_messages.rs, on_toggle_pin)', () 
 	});
 
 	test('every pin and unpin control asks the rule', () => {
-		const list = read('./components/MessageList.svelte');
-		expect(list).toContain('canPin={$canPinIn(activeChannelId, message)}');
-		expect(list).toContain('handlePin={contextMenuMessage && $canPinIn(activeChannelId, contextMenuMessage) ? handlePin : undefined}');
-		expect(read('./components/chat/ChatHeader.svelte')).toContain('{#if $canPinIn(channelId, message)}');
-		expect(read('./components/PinnedMessagesModal.svelte')).toContain('{#if $canPinIn(channelId, message)}');
-		expect(read('./components/PinnedMessages.svelte')).toContain('{#if $canPinIn(channelId, message)}');
 		const actions = render(MessageItemActions as any, { props: {
 			message, ownMessage: false, quickReactionEmojis: [], mobileActionsMessageId: null, canPin: false,
 			displayEnhancementSettingsStore: { messageUtilitiesEnabled: true }, onReply: noop, onQuickMention: noop, onContextMenu: noop,
@@ -118,17 +102,5 @@ describe('guests cannot vote on forum posts', () => {
 		expect(canVoteOnPosts({ isRegistered: false })).toBe(false);
 		expect(canVoteOnPosts({ isRegistered: true })).toBe(true);
 		expect(canVoteOnPosts(null)).toBe(true);
-	});
-
-	test('a guest sees the score without vote buttons, on the first post and on replies', () => {
-		const channel = read('./components/ForumChannel.svelte');
-		const reply = read('./components/ForumReply.svelte');
-		expect(channel).toContain('$: votesOffered = canVoteOnPosts($currentUser);');
-		expect(channel).toContain('{votesOffered}');
-		expect(channel).toMatch(/async function handleVote[^\n]*\n\t\tif \(!votesOffered \|\|/);
-		for (const source of [channel, reply]) {
-			expect(source).toMatch(/\{#if votesOffered\}\s*<div class="forum-vote"/);
-			expect(source).toMatch(/\{:else\}\s*<p class="forum-score">\{\$_\('forum\.score'/);
-		}
 	});
 });

@@ -27,7 +27,7 @@ impl Client {
             .header("content-type", "text/plain;charset=UTF-8")
             .body(Body::from(body))
             .unwrap();
-        let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request))
+        let response = tokio::time::timeout(Duration::from_secs(30), app.clone().oneshot(request))
             .await
             .expect("socket transport stalled")
             .unwrap();

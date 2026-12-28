@@ -31,9 +31,25 @@ struct Grant {
     digest: String,
     created_by: i64,
     expires_at: i64,
+    /// Every use is gone.
     consumed: bool,
     revoked: bool,
+    /// How many people it lets in. Written only for a link for a group, so a
+    /// list without one is still read by an older version.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    uses: u32,
+    /// How many of a group's uses are gone.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    used: u32,
+    /// The listed role everybody gets who comes in with it. Never a staff rank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role_id: Option<String>,
 }
+fn one() -> u32 { 1 }
+fn is_one(uses: &u32) -> bool { *uses == 1 }
+fn is_zero(used: &u32) -> bool { *used == 0 }
+/// The most people one link lets in.
+const MAX_USES: u32 = 500;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registry {
@@ -116,11 +132,19 @@ fn usable(grant: &Grant, digest: &str, now: i64) -> bool {
 pub(crate) fn not_usable() -> AppError {
     AppError::Forbidden("Invitation is invalid, expired, revoked or already used".into())
 }
-/// Who made this invitation, if it can still be used. Caller holds GRANTS.
-pub(crate) fn maker(data: &str, token: &str) -> Result<Option<i64>> {
+/// What somebody who comes with an invitation is told by nobody but the server.
+pub(crate) struct Invitation {
+    pub id: String,
+    pub made_by: i64,
+    pub uses: u32,
+    pub role_id: Option<String>,
+}
+/// This invitation, if it can still be used. Caller holds GRANTS.
+pub(crate) fn find(data: &str, token: &str) -> Result<Option<Invitation>> {
     let hash = digest(token)?;
     let now = chrono::Utc::now().timestamp();
-    Ok(load(data)?.grants.iter().find(|grant| usable(grant, &hash, now)).map(|grant| grant.created_by))
+    Ok(load(data)?.grants.into_iter().find(|grant| usable(grant, &hash, now))
+        .map(|grant| Invitation { id: grant.id, made_by: grant.created_by, uses: grant.uses, role_id: grant.role_id }))
 }
 /// End every unused invitation of this person: they no longer own the server.
 /// Caller holds GRANTS. A damaged list lets nobody in, so there is nothing to
@@ -147,13 +171,22 @@ pub(crate) fn consume(data: &str, token: &str) -> Result<()> {
         .iter_mut()
         .find(|grant| usable(grant, &hash, now))
         .ok_or_else(not_usable)?;
-    grant.consumed = true;
+    grant.used = grant.used.saturating_add(1);
+    grant.consumed = grant.used >= grant.uses;
+    // As an older version writes it.
+    if grant.uses == 1 { grant.used = 0; }
     save(data, &registry)
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Create {
     expires_in_hours: u32,
+    /// How many people it lets in: 1 when it is left out.
+    #[serde(default = "one")]
+    uses: u32,
+    /// The listed role each of them gets.
+    #[serde(default)]
+    role_id: Option<String>,
 }
 async fn owner(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64> {
     let actor = super::admin::admin_auth(headers, state)
@@ -183,6 +216,14 @@ async fn create(
             "Invitation lifetime must be 1–168 hours".into(),
         ));
     }
+    if !(1..=MAX_USES).contains(&request.uses) {
+        return Err(AppError::BadRequest("An invitation lets in 1 to 500 people".into()));
+    }
+    if let Some(role) = &request.role_id {
+        if !super::server_center::community_role_exists(&state, role).await {
+            return Err(AppError::BadRequest("Choose a role from the current list".into()));
+        }
+    }
     let _guard = GRANTS.lock().await;
     // Asked again: the server may have been handed over while this waited.
     if !state.is_owner(actor).await {
@@ -208,18 +249,22 @@ async fn create(
         expires_at: expires,
         consumed: false,
         revoked: false,
+        uses: request.uses,
+        used: 0,
+        role_id: request.role_id.clone(),
     });
     save(&state.config.data_dir, &registry)?;
-    Ok(Json(
-        json!({"id":id,"token":token,"expiresAt":expires,"uses":1}),
-    ))
+    let mut answer = json!({"id":id,"token":token,"expiresAt":expires,"uses":request.uses});
+    if let Some(role) = request.role_id { answer["roleId"] = json!(role); }
+    Ok(Json(answer))
 }
 async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result<Json<Value>> {
     owner(&state, &headers).await?;
     let _guard = GRANTS.lock().await;
     let registry = load(&state.config.data_dir)?;
     Ok(Json(
-        json!({"invites":registry.grants.iter().map(|g| json!({"id":g.id,"expiresAt":g.expires_at,"consumed":g.consumed,"revoked":g.revoked})).collect::<Vec<_>>()}),
+        json!({"invites":registry.grants.iter().map(|g| json!({"id":g.id,"expiresAt":g.expires_at,"consumed":g.consumed,"revoked":g.revoked,
+            "uses":g.uses,"used":if g.uses == 1 { u32::from(g.consumed) } else { g.used },"roleId":g.role_id})).collect::<Vec<_>>()}),
     ))
 }
 async fn revoke(
@@ -250,7 +295,30 @@ mod tests {
             expires_at: 100,
             consumed: false,
             revoked: false,
+            uses: 1,
+            used: 0,
+            role_id: None,
         }
+    }
+    /// A server without links for groups keeps a list that an older version reads.
+    #[test]
+    fn a_link_for_one_is_written_as_before_and_one_for_a_group_ends_with_its_last_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let mut single = grant();
+        single.expires_at = chrono::Utc::now().timestamp() + 60;
+        let group = Grant { id: "group".into(), digest: digest(&"cd".repeat(32)).unwrap(), uses: 2, role_id: Some("community-a".into()), ..single.clone() };
+        save(root, &Registry { version: 1, grants: vec![single.clone()] }).unwrap();
+        consume(root, &"ab".repeat(32)).unwrap();
+        let text = fs::read_to_string(path(root)).unwrap();
+        assert!(!text.contains("use") && !text.contains("role"), "{text}");
+        save(root, &Registry { version: 1, grants: vec![single, group] }).unwrap();
+        for _ in 0..2 {
+            assert_eq!(find(root, &"cd".repeat(32)).unwrap().unwrap().role_id.as_deref(), Some("community-a"));
+            consume(root, &"cd".repeat(32)).unwrap();
+        }
+        assert!(find(root, &"cd".repeat(32)).unwrap().is_none());
+        assert!(consume(root, &"cd".repeat(32)).is_err());
     }
     #[test]
     fn rejects_expiry_boundary_wrong_token_and_revocation() {

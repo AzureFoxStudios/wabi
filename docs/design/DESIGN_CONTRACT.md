@@ -369,7 +369,7 @@ Track `--w-bg2`, hairline, 2px padding, radius `--radius-md + 2px`. Options 26px
   3. *Yours:* My Planner, Notes.
   4. *Office:* Documents, Sheets, Present, then one `PREVIEW` maturity tag (8px after the last office tab). Sheets and Present appear only when the add-on is on for this device.
   5. **More ▾** right-aligned: only the views not on the bar (Media, Reader, 3D viewer, Map, plus anything a tier hid), grouped with kickers, a `--w-sig` check on the current view, hints such as "preview" or "off on this device", and "Pin to bar".
-- **Tiers** (`@container stage`, measured on the stage): ≥1000 all; 880–999 Whiteboard and Project move to More; 700–879 also Files, Sheets and Present move (PREVIEW follows Documents); <700 also Activity and Notes move and the topic hides. Phones (<600 viewport) have no folio (§8.12).
+- **Tiers** (`@container stage`, measured on the stage): ≥1000 all; 880–999 Whiteboard and Project move to More; 700–879 also Files, Sheets and Present move (PREVIEW follows Documents); <700 also Activity and Notes move; <560 the topic hides (until then it shortens to …). Phones (<600 viewport) have no folio (§8.12).
 - **Right-click** a tab: Open · Open beside (only views with a companion: Notes, People, DMs, Wiki, Forum) · Pin to bar / Remove from bar.
 - Keyboard: `role=tablist`, roving tabindex, ←/→, Home/End. Tooltips carry the detail line ("Documents · private until you share · preview").
 
@@ -502,9 +502,17 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 
 ### 7.27 Task card and lane
 - **Lane:** no fill, no outline, no full-height rules. Head 44px: drawn status glyph 14px (dashed ring Idea; ring To do; half-filled ring In progress in `--w-accent`; check in circle Done in `--w-ok`), name `--w-t-label` 13px `--w-mute`, mono count, an always-visible 28px quiet `+` (`aria-label="Add task to To do"`), ⋯; a hairline under the head. Lanes hug their cards; the lane ends with a quiet 32px "Add task" row.
-- **Card:** `--w-lift`, hairline, `--radius-md`, `--w-shadow-1`, padding 12 14, gap 6. Title `--w-t-label`; description `--w-t-small` `--w-mute` 2-line clamp; meta row (`--w-t-mono` `--w-faint`): due (calendar glyph + "Wed 23"; overdue `--w-danger` "Overdue · Mon 21"), priority mark + word only for High/Urgent (`--w-warn` / `--w-danger` dot), checklist "5/8" + 64×2 progress bar (`--w-accent` on `--w-line`), assignee avatar 20 last. No left stripes, no per-card project chip unless the board spans several projects, no "2d".
-- **Done card:** transparent fill, dashed `--w-line` edge, title `--w-mute` 400 with the done date ("Done · Sat 19").
+- **Card:** `--w-lift`, hairline, `--radius-md`, `--w-shadow-1`, padding 12 14, gap 8. Read from the top, in this order:
+  1. Title `--w-t-label` at 15px.
+  2. What stands in the way, one line each: a dot, the word in `--w-text` 500, the reason in `--w-t-small` `--w-mute`, at most three lines. "Blocked" has a `--w-danger` dot, "Needs a decision" a `--w-accent` dot and the day an answer is needed by. `lib/business/cardFace.ts` makes the list; another kind of obstacle is one more entry in it.
+  3. Description `--w-t-small` `--w-mute`, 2-line clamp.
+  4. Meta row (`--w-t-mono` `--w-mute`, glyphs `--w-faint`): due (calendar glyph + "Wed 23"; overdue `--w-danger` "Overdue · Mon 21"), priority dot + word only for High/Urgent (`--w-warn` / `--w-danger` dot, word `--w-text`), checklist 64×2 bar + "5/8" (`--w-accent` on `--w-line-strong`, `--w-ok` when every step is done), estimate (clock glyph + "2h"). In My Planner the assignee avatar 20 comes last.
+  5. On the shared board, a foot under a hairline: avatar 20 and the person's name in `--w-t-caption` ("Unassigned" in `--w-faint`), and a quiet Claim button at the end.
+
+  No left stripes, no per-card project chip unless the board spans several projects, no "2d".
+- **Done card:** transparent fill, dashed `--w-line` edge, title `--w-mute` 400 with the done date ("Done · Sat 19"), one line of description, no obstacles and no checklist.
 - **Keyboard:** cards are `tabindex=0` in a roving grid; Enter opens; `M` opens "Move task…" (menu: columns as `menuitemradio`, plus Due date…, Assignee…, Priority…); `[` / `]` move one column; drag lifts the card (`--w-shadow`, `--w-line-strong`, −1.2° rotation) over a dashed drop slot. Keys are active only while a card has focus.
+- **The opened card** (`ProjectCardDialog.svelte`, dialog lg): one work package, not a list of fields. "Edit card" is a kicker, with who changed it last at the end of that row. The title is the heading, in `--w-t-title`, and is written in place. Under it: one strip between two hairlines with Status, Priority, Assignee and Due date; then what stands in the way, with the same marks as on the card; then the work (description, checklist, notes) beside linked cards and the estimate, with a hairline between them; the handoff last. An empty part is a quiet button ("Mark as blocked", "Ask for a decision", "Link a card") until somebody needs it. Under 560px of width the strip is two by two and everything stands in one column.
 
 ---
 
@@ -553,6 +561,7 @@ Sidebar, top to bottom:
 - **Notes:** row A "Notes" + "New note" icon button; row B search. List rows 44px (title + date mono). The open note edits inline with the prose style 15/26; the floating "Open workspace" bar is removed (row A has the open-in-stage button). Locality tag "Only you · this device" once in row A's subline.
 - **Wiki / Forum:** with one channel of that kind, open it directly; with several, a 40px picker using the real kind glyphs. Reading uses `.w-prose` at 15/26 inside the panel.
 - **Scratchpad** tray per §7.21. Ctrl Shift N or `/scratch` floats it over the page with the caret in it, and Ctrl Shift N puts it away again (`lib/scratchpadPanel.ts`).
+- **Settings commands** in any message box: `/settings [page]`, `/appearance [-look]`, `/appearance -background <name>`, `/font [13…22]` and `/ui size [-small … -xxbig]`. They use the stores and saves of the Settings pages, answer with a toast that has Undo, and are never sent, mistyped ones included (`lib/commands/settingsCommands.ts`). `/font` and `/ui size` both set Text size. What people change often has a command of its own, like `/density -compact`, `/sound 40`, `/language -thai` or `/mute` (`lib/commands/quickSettings.ts`); one typed alone opens its page. Passwords, sign-in, recovery, deleting and permissions get no command beyond `/settings <page>`.
 - **Stacked mode** per §7.21. Right-click and focus never swap the pinned panel (§7.22).
 
 ### 8.5 Calls (voice)
@@ -587,7 +596,7 @@ Sidebar, top to bottom:
   - Replies: hairline-separated entries, avatar 28, no nested scroll containers. No "views" count.
   - **Reply dock:** collapsed 56px field-button "Reply to Mira…"; expanded: Write | Preview seg, the field, "Draft kept on this device" `--w-t-micro`, quiet Cancel + primary "Post reply". Phones: collapsed by default.
   - New thread: a 720 column form: title field, category select, the writing surface, primary "Post thread".
-- **Wiki:** tree `clamp(220px, 22%, 280px)` (kicker "PAGES", primary "New page" 32px, search; 32px rows, chevron on parents, `role=tree`/`treeitem`, active selection grammar; no ▱ glyph, no NEW badge). Article 720: breadcrumb row 44, serif 34/40 title, meta ("Updated just now · Original version"), hairline, prose. At ≥1100 stage width a sticky "ON THIS PAGE" outline sits in the right margin (the Documents outline component: hairline left rule, current item with the 2px `--w-sig` mark). Editing uses the Documents writing surface and selection bubble.
+- **Wiki:** tree `clamp(220px, 22%, 280px)` (kicker "PAGES", primary "New page" 32px, search; 32px rows, chevron on parents, `role=tree`/`treeitem`, active selection grammar; no ▱ glyph, no NEW badge). Article 720: breadcrumb row 44, serif 34/40 title, meta ("Created by Lena · Updated just now by Maya", with Sources and History counts at the right), hairline, prose, numbered sources. A search replaces the tree with ranked results and their passages. History is a side pane; an edit opens as removed and added lines above the text from before it. At ≥1100 stage width a sticky "ON THIS PAGE" outline sits in the right margin (the Documents outline component: hairline left rule, current item with the 2px `--w-sig` mark). Editing uses the Documents writing surface and selection bubble.
 - **Notes (center stage):** list column 280 + editor using the Documents surface; one "New note" control (row A); Pen/Eraser/Shapes become an "Ink" seg inside the note only when the note has a drawing layer; "Note actions" is a ⋯ menu (no `<details>`, no native select).
 
 ### 8.8 Office: Documents, Sheets, Present (integration candidate)

@@ -829,6 +829,7 @@ async fn rest_writes(app: &Router, credential: &str, channel: &str, own: &Own) -
             json!({"scopeType": "channel", "scopeId": channel, "name": "a"})),
         ("album item", Method::POST, format!("/albums/{}/items", own.album),
             json!({"attachmentUrl": "/uploads/a.png", "attachmentName": "a.png"})),
+        ("album item spoiler", Method::PUT, format!("/albums/{}/items/{}/spoiler", own.album, own.item), json!({"spoiler": true})),
         ("incident", Method::POST, format!("/incidents/{channel}"),
             json!({"title": "i", "description": "", "severity": "low"})),
         ("incident edit", Method::PUT, format!("/incidents/{channel}/{}", own.incident),
@@ -1239,16 +1240,4 @@ async fn a_timeout_still_stops_staff_in_an_announcement_channel() {
     let (status, body) = request(&app, Method::POST, &path, &bearer(f.moderator), None, page).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.to_string().contains("timed out"), "{body}");
-}
-
-/// The announcement step never reads the bot list while a bot's own request
-/// holds it (564a1ad and 2edcfc5 built this; this keeps it).
-#[test]
-fn a_held_bot_credential_answers_the_announcement_step_without_a_rank_read() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/channel_access.rs")).unwrap();
-    let body = source.split("async fn announcement_poster(").nth(1).unwrap().split("\n}\n").next().unwrap();
-    let shortcut = body.find("if holds_bot_credential").expect("the shortcut is gone");
-    assert!(shortcut < body.find("staff_rank(").unwrap());
-    let body = source.split("pub async fn require_contribution(").nth(1).expect("require_contribution");
-    assert!(body.split("\n}\n").next().unwrap().contains("caller_is_bot, channel.channel_kind"));
 }

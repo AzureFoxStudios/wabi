@@ -5,6 +5,7 @@ import type {
   FileAttachment as ProtocolFileAttachment,
   MessageEntity as ProtocolMessageEntity,
   MessageView as ProtocolMessageView,
+  SmallCopyMeta,
   UserView as ProtocolUserView,
   VoiceChannelSettings as ProtocolVoiceChannelSettings
 } from '../../../packages/wabi-protocol/src/index';
@@ -27,6 +28,7 @@ type MessageOptionalProtocolField =
   | 'files'
   | 'attachmentEncryption'
   | 'attachmentStorage'
+  | 'smallCopy'
   | 'isPinned'
   | 'isEdited'
   | 'encrypted'
@@ -51,6 +53,7 @@ export interface Message extends Omit<ProtocolMessageView, MessageOptionalProtoc
   files?: FileAttachment[];
   attachmentEncryption?: AttachmentEncryptionMeta;
   attachmentStorage?: AttachmentStorageMeta;
+  smallCopy?: SmallCopyMeta;
   isPinned?: boolean;
   isEdited?: boolean;
   encrypted?: boolean;
@@ -107,6 +110,9 @@ export interface Emoji {
   isCustom: boolean;
   type?: 'emoji' | 'sticker';
   source?: 'default' | 'openmoji' | 'custom';
+  /** Bundled emoji only: the group to browse it in and its place there. See emojiGroups.ts. */
+  group?: string;
+  order?: number;
 }
 
 export interface User {

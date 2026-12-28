@@ -1,6 +1,6 @@
 # Shared Project workspace
 
-The Project view groups a shared Board, Wiki, Assistant and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary.
+The Project view groups a shared Board, Wiki, Forum, Gallery and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary.
 
 **One kind called Project.** People make one kind of channel, Project. "Keep files in it, with version history" is a checkbox under it, on from the start when the server has the Lore add-on and greyed out with the reason when it does not. On the wire a project with files is still `lore` and one without is `planning`; both open the same page. There is no way yet to add files to a project that was made without them, or to take them away: the choice is made when the channel is made.
 
@@ -26,7 +26,110 @@ Statuses: `ideas`, `todo`, `in_progress`, `done`, `scrapped`, `archived`. Priori
 
 Human estimates are omitted from every bot card response and refused on bot writes, including explicit null. Bot edits and claims preserve the estimate. Missing notes/checklists/linked cards preserve them on update. Each checklist entry has a stable ID, title and completion flag. Separate cards are used when a step needs its own assignee, status or review; links must name cards in the same Project. The human burndown uses recorded revisions, shows remaining and total estimated scope, and identifies unestimated work instead of inventing effort.
 
-The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a native conversation and bounded card/wiki worker. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
+The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a bounded card/wiki worker. Its page in the app is gone since December 2026. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
+
+## What waits for what, what was agreed, what waits for a look, who is at work, and Catch up
+
+**Maturity:** in `main` since 28 December 2026.
+
+### Cards that wait for others
+
+A card can name cards of the same Project that have to be finished first (`waitsOnTaskIds`, at most 100). This is not the same as `relatedTaskIds`, which only points at something worth reading. The server refuses a card that waits for itself, for a card of another Project, or in a circle; it checks that while it holds the card write lock.
+
+- A card counts as finished for this purpose when it is Done, set aside or archived. A card that no longer exists holds nobody up.
+- Every card the server sends also has `stillWaitingOn` (those that are still open) and `waitedForBy` (the open cards that wait for it). They are worked out on each read, not stored.
+- A person may start a waiting card early. An AI account may not, by claiming it or by moving it to In progress, and is told which cards are still open. It may add a card to wait for, not take one off.
+- A save that leaves `waitsOnTaskIds` out keeps it. A server from before this field drops it from a card that it saves again; the card's earlier versions keep it.
+
+### Decisions
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| List decisions, latest change first | `GET /api/projects/CHANNEL_ID/decisions` | none |
+| Suggest one, or write down an agreed one | `POST /api/projects/CHANNEL_ID/decisions` | `operationId` UUID, `question`, `answer`, optional `reason`, `source`, `taskId`, `replacesDecisionId`, `approve`, `answersCard` |
+| Agree with a suggestion or decline it | `POST /api/projects/CHANNEL_ID/decisions/DECISION_ID/review` | `expectedRevision`, `approve`, optional `note` |
+
+A decision is `suggested`, `approved`, `declined` or `replaced`. Only `approved` holds. Any member who may write in the Project can suggest one, an AI account too. Agreeing and declining need a signed-in person: the server refuses an AI account and a guest. That proves which account pressed the button, not who sat at the keyboard, and it does not ask for a rank: every member who may write in the Project can agree.
+
+An agreed decision is never edited. A newer one names it in `replacesDecisionId`, and when a person agrees with that one the older becomes `replaced`. Both stay in the list. When a decision names a card and repeats the card's open question word for word, agreeing also takes the question off the card. The decision, the one it replaces and the card are saved in one event, so a crash cannot leave half of it. `answersCard` refuses the save (409) if the question on the card has changed in the meantime.
+
+### Reviews
+
+Work that should be looked at before it counts as finished: a change, artwork, a build, a document or something else, so it serves a drawing or an order list as well as code.
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| List reviews, latest change first | `GET /api/projects/CHANNEL_ID/reviews` | none |
+| Ask for one | `POST /api/projects/CHANNEL_ID/reviews` | `operationId` UUID, `title`, `kind`, optional `summary`, `items`, `checks`, `taskId` |
+| Bring it back changed (a new round) | `PUT /api/projects/CHANNEL_ID/reviews/REVIEW_ID` | `expectedRevision` and the same fields |
+| Approve, ask for changes, comment | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/verdicts` | `expectedRevision`, `verdict` (`approve`, `request_changes`, `comment`), `note` |
+| Take it back | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/withdraw` | `expectedRevision` |
+
+- A review is `open`, `approved`, `changes_requested` or `withdrawn`. Only a signed-in person's verdict changes that. An AI's verdict is stored and shown as advice, and an AI cannot judge work it brought itself. A guest can comment.
+- A person can approve work they brought themselves. The page shows both names, so it is not hidden, and a small team is not stuck.
+- **Approving does nothing else.** It does not merge, publish, finish a card or move a Lore line. It also does not lock the thing behind a link: what a web address shows can change after the approval.
+- A new round sets the state back to `open`. What was said before stays readable with its round and no longer counts.
+- An item is a web address, a file uploaded to this room, or a place in the Project's Lore: `path`, `revision`, `startLine`, `endLine`. The revision is stored and shown so that it is clear what was looked at. The link opens the file as it is now, not at that revision.
+- A picture from before and one from after are laid over each other when both are files of this server. A picture elsewhere is only a link, so opening the page calls no other site.
+- `checks` are what whoever asked says they did: `passed`, `failed` or `not_run`. Wabi runs none of them and the page says whose word it is.
+- A file that a review points at counts as used only through the room it was uploaded to, as any file there.
+
+### Workroom
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| Look | `GET /api/projects/CHANNEL_ID/workroom` | none |
+| Say what you are doing | `POST /api/projects/CHANNEL_ID/workroom/me` | `state` (`working`, `needs_person`, `waiting`, `free`), optional `taskId`, `note`, `freeFor` |
+| Say that you stopped | `DELETE /api/projects/CHANNEL_ID/workroom/me` | none |
+| Offer a card | `POST /api/projects/CHANNEL_ID/handovers` | `operationId` UUID, `taskId`, `left`, optional `done`, `toUserId` |
+| Take it, say no, take it back | `POST /api/projects/CHANNEL_ID/handovers/HANDOVER_ID/answer` | `expectedRevision`, `answer` (`accept`, `decline`, `take_back`), optional `note` |
+
+- Nobody is watched. `people` holds only what a person or an AI said about themselves. A message, a claimed card or an open page never puts anyone there.
+- What an AI says holds for ten minutes, what a person says for two hours. After that `fresh` is false and the page says that they may have stopped. After a day the row is gone. It is kept in memory only, so after a restart nobody has said anything yet.
+- `silent` lists cards in progress whose holder has said nothing lately about them. That means unknown, not stopped.
+- An offered card stays with its holder until somebody accepts. Accepting and the new holder are one event. An AI can offer only a card it holds, and cannot accept one that still waits for other cards. An offer by an AI ends when the card gets another holder or is finished.
+- `computers` are the Project workers from the optional worker addon with their last report. `yourComputer` is the reader's own computer with its coding sessions; the server sends it to that member alone, never to an AI or another member.
+- Check-ins are not in the bot log. Handovers are.
+
+### Search
+
+`GET /api/projects/CHANNEL_ID/search?q=WORDS` finds cards, decisions, reviews, wiki pages, forum posts, chat messages and file names. Optional: `kind`, `sinceMicros`, `untilMicros`, and `everywhere=true` for every room that a person is a member of.
+
+- Every word has to occur; upper and lower case are the same. It looks for letters, not for meaning. Titles come first, then the newest. At most 100 rows come back, with the total.
+- **Rights.** Each room passes the same access check as opening it, before it is read and again before the answer is sent. Staff search only rooms they joined. An AI account searches one room at a time, and does not find what was written there while the room was a human space. A connection made for one Project finds no forum posts, chat or files, because it was not given those.
+- **Never searched:** private chats and groups, conversations with encryption, and any message whose text is encrypted.
+- **Spoilers** are found but shown without their text.
+- Nothing is indexed or stored, and the words are not written down. Each search reads the rooms anew, at most 40,000 messages from the newest back; `olderMessagesNotRead` says when that was not all. Two searches run at once on a server, others wait. A large community will want an index later.
+- It does not read inside files, Lore files, or old wiki revisions.
+
+### Automations
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| List them with their last runs | `GET /api/projects/CHANNEL_ID/automations` | none |
+| Suggest or make one | `POST /api/projects/CHANNEL_ID/automations` | `operationId` UUID, `name`, `trigger`, `card`, optional `turnOn` |
+| Turn on or off, change, remove | `PUT /api/projects/CHANNEL_ID/automations/RULE_ID` | `expectedRevision`, `state` (`on`, `off`, `deleted`), optional `name`, `trigger` and `card` together |
+| Fill in its form | `POST /api/projects/CHANNEL_ID/automations/RULE_ID/form` | `operationId` UUID, `expectedRevision`, `answers` in the order of the questions |
+
+- An automation does one thing: when its trigger happens, it makes one card in the same Project. It runs no program, calls no address, sends no message and changes no other card. To give work to an AI, let the card go to that AI; it then stands in its `next_cards`.
+- `trigger.kind` is `schedule` (`weekdays` from 0 for Monday, `minuteOfDay`, `utcOffsetMinutes`), `form` (`questions`), `card_finished` (optional `titleHas`), `card_ready`, `card_due` (`daysBefore`), `review_approved`, `review_changes_requested` or `decision_agreed`. `{title}` in the card's title stands for what set it off.
+- **Rights.** Only a signed-in person turns one on, changes or removes it. An AI account can suggest one, which does nothing. It acts for the person who turned it on. When that person can no longer write in the Project, it turns itself off and says so. Anybody who can write here can fill in a form; the card is then theirs.
+- **Exactly once.** The card and the note that this cause was handled are one event, so a crash or a second look makes no second card. What happened before it was turned on does not count.
+- **Bounded.** At most 20 cards a day for each automation, 100 for a form, and 50 automations in a Project. Finishing a card that an automation made does not set off `card_finished`.
+- The server looks every 30 seconds. After downtime it catches up on the last day and no further.
+- The clock time is kept with the UTC offset of whoever saved it. Where clocks change in summer, save it again after the change.
+
+### Catch up
+
+`GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which work waits for a look, which cards are in progress, and what changed after that moment: cards, decisions, reviews, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.
+
+- It is put together from this one Project's stored records when somebody asks. No AI writes it, nothing of it is stored, and it holds nothing from another room. It passes the same access check as the board.
+- An AI account does not get decisions, reviews, handovers, wiki pages or threads that were made while the Project was a human space, here or in their own lists.
+- A card is listed once, with what is different between its version before that moment and now. Edits that undo each other are not listed.
+- "In progress" is what a card says. It does not show that somebody is working on it now.
+- It does not cover the Discussion or the Gallery.
+- Human estimates are not in it, and that one changed is not mentioned.
+- The page keeps on this device, for each account and Project, when you last looked. The server is not told.
 
 ## Open pages update by themselves
 
@@ -37,6 +140,16 @@ An open Board, Wiki, Forum or Gallery shows what somebody else wrote without a r
 - **Where it comes from.** One place, `WdbAdapter::note_room_change` (`adapter/room_changes.rs`), called after the commit, so writes by people, bots, AI connections and the Project worker are all covered. A new event type for one of these pages must be added to its list. The sending runs on its own task (`socketio/room_changes.rs`): it cannot delay or fail a write.
 - **What the page does.** `frontend/src/lib/roomChanges.ts` gathers changes that come close together into one quiet reload. While a wiki page or a card is being edited, or the person's own change is being saved, the reload waits until that is done, so an outdated save is still refused with 409.
 - **When an event is missed.** The page also looks once a minute, when its window is shown again and when the connection comes back. That is also how it works with an older server that does not send the event.
+
+## Cards in the conversation
+
+In `main` since 28 December 2026. Cards made in a Project also show where people are talking, so nobody has to watch the board. The Board keeps its own stack of new cards.
+
+- **In the Project's Discussion** a card stands between the messages, at the moment it was made, with who made it. Cards made between two messages lie in one horizontal row, each newer one over the older; the card that came in or was claimed last lies open in front, and hovering, the arrow keys or a tap bring an older one out. It is drawn from the board's record (`GET .../tasks`), not posted as a message: it raises no unread count or push, cannot be replied to, and is not in message search. A change of column shows on the card, and while it is In progress with an assignee it carries that person's stamp ("Ana has claimed this card"). Archived and set-aside cards leave the conversation. A row draws its newest 40 cards until the rest are asked for. Cards from before the oldest loaded message, or after the newest one while newer messages are not loaded, appear once those messages are loaded. A docked Discussion shows the same.
+- **In Activity**, cards other people make in any Project the account can open appear while Activity is open: one entry per Project ("Kai added 3 cards to #exhibition"), with the cards under it in the same overlapping row, their titles and the claim stamp. Titles show whatever the message preview setting says; that setting is about messages. The entry raises no badge, and leaving Activity clears it.
+- **Activity can stand beside a chat.** "Open beside" in its bar (or on its tab's right-click menu, or Add panels on the rail) docks it as the `activity` panel, and what is pressed there opens on the stage. A docked Activity counts as open: it goes on collecting cards, and reads a Project's cards at each change, until it is unpinned. It can also float over the page; its cards move with it.
+- Pressing the open card, here or in Activity, opens it on the Board.
+- Both follow `room-content-changed` (above). Activity reads the cards with a plain request, never through `fetchChannel`, which would join the account to the Project. Code: `frontend/src/lib/projectCards.ts`, `components/message/CardRow.svelte` (the row), `components/message/StreamCards.svelte` (its place in the Discussion). Browser check: `frontend/scripts/cards-in-conversation-browser-smoke.mjs`.
 
 ## Bot admission and wiki
 

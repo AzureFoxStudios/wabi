@@ -28,6 +28,15 @@ export function emojiCharacter(id: string): string | null {
 	return drawable ? String.fromCodePoint(...points) : null;
 }
 
+// OpenMoji PNGs are optional in self-hosted builds. Use the same native
+// presentation in the picker, the hover strip and message reaction counts.
+export function catalogCharacter(item: { id: string; name: string; isCustom?: boolean; source?: string }) {
+	// Legacy catalog entries with a name but no source retain their image.
+	if (item.isCustom || item.source !== 'openmoji') return null;
+	const glyph = emojiCharacter(item.id);
+	return glyph && glyph.length === 1 && !/[0-9*#]/.test(glyph) ? glyph + '\ufe0f' : glyph;
+}
+
 /** For an OpenMoji picture that did not load: the same emoji drawn with the device's own font. */
 export function standInPicture(src: string): string | null {
 	const id = OPENMOJI_PICTURE.exec(src)?.[1];

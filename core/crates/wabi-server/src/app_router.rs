@@ -74,8 +74,9 @@ async fn upload_response(
     if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid filename").into_response();
     }
+    let (query, wants_small) = crate::small_copies::split_query(uri.query().unwrap_or(""));
     // First of all, so that a stranger learns nothing about the file.
-    if let Err(refusal) = crate::upload_links::admit(&state, auth.0.as_ref(), &filename, uri.query(), method == Method::GET).await {
+    if let Err(refusal) = crate::upload_links::admit(&state, auth.0.as_ref(), &filename, Some(query), method == Method::GET).await {
         return refusal;
     }
     // Denial wins even when final bytes have already been removed.
@@ -120,8 +121,15 @@ async fn upload_response(
         None
     };
     let mime = mime_guess::from_path(&file_path).first_or_octet_stream();
+    // Everything above was decided about the photo. Only what is sent differs, and without a small
+    // copy it is the photo.
+    let small = if wants_small { small_copy(&state, &filename, etag.as_deref()).await } else { None };
+    let (file_path, metadata, etag, mime) = match small {
+        Some((path, metadata, etag, mime)) => (path, metadata, Some(etag), mime.to_owned()),
+        None => (file_path, metadata, etag, mime.as_ref().to_owned()),
+    };
     let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, mime.as_ref().parse().unwrap());
+    headers.insert(header::CONTENT_TYPE, mime.parse().unwrap());
     headers.insert(
         header::CONTENT_LENGTH,
         metadata.len().to_string().parse().unwrap(),
@@ -206,6 +214,20 @@ async fn upload_response(
         }
     });
     (status, headers, Body::from_stream(stream)).into_response()
+}
+
+/// The small copy of a photo that may be opened. Its mark for caches comes from the photo's: a copy is
+/// saved once and never changed. A photo without a mark (an old file) is not kept anywhere, and has none.
+async fn small_copy(
+    state: &AppState,
+    photo: &str,
+    photo_etag: Option<&str>,
+) -> Option<(PathBuf, std::fs::Metadata, String, &'static str)> {
+    let digest = photo_etag?.trim_matches('"');
+    let copy = state.small_copies.of(photo)?;
+    let path = state.small_copies.path(photo, &copy);
+    let metadata = tokio::fs::symlink_metadata(&path).await.ok().filter(|found| found.is_file())?;
+    Some((path, metadata, format!("\"small-{digest}\""), copy.kind.mime()))
 }
 
 /// `bytes=start-end`, `bytes=start-` or `bytes=-count` as inclusive offsets
@@ -946,12 +968,14 @@ async fn serve_static(
     // sw.js must also revalidate — its freshness was previously saved only by
     // the `?v=` query trick — and an immutable-cached manifest.webmanifest
     // hides rebrands (name/icons) from installed PWAs for up to a year.
+    // The program for a member's own computer (computer/) keeps its name when it changes.
     // Hashed immutable assets (_app/...) are safe to cache forever.
     let cache = if path == "index.html"
         || path == "sw.js"
         || path == "manifest.webmanifest"
         || path == "manifest.json"
         || path.ends_with("service-worker.js")
+        || path.starts_with("computer/")
     {
         "no-cache"
     } else {

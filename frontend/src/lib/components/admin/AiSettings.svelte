@@ -149,6 +149,8 @@
 		{#if fresh.humanLeftOut && !note}<p role="status">{$_('server_ai.human_left_out')}</p>{/if}
 	{/if}
 
+	{#if ai.computer}<p>{$_('ai_list.computer_hint')}</p>{/if}
+
 	{#if connection && !ai.people.length}
 		<section><h3 class="part">{$_('ai_list.invite')}</h3><p>{$_('ai_list.invite_send')}</p>{@render address()}</section>
 	{/if}

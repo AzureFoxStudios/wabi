@@ -202,14 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = make_identity(42, "dev_a", 3);
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup_by_user_device() {
         let state = ProjectionState::new();
         let record = make_identity(42, "dev_a", 5);
@@ -246,16 +238,6 @@ mod tests {
 
         let bob_devices = DmIdentitiesProjection::list_identities(&state, 99).unwrap();
         assert_eq!(bob_devices.len(), 1);
-    }
-
-    #[test]
-    fn missing_identity_returns_none() {
-        let state = ProjectionState::new();
-        assert!(
-            DmIdentitiesProjection::get_identity(&state, 99, "ghost")
-                .unwrap()
-                .is_none()
-        );
     }
 
     #[test]

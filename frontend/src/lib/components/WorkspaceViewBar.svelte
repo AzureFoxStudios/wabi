@@ -382,7 +382,7 @@
 	}
 
 	// ---------------------------------------------------------------- right-click menu
-	const COMPANION: Partial<Record<WorkspaceViewKey, WorkspacePanelId>> = { notes: 'notes' };
+	const COMPANION: Partial<Record<WorkspaceViewKey, WorkspacePanelId>> = { notes: 'notes', notifications: 'activity' };
 	function companionOf(id: WorkspaceViewKey): WorkspacePanelId | null {
 		if (id === 'messages' && (channelKind === 'wiki' || channelKind === 'forum')) return channelKind;
 		return COMPANION[id] ?? null;

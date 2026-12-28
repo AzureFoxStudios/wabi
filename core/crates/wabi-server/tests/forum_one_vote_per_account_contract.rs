@@ -32,7 +32,9 @@ impl Forum {
     async fn seen(&self, who: &str) -> Value {
         let (status, posts) = self.w.call(Method::GET, &self.posts, who, json!({})).await;
         assert_eq!(status, 200, "{posts}");
-        let (_, threads) = self.w.call(Method::GET, &format!("/forum/{}/threads", self.room), who, json!({})).await;
+        let (_, mut threads) = self.w.call(Method::GET, &format!("/forum/{}/threads", self.room), who, json!({})).await;
+        // The list also says how many answers a thread has.
+        assert_eq!(threads["threads"][0].as_object_mut().unwrap().remove("reply_count"), Some(json!(0)));
         assert_eq!(posts["posts"][0], threads["threads"][0]);
         posts["posts"][0].clone()
     }

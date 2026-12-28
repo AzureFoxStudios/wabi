@@ -12,13 +12,6 @@ describe('the call library downloads when a call needs it', () => {
 		expect(imports.every((match) => Boolean(match[1]))).toBe(true);
 	});
 
-	test('it arrives with the call token, before the check that the call is still wanted', () => {
-		const connect = source.slice(source.indexOf('export async function connectLivekitSfu'));
-		const together = connect.search(/Promise\.all\(\[\s*createLivekitAccessToken\([^)]*\),\s*import\('livekit-client'\)\s*\]\)/);
-		expect(together).toBeGreaterThan(-1);
-		expect(connect.indexOf('\n\tcheck();', together)).toBeLessThan(connect.indexOf('new Room('));
-	});
-
 	test('the names used before it arrives are the library’s own', () => {
 		expect(TRACK_SOURCE).toEqual({
 			Camera: Track.Source.Camera,

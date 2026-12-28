@@ -30,11 +30,9 @@ const DEFAULT_CHANNEL_AUTO_DELETE_MS: u64 = 24 * 60 * 60 * 1000;
 
 `AppState` already has `channel_auto_delete_ms: Arc<RwLock<HashMap<String,u64>>>` and `channel_auto_delete_label: Arc<RwLock<HashMap<String,String>>>`. Live/forever are sentinels in the label map — no Channel struct / postcard change (avoids the replay-break account-loss bug class).
 
-## Contract test shape
+## Contract test
 
-`core/crates/wabi-server/tests/live_session_room_contract.rs`, two `#[tokio::test]`:
-- `live_message_never_written_to_disk` — TempDir data dir, mark channel live, send `LIVE-CANARY-<uuid>`, recursively scan every file under data dir → canary bytes ABSENT (assert no new `.wseg`).
-- `control_non_live_message_written_to_disk` — same but timed; canary PRESENT, new `.wseg` appears, readable via `get_message_typed`.
+`core/crates/wabi-server/tests/live_session_room_contract.rs::what_is_said_in_a_live_room_is_never_stored` sends a message both ways (REST and socket) in a room set to `live` and in one set to `7d`. In the Live room the number of commits must not move and no file may hold the words. In the other room both must happen: the SQLite read model keeps message text in the clear, so the search would find a leak.
 
 To reach `WdbAdapter` from an integration test the worker added a `[lib]` target + `src/lib.rs` mirroring the module tree. Compiles clean, legit pattern, but bigger than the feature needs — keep if build is green, flag as incidental.
 

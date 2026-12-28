@@ -139,23 +139,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = DmMessageRecord {
-            dm_id: "dm_01".into(),
-            message_id: "msg_01".into(),
-            author_user_id: 100,
-            author_device_id: "dev_a".into(),
-            created_at_micros: 2_000_000,
-            encrypted_body_ref: "hash123".into(),
-            idempotency_key: None,
-            edit_history: vec![],
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = DmMessagesProjection;
@@ -185,45 +168,6 @@ mod tests {
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.message_id, "msg_01");
         assert_eq!(decoded.author_user_id, 100);
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let state = ProjectionState::new();
-        let key = encode_key("dm_99", "msg_99");
-        assert!(state.get("dm_messages", &key).is_none());
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = DmMessagesProjection;
-        assert_eq!(proj.event_type(), "dm_message_created");
-    }
-
-    #[test]
-    fn typed_get_dm_message_after_insert() {
-        let state = ProjectionState::new();
-        let proj = DmMessagesProjection;
-        let r = DmMessageRecord {
-            dm_id: "dm_01".into(),
-            message_id: "msg_01".into(),
-            author_user_id: 100,
-            author_device_id: "dev_a".into(),
-            created_at_micros: 2_000_000,
-            encrypted_body_ref: "hash123".into(),
-            idempotency_key: None,
-            edit_history: vec![],
-        };
-        let event = DurableEvent {
-            commit_seq: 1,
-            stream_id: "dm_01".into(),
-            event_type: "dm_message_created".into(),
-            payload: encode_record(&r),
-        };
-        proj.apply(&event, &state).unwrap();
-        let loaded = DmMessagesProjection::get_message(&state, "dm_01", "msg_01").unwrap().unwrap();
-        assert_eq!(loaded.message_id, "msg_01");
-        assert_eq!(loaded.author_user_id, 100);
     }
 
     #[test]

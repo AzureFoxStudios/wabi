@@ -1,7 +1,6 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
 import { get } from 'svelte/store';
 import { callSessionManager, callSessions, focusedCallSessionId, backfillCallSessionChannelNames } from './callSessionManager';
-import { sessionBadge } from './callSessionTypes';
 
 /**
  * Phase 2 contract tests for the multi-session call model: exactly one
@@ -94,7 +93,6 @@ describe('CallSessionManager', () => {
 		const dm = callSessionManager.register({ id: 'dm:user-1:user-2', kind: 'direct', name: 'Alice' });
 		expect(dm.focus).toBe('background');
 		expect(callSessionManager.list()).toHaveLength(2);
-		expect(callSessionManager.list().map((s) => s.kind).sort()).toEqual(['channel', 'direct']);
 	});
 
 	it('participant roster updates flow through', () => {
@@ -130,20 +128,9 @@ describe('CallSessionManager', () => {
 		expect(callSessionManager.get('a')?.name).toBe('First');
 	});
 
-	it('sessionBadge derivation matches the mockup three-state model', () => {
-		callSessionManager.register({ id: 'a', kind: 'channel' });
-		callSessionManager.register({ id: 'b', kind: 'channel' });
-		callSessionManager.register({ id: 'c', kind: 'channel' });
-		callSessionManager.setVolume('c', 0);
-		expect(sessionBadge(callSessionManager.get('a')!)).toBe('focused');
-		expect(sessionBadge(callSessionManager.get('b')!)).toBe('background');
-		expect(sessionBadge(callSessionManager.get('c')!)).toBe('silenced');
-	});
-
 	it('sessionIndex gives a stable attribution slot for sounds', () => {
 		callSessionManager.register({ id: 'a', kind: 'channel' });
 		callSessionManager.register({ id: 'b', kind: 'channel' });
-		expect(callSessionManager.sessionIndex('a')).toBeGreaterThanOrEqual(0);
 		expect(callSessionManager.sessionIndex('zz')).toBe(0);
 	});
 

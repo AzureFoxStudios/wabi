@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
+import { realpath, mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import JSZip from 'jszip';
 
 // Uses the production Reader, parser, preferences, library, code helpers and CSS.
 // Only surrounding app navigation/project context is stubbed; this test never contacts a Wabi server.
@@ -26,7 +27,7 @@ try {
 	// fixture inherits Kit's generated tsconfig, which needs a full app sync.
 	for (const relative of [
 		'src/lib/components/ReaderTabImpl.svelte', 'src/lib/components/ReaderImportSheet.svelte',
-		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
+		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/bookFile.ts', 'src/lib/readerPdf.ts', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
 		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
 		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/readerCode.ts',
@@ -86,8 +87,8 @@ try {
 		// Its own cache, and every package found before the page loads: Vite otherwise reloads a page
 		// for a late one, and a neighbouring check could be rebuilding the shared cache.
 		cacheDir: path.join(fixture, '.vite'),
-		optimizeDeps: { entries: ['main.js', 'src/**/*.{ts,svelte}'], rolldownOptions: { tsconfig: false } },
-		server: { host: '127.0.0.1', port: 0, fs: { allow: [frontend] } },
+		optimizeDeps: { exclude: ['pdfjs-dist'], entries: ['main.js', 'src/**/*.{ts,svelte}'], rolldownOptions: { tsconfig: false } },
+		server: { host: '127.0.0.1', port: 0, fs: { allow: [frontend, await realpath(path.join(frontend, 'node_modules'))] } },
 		logLevel: 'warn'
 	});
 	await server.listen();
@@ -97,6 +98,7 @@ try {
 	const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, colorScheme: 'light', reducedMotion: 'reduce' });
 	await context.route('**/*', (route) => new URL(route.request().url()).origin === new URL(origin).origin ? route.continue() : route.abort());
 	const page = await context.newPage();
+	page.on('console', (message) => { if (message.type() === 'warning') console.log(message.text()); });
 	page.on('pageerror', (error) => browserErrors.push(error.message));
 	// A capture failure must not prevent functional assertions from running.
 	// It is still a failed check at the end, with partial results preserved.
@@ -269,6 +271,91 @@ try {
 	await page.keyboard.press('Escape');
 	assert.equal(await page.getByRole('dialog', { name: 'Image viewer', exact: true }).count(), 0);
 	passed.push('multiple image import retains its FileList, page navigation and native-dialog Escape work');
+
+	await page.setViewportSize({ width: 1440, height: 960 });
+	const pick = (name, buffer) => page.locator('.reader-hidden-input').first().setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+	const epub = async (extra = {}) => {
+		const zip = new JSZip();
+		const files = {
+			mimetype: 'application/epub+zip',
+			'META-INF/container.xml': '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>',
+			'OEBPS/book.opf': `<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>The Garden</dc:title><dc:creator>A. Gardener</dc:creator></metadata><manifest>
+				<item id="two" href="Text/two%20b.xhtml" media-type="application/xhtml+xml"/><item id="one" href="Text/one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`,
+			'OEBPS/Text/one.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><body onload="window.bookRan = 1"><h1 id="top">Spring</h1><p/><p>First words.</p><p><a href="two%20b.xhtml#well">to the well</a></p>
+				<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="../Images/cover.png"/></svg><script>window.bookRan = 1</script></body></html>`,
+			// Not correct XML, as in many real books.
+			'OEBPS/Text/two b.xhtml': `<html><body><h1 id="top">Summer</h1>${'<p>The sun is high.</p>'.repeat(60)}<h2 id="well">The well</h2><p>Deep water<br>and stones.<p><img src="../Images/gone.png" alt="a lost picture"><img src="https://elsewhere.example/spy.png" alt="spy"></body></html>`,
+			'OEBPS/Images/cover.png': png, ...extra
+		};
+		for (const [name, content] of Object.entries(files)) zip.file(name, content);
+		return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+	};
+	const asked = [];
+	page.on('request', (request) => asked.push(request.url()));
+	await pick('garden.epub', await epub());
+	await page.locator('.reader-document-body h1', { hasText: 'Summer' }).waitFor();
+	assert.deepEqual(await page.locator('.reader-document-body :is(h1,h2)').allInnerTexts(), ['Spring', 'Summer', 'The well']);
+	assert.match(await page.locator('.reader-filename').textContent(), /The Garden · A\. Gardener/);
+	assert.equal(await page.locator('.reader-document-body img').count(), 1);
+	assert.ok(await page.locator('.reader-document-body img').evaluate((image) => image.complete && image.naturalWidth === 1), 'the picture inside the book must show');
+	assert.match(await page.locator('.reader-notice').innerText(), /Pictures left out: 2/);
+	assert.equal(await page.evaluate(() => window.bookRan), undefined);
+	assert.equal(asked.filter((url) => url.includes('elsewhere')).length, 0);
+	await page.getByRole('link', { name: 'to the well' }).click();
+	await page.waitForTimeout(500);
+	assert.ok(await page.locator('.reader-document-body h2').evaluate((element) => { const box = element.getBoundingClientRect(); return box.top > 0 && box.top < innerHeight; }), 'a link must lead into the other chapter');
+	await capture('20-epub.png');
+	passed.push('EPUB: chapters in reading order, pictures, links between chapters, nothing run or fetched');
+
+	await pick('locked.epub', await epub({ 'META-INF/encryption.xml': '<encryption><EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/></EncryptedData></encryption>' }));
+	await page.locator('.reader-notice', { hasText: 'copy protection' }).waitFor();
+	await pick('broken.epub', Buffer.from('not a book'));
+	await page.locator('.reader-notice', { hasText: 'broken.epub could not be read' }).waitFor();
+	await pick('broken.pdf', Buffer.from('not a book'));
+	await page.locator('.reader-notice', { hasText: 'broken.pdf could not be read' }).waitFor();
+	passed.push('protected and damaged books say so, and the open book stays');
+
+	const pdf = (count) => {
+		const objects = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count ${count}/Kids[${Array.from({ length: count }, (_, i) => `${4 + i * 2} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+		for (let i = 1; i <= count; i++) {
+			const words = `1 0 0 rg 0 0 100 100 re f 0 g BT /F1 60 Tf 80 600 Td (Leaf ${i}) Tj ET`;
+			objects.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 3 0 R>>>>/Contents ${3 + i * 2} 0 R>>`, `<</Length ${words.length}>>stream\n${words}\nendstream`);
+		}
+		let out = '%PDF-1.4\n';
+		const places = objects.map((object, i) => { const at = out.length; out += `${i + 1} 0 obj${object}endobj\n`; return at; });
+		const table = out.length;
+		out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${places.map((at) => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${objects.length + 1}/Root 1 0 R/Info<</Title(Leaves)>>>>\nstartxref\n${table}\n%%EOF`;
+		return Buffer.from(out);
+	};
+	await pick('leaves.pdf', pdf(120));
+	const drawn = '.drawn-page img[src^="blob:"]';
+	await page.locator(drawn).first().waitFor();
+	assert.equal(await page.locator('.reader-image-page').count(), 120);
+	assert.match(await page.locator('.reader-pagination').innerText(), /1 of 120/);
+	const corner = (n) => page.locator('.drawn-page img').nth(n - 1).evaluate(async (image) => { await image.decode(); const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight; const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return [...context.getImageData(20, canvas.height - 20, 1, 1).data]; });
+	const [red, green] = await corner(1);
+	assert.ok(red > 230 && green < 30, `page 1 must be drawn, got ${red},${green}`);
+	await capture('21-pdf.png');
+	await page.getByRole('slider', { name: 'Reading position' }).evaluate((input) => { input.value = '100'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+	await page.waitForFunction(() => document.querySelectorAll('.drawn-page img')[119]?.src.startsWith('blob:'));
+	assert.ok(await page.locator(drawn).count() < 8, 'pages far from the screen must be forgotten');
+	assert.match(await page.locator('.reader-pagination').innerText(), /Page 120 of 120/);
+	await capture('22-pdf-end.png');
+	await pick('garden.epub', await epub());
+	await page.locator('.reader-document-body h1').first().waitFor();
+	await pick('leaves.pdf', pdf(120));
+	await page.waitForFunction(() => document.querySelectorAll('.drawn-page img')[119]?.src.startsWith('blob:'));
+	assert.match(await page.locator('.reader-pagination').innerText(), /Page 120 of 120/);
+	passed.push('PDF: pages drawn when near, forgotten when far, and the place is kept');
+
+	for (const file of (process.env.READER_EXTRA_BOOKS || '').split(':').filter(Boolean)) {
+		await page.locator('.reader-hidden-input').first().setInputFiles(file);
+		await page.locator(file.endsWith('.pdf') ? drawn : '.reader-document-body p').first().waitFor();
+		await page.waitForFunction((title) => document.querySelector('.reader-viewport')?.getAttribute('aria-label') !== title && !document.querySelector('.drawn-page[aria-busy="true"]'), 'Leaves');
+		await page.waitForTimeout(3000);
+		if (file.endsWith('.pdf')) console.log('ink on page 1:', await page.locator('.drawn-page img').first().evaluate((image) => { const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight; const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return context.getImageData(0, 0, canvas.width, canvas.height).data.filter((value) => value < 90).length; }));
+		await capture(`30-${path.basename(file)}.png`);
+	}
 
 	assert.deepEqual(browserErrors, [], `unexpected browser errors: ${browserErrors.join('\n')}`);
 	const results = { passed, checks: passed.length, functionalChecksPassed: true, screenshotErrors };

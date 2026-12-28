@@ -14,7 +14,7 @@ export async function importSlides(file:File,signal:AbortSignal,onprogress:(text
     if(/\.(ppt|odp)$/i.test(file.name))throw new Error('Older PowerPoint (.ppt) and OpenDocument (.odp) files cannot be opened here. Save the presentation as .pptx or export a PDF from the source application, then open that. The original file has not been uploaded.');
     if(file.type.startsWith('image/'))return{aspect:16/9,slides:[{title:file.name,body:'',layout:'image',image:await rasterImage(file,signal)}],warnings:['The image is resized and copied into a private native deck.']};
     if(!/\.pdf$/i.test(file.name))throw new Error('Supported imports are PDF, PNG, JPEG, WebP, and native Wabi decks.');
-    const pdfjs=await import('pdfjs-dist');const workerUrl=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
+    const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');const workerUrl=(await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
     signal.throwIfAborted();const task=pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),enableXfa:false,useWasm:false,disableFontFace:true,useSystemFonts:false,useWorkerFetch:false,maxImageSize:4_000_000,disableAutoFetch:true,disableStream:true,stopAtErrors:true});
     const cancel=()=>{void task.destroy();};signal.addEventListener('abort',cancel,{once:true});const timeout=setTimeout(cancel,45000);
     try{const pdf=await task.promise;if(pdf.numPages>40)throw new Error('PDF import is currently limited to 40 pages. Split a longer presentation first.');const slides:Omit<AudienceSlide,'id'>[]=[];let total=0,aspect=16/9;

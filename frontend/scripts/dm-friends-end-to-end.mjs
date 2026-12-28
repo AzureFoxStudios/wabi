@@ -359,9 +359,8 @@ try {
 			navigator.serviceWorker.ready,
 			new Promise((_, reject) => setTimeout(() => reject(new Error('Service worker did not activate')), 60000))
 		]);
-		// `ready` answers as soon as the worker starts activating.
-		const worker = registration.active;
-		for (const end = Date.now() + 30000; worker?.state === 'activating' && Date.now() < end;) await new Promise((next) => setTimeout(next, 50));
+		// `ready` answers while the worker is still activating.
+		for (let tries = 0; registration.active?.state !== 'activated' && tries < 600; tries++) await new Promise((done) => setTimeout(done, 100));
 		const manifest = await fetch('/manifest.webmanifest').then((response) => response.json());
 		return { script: registration.active?.scriptURL, state: registration.active?.state, display: manifest.display };
 	});

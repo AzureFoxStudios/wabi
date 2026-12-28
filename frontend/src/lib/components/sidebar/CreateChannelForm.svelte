@@ -17,7 +17,8 @@
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
-	import { hasChannelGate, OPEN_TO_ALL, type RoomAccess } from './channelSettingsModel';
+	import { roomCanNotify } from '$lib/pwa/pushChannels';
+	import { FOR_EVERYBODY, hasChannelGate, OPEN_TO_ALL, type RoomAccess } from './channelSettingsModel';
 	import RoleAccessPicker from './RoleAccessPicker.svelte';
 
 	export let showCreateInput: boolean;
@@ -50,11 +51,17 @@
 	export let onDescriptionChange: (value: string) => void;
 	export let onTypeChange: (value: CreateableChannelType) => void;
 	export let onForceSpoilerChange: (value: boolean) => void = () => {};
+	/** Notifications of the new room for the person making it; everybody else switches them on themselves. */
+	export let notifyMe = true;
+	export let onNotifyMeChange: (value: boolean) => void = () => {};
 	export let onFolderChoiceChange: (value: string) => void = () => {};
 	export let onNewFolderNameChange: (value: string) => void = () => {};
 	export let onSubmit: () => void | Promise<void>;
 	export let onCancel: () => void = () => {};
 	export let canCreate = false;
+
+	/** In a folder that is there already, a room starts for the same people as the folder. */
+	$: inFolder = newChannelType !== 'category' && folderChoice !== 'none' && folderChoice !== '__new__';
 
 	let inputEl: HTMLInputElement | null = null;
 
@@ -213,7 +220,7 @@
 		{#if hasChannelGate(newChannelType)}
 			<div class="create-gap">
 				<span class="w-label">{$_('channel_access.col_who')}</span>
-				<RoleAccessPicker {access} label={$_('channel_access.col_who')} onchange={onAccessChange} />
+				<RoleAccessPicker access={!inFolder && access.minRole === FOR_EVERYBODY ? OPEN_TO_ALL : access} {inFolder} label={$_('channel_access.col_who')} onchange={onAccessChange} />
 			</div>
 			{#if canMarkAi}
 				<div class="create-gap">
@@ -232,6 +239,13 @@
 			/>
 			<span>{$_('cch.spoiler')}</span>
 		</label>
+
+		{#if roomCanNotify(newChannelType)}
+			<label class="w-choice create-gap create-notify">
+				<input class="w-check" type="checkbox" checked={notifyMe} on:change={(e) => onNotifyMeChange((e.currentTarget as HTMLInputElement).checked)} />
+				<span>{$_('cch.notify_me')}</span>
+			</label>
+		{/if}
 
 		{#if aiNames.length && aiCanUse(newChannelType)}
 			<label class="w-choice create-gap create-ai">

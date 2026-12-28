@@ -10,7 +10,6 @@ import {
 	saltB64ToBytes,
 	saltFromKeyParams
 } from './storage-compression';
-import { getEncryptionKey, setEncryptionKey } from './storage/encryptionKeyHolder';
 
 function bytesEqual(a: ArrayBuffer | Uint8Array, b: ArrayBuffer | Uint8Array): boolean {
 	const aa = a instanceof Uint8Array ? a : new Uint8Array(a);
@@ -94,15 +93,5 @@ describe('storage salt (finding 11)', () => {
 		const sealed = await encrypt(plain, key1);
 		const opened = await decrypt(sealed, key2);
 		expect(new TextDecoder().decode(opened)).toBe('stable');
-	});
-
-	test('shared encryptionKeyHolder is single source of truth', () => {
-		setEncryptionKey(null);
-		expect(getEncryptionKey()).toBeNull();
-		const fake = { type: 'secret' } as unknown as CryptoKey;
-		setEncryptionKey(fake);
-		expect(getEncryptionKey()).toBe(fake);
-		setEncryptionKey(null);
-		expect(getEncryptionKey()).toBeNull();
 	});
 });

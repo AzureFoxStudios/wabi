@@ -5,6 +5,12 @@
     import { currentUser } from '$lib/presenceIdentity';
 	import SharedProjectBoard from './business/SharedProjectBoard.svelte';
 	import ProjectSchedule from './business/ProjectSchedule.svelte';
+	import ProjectBriefing from './business/ProjectBriefing.svelte';
+	import ProjectDecisions from './business/ProjectDecisions.svelte';
+	import ProjectReviews from './business/ProjectReviews.svelte';
+	import ProjectWorkroom from './business/ProjectWorkroom.svelte';
+	import ProjectSearch from './business/ProjectSearch.svelte';
+	import ProjectRules from './business/ProjectRules.svelte';
 	import WikiChannel from './WikiChannel.svelte';
 	import ForumChannel from './ForumChannel.svelte';
 	import GalleryChannel from './GalleryChannel.svelte';
@@ -29,7 +35,7 @@
 	} = $props();
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
-	type View = 'plan' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'search' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
 	let remembered: string | null = $state(null);
 	let tab: View = $state('plan');
     let connectionsEnabled=$state(false);
@@ -48,7 +54,7 @@
 	let selected = $derived(projects.find(channel => channel.id === $currentChannel)
 		?? projects.find(channel => channel.id === remembered) ?? projects[0]);
 	/** A link to something in this project opens the tab that shows it; the tab then opens the thing itself. */
-	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery' };
+	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery', project_card: 'plan' };
 	$effect(() => {
 		const link = $pendingNav;
 		const view = link && linkedView[link.kind];
@@ -60,6 +66,9 @@
 		switchChannel(id);
 		if (projects.find(channel => channel.id === id)?.type !== 'lore' && tab === 'files') tab = 'plan';
 	}
+	/** A card that another page of this project asked the board to open. */
+	let openTaskId: string | null = $state(null);
+	function openCard(id: string): void { openTaskId = id; openView('plan'); }
 	function openView(view: View): void {
 		tab = view;
 		onDiscussionChange(false);
@@ -75,6 +84,12 @@
 	const views = $derived.by(() => {
 		const list: { id: View; label: string }[] = [
 			{ id: 'plan', label: $_('project_detail.tab_board') },
+			{ id: 'briefing', label: $_('pflow.catch_up') },
+			{ id: 'decisions', label: $_('pflow.decisions') },
+			{ id: 'reviews', label: $_('pflow.reviews') },
+			{ id: 'workroom', label: $_('pflow.workroom') },
+			{ id: 'automations', label: $_('pflow.automations') },
+			{ id: 'search', label: $_('pflow.search') },
 			{ id: 'schedule', label: $_('project_schedule.heading') },
 			{ id: 'wiki', label: $_('places.wiki') },
 			{ id: 'forum', label: $_('places.forum') },
@@ -152,7 +167,13 @@
 			{#key selected.id}
 				{#if tab === 'plan'}
 					{#if selected.type === 'lore'}<ProjectCommitStrip channelId={selected.id} onOpen={() => openView('files')} />{/if}
-					<SharedProjectBoard channelId={selected.id} />
+					<SharedProjectBoard channelId={selected.id} {openTaskId} onOpened={() => (openTaskId = null)} />
+				{:else if tab === 'briefing'}<ProjectBriefing channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
+				{:else if tab === 'decisions'}<ProjectDecisions channelId={selected.id} onOpenCard={openCard} />
+				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} onOpenCard={openCard} />
+				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
+				{:else if tab === 'search'}<ProjectSearch channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
+				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />

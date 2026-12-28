@@ -91,6 +91,49 @@ mod tests {
     use super::*;
     use wabidb::domain::ChannelKind;
 
+    /// The engine keeps only some files open. Taking a reaction back and deleting the
+    /// message work on the ones it had closed, and all of it is there after a restart.
+    #[tokio::test]
+    async fn reactions_on_many_messages_can_be_taken_back_and_deleted_with_the_message() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let user = store.create_user("one", None, "hash").await.unwrap();
+        let room = store.create_channel("room", ChannelKind::Text, user, false).await.unwrap();
+        let mut messages = vec![];
+        for n in 0..180 {
+            let id = store.send_message(&room, user, &format!("message {n}"), false, &[]).await.unwrap();
+            store.add_reaction(&id, user, "👍").await.unwrap();
+            messages.push(id);
+        }
+        let [taken_back, deleted, both, kept] = [&messages[0], &messages[1], &messages[2], &messages[3]];
+        store.remove_reaction(taken_back, user, "👍").await.unwrap();
+        store.delete_message(deleted, user).await.unwrap();
+        store.add_reaction(both, user, "🎉").await.unwrap();
+        let check = |store: WdbAdapter| {
+            let (taken_back, deleted, both, kept) = (taken_back.clone(), deleted.clone(), both.clone(), kept.clone());
+            async move {
+                assert_eq!(store.list_reactions(&taken_back).await.unwrap().len(), 0);
+                assert_eq!(store.list_reactions(&both).await.unwrap().len(), 2);
+                assert_eq!(store.list_reactions(&kept).await.unwrap().len(), 1);
+                assert!(store.get_message_typed(&deleted).await.unwrap().is_none_or(|message| message.is_deleted));
+                assert!(store.get_message_typed(&kept).await.unwrap().is_some());
+            }
+        };
+        check(store).await;
+        wabidb::engine::locks::ProjectionState::remove_saved_projections_for_tests(folder.path());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let again = loop {
+            match WdbAdapter::open(folder.path()).await {
+                Ok(store) => break store,
+                Err(error) => {
+                    assert!(std::time::Instant::now() < deadline, "{error}");
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }
+        };
+        check(again).await;
+    }
+
     #[tokio::test]
     async fn reading_one_long_room_for_its_pins_holds_up_nobody_else() {
         let folder = tempfile::tempdir().unwrap();

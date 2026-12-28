@@ -271,6 +271,7 @@ async fn row(state: &AppState, user: &User, connections: Vec<(Connection, Vec<Se
         // The name it was made with goes on calling it after it was renamed.
         "firstName": user.handle.as_ref().filter(|handle| !handle.eq_ignore_ascii_case(&user.username)),
         "kind": kind,
+        "computer": own.is_some_and(|ai| ai.computer),
         "project": project,
         "keeper": keeper,
         "connections": connections.iter().map(|(connection, _)| super::ai_connect::view(connection)).collect::<Vec<_>>(),

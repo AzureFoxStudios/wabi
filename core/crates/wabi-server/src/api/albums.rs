@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+use crate::adapter::album_items::NewItem;
 use crate::adapter::album_order::{Arranged, MAX_ARRANGED_ITEMS};
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
@@ -43,6 +44,7 @@ fn item_json(item: &wabidb::domain::AlbumItem) -> Value {
         "caption": item.caption,
         "sort_order": item.sort_order,
         "created_at": item.created_at_micros,
+        "spoiler": item.is_spoiler,
     })
 }
 
@@ -118,6 +120,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/{id}/items", get(list_items).post(add_item))
         .route("/{id}/items/reorder", put(reorder_items))
         .route("/{id}/items/{item_id}", delete(delete_item))
+        .route("/{id}/items/{item_id}/spoiler", put(set_item_spoiler))
         .route("/{id}/featured", put(set_featured))
         .with_state(state)
 }
@@ -161,6 +164,14 @@ pub(super) struct AddItemPayload {
     #[serde(alias = "messageId")]
     pub(super) message_id: Option<String>,
     pub(super) caption: Option<String>,
+    /// Shown covered until somebody clicks it.
+    #[serde(default)]
+    pub(super) spoiler: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ItemSpoilerPayload {
+    spoiler: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -338,17 +349,16 @@ async fn append_admitted_item(
     payload: AddItemPayload,
 ) -> Result<Value> {
     crate::bot_surface_limits::admit_write(state, auth, &album.scope_id).await?;
-    let item_id = state.wdb.add_item(
-        &album.album_id,
-        &crate::upload_uses::plain_upload_path(&payload.attachment_url),
-        &payload.attachment_name,
-        payload.caption.as_deref(),
-        payload.attachment_size,
-        payload.attachment_mime.as_deref(),
-        auth.user_id as u64,
-    ).await?;
-    let item = state.wdb.list_items(&album.album_id).await?
-        .into_iter().find(|item| item.item_id == item_id)
+    let new = NewItem {
+        url: &crate::upload_uses::plain_upload_path(&payload.attachment_url),
+        name: &payload.attachment_name,
+        caption: payload.caption.as_deref(),
+        size: payload.attachment_size,
+        mime: payload.attachment_mime.as_deref(),
+        spoiler: payload.spoiler,
+    };
+    let item_id = state.wdb.add_album_item(&album.album_id, new, auth.user_id as u64).await?;
+    let item = find_item(state, &album.album_id, &item_id).await?
         .ok_or_else(|| AppError::Internal("Item missing after projection acknowledgment".into()))?;
     Ok(item_json_with_people(state, &item).await)
 }
@@ -385,6 +395,7 @@ fn gallery_item(item: &Value) -> Value {
         "fileSize": item["attachment_size"],
         "mimeType": item["attachment_mime"],
         "caption": item["caption"],
+        "spoiler": item["spoiler"],
         "addedBy": item["added_by"],
     })
 }
@@ -417,6 +428,42 @@ pub(super) async fn list_for_gallery(
     Ok(super::ai_tools::slice(rows, &json!({"offset": offset, "limit": limit})))
 }
 
+async fn find_item(state: &AppState, album_id: &str, item_id: &str) -> Result<Option<wabidb::domain::AlbumItem>> {
+    Ok(state.wdb.list_items(album_id).await?.into_iter().find(|item| item.item_id == item_id))
+}
+
+/// Whoever put the item in, whoever uploaded its file and the album's owner may each take it out
+/// or cover it. An item from before the adder was recorded names none.
+async fn require_item_right(
+    state: &AppState,
+    auth: &AuthUser,
+    album: &wabidb::domain::Album,
+    item: &wabidb::domain::AlbumItem,
+) -> Result<()> {
+    let uploader = match upload_name(&item.url) {
+        Some(name) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id),
+        None => None,
+    };
+    if item.added_by_user_id == Some(auth.user_id as u64)
+        || uploader == Some(auth.user_id)
+        || auth.user_id as u64 == album.owner_user_id
+    {
+        return Ok(());
+    }
+    // Staff act on whoever uploaded the file. When that is unknown it may be anyone,
+    // the server owner included, so only the album's owner or the server owner may.
+    // Known limit (albums-incidents#1): add_item does not check who uploaded the file it
+    // points at, so the adder chooses whose rank staff are measured against.
+    let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
+    crate::api::gallery::require_author_or_moderator(state, auth, &album.scope_id, target, None).await?;
+    if uploader.is_none() && !state.is_owner(auth.user_id).await {
+        return Err(AppError::Forbidden(
+            "Only who added it, the album's owner or the server owner can change an item whose uploader is unknown".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn delete_item(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
@@ -428,45 +475,41 @@ async fn delete_item(
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
             crate::api::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_item_delete").await?;
-            let item = state
-                .wdb
-                .list_items(&album_id)
-                .await?
-                .into_iter()
-                .find(|i| i.item_id == item_id)
+            let item = find_item(&state, &album_id, &item_id).await?
                 .ok_or_else(|| AppError::NotFound("Album item not found".into()))?;
-            // Whoever put the item in, whoever uploaded its file and the album's owner may each
-            // take it out. An item from before the adder was recorded names none.
-            let uploader = match upload_name(&item.url) {
-                Some(name) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id),
-                None => None,
-            };
-            if item.added_by_user_id != Some(auth.user_id as u64)
-                && uploader != Some(auth.user_id)
-                && auth.user_id as u64 != album.owner_user_id
-            {
-                // Staff act on whoever uploaded the file. When that is unknown it may be anyone,
-                // the server owner included, so only the album's owner or the server owner may.
-                // Known limit (albums-incidents#1): add_item does not check who uploaded the file it
-                // points at, so the adder chooses whose rank staff are measured against.
-                let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
-                crate::api::gallery::require_author_or_moderator(
-                    &state, &auth, &album.scope_id, target, None,
-                )
-                .await?;
-                if uploader.is_none() && !state.is_owner(auth.user_id).await {
-                    return Err(AppError::Forbidden(
-                        "Only who added it, the album's owner or the server owner can remove an item whose uploader is unknown"
-                            .into(),
-                    ));
-                }
-            }
+            require_item_right(&state, &auth, &album, &item).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
             state
                 .wdb
                 .delete_item(&album_id, &item_id, auth.user_id as u64)
                 .await?;
             Ok(StatusCode::NO_CONTENT)
+        })
+        .await
+}
+
+/// Cover one picture as a spoiler, or uncover it. Who may take it out may do this.
+async fn set_item_spoiler(
+    auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Path((album_id, item_id)): Path<(String, String)>,
+    Json(payload): Json<ItemSpoilerPayload>,
+) -> Result<Json<Value>> {
+    let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            let album = authorized_album(&state, &auth, &album_id).await?;
+            crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_item_spoiler").await?;
+            let gone = || AppError::NotFound("Album item not found".into());
+            let item = find_item(&state, &album_id, &item_id).await?.ok_or_else(gone)?;
+            require_item_right(&state, &auth, &album, &item).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
+            if !state.wdb.set_album_item_spoiler(&album_id, &item_id, payload.spoiler, auth.user_id as u64).await? {
+                return Err(gone());
+            }
+            let item = find_item(&state, &album_id, &item_id).await?.ok_or_else(gone)?;
+            Ok(Json(json!({ "item": item_json_with_people(&state, &item).await })))
         })
         .await
 }

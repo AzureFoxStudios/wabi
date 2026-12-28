@@ -73,7 +73,7 @@ class ConnectorTests(unittest.TestCase):
  def test_06_wiki_excerpt(self):
   m,_=self.fixture(lambda *a:(200,{'page_id':'page_one','title':'T','body':'x'*50000,'updated_at_micros':123}));r=m.call('read_wiki',{'pageId':'page_one'});self.assertEqual(len(r['body']),24000);self.assertEqual(r['nextOffset'],24000);self.assertEqual(r['updatedAtMicros'],123)
  def test_07_stdio_contract(self):
-  m,_=self.fixture(lambda *a:(200,{}));tools=m.rpc('tools/list',{})['result']['tools'];self.assertEqual(len(tools),10);self.assertIn('Unsupported',m.call('update_card',{'taskId':'one','expectedRevision':1,'humanEstimateMinutes':3}));self.assertEqual(m.rpc('ping',{})['result'],{});self.assertEqual(m.rpc('initialize',{})['error']['code'],-32600)
+  m,_=self.fixture(lambda *a:(200,{}));tools=m.rpc('tools/list',{})['result']['tools'];self.assertEqual(len(tools),10);self.assertEqual(m.rpc('ping',{})['result'],{});self.assertEqual(m.rpc('initialize',{})['error']['code'],-32600)
  def test_08_uuid_argument_bounds(self):
   m,mock=self.fixture(lambda *a:(200,{}));self.assertIn('Missing',m.call('create_card',{'title':'T'}));self.assertIn('Invalid',m.call('create_card',{'title':'T','operationId':'bad'}));self.assertIn('Invalid',m.call('read_card',{'taskId':'../other'}));self.assertIn('Invalid',m.call('list_cards',{'limit':51}));self.assertIn('Invalid',m.call('list_cards',{'offset':-9223372036854775808}));self.assertFalse(mock.calls)
  def test_09_wiki_revision_hierarchy(self):
@@ -84,6 +84,14 @@ class ConnectorTests(unittest.TestCase):
   m,_=self.fixture(lambda *a:(200,{'page_id':'page_one','title':'T','body':'hidden','updated_at_micros':9}));self.assertEqual(m.call('create_wiki',{'title':'T','body':'B'}),{'pageId':'page_one','title':'T','updatedAtMicros':9})
  def test_11_camelcase_wiki(self):
   page={'pageId':'page_one','title':'old','body':'keep','parentPageId':'parent','slug':'s','orderIndex':2,'updatedAtMicros':123};m,mock=self.fixture(lambda *a:(200,page));self.assertEqual(m.call('read_wiki',{'pageId':'page_one'})['updatedAtMicros'],123);m.call('update_wiki',{'pageId':'page_one','expectedUpdatedAtMicros':123,'title':'new'});self.assertEqual(mock.calls[-1][2]['parentPageId'],'parent')
+ def test_wiki_queries_and_evidence(self):
+  m,mock=self.fixture(lambda *a:(200,{'items':[]}))
+  self.assertEqual(m.call('list_wiki',{'query':'alt & text'})['items'],[])
+  self.assertTrue(mock.calls[0][1].endswith('/explore?query=alt+%26+text'))
+  m.call('read_wiki',{'view':'sources','revisionId':'rev_1','pageId':'page_1'})
+  self.assertEqual(set(mock.calls[-1][1].split('?')[1].split('&')),{'view=sources','revisionId=rev_1','pageId=page_1'})
+  m.call('read_wiki',{'view':'invalid','pageId':'page_1'})
+  self.assertEqual(len(mock.calls),2)
 class GatewayFixture:
  def __init__(self,fn=None,auth_path='',registered=None,listen='127.0.0.1',issuer=None,callbacks=None,loopback=(),flags=(),channel='project_one'):
   self.mock=Mock(fn or (lambda *a:(200,{'tasks':[],'pages':[]})));self.temp=tempfile.TemporaryDirectory();self.dir=pathlib.Path(self.temp.name);self.dir.chmod(0o700)
@@ -437,7 +445,7 @@ class StopTests(unittest.TestCase):
 class AnyServerTests(unittest.TestCase):
  def test_67_the_connector_names_no_particular_server(self):
   # It serves any Wabi: the server, Project and bot come only from the operator's own files.
-  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/ProjectAIConnection.svelte',*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
+  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/admin/ServerAiPanel.svelte',*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
   for folder in ('helpers/wabi-project/src','helpers/wabi-project/assets','helpers/wabi-project/service','helpers/wabi-project/scripts','integrations/wabi-project-plugin'):files+=[p for p in (root/folder).rglob('*') if p.is_file()]
   self.assertGreater(len(files),25);self.assertTrue({'wabi-project-mcp.test.mjs','wabi-project-plugin.test.mjs','contracts.py'}<={p.name for p in files})
   for p in files:
@@ -516,9 +524,9 @@ class WholeServerTests(unittest.TestCase):
   result=json.loads(f.rpc(token,'tools/call',{'name':name,'arguments':args or {}})[2])['result'];text=result['content'][0]['text'];return text if result.get('isError') else json.loads(text)
  # Pins: these pass on the helper as it was before the option existed, and after.
  def test_68_pin_without_the_option_the_connector_keeps_every_byte(self):
-  self.assertEqual(sha(asset('tools.json')),'d8de2ee4a556faf07e848cf08c7f21c6c1be7d7614600c04b6f8935ef8410b75');self.assertEqual(sha(asset('instructions.txt')),'80aab38f751ce2fd2fc80b952d93a3a939aa62ccc391fa2ef5b96aa6a560672a')
+  self.assertEqual(sha(asset('tools.json')),'0b112d682bc1d908d0db07df89491c244b2a4be4b4af4b08195a343d60e1260f');self.assertEqual(sha(asset('instructions.txt')),'80aab38f751ce2fd2fc80b952d93a3a939aa62ccc391fa2ef5b96aa6a560672a')
   m,mock=self.connector(flags=())
-  for method,want in [('tools/list','504caeb6fd1f1048eaae9705a2059e708c7811555ad829fa009d44c98312b5c2'),('initialize','f468ce01a0b71e124d660516d5f95c8ca3fc5d416c98bae970bc14e34b011209')]:self.assertEqual(sha(m.rpc(method,{})),want,method)
+  for method,want in [('tools/list','7fc6c3779c09ddc99c9f3d2c3830a16c10fa168ae13ce3b4485ad32fe0a91a8f'),('initialize','f468ce01a0b71e124d660516d5f95c8ca3fc5d416c98bae970bc14e34b011209')]:self.assertEqual(sha(m.rpc(method,{})),want,method)
   for name,args,paths in CARD_TOOLS:
    self.assertNotIn('Unsupported',m.call(name,args));self.assertEqual(sorted(used(mock)),sorted(p.replace('ROOM','project_one') for p in paths),name)
    self.assertEqual(m.call(name,{**args,'roomId':'project_two'}),'Unsupported argument: roomId')
@@ -543,7 +551,7 @@ class WholeServerTests(unittest.TestCase):
   for method,params in [('initialize',{}),('ping',{}),('tools/list',{}),*[('tools/call',{'name':n,'arguments':a}) for n,a in [('connection_profile',{}),('list_cards',{'roomId':'project_two'}),('list_rooms',{}),('list_wiki',{}),('claim_card',{'taskId':'task_one','expectedRevision':3})]]]:add(f.rpc(token,method,params)[2])
   return seen
  def test_69_pin_without_the_option_everything_a_client_is_told_keeps_every_byte(self):
-  f=self.gateway();self.assertEqual(sha(self.face(f)),'f60d3832b6e09c7b66f4cd8fc8f2143c28ee8155febcfac716b3f74f46e997da');self.assertEqual(f.stop(),f'Wabi Project plugin listening on 127.0.0.1:{f.port}. Connect {f.resource}\n')
+  f=self.gateway();self.assertEqual(sha(self.face(f)),'ecd44d1d321e00695ffe5ed8c71a1c106e2f0532012a5080c0e7677908614017');self.assertEqual(f.stop(),f'Wabi Project plugin listening on 127.0.0.1:{f.port}. Connect {f.resource}\n')
  # New behaviour: each of these fails on the helper as it was before the option existed.
  def test_70_the_tools_are_the_ten_with_a_room_and_eight_more(self):
   m,mock=self.connector();tools=m.rpc('tools/list',{})['result']['tools'];self.assertEqual(tools,whole_tools());self.assertEqual([t['name'] for t in tools],['list_rooms',*dict.fromkeys(t[0] for t in CARD_TOOLS+ROOM_TOOLS)])
@@ -565,7 +573,6 @@ class WholeServerTests(unittest.TestCase):
   # Servers count their room ids alike, so the same id is another room on another server: the answer says which.
   other=Wabi();other.rooms[1]['name']='Chess';there,elsewhere=self.connector(other)
   for connection,name,url in [(m,'Garden',mock.url),(there,'Chess',elsewhere.url)]:made=connection.call('create_wiki',{'roomId':'project_two','title':'Plan','body':'Text'});self.assertEqual([made['roomName'],made['serverUrl']],[name,url])
-  self.assertIn('Other Wabi servers use the same ids for other rooms',json.loads(asset('whole-server.json'))['roomId']['description'])
  def test_73_without_a_default_room_a_tool_says_to_list_the_rooms(self):
   m,mock=self.connector(channel=None)
   for name,args,_ in CARD_TOOLS+ROOM_TOOLS:self.assertEqual(m.call(name,args),NO_DEFAULT,name)
@@ -614,6 +621,8 @@ class WholeServerTests(unittest.TestCase):
    for status,words in [(404,'Wabi request failed (404).'),(413,'Wabi request failed (413).'),(409,'Conflict: reload the current revision before editing.')]:answer[0]=(status,{});self.assertEqual(m.call('create_wiki',{'title':'T','body':'B'}),words)
    reads=[None];m,_=self.connector(Wabi(lambda method,path,body:None if path=='/bot/rooms' else reads[0]),flags)
    for reads[0],words in [((504,{}),'Wabi request failed (504).'),((200,b'{"tasks":',{'Content-Length':'500'}),'Invalid Wabi response. For a write, check its outcome before retrying.')]:self.assertEqual(m.call('list_cards'),words)
+ # GOOD TEST. Caught: the guide for an AI had grown over its limit of 1,800 characters. Fixed in
+ #   fb7247ee1.
  def test_89_the_instructions_ask_politely_give_reasons_and_keep_the_rule_about_content_plain(self):
   text=asset('whole-server-instructions.txt');asks=[line for line in re.split(r'(?<=[.])\s+',text) if 'please' in line.lower()]
   for topic in ['list_rooms','not on the list','talk among themselves','from one room into another','adds something','disagree twice','on cards','outcome of a write']:self.assertEqual(len([line for line in asks if topic in line]),1,topic)

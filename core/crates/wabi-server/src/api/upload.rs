@@ -4,6 +4,7 @@
 //! - POST /api/upload/resumable/init - Initialize or resume an upload
 //! - PUT  /api/upload/resumable/chunk - Upload a chunk
 //! - POST /api/upload/resumable/complete - Finalize upload
+//! - POST /api/upload/small/{filename} - Add the small copy of an uploaded photo
 //!
 //! Files are stored in the configured `uploads_dir`:
 //! - Temp chunks: `{uploads_dir}/.tmp/{upload_id}`
@@ -112,6 +113,10 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             put(upload_chunk).layer(RequestBodyLimitLayer::new(MAX_RESUMABLE_CHUNK_BYTES)),
         )
         .route("/resumable/complete", post(complete_upload))
+        .route(
+            "/small/{filename}",
+            post(add_small_copy).layer(axum::extract::DefaultBodyLimit::max(crate::small_copies::MAX_BYTES)),
+        )
         .route("/group-avatar", post(upload_group_avatar))
         .route("/links", post(super::upload_links::sign))
         .route("/", post(upload_simple))
@@ -538,6 +543,7 @@ pub(super) async fn publish_gallery_upload(
     upload_id: String,
     upload_token: String,
     caption: Option<&str>,
+    spoiler: bool,
 ) -> Result<serde_json::Value> {
     let req = CompleteUploadRequest { upload_id, upload_token };
     let session = completable_session(state, auth, &req, Some(PreparedFor::Gallery(member))).await?;
@@ -557,6 +563,7 @@ pub(super) async fn publish_gallery_upload(
             attachment_mime: Some(session.mime_type.clone()),
             message_id: None,
             caption: caption.map(str::to_owned),
+            spoiler,
         },
     ).await?;
     forget_completed_upload(state, &session).await;
@@ -770,6 +777,60 @@ async fn finalize_upload(
             at_rest_encrypted: false,
         }),
     })
+}
+
+#[derive(Debug, Deserialize)]
+struct SmallCopySize {
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+}
+
+/// Add the small copy of a photo (`crate::small_copies`). Only whoever uploaded the photo may, while
+/// they may still upload into its room, and only once: a second copy changes nothing.
+async fn add_small_copy(
+    auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(filename): axum::extract::Path<String>,
+    Query(size): Query<SmallCopySize>,
+    bytes: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>> {
+    use crate::error::AppError;
+    use crate::small_copies::{Kind, SmallCopy};
+    // The same answer for a photo of somebody else and for none at all.
+    let not_yours = || AppError::NotFound("You have no such photo here".into());
+    // No upload has such a name.
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return Err(not_yours());
+    }
+    let photo = state
+        .upload_registry
+        .get(&filename)
+        .await
+        .filter(|photo| !auth.is_bot && photo.uploader_id == Some(auth.user_id) && photo.kind == UploadKind::Attachment)
+        .ok_or_else(not_yours)?;
+    let room = photo.channel_id.as_deref().ok_or_else(not_yours)?;
+    let channel = super::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, room, "file_upload").await?;
+    // An encrypted photo has an encrypted copy, and a readable one a readable copy. So nothing
+    // readable about a photo gets here from a chat that encrypts.
+    let sealed = crate::api::e2ee::is_opaque_encrypted_upload(&photo.original_name, "application/octet-stream");
+    let kind = match Kind::of_picture(&bytes) {
+        None if sealed && !bytes.is_empty() => Kind::Sealed,
+        Some(kind) if !sealed => kind,
+        _ => return Err(AppError::BadRequest("This is no small copy of that photo".into())),
+    };
+    drop(crate::api::e2ee::admit_channel_upload(&state, &channel, auth.user_id, &photo.original_name, kind.mime()).await?);
+    let copy = SmallCopy::new(kind, size.width, size.height)
+        .ok_or_else(|| AppError::BadRequest("A small copy needs its width and height".into()))?;
+
+    let changing = state.small_copies.changing().await;
+    if state.upload_registry.is_revoked(&photo.filename).await {
+        return Err(not_yours());
+    }
+    // The name on record, which the server gave, and not the one in the address.
+    state.small_copies.save(&changing, &photo.filename, copy, &bytes).await?;
+    Ok(Json(serde_json::json!({ "success": true })))
 }
 
 async fn forget_completed_upload(state: &AppState, session: &UploadSession) {

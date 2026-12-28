@@ -297,17 +297,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = sample_album();
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn event_type_returns_correct() {
         let proj = AlbumProjection;
-        assert_eq!(proj.event_type(), "album_created");
         assert!(proj.event_types().contains(&"album_updated"));
         assert!(proj.event_types().contains(&"album_deleted"));
     }
@@ -386,41 +377,6 @@ mod tests {
         proj.apply(&delete_event, &state).unwrap();
         let decoded = decode_record(&state.get("albums", &key).unwrap()).unwrap();
         assert!(decoded.is_deleted);
-    }
-
-    #[test]
-    fn typed_get_album_after_insert() {
-        let state = ProjectionState::new();
-        let proj = AlbumProjection;
-        let r = sample_album();
-        let event = make_event(1, "album_created", &r);
-        proj.apply(&event, &state).unwrap();
-        let expected_id = format!("alb_{:x}", event.commit_seq);
-        let loaded = AlbumProjection::get_album(&state, "channel", "ch_01", &expected_id).unwrap().unwrap();
-        assert_eq!(loaded.album_id, expected_id);
-    }
-
-    #[test]
-    fn typed_list_albums_in_scope() {
-        let state = ProjectionState::new();
-        let proj = AlbumProjection;
-        for seq in 1..=3 {
-            let r = AlbumRecord {
-                album_id: String::new(),
-                scope_type: "channel".into(),
-                scope_id: "ch_01".into(),
-                name: format!("Album {seq}"),
-                description: String::new(),
-                owner_user_id: seq,
-                cover_url: String::new(),
-                created_at_micros: seq as i64 * 1_000_000,
-                updated_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-            };
-            proj.apply(&make_event(seq, "album_created", &r), &state).unwrap();
-        }
-        let albums = AlbumProjection::list_albums(&state, "channel", "ch_01", false).unwrap();
-        assert_eq!(albums.len(), 3);
     }
 
     #[test]

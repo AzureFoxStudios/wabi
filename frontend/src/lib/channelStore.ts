@@ -202,6 +202,7 @@ export async function createChannel(
 				name: created.name || channelName,
 				createdAt: Date.now(),
 				type: (created.channel_type || channelType || 'text') as Channel['type'],
+				...(created.description ? { description: created.description } : {}),
 				...(created.force_spoiler != null ? { forceSpoiler: created.force_spoiler } : {}),
 				...(nestedParent ? { parentId: nestedParent } : {})
 			} as Channel;
@@ -210,7 +211,7 @@ export async function createChannel(
 				: [...list, next]);
 			_updatePinnedChannels();
 			if (created.ai_refused) ai?.refused(created.ai_refused);
-			if ((access?.minRole && created.min_role !== access.minRole) || (access?.roleIds?.length && created.role_ids?.length !== access.roleIds.length) || (access?.aiSpace && created.ai_space !== access.aiSpace)) access.ignored();
+			if ((access?.minRole && access.minRole !== 'open' && created.min_role !== access.minRole) || (access?.roleIds?.length && created.role_ids?.length !== access.roleIds.length) || (access?.aiSpace && created.ai_space !== access.aiSpace)) access.ignored();
 			return created.id;
 		}
 		return null;

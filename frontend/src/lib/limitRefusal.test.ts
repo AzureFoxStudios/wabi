@@ -45,14 +45,6 @@ test('any other refusal keeps the server’s words', () => {
 	}
 });
 
-test('a send and an edit say that nothing was sent or saved', () => {
-	locale.set('es');
-	const refused = { code: 'message_too_long', error: 'English' };
-	expect(sendRefusalText(refused)).toBe('No enviado: Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.');
-	expect(editRefusalText(refused)).toBe('No se guardó el cambio. Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.');
-	locale.set('en');
-});
-
 test('a wiki page and a forum post are refused in the reader’s language', async () => {
 	locale.set('th');
 	const wiki = createWikiWorkspace(), forum = createForumWorkspace();

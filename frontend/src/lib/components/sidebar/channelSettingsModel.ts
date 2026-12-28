@@ -92,11 +92,13 @@ export function retentionOptions(t: Translate): SelectOption[] {
  * every room that asks for a role.
  */
 export interface RoomAccess {
-	/** '' | 'member' | 'moderator' | 'admin' */
+	/** '' | 'member' | 'moderator' | 'admin', and FOR_EVERYBODY for a new room in a folder */
 	minRole: string;
 	roleIds: string[];
 }
 export const OPEN_TO_ALL: RoomAccess = { minRole: '', roleIds: [] };
+/** A new room in a folder is for the same people as the folder; this says everybody, on purpose. */
+export const FOR_EVERYBODY = 'open';
 
 export interface AccessChoice {
 	id: string;
@@ -113,13 +115,15 @@ export function pickedAccess(access: RoomAccess, roles: { id: string; name: stri
 	if (access.roleIds.length) {
 		return access.roleIds.map((id) => ({ id, label: roles.find((role) => role.id === id)?.name || t('role_pick.unknown') }));
 	}
+	if (access.minRole === FOR_EVERYBODY) return [{ id: FOR_EVERYBODY, label: t('chset_model.gate_all') }];
 	return isRank(access.minRole) ? [{ id: access.minRole, label: t(RANKS[access.minRole]) }] : [];
 }
 
 /** What can still be picked and matches the typed words. The server's own roles come first. */
-export function accessChoices(access: RoomAccess, roles: { id: string; name: string }[], query: string, t: Translate): AccessChoice[] {
+export function accessChoices(access: RoomAccess, roles: { id: string; name: string }[], query: string, t: Translate, inFolder = false): AccessChoice[] {
 	const words = query.trim().toLocaleLowerCase();
 	return [
+		...(inFolder && access.minRole !== FOR_EVERYBODY ? [{ id: FOR_EVERYBODY, label: t('chset_model.gate_all') }] : []),
 		...roles.filter((role) => role.name && !access.roleIds.includes(role.id)).map((role) => ({ id: role.id, label: role.name })),
 		...Object.keys(RANKS)
 			.filter((rank) => access.roleIds.length || rank !== access.minRole)
@@ -129,12 +133,12 @@ export function accessChoices(access: RoomAccess, roles: { id: string; name: str
 
 /** A role joins the picked roles; a rank stands alone, and so replaces them. */
 export function pickAccess(access: RoomAccess, id: string): RoomAccess {
-	if (isRank(id)) return { minRole: id, roleIds: [] };
+	if (isRank(id) || id === FOR_EVERYBODY) return { minRole: id, roleIds: [] };
 	return { minRole: '', roleIds: access.roleIds.includes(id) ? access.roleIds : [...access.roleIds, id] };
 }
 
 export function dropAccess(access: RoomAccess, id: string): RoomAccess {
-	return isRank(id) ? OPEN_TO_ALL : { minRole: '', roleIds: access.roleIds.filter((held) => held !== id) };
+	return isRank(id) || id === FOR_EVERYBODY ? OPEN_TO_ALL : { minRole: '', roleIds: access.roleIds.filter((held) => held !== id) };
 }
 
 export function sameAccess(a: RoomAccess, b: RoomAccess): boolean {

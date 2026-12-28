@@ -97,6 +97,38 @@ pub struct Request {
     pub answer: Option<String>,
 }
 
+/// `computer:<id>`: the account of the member's own computer, made without a request of its own
+/// once the owner approved an AI of theirs. In the id, because an older server refuses a field
+/// it does not know; to that server it is one more approved AI, which is safe.
+const COMPUTER: &str = "computer:";
+
+impl Request {
+    pub fn is_computer(&self) -> bool {
+        self.request_id.starts_with(COMPUTER)
+    }
+}
+
+/// What a member may do about an account for their computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComputerPlace {
+    Has(u64),
+    MayAdd,
+    /// The owner has approved no AI of theirs, or none since they retired the computer.
+    NeedsApproval,
+}
+
+/// One computer each. An approval of the owner stands behind it: an AI that the member keeps
+/// and the owner did not pause, approved after any earlier computer was retired.
+fn computer_place(requests: &[Request], member: u64, is_owner: bool) -> ComputerPlace {
+    let own = || requests.iter().filter(move |request| request.member_user_id == member);
+    if let Some(bot) = own().find(|request| request.is_computer() && request.status == Status::Approved).and_then(|request| request.bot_user_id) {
+        return ComputerPlace::Has(bot);
+    }
+    let ended = own().filter(|request| request.is_computer()).filter_map(|request| request.retired_at).max().unwrap_or(0);
+    let approved = own().any(|request| !request.is_computer() && request.status == Status::Approved && !request.paused_by_owner && request.decided_at.unwrap_or(0) > ended);
+    if is_owner || approved { ComputerPlace::MayAdd } else { ComputerPlace::NeedsApproval }
+}
+
 /// `answer:<request id>`: not a request, but what the owner answered to that one, in `note`.
 const ANSWER: &str = "answer:";
 
@@ -166,6 +198,8 @@ impl TryFrom<Stored> for Requests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemberAi {
     pub keeper: u64,
+    /// The account of the member's own computer, and no AI.
+    pub computer: bool,
     pub retired: bool,
     pub wake: Wake,
     pub(crate) paused_by_keeper: bool,
@@ -293,6 +327,7 @@ impl MemberAis {
     pub fn of(&self, bot: u64) -> std::result::Result<Option<MemberAi>, Unknown> {
         let found = self.store.get().map_err(|_| Unknown)?.0.iter().find(|request| request.bot_user_id == Some(bot)).map(|request| MemberAi {
             keeper: request.member_user_id,
+            computer: request.is_computer(),
             retired: request.status == Status::Retired,
             wake: request.wake,
             paused_by_keeper: request.paused_by_keeper,
@@ -351,6 +386,46 @@ impl MemberAis {
             });
             Ok(request_id)
         })
+    }
+
+    pub fn computer_place(&self, member: u64, is_owner: bool) -> std::result::Result<ComputerPlace, Unknown> {
+        Ok(computer_place(&self.all()?, member, is_owner))
+    }
+
+    /// The account of the member's computer, made a moment ago. The rule is asked once more here.
+    pub fn add_computer(&self, member: u64, username: &str, bot: u64, is_owner: bool) -> Changed<()> {
+        self.change(|requests| {
+            if computer_place(requests, member, is_owner) != ComputerPlace::MayAdd {
+                return Err(Refused::Decided);
+            }
+            requests.push(Request {
+                request_id: format!("{COMPUTER}{}", uuid::Uuid::new_v4()),
+                member_user_id: member,
+                username: username.into(),
+                note: String::new(),
+                status: Status::Approved,
+                created_at: now(),
+                decided_by: Some(member as i64),
+                decided_at: Some(now()),
+                bot_user_id: Some(bot),
+                paused_by_keeper: false,
+                paused_by_owner: false,
+                retired_at: None,
+                wake: Wake::default(),
+                answer: None,
+            });
+            Ok(())
+        })
+    }
+
+    /// The computer that has no approval behind it any more, when the owner retires `bot`.
+    pub fn computer_ending_with(&self, bot: u64) -> Option<u64> {
+        let requests = self.all().ok()?;
+        let member = requests.iter().find(|request| request.bot_user_id == Some(bot) && !request.is_computer())?.member_user_id;
+        let kept = |computer: bool| requests.iter().find(|request| {
+            request.member_user_id == member && request.is_computer() == computer && request.status == Status::Approved && request.bot_user_id != Some(bot)
+        });
+        if kept(false).is_some() { None } else { kept(true)?.bot_user_id }
     }
 
     /// The member takes their open request back: it is gone, as if never asked.

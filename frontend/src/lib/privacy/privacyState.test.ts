@@ -355,6 +355,8 @@ describe('popover', () => {
 		);
 		expect(privacyPopoverBody('encryption-pending')).toBe(SPEC['encryption-pending'].desktop);
 		expect(privacyPopoverBody('experimental-encryption')).toContain('The server operator can still see');
+		// The owner keeps photo previews in encrypted conversations on condition that the app says this.
+		expect(privacyPopoverBody('experimental-encryption')).toContain('the operator can tell which files are photos and how large each preview is.');
 		expect(privacyPopoverBody('server-readable-by-choice')).toContain('The server operator can read messages sent this way.');
 	});
 

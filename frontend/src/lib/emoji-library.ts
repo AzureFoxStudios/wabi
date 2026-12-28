@@ -1,4 +1,5 @@
 import { getEmojiSearchTerms } from './emoji-store';
+import { bundledSticker } from './stickers/catalog';
 import { standardNames } from './emojiShortcodes';
 import type { Emoji } from './socket-types';
 
@@ -8,6 +9,7 @@ export type EmojiLibraryCollection =
 	| 'favorites'
 	| 'community'
 	| 'library'
+	| 'pack'
 	| 'built-in'
 	| 'all';
 
@@ -92,42 +94,69 @@ function labelFor(emoji: Emoji): string {
 	return (emoji.displayName?.trim() || emoji.name.replace(/[_-]+/g, ' ')).toLowerCase();
 }
 
-function emojiIdIndex(ids: string[], id: string): number {
-	const index = ids.indexOf(id);
-	return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+interface SearchEntry {
+	name: string;
+	label: string;
+	names: string[];
+	terms: string[];
+	haystack: string;
 }
 
-function wordsFromQuery(query: string): string[] {
-	return query
-		.trim()
-		.toLowerCase()
-		.replace(/[_-]+/g, ' ')
-		.split(/\s+/)
-		.filter(Boolean);
+// Entries are immutable snapshots. Replacing one on server refresh naturally invalidates its index.
+const index = new WeakMap<Emoji, SearchEntry>();
+function searchable(item: Emoji): SearchEntry {
+	let entry = index.get(item);
+	if (entry) return entry;
+	const names = item.isCustom || item.source === 'custom' || item.type === 'sticker' ? [] : standardNames(item.id);
+	const terms = getEmojiSearchTerms(item, names);
+	entry = {
+		name: item.name.toLowerCase(),
+		label: labelFor(item),
+		names,
+		terms,
+		haystack: terms.join(' ') + ' ' + (item.artist?.toLowerCase() ?? '')
+	};
+	index.set(item, entry);
+	return entry;
 }
 
-function matchesQuery(emoji: Emoji, query: string): boolean {
-	const words = wordsFromQuery(query);
-	if (words.length === 0) return true;
-	const haystack = [
-		...getEmojiSearchTerms(emoji),
-		emoji.artist?.toLowerCase() || ''
-	].join(' ');
-	return words.every((word) => haystack.includes(word));
+/** Build the same lazy index in short idle slices while browsing. A fast
+ * typist may start earlier, in which case the search fills the missing rows. */
+export function prepareEmojiSearch(catalog: readonly Emoji[]) {
+	if (!catalog.length || typeof requestIdleCallback !== 'function') return;
+	let position = 0;
+	let task: number;
+	function next(deadline: IdleDeadline) {
+		const start = performance.now();
+		do {
+			for (let i = 0; i < 32 && position < catalog.length; i++) searchable(catalog[position++]);
+		} while (position < catalog.length && deadline.timeRemaining() > 1 && performance.now() - start < 3);
+		if (position < catalog.length) task = requestIdleCallback(next);
+	}
+	task = requestIdleCallback(next);
+	return () => cancelIdleCallback(task);
 }
 
-function searchRank(emoji: Emoji, query: string): number {
-	const normalized = query.trim().toLowerCase().replace(/[_-]+/g, ' ');
-	if (!normalized) return 0;
-	const label = labelFor(emoji);
-	if (label === normalized) return 0;
-	// `joy` is 😂 itself; `joystick` only begins with it.
-	if (!emoji.isCustom && (emoji.type || 'emoji') === 'emoji' && standardNames(emoji.id).includes(normalized.replace(/ /g, '_'))) return 0;
-	if (label.startsWith(normalized)) return 1;
-	if (getEmojiSearchTerms(emoji).some((term) => term === normalized)) return 2;
-	if (isEssentialEmoji(emoji)) return 3;
-	if (emoji.isCustom || emoji.source === 'custom') return 4;
-	return 5;
+/** Search across the selected source. The same order drives typing, the picker and reactions. */
+export function searchEmojiLibrary(catalog: readonly Emoji[], query: string): Emoji[] {
+	const raw = query.trim().toLowerCase().replace(/^:|:$/g, '');
+	const alias = raw.replace(/\s+/g, '_');
+	const normalized = raw === '-1' ? raw : raw.replace(/[_-]+/g, ' ').trim();
+	const words = normalized.split(/\s+/).filter(Boolean);
+	if (!words.length) return [];
+	const results: Array<{ item: Emoji; rank: number }> = [];
+	for (const item of catalog) {
+		const { name, label, names, terms, haystack } = searchable(item);
+		if (!haystack.includes(words[0]) || (words.length > 1 && !words.every(word => haystack.includes(word)))) continue;
+		const rank = names.includes(alias) ? 0
+			: name === raw || name === alias ? 1
+			: label === normalized ? 2
+			: names.some(value => value.startsWith(alias)) || name.startsWith(alias) || label.startsWith(normalized) ? 3
+			: terms.includes(normalized) ? 4
+			: 5;
+		results.push({ item, rank });
+	}
+	return results.sort((a, b) => a.rank - b.rank || compareLibrary(a.item, b.item)).map(row => row.item);
 }
 
 export function isEssentialEmoji(emoji: Emoji): boolean {
@@ -170,28 +199,35 @@ export function getEssentialEmojiCount(catalog: Emoji[]): number {
 	return catalog.filter(isEssentialEmoji).length;
 }
 
+// Computing labels and classifying sticker artwork inside the sort comparator
+// made broad searches cost several regex passes per item on every keystroke.
+const sortKeys = new WeakMap<Emoji, { group: number; label: string }>();
+function sortKey(item: Emoji) {
+	let key = sortKeys.get(item);
+	if (!key) {
+		key = {
+			group: item.type === 'sticker' ? STICKER_GROUP_RANK.get(getStickerGroup(item)) ?? 99 : 0,
+			label: index.get(item)?.label ?? labelFor(item)
+		};
+		sortKeys.set(item, key);
+	}
+	return key;
+}
+
+function compareLibrary(a: Emoji, b: Emoji): number {
+	const aEssential = ESSENTIAL_RANK.get(a.id);
+	const bEssential = ESSENTIAL_RANK.get(b.id);
+	if (aEssential !== undefined || bEssential !== undefined) {
+		if (aEssential === undefined) return 1;
+		if (bEssential === undefined) return -1;
+		return aEssential - bEssential;
+	}
+	const left = sortKey(a), right = sortKey(b);
+	return left.group - right.group || left.label.localeCompare(right.label);
+}
+
 export function sortEmojiLibrary(catalog: Emoji[], query = ''): Emoji[] {
-	return [...catalog].sort((a, b) => {
-		if (query.trim()) {
-			const searchDelta = searchRank(a, query) - searchRank(b, query);
-			if (searchDelta !== 0) return searchDelta;
-		}
-
-		const aEssential = ESSENTIAL_RANK.get(a.id);
-		const bEssential = ESSENTIAL_RANK.get(b.id);
-		if (aEssential !== undefined || bEssential !== undefined) {
-			if (aEssential === undefined) return 1;
-			if (bEssential === undefined) return -1;
-			return aEssential - bEssential;
-		}
-
-		if ((a.type || 'emoji') === 'sticker' && (b.type || 'emoji') === 'sticker') {
-			const groupDelta = (STICKER_GROUP_RANK.get(getStickerGroup(a)) ?? 99) - (STICKER_GROUP_RANK.get(getStickerGroup(b)) ?? 99);
-			if (groupDelta !== 0) return groupDelta;
-		}
-
-		return labelFor(a).localeCompare(labelFor(b));
-	});
+	return query.trim() ? searchEmojiLibrary(catalog, query) : [...catalog].sort(compareLibrary);
 }
 
 export function filterEmojiLibrary(catalog: Emoji[], filter: EmojiLibraryFilter): Emoji[] {
@@ -201,7 +237,7 @@ export function filterEmojiLibrary(catalog: Emoji[], filter: EmojiLibraryFilter)
 	const query = filter.query?.trim() || '';
 
 	if (query) {
-		return sortEmojiLibrary(modeEntries.filter((emoji) => matchesQuery(emoji, query)), query);
+		return searchEmojiLibrary(modeEntries, query);
 	}
 
 	let entries: Emoji[];
@@ -210,20 +246,23 @@ export function filterEmojiLibrary(catalog: Emoji[], filter: EmojiLibraryFilter)
 			entries = modeEntries.filter(isEssentialEmoji);
 			break;
 		case 'recent':
-			entries = modeEntries
-				.filter((emoji) => recentIds.includes(emoji.id))
-				.sort((a, b) => emojiIdIndex(recentIds, a.id) - emojiIdIndex(recentIds, b.id));
+		case 'favorites': {
+			const byId = new Map(modeEntries.map(item => [item.id, item]));
+			const ids = filter.collection === 'recent' ? recentIds : favoriteIds;
+			entries = ids.map(id => byId.get(id)).filter((item): item is Emoji => Boolean(item));
 			break;
-		case 'favorites':
-			entries = modeEntries
-				.filter((emoji) => favoriteIds.includes(emoji.id))
-				.sort((a, b) => emojiIdIndex(favoriteIds, a.id) - emojiIdIndex(favoriteIds, b.id));
-			break;
+		}
 		case 'community':
 			entries = modeEntries.filter((emoji) => emoji.isCustom || emoji.source === 'custom');
 			break;
+		case 'pack':
+			entries = modeEntries.filter(emoji => {
+				const sticker = bundledSticker(emoji.name, emoji.url);
+				return sticker && (!filter.group || sticker.pack === filter.group);
+			});
+			break;
 		case 'built-in':
-			entries = modeEntries.filter((emoji) => !emoji.isCustom && emoji.source !== 'custom');
+			entries = modeEntries.filter(emoji => !emoji.isCustom && emoji.source !== 'custom' && !bundledSticker(emoji.name, emoji.url));
 			break;
 		case 'library':
 			entries = modeEntries.filter((emoji) => !emoji.isCustom && emoji.source !== 'custom');
@@ -244,6 +283,6 @@ export function filterEmojiLibrary(catalog: Emoji[], filter: EmojiLibraryFilter)
 		}
 	}
 
-	if (filter.collection === 'recent' || filter.collection === 'favorites') return entries;
+	if (filter.collection === 'recent' || filter.collection === 'favorites' || filter.collection === 'pack') return entries;
 	return sortEmojiLibrary(entries);
 }

@@ -205,6 +205,19 @@ assert.ok(requests.every((request) => request.cache === 'no-store'));
   assert.deepEqual(kept(), ['https://wabi.test/uploads/a.jpg', 'https://wabi.test/uploads/c.jpg']);
   await tell({ type: 'wabi-clear-media-cache' });
   assert.deepEqual(kept(), []);
+  // The small copy of a photo is kept beside it, under any link, and both go together.
+  const both = ['https://wabi.test/uploads/a.jpg', 'https://wabi.test/uploads/a.jpg?size=small'];
+  for (const gone of ['told', 'refused', 'refused as small']) {
+    await get('/uploads/a.jpg?lk=0');
+    await get('/uploads/a.jpg?lk=1&le=1&ls=first&size=small');
+    assert.equal((await get('/uploads/a.jpg?lk=0&size=small')).sent.bytes, 0);
+    assert.deepEqual(kept(), both);
+    refuse = gone === 'told' ? 0 : 410;
+    if (gone === 'told') await tell({ type: 'wabi-clear-media-cache', paths: ['/uploads/a.jpg'] });
+    else await get(gone === 'refused' ? '/uploads/a.jpg?lk=0' : '/uploads/a.jpg?lk=0&size=small');
+    refuse = 0;
+    assert.deepEqual(kept(), [], gone);
+  }
   // Also one that was still on its way.
   answering = async () => { answering = async () => {}; await tell({ type: 'wabi-clear-media-cache' }); };
   await get('/uploads/a.jpg');

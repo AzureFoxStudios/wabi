@@ -55,6 +55,7 @@ pub(super) async fn call(
                 args["uploadId"].as_str().unwrap_or_default().to_owned(),
                 args["uploadToken"].as_str().unwrap_or_default().to_owned(),
                 args["caption"].as_str(),
+                args["spoiler"].as_bool().unwrap_or(false),
             ).await;
         }
         let request = picture_request(&args, channel, true)?;

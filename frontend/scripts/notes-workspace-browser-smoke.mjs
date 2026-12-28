@@ -110,8 +110,11 @@ try {
 	await textEditor.press('Control+End');
 	await textEditor.press('Enter');
 	await textEditor.pressSequentially('[[Fir');
-	await page.getByRole('option').filter({ hasText: 'First pilot' }).waitFor();
-	await page.waitForTimeout(150); // CodeMirror ignores Enter in the first 75 ms, so a list that pops up under a typed Enter is not taken
+	await page.locator('.suggestions [role=option]').filter({ hasText: 'First pilot' }).waitFor();
+	await textEditor.press('Escape');
+	await page.locator('.suggestions').waitFor({ state: 'hidden' });
+	await textEditor.press('Control+Space');
+	await page.locator('.suggestions [role=option]').filter({ hasText: 'First pilot' }).waitFor();
 	await textEditor.press('Enter');
 	assert.ok((await textEditor.innerText()).includes('[[First pilot]]'));
 	await saved();

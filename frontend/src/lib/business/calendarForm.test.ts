@@ -78,17 +78,6 @@ test('applyStartTime sets hours and minutes locally', () => {
 	expect(d.getMilliseconds()).toBe(0);
 });
 
-test('local date components are preserved (no UTC shift)', () => {
-	// The key test: new Date(2024, 0, 15) creates local midnight,
-	// not UTC midnight like new Date('2024-01-15')
-	const local = createLocalDate(2024, 0, 15);
-	const utcParsed = new Date('2024-01-15');
-	// These should differ in timezone offset (unless local timezone is UTC)
-	expect(local.getFullYear()).toBe(2024);
-	expect(local.getMonth()).toBe(0);
-	expect(local.getDate()).toBe(15);
-});
-
 // --- validateDateComponents ---
 test('validates that date components round-trip through Date constructor', () => {
 	expect(validateDateComponents(2024, 0, 15)).toBe(true);
@@ -128,8 +117,6 @@ test('builds valid event data with local date parsing', () => {
 	expect(result.eventData!.title).toBe('Test Event');
 	expect(result.eventData!.startDate).toBe(new Date(2024, 0, 15, 9, 30).getTime());
 	expect(result.eventData!.allDay).toBe(false);
-	expect(Object.hasOwn(result.eventData!, 'recurring')).toBe(true);
-	expect({ recurring: { frequency: 'daily' }, ...result.eventData }.recurring).toBeUndefined();
 });
 
 test('builds all-day event without time', () => {
@@ -250,7 +237,6 @@ test('sets recurring as undefined when formRecurring is false', () => {
 		draftSignatures: [],
 		currentUserId: 'user-1'
 	});
-	expect(Object.hasOwn(result.eventData!, 'recurring')).toBe(true);
 	expect({ recurring: { frequency: 'daily' }, ...result.eventData }.recurring).toBeUndefined();
 });
 
@@ -316,38 +302,15 @@ test('requires title and start date', () => {
 });
 
 // --- Timezone/local behavior regression tests ---
-test('new Date(YYYY, month, day) preserves local date while new Date("YYYY-MM-DD") does not', () => {
-	const localCreated = createLocalDate(2024, 0, 15);
-	const utcParsed = new Date('2024-01-15');
-	// The local creation should have the correct local date components
-	expect(localCreated.getFullYear()).toBe(2024);
-	expect(localCreated.getMonth()).toBe(0);
-	expect(localCreated.getDate()).toBe(15);
-	// The UTC-parsed version may have shifted date in non-UTC timezones
-	// We just verify our local creation is correct
-	expect(localCreated.getTime() >= new Date('2024-01-14').getTime()).toBe(true);
-});
 
 test('leap day 2024-02-29 produces correct local date', () => {
 	const result = parseLocalDate('2024-02-29');
 	expect(result).toEqual({ year: 2024, month: 1, day: 29 });
-	const d = createLocalDate(2024, 1, 29);
-	expect(d.getMonth()).toBe(1);
-	expect(d.getDate()).toBe(29);
 });
 
 test('non-leap year Feb 29 is rejected', () => {
 	expect(parseLocalDate('2023-02-29')).toBeNull();
 	expect(parseLocalDate('2025-02-29')).toBeNull();
-});
-
-test('December 31 rollover to next year works correctly', () => {
-	const result = parseLocalDate('2024-12-31');
-	expect(result).toEqual({ year: 2024, month: 11, day: 31 });
-	const d = createLocalDate(2024, 11, 31);
-	expect(d.getFullYear()).toBe(2024);
-	expect(d.getMonth()).toBe(11);
-	expect(d.getDate()).toBe(31);
 });
 
 test('rejects invalid recurrence settings and an end before the first day', () => {

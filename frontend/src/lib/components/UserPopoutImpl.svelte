@@ -762,8 +762,8 @@
 	/>
 {/snippet}
 
-{#snippet facts()}
-	{@render badges()}
+{#snippet facts(withBadges = true)}
+	{#if withBadges}{@render badges()}{/if}
 	<dl class="w-pop__facts pop-facts">
 		<dt>{$_('upop.role')}</dt>
 		<dd>{liveUser ? [getUserTopRoleLabel(liveUser), ...rolesHeldBy($listedRoles, $roleHolders, liveUser.dbUserId).map((role) => role.name)].filter(Boolean).join(', ') : ''}</dd>

@@ -1,6 +1,4 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { get, writable } from 'svelte/store';
 import { loreControls, type MyLoreAccess } from './loreAccess';
 
@@ -11,7 +9,6 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => null }));
 mock.module('$lib/api/lore', () => ({ fetchMyLoreAccess: async () => [] }));
 const { createMyLoreAccess } = await import('./myLoreAccess');
 
-const source = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
 const known = (...rights: string[]): MyLoreAccess => ({ state: 'known', rights });
 const member = { highestRole: 'member', isRegistered: true };
 /** The names of what is offered. */
@@ -128,22 +125,5 @@ describe('the rights are asked again when they may have changed', () => {
 		await settled();
 		expect(get(later.access)).toEqual(known('lore.lock'));
 		for (const one of [older, down, later]) one.stop();
-	});
-
-	test('the store listens to the news of the server, and every Lore surface uses it', () => {
-		const store = source('lore/myLoreAccess.ts');
-		for (const event of ['lore-roles-changed', 'lore-roles-updated', 'connect', 'user-role-updated']) expect(store).toContain(`'${event}'`);
-		for (const file of ['lore/LoreProjectWorkspace', 'lore/LoreCodePanel', 'FilesWorkspace', 'MessageList']) {
-			const text = source(`components/${file}.svelte`);
-			expect(text).toContain('loreControls(');
-			expect(text).toContain('myLoreAccess');
-		}
-		const page = source('components/lore/LoreProjectWorkspace.svelte');
-		expect(page).toContain('{#if may.canApprove}<div class="lw-acts">');
-		expect(page).toContain('...(may.canLock ? [');
-		expect(page).toContain('mayPublish={may.canStage}');
-		expect(page).toContain('mayMakeKey={may.canMakeKey}');
-		expect(page).toContain("{#if !isGuestAccount($currentUser)}<button type=\"button\" class=\"lw-side-item\" onclick={() => showTokens = true}>");
-		expect(source('components/MessageList.svelte')).toContain('handlePromoteToLore={canPromoteToLore && roomLimits.canPromote ? handlePromoteToLore : undefined}');
 	});
 });

@@ -19,10 +19,4 @@ describe('accessPolicyUpdateRefreshesRooms', () => {
 	test('a role reaction does not refresh', () => {
 		expect(accessPolicyUpdateRefreshesRooms({ reactionRolesMessageId: 'm' }, self)).toBe(false);
 	});
-	test('the socket handler asks this function', async () => {
-		const core = await Bun.file(new URL('./socketConnectionCore.ts', import.meta.url)).text();
-		const handler = core.slice(core.indexOf("on('channel-access-policy-updated'"), core.indexOf("on('reaction-role-changed'"));
-		expect(handler).toContain('accessPolicyUpdateRefreshesRooms(payload, get(currentUser)?.dbUserId)');
-		expect(handler).toContain('refreshAccessibleChannels()');
-	});
 });

@@ -66,12 +66,14 @@
 	import MemberAiPlacementRow from './admin/MemberAiPlacementRow.svelte';
 	import BotSurfaceLimitsRow from './admin/BotSurfaceLimitsRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
+	import CommunitySetupPanel from './admin/CommunitySetupPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
 	import CompressionPanel from './admin/CompressionPanel.svelte';
 	import RuntimeTuningPanel from './admin/RuntimeTuningPanel.svelte';
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
+	import WaitingMembersPanel from './admin/WaitingMembersPanel.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
 	import AdminStaffResets from './admin/AdminStaffResets.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
@@ -898,6 +900,7 @@
 	{#if messageActionError}<p role="alert">{messageActionError}</p>{/if}
 	{#if paymentPolicyError}<p role="alert">{paymentPolicyError} <button type="button" onclick={refreshUserPaymentBlocks} disabled={paymentPolicyLoading}>Retry payment restrictions</button></p>{/if}
 	{#if paymentPolicySaveStatus}<p role="status">{paymentPolicySaveStatus}</p>{/if}
+	{#if canManageRoles}<WaitingMembersPanel />{/if}
 	<RecoveryCodesPanel />
 	{#if canManageRoles}<AccountNamesPanel />{/if}
 	<AdminUserList
@@ -944,6 +947,7 @@
 			{customChannels}
 			onOpenChannel={openAdminChannel}
 		/>
+		{#if $currentUser?.highestRole === 'owner'}<CommunitySetupPanel />{/if}
 	{/if}
 {:else if section === 'ai'}
 	{#if canManageRoles}

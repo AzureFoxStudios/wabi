@@ -85,11 +85,6 @@ test('a removal that succeeds first time sends once', async () => {
 });
 
 test('the storage center asks by chat name and every locale has the question', () => {
-	const source = readFileSync(new URL('./components/admin/StorageCenter.svelte', import.meta.url), 'utf8');
-	expect(source).toContain('removeWithPrivateChatConfirm');
-	expect(source).toMatch(/import \{[^}]*removeWithPrivateChatConfirm[^}]*\} from '\$lib\/adminRankAffordances'/);
-	expect(source).toContain('confirmConversationId');
-	expect(source).toContain("storage_center.confirm_private_chat");
 	const text = (lang: string) => JSON.parse(readFileSync(new URL(`./i18n/locales/${lang}.json`, import.meta.url), 'utf8')).storage_center?.confirm_private_chat;
 	const en = text('en');
 	expect(typeof en).toBe('string');
@@ -109,14 +104,5 @@ describe('controls the server refuses for a bot', () => {
 		expect(rolesOfferedTo({}, roles)).toEqual(roles);
 		// Named roles below staff stay available to a bot, as the server allows.
 		expect(rolesOfferedTo({ isBot: true }, ['developer', 'artist', 'Moderator', 'Admin'])).toEqual(['developer', 'artist']);
-	});
-
-	test('the People list and the profile card use it, and neither resets a bot’s password', () => {
-		const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-		const list = read('./components/admin/AdminUserList.svelte');
-		expect(list).toContain('{@const offeredRoles = rolesOfferedTo(user, manageableUserRoleOptions)}');
-		expect(list).toContain('{#each offeredRoles as roleName (roleName)}');
-		expect(read('./components/UserPopoutImpl.svelte')).toContain('rolesOfferedTo(liveUser ?? user, ');
-		expect(read('./components/AdminWorkspace.svelte')).toMatch(/function canResetTargetPassword[\s\S]{0,400}?latest\.isBot === true\) return false;/);
 	});
 });

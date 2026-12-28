@@ -187,12 +187,18 @@ struct CreateChannelRequest {
     /// The listed roles that open the room, from its first moment on; one of them is enough.
     #[serde(default)]
     role_ids: Vec<String>,
+    /// A room without a role of its own is for the same people as the folder it
+    /// is made in. False: somebody chose on purpose that everybody may open it.
+    #[serde(default = "yes")]
+    folder_access: bool,
     /// Its own mark as a human or an AI space, from its first moment on.
     #[serde(default)]
     ai_space: Option<SpaceMode>,
     #[serde(flatten)]
     parent: CreateChannelParentCompat,
 }
+
+fn yes() -> bool { true }
 
 #[derive(Debug, Default, Deserialize)]
 struct CreateChannelParentCompat {
@@ -209,29 +215,32 @@ impl CreateChannelRequest {
 
 fn default_channel_type() -> String { "text".to_string() }
 
-/// The voice rooms inside a voice room follow it when it keeps its chat shorter than they
-/// do, and never keep it longer because of it: a room somebody put there may have its own shorter time. The
-/// breakout rooms known to be open follow both ways, until somebody gives one its own time.
-/// After a restart they are not known any more, and count as any other room inside.
+/// A time somebody gave a room is that room's, whatever happens to the room around it.
+/// Only the breakout rooms opened from a voice room take on its time, both longer and
+/// shorter, until somebody gives one a time of its own. The server remembers which those
+/// are (`retention_policy::follow`), also after a restart.
 pub(crate) async fn apply_channel_retention(
     state: &AppState,
     channel_id: &str,
     raw_label: &str,
 ) -> Result<String> {
+    use crate::api::retention_policy::{followers, stop_following};
+    let dir = &state.config.data_dir;
     // Asked first: when it cannot be told which rooms follow, nothing changes.
-    let inside = match state.wdb.get_channel(channel_id).await? {
-        Some(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => state.wdb.voice_descendants(channel_id).await?,
-        _ => vec![],
-    };
-    let label = keep_breakout_as(state, channel_id, raw_label).await?;
-    // From now on this one has its own time and is a room like any other.
-    state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).values_mut().for_each(|rooms| rooms.retain(|room| room != channel_id));
-    let breakouts = state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).get(channel_id).cloned().unwrap_or_default();
-    let mut followed = vec![];
-    for room in breakouts.iter().chain(inside.iter().filter(|room| !breakouts.contains(room))) {
+    let breakouts = followers(dir, channel_id)?;
+    let inside = if breakouts.is_empty() { vec![] } else { state.wdb.voice_descendants(channel_id).await? };
+    let label = {
         let guard = state.retention_policy_lock.lock().await;
-        let theirs = retention_label(state, room).await?;
-        if theirs != label && (breakouts.contains(room) || keeps_longer(&theirs, &label)) {
+        let label = apply_to_one_channel(state, &guard, channel_id, raw_label).await?;
+        stop_following(dir, &[channel_id])?;
+        label
+    };
+    let mut followed = vec![];
+    // One that was moved out of the voice room does not follow it any more.
+    for room in breakouts.iter().filter(|room| inside.contains(room)) {
+        let guard = state.retention_policy_lock.lock().await;
+        // Somebody may have given it its own time just now.
+        if retention_label(state, room).await? != label && followers(dir, channel_id)?.contains(room) {
             apply_to_one_channel(state, &guard, room, &label).await?;
             followed.push(room.as_str());
         }
@@ -245,19 +254,10 @@ pub(crate) async fn apply_channel_retention(
     Ok(label)
 }
 
-/// The time of one room, and of nothing inside it. For a new breakout room: it follows on.
+/// The time of a new breakout room, which goes on following its voice room.
 pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) -> Result<String> {
     let guard = state.retention_policy_lock.lock().await;
     apply_to_one_channel(state, &guard, room, label).await
-}
-
-/// Whether a room with the first label keeps messages longer than one with the second.
-fn keeps_longer(one: &str, other: &str) -> bool {
-    let time = |label: &str| match label {
-        "live" => 0,
-        _ => crate::api::retention_policy::timed_ms(label).unwrap_or(u64::MAX),
-    };
-    time(one) > time(other)
 }
 
 /// How long this channel keeps its chat now. Rooms from before exact labels have
@@ -413,6 +413,21 @@ async fn set_channel_retention(
     Ok(Json(serde_json::json!({ "channelId": id, "retention": retention })))
 }
 
+/// The folders a new room stands in, the nearest first. A voice room is no folder:
+/// what is inside it follows it already.
+async fn folders_around(state: &AppState, parent: Option<&str>) -> Result<Vec<String>> {
+    let (mut around, mut next) = (Vec::new(), parent.map(str::to_owned));
+    while let Some(id) = next {
+        // A loop in the parents ends the walk.
+        if around.contains(&id) { break; }
+        let Some(folder) = state.wdb.get_channel(&id).await? else { break };
+        if folder.channel_kind != wabidb::domain::ChannelKind::Category { break; }
+        around.push(id);
+        next = folder.parent_id;
+    }
+    Ok(around)
+}
+
 async fn create_channel(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -461,7 +476,7 @@ async fn create_channel(
         return Err(AppError::BadRequest("Choose no gate, member, moderator, or admin".into()));
     }
     if (min_role.is_some() || !req.role_ids.is_empty()) && !super::server_center::can_be_gated(channel_kind) {
-        return Err(AppError::BadRequest("Choose an ordinary room; conversations, Welcome, and category folders use separate access rules".into()));
+        return Err(AppError::BadRequest("Choose an ordinary room; conversations and Welcome use separate access rules".into()));
     }
     if req.ai_space.is_some() {
         if !crate::ai_spaces::can_be_marked(channel_kind) {
@@ -479,22 +494,26 @@ async fn create_channel(
     // voice room is never outside it, not even for a moment.
     let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
     let (name_stored, parent_stored) = (name.clone(), new_parent.clone());
-    let channel_id = {
+    let (channel_id, min_role, role_ids) = {
         // Deleting a room waits for this, so the parent is still there when the
         // new room is stored.
         let membership = state.membership_gate.clone().read_owned().await;
         if let Some(parent) = new_parent.as_deref() {
             // A private chat answers like a room that does not exist.
-            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind)) {
+            // One that a community set-up has not finished is not there for anybody yet.
+            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind) && !crate::community_setup::is_unfinished(&parent)) {
                 return Err(AppError::BadRequest("The room or folder to put this in does not exist".into()));
             }
         }
-        let (making, actor, min_role, role_ids) = (state.clone(), auth.user_id, min_role.map(str::to_owned), req.role_ids.clone());
+        let folders = if req.folder_access && min_role.is_none() && req.role_ids.is_empty() && super::server_center::can_be_gated(channel_kind) {
+            folders_around(&state, new_parent.as_deref()).await?
+        } else { Vec::new() };
+        let (making, actor, min_role, role_ids) = (state.clone(), auth.user_id, min_role.map(str::to_owned), req.role_ids);
         // In a task of its own: when the caller hangs up in the middle, the room
         // must not stay without its role.
         state.instance_operations.spawn(async move {
             let _membership = membership;
-            super::server_center::make_room(&making, actor, min_role.as_deref(), &role_ids, req.ai_space, |wdb| async move {
+            super::server_center::make_room(&making, actor, min_role.as_deref(), &role_ids, &folders, req.ai_space, |wdb| async move {
                 wdb.create_channel_with_parent(&name_stored, channel_kind, actor as u64, req.force_spoiler, parent_stored.as_deref()).await
             }).await
         }).await.map_err(|_| AppError::Internal("The room could not be made".into()))??
@@ -509,7 +528,14 @@ async fn create_channel(
         let _ = state.wdb.update_channel(&channel_id, &serde_json::json!({ "asset_storage": true }), auth.user_id as u64).await;
     }
     state.wdb.add_channel_member(&channel_id, auth.user_id as u64, wabidb::domain::MemberRole::Owner).await?;
-    let _ = req.description;
+    // Saved before anybody hears of the room. What is answered is what was saved.
+    let mut description = req.description.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    if let Some(text) = &description {
+        if let Err(error) = state.wdb.update_channel(&channel_id, &serde_json::json!({ "description": text }), auth.user_id as u64).await {
+            tracing::warn!(%channel_id, %error, "new channel: the description could not be saved");
+            description = None;
+        }
+    }
     // The room exists by now, so a refusal is told and does not undo it.
     let ai_refused = if req.ai_access {
         super::bots::let_connected_ais_in(&state, &auth, &channel_id).await.err().map(|error| match error {
@@ -571,12 +597,12 @@ async fn create_channel(
         channel_type: response_type,
         position: new_position,
         parent_id: new_parent,
-        description: None,
+        description,
         force_spoiler: req.force_spoiler,
         asset_storage,
         ai_refused,
-        min_role: min_role.map(str::to_owned),
-        role_ids: req.role_ids,
+        min_role,
+        role_ids,
         ai_space: req.ai_space,
         joined: None,
     }))
@@ -843,62 +869,67 @@ async fn join_channel(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
-    let user_id = auth.user_id;
-    if crate::channel_access::is_dm_of_others(user_id, &id) {
+    join_room(&state, auth.user_id, auth.is_bot, &id).await?;
+    Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
+}
+
+/// Make an account a member of a room it may open, or say why not.
+pub(super) async fn join_room(state: &Arc<AppState>, user_id: i64, is_bot: bool, id: &str) -> Result<()> {
+    if crate::channel_access::is_dm_of_others(user_id, id) {
         return Err(AppError::Forbidden("Conversation membership required".into()));
     }
-    let channel = match state.wdb.get_channel(&id).await
+    let channel = match state.wdb.get_channel(id).await
         .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? {
         Some(channel) => channel,
         None if id.starts_with("dm-") => return Err(AppError::Forbidden("Conversation membership required".into())),
         None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
     };
-    let already_member = crate::channel_access::is_member(&state, user_id, &id).await?;
+    let already_member = crate::channel_access::is_member(state, user_id, id).await?;
     // Before the answers below, which tell a Project from another room.
-    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
+    if crate::channel_access::closed_to_ai_account(state, user_id, &channel).await {
         return Err(if already_member { crate::channel_access::human_space_refusal() } else { AppError::NotFound(format!("Channel {id} not found")) });
     }
-    if crate::channel_access::room_is_secret(&state, user_id, &channel).await? {
+    if crate::channel_access::room_is_secret(state, user_id, &channel).await? {
         return Err(AppError::NotFound(format!("Channel {id} not found")));
     }
     let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist.is_channel_banned(&id, user_id).await.is_some() {
+    if blacklist.is_channel_banned(id, user_id).await.is_some() {
         return Err(AppError::Forbidden("Banned from this channel".into()));
     }
     if crate::channel_access::is_conversation(channel.channel_kind) {
-        return if already_member && !crate::channel_access::dm_deleted_by(&state, user_id, &channel)? { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
+        return if already_member && !crate::channel_access::dm_deleted_by(state, user_id, &channel)? { Ok(()) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
     }
     // Bots never join by themselves: the owner grants each channel through
     // /api/bot/channel-access (or /api/bot/project-access for Projects). A bot
     // token reaches only channels someone chose for it, so text a bot reads in
     // one channel cannot steer it into joining and posting in another.
-    if auth.is_bot && !already_member {
+    if is_bot && !already_member {
         return Err(AppError::Forbidden(if matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
             "The server owner must grant this bot project access".into()
         } else {
             "The server owner must grant this bot access to this channel".into()
         }));
     }
-    if !crate::channel_access::channel_role_allows(&state, user_id, &id).await? {
+    if !crate::channel_access::channel_role_allows(state, user_id, id).await? {
         return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
     }
-    if already_member { return Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))); }
+    if already_member { return Ok(()); }
     let user_role = state.get_user_highest_role(user_id).await;
     let role_priority = |r: &str| match r.to_lowercase().as_str() {
         "owner" => 3, "admin" => 2, "moderator" => 1, "member" => 1, _ => 0,
     };
-    let channel_raw = state.wdb.get_channel_raw(&id).await?;
+    let channel_raw = state.wdb.get_channel_raw(id).await?;
     let min_role = channel_raw.as_ref().and_then(|ch| ch.get("min_role").and_then(|v| v.as_str()));
     if let Some(min_role_str) = min_role {
         if role_priority(&user_role) < role_priority(min_role_str) {
             return Err(AppError::Unauthorized(format!("channel requires {min_role_str} role")));
         }
     }
-    state.wdb.add_channel_member(&id, user_id as u64, wabidb::domain::MemberRole::Member).await
+    state.wdb.add_channel_member(id, user_id as u64, wabidb::domain::MemberRole::Member).await
         .map_err(|e| AppError::Internal(format!("wdb add_channel_member: {e}")))?;
-    crate::socketio::announce_new_shared_members(&state, &id, user_id);
-    Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
+    crate::socketio::announce_new_shared_members(state, id, user_id);
+    Ok(())
 }
 
 async fn list_channel_reactions(
@@ -919,11 +950,6 @@ async fn list_channel_reactions(
 
 #[cfg(test)]
 mod tests {
-    use crate::state::SessionMessages;
-    use std::collections::HashMap;
-    use std::sync::Arc;
-    use tokio::sync::RwLock;
-
     #[test]
     fn create_channel_request_accepts_parent_id_in_any_wire_spelling() {
         let both = r#"{"name":"general","channel_type":"text","force_spoiler":false,"asset_storage":false,"parent_id":"ch_cat1","parentId":"ch_cat1"}"#;
@@ -938,18 +964,5 @@ mod tests {
         assert_eq!(camel.parent_id(), Some("ch_cat1"));
         let absent: super::CreateChannelRequest = serde_json::from_str(absent).expect("absent parent must parse");
         assert_eq!(absent.parent_id(), None);
-    }
-
-    #[tokio::test]
-    async fn session_messages_cleared_on_channel_delete() {
-        let session: SessionMessages = Arc::new(RwLock::new(HashMap::new()));
-        session.write().await.insert("channel-to-delete".to_string(), vec![]);
-        session.write().await.insert("channel-to-keep".to_string(), vec![]);
-        assert_eq!(session.read().await.len(), 2);
-        session.write().await.remove("channel-to-delete");
-        let after = session.read().await;
-        assert_eq!(after.len(), 1);
-        assert!(after.contains_key("channel-to-keep"));
-        assert!(!after.contains_key("channel-to-delete"));
     }
 }

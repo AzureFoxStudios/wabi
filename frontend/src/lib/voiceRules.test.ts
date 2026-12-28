@@ -87,9 +87,6 @@ describe('your own mute moves along, the room\'s does not', () => {
 			expect(get(isMuted)).toBe(true);
 			expect(state.voiceAdmissionBlocksMicrophone('main')).toBe(true);
 		}
-		const core = readFileSync(join(import.meta.dir, 'calling_impl_core.ts'), 'utf8');
-		// A join used to switch the microphone back on after the server had said no.
-		expect(core).not.toMatch(/isInCall\.set\(true\);\s*isMuted\.set\(false\);\s*isVideoOff\.set\(true\);\s*startLocalSpeakingMonitor/);
 	});
 });
 

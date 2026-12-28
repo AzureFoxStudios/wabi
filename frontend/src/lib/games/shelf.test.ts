@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { gameCover } from './cover';
 import type { GameSelection } from './model';
-import { gamesInCommon, shelfOrder } from './shelf';
+import { gamesInCommon, onProfile } from './shelf';
 
 const game = (key: string, title: string, more: Partial<GameSelection> = {}): GameSelection =>
 	({ key, title, platform: '', tags: [], note: '', rotation: false, favorite: false, invitations: false, visibility: 'server', ...more });
@@ -13,13 +13,9 @@ test('games in common go by key, and by title when they were typed in by hand', 
 	expect(gamesInCommon(theirs, []).size).toBe(0);
 });
 
-test('what you could play together stands first, and a private game never', () => {
-	const games = [
-		game('a', 'a'), game('b', 'b', { rotation: true }), game('c', 'c', { favorite: true }), game('d', 'd', { invitations: true }),
-		game('e', 'e', { visibility: 'private', favorite: true, invitations: true }), game('f', 'f', { favorite: true })
-	];
-	expect(shelfOrder(games, new Set(['d', 'e'])).map(({ key }) => key)).toEqual(['d', 'c', 'f', 'b', 'a']);
-	expect(shelfOrder(games, new Set()).map(({ key }) => key)).toEqual(['c', 'f', 'b', 'a', 'd']);
+test('games stand in the order their owner gave them, and a private one never shows', () => {
+	const games = [game('a', 'a'), game('b', 'b', { visibility: 'private', favorite: true, invitations: true }), game('c', 'c', { favorite: true })];
+	expect(onProfile(games).map(({ key }) => key)).toEqual(['a', 'c']);
 });
 
 test('a cover is the same for everybody and asks no other server for a picture', () => {

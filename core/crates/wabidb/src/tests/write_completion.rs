@@ -352,12 +352,9 @@ async fn projection_failure_is_durable_but_never_successful_or_ready_on_restart(
     for _ in 0..2 {
         let error = super::reopen_after_drop(config(), None).await.unwrap_err();
         assert!(error.to_string().contains("replay failed"), "{error}");
-        assert!(
-            crate::engine::locks::try_acquire_process_lock(&dir.path().join(".lock"))
-                .unwrap()
-                .is_some(),
-            "failed open leaked its lock"
-        );
+        // The failed open let go of its lock. This waits, because a program that another
+        // test starts at this moment holds a copy of every open file until it runs.
+        drop(super::wait_for_stopped_engine(dir.path()).await);
     }
 }
 

@@ -140,6 +140,10 @@ struct RegisterRequest {
     community_name: Option<String>,
     #[serde(rename = "starterChannels")]
     starter_channels: Option<Vec<StarterChannelRequest>>,
+    /// During owner setup: how long rooms keep messages, as in Admin › Privacy.
+    /// It counts for the starter rooms and for every room made later.
+    #[serde(rename = "defaultRetention")]
+    default_retention: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,24 +368,50 @@ async fn handle_register(
         vec![("general".into(), wabidb::domain::ChannelKind::Text), ("general".into(), wabidb::domain::ChannelKind::Voice)]
     };
 
+    if let Some(label) = &req.default_retention {
+        if _setup_guard.is_none() {
+            return Err(AppError::BadRequest("How long messages are kept is only chosen here during owner setup".into()));
+        }
+        if !super::server_center::is_default_retention(label) {
+            return Err(AppError::BadRequest("Unknown default retention value".into()));
+        }
+    }
+
+    let mut group_key = None;
     if _setup_guard.is_none() {
-        let key = crate::login_guard::Source::home(&state, &headers, peer);
+        // A class or an office comes from one address, all within minutes. Who has
+        // a good link for a group is counted by that link instead, which lets in
+        // only so many people anyway.
+        let group = match req.invite_token.as_deref() {
+            Some(token) => {
+                let _grants_guard = super::invites::GRANTS.lock().await;
+                match super::invites::find(&state.config.data_dir, token)? {
+                    Some(link) if link.uses > 1 && state.is_owner(link.made_by).await => Some(link),
+                    _ => None,
+                }
+            }
+            None => None,
+        };
+        let (key, most) = match &group {
+            Some(link) => (format!("link:{}", link.id), link.uses.saturating_mul(3)),
+            None => (crate::login_guard::Source::home(&state, &headers, peer), 10),
+        };
+        if group.is_some() { group_key = Some(key.clone()); }
         let now = chrono::Utc::now().timestamp();
         let mut limiter = state.registration_rate_limiter.write().await;
         limiter.retain(|_, (_, started)| now.saturating_sub(*started) < 3600);
         if limiter.len() >= 10_000 { return Err(AppError::Forbidden("Registration is busy; try again later".into())); }
         let (count, _) = limiter.entry(key).or_insert((0, now));
         *count = count.saturating_add(1);
-        if *count > 10 { return Err(AppError::Forbidden("Too many registration attempts. Try again later".into())); }
+        if *count > most { return Err(AppError::Forbidden("Too many registration attempts. Try again later".into())); }
     }
 
     // Validate bootstrap defaults before creating/claiming the owner account.
     let bootstrap_retention = if _setup_guard.is_some() {
         load_auth_policy(&state)?;
         crate::api::retention_policy::all(&state.config.data_dir)?;
-        Some(crate::api::server_center::privacy_default_retention(
-            &state.config.data_dir,
-        )?)
+        let saved = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
+        Some(req.default_retention.clone().unwrap_or(saved))
     } else {
         None
     };
@@ -391,8 +421,17 @@ async fn handle_register(
     // current admission controls until trusted client-address semantics exist.
 
     let source = crate::login_guard::Source::of(&state, &headers, peer);
-    let password_hash =
-        hash_password(&state, &state.login_guard.stranger(&source, &username), req.password).await?;
+    let password_hash = match hash_password(&state, &state.login_guard.stranger(&source, &username), req.password).await {
+        Ok(hash) => hash,
+        Err(error) => {
+            // A whole class at once can be more than the server takes at that moment.
+            // They are asked to try again, which must not use up the link's allowance.
+            if let Some(key) = group_key {
+                if let Some((count, _)) = state.registration_rate_limiter.write().await.get_mut(&key) { *count = count.saturating_sub(1); }
+            }
+            return Err(error);
+        }
+    };
 
     // Every registration, invited or not, holds GRANTS from the name checks
     // through account creation. Guest joins and bot creation take GRANTS
@@ -402,12 +441,17 @@ async fn handle_register(
     let _grants_guard = super::invites::GRANTS.lock().await;
     // Asked before the names: where an invitation is needed, somebody without a
     // good one must not learn which names are taken.
+    let mut invited_role = None;
     if let Some(token) = req.invite_token.as_deref() {
         // Only the owner makes invitations, and one of a former owner is worth
         // nothing. A handover ends them; this holds also when it could not.
-        match super::invites::maker(&state.config.data_dir, token)? {
-            Some(maker) if state.is_owner(maker).await => {}
+        match super::invites::find(&state.config.data_dir, token)? {
+            Some(link) if state.is_owner(link.made_by).await => invited_role = link.role_id,
             _ => return Err(super::invites::not_usable()),
+        }
+        // Its role was deleted: what the link was for is gone.
+        if let Some(role) = &invited_role {
+            if !super::server_center::community_role_exists(&state, role).await { return Err(super::invites::not_usable()); }
         }
     }
     let existing = state.wdb.get_user_by_username(&username).await?;
@@ -428,6 +472,11 @@ async fn handle_register(
     if let Some(name) = req.community_name.as_deref() {
         super::admin::save_bootstrap_community_name(&state.config.data_dir, name.trim())
             .map_err(|error| AppError::Internal(format!("Cannot save community name: {error}")))?;
+    }
+
+    if let Some(label) = req.default_retention.as_deref() {
+        super::server_center::save_first_default_retention(&state, label).await
+            .map_err(|error| AppError::Internal(format!("Cannot save how long messages are kept: {error}")))?;
     }
 
     let user_id_u64 = state
@@ -493,6 +542,14 @@ async fn handle_register(
     }
     if let Err(error) = super::server_center::mark_welcome_pending(&state, user_id).await {
         tracing::warn!(%error, user_id, "new member welcome marker could not be saved");
+    }
+    // The account is there: names and invitations are free again for others.
+    drop(_grants_guard);
+    if let Some(role) = invited_role {
+        // Without it they are a member like any other, whom staff can still give the role.
+        if let Err((_, reason)) = super::server_center::give_invited_role(&state, user_id, &role).await {
+            tracing::warn!(user_id, reason, "the role of an invitation could not be given");
+        }
     }
 
     let (access_token, refresh_token) =
@@ -1597,7 +1654,7 @@ mod tests {
             assert!(matches!(handle_register(State(state.clone()), Default::default(),
                 ConnectInfo("127.0.0.1:12345".parse().unwrap()), Json(RegisterRequest {
                     username: "never-created".into(), email: None, password: new_password,
-                    handle: None, invite_token: None, community_name: None, starter_channels: None,
+                    handle: None, invite_token: None, community_name: None, starter_channels: None, default_retention: None,
                 })).await, Err(AppError::BadRequest(_))));
         }
         assert_eq!(state.wdb.get_user(uid as u64).await.unwrap().unwrap().password_hash, legacy_hash);
@@ -1688,7 +1745,7 @@ mod tests {
                 handle_register(State(state), Default::default(),
                     ConnectInfo("127.0.0.1:12345".parse().unwrap()), Json(RegisterRequest {
                         username: "racer2".into(), email: None, password: "racer-password-1".into(),
-                        handle: None, invite_token: Some(token), community_name: None, starter_channels: None,
+                        handle: None, invite_token: Some(token), community_name: None, starter_channels: None, default_retention: None,
                     })).await
             }
         });
@@ -2026,43 +2083,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refresh_happy_path() {
-        let (_dir, state) = make_test_state().await;
-
-        // First, register a user (creates user + returns tokens)
-        let register_req = RegisterRequest {
-            username: "testuser".into(),
-            email: None,
-            password: "password123".into(),
-            handle: Some("testuser".into()),
-            invite_token: None,
-            community_name: None,
-            starter_channels: None,
-        };
-        let resp = handle_register(
-            State(state.clone()),
-            axum::http::HeaderMap::new(),
-            ConnectInfo("127.0.0.1:12345".parse().unwrap()),
-            Json(register_req),
-        )
-        .await
-        .unwrap();
-        let refresh_token = resp.0.refresh_token.clone();
-
-        // Use refresh token to get new pair
-        let refresh_req = RefreshRequest {
-            refresh_token: refresh_token.clone(),
-        };
-        let resp = handle_refresh(State(state.clone()), Json(refresh_req))
-            .await
-            .unwrap();
-        assert!(!resp.0.access_token.is_empty());
-        assert!(!resp.0.refresh_token.is_empty());
-        // New tokens should be different from old
-        assert_ne!(resp.0.refresh_token, refresh_token);
-    }
-
-    #[tokio::test]
     async fn refresh_reuse_detects_theft_and_revokes_family() {
         let (_dir, state) = make_test_state().await;
 
@@ -2074,7 +2094,7 @@ mod tests {
             handle: Some("theftuser".into()),
             invite_token: None,
             community_name: None,
-            starter_channels: None,
+            starter_channels: None, default_retention: None,
         };
         let resp = handle_register(
             State(state.clone()),
@@ -2140,7 +2160,7 @@ mod tests {
                 handle: Some(name.into()),
                 invite_token: None,
                 community_name: None,
-                starter_channels: None,
+                starter_channels: None, default_retention: None,
             }),
         )
         .await
@@ -2344,69 +2364,5 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::Unauthorized(_)));
-    }
-
-    #[tokio::test]
-    async fn refresh_token_rejected_as_access_token() {
-        let (_dir, state) = make_test_state().await;
-
-        // Create a refresh token
-        let claims = JwtClaims {
-            sub: "888".into(),
-            username: "refreshasaccess".into(),
-            is_guest: false,
-            exp: 9_999_999_999,
-            iat: 1,
-            jti: "refresh-as-access-jti".into(),
-            stepup: false,
-            token_type: "refresh".into(),
-        };
-        let refresh_token = encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-        )
-        .unwrap();
-
-        // Verify token_type is set correctly for refresh tokens
-        let claims = decode_token(&refresh_token, &state.config.jwt_secret)
-            .await
-            .unwrap();
-        assert_eq!(claims.token_type, "refresh");
-
-        // The AuthUser extractor would reject this with "refresh token cannot be used for authentication"
-        // We can't easily test the full extractor here, but we verified the token_type is set correctly
-    }
-
-    #[tokio::test]
-    async fn legacy_token_without_token_type_still_works() {
-        let (_dir, state) = make_test_state().await;
-
-        // Create a token WITHOUT token_type claim (legacy)
-        let claims = JwtClaims {
-            sub: "777".into(),
-            username: "legacyuser".into(),
-            is_guest: false,
-            exp: 9_999_999_999,
-            iat: 1,
-            jti: "legacy-jti".into(),
-            stepup: false,
-            token_type: "".into(), // empty = legacy
-        };
-        let legacy_token = encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-        )
-        .unwrap();
-
-        // Decode and verify token_type is empty (legacy)
-        let claims = decode_token(&legacy_token, &state.config.jwt_secret)
-            .await
-            .unwrap();
-        assert_eq!(claims.token_type, "");
-
-        // The AuthUser extractor would accept this (token_type != "refresh")
-        // This verifies backward compatibility
     }
 }

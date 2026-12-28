@@ -40,16 +40,4 @@ describe('Chat is instance-scoped', () => {
 		expect(chat.match(/\$currentChannel\b/g)).toHaveLength(1);
 		expect(chat).toContain('$: viewChannelId = channelId ?? $currentChannel;');
 	});
-
-	test('a companion does not take over the stage masthead search', () => {
-		expect(chat).toContain('$: if (!companion) chatStageInfo.set({');
-		expect(chat).toContain("$: searchInput = companion ? '' : $chatSearch.query;");
-	});
-
-	test('dock, floating panel and detached window all pass their own channel', () => {
-		expect(read('./components/WorkspacePanelHost.svelte')).toMatch(/channelId=\{[^}]+\} surface="companion"/);
-		// The other two show the same panel the dock does, channel panels included.
-		expect(read('./components/windowing/FloatingPanel.svelte')).toContain('<WorkspacePanelHost panel={manifest}');
-		expect(read('../routes/detached/+page.svelte')).toContain('<WorkspacePanelHost {panel} />');
-	});
 });

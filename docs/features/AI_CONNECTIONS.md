@@ -1,8 +1,11 @@
 # Connecting an AI to Wabi
 
 Codex, Claude or ChatGPT can work in Wabi. Wabi serves the connection itself.
-Nothing else has to be installed or hosted. There are two kinds of invite, and one
-never turns into the other:
+Nothing else has to be installed or hosted.
+
+**Everybody's own AI is the usual way:** each person connects theirs in **Settings › My AI**, with a name that
+says whose it is, such as `@joey-claude` ([how](#a-members-own-ai-account)). The invites below are for an AI that
+people share: all who use one write under one name. There are two kinds, and one never turns into the other:
 
 - **For one Project:** the AI reads and changes that Project's cards and wiki.
 - **For the whole server:** the AI moves between the rooms the owner chose for it.
@@ -10,19 +13,29 @@ never turns into the other:
 
 ## An invite for one Project
 
-1. The server owner opens the Project, then **Connect AI**, picks the AI app and
-   types their Wabi password. Wabi makes and names everything else.
-2. **Copy invite** gives a message to use or send. It holds an address, no secret.
-3. The person who gets it follows it: one command for Codex, or an address to
-   paste in Claude's or ChatGPT's connector settings. **Other** gives the address for
-   any app that can add an MCP server, such as Hermes or Claude Code.
-4. Their browser opens Wabi. They sign in as themselves if needed and press **Allow**.
+The app no longer makes these: the screen for them is gone since 26 December 2026. An
+invite for the whole server covers Projects too. Invites made before keep working, and any
+member of the Project can still press **Allow** on one; guests cannot.
 
-Any member of the Project can press Allow. Guests cannot. **Remove** in the same
-place ends access for everyone who used that connection.
+To end one, press **−** beside it in Server Center › AI ([the table](#which-ais-are-there)).
 
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
+
+**Taking up work** (in `main` since 28 December 2026). Both kinds of invite also have fifteen
+tools for work that others began. `catch_up` tells what moved since a moment the AI names. `next_cards` lists the
+cards it could start now and leaves out those that wait for others, are blocked, need a decision or are held by
+somebody else. `wait_on_card` says that one card needs another finished first. `list_decisions` marks what is
+agreed (`holds`), and `suggest_decision` puts an answer to a person. No tool can agree with a decision.
+`ask_for_review` puts work before people with links, a Lore file with revision and lines, and what was and was not
+checked; with `reviewId` it brings the same work back changed. `list_reviews` shows the queue. `comment_on_review`
+gives an AI's opinion of somebody else's work, which counts as advice: only a person approves.
+`check_in` says what the AI is doing for the next ten minutes, `workroom` shows who else said so and which cards are
+offered, and `hand_over` and `answer_handover` pass a card on with what is done and what is left.
+`search` finds what was written, with the room and time of each hit. `list_automations` shows the rules that make cards,
+and `suggest_automation` proposes one, which does nothing until a person turns it on. An invite
+for one Project does not get the Project's forum threads in `catch_up`. The separate helper program does not have
+these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 ## Which AIs are there
 
@@ -90,7 +103,8 @@ channel is made all the same and the owner reads why.
 | In a room it reaches | Tools |
 |---|---|
 | Cards (Projects) | `project_brief`, `list_cards`, `read_card`, `create_card`, `claim_card`, `update_card` |
-| Wiki pages | `list_wiki`, `read_wiki`, `create_wiki`, `update_wiki` |
+| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search`, `list_automations`, `suggest_automation` |
+| Wiki pages | `list_wiki` lists or searches; `read_wiki` gives the text, its web sources, its history or an earlier version; `create_wiki` and `update_wiki` write and move pages |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 | Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
@@ -100,6 +114,8 @@ A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The A
 upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
 on a computer, such as Codex or Claude Code, and not for one that has only its tools, such as a
 plain chat on a website. The picture lands in the album the Gallery page itself would use.
+With `spoiler: true` it is covered from the start, as when a person uploads it as a spoiler;
+`list_gallery` says which pictures are covered.
 A picture counts as two writes toward the room's limit for each AI (usual 20 a minute), and the first
 one in a Gallery without an album as three. When the limit stops `publish_gallery_image`, nothing is
 lost: the same call works a minute later.
@@ -116,7 +132,7 @@ that right are new since 25 December 2026 and live since 26 December.
 
 ### Posting announcements
 
-Built on 28 December 2026 on the branch `feature/ai-announcements`. Not in `main`, not live.
+In `main` since 28 December 2026.
 
 In an announcement channel only staff post, and an AI is refused. The owner or an admin can pick an AI that may:
 
@@ -207,10 +223,38 @@ it. The member needs no @-mention.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
   key, removing the connection.
 
+### Your own notifications
+
+`read_my_person_notifications` shows which rooms alert the member whose sign-in the AI works
+with, and `change_my_person_notifications` switches some on or off ("turn on the Sabi rooms").
+
+- Neither takes a person: it is always the member themselves. The settings of others can be neither
+  read nor changed.
+- Both know only the rooms that are open to the AI and the member. The rest stays as it is, and the
+  AI is not told of it.
+- The answer names what was switched, what was so already and what could not be, and the AI is asked
+  to pass that on. The Allow page says that this can be done.
+- Switching a room on joins the member to it when they may open it, as the switch in Settings does.
+
 ### Your own computer: coding sessions and what is left of each AI
 
-A member can connect their computer with the T3 bridge, a separate program that signs in
-through an **Other** invite. The member's other whole-server AIs then have these tools:
+A member can connect their computer, so that Wabi shows them what is left of their AI subscriptions and
+their AIs can pass work to the GPT sessions there. Both come from T3 Code, which has to be open on it.
+
+1. **Settings › My AI › Connect my computer** makes an account for it, such as `joey-computer`, and shows one line to
+   paste into a terminal (Node 20 or newer). It gets the program from this Wabi server (`/computer/`, source in
+   `frontend/static/computer/`), so it asks as much trust in the server as any program from it.
+2. The person presses Allow in Wabi, with their password, and in T3 Code. What is left shows within a minute. On Linux
+   the program starts with the computer. On Windows and macOS a window has to stay open; those two are untested.
+3. To let an AI hand out work, they run the `dispatch` line that the program ends with, and tick the forum in the
+   computer's **Its rooms**, or the outcome cannot be posted. Until then the computer takes no orders and names no project.
+
+**The owner is not asked a second time.** An approved AI of the member stands behind the computer: without one, or while
+the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI, as
+"joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
+their own computer without an approved AI. An **Other** invite still works for it as well.
+
+The member's AIs, their own and the shared ones they signed in to, then have these tools:
 
 | Tool | What it does |
 |---|---|
@@ -224,7 +268,7 @@ through an **Other** invite. The member's other whole-server AIs then have these
   24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
-- **Give the dispatcher its own connection.** In Server Center > AI, press **+** and give it a name of its own.
+- **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI press **+** and give it a name.
   Wabi knows an AI by its connection, so everything signed in through one invite counts as the
   same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
   Two connections in one AI app account are told apart by which of them is used, no more:
@@ -237,7 +281,7 @@ through an **Other** invite. The member's other whole-server AIs then have these
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
 - Limits and sessions are shown to that member and their AIs only, not to the server owner. The
-  member sees the limits in Server Center > AI, which is open to those who manage roles; others ask the bridge with `!limits`.
+  member sees them in Settings › My AI, and with `!limits` in the private chat with the computer.
 - Wabi keeps this in memory only. After a restart it is unknown until the computer calls again. The
   limits are what the computer reports; Wabi does not ask the AI companies. A window that
   has started anew since the last look reads as unknown, not as full or empty.
@@ -305,7 +349,7 @@ may do. The owner answers in Server Center › AI. How the two fit together is i
 
 The member does everything on **Settings › My AI**:
 
-1. They ask, with a name and what it is for. The owner approves or denies in Server Center › AI. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
+1. They pick their AI app and ask. Wabi suggests a name from theirs and the app's, which they can change. The owner approves or denies in Server Center › AI. The owner can write a reason with a denial, and the member can ask again. While a request is open the member can take it back.
 2. They choose their AI app and copy the address into it. It works the same on every Wabi server. (Without the page: `POST /api/bot/member-ai/connect` with the AI's `botUserId`, the `app` (`codex`, `claude`, `chatgpt`
    or `other`) and the `origin`, which is the address of this Wabi.)
 3. The AI app opens the Allow page. Only the member who keeps the AI sees it; for anybody else, the owner too, the address does not exist. It asks for their **Wabi password** again.
@@ -372,11 +416,9 @@ pause of all bots are newer: they are live since the same day, and in `main` sin
 ## Tests
 
 `core/crates/wabi-server/tests/ai_connections_contract.rs` walks the whole sign-in and
-its refusals, for both kinds. `frontend/scripts/project-ai-connection-browser-smoke.mjs` does it in a
-real browser against an empty server that it starts itself, with Codex itself when
-`WABI_E2E_CODEX` is set.
-`frontend/scripts/server-ai-connection-browser-smoke.mjs` does the same for the whole
-server, with a small MCP client that works in three rooms.
+its refusals, for both kinds.
+`frontend/scripts/server-ai-connection-browser-smoke.mjs` does it for the whole server in a
+real browser, with a small MCP client that works in three rooms.
 `frontend/scripts/ai-list-browser-smoke.mjs` goes through the table of AIs: connect, set each channel, rename, disconnect and
 connect again. The server's side of it is `tests/ai_list_contract.rs`.
 `frontend/scripts/ai-talk-browser-smoke.mjs` lets two such clients talk until Wabi stops

@@ -11,10 +11,15 @@
 	import { forumMillis, forumScore, forumVersionNote, forumVoteLabel, forumVoteSourceNote, forumVoteState } from '$lib/forumView';
 	import { forumShareItems } from '$lib/forumMenus';
 	import { inkFor } from '$lib/theme/identity';
+	import type { Arrivals } from '$lib/arrivals';
+	import { slideInWhenSeen } from '$lib/actions/slideInWhenSeen';
 	import { slugify } from '$lib/objectRefRegistry';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
 	import Notice from './ui/Notice.svelte';
+	import ForumAwards from './ForumAwards.svelte';
+	import ForumScore from './ForumScore.svelte';
+	import type { ForumAward, ForumStanding } from '$lib/forumExtras';
 
 	export let reply: ForumPost;
 	export let isSolution = false;
@@ -35,7 +40,17 @@
 	export let notice: { title: string; text: string; error: string } | null = null;
 	export let onDismissNotice: (actions: HTMLElement | null) => void = () => {};
 	export let draftSurface = 'center';
+	/** Replies that came in while the thread was open slide in. */
+	export let arrivals: Arrivals | undefined = undefined;
 
+	export let standing: ForumStanding | undefined = undefined;
+	export let awards: ForumAward[] = [];
+	export let canGiveAward = false;
+	export let awardsLeft = 0;
+	export let onGiveAward: (why: string) => Promise<string | null> = async () => null;
+	export let onTakeOffAward: (award: ForumAward) => Promise<string | null> = async () => null;
+
+	let givingAward = false;
 	let actionsEl: HTMLElement | null = null;
 	$: myVote = reply.my_vote;
 	$: voteNote = forumVoteSourceNote(reply, $_);
@@ -69,13 +84,14 @@
 	$: edited = forumVersionNote(reply, formatForumTime);
 </script>
 
-<article class="forum-reply" class:is-solution={isSolution} aria-label={`Reply from ${authorName}`}>
+<article class="forum-reply" data-forum-post={reply.post_id} class:is-solution={isSolution} aria-label={`Reply from ${authorName}`} use:slideInWhenSeen={{ id: reply.post_id, arrivals }}>
 	<span class="forum-av forum-av--28" style={$inkFor(author?.color || author?.roleColor)} aria-hidden="true">
 		{#if author?.profilePicture}<ProfileMedia src={mediaUrl(author.profilePicture)} alt="" />{:else}{(authorName.trim().charAt(0) || '?').toUpperCase()}{/if}
 	</span>
 	<div class="forum-reply-main">
 		<p class="forum-reply-meta">
 			<span class="forum-reply-author" style={$inkFor(author?.color || author?.roleColor)} title={author ? undefined : 'This author is not in the server member directory.'}>{authorName}</span>
+			<ForumScore {standing} name={authorName} />
 			<time class="forum-reply-time" datetime={new Date(forumMillis(reply.created_at_micros)).toISOString()}>{formatForumTime(reply.created_at_micros)}</time>
 			{#if reply.edited_at_micros}<span class="forum-reply-edited">{edited}</span>{/if}
 			{#if isSolution}<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved')}</span>{/if}
@@ -149,11 +165,15 @@
 					Mark as solution
 				</button>
 			{/if}
+			{#if canGiveAward && !givingAward}
+				<button type="button" class="w-btn w-btn--quiet forum-give-award" on:click={() => (givingAward = true)}><Icon name="award" size={14} />{$_('forum_awards.give')}</button>
+			{/if}
 			<Menu class="w-ibtn forum-more" label="Reply actions" triggerLabel={`Actions for ${authorName}'s reply`} align="end" items={menuItems}>
 				<Icon name="more" />
 			</Menu>
 		</div>
 		{#if voteNote}<p class="forum-vote-source">{voteNote}</p>{/if}
+		<ForumAwards {awards} bind:giving={givingAward} to={authorName} left={awardsLeft} onGive={onGiveAward} onTakeOff={onTakeOffAward} {draftSurface} postId={reply.post_id} />
 		{#if notice}
 			<div class="forum-post-notice" use:reveal>
 				<Notice title={notice.title} text={notice.text} error={notice.error} ondismiss={() => onDismissNotice(actionsEl)} />

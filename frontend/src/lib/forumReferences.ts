@@ -23,10 +23,17 @@ export function loreLineRange(raw: string | null | undefined): { lines?: { start
  return { lines: { start, end: Math.min(end, start + MAX_LINKED_LINES - 1) } };
 }
 
+export function wikiNavigation(q: URLSearchParams) {
+ const channelId = q.get('channelId'), pageId = q.get('pageId');
+ if (q.get('wabiNav') !== 'wiki_page' || !channelId || !pageId || ![channelId, pageId].every(id => /^[a-zA-Z0-9_-]{1,128}$/.test(id))) return null;
+ return {kind: 'wiki_page' as const, channelId, pageId};
+}
+
 export function forumShareNavigation(href: string, server: string): NavRef | null {
  try {
   const base = new URL(server), url = new URL(href, base);
   if (url.origin !== base.origin) return null;
+  if (url.pathname === '/' && url.searchParams.get('wabiNav') === 'wiki_page') return wikiNavigation(url.searchParams);
   if (url.pathname === '/' && url.searchParams.get('wabiNav') === 'lore_file') { const channelId = url.searchParams.get('channelId'), filePath = url.searchParams.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind: 'lore_file', channelId, filePath, ...loreLineRange(url.searchParams.get('lines'))} : null; }
   if (!url.pathname.startsWith('/c/')) return null;
   const ref = url.searchParams.get('ref'); if (!ref) return null;

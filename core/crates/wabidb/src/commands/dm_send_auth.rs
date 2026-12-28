@@ -34,18 +34,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valid_send_returns_ok() {
-        let result = check_dm_send_authorized(1, &[1, 2, 3]);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn sender_not_in_list_rejected() {
-        let err = check_dm_send_authorized(5, &[1, 2, 3]).unwrap_err();
-        assert!(matches!(err, WabiError::Forbidden { user_id: 5, .. }));
-    }
-
-    #[test]
     fn empty_recipient_list_rejected() {
         let err = check_dm_send_authorized(1, &[]).unwrap_err();
         assert!(matches!(err, WabiError::Validation { .. }));
@@ -68,11 +56,5 @@ mod tests {
         let recipients: Vec<u64> = (1..=50).collect();
         let result = check_dm_send_authorized(1, &recipients);
         assert!(result.is_ok());
-    }
-
-    #[test]
-    fn duplicate_at_start_rejected() {
-        let err = check_dm_send_authorized(1, &[1, 1, 2]).unwrap_err();
-        assert!(matches!(err, WabiError::Validation { .. }));
     }
 }

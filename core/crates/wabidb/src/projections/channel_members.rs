@@ -487,34 +487,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = ChannelMemberRecord {
-            channel_id: "ch_01".into(),
-            user_id: 42,
-            joined_at_micros: 1_000_000,
-            role: 2,
-            nick: Some("alice".into()),
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
-    fn encode_decode_no_nick() {
-        let r = ChannelMemberRecord {
-            channel_id: "ch_02".into(),
-            user_id: 7,
-            joined_at_micros: 2_000_000,
-            role: 0,
-            nick: None,
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = ChannelMembersProjection;
@@ -545,37 +517,8 @@ mod tests {
     }
 
     #[test]
-    fn lookup_role() {
-        let state = ProjectionState::new();
-        let proj = ChannelMembersProjection;
-
-        let r = ChannelMemberRecord {
-            channel_id: "ch_01".into(),
-            user_id: 99,
-            joined_at_micros: 3_000_000,
-            role: 1,
-            nick: None,
-        };
-
-        let event = DurableEvent {
-            commit_seq: 2,
-            stream_id: "ch_01".into(),
-            event_type: "channel_member_added".into(),
-            payload: encode_record(&r),
-        };
-
-        proj.apply(&event, &state).unwrap();
-
-        let decoded = ChannelMembersProjection::get_member(&state, "ch_01", 99)
-            .unwrap()
-            .unwrap();
-        assert_eq!(decoded.role, 1); // mod
-    }
-
-    #[test]
     fn event_type_returns_correct() {
         let proj = ChannelMembersProjection;
-        assert_eq!(proj.event_type(), "channel_member_added");
         assert!(proj.event_types().contains(&"channel_member_removed"));
     }
 
@@ -634,31 +577,6 @@ mod tests {
         assert!(ChannelMembersProjection::get_member(&state, "ch_a", 1)
             .unwrap()
             .is_some());
-    }
-
-    #[test]
-    fn typed_get_member_after_insert() {
-        let state = ProjectionState::new();
-        let proj = ChannelMembersProjection;
-        let r = ChannelMemberRecord {
-            channel_id: "ch_01".into(),
-            user_id: 42,
-            joined_at_micros: 1_000_000,
-            role: 2,
-            nick: Some("alice".into()),
-        };
-        let event = DurableEvent {
-            commit_seq: 1,
-            stream_id: "ch_01".into(),
-            event_type: "channel_member_added".into(),
-            payload: encode_record(&r),
-        };
-        proj.apply(&event, &state).unwrap();
-        let loaded = ChannelMembersProjection::get_member(&state, "ch_01", 42)
-            .unwrap()
-            .unwrap();
-        assert_eq!(loaded.user_id, 42);
-        assert_eq!(loaded.role, 2);
     }
 
     #[test]

@@ -496,7 +496,8 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
             Ok(media) => media,
             Err(reason) => { fail(&reason); return; }
         };
-        if let Some(Err(reason)) = page_change.map(|page| crate::api::profile_page::replace(&mut media, page)) {
+        let prover = crate::api::achievements::Prover { secret: &state.app.config.jwt_secret, user_id: db_user_id };
+        if let Some(Err(reason)) = page_change.map(|page| crate::api::profile_page::replace(&mut media, page, &prover)) {
             fail(&reason);
             return;
         }

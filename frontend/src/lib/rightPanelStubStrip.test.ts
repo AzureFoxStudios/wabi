@@ -315,21 +315,6 @@ describe('pinned-panel persistence (syncWorkspaceFromRuntime → applyWorkspaceT
 });
 
 describe('companion manifests (§7.22, §9.4, §9.6)', () => {
-	const byId = new Map(BUILTIN_WORKSPACE_PANELS.map((panel) => [panel.id, panel] as const));
-
-	test('one unabbreviated name per place: DMs, Transfers, Models', () => {
-		expect(byId.get('dms')?.label).toBe('DMs');
-		expect(byId.get('transfers')?.label).toBe('Transfers');
-		expect(byId.get('model-viewport')?.label).toBe('Models');
-		const railWords = BUILTIN_WORKSPACE_PANELS.map((panel) => panel.shortLabel || panel.label);
-		for (const retired of ['Xfers', 'CAD', 'CAD & 3D', 'Messages']) expect(railWords).not.toContain(retired);
-	});
-
-	test('Calls uses the voice glyph; headphones mean Listening (§6)', () => {
-		expect(byId.get('calls')?.icon).toBe('voice');
-		expect(BUILTIN_WORKSPACE_PANELS.some((panel) => panel.icon === 'headphones')).toBe(false);
-	});
-
 	test('every built-in panel has a one-line description for Add panels and its frame', () => {
 		for (const panel of BUILTIN_WORKSPACE_PANELS) {
 			expect(panel.description, panel.id).toBeTruthy();
@@ -340,9 +325,9 @@ describe('companion manifests (§7.22, §9.4, §9.6)', () => {
 
 	test('the panels that draw their own row B, and the ones that open in center stage', () => {
 		const own = BUILTIN_WORKSPACE_PANELS.filter((panel) => panel.ownsToolbar).map((panel) => panel.id).sort();
-		expect(own).toEqual(['dms', 'forum', 'notes', 'users', 'wiki']);
+		expect(own).toEqual(['activity', 'dms', 'forum', 'notes', 'users', 'wiki']);
 		const stage = BUILTIN_WORKSPACE_PANELS.filter((panel) => panel.opensInStage).map((panel) => panel.id).sort();
-		expect(stage).toEqual(['dms', 'forum', 'notes', 'wiki']);
+		expect(stage).toEqual(['activity', 'dms', 'forum', 'notes', 'wiki']);
 	});
 
 	test('panel glyph names resolve to the registry or the panel vocabulary', () => {

@@ -14,7 +14,7 @@ Rules:
 - A person can hold **several** listed roles, alongside a staff rank.
 - Each listed role says whether **members may pick it themselves** in Welcome. Roles that do not are given only by staff.
 - Staff give or take any listed role in People: on themselves, or on an account they strictly outrank (an admin cannot change the owner's or another admin's roles).
-- A room can **need a role**, or one of several: holding any one of them is enough (since 28 December 2026 on the branch of PR #464; before that a room could name one). Only holders see and use it. Moderators, admins and the owner can always open it. A room that moderators must not see uses the admin minimum rank instead (the owner can open everything); a room has either roles or a staff rank, never both.
+- A room can **need a role**, or one of several: holding any one of them is enough (since 28 December 2026; before that a room could name one). Only holders see and use it. Moderators, admins and the owner can always open it. A room that moderators must not see uses the admin minimum rank instead (the owner can open everything); a room has either roles or a staff rank, never both.
 - Who can open a room is set **on the room**: when it is made, in its settings under Permissions, or from Admin, Channels. You type a role and click it; it stands above the search with a green check, which becomes a red x under the pointer, and a click takes it off. Nobody picked means everybody signed in. The role list under Admin, Roles no longer has a list of rooms of its own.
 - Removing a role never opens a room to everybody: a room keeps its other roles, and while a role is the only one that opens a room, removing it is refused with the name of that room.
 - Stored in `server_center.json`: `channelCommunityRoles` has the first role of a room, `channelExtraRoles` the others. An older version reads only the first and drops the others when it saves, so going back lets fewer people in, never more. `PUT /api/server-center/channel-gates/{channel}` takes `roleIds` beside `minRole`; left out, the roles stay as they are.
@@ -23,7 +23,7 @@ Rules:
   - Everyone who can open the room reads it. Members and bots react and remove their own things (guests cannot react anywhere).
   - In `main`: messages, message edits, forum threads and replies, and promoting an attachment to Lore.
   - In `main` since 24 December 2026: file uploads, gallery works and feedback, albums and album items, incidents, wiki pages, forum votes and solutions, whiteboards and CAD review markup, games, shared documents, sheets and decks (editing and review comments included, whatever grant the member holds), presentations (steering, pointing and questions included), and everything that adds, changes or removes content in a Lore repository bound to the channel (a holder of the Lore right can still let go of a lock). Members still end their own presentation, take their own item out of the channel and resign from a game.
-  - Bots and AI connections contribute nothing there, with one exception the owner made on 28 December 2026 (built on the branch `feature/ai-announcements`, not in `main`, not live): **an AI that staff picked for that channel writes chat posts in it**, with pictures.
+  - Bots and AI connections contribute nothing there, with one exception the owner made on 28 December 2026 (in `main` since 28 December 2026): **an AI that staff picked for that channel writes chat posts in it**, with pictures.
     - The owner and admins pick it in the channel's settings, Permissions, "AI that can post here". The owner can do the same in Server Center › AI, with "Can post" for that channel (branch `feature/ai-list`). Nobody is picked at first. No AI can set this, for itself or for another one.
     - It covers that one channel and chat posts only. The AI gets no rank: no editing or deleting of what others wrote, no forum threads, gallery, wiki or files there, and no other Announcement channel.
     - Only the server's own AIs can be picked. A member's own AI cannot, because its keeper could write there through it.
@@ -31,7 +31,9 @@ Rules:
     - The pick ends when the AI is taken out of the channel, gets a new key, is switched off, or the channel is deleted. After that, somebody has to pick it again.
 - An account has one vote on a forum post (in `main` since 24 December 2026). All AI accounts of one member together count as one more, and in a human space no AI vote counts.
   - A test (`tests/announcement_write_sites_contract.rs`) lists every call of the write checks, so a new way to write that skips the rule fails.
-- Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
+- Signed-in members can see who holds which role (the profile card lists them). Guests cannot. A role that staff give can be **hidden** (branch `claude/community-blueprints` only): its name and holders are then shown only to its holders and to moderators, admins and the owner.
+- A **folder** can need a role or a staff minimum too (same branch). That decides who sees the folder and its name. Each room keeps its own: a new room takes over the folder's when it is made there, and nothing after that passes it on.
+- A server has at most 256 listed roles and a person holds at most 64 (16 and 16 before that branch).
 
 ## Admins can act on other admins
 
@@ -156,7 +158,7 @@ In `main` since 24 December 2026.
 
 - The owner can always speak in a listen-only room. No setting an admin can change silences the owner.
 - A mute or deafen holds in the room where it was put and in every voice room under it, its breakout rooms included. It is lifted where it was put. A voice room that is placed under another one takes on the mutes of the room above.
-- How long chat is kept: when a voice room is set to keep its chat shorter than a voice room under it, that one follows. A longer time above changes nothing below. Breakout rooms follow both ways until the server restarts, or until somebody gives one its own time; after a restart they are ordinary rooms under the voice room (built 24 December 2026; in `main` since 24 December).
+- How long chat is kept: a time somebody gave a room always stays that room's, whatever is chosen for the voice room around it. Only breakout rooms take on the time of the voice room they were opened from, longer and shorter, also after a restart, until somebody gives one its own time or moves it out (the owner's decision of 27 December 2026; not in `main` yet). Before that, any voice room inside another was shortened with it; the owner's server had no such room.
 - While anybody is muted or deafened in the room above, only the owner can take a voice room out from under it.
 - A person's own mute and deafen come along when they are moved. A mute that only the room caused does not.
 - A staff mute wins over the listen-only choice. A timed-out person cannot be in a voice room at all (see [Mutes and timeouts](#mutes-and-timeouts)).
@@ -176,7 +178,7 @@ Staff can link emoji on a message to listed roles (message menu, "Role reactions
 
 Listed roles were introduced as "community roles", and storage keeps that name so existing servers and older apps keep working. Only the wording changed.
 
-- `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
+- `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`, `hidden`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
 - `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value. A PUT that leaves out a role held by the owner, or by an account the caller does not strictly outrank (other than the caller), is refused with 403 unless the caller is the owner. So is a PUT that would drop role reactions (by removing a linked role or making it staff-given) from a message the caller could not set them on.
 - `PUT /api/server-center/reception/roles` (a member, for themselves): only self-pickable roles; roles staff gave are kept whatever the request says.
 - `PUT /api/server-center/members/{userId}/roles` (admins): set the listed roles of the caller or of an account the caller strictly outranks.

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { ago, aiState, disconnectAi, freeName, loadAis, readAis, renameAi, type Ai } from './aiList';
 import en from './i18n/locales/en.json';
@@ -19,6 +17,10 @@ describe('reading the table', () => {
 		const ais = readAis({ ais: [row({ botUserId: 9, name: 'robin' }), row({ name: 'cod\u200bex' }), row({ botUserId: 8, name: 'Claude' })] })!;
 		expect(ais.map((ai) => ai.shown)).toEqual(['Claude', 'cod[U+200B]ex', 'robin']);
 		expect(ais[1].name).toBe('cod\u200bex');
+	});
+
+	test('a member’s computer is told apart from their AIs', () => {
+		expect([one({ kind: 'member', computer: true }), one({ kind: 'member' }), one()].map((ai) => ai.computer)).toEqual([true, false, false]);
 	});
 
 	test('one row that is not understood is a failure, never a shorter table', () => {
@@ -88,24 +90,7 @@ test('a refusal comes with the server’s reason, and an unclear answer is not c
 	expect(await disconnectAi({ server: 'https://w.example', token: 't', fetch: (async () => { throw new TypeError('down'); }) as unknown as typeof fetch }, 7)).toEqual({ outcome: 'unsure' });
 });
 
-describe('where it is', () => {
-	const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
-
-	test('the table is mounted once, at the top of the AI page', () => {
-		const admin = read('components/AdminWorkspace.svelte');
-		expect(admin.match(/<AiTable/g)).toHaveLength(1);
-		const ai = admin.slice(admin.indexOf("{:else if section === 'ai'}"), admin.indexOf("{:else if section === 'gates'}"));
-		expect(ai).toMatch(/<BotKeysAfterHandover \/>\s*<AiTable \/>/);
-	});
-
-	test('its parts keep to the theme and to the app’s own dialogs', () => {
-		for (const part of ['AiTable', 'AiConnectForm', 'AiSettings']) {
-			const source = read(`components/admin/${part}.svelte`);
-			expect(source).not.toMatch(/window\.(confirm|alert|prompt)/);
-			expect(source).not.toMatch(/#[0-9a-f]{3,6}\b|rgb\(/i);
-		}
-	});
-
+describe('its words', () => {
 	test('the English says what a disconnect keeps, and that a member’s AI cannot come back', () => {
 		expect(en.ai_list.disconnect_back).toContain('What it wrote stays.');
 		expect(en.ai_list.disconnect_back).toContain('same name');

@@ -13,6 +13,8 @@
 //! - POST /api/bot/member-ai/retire {botUserId}          the owner, for good
 //! - POST /api/bot/member-ai/connect, /disconnect, GET /connections: the keeper
 //!   signs it in; see `super::member_ai_connect`
+//! - POST /api/bot/member-ai/computer {origin}          the account and address of
+//!   the member's own computer; see `super::member_ai_computer`
 //! - POST /api/bot/member-ai/channel-access              the keeper chooses its
 //!   rooms, GET /rooms?botUserId= lists them; see `super::member_ai_rooms`
 //! - GET  /api/bot/member-ai/audit?botUserId=            its log for its keeper;
@@ -59,6 +61,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/pause", post(pause))
         .route("/retire", post(retire))
         .route("/connect", post(super::member_ai_connect::connect))
+        .route("/computer", post(super::member_ai_computer::computer))
         .route("/connections", get(super::member_ai_connect::connections))
         .route("/disconnect", post(super::member_ai_connect::disconnect))
         .route("/channel-access", post(super::member_ai_rooms::channel_access))
@@ -156,6 +159,7 @@ fn view(request: &Request) -> Value {
         "pausedByOwner": request.paused_by_owner,
         "retiredAt": request.retired_at,
         "wake": request.wake,
+        "computer": request.is_computer(),
     })
 }
 
@@ -185,7 +189,7 @@ async fn requests(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<
         row["switchedOff"] = json!(request.bot_user_id.is_some_and(|bot| switched_off.contains(&bot)));
         // Whether the member could keep an AI today.
         row["memberInGoodStanding"] = json!(is_member_in_good_standing(&state, member).await?);
-        row["keptByMember"] = json!(all.iter().filter(|other| other.member_user_id == member && other.status == Status::Approved).count());
+        row["keptByMember"] = json!(all.iter().filter(|other| other.member_user_id == member && other.status == Status::Approved && !other.is_computer()).count());
         // A letter of another alphabet can look like a plain one.
         row["nonAsciiCodepoints"] = json!(row["username"].as_str().unwrap_or_default().chars().filter(|c| !c.is_ascii()).map(|c| format!("U+{:04X}", c as u32)).collect::<Vec<_>>());
         rows.push(row);
@@ -355,6 +359,18 @@ struct Retire {
     bot_user_id: u64,
 }
 
+/// Off, signed out, out of its community rooms and, when its line can be read, marked as retired.
+async fn end(state: &Arc<AppState>, bot: u64, known: bool) -> Result<Vec<String>> {
+    // First its key, so that it has stopped whatever happens next.
+    state.bot_registry.disable(bot).await?;
+    super::member_ai_connect::forget(state, bot).await;
+    let rooms = super::ai_list::leave_every_room(state, bot).await?;
+    if known {
+        state.member_ais.retire(bot).map_err(not_changed)?.map_err(|_| AppError::Conflict("This AI was already retired".into()))?;
+    }
+    Ok(rooms)
+}
+
 /// Only takes away, so it asks for no password. It works also while it cannot be
 /// read whose AI this is: then the AI is switched off and leaves its rooms, and
 /// the mark that says "retired" has to wait for the repair.
@@ -362,7 +378,7 @@ async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which):
     require_owner(&state, &auth).await?;
     let (actor, bot) = (auth.user_id, which.bot_user_id);
     let membership = state.membership_gate.clone().write_owned().await;
-    let (rooms, marked) = state.owner_bot_operation(auth, move |state| async move {
+    let (rooms, marked, computer) = state.owner_bot_operation(auth, move |state| async move {
         let _membership = membership;
         let _deciding = state.member_ais.deciding.lock().await;
         if !state.bot_registry.is_bot(bot).await {
@@ -375,22 +391,28 @@ async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which):
             Ok(Some(_)) => true,
             Err(Unknown) => false,
         };
-        // First its key, so that it has stopped whatever happens next.
-        state.bot_registry.disable(bot).await?;
-        super::member_ai_connect::forget(&state, bot).await;
-        let rooms = super::ai_list::leave_every_room(&state, bot).await?;
-        if known {
-            state.member_ais.retire(bot).map_err(not_changed)?.map_err(|_| AppError::Conflict("This AI was already retired".into()))?;
+        // The member's computer was let in on the word for their AIs. It ends with the last
+        // of them, and first: if it cannot, the owner can try again.
+        let computer = if known { state.member_ais.computer_ending_with(bot) } else { None };
+        let mut rooms = Vec::new();
+        if let Some(computer) = computer {
+            rooms.extend(end(&state, computer, true).await?.into_iter().map(|room| (computer, room)));
         }
-        Ok((rooms, known))
+        rooms.extend(end(&state, bot, known).await?.into_iter().map(|room| (bot, room)));
+        Ok((rooms, known, computer))
     }).await?;
     let event = if marked { "member_ai_retired" } else { "disabled" };
     state.bot_policy.record(AuditEvent::new(bot, event).actor(actor)).await;
-    for room in &rooms {
-        state.bot_policy.record(AuditEvent::new(bot, "channel_revoked").channel(room).actor(actor)).await;
+    if let Some(computer) = computer {
+        state.bot_policy.record(AuditEvent::new(computer, "member_ai_retired").actor(actor)).await;
     }
-    super::ai_list::tell_gone(&state, bot).await;
-    let mut answer = json!({ "botUserId": bot, "retired": marked, "switchedOff": true, "roomsLeft": rooms.len() });
+    for gone in computer.into_iter().chain([bot]) {
+        super::ai_list::tell_gone(&state, gone).await;
+    }
+    for (bot, room) in &rooms {
+        state.bot_policy.record(AuditEvent::new(*bot, "channel_revoked").channel(room).actor(actor)).await;
+    }
+    let mut answer = json!({ "botUserId": bot, "retired": marked, "switchedOff": true, "roomsLeft": rooms.iter().filter(|(of, _)| *of == bot).count(), "computerRetired": computer.is_some() });
     if !marked {
         answer["note"] = json!("The AI is switched off and out of its rooms. bot_requests.json cannot be read, so it is not marked as retired yet: retire it again after the repair");
     }

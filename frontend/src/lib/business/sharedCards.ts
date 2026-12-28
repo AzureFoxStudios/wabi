@@ -30,6 +30,11 @@ export type ProjectCard = {
 	isArchived: boolean;
 	blockedReason?: string | null;
 	decision?: CardDecision | null;
+	/** Cards that have to be finished before this one. An older server sends none of these three. */
+	waitsOnTaskIds?: string[];
+	/** Those of them that are still open, and the open cards that wait for this one: worked out by the server. */
+	stillWaitingOn?: string[];
+	waitedForBy?: string[];
 };
 
 export type ProjectMember = { id: number; name: string; isBot: boolean };
@@ -51,6 +56,7 @@ export interface CardDraft {
 	checklist: ChecklistItem[];
 	notes: string;
 	relatedTaskIds: string[];
+	waitsOnTaskIds: string[];
 }
 
 /** The day the board names on the card. The UTC day would be the day before at UTC+13, so every save there would move the date. */
@@ -82,7 +88,8 @@ export function cardDraft(card: ProjectCard | null, status: TodoStatus = 'todo')
 		decisionDeadline: dayInput(card?.decision?.deadlineMillis),
 		checklist: (card?.checklist ?? []).map((item) => ({ ...item })),
 		notes: card?.notes ?? '',
-		relatedTaskIds: [...(card?.relatedTaskIds ?? [])]
+		relatedTaskIds: [...(card?.relatedTaskIds ?? [])],
+		waitsOnTaskIds: [...(card?.waitsOnTaskIds ?? [])]
 	};
 }
 
@@ -99,6 +106,7 @@ export function cardFields(draft: CardDraft, status: TodoStatus = draft.status, 
 		notes: draft.notes,
 		checklist: draft.checklist,
 		relatedTaskIds: draft.relatedTaskIds,
+		waitsOnTaskIds: draft.waitsOnTaskIds,
 		humanEstimateMinutes: draft.estimateHours == null ? null : Math.round(draft.estimateHours * 60),
 		blockedReason: draft.blockedReason.trim() || null,
 		decision:
@@ -127,4 +135,41 @@ export function mergeCardDraft(opened: CardDraft, draft: CardDraft, theirs: Card
 		else both.push(key);
 	}
 	return { draft: merged as unknown as CardDraft, both };
+}
+
+/** A portable saved snapshot. Keep the allowlist explicit, including nested records. */
+export function cardHandoff(card: ProjectCard, cards: ProjectCard[], members: ProjectMember[]): string {
+	const assignee = members.find((member) => member.id === card.assigneeUserId);
+	const day = (value?: number | null) =>
+		value != null && Number.isFinite(new Date(value).getTime()) ? dayInput(value) : null;
+	const decision = card.decision;
+	const snapshot = {
+		channelId: card.channelId,
+		taskId: card.taskId,
+		revision: card.revision,
+		title: card.title,
+		description: card.description,
+		status: card.status,
+		priority: card.priority,
+		assignee: card.assigneeUserId == null ? null : { id: card.assigneeUserId, name: assignee?.name ?? null },
+		dueDate: day(card.dueDateMillis),
+		blockedReason: card.blockedReason || null,
+		decision: decision ? {
+			state: 'pending',
+			question: decision.question,
+			proposedFallback: decision.fallback,
+			deadline: day(decision.deadlineMillis)
+		} : null,
+		checklist: (card.checklist ?? []).map(({ title, done }) => ({ title, done })),
+		notes: card.notes,
+		linkedCards: (card.relatedTaskIds ?? []).map((taskId) => {
+			const linked = cards.find((item) => item.channelId === card.channelId && item.taskId === taskId);
+			if (!linked) return { taskId, unavailable: true };
+			if (linked.isArchived) return { taskId, archived: true };
+			return { taskId, title: linked.title, status: linked.status };
+		})
+	};
+	// JSON quotes multiline input. Also escape directional controls and Unicode line breaks.
+	return JSON.stringify(snapshot, null, 2).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+		(char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
 }

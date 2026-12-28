@@ -53,6 +53,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
         for pinned in pins:
             self.assertIn(pinned, block)
 
+    # GOOD TEST. Caught: no job ran a new Lore test file. Fixed in a583f348d.
     def test_features_full_job_compiles_lore_and_full_feature_set(self):
         block = job_blocks().get('features-full')
         self.assertIsNotNone(block, 'ci.yml has no features-full job')

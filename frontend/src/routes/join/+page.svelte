@@ -17,6 +17,8 @@
 	let password = $state('');
 	let repeated = $state('');
 	let busy = $state(false);
+	/** The server is busy with others who join; this page asks again by itself. */
+	let waiting = $state(false);
 	onMount(() => {
 		void initializeTheme(false);
 		try {
@@ -34,18 +36,26 @@
 		const target = invitation; busy = true; error = '';
 		try {
 			await checkCommunityForJoin(target.server);
-			const response = await fetch(`${target.server}/api/auth/register`, {
+			const ask = () => fetch(`${target.server}/api/auth/register`, {
 				method: 'POST', headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ username: username.trim(), handle: cleanHandle, password, inviteToken: target.token }),
 				redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(15000)
 			});
+			let response = await ask();
+			// A whole class at the same moment: the server takes them one after another.
+			for (let again = 0; response.status === 429 && again < 8; again++) {
+				waiting = true;
+				const seconds = Number((await response.json().catch(() => null))?.retryAfter) || 5;
+				await new Promise((resolve) => setTimeout(resolve, Math.min(seconds, 10) * 1000 + Math.random() * 2000));
+				response = await ask();
+			}
 			const result = await response.json();
 			if (!response.ok) throw new Error(result.error || $_('join_page.refused'));
 			useCommunityAccount(target.server, result as HostAccount);
 			password = ''; repeated = ''; invitation = null;
 			openCommunity(target.server);
 		} catch (e) { error = String(e).replace(/^Error: /, ''); }
-		finally { busy = false; }
+		finally { busy = false; waiting = false; }
 	}
 	async function signIn() {
 		if (!invitation || busy) return;
@@ -70,6 +80,7 @@
 				<label class="w-label" for="new-handle">{$_('login.field_handle')}</label><input class="w-field" id="new-handle" bind:value={handle} oninput={() => (handleTyped = true)} required minlength="2" maxlength="33" autocomplete="username" autocapitalize="none" spellcheck="false" />
 				<label class="w-label" for="new-password">{$_('login.auth.password_placeholder')}</label><input class="w-field" id="new-password" type="password" bind:value={password} required minlength="8" autocomplete="new-password" />
 				<label class="w-label" for="repeat-password">{$_('join_page.repeat_password')}</label><input class="w-field" id="repeat-password" type="password" bind:value={repeated} required minlength="8" autocomplete="new-password" />
+				{#if waiting}<p class="small" role="status">{$_('join_page.many_at_once')}</p>{/if}
 				<div class="actions"><button class="w-btn w-btn--primary" disabled={busy}>{busy ? $_('login.guest.joining') : $_('join_page.accept')}</button></div>
 			</form>
 			<p class="small">{$_('join_page.one_member')}</p>

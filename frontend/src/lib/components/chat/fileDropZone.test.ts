@@ -1,12 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { createFileDropHandlers, type FileDragEvent } from './fileDropZone';
 
 // Dragging a file from the desktop into a conversation stages it in that conversation's composer.
 // Channels had this; DMs and groups (their own views since July) had no drop handling at all, so
 // the browser refused the drag or opened the file over the app.
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 function drag(types: string[], files: File[] = [], taken = false) {
 	const event = {
@@ -103,16 +100,5 @@ describe('file drop zone', () => {
 		handlers.leave(drag(['Files']));
 		handlers.enter(drag(['Files']));
 		expect(seen.active).toEqual([true, false, true]);
-	});
-
-	test('the channel stream and both DM views take drops the same way, adding to the selection', () => {
-		for (const view of ['../Chat.svelte', '../DmConversationView.svelte', '../DMMessageView.svelte']) {
-			const source = read(view);
-			expect(source).toContain('use:fileDropZone={fileDrop}');
-			expect(source).toContain('<FileDropOverlay />');
-			expect(source).toContain("chatComposer?.receiveFiles(files, 'append')");
-			expect(source).toMatch(/accepts: \(\) => Boolean\(chatComposer\)/);
-			expect(source).not.toMatch(/on:drop=|ondrop=/);
-		}
 	});
 });

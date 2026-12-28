@@ -51,6 +51,8 @@ export interface StreamMarkOptions {
 	locale?: string | null;
 	words?: { today: string; yesterday: string };
 	groupWindowMs?: number;
+	/** Something else is drawn before this row, so it starts a new group. */
+	breakBefore?: (index: number) => boolean;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -136,7 +138,7 @@ export function computeStreamMarks(rows: readonly StreamRow[], options: StreamMa
 			mark.day = formatDayLabel(row.timestamp, now, options.locale, options.words);
 		}
 		mark.unread = Boolean(options.firstUnreadId) && row.id === options.firstUnreadId;
-		if (previousIndex >= 0 && !mark.day && !mark.unread && continues(rows[previousIndex], row, windowMs)) {
+		if (previousIndex >= 0 && !mark.day && !mark.unread && !options.breakBefore?.(index) && continues(rows[previousIndex], row, windowMs)) {
 			mark.groupedWithPrevious = true;
 			marks[previousIndex].groupedWithNext = true;
 		}

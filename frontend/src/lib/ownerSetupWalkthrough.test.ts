@@ -20,6 +20,7 @@ function rules(values: Record<string, string> = {}, state = 'ok'): ServerRules {
 }
 const part = (id: string, from = rules()): SetupPart => setupParts(from, 'owner').find((candidate) => candidate.id === id)!;
 const ALL = [
+	['community', []],
 	['admins', ['staff_peer_actions', 'channel_deletion', 'word_filters_for_admins', 'call_helper_machines']],
 	['moderators', ['report_handling']],
 	['guests', ['guest_access_opening', 'look_alike_names', 'guest_profile_images']],
@@ -30,7 +31,7 @@ const ALL = [
 ];
 
 describe('which parts there are', () => {
-	test('the owner of a new server gets seven; nobody else gets any', () => {
+	test('the owner of a new server gets eight; nobody else gets any', () => {
 		expect(setupParts(rules(), 'owner').map((shown) => [shown.id, shown.rules.map((rule) => rule.id)])).toEqual(ALL as never);
 		for (const role of ['admin', 'mod', 'moderator', 'member', 'guest', '', 'Owner']) expect(setupParts(rules(), role)).toEqual([]);
 	});
@@ -39,8 +40,8 @@ describe('which parts there are', () => {
 		const older = rules();
 		older.rules = older.rules.filter((rule) => !['ai_spaces_default', 'ai_space_marking', 'bot_blob_downloads', 'guest_access_opening'].includes(rule.id));
 		const shown = setupParts(older, 'owner');
-		expect(shown.map((candidate) => candidate.id)).toEqual(['admins', 'moderators', 'guests', 'rules', 'roles', 'recovery']);
-		expect(shown[2].rules.map((rule) => rule.id)).toEqual(['look_alike_names', 'guest_profile_images']);
+		expect(shown.map((candidate) => candidate.id)).toEqual(['community', 'admins', 'moderators', 'guests', 'rules', 'roles', 'recovery']);
+		expect(shown[3].rules.map((rule) => rule.id)).toEqual(['look_alike_names', 'guest_profile_images']);
 		const fixed = rules();
 		fixed.rules.find((rule) => rule.id === 'report_handling')!.youMayChange = false;
 		expect(setupParts(fixed, 'owner').some((candidate) => candidate.id === 'moderators')).toBe(false);

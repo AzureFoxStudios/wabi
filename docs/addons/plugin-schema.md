@@ -91,15 +91,10 @@ A frontend-only addon uses `"backend": null`. This is preferable to inventing a 
 
 ---
 
-## Dead parallel layer (A5 — archived 2026-08-01)
+## The older Node add-on layer
 
-Not canonical. Archived under `archive/addons-dead-node-layer/`:
-
-- `packages/*.wabip` / `*.wabi-plugin` (was `addons/packages/`)
-- `source/` Node-backend story (was `addons/source/`)
-- Any runtime install path that POSTs packages into the server
-
-See `archive/addons-dead-node-layer/README.md`.
+It was never part of the Rust server and was removed in December 2026. Its files (`*.wabip` packages and
+Node/TS sources) are in the Git history under `archive/addons-dead-node-layer/`.
 
 ---
 

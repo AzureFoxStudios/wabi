@@ -121,8 +121,6 @@ mod tests {
         tokio::fs::create_dir_all(&seg_dir).await.unwrap();
         tokio::fs::write(seg_dir.join("00000001.wseg"), b"some data").await.unwrap();
 
-        let data = b"some data";
-        let _hash = blake3::hash(data).to_hex().to_string();
 
         let wrong_entry = DataBackupEntry {
             relative_path: "streams/ch_test/events/00000001.wseg".into(),

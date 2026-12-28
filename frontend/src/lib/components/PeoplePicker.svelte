@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { users, serverMembers, currentUser } from '$lib/socket';
@@ -10,6 +11,8 @@
 	import ProfileName from './ProfileName.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import Icon from './ui/Icon.svelte';
+
+	const directoryKeys = directoryNavigation(true);
 
 	interface Props {
 		onselect: (person: User) => void;
@@ -30,17 +33,16 @@
 	<label class="w-field">
 		<Icon name="search" size={16} />
 		<input
-			bind:this={field}
+			bind:this={field} use:directoryKeys.field
 			type="search"
 			bind:value={search}
 			placeholder={$_('people_picker.search')}
 			aria-label={$_('people_picker.search')}
 			autocomplete="off"
 			spellcheck="false"
-			onkeydown={(event) => { if (event.key === 'Enter' && people.length === 1) { event.preventDefault(); onselect(people[0]); } }}
 		/>
 	</label>
-	<div class="people">
+	<div class="people" use:directoryKeys.list>
 		{#each people as person (getDmDirectoryKey(person))}
 			<button type="button" onclick={() => onselect(person)}>
 				<span class="stamp" style={$inkFor(person.color)}>
@@ -81,7 +83,7 @@
 		align-items: center;
 		gap: 10px;
 		width: 100%;
-		min-height: 40px;
+		min-height: 44px;
 		padding: 0 8px;
 		border: 0;
 		border-radius: var(--radius-md);

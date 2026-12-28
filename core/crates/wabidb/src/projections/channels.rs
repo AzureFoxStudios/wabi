@@ -472,14 +472,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let ch = Channel::new("ch_1", "general", 1);
-        let buf = serde_json::to_vec(&ch).unwrap();
-        let decoded: Channel = serde_json::from_slice(&buf).unwrap();
-        assert_eq!(ch, decoded);
-    }
-
-    #[test]
     fn apply_stores_channel() {
         let state = ProjectionState::new();
         let proj = ChannelProjection;

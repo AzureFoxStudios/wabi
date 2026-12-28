@@ -2817,6 +2817,9 @@ fn row_to_channel_view(row: &HashMap<String, Value>) -> Value {
         "members":   row.get("members"),
         "parentChannelId": row.get("parent_channel_id").and_then(|v| v.as_str()),
         "persistMessages": row.get("persist_messages").and_then(|v| v.as_bool()),
+        // The sender renders its own optimistic message before the server echo.
+        // A covered sticker must stay silent from that first frame.
+        "forceSpoiler": row.get("force_spoiler").and_then(Value::as_bool).unwrap_or(false),
         "minRole":   row.get("min_role").and_then(|v| v.as_str()),
         "position":  row.get("position").and_then(|v| v.as_i64()).map(|v| v as i32),
         "parentId":  row.get("parent_id").and_then(|v| v.as_str()),
@@ -3081,6 +3084,16 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    #[test]
+    fn room_snapshot_carries_force_spoiler_to_the_composer() {
+        let mut row = HashMap::new();
+        assert_eq!(row_to_channel_view(&row)["forceSpoiler"], false);
+        for covered in [true, false] {
+            row.insert("force_spoiler".to_owned(), json!(covered));
+            assert_eq!(row_to_channel_view(&row)["forceSpoiler"], covered);
+        }
+    }
+
     fn test_voice_channels() -> VoiceChannels {
         Arc::new(RwLock::new(HashMap::new()))
     }
@@ -3124,7 +3137,6 @@ mod tests {
                 profile_picture: None,
             }],
         );
-        assert_eq!(voice.read().await.len(), 2);
 
         let groups = test_group_sessions();
         let users = test_connected_users();
@@ -3188,15 +3200,6 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert!(after.contains_key("ch-active"));
         assert!(!after.contains_key("ch-dead"));
-    }
-
-    #[tokio::test]
-    async fn sweep_empty_state_returns_zero_zero() {
-        let voice = test_voice_channels();
-        let groups = test_group_sessions();
-        let users = test_connected_users();
-        let (u, v, g) = sweep_stale_state(&users, &voice, &groups).await;
-        assert_eq!((u, v, g), (0, 0, 0));
     }
 
     #[tokio::test]

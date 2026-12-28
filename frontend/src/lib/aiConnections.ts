@@ -81,12 +81,6 @@ async function send(origin: string, path: string, body: object, { token, proof }
 	return data as AiConnection;
 }
 
-/** A connection for one Project: one password step-up, then one request. */
-export async function createAiConnection(input: AiRequest & { channelId: string }, deps: AiSetupDeps, text: AiSetupText): Promise<AiConnection> {
-	const proven = await prove(input, deps, text);
-	return send(input.origin, '', { channelId: input.channelId, app: input.app, origin: input.origin }, proven, deps, text);
-}
-
 /**
  * A connection for the whole server, and then the rooms the owner chose for it. The one typed
  * password covers both. `rooms` is null when none were chosen or the connection is no longer

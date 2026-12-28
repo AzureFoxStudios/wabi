@@ -17,6 +17,8 @@ export type Ai = {
 	/** The name it was made with, when it has another one now. It goes on calling the AI. */
 	firstName: string | null;
 	kind: AiKind;
+	/** The account of a member's own computer: it passes work on and is no AI. */
+	computer: boolean;
 	project: { id: string; name: string } | null;
 	keeper: AiKeeper | null;
 	/** One for `server` and `project`; a member's own AI can have several. */
@@ -46,7 +48,7 @@ export function readAis(body: unknown): Ai[] | null {
 		if (typeof row.botUserId !== 'number' || !text(row.name) || !KINDS.includes(String(row.kind))) return null;
 		const keeper = fields(row.keeper), project = fields(row.project);
 		ais.push({
-			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind,
+			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind, computer: row.computer === true,
 			project: text(project.id) ? { id: String(project.id), name: text(project.name) ?? String(project.id) } : null,
 			keeper: typeof keeper.id === 'number' ? {
 				id: keeper.id, name: text(keeper.name) && revealHidden(String(keeper.name)),

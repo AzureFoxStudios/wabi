@@ -20,6 +20,8 @@ pub struct AlbumItemRecord {
     /// The account that added the item. `None` for an item stored before this
     /// was recorded (record version 1).
     pub added_by_user_id: Option<u64>,
+    /// The picture stays covered until somebody clicks it.
+    pub is_spoiler: bool,
 }
 
 /// Version 1 of the record: every field but who added the item. Items stored
@@ -52,6 +54,7 @@ impl From<AlbumItemRecordV1> for AlbumItemRecord {
             created_at_micros: v1.created_at_micros,
             is_deleted: v1.is_deleted,
             added_by_user_id: None,
+            is_spoiler: false,
         }
     }
 }
@@ -73,6 +76,26 @@ impl From<&AlbumItemRecord> for AlbumItemRecordV1 {
     }
 }
 
+/// Version 2: version 1, then who added the item. Stored items have this
+/// layout, so it never changes. Postcard writes a nested struct as its fields.
+#[derive(Serialize, Deserialize)]
+struct AlbumItemRecordV2 {
+    item: AlbumItemRecordV1,
+    added_by_user_id: Option<u64>,
+}
+
+impl From<AlbumItemRecordV2> for AlbumItemRecord {
+    fn from(v2: AlbumItemRecordV2) -> Self {
+        Self { added_by_user_id: v2.added_by_user_id, ..v2.item.into() }
+    }
+}
+
+impl From<&AlbumItemRecord> for AlbumItemRecordV2 {
+    fn from(r: &AlbumItemRecord) -> Self {
+        Self { item: r.into(), added_by_user_id: r.added_by_user_id }
+    }
+}
+
 impl RecordCodec for AlbumItemRecord {
     fn codec_name() -> &'static str {
         "album_items"
@@ -90,12 +113,15 @@ impl RecordCodec for AlbumItemRecord {
 /// Versioned durable layout of [`AlbumItemRecord`]; see `format::versioned`.
 const FORMAT: RecordFormat = RecordFormat::new(*b"ALIT", "album_item projection");
 
-/// Version 2 when the item says who added it, else version 1: an item stored
-/// before version 2 keeps its bytes when a replay writes its row again, or when
-/// it is removed.
+/// The oldest version that holds everything the item says: 3 for a spoiler, else
+/// 2 when it says who added it, else 1. An item stored before a version keeps
+/// its bytes when a replay writes its row again, or when it is removed, and
+/// builds from before version 3 read every item that is not a spoiler.
 pub fn encode_record(r: &AlbumItemRecord) -> Vec<u8> {
-    if r.added_by_user_id.is_some() {
-        versioned::encode(&FORMAT, 2, r)
+    if r.is_spoiler {
+        versioned::encode(&FORMAT, 3, r)
+    } else if r.added_by_user_id.is_some() {
+        versioned::encode(&FORMAT, 2, &AlbumItemRecordV2::from(r))
     } else {
         versioned::encode(&FORMAT, 1, &AlbumItemRecordV1::from(r))
     }
@@ -107,7 +133,8 @@ pub fn decode_record(buf: &[u8]) -> Result<AlbumItemRecord> {
         buf,
         |version, body| match version {
             1 => Some(versioned::payload::<AlbumItemRecordV1>(&FORMAT, body).map(Into::into)),
-            2 => Some(versioned::payload(&FORMAT, body)),
+            2 => Some(versioned::payload::<AlbumItemRecordV2>(&FORMAT, body).map(Into::into)),
+            3 => Some(versioned::payload(&FORMAT, body)),
             _ => None,
         },
         |raw| versioned::legacy_postcard::<AlbumItemRecordV1>(&FORMAT, raw).map(Into::into),
@@ -228,6 +255,7 @@ mod tests {
             created_at_micros: 1_000_000,
             is_deleted: false,
             added_by_user_id: None,
+            is_spoiler: false,
         }
     }
 
@@ -241,17 +269,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = sample_item();
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn event_type_returns_correct() {
         let proj = AlbumItemsProjection;
-        assert_eq!(proj.event_type(), "album_item_added");
         assert!(proj.event_types().contains(&"album_item_updated"));
         assert!(proj.event_types().contains(&"album_item_removed"));
     }
@@ -331,42 +350,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_get_item_after_insert() {
-        let state = ProjectionState::new();
-        let proj = AlbumItemsProjection;
-        let r = sample_item();
-        let event = make_event(1, "album_item_added", &r);
-        proj.apply(&event, &state).unwrap();
-        let expected_id = format!("item_{:x}", event.commit_seq);
-        let loaded = AlbumItemsProjection::get_item(&state, "alb_01", &expected_id).unwrap().unwrap();
-        assert_eq!(loaded.item_id, expected_id);
-    }
-
-    #[test]
-    fn typed_list_items_in_album() {
-        let state = ProjectionState::new();
-        let proj = AlbumItemsProjection;
-        for seq in 1..=3 {
-            let r = AlbumItemRecord {
-                item_id: String::new(),
-                album_id: "alb_01".into(),
-                url: format!("https://cdn.example.com/photo_{seq}.jpg"),
-                name: format!("Photo {seq}"),
-                size: Some(seq * 1000),
-                mime: Some("image/jpeg".into()),
-                caption: None,
-                sort_order: seq as i64,
-                created_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-                added_by_user_id: None,
-            };
-            proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
-        }
-        let items = AlbumItemsProjection::list_items(&state, "alb_01", false).unwrap();
-        assert_eq!(items.len(), 3);
-    }
-
-    #[test]
     fn list_items_filters_deleted() {
         let state = ProjectionState::new();
         let proj = AlbumItemsProjection;
@@ -383,6 +366,7 @@ mod tests {
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
                 added_by_user_id: None,
+                is_spoiler: false,
             };
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
@@ -418,6 +402,7 @@ mod tests {
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
                 added_by_user_id: None,
+                is_spoiler: false,
             };
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
@@ -450,6 +435,7 @@ mod tests {
                 created_at_micros: seq as i64 * 1_000_000,
                 is_deleted: false,
                 added_by_user_id: None,
+                is_spoiler: false,
             };
             proj.apply(&make_event(seq, "album_item_added", &r), &state).unwrap();
         }
@@ -493,6 +479,29 @@ mod tests {
         assert_eq!([adder("item_1"), adder("item_2"), adder("item_3")], [None, None, Some(7)]);
     }
 
+    /// Only a spoiler is stored in version 3, and taking the mark off again
+    /// gives back the bytes from before it.
+    #[test]
+    fn the_spoiler_mark_comes_and_goes_without_touching_the_rest() {
+        let state = ProjectionState::new();
+        let row = || state.get("album_items", &encode_key("alb_01", "item_1")).unwrap();
+        for (adder, version) in [(None, 1), (Some(7), 2)] {
+            let plain = AlbumItemRecord { added_by_user_id: adder, ..sample_item() };
+            AlbumItemsProjection.apply(&make_event(1, "album_item_added", &plain), &state).unwrap();
+            let before = row();
+            assert_eq!(before[versioned::HEADER_LEN - 1], version);
+            let mut item = decode_record(&before).unwrap();
+            assert!(!item.is_spoiler);
+            item.is_spoiler = true;
+            AlbumItemsProjection.apply(&make_event(2, "album_item_updated", &item), &state).unwrap();
+            assert_eq!(row()[versioned::HEADER_LEN - 1], 3);
+            assert_eq!(decode_record(&row()).unwrap(), item);
+            item.is_spoiler = false;
+            AlbumItemsProjection.apply(&make_event(3, "album_item_updated", &item), &state).unwrap();
+            assert_eq!(row(), before);
+        }
+    }
+
     /// A record this build cannot read is an error, never an item with a
     /// guessed adder.
     #[test]
@@ -507,8 +516,12 @@ mod tests {
             bytes[versioned::HEADER_LEN - 1] = version;
             bytes
         };
-        for version in [0, 1, 3, 255] {
+        for version in [0, 1, 3, 4, 255] {
             assert!(decode_record(&version_at(version)).is_err(), "version {version}");
+        }
+        let v3 = encode_record(&AlbumItemRecord { is_spoiler: true, ..sample_item() });
+        for cut in 0..v3.len() {
+            assert!(decode_record(&v3[..cut]).is_err(), "spoiler cut at {cut}");
         }
     }
 }

@@ -3,9 +3,13 @@
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
+	import { emojis } from '$lib/emoji-store';
+	import { isSticker, largeEmotes } from '$lib/emoteSize';
+	import { bundledSticker } from '$lib/stickers/catalog';
 	import { _, currentLocale } from '$lib/i18n';
 	import { translatorLanguageName } from './translatorLanguageName';
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
+	import StickerPlayer from './StickerPlayer.svelte';
 	import MessageFileContent from './MessageFileContent.svelte';
 	import MessageLinkEmbeds from './MessageLinkEmbeds.svelte';
 	import LongMessagePreview from './LongMessagePreview.svelte';
@@ -128,6 +132,11 @@
 		? isAlbumDeletedByNameSet($deletedAlbumNames, albumAnnouncement.name)
 		: false;
 
+	// An edit changes the words and not the type: after one, the words are what the message says.
+	$: sentAsEmote = message.type === 'emoji' && Boolean(message.emojiUrl)
+		&& (!messageText?.trim() || messageText.trim() === `:${message.emojiName}:`);
+	$: sticker = sentAsEmote && (Boolean(bundledSticker(message.emojiName, message.emojiUrl)) || isSticker(message.emojiName ?? '', $emojis));
+
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
 	$: firstObjectEntity = findFirstObjectEntity(message.entities ?? []);
@@ -147,7 +156,8 @@
 			if (!body) return;
 			const root = getComputedStyle(document.documentElement);
 			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
-			const limit = 22 * (Number.parseFloat(root.fontSize) || 16) * scale;
+			// A table is looked over at one glance, so it gets twice the room before it folds.
+			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
 		const observer = new ResizeObserver(measure);
@@ -419,13 +429,19 @@
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 			</div>
 		{/if}
-	{:else if message.type === 'emoji' && message.emojiUrl}
+	{:else if sentAsEmote && message.emojiUrl}
 		{#if contentOnDevice && !isWabiServerMediaUrl(message.emojiUrl)}
 			<RemoteMediaGate url={message.emojiUrl}>
-				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 			</RemoteMediaGate>
+		{:else if sticker && isWabiServerMediaUrl(message.emojiUrl)}
+			{#key JSON.stringify([message.clientMessageId || message.id, message.emojiName, message.emojiUrl, effectiveSpoiler])}
+				<StickerPlayer name={message.emojiName} address={message.emojiUrl} spoiled={effectiveSpoiler}
+					messageKey={JSON.stringify([currentChannel, message.userId, message.clientMessageId || message.id])}
+					timestamp={message.timestamp} />
+			{/key}
 		{:else}
-			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}
 	{:else if isLongReaderMessage && !showTranslation}
 	<!-- A translated long message shows as clamped plain text below; the Reader renders markdown. -->
@@ -437,11 +453,12 @@
 			keepOnDevice={contentOnDevice}
 		/>
 	{:else}
+		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded} use:measureLongText>
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" on:click={onHandleMarkdownContentClick}>
-				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
+			<div class="markdown-content" data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick}>
+				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html body}{/if}
 			</div>
 		</div>
 		{#if textCollapsible}

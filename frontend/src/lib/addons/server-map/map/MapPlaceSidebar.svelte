@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
+	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { brandName } from '$lib/branding';
 	import { placeRegistryLoading } from '$lib/placeRegistry';
 	import type { PlaceRecord } from '$lib/placeRegistry';
 	import { resolvePlaceAssetUrl } from '$lib/placeRegistry';
 
+	const places = directoryNavigation(true);
 	export let variant: 'compact' | 'full' | 'detached';
 	export let searchQuery: string;
 	export let loading: boolean;
@@ -44,7 +46,7 @@
 
 	<label class="search-field">
 		<span>{$_('mps.search_label')}</span>
-		<input type="text" value={searchQuery} on:input={(event) => dispatch('searchChange', (event.currentTarget as HTMLInputElement).value)} placeholder={$_('mps.search_placeholder')} />
+		<input use:places.field type="text" value={searchQuery} on:input={(event) => dispatch('searchChange', (event.currentTarget as HTMLInputElement).value)} placeholder={$_('mps.search_placeholder')} />
 	</label>
 
 	{#if canManagePlaces && variant !== 'compact'}
@@ -72,7 +74,7 @@
 			<div>{normalizedQuery ? $_('mps.no_match') : $_('mps.none_configured')}</div>
 		</div>
 	{:else}
-		<div class="place-list" role="list">
+		<div class="place-list" use:places.list role="list">
 			{#each visiblePlaces as place (place.id)}
 				{@const placePreviewUrl = getPlacePreviewUrl(place)}
 				<button type="button" class="place-item" class:active={activePlace?.id === place.id && editorMode === 'view'} on:click={() => dispatch('selectPlace', place)}>

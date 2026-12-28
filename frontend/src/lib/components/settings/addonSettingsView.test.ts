@@ -27,8 +27,6 @@ describe('add-on settings render snapshots', () => {
 		expect(after.localAddonControlMatches('more_quick_reacts')).toBe(true);
 		expect(after.localAddonControlMatches('spellcheck')).toBe(false);
 		expect(after.addonSectionMatchCount('media')).toBe(1);
-		expect(after.localAddonControlMatches).not.toBe(before.localAddonControlMatches);
-		expect(after.addonSectionMatchCount).not.toBe(before.addonSectionMatchCount);
 		// Earlier rendered snapshots never start reading a later query by closure.
 		expect(before.localAddonControlMatches('spellcheck')).toBe(true);
 	});

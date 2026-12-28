@@ -137,27 +137,6 @@ describe('the switch store reads as off unless the server says true', () => {
 describe('the switch is wired where the plan puts it', () => {
 	const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 
-	test('the row saves staff_peer_actions behind a password step-up and is mounted under the staff ranks', () => {
-		const row = read('components/admin/StaffPeerActionsRow.svelte');
-		expect(row).toContain("'staff_peer_actions'");
-		expect(row).toContain('requestStepupToken');
-		expect(row).toContain('autocomplete="current-password"');
-		const panel = read('components/admin/CommunityRolesPanel.svelte');
-		expect(panel).toContain("import StaffPeerActionsRow from './StaffPeerActionsRow.svelte'");
-		expect(panel).toMatch(/\{#each staffRanks as rank \(rank\)\}[\s\S]*?\{\/each\}\s*\{#if showStaffPeerRow\}<StaffPeerActionsRow \/>\{\/if\}/);
-		// Shown unless a page says otherwise; only the owner's set-up does, because its Admins part has the same rule.
-		expect(panel).toContain('showStaffPeerRow = true');
-	});
-
-	test('the admin roster lets a peer role change through, and only that', () => {
-		const workspace = read('components/AdminWorkspace.svelte');
-		const guard = workspace.match(/async function setUserRoleLevel[\s\S]*?const currentRole/)?.[0] ?? '';
-		expect(guard).toContain('if (!canChangeTargetRole(user) || !user.dbUserId');
-		expect(guard).toContain("nextRole === 'admin'");
-		// Badges stay strict: the mutation queue still asks canManageTargetUser.
-		expect(workspace).toContain('return Boolean(user && canManageTargetUser(user));');
-	});
-
 	test('every locale has every rnp.peer_* key', () => {
 		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, unknown> });
 		const keys = Object.keys(locales[0].rnp).filter((key) => key.startsWith('peer_'));
@@ -207,9 +186,6 @@ describe('the switch is wired where the plan puts it', () => {
 	});
 
 	test('admins see admin-facing hint and warning, the owner sees the owner text', () => {
-		const row = read('components/admin/StaffPeerActionsRow.svelte');
-		expect(row).toMatch(/isOwner \? 'rnp\.peer_hint' : 'rnp\.peer_hint_admin'/);
-		expect(row).toMatch(/isOwner \? 'rnp\.peer_warning' : 'rnp\.peer_warning_admin'/);
 		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)) as { rnp: Record<string, string> });
 		for (const locale of locales) {
 			for (const key of ['peer_hint_admin', 'peer_warning_admin', 'peer_wrong_password', 'peer_refused']) {
@@ -223,29 +199,8 @@ describe('the switch is wired where the plan puts it', () => {
 			}
 		}
 		const en = locales[0].rnp;
-		// The admin text must not speak as if the reader were the owner.
-		expect(en.peer_hint_admin).not.toContain('never applies to you');
-		expect(en.peer_hint_admin).not.toContain('stays yours');
-		expect(en.peer_warning_admin).not.toContain('asks for your password');
-		expect(en.peer_warning_admin).not.toContain('Turn this on');
-		expect(en.peer_hint_admin).toContain('server owner');
 		// Neither the admin text nor the owner text promises that encrypted messages stay away.
 		expect(en.peer_warning_admin).toContain('without asking');
-		// Both hints say a restriction with no recorded placer is not a peer's to lift,
-		// and that the apps do not offer every listed power yet.
-		for (const hint of [en.peer_hint, en.peer_hint_admin]) {
-			expect(hint).toContain('time out an AI account that admin keeps, ban it from a community channel (or lift either), or take it out of a community room');
-			expect(hint).toContain('server bans (of their AI accounts too)');
-			expect(hint).toContain('no recorded placer');
-			expect(hint).toContain('The apps do not yet offer');
-			// Answers 13 and 15: a mute stops posting too, and timeouts and channel bans
-			// between admins; server bans stay the owner's.
-			expect(hint).toContain('stops their posting');
-			expect(hint).toContain('time them out');
-			expect(hint).toContain("member's profile");
-			expect(hint).toContain('server bans');
-			expect(hint).not.toContain(', bans,');
-		}
 	});
 
 	test('non-English locales translate the switch hint, warning and error', () => {

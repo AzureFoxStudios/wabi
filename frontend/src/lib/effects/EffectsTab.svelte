@@ -9,10 +9,10 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
-	import { toHex } from '$lib/theme/roles';
 	import { saveThemeNow, saveThemeSoon } from '$lib/theme/themeRecord';
 	import { clearOwnBackground, currentTheme, sceneryChoice, themeStore } from '$lib/theme/themeStore';
 	import type { ThemeAmbientOverride } from '../../types/theme';
+	import { ambientValues, changeAmbient, chooseAmbient } from './ambientChoice';
 	import { effectsRegistry } from './registry';
 	import './built-in';
 	import { registerImportedEffect } from './importEffect';
@@ -26,9 +26,9 @@
 	};
 
 	let effects = $state(effectsRegistry.list());
-	const ambient = $derived($currentTheme.ambient);
 	const saved = $derived($themeStore.themeAmbient);
-	const effect = $derived(ambient?.effect ?? 'none');
+	const now = $derived(ambientValues($currentTheme));
+	const effect = $derived(now.effect);
 	/** The colors this background really draws with: a control that changes nothing is not shown. */
 	const palette = $derived.by(() => {
 		const chosen = effects.find((item) => item.id === effect);
@@ -37,32 +37,15 @@
 	});
 	const everywhere = $derived(Boolean(saved?.globalOverride));
 	const joker = $derived((saved?.state?.joker as JokerState | undefined) ?? 'title');
-	const hex = (value: string | undefined, fallback: string) => (value && toHex(value)) || fallback;
-	const now = $derived({
-		effect,
-		color: hex(ambient?.color, hex($currentTheme.colors.accentHex, '#d2a24c')),
-		color2: hex(ambient?.color2, '#006bb4'),
-		color3: hex(ambient?.color3, '#162325'),
-		intensity: ambient?.intensity ?? 0.3,
-		size: ambient?.size ?? 1,
-		speed: ambient?.speed ?? 1
-	});
 
 	const times = (value: number) => `${value.toFixed(1)}×`;
 
+	const save = () => saveThemeSoon(() => showToast($_('et.save_failed'), 'error'));
+
 	function change(patch: Partial<ThemeAmbientOverride>) {
-		themeStore.setThemeAmbient({
-			...now,
-			themeId: $currentTheme.id,
-			globalOverride: everywhere,
-			...patch,
-			// The old monitor is kept in the same record. "None" here means nothing drifts; the picture still moves.
-			state: { ...saved?.state, scenery: 'moving', ...patch.state }
-		});
+		changeAmbient(patch);
 		save();
 	}
-
-	const save = () => saveThemeSoon(() => showToast($_('et.save_failed'), 'error'));
 
 	function putBack() {
 		clearOwnBackground();
@@ -70,8 +53,8 @@
 	}
 
 	function choose(id: string) {
-		const start = effectsRegistry.get(id)?.defaultConfig;
-		change({ effect: id, ...(start ? { ...now, ...start, effect: id } : {}) });
+		chooseAmbient(id);
+		save();
 	}
 
 	function importEffect() {

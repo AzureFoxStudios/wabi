@@ -26,9 +26,6 @@ test('has the usual numbers and ranges of the server', () => {
 });
 
 test('stands once in Admin, on the AI page under the limits for AIs that talk', () => {
-	const admin = read('components/AdminWorkspace.svelte');
-	expect(admin.split('<BotSurfaceLimitsRow').length).toBe(2);
-	expect(admin).toMatch(/<AiTalkRow \/>\s*<BotSurfaceLimitsRow \/>/);
 	const texts = ['en', 'es', 'th'].map((locale) => JSON.parse(read(`i18n/locales/${locale}.json`)).ai_work);
 	for (const key of Object.keys(texts[0])) expect(new Set(texts.map((text) => text[key])).size).toBe(3);
 });

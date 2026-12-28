@@ -9,7 +9,7 @@
  * never touched; only what the browser is told to load.
  */
 import { planResume, resumeAt } from './mediaResume';
-import { isWaiting, linkEnd, plainUploadUrl, realUrl, uploadNameOf } from './uploadLinks';
+import { isSmallUrl, isWaiting, linkEnd, plainUploadUrl, realUrl, smallUrl, uploadNameOf } from './uploadLinks';
 import { currentServer, replacementUrl, serverOf, signUploadUrl, uploadLinks } from './uploadLinkStore';
 
 const ATTRIBUTES = ['src', 'poster', 'href', 'xlink:href', 'srcset', 'style'];
@@ -50,7 +50,7 @@ function fresh(address: string): string {
 	const server = serverOf(url);
 	if (!server || !uploadLinks.isStale(server, url)) return address;
 	const next = signUploadUrl(plainUploadUrl(url));
-	return linkEnd(next) === null ? address : next;
+	return linkEnd(next) === null ? address : isSmallUrl(url) ? smallUrl(next) : next;
 }
 
 export function startUploadKeeper(root: Document = document): () => void {

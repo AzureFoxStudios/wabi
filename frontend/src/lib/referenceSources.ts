@@ -7,6 +7,7 @@ import { get } from 'svelte/store';
 import { authSessionGeneration, getAuthToken } from './authSession';
 import { channels } from './channelStore';
 import { groupMembership } from './groupAccess';
+import { galleryRef } from './galleryRef';
 import { objectRefStore, registerObjectRef, slugify, unregisterObjectRef, type ObjectRefRecord } from './objectRefRegistry';
 import { getServerUrl } from './serverUrl';
 
@@ -63,9 +64,7 @@ async function readRoom(section: ObjectSection, channelId: string): Promise<Obje
 	try {
 		await gallery.loadGallery(channelId);
 		if (get(gallery.galleryErrorStore)) return null;
-		return get(gallery.galleryItemsStore).map((item) => ({
-			kind: 'gallery_work', id: item.id, slug: slugify(item.attachmentName), title: item.attachmentName, channelId, thumbUrl: item.attachmentUrl, updatedAt: item.uploadedAt
-		}));
+		return get(gallery.galleryItemsStore).map((item) => galleryRef(item, channelId));
 	} finally { gallery.dispose(); }
 }
 
@@ -116,13 +115,14 @@ export async function loadReferences(sections: readonly ReferenceSection[], onPr
 }
 
 /** Loaded project files with `query` in their name or path: names that begin with it first, then short paths. */
-export function searchCodeFiles(query: string, limit: number): CodeFile[] {
+export function searchCodeFiles(query: string, limit: number, wants: (path: string) => boolean = () => true): CodeFile[] {
 	sameScope();
 	const wanted = query.trim().toLowerCase();
 	const found: Array<CodeFile & { rank: number }> = [];
 	for (const channel of get(channels)) {
 		if (channel.type !== 'lore') continue;
 		for (const path of codeFiles.get(channel.id) ?? []) {
+			if (!wants(path)) continue;
 			const whole = path.toLowerCase(), name = whole.slice(whole.lastIndexOf('/') + 1);
 			const rank = name.startsWith(wanted) ? 0 : name.includes(wanted) ? 1 : whole.includes(wanted) ? 2 : `${channel.name.toLowerCase()}/${whole}`.includes(wanted) ? 3 : -1;
 			if (rank >= 0) found.push({ channelId: channel.id, project: channel.name, path, rank });

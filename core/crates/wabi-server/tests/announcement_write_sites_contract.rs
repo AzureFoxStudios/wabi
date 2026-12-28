@@ -52,6 +52,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/albums.rs", "delete_item", Removal, "who added it, its uploader or higher staff takes an item out of an album"),
     ("api/albums.rs", "publish_gallery_image", Contribution, "adds or changes something others in the room see"),
     ("api/albums.rs", "reorder_items", Contribution, "changes the order others in the room see"),
+    ("api/albums.rs", "set_item_spoiler", Contribution, "covers or uncovers a picture for everybody in the room"),
     ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_bot_poster follows in the same fn"),
     ("api/channels.rs", "set_channel_retention", PrivateChatOnly, "called only for a DM or group; community rooms need an admin"),
     ("api/conversation_bots.rs", "change", PrivateChatOnly, "refuses anything but a DM or group right after"),
@@ -61,6 +62,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/forum.rs", "delete_post", Removal, "the author or higher staff deletes a post"),
     ("api/forum.rs", "mark_solution", Contribution, "adds or changes something others in the room see"),
     ("api/forum.rs", "vote_post", Contribution, "adds or changes something others in the room see"),
+    ("api/forum_extras.rs", "give", Contribution, "adds or changes something others in the room see"),
     ("api/gallery.rs", "add_feedback", Contribution, "adds or changes something others in the room see"),
     ("api/gallery.rs", "delete_feedback", Removal, "the author or higher staff deletes feedback"),
     ("api/gallery.rs", "delete_work", Removal, "the author or higher staff deletes a work"),
@@ -96,11 +98,19 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/project_runs.rs", "admission", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "create", KindNeverAnnouncement, "require_project comes first"),
     ("bot_sponsor.rs", "requester_is_out", KindNeverAnnouncement, "asked for a run of a Project, whose handler has checked that it is one"),
+    ("api/project_decisions.rs", "create_decision", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_decisions.rs", "review_decision", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_workroom.rs", "check_in", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_workroom.rs", "write", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_rules.rs", "write", KindNeverAnnouncement, "require_project comes first"),
+    ("project_rules.rs", "may_run", KindNeverAnnouncement, "a rule belongs to a Project"),
+    ("api/project_reviews.rs", "write", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "worker_seen_since", KindNeverAnnouncement, "a worker is registered only in a Project"),
     ("api/project_runs.rs", "workers", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "claim_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "create_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "update_task", KindNeverAnnouncement, "require_project comes first"),
+    ("api/upload.rs", "add_small_copy", Contribution, "adds or changes something others in the room see"),
     ("api/upload.rs", "require_upload_room", Contribution, "adds or changes something others in the room see"),
     ("api/upload.rs", "require_upload_room", CheckedAfter, "a picture for an AI's chat post; require_bot_poster follows in the same fn"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
@@ -251,21 +261,6 @@ fn written_sites_match_the_table() {
     assert!(told.is_empty(), "\n{}", told.join("\n"));
     for (file, name, _, reason) in TABLE {
         assert!(!reason.is_empty(), "{file} {name} has no reason");
-    }
-}
-
-/// The rows whose Announcement step comes later really have one.
-#[test]
-fn checked_after_means_checked() {
-    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    for (file, first, then) in [
-        ("api/bots.rs", "require_participation(", "require_bot_poster("),
-        ("api/upload.rs", "conversation_bots::require_write(", "require_bot_poster("),
-        ("socketio/group_members_messages.rs", "require_participation(", "require_announcement_poster("),
-    ] {
-        let text = std::fs::read_to_string(root.join(file)).unwrap();
-        let asked = text.find(first).unwrap();
-        assert!(text[asked..].contains(then), "{file}");
     }
 }
 

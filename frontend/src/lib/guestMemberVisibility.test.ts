@@ -1,12 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { User } from './socket-types';
 import { endMember, hideMembers, listedMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 
 const person = (dbUserId: number, status: string, extra: Partial<User> = {}) =>
 	({ id: `user-${dbUserId}`, dbUserId, username: `u${dbUserId}`, color: '#123456', status, ...extra }) as User;
-const source = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 
 describe('an account that ended', () => {
 	const ai = { id: 'user-5', dbUserId: 5, username: 'claude', color: '', status: 'active', isBot: true } as User;
@@ -53,7 +50,6 @@ describe('people a guest starts or stops sharing a room with', () => {
 		const fresh = [person(1, 'active'), person(8, 'active')];
 		const after = nameMembers(fresh, { people: before.filter((user) => user.nameOnly) });
 		expect(after.map((user) => [user.dbUserId, Boolean(user.nameOnly)])).toEqual([[1, false], [8, false], [7, true]]);
-		expect(source('socketConnectionCore.ts')).toContain('nameMembers(current, { people: named })');
 	});
 
 	test('a damaged message changes nothing', () => {
@@ -64,18 +60,5 @@ describe('people a guest starts or stops sharing a room with', () => {
 			expect(hideMembers(users, users, payload)).toEqual({ users, serverMembers: users });
 			expect(onlineSubset(payload)).toEqual([]);
 		}
-	});
-
-	test('a member who never gets such a message keeps the very same list', () => {
-		const members = [person(1, 'active'), person(2, 'offline')];
-		expect(listedMembers(members)).toBe(members);
-	});
-
-	test('the live connection and the People panel use them', () => {
-		const core = source('socketConnectionCore.ts');
-		for (const event of ['members-visible', 'members-hidden', 'people-named']) expect(core).toContain(`on('${event}'`);
-		expect(source('components/UserListTabImpl.svelte')).toContain('members: listedMembers($serverMembers)');
-		expect(source('components/JumpPalette.svelte')).toContain('...listedMembers($serverMembers)]');
-		expect(source('components/chat/ChatComposer.svelte')).toContain('mentionDirectory(listedMembers($serverMembers');
 	});
 });

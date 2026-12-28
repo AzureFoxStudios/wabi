@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { stopPropagation } from 'svelte/legacy';
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
@@ -8,51 +7,48 @@
 	import { settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { get } from 'svelte/store';
-	import { channelMessages, channels, currentChannel, currentUser, editMessage, emojis, getDMOtherUser, sendMessage, sendTyping, userLookup, users, type Emoji, type Message, type MessageEntity, type User } from '$lib/socket';
+	import { channelMessages, channels, currentChannel, currentUser, editMessage, emojis, getDMOtherUser, sendMessage, sendTyping, userLookup, type Emoji, type Message, type MessageEntity, type User } from '$lib/socket';
 	import { isOwnMessage } from '$lib/userLookupStore';
 	import { pinChannel, unpinChannel } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { showToast } from '$lib/toast';
+	import { pasteTable } from '$lib/tablePaste';
 	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
-	import { getMatchingCommands, type Command } from '$lib/commands';
-	import { authSessionGeneration, getAuthToken } from '$lib/authSession';
-	import { getServerUrl } from '$lib/serverUrl';
+	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
+	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
+	import { getAuthToken } from '$lib/authSession';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
 	import { previewUnicodeEmojiConversion, unicodeEmojiSettingsStore } from '$lib/unicodeEmojis';
-	import { nextStandardShortcode, standardEmoji, suggestStandardEmoji } from '$lib/emojiShortcodes';
-	import { placeRegistry } from '$lib/placeStore';
+	import { emoteToken, scanShortcodes } from '$lib/emojiShortcodes';
 	import { loadPlaceRegistry, rebaseMessageEntitiesForText, reconcileMessageEntities, splitEntitiesForChunks } from '$lib/placeRegistry';
-	import { createDM, dmPanelSignal, getDMChannelIdForUser, serverMembers } from '$lib/socket';
+	import { createDM, dmPanelSignal, getDMChannelIdForUser } from '$lib/socket';
 	import { openFullMapTab } from '$lib/mapWorkspace';
 	import { openModelViewportSurface } from '$lib/modelViewportTab';
 	import { openReaderSurface } from '$lib/readerWorkspace';
 	import { pushLocalDirectionsCard } from '$lib/directionsAssist';
 	import AudioRecorder from '../AudioRecorder.svelte';
 	import CameraCapture from '../CameraCapture.svelte';
-	import CommandPalette from '../CommandPalette.svelte';
 	import { executeChatCommand } from './commandExecutor';
 	import EditReplyStatus from './EditReplyStatus.svelte';
 	import { buildDefaultUploadAlbumName, buildPreviewEntries, enforcePreviewBudget, formatFileMb, getMediaAlbumScope, isAlbumEligibleFile, revokePreviewUrl } from './fileHandlers';
 	import FileUploadPreview from './FileUploadPreview.svelte';
-	import MentionSuggestions from './MentionSuggestions.svelte';
-	import EmojiSuggestions from './EmojiSuggestions.svelte';
-	import { applyMentionToInput, computeMentionSuggestions, mentionDirectory, referenceSectionsNeeded } from './mentionSuggestions';
-	import { loadReferences } from '$lib/referenceSources';
-	import { loadSharedGamesForMentions } from '$lib/games/mentions';
-	import type { GameSelection } from '$lib/games/model';
+	import TextSuggestions from '../TextSuggestions.svelte';
+	import { chatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
+	import { placeComposerPicker } from '$lib/suggestions/placement';
+	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
+	import { mayGetSmallCopy } from './smallCopy';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
 	import type { MediaAlbumScopeType } from '$lib/api';
 	import type { FilePreview } from './fileHandlers';
-	import type { MentionSuggestion } from './types';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import Icon from '../ui/Icon.svelte';
 	import Menu from '../ui/Menu.svelte';
@@ -61,7 +57,7 @@ import type { MediaAlbum } from '$lib/api';
 	import type { MenuEntry } from '../context-menu/ContextMenu.svelte';
 	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
-	import { isPrivateConversationType, type PrivacyPolicy } from '$lib/privacy/privacyState';
+	import { isPrivateConversationType, privacyStateFor, type PrivacyPolicy } from '$lib/privacy/privacyState';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
@@ -148,25 +144,9 @@ import type { MediaAlbum } from '$lib/api';
 	let composerRoot: HTMLElement | null = $state(null);
 	/** The stream scroller's scrollbar width, added to the field's right margin. */
 	let streamScrollbar = $state(0);
-	let showCommandPalette = $state(false);
-	let commandPaletteSelectedIndex = $state(0);
-	let commandPalette: CommandPalette = $state();
-	let showMentionSuggestions = $state(false);
-	let mentionSuggestions: MentionSuggestion[] = $state([]);
-	let sharedGameMentions: GameSelection[] = $state([]);
-	let gameMentionsLoading = false;
-	let gameMentionsLoaded = false;
-	let gameMentionsScope = '';
-	function currentGameMentionsScope(): string {
-		const server = getServerUrl();
-		return `${server}|${$currentUser?.dbUserId || ''}|${authSessionGeneration(server)}`;
-	}
-	let mentionSelectedIndex = $state(0);
-	let mentionTokenStart = -1;
-	let mentionMenuContainer: HTMLElement | null = $state(null);
-	let showEmojiSuggestions = $state(false);
-	let emojiSuggestions: Emoji[] = $state([]);
-	let emojiSuggestionSelectedIndex = $state(0);
+	let suggestions = $state<TextSuggestions>();
+	/** The arrows were used on the list, so Enter means the marked row and not the typed line. */
+	let commandRowMarked = false;
 	let composerEntities: MessageEntity[] = $state(restoredDraft?.entities || []);
 	let previousComposerInput = restoredDraft?.text || '';
 	let selectedFiles: File[] = $state(restoredDraft?.files || []);
@@ -281,6 +261,8 @@ import type { MediaAlbum } from '$lib/api';
 		roomStatusWatch?.refresh();
 	}
 	const privacyInput = $derived(composerPrivacyInput({ channelType: roomType, encryptSend, hostStatus: e2eeStatus, ownStatus, hostGaveStatus }));
+	// Previews tell the server operator something about photos in an encrypted conversation: said before they are sent.
+	const photoPreviewNotice = $derived(privacyStateFor(privacyInput) === 'experimental-encryption' && selectedFiles.some(mayGetSmallCopy));
 	// A DM or group in the channel stream: on desktop the masthead's seal chip already says how
 	// long it is kept (ChatHeader), so the colophon does not say it again.
 	const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);
@@ -370,11 +352,10 @@ import type { MediaAlbum } from '$lib/api';
 			textareaElement?.focus();
 		});
 	});
-	export function handleCommandPaletteKeyDown(key: string): boolean { return commandPalette?.handleKeyDown(key) || false; }
 	// Files are sent with the send key or Enter, so staging them puts the cursor in the field: a
 	// caption can be typed and Enter sends. Not on phones, where focus would raise the keyboard.
 	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
-	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }
+	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; suggestions?.close(); textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
 		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
 	function syncComposerEntities() { composerEntities = reconcileMessageEntities(previousComposerInput, messageInput, composerEntities); previousComposerInput = messageInput; }
@@ -388,123 +369,61 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function autoResizeTextarea() { if (!textareaElement) return; textareaElement.style.height = 'auto'; textareaElement.style.height = `${Math.min(textareaElement.scrollHeight, composerMaxHeight())}px`; }
 	function handleInput() { autoResizeTextarea(); const now = Date.now(); if (now - lastTypingEmit >= TYPING_THROTTLE_MS) { sendTyping(true, effectiveChannel); lastTypingEmit = now; } if (typingTimeout) clearTimeout(typingTimeout); typingTimeout = setTimeout(() => sendTyping(false, effectiveChannel), 1000) as unknown as number; }
-	/** `:joy:` becomes 😂 as soon as it is finished, also in pasted text. */
-	function replaceStandardShortcodes(): void {
-		const before = messageInput;
-		let caret = textareaElement?.selectionStart ?? before.length;
-		for (let found = nextStandardShortcode(messageInput); found; found = nextStandardShortcode(messageInput)) {
-			const next = `${messageInput.slice(0, found.start)}${found.emoji}${messageInput.slice(found.end)}`;
-			composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
-			if (caret >= found.end) caret += found.emoji.length - (found.end - found.start);
-			else if (caret > found.start) caret = found.start + found.emoji.length;
-			messageInput = next;
-		}
-		if (messageInput === before) return;
-		previousComposerInput = messageInput;
-		if (textareaElement) {
+	function handleInputChange() {
+		if (!textareaElement) return;
+		messageInput = textareaElement.value;
+		syncComposerEntities();
+		// Apply only the completed names, from right to left, so offsets (including
+		// emoji represented by two UTF-16 units) still refer to the original draft.
+		const { edits } = scanShortcodes(messageInput);
+		if (edits.length) {
+			let caret = textareaElement.selectionStart;
+			for (const { start, end, emoji } of edits.reverse()) {
+				const next = messageInput.slice(0, start) + emoji + messageInput.slice(end);
+				composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
+				if (caret >= end) caret += emoji.length - (end - start);
+				else if (caret > start) caret = start + emoji.length;
+				messageInput = next;
+			}
+			previousComposerInput = messageInput;
 			textareaElement.value = messageInput;
 			textareaElement.setSelectionRange(caret, caret);
 		}
+		commandRowMarked = false;
+		suggestions?.update();
 	}
-	function handleInputChange() {
-		syncComposerEntities();
-		replaceStandardShortcodes();
-		if (gameMentionsScope !== currentGameMentionsScope()) {
-			sharedGameMentions = [];
-			gameMentionsLoaded = false;
+
+	function insertSuggestion(start: number, end: number, text: string, item?: Completion) {
+		if (!textareaElement || !operationCurrent()) return;
+		let caret = start + text.length;
+		if (item?.mention) {
+			const applied = applyMentionToInput(messageInput, composerEntities, item.mention, start, end);
+			messageInput = applied.input;
+			composerEntities = applied.entities;
+			caret = applied.cursor;
+		} else {
+			messageInput = messageInput.slice(0, start) + text + messageInput.slice(end);
+			syncComposerEntities();
 		}
-		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
-		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); const needed = referenceSectionsNeeded(messageInput.slice(0, caret)); if (needed.length) void loadReferences(needed, showLoadedReferences); }
-	}
-	/** More rooms have answered: the open list grows, and the chosen row stays chosen. */
-	function showLoadedReferences(): void {
-		if (!operationCurrent() || !textareaElement || document.activeElement !== textareaElement) return;
-		const caret = textareaElement.selectionStart ?? messageInput.length;
-		if (!referenceSectionsNeeded(messageInput.slice(0, caret)).length) return;
-		const result = computeMentionSuggestions(messageInput, caret, [], $currentUser?.id);
-		if (!result.show) return;
-		const chosen = showMentionSuggestions ? mentionSuggestions[mentionSelectedIndex]?.key : undefined;
-		mentionTokenStart = result.tokenStart;
-		mentionSuggestions = result.suggestions;
-		mentionSelectedIndex = Math.max(0, result.suggestions.findIndex((suggestion) => suggestion.key === chosen));
-		showMentionSuggestions = true;
-	}
-	async function loadGameMentionChoices(): Promise<void> {
-		if (gameMentionsLoading || gameMentionsLoaded) return;
-		gameMentionsLoading = true;
-		const scope = currentGameMentionsScope();
-		const games = await loadSharedGamesForMentions();
-		gameMentionsLoading = false;
-		if (!operationCurrent() || scope !== currentGameMentionsScope()) return;
-		gameMentionsScope = scope;
-		gameMentionsLoaded = true;
-		sharedGameMentions = games;
-		const caret = textareaElement?.selectionStart ?? messageInput.length;
-		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
-		if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; }
-	}
-	function updateEmojiSuggestions(caret: number): void {
-		const match = messageInput.slice(0, caret).match(/(^|\s):([\w+_-]*)$/);
-		if (!match) { showEmojiSuggestions = false; emojiSuggestions = []; return; }
-		const query = (match[2] || '').toLowerCase();
-		const standard = suggestStandardEmoji(query, 8) as unknown as Emoji[];
-		const custom = ($emojis as unknown as Emoji[]).filter((emoji) => (emoji.type || 'emoji') === 'emoji' && emoji.isCustom && !standardEmoji(emoji.name) && emoji.name.toLowerCase().startsWith(query));
-		emojiSuggestions = [...standard, ...custom].slice(0, 12);
-		emojiSuggestionSelectedIndex = 0;
-		showEmojiSuggestions = emojiSuggestions.length > 0;
-	}
-	async function applyEmojiSuggestion(index: number): Promise<void> {
-		const caret = textareaElement?.selectionStart ?? messageInput.length;
-		const match = messageInput.slice(0, caret).match(/(^|\s):([\w+_-]*)$/);
-		const emoji = emojiSuggestions[index];
-		if (!match || !emoji) return;
-		const start = caret - match[0].length + match[1].length;
-		const put = `${standardEmoji(emoji.name) ?? `:${emoji.name}:`} `;
-		const next = `${messageInput.slice(0, start)}${put}${messageInput.slice(caret)}`;
-		composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
-		messageInput = next;
 		previousComposerInput = messageInput;
-		showEmojiSuggestions = false;
-		await tick();
-		textareaElement?.focus();
-		textareaElement?.setSelectionRange(start + put.length, start + put.length);
-	}
-	async function applyMentionSuggestion(index: number) {
-		if (!textareaElement || index < 0 || index >= mentionSuggestions.length || mentionTokenStart < 0) return;
-		const caret = textareaElement.selectionStart ?? messageInput.length;
-		const chosen = mentionSuggestions[index];
-		const applied = applyMentionToInput(messageInput, composerEntities, chosen, mentionTokenStart, caret);
-		messageInput = applied.input;
-		composerEntities = applied.entities;
-		previousComposerInput = messageInput;
-		showMentionSuggestions = false;
-		mentionTokenStart = -1;
-		await tick();
-		textareaElement.focus();
-		textareaElement.setSelectionRange(applied.cursor, applied.cursor);
-		// The menu's row leads to the list it names.
-		if (chosen.kind === 'reference_menu') handleInputChange();
+		textareaElement.value = messageInput;
+		textareaElement.setSelectionRange(caret, caret);
+		commandRowMarked = false;
+		if (item?.runs) void handleSubmit();
 	}
 	function handleKeyDown(e: KeyboardEvent) {
-		if (showEmojiSuggestions) {
-			if (e.key === 'ArrowDown') { e.preventDefault(); emojiSuggestionSelectedIndex = (emojiSuggestionSelectedIndex + 1) % emojiSuggestions.length; return; }
-			if (e.key === 'ArrowUp') { e.preventDefault(); emojiSuggestionSelectedIndex = (emojiSuggestionSelectedIndex - 1 + emojiSuggestions.length) % emojiSuggestions.length; return; }
-			if (e.key === 'Tab') { e.preventDefault(); void applyEmojiSuggestion(emojiSuggestionSelectedIndex); return; }
-			if (e.key === 'Escape') { e.preventDefault(); showEmojiSuggestions = false; return; }
+		if (messageInput.startsWith('/') && !e.isComposing && e.keyCode !== 229) {
+			if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) commandRowMarked = true;
+			else if (e.key === 'Enter' && !e.shiftKey && !commandRowMarked && settingsCommandIsComplete(messageInput)) { e.preventDefault(); void handleSubmit(); return; }
 		}
-		if (showMentionSuggestions) {
-			if (e.key === 'ArrowDown') { e.preventDefault(); mentionSelectedIndex = (mentionSelectedIndex + 1) % mentionSuggestions.length; return; }
-			if (e.key === 'ArrowUp') { e.preventDefault(); mentionSelectedIndex = (mentionSelectedIndex - 1 + mentionSuggestions.length) % mentionSuggestions.length; return; }
-			if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); void applyMentionSuggestion(mentionSelectedIndex); return; }
-			if (e.key === 'Escape') { e.preventDefault(); showMentionSuggestions = false; return; }
-		}
-		if (showCommandPalette) { const handled = commandPalette?.handleKeyDown(e.key); if (handled) { e.preventDefault(); return; } }
+		if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || suggestions?.handleKey(e)) return;
 		if (e.key === 'ArrowUp' && !messageInput.trim() && !editingMessage) { e.preventDefault(); startEditingLastMessage(); }
-		else if (e.key === 'Escape') { e.preventDefault(); if (showCommandPalette) showCommandPalette = false; else if (editingMessage) cancelEdit(); }
+		else if (e.key === 'Escape') { e.preventDefault(); if (editingMessage) cancelEdit(); }
 		else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
 	}
-	function handleCommandSelect(command: Command) { messageInput = `/${command.name} `; resetComposerEntityState(); showCommandPalette = false; textareaElement?.focus(); }
 	async function handlePaste(e: ClipboardEvent) {
+		// First: Excel puts a picture of the cells beside them.
+		if (pasteTable(e)) return;
 		const items = e.clipboardData?.items;
 		if (!items) return;
 		const files: File[] = [];
@@ -516,12 +435,45 @@ import type { MediaAlbum } from '$lib/api';
 	function resolveOutgoingAttachmentCaption(): string | null { if (!gifCaptionerEnabled) return ''; const src = gifCaptionerDedicatedCaptionFieldEnabled ? gifCaptionInput : messageInput; return processAttachmentCaption(src, { maxLength: MAX_GIF_CAPTION_LENGTH, writeUpperCaseEnabled, unicodeEmojisEnabled, emojis: $emojis as unknown as Emoji[] }); }
 	function cancelEdit() { editingMessage = null; messageInput = ''; resetComposerEntityState(); if (textareaElement) textareaElement.style.height = 'auto'; }
 	function cancelReply() { replyingTo = null; }
-	function clearAfterSend() { messageInput = ''; resetComposerEntityState(); showMentionSuggestions = false; showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; textareaElement?.focus(); }
+	function clearAfterSend() { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; textareaElement?.focus(); }
+	function admitSend(): boolean {
+		if (sendCooldownUntil > Date.now()) {
+			sendCooldownMessage = SEND_COOLDOWN_WORDS;
+			return false;
+		}
+		const now = Date.now();
+		const burst = checkSendBurst(manualSendTimestamps, now, SEND_BURST_LIMIT, SEND_BURST_WINDOW_MS);
+		manualSendTimestamps = burst.updatedTimestamps;
+		if (!burst.allowed) {
+			sendCooldownUntil = now + SEND_BURST_COOLDOWN_MS;
+			sendCooldownMessage = SEND_COOLDOWN_WORDS;
+			if (sendCooldownTimer) clearTimeout(sendCooldownTimer);
+			sendCooldownTimer = setTimeout(() => {
+				sendCooldownUntil = 0;
+				sendCooldownMessage = '';
+				sendCooldownTimer = null;
+			}, SEND_BURST_COOLDOWN_MS);
+			return false;
+		}
+		return true;
+	}
 	async function handleSubmit() {
 		if (isSending || commandBusy || isUploading || !operationCurrent()) return;
 		const hasFiles = selectedFiles.length > 0;
 		const hasText = Boolean(messageInput.trim());
 		if (!hasFiles && !hasText) return;
+		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
+		const settingsCommand = readSettingsCommand(messageInput);
+		if (settingsCommand) {
+			suggestions?.close();
+			if (explainSettingsCommand(settingsCommand)) return;
+			// The field first, so that Settings keeps the focus it takes. An edit it was typed into is dropped unsaved.
+			editingMessage = null;
+			clearAfterSend();
+			try { await runSettingsCommand(settingsCommand); }
+			catch (error) { console.error('[Command] Settings command failed:', error); showToast($_('settings_cmd.failed'), 'error'); }
+			return;
+		}
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
 			return;
@@ -551,20 +503,7 @@ import type { MediaAlbum } from '$lib/api';
 			return;
 		}
 
-		const now = Date.now();
-		const burst = checkSendBurst(manualSendTimestamps, now, SEND_BURST_LIMIT, SEND_BURST_WINDOW_MS);
-		manualSendTimestamps = burst.updatedTimestamps;
-		if (!burst.allowed) {
-			sendCooldownUntil = now + SEND_BURST_COOLDOWN_MS;
-			sendCooldownMessage = SEND_COOLDOWN_WORDS;
-			if (sendCooldownTimer) clearTimeout(sendCooldownTimer);
-			sendCooldownTimer = setTimeout(() => {
-				sendCooldownUntil = 0;
-				sendCooldownMessage = '';
-				sendCooldownTimer = null;
-			}, SEND_BURST_COOLDOWN_MS);
-			return;
-		}
+		if (!admitSend()) return;
 
 		if (processed.text.startsWith('/')) {
 			const inputAtSubmit = messageInput;
@@ -667,7 +606,7 @@ import type { MediaAlbum } from '$lib/api';
 			if (result.reason) {
 				showToast(result.sent > 0 ? $_('chat_composer.sent_partial', { values: { sent: result.sent, total: payloads.length } }) : $_('chat_composer.message_not_sent'), 'error');
 			} else if (!messageInput) {
-				showMentionSuggestions = false; showMediaMenu = false; sendCooldownMessage = '';
+				suggestions?.close(); showMediaMenu = false; sendCooldownMessage = '';
 				sendTyping(false, draftChannel);
 				if (typingTimeout) clearTimeout(typingTimeout);
 				textareaElement?.focus();
@@ -709,7 +648,7 @@ import type { MediaAlbum } from '$lib/api';
 		});
 		if (!operationCurrent()) return;
 		if (result.reason) { showToast($_('chat_composer.gif_not_sent'), 'error'); return; }
-		showMentionSuggestions = false;
+		suggestions?.close();
 		showEmojiPicker = false;
 		showMediaMenu = false;
 		sendTyping(false, effectiveChannel);
@@ -718,25 +657,48 @@ import type { MediaAlbum } from '$lib/api';
 		textareaElement?.focus();
 		} finally { transaction.finish(); recheckRoomPrivacy(); }
 	}
+	// Stickers take the normal guarded send path, independent of text, files,
+	// and entities the user may still be drafting in this composer.
+	async function sendSticker(sticker: Emoji) {
+		if (editingMessage || isSending || commandBusy || isUploading || postingBlocked ||
+			!operationCurrent() || !draftChannel || !admitSend()) return;
+		const replyId = replyingTo?.id;
+		const spoiler = markAsSpoiler;
+		draftOwner.save(snapshotDraft());
+		const transaction = draftOwner.beginSend();
+		if (!transaction) return;
+		try {
+			const result = await sendComposerBatch({
+				payloads: [sticker], canContinue: operationCurrent,
+				send: item => sendChatMessage(draftChannel, ':' + item.name + ':', 'emoji', {
+					emojiUrl: item.url, emojiName: item.name, replyTo: replyId, isSpoiler: spoiler
+				}),
+				accepted: () => transaction.settle(draft => ({
+					...draft,
+					reply: draft.reply?.id === replyId ? null : draft.reply,
+					spoiler: !channelForceSpoiler && !draft.text && !draft.files.length && draft.spoiler === spoiler ? false : draft.spoiler
+				}))
+			});
+			if (!operationCurrent()) return;
+			if (result.reason) showToast($_('chat_composer.message_not_sent'), 'error');
+			else {
+				showEmojiPicker = false;
+				textareaElement?.focus({ preventScroll: true });
+			}
+		} finally { transaction.finish(); recheckRoomPrivacy(); }
+	}
 	function handleEmojiSelect(event: CustomEvent<{ emoji: Emoji }>) {
 		const { emoji } = event.detail;
-		showEmojiPicker = false;
 		showMediaMenu = false;
-		// Remember this emoji for the quick-reaction strip on every message,
-		// not just the current one (Discord-style recency, cap 12).
-		try {
-			addQuickReactionCustomEmojiId(emoji.id);
-		} catch {
-			// best-effort; recency memory must never block inserting the emoji
-		}
-		// A standard emoji goes in as itself, so everybody sees it, also where its picture is missing.
-		const token = (emoji.isCustom || emoji.type === 'sticker' ? undefined : standardEmoji(emoji.name)) ?? `:${emoji.name}:`;
-		const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput);
-		const next = needsSpace ? `${messageInput} ${token}` : `${messageInput}${token}`;
-		composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
-		messageInput = next;
-		previousComposerInput = messageInput;
-		textareaElement?.focus();
+		if (emoji.type === 'sticker') { void sendSticker(emoji); return; }
+		showEmojiPicker = false;
+		if (!textareaElement || !operationCurrent()) return;
+		addQuickReactionCustomEmojiId(emoji.id);
+		const { selectionStart, selectionEnd } = textareaElement;
+		const token = emoteToken(emoji);
+		const addSpace = token.startsWith(':') && /[\w:/]$/.test(messageInput.slice(0, selectionStart));
+		insertSuggestion(selectionStart, selectionEnd, (addSpace ? ' ' : '') + token);
+		textareaElement.focus({ preventScroll: true });
 	}
 	function clearFilePreviews(): void { videoCompressionController?.clearCompressionMetadata(filePreviews.map(i => i.file)); for (const item of filePreviews) revokePreviewUrl(item.preview); filePreviews = []; selectedFiles = []; createAlbumFromUpload = false; uploadAlbumName = ''; }
 	function applySelectedFiles(files: File[], mode: 'replace' | 'append'): void { if (mode === 'replace') { clearFilePreviews(); selectedFiles = files; filePreviews = buildPreviewEntries(files); } else { selectedFiles = [...selectedFiles, ...files]; filePreviews = [...filePreviews, ...buildPreviewEntries(files)]; } const b = enforcePreviewBudget(filePreviews, selectedFiles, MAX_FILE_PREVIEW_IMAGES); filePreviews = b.previews; selectedFiles = b.files; if (b.dropped > 0) showToast($_('chat_composer.pictures_left_out', { values: { max: MAX_FILE_PREVIEW_IMAGES, count: b.dropped } }), 'warning'); }
@@ -846,10 +808,18 @@ import type { MediaAlbum } from '$lib/api';
 	async function handleAudioSend(event: CustomEvent<Blob>) { const blob = event.detail; const ext = blob.type.includes('webm') ? 'weba' : 'm4a'; const file = new File([blob], `audio-${Date.now()}.${ext}`, { type: blob.type }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.audio_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showAudioRecorder = false; showMediaMenu = false; }
 	function ensureEmojiPickerLoaded(): void { if (EmojiPickerComponent || emojiPickerLoadPromise) return; emojiPickerLoadFailed = false; emojiPickerLoadPromise = import('../EmojiPicker.svelte').then(mod => { EmojiPickerComponent = mod.default; }).catch(err => { console.error('Failed to load EmojiPicker:', err); emojiPickerLoadFailed = true; }).finally(() => { emojiPickerLoadPromise = null; }); }
 	// The attach menu (ui/Menu) closes itself on an outside click, Esc or Tab.
-	function handleGlobalClick(event: MouseEvent) { const target = event.target as Node | null; if (target && emojiPickerContainer?.contains(target)) return; if (target && mentionMenuContainer?.contains(target)) return; showEmojiPicker = false; showMentionSuggestions = false;
-		// The inline :emoji suggestions and the /command list also close on a click anywhere except the text field or their own list; they used to stay open, with their buttons, after clicking off.
-		const inField = !!target && (textareaElement?.contains(target) || !!(target as Element).closest?.('.emoji-suggestions, .command-palette'));
-		if (!inField) { showEmojiSuggestions = false; showCommandPalette = false; } }
+	function handleGlobalClick(event: MouseEvent) {
+		// The clicked button can unmount (e.g. Done or Clear) before the click
+		// reaches document. Its original event path still includes this picker.
+		const path = event.composedPath();
+		if ((emojiPickerContainer && path.includes(emojiPickerContainer)) ||
+			(emojiPickerButton && path.includes(emojiPickerButton))) return;
+		showEmojiPicker = false;
+	}
+	function closeEmojiPicker() {
+		showEmojiPicker = false;
+		emojiPickerButton?.focus({ preventScroll: true });
+	}
 	onMount(() => {
 		// An already-issued handoff may settle between construction and mount.
 		const latestDraft = draftOwner.read();
@@ -933,11 +903,9 @@ import type { MediaAlbum } from '$lib/api';
 		<p class="composer__notice"><Icon name="info" size={14} /><span>{$_('chat.compose.announcement_staff_only')}</span></p>
 		{:else}
 		{#if showEmojiPicker}
-			<!-- Anchored inside the page (position: relative) as an overlay popover, like the
-				 mention suggestions, so opening it never pushes the message list. -->
-			<div class="emoji-picker-container" bind:this={emojiPickerContainer}>
+			<div class="emoji-picker-container" bind:this={emojiPickerContainer} popover="manual" {@attach placeComposerPicker}>
 				{#if EmojiPickerComponent}
-					<EmojiPickerComponent on:select={handleEmojiSelect} on:gif={handleGifSelect} on:close={() => (showEmojiPicker = false)} />
+					<EmojiPickerComponent reactionsOnly={!!editingMessage} on:select={handleEmojiSelect} on:gif={handleGifSelect} on:close={closeEmojiPicker} />
 				{:else if emojiPickerLoadFailed}
 					<div class="emoji-picker-loading error" role="alert">
 						<span>{$_('chat_composer.emoji_panel_failed')}</span>
@@ -948,10 +916,11 @@ import type { MediaAlbum } from '$lib/api';
 				{/if}
 			</div>
 		{/if}
-		{#if showMentionSuggestions && mentionSuggestions.length > 0}<MentionSuggestions suggestions={mentionSuggestions} selectedIndex={mentionSelectedIndex} bind:container={mentionMenuContainer} onApply={applyMentionSuggestion} />{/if}
-		{#if showEmojiSuggestions}<EmojiSuggestions suggestions={emojiSuggestions} selectedIndex={emojiSuggestionSelectedIndex} onApply={applyEmojiSuggestion} />{/if}
+		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : chatProviders}
+			includeGames={!editingMessage} replace={insertSuggestion} />
 		<EditReplyStatus {editingMessage} {replyingTo} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
 		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
+		{#if photoPreviewNotice && !isUploading}<p class="composer__notice" data-photo-preview-notice><Icon name="info" size={14} /><span>{$_('chat.compose.photo_preview_notice')}</span></p>{/if}
 		<div class="composer__sending" class:composer__sending--landing={$arrival.stage === 'landing'} style:height={$arrival.stage === 'landing' ? `${$arrival.height}px` : null} bind:this={sendingBox}>
 			{#if $arrival.views && $arrival.stage !== 'idle'}
 				{@const Pictures = $arrival.views.Row}
@@ -979,8 +948,7 @@ import type { MediaAlbum } from '$lib/api';
 		{#if unicodeEmojisEnabled && unicodeComposerPreviewTokens > 0 && unicodeComposerPreview !== messageInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.unicode_preview', { values: { text: unicodeComposerPreview } })}</div>{/if}
 		{#if gifCaptionerEnabled && gifCaptionerDedicatedCaptionFieldEnabled}<div class="gif-caption-draft-row"><input type="text" class="w-field gif-caption-draft-input" bind:value={gifCaptionInput} maxlength={MAX_GIF_CAPTION_LENGTH} placeholder={$_('chat_composer.gif_caption_placeholder')} aria-label={$_('chat_composer.gif_caption_label')} /><span class="gif-caption-draft-count" class:warn={gifCaptionDraftWarn}>{gifCaptionDraftLength} / {MAX_GIF_CAPTION_LENGTH}</span></div>{#if unicodeEmojisEnabled && unicodeGifCaptionPreviewTokens > 0 && unicodeGifCaptionPreview !== gifCaptionInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.gif_caption_preview', { values: { text: unicodeGifCaptionPreview } })}</div>{/if}{/if}
 		<div class="composer__field" data-toast-anchor>
-			<CommandPalette bind:this={commandPalette} bind:input={messageInput} bind:isVisible={showCommandPalette} bind:selectedIndex={commandPaletteSelectedIndex} onSelect={handleCommandSelect} />
-			<textarea class="composer__input" bind:this={textareaElement} bind:value={messageInput} onpaste={handlePaste} oninput={() => { handleInput(); handleInputChange(); }} onkeydown={handleKeyDown} onfocus={() => { isTextareaFocused = true; composerVisible = true; recheckRoomPrivacy(); }} onblur={() => { isTextareaFocused = false; }} placeholder={fieldLabel} aria-label={fieldLabel} aria-describedby={showColophon && newlineHintShown ? hintId : undefined} maxlength={composerInputMaxLength} spellcheck={composerSpellcheckEnabled} enterkeyhint="send" rows="1"></textarea>
+			<textarea class="composer__input" bind:this={textareaElement} bind:value={messageInput} onpaste={handlePaste} oninput={event => { handleInput(); if (!(event instanceof InputEvent && event.isComposing)) handleInputChange(); }} oncompositionend={handleInputChange} onkeydown={handleKeyDown} onfocus={() => { isTextareaFocused = true; composerVisible = true; recheckRoomPrivacy(); }} onblur={() => { isTextareaFocused = false; }} placeholder={fieldLabel} aria-label={fieldLabel} aria-describedby={showColophon && newlineHintShown ? hintId : undefined} maxlength={composerInputMaxLength} spellcheck={composerSpellcheckEnabled} enterkeyhint="send" rows="1"></textarea>
 			{#if composerCharCounterEnabled && composerCharCounterVisible}<span class="composer__counter" class:composer__counter--warn={composerCharCounterWarn}>{composerCharCount} / {composerInputMaxLength}</span>{/if}
 			<div class="composer__tools">
 				<Tooltip text={$_('chat.compose.attach')}>

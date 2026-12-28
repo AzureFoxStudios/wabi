@@ -10,6 +10,7 @@
 		dueDateMillis: number | null; assigneeUserId: number | null; updatedAtMicros: number; isArchived: boolean;
 		revision?: number; blockedReason?: string | null;
 		decision?: { question: string; fallback: string; deadlineMillis: number | null } | null;
+		stillWaitingOn?: string[];
 	};
 	let { tasks, history = [], nameOf, onOpen, now = Date.now() }: {
 		tasks: MapTask[]; history?: MapTask[]; nameOf: (id: number | undefined) => string; onOpen: (taskId: string) => void; now?: number;
@@ -36,7 +37,7 @@
 	const reached = $derived(Math.max(0, STAGES.findIndex((stage) => stage.id === here)) / (STAGES.length - 1));
 
 	const next = $derived(
-		[...live.filter((task) => task.status === 'in_progress' || task.status === 'todo')].sort((a, b) =>
+		[...live.filter((task) => (task.status === 'in_progress' || task.status === 'todo') && !task.stillWaitingOn?.length)].sort((a, b) =>
 			(a.status === 'in_progress' ? 0 : 1) - (b.status === 'in_progress' ? 0 : 1)
 			|| (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9)
 			|| (a.dueDateMillis ?? Infinity) - (b.dueDateMillis ?? Infinity)

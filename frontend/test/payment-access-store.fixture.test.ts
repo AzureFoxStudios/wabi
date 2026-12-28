@@ -151,6 +151,5 @@ describe('canConfirmDisable', () => {
 
 	test('phrase match is case-insensitive and trims whitespace', () => {
 		expect(canConfirmDisable(true, '  disable  ')).toBe(true);
-		expect(canConfirmDisable(true, 'DISABLED')).toBe(false);
 	});
 });

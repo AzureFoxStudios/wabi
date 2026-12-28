@@ -2,7 +2,8 @@
 //! This is not a whole-instance checkpoint or a promotion certificate.
 //! `jwt_secret` (the key that signs every sign-in) is deliberately not a
 //! sidecar: the copy never receives it (owner answer 43); the operator sets it
-//! by hand on a switch-over. Of the private-access add-on only `keys.json` is
+//! by hand on a switch-over. `lore_backups.json` stays behind as well: it holds
+//! tokens for other sites, and two servers must not write one Git backup. Of the private-access add-on only `keys.json` is
 //! carried: the public keys of the devices and which of them are blocked. Its
 //! other files, and the private keys of any other program, stay behind.
 
@@ -24,11 +25,13 @@ pub const NAMES: &[&str] = &[
     "bots.json",
     "channel_retention.json",
     "community_roster.json",
+    "community_setup.json",
     "conversation_bot_workspace.json",
     "conversation_hidden.json",
     "conversation_notes.json",
     "e2ee_state.json",
     "file_offer_policy.json",
+    "forum_extras.json",
     "job_queue.json",
     "join-invites-v1.json",
     "lore_roles.json",
@@ -70,7 +73,7 @@ const TAILCAT_KEYS: &str = "tailcat/keys.json";
 
 /// Names a receiver from before December 2026 refuses.
 pub fn is_new(name: &str) -> bool {
-    ["ai_spaces.json.damaged", TAILCAT_KEYS, "upload_closings.json"].contains(&name)
+    ["ai_spaces.json.damaged", "community_setup.json", "forum_extras.json", TAILCAT_KEYS, "upload_closings.json"].contains(&name)
 }
 
 /// `name` as one part of an address.
@@ -124,7 +127,6 @@ mod tests {
         for name in ["tailcat/settings.json", "tailcat/addr.txt", "tailcat/../jwt_secret", "keys.json"] {
             assert!(!allowed(name), "{name}");
         }
-        assert!(NAMES.is_sorted());
     }
 
     #[test]

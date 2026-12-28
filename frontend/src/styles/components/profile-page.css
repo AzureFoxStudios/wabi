@@ -518,7 +518,7 @@ a.pp-head__link:hover {
 	width: 100%;
 	padding: 10px 9px;
 	overflow: hidden;
-	aspect-ratio: 3 / 4;
+	aspect-ratio: 2 / 3;
 	border: 0;
 	border-radius: var(--radius-md);
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pp-cover-ink) 16%, transparent), 0 3px 8px color-mix(in srgb, var(--pp-shade) 26%, transparent);
@@ -538,7 +538,12 @@ a.pp-head__link:hover {
 	outline: 3px solid var(--w-accent);
 	outline-offset: 2px;
 }
+/* The real cover has the title on it; the words stay for whoever cannot see the picture. */
+.pp-cover--art .pp-cover__title {
+	opacity: 0;
+}
 .pp-cover__title {
+	position: relative;
 	display: -webkit-box;
 	overflow: hidden;
 	-webkit-box-orient: vertical;
@@ -593,6 +598,195 @@ a.pp-head__link:hover {
 }
 .pp-shelf ~ .pp-quiet {
 	margin-top: 10px;
+}
+
+/* ---- picking games ---- */
+.pp-pick {
+	position: relative;
+}
+.pp-pick__off {
+	position: absolute;
+	inset: 5px 5px auto auto;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: var(--pp-cover-ink);
+	box-shadow: 0 1px 4px color-mix(in srgb, var(--pp-shade) 48%, transparent);
+	color: var(--pp-cover-deep);
+	cursor: pointer;
+}
+.pp-pick__off:is(:hover, :focus-visible) {
+	background: var(--w-danger);
+	color: var(--w-danger-ink, var(--pp-cover-ink));
+}
+.pp-pick__head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.pp-pick__head > p {
+	flex: 1;
+}
+.pp-pick__join {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font: var(--w-t-label-sm);
+	cursor: pointer;
+}
+:is(.pp-pick__join, .pp-haves) small {
+	display: block;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+:is(.pp-pick__better, .pp-steam) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin: 10px 0 0;
+	padding: 8px 12px;
+	border-radius: var(--radius-md);
+	background: var(--w-bg2);
+	font: var(--w-t-ui);
+}
+.pp-steam p {
+	flex: 1 1 200px;
+	margin: 0;
+}
+.pp-shelf ~ .gfind {
+	margin-top: 12px;
+}
+.pp-pick__most {
+	margin-top: 14px;
+}
+:is(.pp-pick__most, .pp-haves) h5 {
+	margin: 0 0 6px;
+	font: var(--w-t-label);
+}
+.gfind ~ .pp-quiet {
+	margin-top: 10px;
+}
+
+/* ---- badges and achievements ---- */
+.pp-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.pp-badges li {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 5px 12px 5px 9px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--w-pill);
+	background: var(--w-bg2);
+	font: var(--w-t-label-sm);
+}
+.pp-badges li > span {
+	font-size: 17px;
+	line-height: 1;
+}
+.pp-badges + .pp-feats {
+	margin-top: 14px;
+}
+.pp-feats {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+	gap: 12px 16px;
+}
+.pp-feats li {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+}
+.pp-feats li > div {
+	flex: 1;
+	min-width: 0;
+}
+.pp-feats strong {
+	display: block;
+	font: var(--w-t-label);
+	overflow-wrap: anywhere;
+}
+.pp-feats p {
+	margin: 1px 0;
+	font: var(--w-t-small);
+	overflow-wrap: anywhere;
+}
+.pp-feats small {
+	display: block;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.pp-feats--edit {
+	margin-bottom: 4px;
+}
+.pp-mark {
+	display: grid;
+	flex: none;
+	place-items: center;
+	overflow: hidden;
+	border-radius: var(--radius-md);
+	background: var(--w-raise);
+	color: var(--w-sig);
+}
+.pp-mark img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.pp-haves {
+	margin-top: 4px;
+}
+.pp-haves ul {
+	display: grid;
+	gap: 4px;
+	max-height: 320px;
+	overflow-y: auto;
+}
+.pp-haves li button {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 6px 10px 6px 6px;
+	border: var(--w-bw) solid transparent;
+	border-radius: var(--radius-md);
+	background: none;
+	color: var(--w-text);
+	text-align: left;
+	cursor: pointer;
+}
+.pp-haves li button > span:not(.pp-mark) {
+	flex: 1;
+	min-width: 0;
+}
+.pp-haves strong {
+	display: block;
+	font: var(--w-t-label-sm);
+}
+.pp-haves li button:hover:not(:disabled) {
+	background: var(--w-raise);
+}
+.pp-haves li button[aria-pressed='true'] {
+	border-color: var(--w-ok);
+	background: color-mix(in srgb, var(--w-ok) 12%, var(--w-bg));
+}
+.pp-haves li button[aria-pressed='true'] > svg {
+	color: var(--w-ok);
+}
+.pp-haves li button:disabled {
+	opacity: 0.5;
+	cursor: default;
 }
 
 /* ---- the invitation to make a page ---- */
@@ -701,6 +895,10 @@ a.pp-head__link:hover {
 	display: grid;
 	grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr);
 	gap: 12px;
+}
+.pp-pair > .pp-field {
+	align-content: start;
+	margin: 0;
 }
 .pp-dress {
 	display: grid;
@@ -970,6 +1168,12 @@ a.pp-head__link:hover {
 	}
 }
 @media (pointer: coarse) {
+	/* A finger needs more than the disc shows. */
+	.pp-pick__off::after {
+		content: '';
+		position: absolute;
+		inset: -10px;
+	}
 	.pp-links a,
 	.pp-words--pick button,
 	.pp-link {

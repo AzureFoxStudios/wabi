@@ -8,11 +8,15 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-	import { askMyAi, groupMyAis, loadMyAis, type MyAi, type MyAiAnswer, type MyAisView } from '$lib/myAi';
+	import { AI_APPS, aiAppName, type AiApp } from '$lib/aiConnections';
+	import { askMyAi, groupMyAis, loadMyAis, readConnection, suggestedAiName, type MyAi, type MyAiAnswer, type MyAisView } from '$lib/myAi';
 	import { myAiProblem } from '$lib/myAiProblem';
 	import { activeServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
+	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
+	import AiLimitsPanel from '../admin/AiLimitsPanel.svelte';
 	import Icon from '../ui/Icon.svelte';
+	import Segmented from '../ui/Segmented.svelte';
 	import MyAiCard from './MyAiCard.svelte';
 	import MyAiLog from './MyAiLog.svelte';
 
@@ -20,7 +24,10 @@
 	let list = $state.raw<MyAisView | null>(null);
 	let reading = $state(false);
 	let sending = $state(false);
-	let name = $state('');
+	const APPS: AiApp[] = [...AI_APPS.map((entry) => entry.id), 'other'];
+	let app = $state<AiApp>('claude');
+	/** null: the suggested name. What the member types stays. */
+	let typed = $state<string | null>(null);
 	let purpose = $state('');
 	let note = $state<{ text: string; error: boolean } | null>(null);
 	let news = $state<HTMLElement | null>(null);
@@ -30,6 +37,9 @@
 	/** Changes only with the server or the account, not with every profile update. */
 	const realm = $derived(JSON.stringify([$activeServerUrl, me]));
 	const groups = $derived(list?.view === 'ready' ? groupMyAis(list.ais) : null);
+	const name = $derived(typed ?? suggestedAiName($currentUser?.username ?? '', app, list?.view === 'ready' ? list.ais.map((ai) => ai.username) : []));
+	/** The server lets the owner go without asking themselves. */
+	const mayConnectComputer = $derived(Boolean(groups?.kept.length) || $currentUser?.highestRole === 'owner');
 	const date = (micros: number) => new Date(micros / 1000).toLocaleDateString($currentLocale || undefined, { dateStyle: 'medium' });
 
 	/**
@@ -62,7 +72,7 @@
 		list = found;
 		reading = false;
 	}
-	function clear(): void { epoch += 1; list = null; reading = false; sending = false; note = null; name = ''; purpose = ''; }
+	function clear(): void { epoch += 1; list = null; reading = false; sending = false; note = null; typed = null; purpose = ''; }
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
 	onMount(() => onAuthSessionCleared((server) => {
 		// Another saved server is none of this page's business.
@@ -88,7 +98,7 @@
 		note = null;
 		const answer = await work.send('request', { username: wanted, note: purpose.trim() });
 		if (!answer) return;
-		if (answer.kind === 'ok') { name = ''; purpose = ''; }
+		if (answer.kind === 'ok') { typed = null; purpose = ''; }
 		await load();
 		if (!work.here()) return;
 		sending = false;
@@ -96,6 +106,25 @@
 		await tick();
 		// The form may be gone: keep the focus where the news is.
 		if (answer.kind === 'ok') news?.focus();
+	}
+
+	/** Makes the computer's account and its address; its own card then shows what to do. */
+	async function connectComputer(): Promise<void> {
+		if (sending) return;
+		// Over the desktop app's private tunnel the address is this computer's own; no program could use it.
+		if (isCurrentTailcatProxy()) { note = { text: $_('pai.err_tunnel'), error: true }; return; }
+		const work = scope();
+		sending = true;
+		note = null;
+		const answer = await work.send('computer', { origin: new URL(work.server || location.origin, location.origin).origin });
+		if (!answer) return;
+		await load();
+		if (!work.here()) return;
+		sending = false;
+		const made = answer.kind === 'ok' && readConnection(answer.data);
+		note = made ? { text: $_('my_ai.computer_ready'), error: false } : { text: myAiProblem($_, answer.kind === 'ok' ? { kind: 'unsure' } : answer), error: true };
+		await tick();
+		news?.focus();
 	}
 
 	/** The section goes away with the request, so the focus moves to the news. */
@@ -149,6 +178,20 @@
 			<MyAiCard {ai} {me} allPaused={list.allPaused} aisMayTalk={list.aisMayTalk} startOpen={groups.kept.length === 1} {scope} reload={load} />
 		{/each}
 
+		{#if groups.kept.length || groups.computer || mayConnectComputer}
+			<section class="settings-block" aria-labelledby="{uid}-computer">
+				<h3 class="settings-block__title" id="{uid}-computer">{$_('my_ai.computer_title')}</h3>
+				<p class="settings-block__hint">{$_('my_ai.computer_hint')}</p>
+				{#if !groups.computer}
+					<div class="act"><button type="button" class="w-btn" class:w-btn--primary={groups.kept.length > 0} aria-disabled={sending} onclick={() => void connectComputer()}>{$_('my_ai.computer_connect')}</button></div>
+				{/if}
+			</section>
+		{/if}
+		{#if groups.computer}
+			<MyAiCard ai={groups.computer} {me} allPaused={list.allPaused} aisMayTalk={list.aisMayTalk} startOpen={true} {scope} reload={load} />
+			<AiLimitsPanel />
+		{/if}
+
 		{#if groups.open}
 			{@const open = groups.open}
 			<section class="settings-block" aria-labelledby="{uid}-open">
@@ -169,9 +212,13 @@
 				<h3 class="settings-block__title" id="{uid}-ask">{$_(groups.kept.length ? 'my_ai.ask_more' : 'my_ai.ask_title')}</h3>
 				<p class="settings-block__hint">{$_('my_ai.ask_hint')}</p>
 				<form onsubmit={ask}>
+					<div class="which">
+						<p id="{uid}-which" class="w-label">{$_('my_ai.app_pick')}</p>
+						<Segmented mode="pressed" labelledby="{uid}-which" options={APPS.map((entry) => ({ value: entry, label: entry === 'other' ? $_('my_ai.app_other') : aiAppName(entry) }))} bind:value={app} />
+					</div>
 					<div>
 						<label class="w-label" for="{uid}-name">{$_('my_ai.name')}</label>
-						<input class="w-field" id="{uid}-name" bind:value={name} required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{uid}-name-hint" />
+						<input class="w-field" id="{uid}-name" value={name} oninput={(event) => (typed = event.currentTarget.value)} required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{uid}-name-hint" />
 						<p id="{uid}-name-hint">{$_('my_ai.name_hint')}</p>
 					</div>
 					<div>
@@ -223,12 +270,15 @@
 	form { display: grid; gap: 16px; max-width: 30rem; margin-top: 16px; }
 	.my-ai form p { margin-top: 6px; }
 	form .w-field { width: 100%; box-sizing: border-box; }
-	form button { justify-self: start; }
+	form > button { justify-self: start; }
+	.my-ai form .w-label { margin: 0 0 6px; }
 	summary { list-style: none; }
 	.over { display: grid; margin: 0; padding: 0; list-style: none; }
 	.over li { display: grid; gap: 4px; min-width: 0; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.over strong { font: var(--w-t-label); overflow-wrap: anywhere; }
 	@media (max-width: 640px) {
-		form button { justify-self: stretch; }
+		form > button { justify-self: stretch; }
+		.which > :global(.w-seg) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.which > :global(.w-seg > button) { height: 44px; }
 	}
 </style>

@@ -5,6 +5,7 @@
 	exact words of §9.2.
 -->
 <script lang="ts">
+	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, createGroup } from '$lib/socket';
 	import { listedMembers } from '$lib/guestMemberVisibility';
@@ -18,6 +19,8 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import Icon from './ui/Icon.svelte';
 	import { presenceLabelKey, presenceOf, stampInitial } from './userPopoutModel';
+
+	const directoryKeys = directoryNavigation();
 
 	let { isOpen = $bindable(false), onCreated }: { isOpen?: boolean; onCreated?: (channel: Channel) => void } = $props();
 
@@ -157,7 +160,7 @@
 			{/if}
 			<div class="w-field w-field--chrome cg-search">
 				<Icon name="search" size={16} />
-				<input type="search" bind:value={searchQuery} placeholder={$_('cgm.search')} aria-label={$_('cgm.search')} disabled={pending} autocomplete="off" />
+				<input use:directoryKeys.field type="search" bind:value={searchQuery} placeholder={$_('cgm.search')} aria-label={$_('cgm.search')} disabled={pending} autocomplete="off" />
 			</div>
 		</div>
 
@@ -174,7 +177,7 @@
 				</p>
 			</div>
 		{:else}
-			<ul class="cg-list" aria-label={$_('payment_access.registered')}>
+			<ul class="cg-list" use:directoryKeys.list aria-label={$_('payment_access.registered')}>
 				{#each filteredUsers as user (getDmDirectoryKey(user))}
 					{@const presence = presenceOf(user.status)}
 					<li>

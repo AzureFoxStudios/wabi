@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { _ } from '$lib/i18n';
 	import { openGames } from '$lib/games/navigation';
 	import { createEventDispatcher } from 'svelte';
@@ -35,6 +36,8 @@
 	import ProfileName from './ProfileName.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { livePresenceForUser } from '$lib/dmPresentation';
+
+	const directoryKeys = directoryNavigation();
 	type ConversationAction = {
 		id: 'voice' | 'video' | 'remove';
 		label: string;
@@ -693,12 +696,12 @@
 					</div>
 					<label class="w-field w-field--chrome dm-find">
 						<Icon name="user" size={16} />
-						<input type="search" bind:value={searchQuery} placeholder={$_('dm.find_person')} aria-label={$_('dm.find_person_to_message')} autocomplete="off" spellcheck="false" />
+						<input use:directoryKeys.field type="search" bind:value={searchQuery} placeholder={$_('dm.find_person')} aria-label={$_('dm.find_person_to_message')} autocomplete="off" spellcheck="false" />
 					</label>
 					{#if createDmError}
 						<p class="dm-new-error" role="alert"><Icon name="alert" size={14} />{createDmError}</p>
 					{/if}
-					<div class="dm-new-list">
+					<div class="dm-new-list" use:directoryKeys.list>
 						{#each filteredUsers as user (getDmDirectoryKey(user))}
 							<button type="button" class="dm-new-user" style={$inkFor(user.roleColor || user.color)} disabled={creatingDmKey === getDmDirectoryKey(user)} aria-busy={creatingDmKey === getDmDirectoryKey(user)} on:click={() => startDMWith(user)}>
 								{#if user.profilePicture}

@@ -166,13 +166,69 @@ small.md-subtext strong {
 	border-color: var(--w-line-strong);
 }
 
-/* emotes inline with the text */
-.markdown-content .emote {
+/* tables: hairlines, as in the prose style, in a box of their own that scrolls sideways. The table
+   shrinks to its longest words first, and a column of sentences keeps a width that can be read. */
+.markdown-content .md-table {
+	display: block;
+	max-width: 100%;
+	margin: 6px 0;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+}
+.markdown-content .md-table:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+.markdown-content table {
+	border-collapse: collapse;
+	font: inherit;
+}
+/* Written as HTML, a table has no box. */
+.markdown-content :not(.md-table) > table,
+.markdown-content > table {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+}
+.markdown-content :is(th, td) {
+	max-width: 24em;
+	padding: 6px 16px 6px 0;
+	border-bottom: var(--w-bw) solid var(--w-line);
+	font-size: 0.94em;
+	text-align: start;
+	vertical-align: top;
+	white-space: normal;
+	word-break: normal;
+	overflow-wrap: break-word;
+}
+.markdown-content :is(th, td):last-child {
+	padding-right: 0;
+}
+.markdown-content th {
+	border-bottom-color: var(--w-line-strong);
+	font-weight: 700;
+}
+.markdown-content :is(th, td).md-end {
+	text-align: end;
+}
+.markdown-content :is(th, td).md-center {
+	text-align: center;
+}
+.markdown-content :is(th, td).md-words {
+	min-width: 11em;
+}
+
+/* Uploaded emotes stand in the line like a letter, in chat and wherever else a message is drawn
+   (wiki, journal, Reader), so they come before the rules that make a picture a block of its own. */
+:root img:is(.emote, .emoji-inline) {
 	display: inline-block;
 	width: auto;
-	height: 1.5em;
-	max-width: 128px;
-	max-height: 128px;
-	margin: 0 0.1em;
-	vertical-align: middle;
+	max-width: 100%;
+	height: 1.2em;
+	margin: 0 0.05em;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	object-fit: contain;
+	vertical-align: -0.2em;
 }

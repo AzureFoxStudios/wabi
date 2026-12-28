@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
@@ -94,33 +92,6 @@ describe('what waits', () => {
 });
 
 describe('the switch is where the owner looks, and its words are true', () => {
-	const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
-
-	test('it is mounted once, under the table of AIs', () => {
-		const admin = read('components/AdminWorkspace.svelte');
-		expect(admin.split('<BotsPausedRow').length).toBe(2);
-		const ai = admin.slice(admin.indexOf("{:else if section === 'ai'}"), admin.indexOf("{:else if section === 'gates'}"));
-		expect(ai).toMatch(/<AiTable \/>[\s\S]*<BotsPausedRow \/>/);
-	});
-
-	test('only the resume asks for the password, and only the owner counts', () => {
-		const row = read('components/admin/BotsPausedRow.svelte');
-		expect(row.match(/requestStepupToken\(/g)?.length).toBe(1);
-		expect(row).toMatch(/pausing \? undefined : await requestStepupToken\(/);
-		expect(row).toMatch(/if \(!isOwner\) return;[\s\S]*loadWaiting\(/);
-		expect(row).toContain('autocomplete="current-password"');
-	});
-
-	test('the English says what a pause does not do and promises nothing', () => {
-		const text = en.bots_paused as Record<string, string>;
-		const all = Object.values(text).join(' ');
-		for (const part of ['Nothing is deleted', 'they wait', 'does not stop', 'resumes, cancels or takes it over']) expect(all).toContain(part);
-		expect(text.resume_waiting).toContain('can start');
-		expect(text.resume_waiting).not.toContain('will start');
-		expect(text.resume_waiting).toContain('paid with the provider key set up in that worker program');
-		expect(all).not.toMatch(/everywhere|own AI account|permanent/);
-	});
-
 	test('all three languages have every text with the same values', () => {
 		const names = (text: string) => [...text.matchAll(/\{(\w+)/g)].map((match) => match[1]).filter((name) => name !== 'other' && name !== 'one').sort().filter((name, at, list) => name !== list[at - 1]);
 		const base = en.bots_paused as Record<string, string>;

@@ -1,4 +1,5 @@
-//! Who put an item in an album is remembered, and may take it out again.
+//! Who put an item in an album is remembered, and may take it out again or
+//! cover it as a spoiler.
 //! Nobody else gains anything by it, and the file itself is left alone. All
 //! accounts, rooms and files are made up.
 #[path = "fixtures/private_chat_server.rs"]
@@ -127,6 +128,83 @@ async fn who_added_somebody_elses_picture_can_take_it_out_again() {
     album.refused(server.ben, &theirs).await;
 }
 
+impl Album {
+    async fn cover(&self, who: u64, item: &str, spoiler: bool) -> (StatusCode, Value) {
+        self.server.call("PUT", &format!("{}/{item}/spoiler", self.items()), who, json!({"spoiler": spoiler})).await
+    }
+
+    fn written(&self) -> u64 {
+        self.server.state.wdb.engine().projection_state().applied_commit_seq()
+    }
+}
+
+#[tokio::test]
+async fn one_picture_can_be_a_spoiler_and_everybody_is_told() {
+    let album = Album::start(ChannelKind::Planning).await;
+    let server = &album.server;
+    let body = json!({"attachmentUrl": "/uploads/anna.png", "attachmentName": "the ending", "caption": "who did it", "spoiler": true});
+    let (status, answer) = server.call("POST", &album.items(), server.ben, body).await;
+    assert_eq!((status, &answer["item"]["spoiler"]), (StatusCode::OK, &json!(true)), "{answer}");
+    let plain = album.add(server.anna, "anna.png").await;
+    assert_eq!(plain["spoiler"], false, "nothing is a spoiler unless somebody says so");
+    let later = plain["id"].as_str().unwrap();
+
+    // Marked afterwards: nothing else about the picture changes, its place included.
+    let (status, answer) = album.cover(server.anna, later, true).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let mut expected = plain.clone();
+    expected["spoiler"] = json!(true);
+    assert_eq!(answer["item"], expected);
+    let written = album.written();
+    assert_eq!(album.cover(server.anna, later, true).await.0, StatusCode::OK);
+    assert_eq!(album.written(), written, "covered already: nothing to store");
+
+    let again = server.after_a_crash().await;
+    for server in [server, &again] {
+        // In the list, and in the previews of the list of albums.
+        for (path, at) in [(album.items(), "/items"), (format!("/albums?scopeType=channel&scopeId={}", album.room), "/albums/0/preview_items")] {
+            let (_, listed) = server.get(&path, server.guest).await;
+            let marks: Vec<_> = listed.pointer(at).unwrap().as_array().unwrap().iter().map(|item| item["spoiler"].clone()).collect();
+            assert_eq!(marks, [json!(true), json!(true)], "{listed}");
+        }
+    }
+    assert_eq!(album.cover(server.anna, later, false).await.1["item"], plain);
+    // Arranging stores the items again: the mark stays on the right one.
+    let ids: Vec<String> = album.listed().await.into_iter().rev().collect();
+    let (status, arranged) = album.arrange(server.owner, &ids).await;
+    assert_eq!(status, StatusCode::OK, "{arranged}");
+    let marks: Vec<_> = arranged["items"].as_array().unwrap().iter().map(|item| item["spoiler"].clone()).collect();
+    assert_eq!(marks, [json!(false), json!(true)]);
+}
+
+/// The same people as for taking it out: it hides somebody's picture, or shows it.
+#[tokio::test]
+async fn who_may_take_a_picture_out_may_cover_it_and_nobody_else() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let item = album.added(server.ben, "anna.png").await;
+    let before = album.written();
+    for who in [server.outsider, server.guest, server.bot] {
+        assert_eq!(album.cover(who, &item, true).await.0, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(album.written(), before, "a refusal wrote something");
+    for (spoiler, who) in [(true, server.ben), (false, server.anna), (true, server.owner), (false, server.admin)] {
+        let (status, answer) = album.cover(who, &item, spoiler).await;
+        assert_eq!((status, &answer["item"]["spoiler"]), (StatusCode::OK, &json!(spoiler)), "{answer}");
+        assert_eq!(answer["item"]["added_by"], json!(server.ben), "it still says who added it");
+    }
+    // Staff do not reach what the owner uploaded, whoever added it.
+    server.state.upload_registry
+        .record("owner.png", "owner.png", None, Some(server.owner as i64), UploadKind::Attachment, 10).await.unwrap();
+    let owners = album.added(server.ben, "owner.png").await;
+    assert_eq!(album.cover(server.admin, &owners, true).await.0, StatusCode::FORBIDDEN);
+    // What is not there, or not any more.
+    assert_eq!(album.cover(server.ben, "item_ffffff", true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(album.take_out(server.ben, &item).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(album.cover(server.ben, &item, true).await.0, StatusCode::NOT_FOUND);
+    assert!(!album.listed().await.contains(&item), "covering brought it back");
+}
+
 /// Adding does not lift staff over the rank rule, nor lower them under it.
 #[tokio::test]
 async fn staff_are_still_measured_against_the_uploader() {
@@ -237,7 +315,7 @@ async fn the_adder_is_shown_with_the_item_and_nowhere_else() {
     fields.sort_unstable();
     assert_eq!(fields, [
         "added_by", "album_id", "attachment_mime", "attachment_name", "attachment_size", "attachment_url",
-        "caption", "created_at", "id", "sort_order", "uploaded_by",
+        "caption", "created_at", "id", "sort_order", "spoiler", "uploaded_by",
     ]);
     let albums = format!("/albums?scopeType=channel&scopeId={}", album.room);
     for path in [albums.clone(), format!("/albums/{}", album.id)] {

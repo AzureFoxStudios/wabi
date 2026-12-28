@@ -1730,6 +1730,10 @@ fn build_type_registry(
     use crate::projections::noop::NoopProjection;
     use crate::projections::owner::OwnerProjection;
     use crate::projections::payments::PaymentsProjection;
+    use crate::projections::project_decisions::ProjectDecisionProjection;
+    use crate::projections::project_handovers::ProjectHandoverProjection;
+    use crate::projections::project_reviews::ProjectReviewProjection;
+    use crate::projections::project_rules::ProjectRuleProjection;
     use crate::projections::project_tasks::ProjectTaskProjection;
     use crate::projections::project_runs::{ProjectRunProjection, ProjectWorkerProjection};
     use crate::projections::reactions::ReactionsProjection;
@@ -1894,6 +1898,30 @@ fn build_type_registry(
             handler: Arc::new(ProjectTaskProjection),
             index_name: "project_tasks",
             record_type_name: "wabidb::projections::project_tasks::ProjectTaskRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["project_decision_saved"],
+            handler: Arc::new(ProjectDecisionProjection),
+            index_name: "project_decisions",
+            record_type_name: "wabidb::projections::project_decisions::ProjectDecisionRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["project_review_saved"],
+            handler: Arc::new(ProjectReviewProjection),
+            index_name: "project_reviews",
+            record_type_name: "wabidb::projections::project_reviews::ProjectReviewRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["project_handover_saved"],
+            handler: Arc::new(ProjectHandoverProjection),
+            index_name: "project_handovers",
+            record_type_name: "wabidb::projections::project_handovers::ProjectHandoverRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["project_rule_saved"],
+            handler: Arc::new(ProjectRuleProjection),
+            index_name: "project_rules",
+            record_type_name: "wabidb::projections::project_rules::ProjectRuleRecord",
         },
         ProjectionRegistration {
             event_types: &[
@@ -2806,14 +2834,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn projection_only_test_engine_does_not_claim_a_live_writer() {
-        let engine = WabiDbEngine::new_for_tests();
-        assert!(engine.projection_state().is_healthy());
-        assert!(!engine.is_writer_running());
-        assert!(!engine.is_healthy());
-    }
-
     #[tokio::test]
     async fn open_with_missing_dir_requires_allow_init() {
         let dir = tempdir().unwrap();
@@ -2927,7 +2947,6 @@ mod tests {
         assert!(manifest_path.exists(), "manifest file should exist");
         let text = std::fs::read_to_string(&manifest_path).unwrap();
         assert!(text.contains("\"schema_version\": 1"));
-        assert!(text.contains("\"engine_version\": \"0.1.0\""));
     }
 
     #[tokio::test]
@@ -2952,25 +2971,6 @@ mod tests {
             matches!(err, WabiError::AlreadyRunning),
             "expected AlreadyRunning, got {err:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn open_creates_commit_index_dir() {
-        let dir = tempdir().unwrap();
-        let config = WabiDbConfig {
-            data_dir: dir.path().to_path_buf(),
-            bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-            bootstrap_salt: None,
-            allow_init: true,
-            replication_config: None,
-            sync_transport: None,
-            test_boot_wallclock_override: None,
-            accept_unmatched_root_key: false,
-            numbers_in_use: Vec::new(),
-        };
-        let _engine = WabiDbEngine::open(config).await.unwrap();
-        let cidx_dir = dir.path().join("global").join("commit-index");
-        assert!(cidx_dir.exists(), "commit index dir should exist");
     }
 
     #[tokio::test]

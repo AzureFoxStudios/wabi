@@ -11,7 +11,7 @@
 	import { botRoomLabel } from '$lib/botRoomList';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { confirmAction, promptPassword } from '$lib/confirm';
-	import { myAiState, readConnection, readConnections, readMyAiLog, readMyAiRooms, WAKE_ROWS, type MyAi, type MyAiAnswer, type MyAiConnection, type MyAiRoom, type MyAiRooms, type Wake } from '$lib/myAi';
+	import { computerLine, likelyApp, myAiState, readConnection, readConnections, readMyAiLog, readMyAiRooms, WAKE_ROWS, type MyAi, type MyAiAnswer, type MyAiConnection, type MyAiRoom, type MyAiRooms, type Wake } from '$lib/myAi';
 	import { myAiProblem } from '$lib/myAiProblem';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
 	import Icon from '../ui/Icon.svelte';
@@ -46,7 +46,9 @@
 
 	let connections = $state.raw<MyAiConnection[] | null>(null);
 	let connectionsProblem = $state<'part_failed' | 'part_old' | null>(null);
-	let app = $state<AiApp>('claude');
+	/** The member's own computer has one program, and nobody calls it in chat. */
+	const computer = $derived(ai.computer);
+	let app = $state<AiApp>(untrack(() => (ai.computer ? 'other' : likelyApp(ai.username))));
 	let addressField = $state<HTMLInputElement | null>(null);
 
 	let rooms = $state.raw<MyAiRooms | null>(null);
@@ -59,9 +61,9 @@
 	const bot = $derived(ai.botUserId as number);
 	const status = $derived(myAiState(ai, allPaused));
 	const works = $derived(status === 'on');
-	const shownApp = (id: string) => (id === 'other' ? $_('my_ai.app_other') : aiAppName(id));
+	const shownApp = (id: string) => (computer ? $_('my_ai.computer_program') : id === 'other' ? $_('my_ai.app_other') : aiAppName(id));
 	const connection = $derived(connections?.find((entry) => entry.app === app) ?? null);
-	const line = $derived(connection ? serverSetupLine(connection.app, connection.url) : '');
+	const line = $derived(!connection ? '' : computer ? computerLine(connection.url) : serverSetupLine(connection.app, connection.url, ai.username));
 	const inRooms = $derived(rooms?.open.filter((room) => room.here).length ?? 0);
 	const found = $derived.by(() => {
 		const wanted = search.trim().replace(/^#/, '').toLowerCase();
@@ -321,7 +323,7 @@
 		{/if}
 
 		<div class="part" role="group" aria-labelledby="{uid}-app-title">
-			<h4 id="{uid}-app-title" tabindex="-1">{$_('my_ai.app_title')}</h4>
+			<h4 id="{uid}-app-title" tabindex="-1">{$_(computer ? 'my_ai.computer_program' : 'my_ai.app_title')}</h4>
 			{#if connectionsProblem}{@render problemLine(connectionsProblem, loadConnections)}
 			{:else if !connections}<p role="status">{$_('my_ai.log_loading')}</p>
 			{:else}
@@ -335,30 +337,31 @@
 							</li>
 						{/each}
 					</ul>
-				{:else}<p>{say('app_none')}</p>{/if}
+				{:else}<p>{say(computer ? 'computer_none' : 'app_none')}</p>{/if}
 				<p>{ai.lastUsedAt ? say('used', { date: new Date(ai.lastUsedAt / 1000).toLocaleString($currentLocale || undefined, { dateStyle: 'medium', timeStyle: 'short' }) }) : $_('my_ai.not_used')}</p>
 
 				{#if works || connections.length}
-					<div class="pick">
+					{#if !computer}<div class="pick">
 						<p id="{uid}-pick" class="w-label">{$_('my_ai.app_pick')}</p>
 						<Segmented mode="pressed" labelledby="{uid}-pick" options={APPS.map((entry) => ({ value: entry, label: shownApp(entry) }))} bind:value={app} onchange={() => { note = null; }} />
-					</div>
+					</div>{/if}
 					{#if connection}
 						<details open={!connection.signedIn.length}>
-						<summary class="w-disclosure" id="{uid}-steps"><Icon name="chevRight" size={16} />{say('app_steps', { app: shownApp(app) })}</summary>
+						<summary class="w-disclosure" id="{uid}-steps"><Icon name="chevRight" size={16} />{computer ? $_('my_ai.computer_steps') : say('app_steps', { app: shownApp(app) })}</summary>
 						{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: shownApp(app) } })}</p>{/if}
 						<ol aria-labelledby="{uid}-steps">
+							{#if computer}<li>{$_('my_ai.step_computer_needs')}</li>{/if}
 							<li>
-								{$_(`my_ai.step_${app}`)}
+								{$_(computer ? 'my_ai.step_computer' : `my_ai.step_${app}`)}
 								<div class="address">
 									<input class="w-field" type="text" readonly value={line} bind:this={addressField} aria-label={say('app_address', { app: shownApp(app) })} onfocus={(event) => event.currentTarget.select()} />
 									<button type="button" class="w-btn" onclick={() => void copy()}>{$_('my_ai.copy')}</button>
 								</div>
 							</li>
-							<li>{$_('my_ai.step_allow')}</li>
+							<li>{$_(computer ? 'my_ai.step_computer_allow' : 'my_ai.step_allow')}</li>
 							<li>{$_('my_ai.step_back')}</li>
 						</ol>
-						<p>{$_('my_ai.app_safe')} {$_('my_ai.app_again')}</p>
+						<p>{$_(computer ? 'my_ai.computer_safe' : 'my_ai.app_safe')} {$_('my_ai.app_again')}</p>
 						</details>
 					{:else if !works}<p>{$_('my_ai.app_stopped')}</p>
 					{:else}
@@ -372,7 +375,7 @@
 		{#if status !== 'off'}
 		<div class="part" role="group" aria-labelledby="{uid}-rooms-title">
 			<h4 id="{uid}-rooms-title">{$_('my_ai.rooms_title')}</h4>
-			<p id="{uid}-rooms-hint">{$_('my_ai.rooms_hint')}</p>
+			<p id="{uid}-rooms-hint">{$_(computer ? 'my_ai.computer_rooms' : 'my_ai.rooms_hint')}</p>
 			{#if roomsProblem}{@render problemLine(roomsProblem, loadRooms)}
 			{:else if !rooms}<p role="status">{$_('my_ai.log_loading')}</p>
 			{:else}
@@ -401,6 +404,7 @@
 			{@render news('rooms')}
 		</div>
 
+		{#if !computer}
 		<div class="part" role="group" aria-labelledby="{uid}-wake-title">
 			<h4 id="{uid}-wake-title">{$_('my_ai.wake_title')}</h4>
 			<p>{say('wake_hint')}</p>
@@ -420,6 +424,7 @@
 			<p>{$_('my_ai.wake_guests')}</p>
 			{@render news('wake')}
 		</div>
+		{/if}
 		{/if}
 
 		<div class="part"><MyAiLog botUserId={bot} {me} {scope} /></div>

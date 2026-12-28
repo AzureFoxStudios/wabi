@@ -99,7 +99,7 @@
 
 	{#if totalFollowCount === 0}
 		<div class="following__empty">
-			<Icon name="star" size={28} class="following__empty-glyph" />
+			<Icon name="feed" size={28} class="following__empty-glyph" />
 			<h2 class="following__empty-title">{$_('following.empty_title')}</h2>
 			<p class="following__empty-text">{$_('following.empty_text')}</p>
 		</div>

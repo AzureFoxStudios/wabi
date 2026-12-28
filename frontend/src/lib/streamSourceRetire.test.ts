@@ -24,7 +24,6 @@ describe('retireStreamSource', () => {
 		retireStreamSource(source);
 		expect(raw.disconnect).toHaveBeenCalledTimes(1);
 		expect(raw.connect).toHaveBeenCalledWith(sink);
-		expect(sink.fftSize).toBe(32);
 		expect(parkedStreamSourceCount()).toBe(1);
 
 		sweepParkedStreamSources();

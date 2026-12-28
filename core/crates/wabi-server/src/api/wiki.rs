@@ -14,6 +14,7 @@ use wabidb::engine::wabi_store::WabiStore;
 
 pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
     axum::Router::new()
+        .route("/{channel_id}/explore", axum::routing::get(explore))
         .route(
             "/{channel_id}/pages",
             axum::routing::get(list_pages_with_names).post(create_page),
@@ -37,6 +38,15 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
             crate::channel_access::require_channel_with_read_gate,
         ))
         .with_state(state)
+}
+
+async fn explore(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
+    Path(channel_id): Path<String>,
+    Query(args): Query<super::wiki_lookup::Lookup>,
+) -> Result<Json<Value>, AppError> {
+    super::wiki_lookup::lookup(&state, auth.user_id, &channel_id, args).await.map(Json)
 }
 
 /// `list_pages` for the app: a guest is also sent the authors' names.
@@ -138,6 +148,12 @@ pub(super) async fn create_page(
         let words = Words { names: names.into_iter().flatten().map(String::as_str).collect(), body: &payload.body };
         writing_limits::admit(&state, auth.user_id, words, None).await?;
         admit_write(&state, &auth, &channel_id).await?;
+        if let Some(parent) = payload.parent_page_id.as_deref().filter(|id| !id.is_empty()) {
+            require_page_there(&state, auth.user_id, &channel_id, parent).await?;
+            if readable_page(&state, &channel_id, parent).await?.is_none() {
+                return Err(AppError::NotFound("wiki page not found".into()));
+            }
+        }
         let page_id = state
             .wdb
             .create_wiki_page(
@@ -216,6 +232,10 @@ pub(super) async fn update_page(
             crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
         require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
         let now = state.wdb.get_wiki_page(&channel_id, &page_id).await?;
+        if let Some(parent) = payload.parent_page_id.as_deref().filter(|id| !id.is_empty()
+            && now.as_ref().is_some_and(|page| *id != page.parent_page_id)) {
+            require_page_there(&state, auth.user_id, &channel_id, parent).await?;
+        }
         let now = now.as_ref().map(|page| Words { names: vec![&page.title, &page.slug, &page.parent_page_id], body: &page.body });
         let names = [Some(&payload.title), payload.slug.as_ref(), payload.parent_page_id.as_ref()];
         let words = Words { names: names.into_iter().flatten().map(String::as_str).collect(), body: &payload.body };
@@ -241,6 +261,9 @@ pub(super) async fn update_page(
                 }
                 crate::adapter::wiki_checks::WikiWriteError::NotFound => {
                     AppError::NotFound("wiki page not found".into())
+                }
+                crate::adapter::wiki_checks::WikiWriteError::InvalidParent => {
+                    AppError::BadRequest("Choose a parent outside this page’s own branch.".into())
                 }
                 crate::adapter::wiki_checks::WikiWriteError::Conflict => {
                     AppError::Conflict("Wiki page changed; reload before editing".into())
@@ -318,6 +341,9 @@ async fn delete_page(
                 }
                 crate::adapter::wiki_checks::WikiWriteError::NotFound => {
                     AppError::NotFound("wiki page not found".into())
+                }
+                crate::adapter::wiki_checks::WikiWriteError::InvalidParent => {
+                    AppError::BadRequest("Choose a parent outside this page’s own branch.".into())
                 }
                 crate::adapter::wiki_checks::WikiWriteError::Conflict => {
                     AppError::Conflict("Wiki page changed; reload before deleting".into())

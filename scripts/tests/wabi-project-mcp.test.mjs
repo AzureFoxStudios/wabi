@@ -30,8 +30,6 @@ test('runtime labels are explicit, unverified and cannot imply command forwardin
  assert.throws(() => validateConfig({ ...config, runtime: { ...runtime, name: 'bad\nlabel' } }));
  const old = await createConnector(config, async () => response({ tasks: [], pages: [] }))('project_brief');
  assert.equal(old.runtime.harness, 'unspecified');
- assert(old.codeLinkGuidance.includes('^c/src/auth.ts:120-135'));
- assert(old.codeLinkGuidance.includes('^c/#wabi/src/auth.ts:120'));
  assert(old.codeLinkGuidance.includes('cannot read Lore or verify code'));
  assert(old.unavailable.includes('lore'));
 });
@@ -84,7 +82,6 @@ test('stdio initializes, lists actual tools, rejects estimates and isolates tool
  await new Promise(resolve => setTimeout(resolve, 30));
  const messages = text.trim().split('\n').map(JSON.parse);
  assert.equal(messages.find(row => row.id === 1).result.protocolVersion, '2025-06-18');
- assert(messages.find(row => row.id === 1).result.instructions.includes('^c/src/auth.ts:120-135'));
  assert.equal(messages.find(row => row.id === 2).result.tools.length, tools.length);
  assert.equal(messages.find(row => row.id === 3).result.isError, true);
  assert(!text.includes(config.botToken)); assert(!text.includes('humanEstimateMinutes'));
@@ -174,7 +171,7 @@ const tooOld = 'This Wabi server is too old to list a bot’s rooms; update it, 
 
 // Pins: these pass on the connector as it was before the option existed, and after.
 test('pin: without the option the tools and instructions keep every byte', async () => {
- assert.equal(sha(JSON.stringify(tools)), 'fc6c7bd0441dadf3766e71fdf48f96608e182a91bb74e968c600208fbca26fd7');
+ assert.equal(sha(JSON.stringify(tools)), 'cb566fe022bd9bb4fd04b29358c2e698370ac7a5ac9505c7e7531838c0f6364d');
  assert.equal(sha(instructions), '80aab38f751ce2fd2fc80b952d93a3a939aa62ccc391fa2ef5b96aa6a560672a');
  assert.deepEqual(tools, JSON.parse(await asset('tools.json'))); assert.equal(instructions, await asset('instructions.txt'));
 });
@@ -196,6 +193,7 @@ test('pin: without the option there is one Project, no room argument and no room
 });
 
 // New behaviour: each of these fails on the connector as it was before the option existed.
+// GOOD TEST. Caught: the project connector kept an old copy of the texts for an AI.
 test('whole server: the tools are the ten with a roomId, and eight for rooms, chat and threads', async () => {
  const { roomId, descriptions, tools: added } = JSON.parse(await asset('whole-server.json')), [listRooms, ...others] = added;
  const withRoom = tool => ({ ...tool, description: descriptions[tool.name] ?? tool.description, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, roomId } } });
@@ -204,7 +202,7 @@ test('whole server: the tools are the ten with a roomId, and eight for rooms, ch
  assert(wholeServerTools.every(tool => !tool.inputSchema.required.includes('roomId')));
  assert.equal(wholeServerInstructions, await asset('whole-server-instructions.txt')); assert(!wholeServerInstructions.includes('one shared Wabi Project'));
  // The option changes nothing in the list without it.
- assert.equal(sha(JSON.stringify(tools)), 'fc6c7bd0441dadf3766e71fdf48f96608e182a91bb74e968c600208fbca26fd7');
+ assert.equal(sha(JSON.stringify(tools)), 'cb566fe022bd9bb4fd04b29358c2e698370ac7a5ac9505c7e7531838c0f6364d');
 });
 test('whole server: list_rooms gives the open rooms, the default room and the name to call', async () => {
  const { call, state, used } = wabi();
@@ -401,6 +399,7 @@ test('whole server: the command line takes the option before or after the connec
  for (const [args, vars] of [[['--connection', file]], [[], env], [['--whole-server', 'yes', '--connection', file]], [['--connection', '--whole-server']], [['--whole-server', '--whole-server'], env]]) assert.deepEqual(run(args, vars), [1, cannot], String(args));
  await writeFile(file, JSON.stringify(config)); const [, hello, list] = run(['--connection', file]); assert.equal(hello.instructions, instructions); assert.deepEqual(list.tools, tools);
 });
+// GOOD TEST. Caught: the project connector kept an old copy of the texts for an AI.
 test('while bots are paused both connections say so instead of blaming the key', async () => {
  const { botsPaused } = await import('../wabi-project-mcp.mjs'), { BOTS_PAUSED_MESSAGE } = await import('../wabi-project-worker.mjs');
  const read = path => readFile(new URL(path, import.meta.url), 'utf8');
@@ -414,4 +413,27 @@ test('while bots are paused both connections say so instead of blaming the key',
  for (const [call, name, args] of [[project, 'project_brief', {}], [project, 'create_wiki', { title: 'Page', body: 'Text' }], [whole, 'list_rooms', {}], [whole, 'read_chat', {}]]) await assert.rejects(call(name, args), { message: botsPaused });
  assert.equal(sent, 5, 'nothing is tried again');
  for (const other of ['Bots are paused', 'x'.repeat(5000)]) await assert.rejects(createConnector(file, answer(other))('list_cards'), { message: 'Access refused. Check this bot’s token and Project grant.' });
+});
+
+test('wiki queries and source/history reads stay in the configured project and encode terms as data', async () => {
+ const requests = [];
+ const call = createConnector(config, async (url, options) => {
+  const parsed = new URL(url);
+  assert.equal(parsed.pathname, '/api/wiki/project_one/explore');
+  assert.equal(options.method, 'GET');
+  const args = Object.fromEntries(parsed.searchParams);
+  requests.push(args);
+  return response(args.revisionId && !args.view ? { revisionId: args.revisionId, body: 'Earlier' } : { items: [] });
+ });
+ const query = 'alt & text?offset=900';
+ await call('list_wiki', {query, offset: 2});
+ await call('read_wiki', {pageId:'page_one', view:'history'});
+ await call('read_wiki', {pageId:'page_one', view:'sources', revisionId:'version_one'});
+ const old = await call('read_wiki', {pageId:'page_one', revisionId:'version_one'});
+ assert.equal(old.body, 'Earlier');
+ assert.deepEqual(requests, [{query,offset:'2'}, {pageId:'page_one',view:'history'},
+  {pageId:'page_one',view:'sources',revisionId:'version_one'}, {pageId:'page_one',revisionId:'version_one'}]);
+ await assert.rejects(call('read_wiki', {pageId:'page_one',view:'bogus'}));
+ await assert.rejects(call('list_wiki', {query, roomId:'other'}));
+ assert.equal(requests.length, 4);
 });

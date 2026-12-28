@@ -140,8 +140,8 @@
 	function whose(ai: Ai): string {
 		if (ai.kind === 'project') return $_('ai_list.in_project', { values: { project: ai.project?.name ?? '?' } });
 		if (ai.kind !== 'member') return $_(`ai_list.${ai.kind}`);
-		if (ai.keeper && ai.keeper.id === me) return $_('ai_list.yours');
-		return ai.keeper ? $_('ai_list.of_member', { values: { name: ai.keeper.name ?? $_('member_ai.gone', { values: { id: ai.keeper.id } }) } }) : $_('ai_list.member');
+		if (ai.keeper && ai.keeper.id === me) return $_(ai.computer ? 'ai_list.your_computer' : 'ai_list.yours');
+		return ai.keeper ? $_(ai.computer ? 'ai_list.computer_of' : 'ai_list.of_member', { values: { name: ai.keeper.name ?? $_('member_ai.gone', { values: { id: ai.keeper.id } }) } }) : $_('ai_list.member');
 	}
 	const readOnly = (ai: Ai) => (ai.readOnlyRooms === 0 ? '' : ai.readOnlyRooms === ai.rooms ? $_('ai_list.read_all') : $_('ai_list.read_some', { values: { count: ai.readOnlyRooms } }));
 	/** The owner lifts only their own pause, so the row says whose it is. */

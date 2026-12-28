@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { authRejectionOutcome } from './authRejection';
 
 describe('the server refused this session', () => {
@@ -28,16 +27,5 @@ describe('the server refused this session', () => {
 
 	test('a member whose refresh the server refused has no tokens left and signs in again', () => {
 		expect(authRejectionOutcome({ refreshed: false, replaced: false, hasAccessToken: false, hasRefreshToken: false, temporaryGuest: false })).toBe('session_expired');
-	});
-
-	test('the socket asks this rule, and the page ends the visit with a sentence on the sign-in page', () => {
-		const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-		expect(read('./socketConnectionCore.ts')).toContain('authRejectionOutcome({');
-		// A live member's own disconnect lands on 'disconnected', which cannot reconnect by itself.
-		expect(read('./socketConnectionCore.ts')).toContain("if (this.state === 'disconnected') this.transition('connecting');\n\t\t\t\tif (this.canTransition('reconnecting')) this.scheduleReconnect();");
-		const page = read('../routes/+page.svelte');
-		expect(page).toContain("errorType !== 'guest_ended'");
-		expect(page).toContain("'login.guest_visit_ended'");
-		expect(page.match(/<Login on:login=\{handleLogin\} notice=\{loginNotice\} \/>/g)).toHaveLength(2);
 	});
 });

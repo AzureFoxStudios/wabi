@@ -4,6 +4,7 @@
 	a real empty state and an inline error where the action happened.
 -->
 <script lang="ts">
+	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, createDM, channels, joinChannel } from '$lib/socket';
 	import { listedMembers } from '$lib/guestMemberVisibility';
@@ -21,6 +22,8 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import Icon from './ui/Icon.svelte';
 	import { presenceLabelKey, presenceOf, stampInitial } from './userPopoutModel';
+
+	const directoryKeys = directoryNavigation();
 
 	export let isOpen = false;
 
@@ -113,7 +116,7 @@
 <BaseModal {isOpen} onClose={closeModal} size="md" padded title={$_('panels.new_message')} note={$_('cdm.note')} initialFocus=".cdm-search input" panelClass="cdm">
 	<div class="w-field w-field--chrome cdm-search">
 		<Icon name="search" size={16} />
-		<input type="search" bind:value={searchQuery} placeholder={$_('panels.search_people')} aria-label={$_('panels.search_people')} autocomplete="off" />
+		<input use:directoryKeys.field type="search" bind:value={searchQuery} placeholder={$_('panels.search_people')} aria-label={$_('panels.search_people')} autocomplete="off" />
 	</div>
 
 	{#if createError}
@@ -130,7 +133,7 @@
 			<p class="w-empty__text">{searchQuery.trim() ? $_('cdm.no_match_text') : $_('cdm.none_text')}</p>
 		</div>
 	{:else}
-		<ul class="cdm-list" aria-label={$_('places.people')}>
+		<ul class="cdm-list" use:directoryKeys.list aria-label={$_('places.people')}>
 			{#each filteredUsers as user (getDmDirectoryKey(user))}
 				{@const userKey = getDmDirectoryKey(user)}
 				{@const presence = presenceOf(user.status)}
