@@ -13,7 +13,7 @@ const SHARE_Z = 'calc(var(--z-lightbox, 12000) + 5)';
 const mountShare: ShareMount = async (props) => {
 	const [{ mount, unmount }, { default: ShareToChannelModal }] = await Promise.all([import('svelte'), import('./components/ShareToChannelModal.svelte')]);
 	// BaseModal portals itself to <body>; the host only anchors the component.
-	const instance = mount(ShareToChannelModal, { target: document.createElement('div'), props });
+	const instance = mount(ShareToChannelModal, { target: document.createElement('div'), props, renderer: undefined });
 	return () => void unmount(instance);
 };
 

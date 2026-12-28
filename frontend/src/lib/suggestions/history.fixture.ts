@@ -10,7 +10,7 @@ export function openHistory() {
 	target.showModal();
 	let submissions = 0;
 	const files = ['old/docs/notes.md', 'docs/notes.md', 'docs/introduction.md'].map(path => ({ path, size: 42 }));
-	const view = mount(LoreHistoryBrowser, { target, props: {
+	const view = mount(LoreHistoryBrowser, { target, renderer: undefined, props: {
 		revisions: [], files, channelId: 1, isActive: () => target.open,
 		getToken() { submissions++; throw new Error('No Lore service in the completion fixture'); }
 	} });

@@ -121,7 +121,7 @@ describe('the list while typing', () => {
 		expect(choices('/appearance -mid')).toEqual(['-midnight-violet', '-midnight-blue']);
 		expect(choices('/appearance -back')).toEqual(['-background']);
 		expect(choices('/appearance -background ')).toHaveLength(BACKGROUNDS.length + 1);
-		expect(choices('/appearance ')).toHaveLength(Object.keys(THEMES).length + 5 + 1);
+		expect(choices('/appearance ')).toHaveLength(Object.keys(THEMES).length + 9 + 1);
 		expect(choices('/font ')).toContain('16');
 		for (const input of ['/ui ', '/ui size', '/UI size -']) expect(choices(input)).toEqual(['-small', '-normal', '-big', '-xbig', '-xxbig']);
 		expect(choices('/ui size -xx')).toEqual(['-xxbig']);
