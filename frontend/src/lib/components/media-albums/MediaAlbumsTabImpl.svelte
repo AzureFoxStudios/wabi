@@ -1017,6 +1017,7 @@
 									{deletingItemId}
 									canDeleteItem={canDeleteItem}
 									covered={coveredNow(item)}
+									onUncover={() => uncover(spoilerId(item))}
 									onSpoiler={() => void toggleSpoiler(item)}
 									onOpen={() => void openSelectedAlbumViewerAtItem(item)}
 									onDelete={() => void removeItem(item.id)}

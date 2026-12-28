@@ -476,6 +476,9 @@
 			on:mouseleave={() => setVideoHover(item.id, false)}
 		><track kind="captions" /></video>
 		<span class="work__kind"><Icon name="play" size={14} /></span>
+	{:else if covered && (kind === 'document' || kind === 'model')}
+		<!-- Its name is all there is to see of it, so there is nothing to blur. -->
+		<span class="sheet"></span>
 	{:else if kind === 'document' || kind === 'model'}
 		<span class="sheet" class:sheet--model={kind === 'model'}>
 			<span class="sheet__type"><Icon name={kind === 'model' ? 'box' : 'file'} size={16} />{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
@@ -549,8 +552,10 @@
 				{/each}
 			</div>
 		{/if}
-		{@render spoilerChoice()}
-		<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
+		<div class="gallery-add">
+			{@render spoilerChoice()}
+			<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
+		</div>
 	</div>
 	{/if}
 
@@ -635,7 +640,8 @@
 	/* The people take a line of their own under the tools, so Upload never leaves the first one. */
 	.gallery-people { order: 1; display: flex; flex: 1 0 100%; margin-inline-start: -6px; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 	.gallery-people::-webkit-scrollbar { display: none; }
-	.gallery-hide { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
+	.gallery-add { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; }
+	.gallery-hide { display: inline-flex; align-items: center; gap: 8px; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
 	.creator-chip { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: var(--radius-md); background: none; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
 	.creator-chip:is(:hover, [aria-pressed='true']) { background: var(--w-raise); color: var(--w-text); }
 	.creator-chip:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }

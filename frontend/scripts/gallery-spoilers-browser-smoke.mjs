@@ -22,7 +22,7 @@ async function call(path, method = 'GET', body, person) {
 const register = username => call('/auth/register', 'POST', { username, password: 'Disposable-Spoiler-2026!' });
 
 const browser = await (process.env.WABI_SMOKE_BROWSER === 'firefox' ? firefox : chromium)
-	.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
+	.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_BROWSER === 'firefox' ? undefined : process.env.WABI_SMOKE_CHROMIUM_PATH });
 const errors = [];
 let shots = 0;
 const picture = async (page, name) => {
@@ -44,6 +44,19 @@ async function paint(page, count) {
 		return canvas.toDataURL('image/png').split(',')[1];
 	}), count)).map(data => Buffer.from(data, 'base64'));
 }
+/** Half a second of a moving square. */
+async function film(page) {
+	return Buffer.from(await page.evaluate(async () => {
+		const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 200 }), pen = canvas.getContext('2d');
+		const recorder = new MediaRecorder(canvas.captureStream(25)), parts = [];
+		recorder.ondataavailable = event => parts.push(event.data);
+		const ended = new Promise(done => { recorder.onstop = done; });
+		recorder.start();
+		for (let step = 0; step < 14; step++) { pen.fillStyle = '#274'; pen.fillRect(0, 0, 320, 200); pen.fillStyle = '#fc6'; pen.fillRect(step * 20, 70, 60, 60); await new Promise(done => setTimeout(done, 40)); }
+		recorder.stop(); await ended;
+		return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+	}));
+}
 async function signedIn(person, viewport = { width: 1440, height: 900 }) {
 	const page = await (await browser.newContext({ viewport })).newPage();
 	page.setDefaultTimeout(20000);
@@ -59,15 +72,16 @@ async function signedIn(person, viewport = { width: 1440, height: 900 }) {
 	await waitForAppShell(page);
 	return page;
 }
-async function openGallery(page) {
+async function openGallery(page, name = 'art') {
 	const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
 	if (await channels.isVisible()) await channels.click();
-	await page.getByRole('button', { name: /\bart\b/ }).first().click();
+	await page.getByRole('button', { name: new RegExp(`\\b${name}\\b`) }).first().click();
 	await page.locator('.gallery-channel').waitFor();
 }
 const covered = page => page.locator('.gallery-card[aria-label="Spoiler. Click to show it"]');
 const shown = (page, name) => page.locator(`.gallery-card[aria-label="Open ${name}"]`);
-const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: 'image/png', buffer })));
+const TYPES = { png: 'image/png', pdf: 'application/pdf', glb: 'model/gltf-binary', webm: 'video/webm' };
+const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: TYPES[name.split('.').pop()], buffer })));
 
 const loaded = image => image.evaluate(node => node.complete || new Promise(done => { node.onload = node.onerror = done; }));
 
@@ -170,6 +184,8 @@ try {
 	await album.locator('.album-viewer-stage > img').waitFor();
 	const after = await album.locator('.album-viewer-stage > img').boundingBox();
 	assert.ok(Math.abs(after.width - size.width) < 2 && Math.abs(after.height - size.height) < 2, 'nothing moves when the cover comes off');
+	await other.keyboard.press('Escape');
+	await album.waitFor({ state: 'hidden' });
 
 	// The same pictures on a phone.
 	const phone = await signedIn(reader, { width: 390, height: 844 });
@@ -183,6 +199,48 @@ try {
 	await phone.locator('.viewer').getByRole('button', { name: 'Next', exact: true }).click();
 	await phone.waitForTimeout(400);
 	await picture(phone, 'phone-viewer');
+	// A document, a model and a clip: no name on the tile or in the list, and something to press everywhere.
+	const more = await call('/channels', 'POST', { name: 'files', channel_type: 'gallery' }, owner);
+	await call(`/channels/${more.id ?? more.channel.id}/join`, 'POST', undefined, reader);
+	await openGallery(page, 'files');
+	await page.locator('.gallery-hide').click();
+	await add(page, [['verdict.pdf', Buffer.from('%PDF-1.4 made up')], ['weapon.glb', Buffer.from('glTF made up')], ['chase.webm', await film(page)], ['broken.png', Buffer.from('no picture at all')]]);
+	await covered(page).nth(3).waitFor();
+	await openGallery(other, 'files');
+	await covered(other).nth(3).waitFor();
+	const names = /verdict|weapon|chase|broken/;
+	assert.doesNotMatch(await other.locator('.gallery-channel').evaluate(node => node.outerHTML), names);
+	await other.waitForTimeout(400);
+	await picture(other, 'other-kinds');
+	await openWorkspace(other, { ...WORKSPACES.media, channel: 'files' });
+	await rows.nth(3).waitFor();
+	assert.equal(await rows.filter({ hasText: 'Spoiler' }).count(), 4);
+	assert.doesNotMatch(await other.locator('.main-content').evaluate(node => node.outerHTML), names);
+	await picture(other, 'other-kinds-album');
+	for (let step = 0; step < 4; step++) await rows.filter({ hasText: 'Spoiler' }).first().getByRole('button', { name: 'Spoiler', exact: true }).click();
+	assert.equal(await rows.filter({ hasText: 'Spoiler' }).count(), 0);
+	assert.match((await rows.allTextContents()).join(), /verdict\.pdf/);
+	// In the gallery's viewer the clip and the file that is no picture have a cover one can press.
+	await other.reload();
+	await waitForAppShell(other);
+	await openGallery(other, 'files');
+	const tile = other.locator('.gallery-card');
+	await covered(other).nth(3).waitFor();
+	for (const at of [0, 1, 2, 3]) await tile.nth(at).click();
+	const at = await tile.evaluateAll(list => ['chase.webm', 'broken.png'].map(name => list.findIndex(card => card.getAttribute('aria-label') === `Open ${name}`)));
+	assert.ok(at.every(index => index >= 0), 'one press shows each of them');
+	await other.reload();
+	await waitForAppShell(other);
+	await openGallery(other, 'files');
+	await covered(other).nth(3).waitFor();
+	for (const index of at) {
+		await tile.nth(index).click();
+		await tile.nth(index).click();
+		await viewer.waitFor();
+		await viewer.getByRole('button', { name: 'Close image viewer', exact: true }).click();
+		await viewer.waitFor({ state: 'hidden' });
+	}
+
 	assert.deepEqual(errors, []);
 	console.log('gallery spoilers: all steps passed');
 } finally {
