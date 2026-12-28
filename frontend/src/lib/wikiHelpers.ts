@@ -310,9 +310,11 @@ export function searchWikiPages(pages: WikiPage[], query: string, excerptRadius 
 		const rank = title === phrase ? 0 : title.startsWith(phrase) ? 1 : title.includes(phrase) ? 2
 			: terms.every((term) => title.includes(term)) ? 3 : body.includes(phrase) ? 4 : 5;
 		const needle = body.includes(phrase) ? phrase : terms.find((term) => !title.includes(term)) ?? terms.find((term) => body.includes(term));
-		const clean = snippetText(page.body);
+		// What a spoiler hides (the marks `markdown.ts` reads) stays hidden: a dot for every character, so places do not move.
+		const shown = page.body.replace(/\|\|.+?\|\|/g, (hidden) => '•'.repeat(hidden.length));
+		const clean = snippetText(shown);
 		const cleanPos = needle ? clean.toLowerCase().indexOf(needle) : 0;
-		const passage = cleanPos < 0 ? page.body : clean;
+		const passage = cleanPos < 0 ? shown : clean;
 		const pos = cleanPos < 0 ? body.indexOf(needle!) : cleanPos;
 		let start = Math.max(0, pos - excerptRadius);
 		let end = Math.min(passage.length, pos + (needle?.length ?? 0) + excerptRadius);

@@ -356,6 +356,11 @@ describe('wiki research', () => {
 		const [result] = searchWikiPages([page({ body: '## Animals\nSee [stray cats](https://example.org/) and [[Dogs]].' })], 'cats');
 		expect(result.excerpt).toBe('Animals See stray cats and Dogs.');
 	});
+	test('a passage never shows what a spoiler hides, also when the hidden words are searched for', () => {
+		const pages = [page({ body: 'In the end ||the butler|| did it.' })];
+		expect(searchWikiPages(pages, 'did it')[0].excerpt).toBe('In the end •••••••••••••• did it.');
+		expect(searchWikiPages(pages, 'butler')[0].excerpt).toBe('In the end •••••••••••••• did it.');
+	});
 	test('keeps cyclic and orphaned imports reachable exactly once', () => {
 		const tree = buildWikiTree([
 			page({ pageId: 'a', parentPageId: 'b' }), page({ pageId: 'b', parentPageId: 'a' }),

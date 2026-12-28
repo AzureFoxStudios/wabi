@@ -275,15 +275,26 @@ fn lines(body: &str, from: usize) -> Vec<String> {
 
 /// The same marks as `markdown.ts` reads: something between two `||` on one line.
 fn hide_spoilers(line: &str) -> String {
+    hidden(line, |_| "•••".into())
+}
+
+/// The whole text with a dot for every character of what is hidden, marks included, so that a place
+/// in it stays the same place.
+pub(super) fn cover_spoilers(body: &str) -> String {
+    body.split_inclusive('\n').map(|line| hidden(line, |what| "•".repeat(what.chars().count()))).collect()
+}
+
+fn hidden(line: &str, instead: impl Fn(&str) -> String) -> String {
     let (mut out, mut rest) = (String::new(), line);
     while let Some(start) = rest.find("||") {
         let inside = &rest[start + 2..];
         // At least one character, which may itself be a `|`.
         let Some(first) = inside.chars().next() else { break };
         let Some(end) = inside[first.len_utf8()..].find("||") else { break };
+        let after = start + 2 + first.len_utf8() + end + 2;
         out.push_str(&rest[..start]);
-        out.push_str("•••");
-        rest = &inside[first.len_utf8() + end + 2..];
+        out.push_str(&instead(&rest[start..after]));
+        rest = &rest[after..];
     }
     out + rest
 }
@@ -330,6 +341,7 @@ mod tests {
         assert_eq!(lines("It was ||the butler|| and ||his cat||.", 0), ["It was ••• and •••."]);
         assert_eq!(hide_spoilers("a || b"), "a || b");
         assert_eq!(hide_spoilers("|||x||"), "•••");
+        assert_eq!(cover_spoilers("é ||ab|| c\n||\nd||"), "é •••••• c\n||\nd||");
         let long = format!("{}||the butler||", "a".repeat(295));
         assert!(!lines(&long, 0)[0].contains("the"));
         assert_eq!(lines(&"é".repeat(500), 0)[0].chars().count(), 300);
