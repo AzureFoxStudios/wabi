@@ -1,0 +1,382 @@
+//! Finds what was written in a Project, or in every room somebody is in: cards,
+//! decisions, reviews, wiki pages, forum posts, chat messages and file names.
+//!
+//! Nothing is indexed or kept. Each search reads the rooms that this account can
+//! open at that moment, and asks for each again before it answers. Private chats are
+//! never read, encrypted text is never matched, and an answer says when it stopped
+//! before the oldest messages.
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, Query, State},
+    routing::get,
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use wabidb::{
+    domain::{Channel, ChannelKind},
+    engine::wabi_store::WabiStore,
+    projections::messages::MessagePageCursor,
+};
+
+use super::project_tasks::require_project;
+use crate::{
+    ai_spaces::is_hidden,
+    api::e2ee::{is_ciphertext, room_blocks_server_content},
+    auth_extractor::AuthUser,
+    channel_access,
+    error::{AppError, Result},
+    state::AppState,
+};
+
+/// How many messages one search reads, the newest first.
+const MOST_MESSAGES: usize = 40_000;
+const PAGE: usize = 500;
+const MOST_ROWS: usize = 100;
+const MOST_ROOMS: usize = 500;
+const SNIPPET: usize = 180;
+/// A search reads a lot at once; the rest of the server goes first.
+static AT_ONCE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new().route("/{channel_id}/search", get(search))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    Card,
+    Decision,
+    Review,
+    Page,
+    Post,
+    Message,
+    /// A picture or other file, by its name or caption.
+    File,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Asked {
+    q: String,
+    #[serde(default)]
+    kind: Option<Kind>,
+    #[serde(default)]
+    since_micros: Option<i64>,
+    #[serde(default)]
+    until_micros: Option<i64>,
+    /// Every room the person is in, not only this Project.
+    #[serde(default)]
+    everywhere: bool,
+    /// For a connection that was given a Project's cards and wiki only.
+    #[serde(skip)]
+    pub(super) without_talk: bool,
+}
+
+impl Asked {
+    pub(super) fn of_tool(args: &Value, without_talk: bool) -> Result<Self> {
+        let kind = args.get("kind").map(|kind| serde_json::from_value(kind.clone())).transpose().map_err(|_| AppError::BadRequest("Invalid tool arguments".into()))?;
+        Ok(Self {
+            q: args["query"].as_str().unwrap_or_default().to_owned(),
+            kind,
+            since_micros: args["sinceMicros"].as_i64(),
+            until_micros: args["untilMicros"].as_i64(),
+            everywhere: false,
+            without_talk,
+        })
+    }
+
+    fn wants(&self, kind: Kind) -> bool {
+        self.kind.is_none_or(|wanted| wanted == kind) && !(self.without_talk && matches!(kind, Kind::Post | Kind::Message | Kind::File))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Hit {
+    kind: Kind,
+    room_id: String,
+    room_name: String,
+    /// Of the card, decision, review, page, post or message.
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    title: String,
+    snippet: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
+    author_user_id: Option<u64>,
+    at_micros: i64,
+    #[serde(skip)]
+    in_title: bool,
+}
+
+struct Hunt<'a> {
+    words: Vec<String>,
+    asked: &'a Asked,
+    hits: Vec<Hit>,
+    messages_left: usize,
+    /// Some messages were too old to be reached.
+    stopped_early: bool,
+}
+
+/// What a row is, besides the text that is searched.
+struct Row<'a> {
+    kind: Kind,
+    id: &'a str,
+    title: &'a str,
+    author: Option<u64>,
+    at: i64,
+}
+
+impl Hunt<'_> {
+    fn in_time(&self, at: i64) -> bool {
+        self.asked.since_micros.is_none_or(|since| at >= since) && self.asked.until_micros.is_none_or(|until| at <= until)
+    }
+
+    /// Every word has to be somewhere in the title or the texts.
+    fn look(&mut self, room: &Channel, row: Row, texts: &[&str]) -> Option<&mut Hit> {
+        if !self.asked.wants(row.kind) || !self.in_time(row.at) {
+            return None;
+        }
+        let title = row.title.to_lowercase();
+        let lower: Vec<String> = texts.iter().map(|text| text.to_lowercase()).collect();
+        if !self.words.iter().all(|word| title.contains(word) || lower.iter().any(|text| text.contains(word))) {
+            return None;
+        }
+        let shown = lower.iter().position(|text| self.words.iter().any(|word| text.contains(word))).or_else(|| texts.iter().position(|text| !text.trim().is_empty()));
+        self.hits.push(Hit {
+            kind: row.kind,
+            room_id: room.channel_id.clone(),
+            room_name: room.name.clone(),
+            id: row.id.to_owned(),
+            thread_id: None,
+            title: row.title.chars().take(200).collect(),
+            snippet: shown.map(|at| snippet(texts[at], &self.words)).unwrap_or_default(),
+            state: None,
+            link: None,
+            author_user_id: row.author,
+            at_micros: row.at,
+            in_title: self.words.iter().all(|word| title.contains(word)),
+        });
+        self.hits.last_mut()
+    }
+}
+
+/// The piece of a text around the first word that was found.
+fn snippet(text: &str, words: &[String]) -> String {
+    let chars: Vec<char> = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+    let small: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let found = words.iter().filter_map(|word| {
+        let word: Vec<char> = word.chars().collect();
+        small.windows(word.len().max(1)).position(|part| part == word)
+    }).min().unwrap_or(0);
+    let start = if chars.len() <= SNIPPET { 0 } else { found.saturating_sub(SNIPPET / 3).min(chars.len() - SNIPPET) };
+    let end = (start + SNIPPET).min(chars.len());
+    let cut = |yes: bool| if yes { "…" } else { "" };
+    format!("{}{}{}", cut(start > 0), chars[start..end].iter().collect::<String>(), cut(end < chars.len()))
+}
+
+pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Query(asked): Query<Asked>) -> Result<Json<Value>> {
+    let words: Vec<String> = asked.q.split_whitespace().map(str::to_lowercase).collect();
+    if words.iter().map(|word| word.chars().count()).sum::<usize>() < 2 || asked.q.chars().count() > 200 || words.len() > 12 {
+        return Err(AppError::BadRequest("Search for 2 to 200 characters, at most 12 words".into()));
+    }
+    if asked.everywhere && auth.is_bot {
+        return Err(AppError::Forbidden("An AI account searches one room at a time".into()));
+    }
+    let _turn = AT_ONCE.acquire().await.map_err(|error| AppError::Internal(error.to_string()))?;
+    let rooms = {
+        let _membership = state.membership_gate.read().await;
+        let _authorization = auth.admit_current(&state).await?;
+        let here = channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+        require_project(&state, &channel_id).await?;
+        let mut rooms = vec![here];
+        if asked.everywhere {
+            for room in channel_access::discoverable_channels(&state, auth.user_id).await? {
+                let skip = room.channel_id == channel_id || channel_access::is_conversation(room.channel_kind) || matches!(room.channel_kind, ChannelKind::Category);
+                // Only rooms they joined: staff do not search rooms they merely could open.
+                if !skip && channel_access::is_member(&state, auth.user_id, &room.channel_id).await? && rooms.len() < MOST_ROOMS {
+                    rooms.push(room);
+                }
+            }
+        }
+        rooms
+    };
+    let mut hunt = Hunt { words, asked: &asked, hits: vec![], messages_left: MOST_MESSAGES, stopped_early: false };
+    let mut open = vec![];
+    for room in &rooms {
+        if channel_access::require_access(&state, auth.user_id, &room.channel_id).await.is_err() || room_blocks_server_content(&state.config.data_dir, &room.channel_id)? {
+            continue;
+        }
+        open.push(room);
+        look_in(&state, &auth, room, &mut hunt).await?;
+        tokio::task::yield_now().await;
+    }
+    // Reading took a while. A room that closed meanwhile gives nothing.
+    let _membership = state.membership_gate.read().await;
+    let _authorization = auth.admit_current(&state).await?;
+    let mut still = std::collections::HashSet::new();
+    for room in &open {
+        if channel_access::require_access(&state, auth.user_id, &room.channel_id).await.is_ok() {
+            still.insert(room.channel_id.as_str());
+        }
+    }
+    if !still.contains(channel_id.as_str()) {
+        channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    }
+    let Hunt { mut hits, messages_left, stopped_early, .. } = hunt;
+    hits.retain(|hit| still.contains(hit.room_id.as_str()));
+    hits.sort_by(|a, b| b.in_title.cmp(&a.in_title).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
+    let total = hits.len();
+    hits.truncate(MOST_ROWS);
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, hits.iter().filter_map(|hit| hit.author_user_id.map(|id| id as i64))).await;
+    }
+    Ok(Json(json!({
+        "items": hits, "total": total, "roomsSearched": still.len(), "messagesRead": MOST_MESSAGES - messages_left, "olderMessagesNotRead": stopped_early,
+    })))
+}
+
+async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut Hunt<'_>) -> Result<()> {
+    let id = room.channel_id.as_str();
+    let cutoff = channel_access::history_cutoff(state, auth, room).await?;
+    let hidden = |at: i64| is_hidden(cutoff, at);
+    if matches!(room.channel_kind, ChannelKind::Planning | ChannelKind::Lore) {
+        if hunt.asked.wants(Kind::Card) {
+            for card in state.wdb.list_project_tasks(id)? {
+                let steps = card.checklist.iter().map(|step| step.title.as_str()).collect::<Vec<_>>().join(", ");
+                let question = card.decision.as_ref().map(|open| open.question.as_str()).unwrap_or_default();
+                let row = Row { kind: Kind::Card, id: &card.task_id, title: &card.title, author: card.assignee_user_id, at: card.updated_at_micros };
+                if let Some(hit) = hunt.look(room, row, &[&card.description, &card.notes, question, card.blocked_reason.as_deref().unwrap_or_default(), &steps]) {
+                    hit.state = Some(json!(card.status));
+                }
+            }
+        }
+        if hunt.asked.wants(Kind::Decision) {
+            for made in state.wdb.list_project_decisions(id)?.into_iter().filter(|made| !hidden(made.created_at_micros)) {
+                let row = Row { kind: Kind::Decision, id: &made.decision_id, title: &made.question, author: Some(made.decided_by_user_id.unwrap_or(made.suggested_by_user_id)), at: made.decided_at_micros.unwrap_or(made.created_at_micros) };
+                if let Some(hit) = hunt.look(room, row, &[&made.answer, &made.reason, &made.decided_note, &made.source]) {
+                    // Without it an idea could be taken for something agreed.
+                    hit.state = Some(json!(made.state));
+                }
+            }
+        }
+        if hunt.asked.wants(Kind::Review) {
+            for review in state.wdb.list_project_reviews(id)?.into_iter().filter(|review| !hidden(review.created_at_micros)) {
+                let said = review.verdicts.iter().map(|said| said.note.as_str()).collect::<Vec<_>>().join(" ");
+                let shown = review.items.iter().map(|item| item.label.as_str()).chain(review.checks.iter().map(|check| check.name.as_str())).collect::<Vec<_>>().join(", ");
+                let row = Row { kind: Kind::Review, id: &review.review_id, title: &review.title, author: Some(review.asked_by_user_id), at: review.updated_at_micros };
+                if let Some(hit) = hunt.look(room, row, &[&review.summary, &said, &shown]) {
+                    hit.state = Some(json!(review.state));
+                }
+            }
+        }
+    }
+    if hunt.asked.wants(Kind::Page) {
+        for page in state.wdb.list_wiki_pages(id).await?.into_iter().filter(|page| !page.is_deleted && !hidden(page.created_at_micros)) {
+            hunt.look(room, Row { kind: Kind::Page, id: &page.page_id, title: &page.title, author: Some(page.author_user_id), at: page.updated_at_micros }, &[&page.body]);
+        }
+    }
+    if hunt.asked.wants(Kind::Post) {
+        for thread in state.wdb.list_forum_threads(id).await?.into_iter().filter(|thread| !thread.is_deleted && !hidden(thread.created_at_micros)) {
+            for post in state.wdb.list_forum_posts(id, &thread.thread_id).await?.into_iter().filter(|post| !post.is_deleted && !hidden(post.created_at_micros)) {
+                // Answers are found by their own words, or the title would bring them all.
+                let title = if post.is_thread_starter { thread.title.as_str() } else { "" };
+                let row = Row { kind: Kind::Post, id: &post.post_id, title, author: Some(post.author_user_id), at: post.created_at_micros };
+                if let Some(hit) = hunt.look(room, row, &[&post.body]) {
+                    hit.thread_id = Some(thread.thread_id.clone());
+                    hit.title = thread.title.chars().take(200).collect();
+                }
+            }
+        }
+    }
+    if hunt.asked.wants(Kind::File) {
+        for album in state.wdb.list_albums("channel", id).await?.into_iter().filter(|album| !album.is_deleted && !hidden(album.created_at_micros)) {
+            for item in state.wdb.list_items(&album.album_id).await?.into_iter().filter(|item| !item.is_deleted && !hidden(item.created_at_micros)) {
+                let row = Row { kind: Kind::File, id: &item.item_id, title: &item.name, author: item.added_by_user_id, at: item.created_at_micros };
+                if let Some(hit) = hunt.look(room, row, &[item.caption.as_deref().unwrap_or_default(), &album.name]) {
+                    hit.link = Some(item.url.clone());
+                }
+            }
+        }
+    }
+    if hunt.asked.wants(Kind::Message) || hunt.asked.wants(Kind::File) {
+        messages_in(state, room, cutoff, hunt).await?;
+    }
+    Ok(())
+}
+
+/// From the newest back, until the time asked for, the start of the room or the limit.
+async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt: &mut Hunt<'_>) -> Result<()> {
+    let oldest = hunt.asked.since_micros.unwrap_or(0).max(cutoff.unwrap_or(0));
+    let mut before: Option<String> = None;
+    loop {
+        if hunt.messages_left == 0 {
+            hunt.stopped_early = true;
+            return Ok(());
+        }
+        let cursor = before.as_deref().map_or(MessagePageCursor::Latest, MessagePageCursor::Before);
+        let (page, more) = match state.wdb.list_messages_page(&room.channel_id, cursor, PAGE.min(hunt.messages_left)).await {
+            // The message to read on from was removed for good meanwhile.
+            Err(wabidb::error::WabiError::Validation { .. }) => {
+                hunt.stopped_early = true;
+                return Ok(());
+            }
+            page => page?,
+        };
+        let Some(first) = page.first() else { return Ok(()) };
+        hunt.messages_left -= page.len();
+        let (next, reached) = (first.message_id.clone(), first.created_at_micros < oldest);
+        for message in page.iter().filter(|message| !message.is_deleted && message.created_at_micros >= oldest && !is_ciphertext(&message.content)) {
+            let row = |kind, title| Row { kind, id: message.message_id.as_str(), title, author: Some(message.author_user_id), at: message.created_at_micros };
+            let veiled = message.is_spoiler || room.force_spoiler;
+            if let Some(hit) = hunt.look(room, row(Kind::Message, ""), &[&message.content]) {
+                if veiled {
+                    // Found, and still behind its veil until it is opened.
+                    hit.snippet.clear();
+                    hit.state = Some(json!("spoiler"));
+                }
+            }
+            for file in &message.files {
+                if let Some(hit) = hunt.look(room, row(Kind::File, &file.file_name), &[]) {
+                    hit.state = Some(json!(if veiled { "spoiler" } else { "message" }));
+                    hit.link = (!veiled).then(|| file.file_url.clone());
+                }
+            }
+        }
+        if !more || reached {
+            return Ok(());
+        }
+        before = Some(next);
+        tokio::task::yield_now().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_for_one_project_gets_no_talk() {
+        let asked = Asked::of_tool(&json!({"query": "beans"}), true).unwrap();
+        assert!([Kind::Card, Kind::Decision, Kind::Review, Kind::Page].into_iter().all(|kind| asked.wants(kind)));
+        assert!(![Kind::Post, Kind::Message, Kind::File].into_iter().any(|kind| asked.wants(kind)));
+        assert!(Asked::of_tool(&json!({"query": "beans"}), false).unwrap().wants(Kind::Message));
+    }
+
+    #[test]
+    fn a_snippet_shows_the_place_that_was_found() {
+        let words = |text: &str| text.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>();
+        assert_eq!(snippet("Sage  green\nwalls", &words("GREEN")), "Sage green walls");
+        let long = format!("{} Fliesen für die Küche {}", "vorher ".repeat(60), "nachher ".repeat(60));
+        let found = snippet(&long, &words("küche"));
+        assert!(found.contains("Küche") && found.starts_with('…') && found.ends_with('…'), "{found}");
+        assert_eq!(found.chars().count(), SNIPPET + 2);
+        assert_eq!(snippet("กระเบื้องห้องครัว", &words("ห้องครัว")), "กระเบื้องห้องครัว");
+        assert_eq!(snippet("", &words("x")), "");
+    }
+}

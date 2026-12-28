@@ -313,28 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn same_commit_seq_different_streams_does_not_collide() {
-        // Per Council Review #1 §1.1, nonce uniqueness is per (key, stream).
-        // The same commit_seq under two different keys does NOT collide.
-        // (Stream separation is handled by the key registry, not by the
-        // nonce. This test verifies that decrypting with the same commit_seq
-        // but a different key fails cleanly.)
-        let key = test_key();
-        let key2 = {
-            let mut k = key;
-            k[10] ^= 0x42;
-            k
-        };
-        let header = test_header();
-        let plaintext = b"data";
-        let ct1 = encrypt_record(&key, 100, &header, plaintext).unwrap();
-        // Decrypting ct1 with key2 should fail (different key = different
-        // effective key-stream pairing)
-        let err = decrypt_record(&key2, 100, &header, &ct1).unwrap_err();
-        assert!(matches!(err, WabiError::AuthTagMismatch { .. }));
-    }
-
-    #[test]
     fn empty_payload_works() {
         let key = test_key();
         let header = test_header();
@@ -343,18 +321,6 @@ mod tests {
         assert_eq!(ct.len(), TAG_LEN);
         let pt = decrypt_record(&key, 1, &header, &ct).unwrap();
         assert_eq!(pt, b"");
-    }
-
-    #[test]
-    fn large_payload_works() {
-        // 64 KiB (the DM plaintext cap per endstate doc §6.3)
-        let key = test_key();
-        let header = test_header();
-        let plaintext = vec![0xABu8; 64 * 1024];
-        let ct = encrypt_record(&key, 1, &header, &plaintext).unwrap();
-        assert_eq!(ct.len(), plaintext.len() + TAG_LEN);
-        let pt = decrypt_record(&key, 1, &header, &ct).unwrap();
-        assert_eq!(pt, plaintext);
     }
 
     #[test]

@@ -1,10 +1,11 @@
+import { matchRank, ranked } from '$lib/suggestions/matching';
 import type { MessageEntity } from '$lib/socket-types';
 import { steamStoreUrl, type GameSelection } from '$lib/games/model';
 import type { MentionSuggestion } from './types';
 
 export function suggestSharedGames(query: string, games: GameSelection[]): MentionSuggestion[] {
-	return games.filter((game) => game.visibility === 'server' && game.title.toLowerCase().includes(query.toLowerCase()))
-		.slice(0, 8)
+	const wanted = query.toLowerCase();
+	return ranked(games, game => game.visibility === 'server' ? matchRank(wanted, [game.title.toLowerCase()]) : Infinity, 8)
 		.map((game) => ({ key: `game-${game.key}`, label: game.title, value: game.title,
 			kind: 'game', gameKey: game.key, detail: game.platform || 'Shared game' }));
 }

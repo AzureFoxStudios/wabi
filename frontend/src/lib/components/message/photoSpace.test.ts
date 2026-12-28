@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { waitingUrl } from '$lib/fileLinks/uploadLinks';
-import { holdPhotoSpace, photoBox, whenNear } from './photoSpace';
+import { holdPhotoSpace, photoBox, whenNear, withPhotoSize } from './photoSpace';
 
 /** As much of an <img> as the action touches. */
 function image(src: string, natural = { width: 0, height: 0 }) {
@@ -81,5 +81,14 @@ test('a picture far off the screen waits; without the browser part it does not',
 		expect([reached, stopped]).toEqual([2, 1]);
 	} finally {
 		Object.assign(globalThis, { IntersectionObserver: saved.observer, getComputedStyle: saved.style });
+	}
+});
+
+test('a photo whose message says its size has its own room the first time', () => {
+	expect(photoBox(withPhotoSize('/uploads/told.jpg', { width: 960, height: 640 }))).toMatchObject({ 'aspect-ratio': '960 / 640', known: true });
+	// What was seen counts more than what a message says.
+	expect(photoBox(withPhotoSize('/uploads/told.jpg', { width: 1, height: 900 }))['aspect-ratio']).toBe('960 / 640');
+	for (const size of [undefined, null, {}, { width: 0, height: 5 }, { width: 'wide', height: 5 }, { width: Infinity, height: 5 }]) {
+		expect(photoBox(withPhotoSize('/uploads/untold.jpg', size)).known).toBe(false);
 	}
 });

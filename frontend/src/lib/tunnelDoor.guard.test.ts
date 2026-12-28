@@ -51,6 +51,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/components/plugins/OcctCadViewer.svelte: worker', why: 'It gives the worker the bytes of the drawing, not an address.' },
 	{ where: 'lib/components/plugins/SteamJoinButton.svelte: page', why: 'steam://, which the desktop app does not offer.' },
 	{ where: 'lib/games/GamesWorkspace.svelte: page', why: 'steam://, which the desktop app does not offer.' },
+	{ where: 'lib/effects/CRTPostProcess.svelte: style property', why: 'It names a filter in the page itself (#); the picture that filter reads is drawn there, as data:.' },
 	{ where: 'lib/effects/importEffect.ts: import', why: 'A file the person picked, as a blob: address.' },
 	{ where: 'lib/desktopHosting.ts: page', why: ownPage },
 	{ where: 'lib/savedServerActions.ts: page', why: ownPage },

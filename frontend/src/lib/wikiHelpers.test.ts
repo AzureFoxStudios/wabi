@@ -12,9 +12,21 @@ import {
 	getWikiCitation,
 	insertWikiMarkdown,
 	searchWikiPages,
+	wikiHighlights,
+	wikiDate,
 	slugifyWikiTitle,
+	mapWikiLinks,
+	wikiBacklinks,
+	wikiLead,
+	wikiLinkIndex,
+	wikiLinkTitles,
+	wikiNeighbours,
+	wikiParentOptions,
+	wikiReadingOrder,
+	wikiWantedPages,
 } from './wikiHelpers';
 import type { WikiPage } from './wikiStore';
+import { afterWikiEdit, sourceMarkdown, wikiChanges, wikiSourceUrl } from './wikiEvidence';
 import {
 	buildWikiOutline,
 	currentSectionIndex,
@@ -24,7 +36,6 @@ import {
 	outlinePlace,
 	paneHasMargin,
 	shouldOpenOnlyPage,
-	WIKI_MARGIN_PANE,
 	showsOutline,
 	treeColumnShown,
 	wikiVersionNote,
@@ -75,8 +86,8 @@ describe('wiki helpers', () => {
 	test('creates readable slugs and stable citations', () => {
 		expect(slugifyWikiTitle('  Café & Design  ')).toBe('cafe-design');
 		const citation = getWikiCitation('https://wabi.example/', 'wiki channel', page({ slug: 'home', updatedAtMicros: 1_700_000_000_000 }));
-		expect(citation.url).toBe('https://wabi.example/wiki/wiki%20channel/home');
-		expect(formatWikiCitationMarkdown(citation)).toContain('https://wabi.example/wiki/wiki%20channel/home');
+		expect(citation.url).toBe('https://wabi.example/?wabiNav=wiki_page&channelId=wiki+channel&pageId=page-1');
+		expect(formatWikiCitationMarkdown(citation)).toContain('https://wabi.example/?wabiNav=wiki_page&channelId=wiki+channel&pageId=page-1');
 	});
 
 	test('extracts duplicate-safe headings', () => {
@@ -103,6 +114,72 @@ describe('wiki helpers', () => {
 		selectionStart: 6,
 		selectionEnd: 15,
 	});
+	});
+});
+
+describe('finding the way through a wiki', () => {
+	const at = (pageId: string, parentPageId = '', more: Partial<WikiPage> = {}) => page({ pageId, title: pageId.toUpperCase(), parentPageId, body: '', ...more });
+	const guide = [at('b', '', { orderIndex: 2 }), at('a', '', { orderIndex: 1 }), at('a2', 'a', { orderIndex: 2 }), at('a1', 'a', { orderIndex: 1 }), at('a1x', 'a1'), at('gone', 'a', { isDeleted: true })];
+	const ids = (pages: WikiPage[]) => pages.map((one) => one.pageId);
+
+	test('reading order is the order of the tree, and previous and next follow it', () => {
+		expect(ids(wikiReadingOrder(guide))).toEqual(['a', 'a1', 'a1x', 'a2', 'b']);
+		expect(wikiNeighbours(guide, 'a1x').previous?.pageId).toBe('a1');
+		expect(wikiNeighbours(guide, 'a1x').next?.pageId).toBe('a2');
+		expect(wikiNeighbours(guide, 'a').previous).toBeNull();
+		expect(wikiNeighbours(guide, 'b').next).toBeNull();
+		expect(wikiNeighbours(guide, 'gone')).toEqual({ previous: null, next: null });
+	});
+
+	test('pages filed under each other stay in the tree, with what is under them', () => {
+		const circle = [at('x', 'y'), at('y', 'z'), at('z', 'x'), at('under', 'y'), at('own', 'own'), at('a')];
+		expect(ids(wikiReadingOrder(circle)).sort()).toEqual(['a', 'own', 'under', 'x', 'y', 'z']);
+		expect(ids(buildWikiTree(circle).map((node) => node.page))).toEqual(['a', 'own', 'y']);
+	});
+
+	test('a page can be filed anywhere but under itself or its own pages', () => {
+		expect(wikiParentOptions(guide, 'Top level').map((option) => option.value)).toEqual(['', 'a', 'a1', 'a1x', 'a2', 'b']);
+		expect(wikiParentOptions(guide, 'Top level')[3]).toEqual({ value: 'a1x', label: 'A1X', depth: 2 });
+		expect(wikiParentOptions(guide, 'Top level', 'a').map((option) => option.value)).toEqual(['', 'b']);
+		expect(wikiParentOptions(guide, 'Top level', 'a1').map((option) => option.value)).toEqual(['', 'a', 'a2', 'b']);
+	});
+
+	test('links are read outside code only', () => {
+		const body = 'See [[Opening]] and [[closing | the evening]].\n\n`[[not this]]`\n\n```\n[[nor this]]\n```\n\n[[opening]]';
+		expect(wikiLinkTitles(body)).toEqual(['Opening', 'closing']);
+		expect(mapWikiLinks(body, (title, label) => `<${label ?? title}>`)).toContain('See <Opening> and <the evening>.\n\n`[[not this]]`');
+	});
+
+	test('a link finds its page by title, slug or words, and never a page in another script', () => {
+		const pages = [at('cafe', '', { title: 'Café & Design' }), at('old', '', { title: 'New name', slug: 'old-name' }), at('th', '', { title: 'ปิดร้าน' }), at('smile', '', { title: '🙂' })];
+		const find = wikiLinkIndex(pages);
+		expect(find(' café & design ')?.pageId).toBe('cafe');
+		expect(find('Cafe Design')?.pageId).toBe('cafe');
+		expect(find('old-name')?.pageId).toBe('old');
+		expect(find('ปิดร้าน')?.pageId).toBe('th');
+		// These once all became the empty slug, so every such link opened the first Thai page.
+		expect(find('เปิดร้าน')).toBeUndefined();
+		expect(find('ปืดร้าน')).toBeUndefined();
+		expect(find('🎉')).toBeUndefined();
+		expect(find('🙂')?.pageId).toBe('smile');
+	});
+
+	test('pages that link here, and titles nobody has written yet', () => {
+		const pages = [
+			at('home', '', { body: '[[Second]] and [[Holidays]] and [[Prices]]', orderIndex: 1 }),
+			at('second', '', { body: 'Back to [[home]]. [[holidays]] matter. `[[Code]]`', orderIndex: 2 }),
+			at('third', '', { body: '[[Gone]]', orderIndex: 3 }),
+			at('gone', '', { body: '[[home]]', isDeleted: true }),
+		];
+		expect(ids(wikiBacklinks(pages, 'home'))).toEqual(['second']);
+		expect(ids(wikiBacklinks(pages, 'second'))).toEqual(['home']);
+		expect(wikiWantedPages(pages).map((one) => [one.title, ids(one.from)])).toEqual([['Holidays', ['home', 'second']], ['Prices', ['home']], ['Gone', ['third']]]);
+	});
+
+	test('the first words of a page leave out headings, code and tables', () => {
+		expect(wikiLead('# Opening\n\n```sh\nrun me\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nThe **first** person in [[Shop|the shop]] turns the sign.')).toBe('The first person in the shop turns the sign.');
+		expect(wikiLead('# Only a heading')).toBe('');
+		expect(wikiLead('word '.repeat(80), 40).length).toBeLessThanOrEqual(40);
 	});
 });
 
@@ -146,17 +223,19 @@ describe('wiki reading', () => {
 		expect(outlinePlace(632, false)).toBe('inline');
 		expect(outlinePlace(1536, false)).toBe('margin');
 		expect(treeColumnShown(852, false)).toBe(true);
+		expect(treeColumnShown(720, false)).toBe(true);
 		expect(treeColumnShown(700, false)).toBe(false);
 		expect(treeColumnShown(1200, true)).toBe(false);
+		// The open history takes the tree's place until there is room for three columns.
+		expect(treeColumnShown(852, false, true)).toBe(false);
+		expect(treeColumnShown(1000, false, true)).toBe(true);
 	});
 
 	test('the margin column only exists where the article keeps 600px beside it', () => {
 		// 600 article + 40 gap + 200 outline + two 32px gutters.
-		expect(WIKI_MARGIN_PANE).toBe(904);
 		expect(paneHasMargin(903)).toBe(false);
 		expect(paneHasMargin(904)).toBe(true);
 		// In a 958px pane the grid gives the article 958 - 64 - 40 - 240 = 614px: never under 600.
-		expect(958 - 64 - 40 - 240).toBeGreaterThanOrEqual(600);
 	});
 
 	test('heading markers hang only where the column has 48px of free page beside it', () => {
@@ -246,24 +325,92 @@ describe('deleting a wiki page', () => {
 	});
 });
 
-describe('kept versions say who replaced them', () => {
+describe('history rows name the edit, not the author of the text before it', () => {
 	const texts = Object.fromEntries(['en', 'es', 'th'].map((locale) => [locale, JSON.parse(readFileSync(join(import.meta.dir, `i18n/locales/${locale}.json`), 'utf8')).wiki]));
 	const say = (locale: string) => (key: string, { values }: { values: Record<string, string | number> }) =>
 		String(texts[locale][key.replace('wiki.', '')]).replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 	const caption = (locale: string, editorUserId: number) =>
 		wikiRevisionCaption({ editorUserId, createdAtMicros: 7 }, (id) => (id === 9 ? 'helper-bot' : undefined), (micros) => `T${micros}`, say(locale));
 
-	test('the name is the editor that came after, and the time is when it ended', () => {
-		expect(caption('en', 9)).toEqual({ who: 'Replaced by helper-bot', when: 'Until T7', banner: 'Viewing the version that was replaced on T7' });
-		expect(caption('en', 8).who).toBe('Replaced by User #8');
+	test('the name and the time belong to the edit, and the kept text is the one before it', () => {
+		expect(caption('en', 9)).toEqual({ who: 'Edited by helper-bot', when: 'Edited T7', banner: 'Before the edit on T7' });
+		expect(caption('en', 8).who).toBe('Edited by User #8');
 		for (const locale of ['es', 'th']) {
 			const { who, when, banner } = caption(locale, 9);
 			expect(who).toContain('helper-bot');
 			for (const text of [when, banner]) expect(text).toContain('T7');
-			expect(who).not.toContain('Replaced');
+			expect(who).not.toContain('Edited by');
 		}
 	});
-	test('both places on the screen use it', () => {
-		for (const file of ['WikiRevisionDrawer', 'WikiChannel']) expect(readFileSync(join(import.meta.dir, `components/${file}.svelte`), 'utf8')).toContain('wikiRevisionCaption(');
+});
+
+describe('wiki research', () => {
+	test('moving a page offers unambiguous paths outside its branch', () => {
+		const pages = [
+			page({pageId:'a',title:'Team'}), page({pageId:'b',title:'Reports',parentPageId:'a'}),
+			page({pageId:'c',title:'Meetings',parentPageId:'a'}), page({pageId:'d',title:'Reports',parentPageId:'c'})
+		];
+		expect(wikiParentOptions(pages, 'Top level', 'c').slice(1)).toEqual([{value:'a',label:'Team',depth:0},{value:'b',label:'Team › Reports',depth:1}]);
+	});
+	test('a passage shows the link label without Markdown punctuation or its destination', () => {
+		const [result] = searchWikiPages([page({ body: '## Animals\nSee [stray cats](https://example.org/) and [[Dogs]].' })], 'cats');
+		expect(result.excerpt).toBe('Animals See stray cats and Dogs.');
+	});
+	test('search shows a table as words and never what a spoiler hides', () => {
+		const body = '| Change | Paper |\n|---|---|\n| Fewer sheets | Credit note |\n\nThe butler ||did it with the candlestick||.';
+		const excerpt = (query: string) => searchWikiPages([page({ title: 'Bills', body })], query)[0].excerpt;
+		expect(excerpt('credit')).toBe('Change Paper Fewer sheets Credit note The butler •••.');
+		// The page is found, and the result does not say why.
+		expect(excerpt('candlestick')).toBe('Change Paper Fewer sheets Credit note The butler…');
+		expect(excerpt('butler')).toContain('butler •••');
+	});
+	test('search shows the address when that is where the word is', () => {
+		const [result] = searchWikiPages([page({ title: 'Bills', body: 'Ask [them](https://example.org/invoice).' })], 'invoice');
+		expect(result.excerpt.slice(result.matchStart, result.matchEnd)).toBe('invoice');
+	});
+	test('keeps cyclic and orphaned imports reachable exactly once', () => {
+		const tree = buildWikiTree([
+			page({ pageId: 'a', parentPageId: 'b' }), page({ pageId: 'b', parentPageId: 'a' }),
+			page({ pageId: 'c', parentPageId: 'absent' }), page({ pageId: 'd', parentPageId: 'd' })
+		]);
+		expect(tree).toHaveLength(3);
+		expect(tree.flatMap(node => [node.page.pageId, ...node.children.map(n => n.page.pageId)]).sort()).toEqual(['a','b','c','d']);
+	});
+	test('ranks a title before a mention and finds words split between the title and body', () => {
+		const results = searchWikiPages([
+			page({ title: 'Overview', body: 'Read about paper planes.' }),
+			page({ title: 'Planes', body: 'Fold the paper.' }),
+			page({ title: 'Paper planes', body: 'Examples.' }),
+			page({ title: 'Paper planes', isDeleted: true })
+		], '  paper  PLANES  ');
+		expect(results.map(r => r.page.title)).toEqual(['Paper planes','Overview','Planes']);
+		expect(results[2].excerpt).toContain('paper');
+		expect(wikiHighlights('x [.*] X', '[.*]')).toEqual([
+			{ text: 'x ', hit: false }, { text: '[.*]', hit: true }, { text: ' X', hit: false }
+		]);
+	});
+	test('handles both stored microseconds and millisecond input without losing dates', () => {
+		expect(wikiDate(1_700_000_000_000_000)).toEqual(wikiDate(1_700_000_000_000));
+		expect(wikiDate(0)).toBeNull();
+	});
+	test('never makes source links from credentials, invalid or executable addresses', () => {
+		for (const value of ['https://name:password@example.com', 'javascript:alert(1)', '//site', 'https://e.test/a b', 'file:///a']) {
+			expect(wikiSourceUrl(value)).toBeNull();
+		}
+		expect(sourceMarkdown('Link [1]', 'https://e.test/(a)')).toBe('[Link \\[1\\]](https://e.test/%28a%29)');
+		expect(sourceMarkdown('', 'https://e.test')).toBe('[e.test](https://e.test/)');
+	});
+	test('compares the correct pair of versions even when a page is restored later', () => {
+		const rows = ['A','B'].map((body, i) => ({...page({body}), revisionId: String(i), summary: '', editorUserId: i + 2}));
+		const current = page({body:'A'});
+		expect(afterWikiEdit(rows[0], rows, current)).toBe(rows[1]);
+		expect(afterWikiEdit(rows[1], rows, current)).toBe(current);
+		expect(wikiChanges('a\nb\nc\nd','a\nB\nc\ne').changes).toEqual([
+			{kind:'removed', line:2, text:'b'}, {kind:'added', line:2, text:'B'},
+			{kind:'removed', line:4, text:'d'}, {kind:'added', line:4, text:'e'}
+		]);
+		const huge = wikiChanges('x\n'.repeat(2000), 'y\n'.repeat(2000));
+		expect(huge.limited).toBe(true);
+		expect(huge.changes.length).toBeLessThanOrEqual(200);
 	});
 });

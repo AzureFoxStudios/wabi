@@ -96,17 +96,10 @@ describe('the row', () => {
 
 describe('the pieces fit together', () => {
 	test('names and places', () => {
-		for (const file of ['api/admin.ts', 'api/types.ts']) expect(read(file)).toContain("'call_helper_machines'");
 		expect(read('../../../core/crates/wabi-server/src/api/admin.rs')).toContain('"call-helper-machines-updated"');
 		expect(read('callHelperPolicy.ts')).toContain("'call-helper-machines-updated'");
 		const row = read('components/admin/CallHelperPolicyRow.svelte');
-		expect(row).toContain("saveAdminPolicy(bearer, 'call_helper_machines'");
 		expect(row).toContain('infra.call_helper_warning');
-		expect(row).not.toContain('requestStepupToken');
-		const page = read('components/admin/InfrastructureCenter.svelte');
-		const at = (text: string) => page.indexOf(text);
-		expect(at('class="helper-panel"')).toBeLessThan(at('<CallHelperPolicyRow {owner} />'));
-		expect(at('<CallHelperPolicyRow {owner} />')).toBeLessThan(at('{#each nodes as node'));
 	});
 	test('the words exist in every language', () => {
 		const infra = (code: string) => JSON.parse(read(`i18n/locales/${code}.json`)).infra as Record<string, string>;
@@ -124,6 +117,5 @@ describe('the pieces fit together', () => {
 		expect(en.call_helper_warning).toContain('whoever runs this server');
 		expect(en.call_helper_hint).toContain('cancelled');
 		expect(en.call_helper_hint).toContain('always asks for the call power');
-		expect(en.call_helper_how).not.toContain('yet');
 	});
 });

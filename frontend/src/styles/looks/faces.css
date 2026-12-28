@@ -1,0 +1,29 @@
+/* Title faces of the looks (lib/theme/looks.ts). Loaded with a look, or by the theme picker, never at
+   sign-in; a browser then fetches only the files it draws with. Latin, plus Thai for the Thai looks,
+   whose faces draw both scripts. All are OFL or Apache-2.0 and self-hosted (the desktop app may not
+   fetch fonts from elsewhere). */
+@font-face { font-family: 'Open Sans Variable'; font-weight: 300 800; font-display: swap; src: url('@fontsource-variable/open-sans/files/open-sans-latin-wght-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: 'Anton'; font-weight: 400 700; font-display: swap; src: url('@fontsource/anton/files/anton-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Special Elite'; font-weight: 400 700; font-display: swap; src: url('@fontsource/special-elite/files/special-elite-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Dela Gothic One'; font-weight: 400 700; font-display: swap; src: url('@fontsource/dela-gothic-one/files/dela-gothic-one-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Space Mono'; font-weight: 400 700; font-display: swap; src: url('@fontsource/space-mono/files/space-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Fahkwang'; font-weight: 400 700; font-display: swap; src: url('@fontsource/fahkwang/files/fahkwang-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Fahkwang'; font-weight: 400 700; font-display: swap; src: url('@fontsource/fahkwang/files/fahkwang-thai-600-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: 'Mali'; font-weight: 400 700; font-display: swap; src: url('@fontsource/mali/files/mali-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Mali'; font-weight: 400 700; font-display: swap; src: url('@fontsource/mali/files/mali-thai-600-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: 'Pattaya'; font-weight: 400 700; font-display: swap; src: url('@fontsource/pattaya/files/pattaya-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Pattaya'; font-weight: 400 700; font-display: swap; src: url('@fontsource/pattaya/files/pattaya-thai-400-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+/* The themes that were here before looks. Very wide or very small faces are scaled to sit level with the rest. */
+@font-face { font-family: 'Chakra Petch'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/chakra-petch/files/chakra-petch-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Chakra Petch'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/chakra-petch/files/chakra-petch-thai-600-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: 'Young Serif'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/young-serif/files/young-serif-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Zilla Slab'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/zilla-slab/files/zilla-slab-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Kaisei Decol'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/kaisei-decol/files/kaisei-decol-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Michroma'; font-weight: 400 700; font-style: normal; font-display: swap; size-adjust: 80%; src: url('@fontsource/michroma/files/michroma-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Cinzel'; font-weight: 400 700; font-style: normal; font-display: swap; size-adjust: 94%; src: url('@fontsource/cinzel/files/cinzel-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'VT323'; font-weight: 400 700; font-style: normal; font-display: swap; size-adjust: 128%; src: url('@fontsource/vt323/files/vt323-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Exo 2'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/exo-2/files/exo-2-latin-700-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 400 700; font-style: normal; font-display: swap; size-adjust: 112%; src: url('@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Comfortaa'; font-weight: 400 700; font-style: normal; font-display: swap; size-adjust: 96%; src: url('@fontsource/comfortaa/files/comfortaa-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Mochiy Pop One'; font-weight: 400 700; font-style: normal; font-display: swap; size-adjust: 88%; src: url('@fontsource/mochiy-pop-one/files/mochiy-pop-one-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Bodoni Moda'; font-weight: 400 700; font-style: normal; font-display: swap; src: url('@fontsource/bodoni-moda/files/bodoni-moda-latin-600-normal.woff2') format('woff2'); }

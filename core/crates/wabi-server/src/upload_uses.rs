@@ -51,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, project_tasks, wiki},
+    projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, project_decisions, project_handovers, project_reviews, project_rules, project_tasks, wiki},
 };
 
 use crate::{sidecar_store::SidecarStore, state::AppState, upload_registry::UploadKind};
@@ -60,10 +60,15 @@ pub use wabidb::projections::upload_uses::upload_name;
 use wabidb::projections::upload_uses::Names;
 
 /// Whether a query is a signed link, or the mark of an updated app. With
-/// anything added to a link the rest of it is still a key, so it goes too. A
+/// anything added to a link the rest of it is still a key, so it goes too. The
+/// wish for the small copy of a photo goes as well: the photo is what is meant. A
 /// query of another kind belongs to somebody else and stays.
 fn is_link_query(query: &str) -> bool {
-    let parts: Vec<&str> = query.split('#').next().unwrap_or("").split('&')
+    let (query, small) = crate::small_copies::split_query(query.split('#').next().unwrap_or(""));
+    if small && query.is_empty() {
+        return true;
+    }
+    let parts: Vec<&str> = query.split('&')
         // As it stands in a web page's source.
         .map(|part| part.trim_start_matches("amp;"))
         .collect();
@@ -443,6 +448,10 @@ fn row_uses(
                 .is_none_or(|page| !page.is_deleted)
         }
         project_tasks::INDEX_NAME => gone_rooms.is_empty() || there(&project_tasks::decode_record(value)?.channel_id),
+        project_rules::INDEX_NAME => gone_rooms.is_empty() || there(&project_rules::decode_record(value)?.channel_id),
+        project_handovers::INDEX_NAME => gone_rooms.is_empty() || there(&project_handovers::decode_record(value)?.channel_id),
+        project_reviews::INDEX_NAME => gone_rooms.is_empty() || there(&project_reviews::decode_record(value)?.channel_id),
+        project_decisions::INDEX_NAME => gone_rooms.is_empty() || there(&project_decisions::decode_record(value)?.channel_id),
         // The names `whiteboard_policy::boards_in_use` lists for a room.
         "whiteboard_docs" => {
             let board = String::from_utf8_lossy(key);
@@ -1081,8 +1090,12 @@ async fn erase_noted(state: &AppState, just_closed: Option<&str>, released: Opti
             continue;
         }
         let log = || log_erase(&state.config.data_dir, waiting, &name, released_by);
-        match state.upload_registry.erase_revoked_bytes(Path::new(&state.config.uploads_dir), state.wdb.engine(), &name, log).await {
-            Ok(_) => done.push((waiting.message_id.clone(), name)),
+        let erased = async {
+            state.upload_registry.erase_revoked_bytes(Path::new(&state.config.uploads_dir), state.wdb.engine(), &name, log).await?;
+            state.small_copies.remove(&name).await
+        };
+        match erased.await {
+            Ok(()) => done.push((waiting.message_id.clone(), name)),
             Err(error) => {
                 state.pending_closings.try_again.store(now + TRY_AGAIN_SECONDS, Ordering::Relaxed);
                 tracing::warn!(%error, message_id = waiting.message_id, file = %name, "a closed file could not be erased and stays on the disk; it is tried again");
@@ -1186,6 +1199,9 @@ mod tests {
             (format!("HTTP://chat.example/uploads/a.png?{link}"), "HTTP://chat.example/uploads/a.png"),
             ("/uploads/a.png?lk=0".into(), "/uploads/a.png"),
             ("/uploads/a.png?lk=0#t=3".into(), "/uploads/a.png"),
+            ("/uploads/a.png?lk=0&size=small".into(), "/uploads/a.png"),
+            ("/uploads/a.png?size=small".into(), "/uploads/a.png"),
+            (format!("/uploads/a.png?{link}&size=small"), "/uploads/a.png"),
             ("/uploads/a%2epng".into(), "/uploads/a.png"),
             ("/uploads/a%2epng?v=2".into(), "/uploads/a.png?v=2"),
         ] {

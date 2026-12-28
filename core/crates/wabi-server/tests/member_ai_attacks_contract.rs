@@ -96,6 +96,8 @@ async fn no_admin_puts_a_badge_on_an_ai_of_the_owner() {
     assert_eq!(event, "assign-badge-error", "{answer}");
 }
 
+// GOOD TEST. Caught: an admin could mute another admin's AI in voice, against the owner's rule.
+//   Fixed in 1bb16734f.
 /// The same events against a member's AI by staff who do not outrank its keeper.
 #[tokio::test]
 async fn staff_do_not_reach_the_ai_of_an_equal_by_any_socket_event_or_role_route() {

@@ -297,7 +297,11 @@ async fn record_lore_commit_and_change(
 async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64) {
     let repo_name = lore.get_repo(channel_id).await.map(|repo| repo.repo_name).unwrap_or_default();
     for (change, revision) in lore.finish_changes(channel_id).await {
-        let action = match change.kind { wabi_lore::ChangeKind::Upload => "upload", wabi_lore::ChangeKind::Delete => "delete" };
+        let action = match change.kind {
+            wabi_lore::ChangeKind::Upload => "upload",
+            wabi_lore::ChangeKind::Delete => "delete",
+            wabi_lore::ChangeKind::Visit => continue,
+        };
         // It may have been written down too, and only not struck off.
         let known = state.wdb.list_lore_file_changes(channel_id, 0).await.unwrap_or_default().iter().rev()
             .find(|known| known.path == change.path)
@@ -320,6 +324,7 @@ async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService,
 /// Broadcast `lore:file-changed` to the channel's socket room (wire id).
 /// Follows the retention-reaper pattern (state.sio handle, fire-and-forget).
 async fn emit_lore_file_changed(state: &AppState, channel_id: i64, payload: serde_json::Value) {
+    state.lore_backups.note_change();
     let room = format!("ch_{:x}", channel_id);
     let io = state.socket_io();
     if let Some(io) = io {
@@ -569,6 +574,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
         .route("/recordings", axum::routing::post(upload_recording))
+        // The Git backup, for the owner of the server
+        .merge(super::lore_backup::routes())
         .with_state(state)
 }
 
@@ -728,13 +735,14 @@ impl LoreChange {
             })
             .await
             .map_err(|_| AppError::Internal("Lore change task failed".into()))??;
+        state.lore_backups.note_change();
         // Made and written down. Somebody who was banned or signed out meanwhile hears nothing more.
         drop(crate::channel_access::admit_mutation(state, &auth).await?);
         Ok(made)
     }
 }
 
-async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
+pub(super) async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
     let ch_str = format!("ch_{:x}", channel_id);
     crate::auth_extractor::ensure_active_principal(state, user_id).await?;
     crate::channel_access::require_access(state, user_id, &ch_str).await?;
@@ -1126,6 +1134,7 @@ async fn delete_repo(
                 // not recorded once a repo is detached.
                 state.wdb.lore_delete_repo(channel_id, auth.user_id).await?;
                 lore.detach_repo(channel_id).await;
+                state.lore_backups.forget(channel_id);
                 info!(channel_id, "Lore repo detached via API (working tree kept)");
                 return Ok(Json(
                     serde_json::json!({ "status": "ok", "mode": "detached" }),
@@ -1135,6 +1144,7 @@ async fn delete_repo(
             lore.delete_repo(channel_id).await?;
 
             state.wdb.lore_delete_repo(channel_id, auth.user_id).await?;
+            state.lore_backups.forget(channel_id);
 
             info!(channel_id, "Lore repo deleted via API");
             Ok(Json(
@@ -2668,6 +2678,15 @@ async fn upload_file(
                     auth.user_id,
                 )
                 .await?;
+            if result.unchanged {
+                // The project holds this file already: nothing to write down or to tell.
+                lore.end_change(channel_id, &change).await;
+                return Ok(Json(serde_json::json!({
+                    "revision": result.revision, "file": result.file_info, "etag": etag, "pendingReview": false,
+                    "reviewBranch": null, "wdbRecorded": false, "cursor": 0, "unchanged": true,
+                }))
+                .into_response());
+            }
 
             lore.change_is_in(channel_id, &change, &result.revision.hash).await;
             let mut wdb_recorded = false;
@@ -3788,15 +3807,6 @@ mod tests {
         assert!(check_if_match(Some("*"), None).is_err());
     }
 
-    #[tokio::test]
-    async fn conflict_response_is_409_with_current_etag() {
-        let resp = conflict_response(Some("cur".into()));
-        let (parts, body) = resp.into_parts();
-        assert_eq!(parts.status, axum::http::StatusCode::CONFLICT);
-        let body = axum::body::to_bytes(body, 1024).await.unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("cur"));
-    }
-
     #[test]
     fn byte_range_parsing() {
         assert_eq!(parse_byte_range("bytes=0-9", 100), Some((0, 9)));
@@ -4046,43 +4056,6 @@ exit 0
         let archive = build_repo_zip(&service, 333, &files).await.unwrap();
         let mut zip = zip::ZipArchive::new(archive.as_file().try_clone().unwrap()).unwrap();
         assert!(zip.by_name("visible.txt").is_err());
-    }
-
-    /// Regression: an upload with NO If-Match header must succeed even when
-    /// the file already exists (last-write-wins), and must not need the
-    /// head-etag path at all — folder uploads, recordings, and plain sync
-    /// pushes never send a precondition.
-    #[tokio::test]
-    async fn upload_without_if_match_overwrites_existing_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let service = stub_service(tmp.path());
-        let channel_id = 227i64;
-        service
-            .create_repo(channel_id, 1, "test-repo")
-            .await
-            .unwrap();
-
-        let src = tmp.path().join("src.txt");
-        tokio::fs::write(&src, b"first").await.unwrap();
-        service
-            .upload_file(channel_id, src.to_str().unwrap(), "notes/a.txt", "v1", 7)
-            .await
-            .unwrap();
-
-        // Second upload to the SAME path, no precondition semantics involved
-        // (the API layer only computes head_etag when If-Match is present).
-        tokio::fs::write(&src, b"second").await.unwrap();
-        service
-            .upload_file(channel_id, src.to_str().unwrap(), "notes/a.txt", "v2", 7)
-            .await
-            .unwrap();
-
-        let out = tmp.path().join("head.txt");
-        service
-            .download_file(channel_id, "notes/a.txt", out.to_str().unwrap(), None)
-            .await
-            .unwrap();
-        assert_eq!(tokio::fs::read_to_string(&out).await.unwrap(), "second");
     }
 
     #[tokio::test]

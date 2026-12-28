@@ -92,7 +92,7 @@ clap = { version = "4", features = ["derive"] }
 # HMAC for TURN
 hmac = "0.13"
 sha1 = "0.11"
-base64 = "0.22"
+base64 = "0.23"
 
 # mDNS LAN discovery
 mdns-sd = "0.20"
@@ -109,6 +109,7 @@ age = { version = "0.12.1", default-features = false }
 wabi-payments-crypto = { path = "../../addons/payments-crypto/backend", optional = true }
 wabi-payments-eu = { path = "../../addons/payments-eu/backend", optional = true }
 wabi-payments-us = { path = "../../addons/payments-us/backend", optional = true }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 
 # Opening the restore sign-out marker without following a link or waiting on a pipe.
 [target.'cfg(unix)'.dependencies]

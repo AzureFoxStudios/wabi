@@ -163,8 +163,7 @@ The second walk through the app left 18 more choices, about how things look and 
   - Today: Open with the owner. These lines do not say what is in place today.
   - Recommended: none is recorded.
 - **bot in Announcement channel.** Should a bot the owner runs (a news feed, for example) ever be allowed to post in an Announcement channel?
-  - Today: Open. Today: never, because a bot holds no staff rank.
-  - Recommended: none is recorded.
+  - Today: Answered. The owner made an exception on 28 December 2026: an AI that the owner or an admin picked for that channel writes chat posts there (branch `feature/ai-announcements`, not merged, not live). See [Posting announcements](../features/AI_CONNECTIONS.md#posting-announcements).
 - **optional features (39).** Does "optional features" in answer 39 also mean experimental replication and which add-ons are compiled into the server?
   - Today: Open. The field pilot was read as included and is closed. A server built without Lore still answers 404 on the Lore probe, so that much can still be told from outside.
   - Recommended: none is recorded.

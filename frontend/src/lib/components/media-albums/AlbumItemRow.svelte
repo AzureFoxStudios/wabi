@@ -7,6 +7,8 @@
 		resolveAlbumAssetUrl
 	} from './mediaAlbumHelpers';
 	import { formatBytes as fmtBytes } from './mediaAlbumHelpers';
+	import { _ } from '$lib/i18n';
+	import SpoilerCover from '../ui/SpoilerCover.svelte';
 	import type { MediaAlbum, MediaAlbumItem } from '$lib/api';
 
 	export let item: MediaAlbumItem;
@@ -18,6 +20,10 @@
 
 	export let onOpen: (item: MediaAlbumItem) => void = () => {};
 	export let onDelete: (itemId: number) => void = () => {};
+	/** Still under its spoiler cover for this person. */
+	export let covered = false;
+	export let onUncover: () => void = () => {};
+	export let onSpoiler: (item: MediaAlbumItem) => void = () => {};
 	export let onDragStart: () => void = () => {};
 	export let onDragEnd: () => void = () => {};
 	export let onDrop: () => void = () => {};
@@ -37,14 +43,15 @@
 		<button
 			type="button"
 			class="item-preview"
-			title={item.attachmentName}
-			aria-label={`Open ${item.attachmentName}`}
+			title={covered ? $_('gallery.show_spoiler') : item.attachmentName}
+			aria-label={covered ? $_('gallery.show_spoiler') : `Open ${item.attachmentName}`}
 			on:click={() => onOpen(item)}
 		>
+			<SpoilerCover on={covered} small>
 			{#if isImageAlbumItem(item)}
 				<img
 					src={resolveAlbumAssetUrl(item.attachmentUrl)}
-					alt={item.attachmentName}
+					alt={covered ? '' : item.attachmentName}
 					loading="lazy"
 					decoding="async"
 				/>
@@ -56,7 +63,10 @@
 					/>
 				</video>
 			{/if}
+			</SpoilerCover>
 		</button>
+	{:else if covered}
+		<button type="button" class="item-preview" title={$_('gallery.show_spoiler')} aria-label={$_('gallery.show_spoiler')} on:click={onUncover}><SpoilerCover on small><span></span></SpoilerCover></button>
 	{:else}
 		<a
 			class="item-preview"
@@ -69,11 +79,13 @@
 		</a>
 	{/if}
 	<div class="item-main">
-		<a href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">
-			{item.attachmentName}
-		</a>
+		{#if covered}
+			<button type="button" class="item-hidden" title={$_('gallery.show_spoiler')} on:click={onUncover}>{$_('gallery.spoiler')}</button>
+		{:else}
+			<a href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">{item.attachmentName}</a>
+		{/if}
 		<div class="item-kind-pill">{albumItemKindLabel(item)}</div>
-		{#if item.caption}
+		{#if item.caption && !covered}
 			<div class="item-caption">{item.caption}</div>
 		{/if}
 	</div>
@@ -82,6 +94,9 @@
 			<div>{(item.attachmentSize / 1024 / 1024).toFixed(2)} MB</div>
 		{/if}
 		<div>{formatTimestamp(item.uploadedAt)}</div>
+		{#if canDeleteItem(item, album)}
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onSpoiler(item)}>{$_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler')}</button>
+		{/if}
 		<button
 			type="button"
 			class="w-btn w-btn--quiet w-btn--sm"

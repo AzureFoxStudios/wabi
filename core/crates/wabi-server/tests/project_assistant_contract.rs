@@ -873,6 +873,31 @@ async fn human_estimates_are_hidden_protected_preserved_and_replayed() {
     assert!(cleared["humanEstimateMinutes"].is_null());
 }
 #[tokio::test]
+async fn worker_can_research_and_finish_a_unicode_page_in_bounded_reads() {
+    let (_dir, _state, app, h, b, _, bot, channel) = fixture().await;
+    let body = "🌱".repeat(6001) + " water";
+    let (status, page) = request(&app, Method::POST, &format!("/wiki/{channel}/pages"),
+        &h, json!({"title":"Garden", "body":body})).await;
+    assert_eq!(status, StatusCode::OK);
+    let run = start(&app, &channel, &h, bot, "work").await;
+    let run = claim_run(&app, &channel, &b, &run).await;
+    let path = format!("/projects/{channel}/runs/{}/step", run["runId"].as_str().unwrap());
+    let step = action(&run, "list_pages", json!({"query":"garden water"}));
+    let (_, run) = request(&app, Method::POST, &path, &b, step).await;
+    assert_eq!(run["steps"][0]["result"]["items"][0]["pageId"], page["pageId"]);
+    let step = action(&run, "read_page", json!({"pageId":page["pageId"]}));
+    let (_, run) = request(&app, Method::POST, &path, &b, step).await;
+    let first = &run["steps"][1]["result"];
+    assert_eq!(first["nextOffset"], 12000);
+    assert_eq!(first["body"].as_str().unwrap().len(), 24_000);
+    let step = action(&run, "read_page", json!({"pageId":page["pageId"], "offset":first["nextOffset"]}));
+    let (_, run) = request(&app, Method::POST, &path, &b, step).await;
+    let last = &run["steps"][2]["result"];
+    assert_eq!(last["body"], "🌱 water");
+    assert!(last["nextOffset"].is_null());
+}
+
+#[tokio::test]
 async fn worker_tools_are_scoped_idempotent_fenced_and_survive_restart() {
     let (dir, state, app, h, b, human, bot, channel) = fixture().await;
     let r = start(&app, &channel, &h, bot, "work").await;

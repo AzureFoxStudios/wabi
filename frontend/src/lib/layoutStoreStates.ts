@@ -43,6 +43,28 @@ function mediaFlag(query: string): Readable<boolean> {
 	});
 }
 
+/**
+ * True while the room the layout has is `min`–`max` px wide. That is the window, or a smaller share
+ * of it while a browser tab is grown (uiSize.ts): width rules only ever see the whole window.
+ */
+function roomFlag(min: number, max: number): Readable<boolean> {
+	return readable(false, (set) => {
+		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+		let mql: MediaQueryList;
+		const listener = (e: MediaQueryListEvent) => set(e.matches);
+		const look = () => {
+			mql?.removeEventListener('change', listener);
+			const zoom = Number(document.documentElement.style.getPropertyValue('zoom')) || 1;
+			mql = window.matchMedia(`(min-width: ${min * zoom}px) and (max-width: ${max * zoom}px)`);
+			set(mql.matches);
+			mql.addEventListener('change', listener);
+		};
+		look();
+		window.addEventListener('wabi:ui-size', look);
+		return () => { mql.removeEventListener('change', listener); window.removeEventListener('wabi:ui-size', look); };
+	});
+}
+
 /** The phone shell structure (one top bar, drawers, sheets, the You page): up to 768px (§8.12). */
 export const isMobile = mediaFlag('(max-width: 768px)');
 
@@ -58,7 +80,7 @@ export const isNavRail = mediaFlag('(min-width: 600px) and (max-width: 768px)');
  * sidebar opens over the stage as a drawer (§8.13). The stored sidebar width is the desktop
  * preference and is never rewritten by the band (it syncs to the account).
  */
-export const isCompactShell = mediaFlag('(min-width: 768.02px) and (max-width: 1023.98px)');
+export const isCompactShell = roomFlag(768.02, 1023.98);
 
 /** The compact band's sidebar is open over the stage as a drawer. */
 export const compactSidebarOpen = writable(false);

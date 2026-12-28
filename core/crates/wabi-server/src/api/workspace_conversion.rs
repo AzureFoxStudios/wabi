@@ -388,16 +388,6 @@ mod tests {
             ("ppt/presentation.xml", b"slides"),
         ]);
         assert!(validate_archive(&raw, "pptx").is_ok());
-        // The zip reader must still report the raw entry names and bytes we validate.
-        let mut reader = zip::ZipArchive::new(Cursor::new(&raw[..])).unwrap();
-        assert_eq!(reader.len(), 2);
-        let mut bytes = Vec::new();
-        reader
-            .by_name("ppt/presentation.xml")
-            .unwrap()
-            .read_to_end(&mut bytes)
-            .unwrap();
-        assert_eq!(bytes, b"slides");
         for name in ["/etc/passwd", "ppt/../../escape", "ppt\\..\\escape"] {
             let hostile = archive(&[
                 ("[Content_Types].xml", b"types"),

@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: the close button of the event editor lost its name for screen readers.
+//   Fixed in 0ccc47f81.
 // Real application and isolated backend, rendered in headful Chromium.
 // Desktop docks must not become unsolicited full-screen mobile overlays.
 import assert from 'node:assert/strict';

@@ -22,6 +22,7 @@ pub use message::{
     HistoryDirection, HistoryLoadedEvent, MessageAcceptedEvent, MessageCreateCommand,
     MessageCreatedEvent, MessageEntity, MessageEntityKind, MessagePersistFailedEvent,
     MessagePersistedEvent, MessageQueuedEvent, MessageType, MessageView, OfflineMessagesEvent,
+    SmallCopyMeta,
 };
 pub use message_retention::{
     format_message_retention_label, message_retention_to_ms, normalize_message_retention_duration,

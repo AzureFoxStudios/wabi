@@ -54,39 +54,55 @@ export async function runAdminPolishChecks(page, scratch) {
   const rows = settings.locator('.addons-local .w-addon');
   const addonRow = label => rows.filter({ has: page.getByText(label, { exact: true }) });
   const options = row => row.locator('.w-addon__more');
-  const kind = settings.getByRole('button', { name: /^Kind of add-on: / });
-  async function chooseKind(name) {
-    await kind.click();
-    await page.getByRole('menu', { name: 'Kind of add-on' }).getByRole('menuitemradio', { name, exact: true }).click();
-    await settings.getByRole('button', { name: `Kind of add-on: ${name}`, exact: true }).waitFor();
-  }
-  await rows.first().waitFor();
+  await rows.first().waitFor({ state: 'attached' });
   const all = await rows.count();
+  // One fold per kind, all closed at first. Choosing a kind or searching holds them open.
+  const folds = settings.locator('.addons-local .settings-fold > .w-disclosure');
+  assert.equal(await folds.count(), 9, 'nine kinds of local add-on');
+  for (const fold of await folds.all()) assert.equal(await fold.getAttribute('aria-expanded'), 'false', 'the kinds start folded');
+  assert.equal(await rows.first().isVisible(), false);
   // Actual mounted sections must react to parent state; checking just filter counts would miss
   // stale callback props leaving their content closed.
-  await kind.click();
-  const kinds = (await page.getByRole('menu', { name: 'Kind of add-on' }).getByRole('menuitemradio').locator('.w-menu__label').allTextContents()).map(text => text.trim());
-  await page.keyboard.press('Escape');
-  assert.equal(kinds.length, 11, `every kind, nine local sections and the server: ${kinds.join(', ')}`);
   let shown = 0;
-  for (const name of kinds.slice(1, -1)) {
-    await chooseKind(name);
-    const count = await rows.count();
+  for (const fold of await folds.all()) {
+    const name = (await fold.textContent()).trim();
+    const kindRows = settings.locator(`#${await fold.getAttribute('aria-controls')} .w-addon`);
+    await fold.click();
+    await kindRows.first().waitFor();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+    const count = await kindRows.count();
     assert.ok(count > 0 && count < all, `${name}: shows its own add-ons only`);
+    assert.equal(await rows.filter({ visible: true }).count(), count, `${name}: the other kinds stay folded`);
     shown += count;
-    const row = rows.filter({ has: page.locator('.w-addon__more') }).first();
-    if (!await row.count()) continue;
-    const body = row.locator('.w-addon__body');
-    await options(row).click();
-    await body.waitFor();
-    assert.equal(await options(row).getAttribute('aria-expanded'), 'true');
-    assert.equal(await settings.locator('.w-addon__body').count(), 1, `${name}: only the chosen add-on opens`);
-    await options(row).click();
-    await body.waitFor({ state: 'hidden' });
-    assert.equal(await options(row).getAttribute('aria-expanded'), 'false');
+    const row = kindRows.filter({ has: page.locator('.w-addon__more') }).first();
+    if (await row.count()) {
+      const body = row.locator('.w-addon__body');
+      await options(row).click();
+      await body.waitFor();
+      assert.equal(await options(row).getAttribute('aria-expanded'), 'true');
+      assert.equal(await settings.locator('.w-addon__body').count(), 1, `${name}: only the chosen add-on opens`);
+      await options(row).click();
+      await body.waitFor({ state: 'hidden' });
+      assert.equal(await options(row).getAttribute('aria-expanded'), 'false');
+    }
+    await fold.click();
+    await kindRows.first().waitFor({ state: 'hidden' });
   }
   assert.equal(shown, all, 'the nine kinds together are every local add-on');
-  await chooseKind(kinds[0]);
+  // Included with this server: one row each, nothing that is only listed to say it is missing, and an
+  // owner's switch that reaches the server.
+  const included = settings.locator('.addons-server .w-addon');
+  await included.first().waitFor();
+  const names = (await included.locator('.w-srow__label > span:first-child').allTextContents()).map(text => text.trim());
+  assert.equal(new Set(names).size, names.length, `each add-on is listed once: ${names.join(', ')}`);
+  assert.equal(await included.getByText('Off in this build', { exact: true }).count(), 0);
+  const steam = settings.locator('[role="switch"][aria-labelledby="addon-server-steam-label"]');
+  for (const on of ['true', 'false']) {
+    await steam.click();
+    await settings.locator(`[aria-labelledby="addon-server-steam-label"][aria-checked="${on}"]`).waitFor();
+  }
+  await settings.locator('[aria-controls="addons-kind-utilities"]').click();
+  await addonRow('Chat aliases').waitFor();
   const alias = settings.getByPlaceholder('/shrug', { exact: true });
   const showAliases = async () => { if (!await alias.isVisible()) await options(addonRow('Chat aliases')).click(); };
   await showAliases();
@@ -96,7 +112,12 @@ export async function runAdminPolishChecks(page, scratch) {
   assert.equal(await rows.count(), 1);
   await settings.locator('.addons-toolbar__count').filter({ hasText: '1 shown' }).waitFor();
   await addonFilter.fill('emoji');
-  await page.waitForFunction(() => new Set([...document.querySelectorAll('.addons-local .w-addon__badge')].map(node => node.textContent)).size >= 2);
+  // Found across kinds: every fold with a match is held open under its own name, the rest are left out.
+  await page.waitForFunction(() => [...document.querySelectorAll('.addons-local .settings-fold')].filter(fold => fold.checkVisibility()).length >= 2);
+  for (const fold of await folds.filter({ visible: true }).all()) {
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+    assert.ok(await settings.locator(`#${await fold.getAttribute('aria-controls')} .w-addon`).filter({ visible: true }).count() > 0);
+  }
   for (const query of ['no-such-addon-fixture', 'LINE DM', 'PinDMs']) {
     await addonFilter.fill(query);
     await settings.locator('.addons-empty').waitFor();

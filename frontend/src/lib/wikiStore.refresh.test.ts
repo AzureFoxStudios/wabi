@@ -4,7 +4,9 @@ import { connected, socket } from './socketConnectionState';
 let respond: (url: string, init?: RequestInit) => Promise<Response>;
 mock.module('$lib/authSession', () => ({ getAuthToken: () => 'fixture-token', onAuthSessionCleared: () => () => {} }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://fixture.invalid' }));
-mock.module('$lib/socket', () => ({ users: writable([]), serverMembers: writable([]) }));
+type Person = { dbUserId: number; username: string };
+const users = writable<Person[]>([]), serverMembers = writable<Person[]>([]);
+mock.module('$lib/socket', () => ({ users, serverMembers }));
 mock.module('./api/channelAccess', () => ({ fetchChannel: (_channel: string, url: string, init?: RequestInit) => respond(url, init) }));
 mock.module('./groupAccess', () => ({ groupMembership: { realm: () => {}, onContextChanged: () => () => {}, onRevoked: () => () => {} } }));
 const { createWikiWorkspace } = await import('./wikiStore');
@@ -39,6 +41,17 @@ test('an open page shows somebody else\'s edit and its version count, with no lo
 	expect(bodies(w)).toEqual(['Clay and sand', 'Sow in May']);
 	expect(loading).toEqual([false]);
 	expect(versions).toEqual([0, 1]);
+	w.dispose();
+});
+
+// GOOD TEST. Caught: wiki history said "User #19" for everyone who was away, so for every bot.
+//   Fixed in f46ac9986. It was found in the real app by scripts/ai-guardrails-browser-smoke.mjs.
+test('whoever wrote a page is found by name, also while they are away', () => {
+	const hana = { dbUserId: 2, username: 'hana' }, bot = { dbUserId: 19, username: 'garden_bot' };
+	users.set([hana]);
+	serverMembers.set([hana, bot]);
+	const w = createWikiWorkspace();
+	expect([2, 19, 7].map((id) => w.findWikiAuthor(id)?.username)).toEqual(['hana', 'garden_bot', undefined]);
 	w.dispose();
 });
 
@@ -127,4 +140,41 @@ test('a wiki that failed to open recovers by itself', async () => {
 	await w.refresh('wiki', () => null, free);
 	expect([get(w.wikiErrorStore), bodies(w)]).toEqual([null, ['Clay']]);
 	w.dispose();
+});
+
+test('the versions of a page stay on screen while they are read again, and never show on another page', async () => {
+	const w = await open();
+	const version = (pageId: string) => ({ revisionId: `of-${pageId}`, pageId });
+	revisions = [version('soil')];
+	await w.loadRevisions('wiki', 'soil');
+	const seen: number[] = [];
+	w.wikiRevisionsStore.subscribe((now) => seen.push(now.length));
+	await w.loadRevisions('wiki', 'soil');
+	expect(seen).not.toContain(0);
+	revisions = [version('glaze')];
+	const reading = w.loadRevisions('wiki', 'glaze');
+	expect(seen.at(-1)).toBe(0);
+	await reading;
+	expect(seen.at(-1)).toBe(1);
+	expect(get(w.historyStatus)).toBe('ready');
+	w.dispose();
+});
+
+test('missing history is distinct from a first version and can be retried without hiding the page', async () => {
+	const view = await open();
+	respond = () => json({}, 503);
+	await view.loadRevisions('wiki', 'soil');
+	expect(get(view.historyStatus)).toBe('failed');
+	expect(get(view.wikiErrorStore)).toBeNull();
+	expect(bodies(view)).toEqual(['Clay']);
+	respond = () => json({revisions: [
+		{pageId: 'soil', revisionId: 'b', createdAtMicros: 2},
+		{pageId: 'other', revisionId: 'private', createdAtMicros: 3},
+		{pageId: 'soil', revisionId: 'a', createdAtMicros: 1}
+	]});
+	await view.loadRevisions('wiki', 'soil');
+	expect(get(view.historyStatus)).toBe('ready');
+	expect(get(view.wikiRevisionsStore).map(row => row.revisionId)).toEqual(['a', 'b']);
+	view.dispose();
+	expect(get(view.historyStatus)).toBe('idle');
 });

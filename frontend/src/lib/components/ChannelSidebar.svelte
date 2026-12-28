@@ -62,6 +62,8 @@
 	import UnifiedChannelList from './sidebar/UnifiedChannelList.svelte';
 	import {
 		buildMixedRoot,
+		unfoldedRoot,
+		withoutEmptyFolders,
 		channelNoun,
 		communityUnreadIds,
 		deleteConfirmCopy,
@@ -79,6 +81,7 @@
 	import VoiceUserCard from './sidebar/VoiceUserCard.svelte';
 	import ProfileCard from './sidebar/ProfileCard.svelte';
 	import CreateChannelForm from './sidebar/CreateChannelForm.svelte';
+	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -93,7 +96,7 @@
 	import { getServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
-	import { hasChannelGate } from '$lib/components/sidebar/channelSettingsModel';
+	import { OPEN_TO_ALL, hasChannelGate } from '$lib/components/sidebar/channelSettingsModel';
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
@@ -104,6 +107,7 @@
 		cycleChannelFollowAlertLevel,
 		toggleChannelFollow
 	} from '$lib/following';
+	import { loadPushChannelChoice, pushChannelChoice, switchPushChannels, type PushChannelChoice } from '$lib/pwa/pushChannelChoice';
 	import { setWhiteboardSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { activeServerSettings, toggleServerMutedChannelId } from '$lib/serverSettings';
@@ -120,8 +124,9 @@
 	let newChannelDescription = '';
 	let newChannelType: CreateableChannelType = 'text';
 	let newChannelForceSpoiler = false;
+	let newChannelNotify = true;
 	let newChannelAi = false;
-	let newChannelMinRole = '';
+	let newChannelAccess = OPEN_TO_ALL;
 	let newChannelAiSpace: 'human' | 'ai' | '' = '';
 	/** AIs connected to the whole server, asked anew each time the owner opens the dialog. */
 	let connectedAis: string[] = [];
@@ -298,6 +303,7 @@
 		...planningChannelsAll,
 	].filter(ch => (ch.type as string | undefined) !== 'category');
 	$: mixedRootItems = buildMixedRoot($channels, unifiedSidebarChannels);
+	$: shownRootItems = canCreateChannel ? mixedRootItems : withoutEmptyFolders(mixedRootItems);
 	/** Community channels with unread messages: what CHANNELS › Mark all read clears (never DMs). */
 	$: communityUnread = communityUnreadIds($channelUnreadCounts, $channels);
 	/** Unread across DM + group DM channels only — badge for Messages hub. */
@@ -351,30 +357,19 @@
 			glimpseChannelId = null;
 		};
 		document.addEventListener('pointerdown', onPtr); document.addEventListener('keydown', onKey); document.addEventListener('scroll', onScroll, true);
-		// A6: gate Asset Storage create option on server lore capability.
-		// Negative results are NOT cached (see addonInventory) so a flaky
-		// first probe re-runs; the create form renders the Project chip in a
-		// disabled state instead of hiding it, and never force-resets a
-		// selection.
-		void hasAddonCapability('lore').then((ok) => {
-	loreAvailable = ok;
-		});
-		// Allow the LoreWorkspace "New Project Channel" button to open this form
-		// pre-selected for the lore type. Always open the form; the Project chip
-		// renders only when the lore capability resolves true (and the type
-		// falls back to text if lore turns out unavailable).
+		// Whether a new Project can keep files. A negative answer is not cached
+		// (see addonInventory), so a flaky first probe runs again.
+		refreshLoreCapability();
+		// The empty states of the Project page open this form on a Project.
 		const onCreateChannelRequest = (e: Event) => {
 			const type = (e as CustomEvent).detail?.type as CreateableChannelType | undefined;
 			if (!type || type === 'text' || type === 'category') return;
-			newChannelType = type;
+			newChannelType = type === 'planning' && loreAvailable ? 'lore' : type;
 			createChannelError = '';
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = true;
-			// Same re-probe as openCreateForm: a flaky mount-time capability probe
-			// must not leave Project files disabled when the dialog is opened from
-			// the LoreWorkspace "New Project Channel" button. The dialog focuses
-			// its name field itself.
+			// Same re-probe as openCreateForm. The dialog focuses its name field itself.
 			void refreshLoreCapability();
 		};
 		window.addEventListener('wabi:create-channel', onCreateChannelRequest);
@@ -983,13 +978,15 @@
 				undefined,
 				parentId,
 				newChannelAi && aiCanUse(createdType) ? { refused: (why) => showToast(why, 'error') } : undefined,
-				hasChannelGate(createdType) ? { minRole: newChannelMinRole, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
+				hasChannelGate(createdType) ? { ...newChannelAccess, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
 			);
+			if (newChannelNotify && createdId && roomCanNotify(createdType)) void notifyAboutRoom(createdId).then((on) => { if (!on) showToast($_('cch.notify_failed'), 'error'); });
+			newChannelNotify = true;
 			newChannelName = '';
 			newChannelDescription = '';
 			newChannelType = 'text';
 			newChannelForceSpoiler = false;
-			newChannelMinRole = ''; newChannelAiSpace = '';
+			newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
@@ -1007,7 +1004,8 @@
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
-		newChannelMinRole = ''; newChannelAiSpace = '';
+		newChannelNotify = true;
+		newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 		createChannelError = '';
 		createFolderChoice = 'none';
 		createNewFolderName = '';
@@ -1056,7 +1054,32 @@
 	}
 	function handleSaveChannelSettings(e: CustomEvent<{ channelId: string; updates: Parameters<typeof updateChannelSettings>[1] }>) { updateChannelSettings(e.detail.channelId, e.detail.updates); showChannelSettingsModal = false; }
 	function handleChannelLongPress(e: TouchEvent, ch: Channel) { const t = e.touches?.[0] || e.changedTouches?.[0]; if (t) handleChannelRightClick(new MouseEvent('contextmenu', { clientX: t.clientX, clientY: t.clientY, bubbles: true }), ch); }
-	function handleChannelRightClick(e: MouseEvent, ch: Channel) { e.preventDefault(); contextMenuChannel = ch; contextMenuPosition = { x: e.clientX, y: e.clientY }; showContextMenu = true; }
+	function handleChannelRightClick(e: MouseEvent, ch: Channel) { e.preventDefault(); contextMenuChannel = ch; contextMenuPosition = { x: e.clientX, y: e.clientY }; showContextMenu = true; if (channelsToAlert(ch).length > 0) void loadPushChannelChoice(); }
+	/** The channels whose notifications this row's menu switches: its own, or all of a folder. */
+	function channelsToAlert(ch: Channel): string[] {
+		// Guests have no notifications of their own.
+		if (!$currentUser?.dbUserId || $currentUser.isRegistered === false) return [];
+		return (ch.type as string | undefined) === 'category' ? pushChannelsInFolder($channels, ch.id) : buildPushChannelRows([ch]).map((row) => row.id);
+	}
+	let switchingAlerts = false;
+	/** The menu closes at once, so what came of it is said in a toast, in full when nothing would ring here. */
+	async function switchAlerts(ch: Channel, ids: string[], on: boolean): Promise<void> {
+		if (switchingAlerts) return;
+		switchingAlerts = true;
+		try {
+			const result = await switchPushChannels(ids, on);
+			if (result.saved === false) { showToast($_('notif.channel_not_saved')); return; }
+			if (result.closed.length > 0) showToast(ids.length === 1 ? $_('notif.join_failed') : $_('notif.joined_not_all', { values: { count: result.closed.length } }), 'warning');
+			if (result.closed.length === ids.length) return;
+			const said = $_(on ? 'notif.room_on' : 'notif.room_off', { values: { name: ch.name } });
+			// Asked for only now, like the push client in it: pushChannelChoice.ts says why.
+			const reach = on ? await import('$lib/pwa/pushReach').then((push) => push.alertsReachThisDevice()).catch(() => 'yes' as const) : 'yes';
+			if (reach === 'yes') showToast(said, 'info');
+			else showToast(`${said} ${$_(reach === 'app' ? 'notif.not_this_app' : 'notif.not_this_device')}`, 'warning', 10_000);
+		} finally {
+			switchingAlerts = false;
+		}
+	}
 	function closeContextMenu() { showContextMenu = false; contextMenuChannel = null; }
 	function isChannelBookmarked(ch: Channel) { return !!$currentUser?.id && (ch.pinnedBy?.includes($currentUser.id) ?? false); }
 	function toggleChannelBookmark(ch: Channel) { isChannelBookmarked(ch) ? unpinChannel(ch.id) : pinChannel(ch.id); }
@@ -1064,7 +1087,7 @@
 	// Built when the menu opens; the reactive inputs are passed in so a mute or follow change
 	// while it is open re-renders the rows.
 	$: channelMenuItems = contextMenuChannel
-		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts })
+		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts, alerts: $pushChannelChoice })
 		: [];
 	/**
 	 * Channel menu (spec §7.4, §9.6): sentence case at the source, kicker groups (Open, Follow,
@@ -1074,7 +1097,7 @@
 	 */
 	function buildChannelMenuItems(
 		ch: Channel,
-		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number> }
+		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number>; alerts: PushChannelChoice }
 	): MenuEntry[] {
 		const sup = ch.type === 'text' || ch.type === 'public' || ch.type === 'group' || !ch.type;
 		const isCategory = (ch.type as string | undefined) === 'category';
@@ -1105,11 +1128,32 @@
 			}
 		}
 
+		const alertIds = channelsToAlert(ch);
+		if (alertIds.length > 0) {
+			const on = alertIds.filter((id) => state.alerts.on.has(id)).length;
+			const ready = state.alerts.state === 'ready';
+			items.push(
+				{ id: 'notify-kicker', type: 'kicker', label: $_('chan_sidebar.kick_notif') },
+				{
+					id: 'toggle-notify',
+					label: isCategory ? $_('chan_sidebar.notify_folder') : $_('chan_sidebar.notify_me'),
+					icon: 'bell',
+					role: 'menuitemcheckbox',
+					checked: ready && on === alertIds.length,
+					disabled: !ready || switchingAlerts,
+					hint: state.alerts.state === 'loading' ? $_('chan_sidebar.notif_loading')
+						: !ready ? $_('chan_sidebar.notif_unknown')
+						: isCategory ? $_('notif.channels_count', { values: { on, total: alertIds.length } }) : undefined,
+					onSelect: () => void switchAlerts(ch, alertIds, on < alertIds.length)
+				}
+			);
+		}
+
 		if (sup) {
 			const followCount = $currentServerFollowedChannels.length;
 			items.push(
 				{ id: 'follow-kicker', type: 'kicker', label: $_('chan_sidebar.kick_follow') },
-				{ id: 'toggle-follow', label: $_('chan_sidebar.follow_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'bell', role: 'menuitemcheckbox', checked: followed, onSelect: () => toggleChannelFollowState(ch.id) },
+				{ id: 'toggle-follow', label: $_('chan_sidebar.follow_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'feed', role: 'menuitemcheckbox', checked: followed, hint: $_('chan_sidebar.follow_what'), onSelect: () => toggleChannelFollowState(ch.id) },
 				{ id: 'follow-alerts', label: followed ? $_('chan_sidebar.change_alerts') : $_('chan_sidebar.follow_noun_alerts', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'flag', hint: $_(FOLLOW_ALERT_LEVEL_KEYS[followedChannelPreferences.get(ch.id)?.alertLevel || 'off']), onSelect: () => cycleFollowAlert(ch.id) },
 				{ id: 'follow-feed', label: $_('chan_sidebar.open_follow_feed'), icon: 'list', hint: followCount > 0 ? $_('chan_sidebar.n_followed', { values: { count: followCount } }) : $_('chan_sidebar.none_followed'), disabled: followCount === 0, onSelect: openFollowingView }
 			);
@@ -1183,7 +1227,7 @@
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
-		// would otherwise leave the Project files option stuck as unavailable.
+		// would otherwise leave a Project's files stuck as unavailable.
 		void refreshLoreCapability();
 	}
 
@@ -1356,8 +1400,8 @@
 		</div>
 		{#if isTextSectionExpanded}
 		<div class="section-body" bind:this={channelSectionEl} transition:slide={sectionSlideParams}>
-	{#each mixedRootItems as item (item.id)}
-		<div class="mixed-root-item" animate:flip={rootFlipParams}>
+	{#each unfoldedRoot(shownRootItems, collapsedCategories) as item (item.id)}
+		<div class="mixed-root-item" style:--folder-depth={item.kind === 'folder' ? Math.min(item.within.length, 3) : 0} animate:flip={rootFlipParams}>
 		{#if item.kind === 'folder'}
 		<div
 			class="category-row"
@@ -1420,11 +1464,13 @@
 		newChannelDescription={newChannelDescription}
 		{newChannelType}
 		forceSpoiler={newChannelForceSpoiler}
+		notifyMe={newChannelNotify}
+		onNotifyMeChange={(v) => (newChannelNotify = v)}
 		aiNames={connectedAis}
 		aiAccess={newChannelAi}
 		onAiAccessChange={(v) => (newChannelAi = v)}
-		minRole={newChannelMinRole}
-		onMinRoleChange={(v) => (newChannelMinRole = v)}
+		access={newChannelAccess}
+		onAccessChange={(v) => (newChannelAccess = v)}
 		aiSpace={newChannelAiSpace}
 		canMarkAi={ownerIsCreating}
 		onAiSpaceChange={(v) => (newChannelAiSpace = v)}

@@ -1,6 +1,6 @@
 /* ==========================================================================
    SETTINGS › APPEARANCE (design contract §8.9)
-   Theme picker: role-built previews in kicker groups. Each .theme-preview carries its theme's
+   Theme picker: role-built previews, six on show and the rest in kicker groups below a disclosure. Each .theme-preview carries its theme's
    roles inline (lib/theme/themePicker.ts), so inside it --w-bg, --w-sig, --w-seal and friends
    are that theme's; --tp-rs / --tp-bw are its corner scale and edge width. The page's own
    accent and edge are captured on .theme-option first, for the selection and High Contrast rings.
@@ -10,21 +10,29 @@
 	display: block;
 	margin: 20px 0 10px;
 }
-/* Five to a row, as the groups are written; narrower pages take three, then two. */
+/* Five to a row; the six on show are larger, three to a row. A narrow page takes three of either. */
 .theme-picker__grid {
 	display: grid;
 	grid-template-columns: repeat(5, minmax(0, 1fr));
 	gap: 16px 14px;
 }
+.theme-picker__grid--front {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	margin-top: 14px;
+}
+.theme-picker__more {
+	margin-top: 10px;
+}
+.theme-picker {
+	padding-bottom: 14px;
+}
+.theme-picker > .theme-picker__kicker:first-child {
+	margin-top: 4px;
+}
 @container settings-page (max-width: 560px) {
 	.theme-picker__grid {
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 14px 12px;
-	}
-}
-@container settings-page (max-width: 400px) {
-	.theme-picker__grid {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
 
@@ -61,7 +69,7 @@
 	overflow: hidden;
 	border: var(--tp-bw, 1px) solid var(--w-line-strong);
 	border-radius: calc(10px * var(--tp-rs, 1));
-	background: var(--w-bg);
+	background: var(--w-bg) var(--tp-art, none) center / cover no-repeat;
 	box-shadow: var(--w-shadow-1);
 	color: var(--w-text);
 	transition: outline-color var(--w-dur-1) var(--w-ease);
@@ -73,7 +81,7 @@
 	gap: 6px;
 	padding-top: 11px;
 	border-right: var(--tp-bw, 1px) solid var(--w-line);
-	background: var(--w-bg2);
+	background: color-mix(in srgb, var(--w-bg2) 72%, transparent);
 }
 .theme-preview__rail > i {
 	width: 10px;
@@ -90,6 +98,7 @@
 	gap: 6px;
 	min-width: 0;
 	padding: 10px 12px;
+	background: linear-gradient(90deg, color-mix(in srgb, var(--w-bg) 84%, transparent), color-mix(in srgb, var(--w-bg) 24%, transparent));
 }
 .theme-preview__page > b {
 	color: var(--w-text);
@@ -135,6 +144,102 @@
 	background: var(--w-text);
 }
 
+.theme-picker__grid--front .theme-preview {
+	height: 108px;
+	grid-template-columns: 34px minmax(0, 1fr);
+}
+.theme-picker__grid--front .theme-preview__page > b {
+	font-size: calc(26px * var(--w-fs));
+}
+/* On a phone the large ones shrink to the same size as the rest. */
+@container settings-page (max-width: 460px) {
+	.theme-picker__grid .theme-preview {
+		grid-template-columns: 20px minmax(0, 1fr);
+		height: 76px;
+	}
+	.theme-picker__grid .theme-preview__page {
+		padding: 9px 9px;
+	}
+	.theme-picker__grid .theme-preview__page > b {
+		font-size: calc(20px * var(--w-fs));
+	}
+	.theme-preview__primary {
+		right: 7px;
+		bottom: 7px;
+		width: 24px;
+		height: 12px;
+	}
+	.theme-preview__seal {
+		top: 7px;
+		right: 7px;
+	}
+}
+/* The scenery behind a preview (here and in ThemePreview.svelte). Wabi Ink and High Contrast have none, so the
+   panel mixes land on their plain page. */
+.theme-art[data-char='light'] {
+	--tp-art: url('../looks/art/light-thumb.webp');
+}
+.theme-art[data-char='dark'] {
+	--tp-art: url('../looks/art/dark-thumb.webp');
+}
+.theme-art[data-char='blue'] {
+	--tp-art: url('../looks/art/blue-thumb.webp');
+}
+.theme-art[data-char='forest'] {
+	--tp-art: url('../looks/art/forest-thumb.webp');
+}
+.theme-art[data-char='ember'] {
+	--tp-art: url('../looks/art/ember-thumb.webp');
+}
+.theme-art[data-char='sakura'] {
+	--tp-art: url('../looks/art/sakura-thumb.webp');
+}
+.theme-art[data-char='space'] {
+	--tp-art: url('../looks/art/space-thumb.webp');
+}
+.theme-art[data-char='pixel'] {
+	--tp-art: url('../looks/art/pixel-thumb.webp');
+}
+.theme-art[data-char='spire'] {
+	--tp-art: url('../looks/art/spire-thumb.webp');
+}
+.theme-art[data-char='matrix'] {
+	--tp-art: url('../looks/art/matrix-thumb.webp');
+}
+.theme-art[data-char='warp'] {
+	--tp-art: url('../looks/art/warp-thumb.webp');
+}
+.theme-art[data-char='storm'] {
+	--tp-art: url('../looks/art/storm-thumb.webp');
+}
+.theme-art[data-char='synapse'] {
+	--tp-art: url('../looks/art/synapse-thumb.webp');
+}
+.theme-art[data-char='longcat'] {
+	--tp-art: url('../looks/art/longcat-thumb.webp');
+}
+.theme-art[data-char='diamonds'] {
+	--tp-art: url('../looks/art/diamonds-thumb.webp');
+}
+.theme-art[data-char='aero'] {
+	--tp-art: url('../looks/art/aero-thumb.webp');
+}
+.theme-art[data-char='grunge'] {
+	--tp-art: url('../looks/art/grunge-thumb.webp');
+}
+.theme-art[data-char='riso'] {
+	--tp-art: url('../looks/art/riso-thumb.webp');
+}
+.theme-art[data-char='krathong'] {
+	--tp-art: url('../looks/art/krathong-thumb.webp');
+}
+.theme-art[data-char='khaoma'] {
+	--tp-art: url('../looks/art/khaoma-thumb.webp');
+}
+.theme-art[data-char='nganwat'] {
+	--tp-art: url('../looks/art/nganwat-thumb.webp');
+}
+
 /* Hover: a quiet ring in the page's edge colour; selected: 2px page accent at 3px plus a check. */
 .theme-option:hover:not([aria-checked='true']) .theme-preview {
 	outline: 1px solid var(--page-edge);
@@ -149,19 +254,18 @@
 	border-color: var(--page-edge);
 }
 
-/* Name and character word share a line while they fit; at larger text sizes the word moves
-   under the name and the name wraps by word, so neither is cut off. */
+/* At larger text sizes the name wraps by word, so it is never cut off. */
 .theme-option__name {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 2px 6px;
+	align-items: flex-start;
+	gap: 6px;
 	min-width: 0;
 	color: var(--w-text);
 	font: var(--w-t-caption);
 }
 .theme-option__name > :where(svg) {
 	flex: none;
+	margin-top: 1px;
 	width: 14px;
 	height: 14px;
 	color: var(--w-accent);
@@ -171,40 +275,16 @@
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
-.theme-option__word {
-	flex: none;
+.theme-option__label > span {
+	display: inline-block;
+	max-width: 100%;
+}
+/* What a closed disclosure holds, said at its end ("3 of 4"). */
+.settings-disclosure__state {
 	margin-left: auto;
-	color: var(--w-faint);
-	font: var(--w-t-micro);
-}
-
-.theme-picker__foot {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	margin-top: 12px;
-}
-.theme-picker__foot .theme-picker__more {
-	padding-left: 0;
-}
-.theme-picker__foot .theme-picker__more:where(:not(:disabled)):hover {
-	background: transparent;
-	color: var(--w-text);
-	text-decoration: underline;
-	text-underline-offset: 3px;
-}
-/* "Customize theme": its own 40px disclosure row under the picker, on a top rule (§7.25); the
-   opened editors sit under the body's own rule. */
-/* .settings-content lifts this over the kit's `.w-disclosure { border: 0 }`, which loads later. */
-.settings-content .theme-tuning__toggle {
-	margin-top: 14px;
-	border-top: var(--w-bw) solid var(--w-line);
-}
-.theme-picker__custom {
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
-
 /* ---------- chat background preview: an object in flow (§4.5) ---------- */
 .backdrop-preview {
 	position: relative;

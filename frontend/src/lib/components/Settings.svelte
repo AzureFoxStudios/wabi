@@ -41,13 +41,18 @@
 	import { canKeepAi as mayKeepAi } from '$lib/myAi';
 	import NotificationsSettingsTab from './settings/NotificationsSettingsTab.svelte';
 	import ProfileSettingsTab from './settings/ProfileSettingsTab.svelte';
+	import { ownPageRequest } from '$lib/profilePage/client';
 	import ServerSettingsTab from './settings/ServerSettingsTab.svelte';
 	import EncryptionDevicesCard from './settings/EncryptionDevicesCard.svelte';
 	import FileOfferPolicyRow from './settings/FileOfferPolicyRow.svelte';
+	import SettingsPart from './settings/SettingsPart.svelte';
+	import SettingsParts from './settings/SettingsParts.svelte';
 	import SettingsSearch from './settings/SettingsSearch.svelte';
+	import { askToReveal, openPart, pageSearch } from './settings/settingsParts';
 	import {
 		FOOT_PAGE,
 		SETTINGS_PAGES,
+		SETTINGS_PARTS,
 		centeredScrollTop,
 		resolveSettingsRequest,
 		rowFocusTarget,
@@ -143,6 +148,8 @@
 		if (target) {
 			activeSettingsTab = target;
 			phonePageOpen = true;
+			// The old "Server" page: what this device does for the server.
+			if (requestedTab === 'server') openPart('privacy', 'device');
 		}
 		lastHandledRequestedTab = requestedTab;
 	}
@@ -158,6 +165,7 @@
 		lastHandledRequestedPasswordChangeRequest = requestedPasswordChangeRequest;
 		activeSettingsTab = 'profile';
 		phonePageOpen = true;
+		openPart('profile', 'account');
 	}
 
 	function navSectionsFor(name: string, admin: boolean, extra: ExtraPages): NavSection[] {
@@ -234,6 +242,17 @@
 	// ---------------------------------------------------------------- search
 	function openSearchResult(result: SettingsSearchResult): void {
 		selectTab(result.tab);
+		if (result.within) {
+			pageSearch.set({ page: result.tab, query: result.within });
+			void tick().then(() => contentEl?.querySelector<HTMLElement>('input[type="search"]')?.focus());
+			return;
+		}
+		// By name, so it lands in the right part in every language; the row itself is looked up by its words.
+		if (result.part) openPart(result.tab, result.part);
+		if (result.theme) {
+			pageSearch.set({ page: result.tab, query: result.theme });
+			return;
+		}
 		void revealSetting(result.label);
 	}
 
@@ -253,6 +272,9 @@
 		);
 		const match = Array.from(candidates).find((node) => (node.textContent ?? '').trim().toLowerCase().startsWith(wanted));
 		if (!match) return;
+		// It may be in a part that is not open, or in a folded group.
+		askToReveal(match);
+		await tick();
 		const row = match.closest<HTMLElement>('.w-disclosure, .w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
 		const scroller = root.getBoundingClientRect();
 		const target = row.getBoundingClientRect();
@@ -457,7 +479,7 @@
 		</nav>
 
 		<div class="settings-main">
-			<header class="settings-head">
+			<header class="settings-head" class:settings-head--parts={SETTINGS_PARTS[activeSettingsTab]}>
 				{#if $isMobile}
 					<button type="button" class="w-ibtn settings-back" bind:this={backButton} on:click={backToList} aria-label={$t('settings.all_settings')}>
 						<Icon name="chevLeft" size={18} />
@@ -478,6 +500,8 @@
 				</button>
 			</header>
 
+			<SettingsParts page={activeSettingsTab} labelledby="settings-page-title" onopen={() => contentEl && (contentEl.scrollTop = 0)} />
+
 			<div
 				class="settings-content"
 				id="settings-panel"
@@ -496,72 +520,79 @@
 					<ProfileSettingsTab
 						passwordChangeRequest={requestedPasswordChangeRequest}
 						on:openAvatarEditor={() => (showAvatarEditor = true)}
+						on:openPage={() => { closeModal(); ownPageRequest.set({ edit: false }); }}
 						on:openPaymentHistory={openPaymentHistory}
 						on:openPaymentConnections={openPaymentConnections}
 						on:openServerDonation={openServerDonation}
 					/>
 				{:else if activeSettingsTab === 'privacy'}
-					<section class="settings-block" aria-labelledby="privacy-who-reads">
-						<h3 class="settings-block__title" id="privacy-who-reads">{$t('settings.privacy_who_reads')}</h3>
-						<p class="settings-block__hint">{$t('privacy.explanation')}</p>
-						<div class="w-srows settings-privacy-states">
-							{#each PRIVACY_STATE_ROWS as state (state)}
-								{@const words = privacyWords(state, { t: $t })}
-								<div class="w-srow w-srow--seal">
+					<SettingsPart page="privacy" part="messages">
+						<section class="settings-block" aria-labelledby="privacy-who-reads">
+							<h3 class="settings-block__title" id="privacy-who-reads">{$t('settings.privacy_who_reads')}</h3>
+							<p class="settings-block__hint">{$t('privacy.explanation')}</p>
+							<div class="w-srows settings-privacy-states">
+								{#each PRIVACY_STATE_ROWS as state (state)}
+									{@const words = privacyWords(state, { t: $t })}
+									<div class="w-srow w-srow--seal">
+										<div class="w-srow__text">
+											<p class="w-srow__label"><Icon name={words.glyph} size={14} />{words.word}</p>
+											<p class="w-srow__hint">
+												{privacyPopoverBody(state, { conversation: state !== 'server-readable', t: $t })}
+												{#if state === 'experimental-encryption'}{words.sentence}{/if}
+											</p>
+										</div>
+									</div>
+								{/each}
+							</div>
+							<p class="settings-block__more">
+								<a href={PRIVACY_LINK_HREF} target="_blank" rel="noopener noreferrer">{$t('privacy.link')}</a>
+							</p>
+						</section>
+						<section class="settings-block" aria-labelledby="privacy-dm-sending">
+							<h3 class="settings-block__title" id="privacy-dm-sending">{$t('settings.dm_sending')}</h3>
+							<div class="w-srows">
+								<div class="w-srow">
 									<div class="w-srow__text">
-										<p class="w-srow__label"><Icon name={words.glyph} size={14} />{words.word}</p>
-										<p class="w-srow__hint">
-											{privacyPopoverBody(state, { conversation: state !== 'server-readable', t: $t })}
-											{#if state === 'experimental-encryption'}{words.sentence}{/if}
-										</p>
+										<p class="w-srow__label" id="privacy-auto-keys-label">{$t('settings.auto_keys')}</p>
+										<p class="w-srow__hint" id="privacy-auto-keys-hint">{$t('settings.auto_keys_hint')}</p>
+									</div>
+									<div class="w-srow__control">
+										<Switch labelledby="privacy-auto-keys-label" describedby="privacy-auto-keys-hint" checked={$dmAutoUpdateKeys} onchange={setDmAutoUpdateKeys} />
 									</div>
 								</div>
-							{/each}
-						</div>
-						<p class="settings-block__more">
-							<a href={PRIVACY_LINK_HREF} target="_blank" rel="noopener noreferrer">{$t('privacy.link')}</a>
-						</p>
-					</section>
-					<section class="settings-block" aria-labelledby="privacy-gallery-copy">
-						<h3 class="settings-block__title" id="privacy-gallery-copy">{$t('settings.private_gallery.title')}</h3>
-						<div class="w-srows">
-							<div class="w-srow">
-								<div class="w-srow__text">
-									<p class="w-srow__label" id="privacy-gallery-copy-label">{$t('settings.private_gallery.label')}</p>
-									<p class="w-srow__hint" id="privacy-gallery-copy-hint">{$t('settings.private_gallery.hint')}</p>
-								</div>
-								<div class="w-srow__control">
-									<Switch labelledby="privacy-gallery-copy-label" describedby="privacy-gallery-copy-hint" checked={$privateMediaToGallery} onchange={setPrivateMediaToGallery} />
+								<div class="w-srow">
+									<div class="w-srow__text">
+										<p class="w-srow__label" id="privacy-readable-default-label">{$t('settings.readable_default')}</p>
+										<p class="w-srow__hint" id="privacy-readable-default-hint">{$t('settings.readable_default_hint')}</p>
+									</div>
+									<div class="w-srow__control">
+										<Switch labelledby="privacy-readable-default-label" describedby="privacy-readable-default-hint" checked={$dmReadableByDefault} onchange={setDmReadableByDefault} />
+									</div>
 								</div>
 							</div>
-						</div>
-					</section>
-					<section class="settings-block" aria-labelledby="privacy-dm-sending">
-						<h3 class="settings-block__title" id="privacy-dm-sending">{$t('settings.dm_sending')}</h3>
-						<div class="w-srows">
-							<div class="w-srow">
-								<div class="w-srow__text">
-									<p class="w-srow__label" id="privacy-auto-keys-label">{$t('settings.auto_keys')}</p>
-									<p class="w-srow__hint" id="privacy-auto-keys-hint">{$t('settings.auto_keys_hint')}</p>
-								</div>
-								<div class="w-srow__control">
-									<Switch labelledby="privacy-auto-keys-label" describedby="privacy-auto-keys-hint" checked={$dmAutoUpdateKeys} onchange={setDmAutoUpdateKeys} />
-								</div>
-							</div>
-							<div class="w-srow">
-								<div class="w-srow__text">
-									<p class="w-srow__label" id="privacy-readable-default-label">{$t('settings.readable_default')}</p>
-									<p class="w-srow__hint" id="privacy-readable-default-hint">{$t('settings.readable_default_hint')}</p>
-								</div>
-								<div class="w-srow__control">
-									<Switch labelledby="privacy-readable-default-label" describedby="privacy-readable-default-hint" checked={$dmReadableByDefault} onchange={setDmReadableByDefault} />
+						</section>
+					</SettingsPart>
+					<SettingsPart page="privacy" part="files">
+						<FileOfferPolicyRow />
+						<section class="settings-block" aria-labelledby="privacy-gallery-copy">
+							<h3 class="settings-block__title" id="privacy-gallery-copy">{$t('settings.private_gallery.title')}</h3>
+							<div class="w-srows">
+								<div class="w-srow">
+									<div class="w-srow__text">
+										<p class="w-srow__label" id="privacy-gallery-copy-label">{$t('settings.private_gallery.label')}</p>
+										<p class="w-srow__hint" id="privacy-gallery-copy-hint">{$t('settings.private_gallery.hint')}</p>
+									</div>
+									<div class="w-srow__control">
+										<Switch labelledby="privacy-gallery-copy-label" describedby="privacy-gallery-copy-hint" checked={$privateMediaToGallery} onchange={setPrivateMediaToGallery} />
+									</div>
 								</div>
 							</div>
-						</div>
-					</section>
-					<FileOfferPolicyRow />
-					<EncryptionDevicesCard />
-					<ServerSettingsTab />
+						</section>
+					</SettingsPart>
+					<SettingsPart page="privacy" part="device">
+						<EncryptionDevicesCard />
+						<ServerSettingsTab />
+					</SettingsPart>
 				{:else if activeSettingsTab === 'games'}
 					<GamesSettingsEntry />
 				{:else if activeSettingsTab === 'audio'}

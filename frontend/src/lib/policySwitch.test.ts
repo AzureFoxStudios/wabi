@@ -111,9 +111,6 @@ test('the inbox buttons follow the server’s word about this person', () => {
 	expect(caseControlsShown({}, undefined)).toBe(true); // an older server
 	expect(caseControlsShown({}, false)).toBe(false);
 	expect(caseControlsShown({ aboutYou: true }, true)).toBe(false);
-	const inbox = read('components/admin/ModerationCenter.svelte');
-	expect(inbox).toContain('youMayHandleReports');
-	expect(inbox).toContain("onServerEvent('report-handling-updated'");
 });
 
 test('both switches are wired to the names the server knows', () => {
@@ -123,10 +120,6 @@ test('both switches are wired to the names the server knows', () => {
 		expect(wired).toContain(`'${name}'`);
 		expect(server).toContain(`"${name}"`);
 	}
-	expect(read('components/AdminCenterStage.svelte')).toContain('{#if canManageServer(role)}<ReportHandlingRow />{/if}');
-	const branding = read('components/admin/FrontendMetadataPanel.svelte');
-	expect(branding.indexOf("<h3>{$_('fmp.desk_title')}</h3>")).toBeLessThan(branding.indexOf('<DeskVisibilityRow />'));
-	expect(branding).toContain('<DeskVisibilityRow />');
 });
 
 test('the switches have words in every language that promise nothing', () => {

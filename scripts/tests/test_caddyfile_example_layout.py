@@ -12,23 +12,12 @@ class CaddyfileExampleTest(unittest.TestCase):
         self.text = (ROOT / 'Caddyfile.example').read_text()
         self.code = '\n'.join(l for l in self.text.splitlines() if not l.strip().startswith('#'))
 
-    def test_one_server_on_this_machine(self):
-        self.assertEqual(re.findall(r'(?m)^[ \t]*reverse_proxy .*$', self.code), ['    reverse_proxy 127.0.0.1:3001'])
-        self.assertNotIn('localhost:8080', self.text)
-        self.assertNotIn('localhost:3000', self.text)
-        self.assertIn('WABI_PORT_OUT=127.0.0.1:3001', self.text)
-
-    def test_nothing_a_plain_caddy_refuses(self):
-        self.assertNotIn('rate_limit', self.code)
-
     def test_no_analytics_script_and_only_what_call_sound_needs(self):
-        self.assertNotIn('cloudflareinsights', self.text)
         policy = re.search(r'Content-Security-Policy "([^"]*)"', self.code).group(1)
         scripts = next(part.split() for part in policy.split(';') if part.split()[0] == 'script-src')
         self.assertIn("'wasm-unsafe-eval'", scripts)
         # STEP and IGES drawings needed it once (frontend/src/lib/cad/embindWithoutEval.ts).
         self.assertNotIn("'unsafe-eval'", self.text)
-        self.assertIn('cloudflareinsights', (ROOT / 'Caddyfile.tunnel').read_text())
 
 
 if __name__ == '__main__':

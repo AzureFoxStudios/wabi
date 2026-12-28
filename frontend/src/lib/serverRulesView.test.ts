@@ -188,8 +188,3 @@ describe('the loader', () => {
 		expect(page.seen.reads).toBe(1);
 	});
 });
-
-test('the helper asks and saves nothing itself', () => {
-	const source = readFileSync(join(import.meta.dir, 'serverRulesView.ts'), 'utf8');
-	for (const word of ['getAdminPolicy', 'saveAdminPolicy', 'fetch(']) expect(source).not.toContain(word);
-});

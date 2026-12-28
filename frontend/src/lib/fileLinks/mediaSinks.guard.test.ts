@@ -39,6 +39,8 @@ async function sinks(): Promise<string[]> {
 	return [...new Set(found)].sort();
 }
 
+// GOOD TEST. Caught: two views of a call showed pictures from the server without a signed link.
+//   Fixed in 26f3a54bc.
 test('no file of the server is shown or loaded without its link', async () => {
 	const all = await sinks();
 	const unexplained = all.filter((sink) => !ALLOWED.some(({ where }) => sink.startsWith(where)));

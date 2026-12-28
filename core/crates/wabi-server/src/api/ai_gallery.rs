@@ -55,32 +55,42 @@ pub(super) async fn call(
                 args["uploadId"].as_str().unwrap_or_default().to_owned(),
                 args["uploadToken"].as_str().unwrap_or_default().to_owned(),
                 args["caption"].as_str(),
+                args["spoiler"].as_bool().unwrap_or(false),
             ).await;
         }
-        let file_name = args["fileName"].as_str().unwrap_or_default().trim();
-        if file_name.is_empty() || file_name == "." || file_name == ".."
-            || file_name.contains(['/', '\\']) || file_name.chars().any(char::is_control)
-        {
-            return Err(AppError::BadRequest("Supply the image filename without a directory".into()));
-        }
-        let mime = args["mimeType"].as_str().unwrap_or_default();
-        if !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
-            return Err(AppError::BadRequest("Choose a PNG, JPEG, GIF or WebP image".into()));
-        }
-        let request = upload::InitUploadRequest {
-            upload_id: None,
-            file_name: file_name.into(),
-            file_size: args["fileSize"].as_u64().unwrap_or_default(),
-            mime_type: mime.into(),
-            channel_id: channel,
-            for_album: true,
-        };
-        let prepared = upload::start_upload(&operation_state, &bot, request, Some(member.id)).await?;
-        let mut receipt = serde_json::to_value(prepared)
-            .map_err(|error| AppError::Internal(error.to_string()))?;
-        let id = receipt["uploadId"].as_str().unwrap_or_default().to_owned();
-        receipt["chunkUrl"] = json!(format!("{origin}/api/upload/resumable/chunk?uploadId={id}&offset="));
-        receipt["chunkBytes"] = json!(upload::MAX_RESUMABLE_CHUNK_BYTES);
-        Ok(receipt)
+        let request = picture_request(&args, channel, true)?;
+        let prepared = upload::start_upload(&operation_state, &bot, request, Some(upload::PreparedFor::Gallery(member.id))).await?;
+        receipt(prepared, &origin)
     }).await
+}
+
+/// An upload of one picture, from the arguments of a tool that prepares it.
+pub(super) fn picture_request(args: &Value, channel_id: String, for_album: bool) -> Result<upload::InitUploadRequest> {
+    let file_name = args["fileName"].as_str().unwrap_or_default().trim();
+    if file_name.is_empty() || file_name == "." || file_name == ".."
+        || file_name.contains(['/', '\\']) || file_name.chars().any(char::is_control)
+    {
+        return Err(AppError::BadRequest("Supply the image filename without a directory".into()));
+    }
+    let mime = args["mimeType"].as_str().unwrap_or_default();
+    if !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
+        return Err(AppError::BadRequest("Choose a PNG, JPEG, GIF or WebP image".into()));
+    }
+    Ok(upload::InitUploadRequest {
+        upload_id: None,
+        file_name: file_name.into(),
+        file_size: args["fileSize"].as_u64().unwrap_or_default(),
+        mime_type: mime.into(),
+        channel_id,
+        for_album,
+    })
+}
+
+/// What the AI needs to send the bytes itself.
+pub(super) fn receipt(prepared: upload::InitUploadResponse, origin: &str) -> Result<Value> {
+    let mut receipt = serde_json::to_value(prepared).map_err(|error| AppError::Internal(error.to_string()))?;
+    let id = receipt["uploadId"].as_str().unwrap_or_default().to_owned();
+    receipt["chunkUrl"] = json!(format!("{origin}/api/upload/resumable/chunk?uploadId={id}&offset="));
+    receipt["chunkBytes"] = json!(upload::MAX_RESUMABLE_CHUNK_BYTES);
+    Ok(receipt)
 }

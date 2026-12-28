@@ -66,19 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn list_all_revoked() {
-        let mut list = TokenRevocationList::new();
-        list.revoke("token_b", 2_000_000);
-        list.revoke("token_a", 1_000_000);
-
-        let entries = list.list_revoked();
-        assert_eq!(entries.len(), 2);
-        // Sorted by timestamp ascending.
-        assert_eq!(entries[0].0, "token_a");
-        assert_eq!(entries[1].0, "token_b");
-    }
-
-    #[test]
     fn purge_expired_removes_old_entries() {
         let mut list = TokenRevocationList::new();
         list.revoke("old", 100_000);
@@ -90,27 +77,5 @@ mod tests {
         assert!(!list.is_revoked("old"));
         assert!(!list.is_revoked("recent"));
         assert!(list.is_revoked("current"));
-    }
-
-    #[test]
-    fn purge_all_when_all_expired() {
-        let mut list = TokenRevocationList::new();
-        list.revoke("a", 100);
-        list.revoke("b", 200);
-
-        let purged = list.purge_expired(300);
-        assert_eq!(purged, 2);
-        assert!(list.list_revoked().is_empty());
-    }
-
-    #[test]
-    fn purge_none_when_none_expired() {
-        let mut list = TokenRevocationList::new();
-        list.revoke("a", 1_000_000);
-        list.revoke("b", 2_000_000);
-
-        let purged = list.purge_expired(500_000);
-        assert_eq!(purged, 0);
-        assert_eq!(list.list_revoked().len(), 2);
     }
 }

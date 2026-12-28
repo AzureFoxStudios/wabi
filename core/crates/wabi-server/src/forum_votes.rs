@@ -75,11 +75,19 @@ fn score(stored: (u64, u64), people: (u64, u64), ais: &[AiVote], human_space: bo
     }
 }
 
-async fn keeper_of(state: &AppState, bot: u64, owner: u64) -> Keeper {
+fn keeper_of(state: &AppState, bot: u64, owner: u64) -> Keeper {
     match state.member_ais.of(bot) {
         Ok(Some(ai)) => Keeper::Person(ai.keeper),
         Ok(None) => Keeper::Person(owner),
         Err(crate::member_ai::Unknown) => Keeper::Unknown,
+    }
+}
+
+/// The account of the person behind an AI; `None` while nobody can tell.
+pub(crate) fn person_behind(state: &AppState, bot: u64, owner: u64) -> Option<u64> {
+    match keeper_of(state, bot, owner) {
+        Keeper::Person(person) => Some(person),
+        Keeper::Unknown => None,
     }
 }
 
@@ -103,7 +111,7 @@ pub async fn views(state: &AppState, auth: &AuthUser, channel_id: &str, posts: V
         for vote in votes_on(state, &post) {
             let up = vote.direction == "up";
             if state.bot_registry.is_bot(vote.voter_user_id).await {
-                ais.push(AiVote { keeper: keeper_of(state, vote.voter_user_id, owner).await, up, commit_seq: vote.commit_seq });
+                ais.push(AiVote { keeper: keeper_of(state, vote.voter_user_id, owner), up, commit_seq: vote.commit_seq });
             } else if up {
                 people.0 += 1;
             } else {

@@ -3,9 +3,13 @@
 	import { profileNamesVisible, profilePlatesVisible, profileMotionAllowed } from '$lib/profileAppearance';
 	import { normalizeNameDesign, nameDesignPlateStyle, type EditableUsernameFont } from '$lib/profileDesign';
 	import { identityFor } from '$lib/theme/identity';
+	import { identityInk } from '$lib/theme/roles';
+	import type { Theme } from '$lib/theme/themeTypes';
 	import { sharedNameFont } from '$lib/theme/themeStore';
-	let { username, font = null, color = '', preview = false }: {
+	let { username, font = null, color = '', preview = false, theme = null }: {
 		username: string; font?: EditableUsernameFont | null; color?: string; preview?: boolean;
+		/** The theme behind the name when it is not the one on screen: a profile that wears its own. */
+		theme?: Theme | null;
 	} = $props();
 	const design = $derived(normalizeNameDesign(font?.design));
 	const showName = $derived(preview || $profileNamesVisible);
@@ -13,7 +17,7 @@
 	// A chosen color is identity data, never painted raw: --ink keeps its hue at 4.5:1 in the theme on screen.
 	// Any color identityInk can read (#rgb, #rrggbb, rgb()) is inked; the result is a computed hex, so the user's
 	// string never reaches the style attribute. Anything else (a CSS variable, a gradient) inherits the row's text.
-	const ink = $derived($identityFor(color)?.ink ?? '');
+	const ink = $derived((theme && color ? identityInk(color, theme) : $identityFor(color))?.ink ?? '');
 	const textStyle = $derived((ink ? `--ink:${ink};color:var(--ink);` : '') + (!preview && $sharedNameFont ? safeNameStyle($sharedNameFont as EditableUsernameFont) : safeNameStyle(font, showName)));
 </script>
 

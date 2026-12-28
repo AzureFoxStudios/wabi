@@ -115,8 +115,33 @@ export interface AmbientConfig {
 	frostBlur?: number;
 }
 
+/**
+ * A look: a character that also brings its own title face, material and scenery (lib/theme/looks.ts,
+ * styles/looks/). The other characters only set corners, edges and shadows.
+ */
+export type LookCharacter =
+	| 'aero' | 'grunge' | 'riso' | 'krathong' | 'khaoma' | 'nganwat'
+	| 'light' | 'dark' | 'blue' | 'forest' | 'ember' | 'sakura' | 'space' | 'spire'
+	| 'matrix' | 'warp' | 'storm' | 'synapse' | 'longcat' | 'diamonds' | 'pixel';
+
 /** Non-color personality of a theme: radius, border weight, shadow style, grain. */
-export type ThemeCharacter = 'soft' | 'ink' | 'pixel' | 'contrast';
+export type ThemeCharacter = 'soft' | 'ink' | 'pixel' | 'contrast' | LookCharacter;
+
+/** What a look's panels let through. Text contrast is tested against `scene` (looks.test.ts). */
+export interface ThemeLook {
+	/** How solid the sidebar, companion and rail are over the scenery (0..1). */
+	side: number;
+	/** How solid the stage is over the scenery (0..1). */
+	stage: number;
+	/** The darkest, lightest and strongest colors of the scenery, as hex. */
+	scene: string[];
+	/** Paints for the look's material (its stylesheet reads them as --k-1, --k-2 ...), as hex. */
+	paints: string[];
+	/** Somebody chose Still or Plain: the picture holds still. */
+	still?: boolean;
+	/** Somebody chose Plain: one flat color instead of the picture. */
+	plain?: boolean;
+}
 
 export interface Theme {
 	id: string;
@@ -127,4 +152,6 @@ export interface Theme {
 	ambient?: AmbientConfig;
 	/** Defaults to 'soft'. See styles/character.css. */
 	character?: ThemeCharacter;
+	/** Set together with a LookCharacter. */
+	look?: ThemeLook;
 }

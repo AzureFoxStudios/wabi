@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: after a cancelled join, the next click on a voice room asked nobody and
+//   gave no reason. Fixed in cd8e80fdc.
 // Timeouts as people meet them, in the real app against an empty server of its own:
 // the owner's choice for safety rules and the hints in Moderation, a member taken out of a voice
 // room and told until when, and a moderator who ends the timeout from the member's profile.

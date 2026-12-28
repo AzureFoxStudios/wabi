@@ -41,7 +41,7 @@ const forum: Kind<ForumDraft> = {
 };
 const wiki: Kind<WikiDraft> = {
 	memory: wikiDrafts,
-	typed: (draft) => (draft.editMode && (draft.editTitle !== draft.editSavedTitle || draft.editBody !== draft.editSavedBody))
+	typed: (draft) => (draft.editMode && (draft.editTitle !== draft.editSavedTitle || draft.editBody !== draft.editSavedBody || (draft.editParentId ?? '') !== (draft.editSavedParentId ?? '')))
 		|| (draft.showNewPage && Boolean(draft.newPageTitle.trim() || draft.newPageBody.trim())),
 	// Two pages being written: neither goes into the other.
 	join: () => null

@@ -1,17 +1,22 @@
 /**
  * Deep-link targets from push notifications / notification clicks.
  */
-import { loreLineRange } from '$lib/forumReferences';
+import { loreLineRange, wikiNavigation } from '$lib/forumReferences';
 import { channels } from '$lib/channelStore';
 import { get } from 'svelte/store';
 import { getServerUrl } from '$lib/serverUrl';
 import { navigateToRef } from '$lib/navigateToRef';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
-import { isMobile } from '$lib/layoutStoreStates';
-import { currentChannel, joinChannel } from '$lib/socket';
+import { joinChannel } from '$lib/socket';
+import { openChannel } from '$lib/channelNavigation';
+import { noteAskedPlace, whenRoomsAreHere } from '$lib/askedPlace';
+import { consumePendingChannelNavigation } from '$lib/pendingServerNavigation';
+import { toast } from '$lib/toast';
+import { _ } from '$lib/i18n';
 
 export type WabiNavTarget =
+	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
 	| { kind: 'channel'; channelId: string; messageId?: string }
 	| { kind: 'dm'; channelId: string }
@@ -23,6 +28,7 @@ export function parseWabiNavFromSearch(search: string): WabiNavTarget | null {
 	const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
 	const kind = q.get('wabiNav');
 	if (!kind) return null;
+	if (kind === 'wiki_page') return wikiNavigation(q);
 	if (kind === 'lore_file') { const channelId = q.get('channelId'), filePath = q.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind, channelId, filePath, ...loreLineRange(q.get('lines'))} : null; }
 	if (kind === 'channel') {
 		const channelId = q.get('channelId') || q.get('id');
@@ -72,7 +78,7 @@ export function parseWabiNavFromData(data: Record<string, unknown> | null | unde
 
 export function applyWabiNavTarget(target: WabiNavTarget): void {
 	if (!browser) return;
-	if (target.kind === 'lore_file') {
+	if (target.kind === 'lore_file' || target.kind === 'wiki_page') {
   // A copied link may arrive before the authenticated channel snapshot.
   const server = getServerUrl();
   let complete = false;
@@ -80,24 +86,16 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
   stop = channels.subscribe(list => {
    if (complete) return;
    if (getServerUrl() !== server) { complete = true; queueMicrotask(() => stop()); return; }
-   if (!list.some(channel => channel.id === target.channelId && channel.type === 'lore')) return;
+   if (!list.some(channel => channel.id === target.channelId && (target.kind === 'wiki_page'
+     ? ['wiki', 'planning', 'lore'].includes(channel.type ?? '') : channel.type === 'lore'))) return;
    complete = true;
-   queueMicrotask(() => { stop(); void navigateToRef(target).catch(() => {}); });
+   queueMicrotask(() => { stop(); if (getServerUrl() === server) void navigateToRef(target).catch(() => {}); });
   });
   return;
  }
 	if (target.kind === 'channel') {
-		layoutStore.showMobileChannels.set(false);
-		// Only the middle chat gives way. A docked panel stays; on a phone it covers the stage.
-		const preserveRightPanel = !get(isMobile);
-		layoutStore.closeCenterDm();
-		currentChannel.set(target.channelId);
-		void joinChannel(target.channelId);
-		window.dispatchEvent(
-			new CustomEvent('wabi:navigate', {
-				detail: { view: 'chat', channelId: target.channelId, messageId: target.messageId, preserveRightPanel }
-			})
-		);
+		// The same path as a room chosen in the list, so a reconnect stays in this room too.
+		openChannel(target.channelId);
 		return;
 	}
 	if (target.kind === 'dm') {
@@ -134,13 +132,42 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 	}
 }
 
+let shellReady = false;
+let waiting: WabiNavTarget | null = null;
+
+/** Go to a place now, or as soon as the app is there to show it; the last one asked for wins. */
+export function askForPlace(target: WabiNavTarget): void {
+	noteAskedPlace();
+	if (shellReady) applyWabiNavTarget(target);
+	else waiting = target;
+}
+
+/** The main screen is there: open what was asked for while it was loading. */
+export function startAskedPlaces(): () => void {
+	// A room of another saved server, pressed there just before this server was loaded.
+	const elsewhere = consumePendingChannelNavigation(getServerUrl());
+	if (elsewhere && !waiting) askForPlace({ kind: 'channel', channelId: elsewhere });
+	const stop = whenRoomsAreHere(() => {
+		shellReady = true;
+		const target = waiting;
+		waiting = null;
+		if (!target) return;
+		if ((target.kind === 'channel' || target.kind === 'dm') && !get(channels).some((channel) => channel.id === target.channelId)) {
+			toast(get(_)('messages.jump.no_room'));
+			return;
+		}
+		applyWabiNavTarget(target);
+	});
+	return () => { stop(); shellReady = false; waiting = null; };
+}
+
 export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	if (!browser) return null;
 	const target = parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
 	try {
 		const url = new URL(window.location.href);
-		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path'].forEach((k) =>
+		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId'].forEach((k) =>
 			url.searchParams.delete(k)
 		);
 		window.history.replaceState({}, '', url.pathname + url.search + url.hash);

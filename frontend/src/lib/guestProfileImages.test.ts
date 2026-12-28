@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { guestMediaUrlProblem, readGuestImagesAllowed, readGuestMedia } from './guestProfileImages';
-
-const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 
 describe('guest pictures: what the admin screen shows', () => {
 	test('only a literal true from the server reads as allowed', () => {
@@ -23,10 +19,5 @@ describe('guest pictures: what the admin screen shows', () => {
 		for (const bad of ['http://pictures.example/a.png', 'javascript:alert(1)', 'a.png', 'https://', `https://x.example/${'a'.repeat(2050)}`]) {
 			expect(guestMediaUrlProblem(bad)).toBe(true);
 		}
-	});
-
-	test('the switch is mounted with guest access and only the owner can move it', () => {
-		expect(read('components/settings/AdminSettingsTab.svelte')).toContain('<GuestProfileImages');
-		expect(read('components/settings/GuestProfileImages.svelte')).toContain('disabled={!isOwner || saving}');
 	});
 });

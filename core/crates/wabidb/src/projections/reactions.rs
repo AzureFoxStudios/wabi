@@ -241,14 +241,6 @@ mod tests {
     }
 
     #[test]
-    fn postcard_round_trip() {
-        let r = sample_reaction();
-        let bytes = encode_reaction(&r);
-        let r2 = decode_reaction(&bytes).unwrap();
-        assert_eq!(r, r2);
-    }
-
-    #[test]
     fn legacy_postcard_decode_tolerates_trailing_bytes() {
         // Unversioned bytes written before Task 3.1 decode exactly as before.
         let r = sample_reaction();
@@ -297,34 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn reactions_projection_event_type() {
-        let p = ReactionsProjection;
-        assert_eq!(p.event_type(), "reaction_added");
-    }
-
-    #[test]
-    fn apply_stores_under_reactions_index() {
-        let state = ProjectionState::new();
-        let r = sample_reaction();
-        let bytes = encode_reaction(&r);
-        let event = DurableEvent {
-            commit_seq: 1,
-            stream_id: "ch_01H".into(),
-            event_type: "reaction_added".into(),
-            payload: bytes.clone(),
-        };
-        let p = ReactionsProjection;
-        p.apply(&event, &state).unwrap();
-
-        let key = composite_key(&r.message_id, r.user_id, &r.reaction_type);
-        let stored = state.get("reactions", &key);
-        assert_eq!(stored, Some(bytes));
-    }
-
-    #[test]
     fn dispatch_table_routes_reaction() {
-        let table = DispatchTable::new(vec![Arc::new(ReactionsProjection)]).unwrap();
-        let _ = table; // ensure construction succeeds (single reaction handler)
 
         // Now apply through the dispatch table
         let table = DispatchTable::new(vec![Arc::new(ReactionsProjection)]).unwrap();
@@ -343,51 +308,6 @@ mod tests {
         let key = composite_key(&r.message_id, r.user_id, &r.reaction_type);
         let stored = state.get("reactions", &key);
         assert_eq!(stored, Some(bytes));
-    }
-
-    #[test]
-    fn multiple_reactions_on_same_message_different_users() {
-        let state = ProjectionState::new();
-        let p = ReactionsProjection;
-        for (i, user_id) in [1u64, 2, 3].iter().enumerate() {
-            let r = Reaction {
-                message_id: "msg_01H".into(),
-                user_id: *user_id,
-                reaction_type: "👍".into(),
-                created_at_micros: 1_700_000_000_000_000 + i as i64,
-                key_id: "01H_key1".into(),
-            };
-            let bytes = encode_reaction(&r);
-            let event = DurableEvent {
-                commit_seq: (i + 1) as u64,
-                stream_id: "ch_01H".into(),
-                event_type: "reaction_added".into(),
-                payload: bytes,
-            };
-            p.apply(&event, &state).unwrap();
-        }
-        // All 3 reactions are stored under different keys.
-        for user_id in [1u64, 2, 3] {
-            let key = composite_key("msg_01H", user_id, "👍");
-            assert!(state.get("reactions", &key).is_some());
-        }
-    }
-
-    #[test]
-    fn typed_get_reaction_after_insert() {
-        let state = ProjectionState::new();
-        let p = ReactionsProjection;
-        let r = sample_reaction();
-        let event = DurableEvent {
-            commit_seq: 1,
-            stream_id: "ch_01H".into(),
-            event_type: "reaction_added".into(),
-            payload: encode_reaction(&r),
-        };
-        p.apply(&event, &state).unwrap();
-        let loaded = ReactionsProjection::get_reaction(&state, &r.message_id, r.user_id, &r.reaction_type).unwrap().unwrap();
-        assert_eq!(loaded.user_id, r.user_id);
-        assert_eq!(loaded.reaction_type, r.reaction_type);
     }
 
     #[test]

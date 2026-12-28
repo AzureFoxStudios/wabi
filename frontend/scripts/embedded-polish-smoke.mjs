@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: pages in Admin ran up to 135px off the right edge of a 320px phone, in the
+//   embedded build. Fixed in 9210e5390.
 // Final candidate: headful Chromium against the actual release binary's embedded
 // static assets, with a disposable WabiDB and UI login. No Vite or live accounts.
 // Run after build:static AND a wabi-server build; WABI_SMOKE_SERVER_BINARY names it (default target/release).

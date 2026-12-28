@@ -6,6 +6,7 @@
 	import '../styles/typography.css';
 	import '../styles/stream.css';
 	import '../styles/shell.css';
+	import '../styles/ink.css';
 	import '../styles/login-skin.css';
 	import '../styles/controls-kit.css';
 	import '../styles/stage-skin.css';
@@ -17,7 +18,6 @@
 	// Phase 4 boot optimization: katex/prism CSS moved next to their JS usage
 	// in $lib/markdown.ts so they load with the lazy app chunk, not at login.
 	import { onMount, onDestroy } from 'svelte';
-	import PureRefViewer from '$lib/components/PureRefViewer.svelte';
 	import SyncLoadingOverlay from '$lib/components/SyncLoadingOverlay.svelte';
 	import { isTauriRuntime as isRunningInTauri } from '$lib/tauri-platform';
 	import { initI18n, _ } from '$lib/i18n';
@@ -30,6 +30,7 @@
 	import { initRelaySelector } from '$lib/relaySelector';
 	import { startupMark, startupMeasure } from '$lib/startupProfiler';
 	import { initEmojis } from '$lib/emoji-store';
+	import { watchInlineMotion } from '$lib/stickers/inlineMotion';
 	import { watchMissingEmojiPictures } from '$lib/builtInEmoji';
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
@@ -42,7 +43,7 @@
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
-		applyWabiNavTarget,
+		askForPlace,
 		consumeWabiNavFromLocation,
 		listenForServiceWorkerNavigation
 	} from '$lib/pwa/deepLink';
@@ -70,6 +71,7 @@ let relayInitTimer: ReturnType<typeof setTimeout> | null = null;
 let onlineHandler: (() => void) | null = null;
 let cleanupInstallPrompt: (() => void) | null = null;
 let cleanupUploadKeeper: (() => void) | null = null;
+let cleanupInlineMotion: (() => void) | null = null;
 let cleanupEmojiPictures: (() => void) | null = null;
 let cleanupSwNav: (() => void) | null = null;
 let cleanupMobileShell: (() => void) | null = null;
@@ -203,15 +205,14 @@ function isLocalPreviewHost(): boolean {
 		startupMark('layout:onMount:start');
 		cleanupUploadKeeper = startUploadKeeper();
 		cleanupEmojiPictures = watchMissingEmojiPictures(document);
+		cleanupInlineMotion = watchInlineMotion(document);
 		if (isShowcaseMode()) { initEmojis(); return; }
 
 		cleanupInstallPrompt = startInstallPromptCapture();
 		cleanupMobileShell = startMobileShell();
-		cleanupSwNav = listenForServiceWorkerNavigation((target) => applyWabiNavTarget(target));
+		cleanupSwNav = listenForServiceWorkerNavigation(askForPlace);
 		const pendingNav = consumeWabiNavFromLocation();
-		if (pendingNav) {
-			window.setTimeout(() => applyWabiNavTarget(pendingNav), 0);
-		}
+		if (pendingNav) askForPlace(pendingNav);
 
 		// Re-assert brand from saved server without clobbering the early boot
 		// snapshot (anti-flicker). injectNeutralBranding respects boot lock.
@@ -328,6 +329,7 @@ function isLocalPreviewHost(): boolean {
 	onDestroy(() => {
 		cleanupUploadKeeper?.();
 		cleanupEmojiPictures?.();
+		cleanupInlineMotion?.();
 		if (cleanupInstallPrompt) {
 			cleanupInstallPrompt();
 			cleanupInstallPrompt = null;
@@ -378,8 +380,6 @@ function isLocalPreviewHost(): boolean {
 	<!-- Call UI (docked bar + center-stage shell) is mounted by MainLayout
 	     via CallModal — the legacy fullscreen CallView overlay was removed
 	     (2026-08-10) so calls no longer hog the entire screen. -->
-
-	<PureRefViewer />
 
 	<SyncLoadingOverlay />
 

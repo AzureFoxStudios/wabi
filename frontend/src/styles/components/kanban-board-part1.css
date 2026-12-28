@@ -490,7 +490,7 @@
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 8px;
 	box-sizing: border-box;
 	min-width: 0;
 	padding: 12px 14px;
@@ -554,6 +554,8 @@
 	margin: 0;
 	min-width: 0;
 	font: var(--w-t-label);
+	font-size: calc(15px * var(--w-fs));
+	text-wrap: pretty;
 }
 /* The title is the card's keyboard path (one roving tab stop for the board). Its focus ring is
    drawn around the whole card by a stretched pseudo-element that never takes the pointer. */
@@ -600,6 +602,44 @@
 	overflow-wrap: anywhere;
 }
 
+.kanban-board .kanban-card.is-done .card-description {
+	-webkit-line-clamp: 1;
+	line-clamp: 1;
+}
+
+/* What stands in the card's way, right under its title: a mark, the word, the reason (§5.3). */
+.kanban-board .card-signals {
+	display: grid;
+	gap: 4px;
+}
+.kanban-board .card-signal {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.kanban-board .card-signal__text {
+	flex: 1;
+	min-width: 0;
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-line-clamp: 3;
+	line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow-wrap: anywhere;
+}
+.kanban-board .card-signal b {
+	color: var(--w-text);
+	font-weight: 500;
+}
+.kanban-board .card-signal__when {
+	color: var(--w-faint);
+	font: var(--w-t-mono);
+	white-space: nowrap;
+}
+
 /* One mono meta row: due words, a High/Urgent mark, project, estimate, sign-offs, assignee last. */
 .kanban-board .card-meta {
 	display: flex;
@@ -607,7 +647,7 @@
 	align-items: center;
 	gap: 4px 12px;
 	min-height: 20px;
-	color: var(--w-faint);
+	color: var(--w-mute);
 	font: var(--w-t-mono);
 	font-variant-numeric: tabular-nums;
 }
@@ -622,13 +662,15 @@
 	flex: none;
 	width: 14px;
 	height: 14px;
+	color: var(--w-faint);
 }
-.kanban-board .card-due--overdue {
+.kanban-board .card-due--overdue,
+.kanban-board .card-due--overdue svg {
 	color: var(--w-danger);
 }
 /* The priority word is part of the mono meta row (§7.27); its dot carries the tone. */
 .kanban-board .card-mark {
-	color: inherit;
+	color: var(--w-text);
 	font: inherit;
 }
 .kanban-board .card-mark .w-dot {
@@ -657,8 +699,61 @@
 	margin-inline-start: auto;
 }
 
+/* Checklist: a 64×2 line and the count (§7.27). */
+.kanban-board .card-steps__bar {
+	width: 64px;
+	height: 2px;
+	overflow: hidden;
+	background: var(--w-line-strong);
+}
+.kanban-board .card-steps__bar > span {
+	display: block;
+	height: 100%;
+	background: var(--w-accent);
+}
+.kanban-board .card-steps.is-complete .card-steps__bar > span {
+	background: var(--w-ok);
+}
+
+/* The foot of a shared card, under a hairline: who has it, and the way to take it. */
+.kanban-board .card-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px 8px;
+	min-height: 28px;
+	margin-top: 2px;
+	padding-top: 8px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.kanban-board .kanban-card.is-done .card-foot {
+	border-top-style: dashed;
+}
+.kanban-board .card-person {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--w-mute);
+	font: var(--w-t-caption);
+}
+.kanban-board .card-person--none {
+	color: var(--w-faint);
+	font-weight: 400;
+}
+.kanban-board .card-person__name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
 .kanban-board .claim-card {
 	align-self: flex-start;
+}
+/* The quiet button's words end at the card's own edge, and it makes no foot taller. */
+.kanban-board .card-foot .claim-card {
+	align-self: center;
+	margin-block: -4px;
+	margin-inline-end: -10px;
 }
 
 /* ---------- lane end: one quiet "Add task" row ---------- */

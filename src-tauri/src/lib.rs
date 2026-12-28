@@ -100,6 +100,11 @@ pub fn run() {
             commands::open_model_viewer,
             pop_out::open_panel_window,
             recording::save_call_recording,
+            game_screenshots::game_screenshots_folders,
+            game_screenshots::game_screenshots_use,
+            game_screenshots::game_screenshots_choose,
+            game_screenshots::game_screenshots_new,
+            game_screenshots::game_screenshots_read,
             phone_share::phone_share_waiting,
             phone_share::phone_media_pick,
             phone_share::phone_staged_read,
@@ -179,6 +184,7 @@ fn ends_native_voice(label: &str, event: tauri::webview::PageLoadEvent) -> bool 
 }
 
 mod commands;
+mod game_screenshots;
 #[cfg(not(mobile))]
 mod desktop;
 #[cfg(target_os = "linux")]

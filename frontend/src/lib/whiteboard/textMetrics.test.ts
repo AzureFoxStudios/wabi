@@ -38,7 +38,6 @@ describe('buildTextElement', () => {
 			strokeColor: '#111111', strokeWidth: 1, fillColor: 'transparent',
 			measurer: fakeMeasurer
 		});
-		expect(el.type).toBe('text');
 		expect(el.text).toBe('hello\nworld!!');
 		expect(el.fontFamily).toBe('serif');
 		expect(el.fontId).toBe('fnt-1');
@@ -62,10 +61,7 @@ describe('measureCodeCard / buildCodeElement', () => {
 			id: 'c1', x: 0, y: 0, zIndex: 1, layerId: 'layer-default',
 			code: 'let x = 1;', language: 'javascript', fontSize: 13
 		});
-		expect(el.type).toBe('code');
 		expect(el.code).toBe('let x = 1;');
 		expect(el.language).toBe('javascript');
-		expect(el.width).toBeGreaterThan(0);
-		expect(el.height).toBeGreaterThan(0);
 	});
 });

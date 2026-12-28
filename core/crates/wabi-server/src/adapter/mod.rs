@@ -34,11 +34,16 @@ use wabidb::projections::query::QueryableProjection;
 use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 
 pub(crate) mod friends;
+pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
 mod message_writes;
 mod messages_page;
+pub(crate) mod project_decisions;
+pub(crate) mod project_handovers;
+pub(crate) mod project_reviews;
+pub(crate) mod project_rules;
 pub(crate) mod project_tasks;
 pub(crate) mod project_runs;
 pub(crate) mod room_changes;
@@ -683,6 +688,12 @@ impl WabiStore for WdbAdapter {
         }
         if let Some(desc) = patch.get("description") {
             let mut desc = desc.clone();
+            // It would close the room for everybody.
+            if desc.as_str().is_some_and(crate::community_setup::is_marker) {
+                return Err(wabidb::error::WabiError::Validation {
+                    command: "update_channel".into(), reason: "this description is kept for set-ups that are not finished".into(),
+                });
+            }
             crate::upload_uses::plain_message_addresses(&mut desc);
             payload.insert("description".to_string(), desc);
         }
@@ -1983,14 +1994,14 @@ impl WabiStore for WdbAdapter {
                 // The projection (`channel_updated`) applies only the provided fields.
                 let row = &payload["row"];
                 let channel_id = row.get("channel_id").and_then(|v| v.as_str()).unwrap_or("");
-                let pl = serde_json::json!({
-                    "channel_id": channel_id,
-                    "name": row.get("name"),
-                    "description": row.get("description"),
-                    "force_spoiler": row.get("force_spoiler"),
-                    "position": row.get("position"),
-                    "parent_id": row.get("parent_id"),
-                });
+                // A field that was not sent stays out: a null parent_id means
+                // "take the room out of its folder".
+                let mut pl = serde_json::json!({ "channel_id": channel_id });
+                for field in ["name", "description", "force_spoiler", "position", "parent_id"] {
+                    if let Some(value) = row.get(field) {
+                        pl[field] = value.clone();
+                    }
+                }
                 self.run(
                     0,
                     "ingest_channel_update",
@@ -2430,42 +2441,7 @@ impl WabiStore for WdbAdapter {
         mime: Option<&str>,
         user_id: u64,
     ) -> Result<String> {
-        let name = &crate::upload_uses::plain_upload_text(name);
-        let caption = caption.map(crate::upload_uses::plain_upload_text);
-        let caption = caption.as_deref();
-        use wabidb::projections::album_items::{self, encode_record, AlbumItemRecord};
-        let _writing = self.album_item_write.lock().await;
-        let room_id = self.album_parent_room_id(album_id, "add_item")?;
-        let others = album_items::AlbumItemsProjection::list_items(self.engine.projection_state(), album_id, false)?;
-        let now = now_micros();
-        let record = AlbumItemRecord {
-            item_id: String::new(),
-            album_id: album_id.to_string(),
-            url: url.to_string(),
-            name: name.to_string(),
-            size,
-            mime: mime.map(String::from),
-            caption: caption.map(String::from),
-            sort_order: album_order::place_for_new(&others),
-            created_at_micros: now,
-            is_deleted: false,
-            added_by_user_id: Some(user_id),
-        };
-        let payload = encode_record(&record);
-        let seq = self
-            .run_room(
-                &room_id,
-                user_id,
-                "add_item",
-                format!("album_items:{}", album_id),
-                "album_item_added",
-                6,
-                payload,
-                true,
-                None,
-            )
-            .await?;
-        Ok(format!("item_{:x}", seq))
+        self.add_album_item(album_id, album_items::NewItem { url, name, caption, size, mime, spoiler: false }, user_id).await
     }
 
     async fn delete_item(&self, album_id: &str, item_id: &str, user_id: u64) -> Result<()> {
@@ -4218,16 +4194,21 @@ impl WdbAdapter {
         force_spoiler: bool,
         parent_id: Option<&str>,
     ) -> Result<String> {
-        use wabidb::domain::Channel;
-        use wabidb::projections::room_placement::{
-            RoomPlacementInitialization, INIT_EVENT, INIT_STREAM,
-        };
-        let mut channel = Channel::new("", name, owner_user_id);
+        let mut channel = wabidb::domain::Channel::new("", name, owner_user_id);
         channel.channel_kind = channel_kind;
         channel.force_spoiler = force_spoiler;
         channel.parent_id = parent_id.map(str::to_owned);
+        self.create_room(channel).await
+    }
+
+    /// Store a new room as it is given, in one event. It gets its number here.
+    pub(crate) async fn create_room(&self, mut channel: wabidb::domain::Channel) -> Result<String> {
+        use wabidb::projections::room_placement::{
+            RoomPlacementInitialization, INIT_EVENT, INIT_STREAM,
+        };
+        let owner_user_id = channel.owner_user_id;
         // L1: Lore channels always carry asset_storage so repo auto-provision fires.
-        if matches!(channel_kind, wabidb::domain::ChannelKind::Lore) {
+        if matches!(channel.channel_kind, wabidb::domain::ChannelKind::Lore) {
             channel.asset_storage = true;
         }
         let initial_placement = RoomPlacementInitialization {

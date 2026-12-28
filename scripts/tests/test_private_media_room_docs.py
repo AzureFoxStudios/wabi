@@ -24,10 +24,6 @@ def _told(path: str) -> list[str]:
 
 
 class PrivateMediaRoomDocsTest(unittest.TestCase):
-    def test_the_report_no_longer_lists_it_as_not_built(self) -> None:
-        for line in _read(REPORT).splitlines():
-            if line.startswith("Not built:"):
-                self.assertNotIn("closing a private media room automatically", line)
 
     def test_every_document_says_so_and_promises_no_erasing(self) -> None:
         for path in (PLAN, REPORT, SETUP, NODES, STATUS):

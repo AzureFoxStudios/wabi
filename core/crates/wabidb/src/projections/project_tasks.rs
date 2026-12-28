@@ -38,6 +38,17 @@ pub struct ProjectTaskRecord {
     /// A question that needs a person's answer. Added after V2 shipped: absent in older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<TaskDecision>,
+    /// Cards of the same Project that have to be finished before this one can start.
+    /// Added after V2 shipped: absent in older rows, and left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_task_ids: Vec<String>,
+}
+
+impl ProjectTaskRecord {
+    /// Finished, set aside or archived: nothing waits for it any more.
+    pub fn is_closed(&self) -> bool {
+        self.is_archived || matches!(self.status.as_str(), "done" | "scrapped" | "archived")
+    }
 }
 
 /// "Needs your call": the question, what happens if nobody answers, and by when.
@@ -117,6 +128,7 @@ pub fn decode_record(bytes: &[u8]) -> Result<ProjectTaskRecord> {
         human_estimate_minutes: None,
         blocked_reason: None,
         decision: None,
+        waits_on_task_ids: vec![],
     })
 }
 
@@ -189,6 +201,16 @@ impl ProjectTaskProjection {
     }
 }
 
+/// Keeps a card as it is now, and this version of it. An answer to the card's
+/// question arrives inside the decision's own event and is stored through here too.
+pub(super) fn store(state: &ProjectionState, record: &ProjectTaskRecord, commit_seq: u64) {
+    let key = encode_key(&record.channel_id, &record.task_id);
+    let mut history_key = key.clone();
+    history_key.extend(record.revision.to_be_bytes());
+    state.insert(INDEX_NAME, key, encode_record(record), commit_seq);
+    state.insert("project_task_history", history_key, encode_record(record), commit_seq);
+}
+
 impl Projection for ProjectTaskProjection {
     fn event_type(&self) -> &str {
         "project_task_created"
@@ -199,21 +221,7 @@ impl Projection for ProjectTaskProjection {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let record = decode_record(&event.payload)?;
-        state.insert(
-            INDEX_NAME,
-            encode_key(&record.channel_id, &record.task_id),
-            encode_record(&record),
-            event.commit_seq,
-        );
-        let mut history_key = encode_key(&record.channel_id, &record.task_id);
-        history_key.extend(record.revision.to_be_bytes());
-        state.insert(
-            "project_task_history",
-            history_key,
-            encode_record(&record),
-            event.commit_seq,
-        );
+        store(state, &decode_record(&event.payload)?, event.commit_seq);
         Ok(())
     }
 }
@@ -244,6 +252,7 @@ mod tests {
             human_estimate_minutes: None,
             blocked_reason: None,
             decision: None,
+            waits_on_task_ids: vec![],
         }
     }
 
@@ -265,6 +274,7 @@ mod tests {
         assert_eq!(row.title, "Old");
         assert_eq!(row.blocked_reason, None);
         assert_eq!(row.decision, None);
+        assert!(row.waits_on_task_ids.is_empty());
     }
 
     #[test]
@@ -272,6 +282,7 @@ mod tests {
         let json = String::from_utf8(encode_record(&base())[V2.len()..].to_vec()).unwrap();
         assert!(!json.contains("blockedReason"));
         assert!(!json.contains("decision"));
+        assert!(!json.contains("waitsOn"));
     }
 
     #[test]
@@ -283,6 +294,7 @@ mod tests {
             fallback: "Stay in test mode".into(),
             deadline_millis: Some(1_700_000_000_000),
         });
+        record.waits_on_task_ids = vec!["other".into()];
         let back = decode_record(&encode_record(&record)).unwrap();
         assert_eq!(back, record);
     }

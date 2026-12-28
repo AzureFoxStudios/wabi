@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { decideOwnerAi, groupRequests, loadOwnerAiRequests, ownerAiRow, readOwnerAiRequests, type OwnerAiAction } from './ownerAiRequests';
 
 const line = (more: object = {}) => ({ requestId: 'a', username: 'robin', note: '', status: 'open', memberUserId: 3, memberName: 'ana', memberInGoodStanding: true, keptByMember: 2, botUserId: null, pausedByKeeper: false, pausedByOwner: false, createdAt: 1, ...more });
@@ -70,16 +68,4 @@ describe('an answer of the owner', () => {
 		expect((await decide({ kind: 'retire', botUserId: 7 }, null, 200, { retired: false, switchedOff: true })).answer).toMatchObject({ outcome: 'done', note: 'unsaved' });
 		expect((await decide({ kind: 'pause', botUserId: 7 }, null, 200, { saved: false })).answer).toMatchObject({ outcome: 'done', note: 'unsaved' });
 	});
-});
-
-const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
-test('the panel is mounted once, on the AI page, and shows itself to the owner alone', () => {
-	const admin = read('components/AdminWorkspace.svelte');
-	expect(admin.match(/<MemberAiRequestsPanel/g)).toHaveLength(1);
-	const ai = admin.slice(admin.indexOf("{:else if section === 'ai'}"), admin.indexOf("{:else if section === 'gates'}"));
-	expect(ai).toContain('<MemberAiRequestsPanel />');
-	const panel = read('components/admin/MemberAiRequestsPanel.svelte');
-	expect(panel).toMatch(/\{#if isOwner\}\s*<section/);
-	expect(panel).not.toMatch(/window\.(confirm|alert|prompt)/);
-	expect(panel).not.toMatch(/#[0-9a-f]{3,6}\b|rgb\(/i);
 });

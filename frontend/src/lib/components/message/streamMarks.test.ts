@@ -89,4 +89,11 @@ describe('grouping', () => {
 		];
 		expect(computeStreamMarks(rows, { now: NOW, words })[1].groupedWithPrevious).toBe(false);
 	});
+
+	test('a row with cards drawn before it starts its own group', () => {
+		const rows = [{ id: 'a', user: 'Iris', timestamp: NOW - 2000 }, { id: 'b', user: 'Iris', timestamp: NOW - 1000 }];
+		const marks = computeStreamMarks(rows, { now: NOW, words, breakBefore: (index) => index === 1 });
+		expect(marks[1].groupedWithPrevious).toBe(false);
+		expect(marks[0].groupedWithNext).toBe(false);
+	});
 });

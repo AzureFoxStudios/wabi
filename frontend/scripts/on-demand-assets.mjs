@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 // Files a browser asks for only when somebody opens a model: the 3D engine (three.js) and the
 // STEP/IGES reader (OpenCascade), together about 15 MB. The service worker would otherwise put
 // every file of the build into its offline store at the first visit. They are stored when they are
@@ -30,4 +32,24 @@ export function onDemandAssets(evidence) {
 	if (![...bundles.values()].some(chunk => chunk.modules.some(id => /[\\/]node_modules[\\/]three[\\/]build[\\/]/.test(id))) || ![...heavy].some(file => file.endsWith('.wasm')))
 		throw new Error('[build] The 3D engine or the STEP/IGES reader is not where on-demand-assets.mjs looks for it');
 	return new Set([...heavy].map(file => `/${file}`));
+}
+
+/**
+ * Pictures and title faces of the looks (src/lib/theme/looks.ts), about 2.4 MB: only somebody who wears a
+ * look, or opens the theme picker, needs them. Their stylesheets are small and stay in the offline store.
+ * `files` are the served paths of the build. Stops the build when a source file has no built file.
+ */
+export function lookAssets(files) {
+	const looks = new URL('../src/styles/looks/', import.meta.url);
+	const pictures = readdirSync(new URL('art/', looks)).filter((name) => name.endsWith('.webp'));
+	const faces = [...readFileSync(new URL('faces.css', looks), 'utf8').matchAll(/url\('[^']*\/([^'/]+\.woff2)'\)/g)].map((match) => match[1]);
+	return new Set([...pictures, ...faces].map((name) => {
+		const [, stem, type] = /^(.+)\.(\w+)$/.exec(name);
+		const built = files.find((file) => {
+			const base = file.slice(file.lastIndexOf('/') + 1);
+			return base.startsWith(`${stem}.`) && base.endsWith(`.${type}`) && !base.slice(stem.length + 1, -type.length - 1).includes('.');
+		});
+		if (!built) throw new Error(`[build] ${name} of a look is not in the build where on-demand-assets.mjs looks for it`);
+		return built;
+	}));
 }

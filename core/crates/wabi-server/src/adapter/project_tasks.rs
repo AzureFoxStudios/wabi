@@ -30,6 +30,9 @@ pub struct ProjectTaskFields {
     pub blocked_reason: FieldChange<String>,
     #[serde(default)]
     pub decision: FieldChange<TaskDecision>,
+    /// Missing keeps the stored list.
+    #[serde(default)]
+    pub waits_on_task_ids: Option<Vec<String>>,
 }
 
 /// Missing keeps the stored value; an explicit null clears it; a value sets it.
@@ -63,6 +66,31 @@ pub enum ProjectTaskWriteError {
     Storage(WabiError),
     NotFound,
     Conflict,
+    /// The cards it should wait for cannot be waited for.
+    Waits(&'static str),
+}
+
+/// Whether `task_id` can wait for `waits`. The caller holds the write lock, so two
+/// people cannot each close one half of a circle.
+fn check_waits(tasks: &[ProjectTaskRecord], task_id: &str, waits: &[String]) -> Result<(), ProjectTaskWriteError> {
+    if waits.iter().any(|id| id == task_id) {
+        return Err(ProjectTaskWriteError::Waits("A card cannot wait for itself"));
+    }
+    let find = |id: &str| tasks.iter().find(|task| task.task_id == id);
+    let mut open: Vec<&str> = waits.iter().map(String::as_str).collect();
+    if open.iter().any(|id| find(id).is_none()) {
+        return Err(ProjectTaskWriteError::Waits("A card can only wait for cards of the same Project"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = open.pop() {
+        if id == task_id {
+            return Err(ProjectTaskWriteError::Waits("These cards would wait for each other in a circle"));
+        }
+        if seen.insert(id) {
+            open.extend(find(id).into_iter().flat_map(|task| &task.waits_on_task_ids).map(String::as_str));
+        }
+    }
+    Ok(())
 }
 
 impl From<WabiError> for ProjectTaskWriteError {
@@ -129,10 +157,15 @@ impl WdbAdapter {
                         FieldChange::Keep => None,
                         FieldChange::Set(v) => v,
                     }
+                && existing.waits_on_task_ids == fields.waits_on_task_ids.clone().unwrap_or_default()
             {
                 return Ok(existing);
             }
             return Err(ProjectTaskWriteError::Conflict);
+        }
+        let waits_on_task_ids = fields.waits_on_task_ids.unwrap_or_default();
+        if !waits_on_task_ids.is_empty() {
+            check_waits(&self.list_project_tasks(channel_id)?, task_id, &waits_on_task_ids)?;
         }
         let now = now_micros();
         let record = ProjectTaskRecord {
@@ -165,6 +198,7 @@ impl WdbAdapter {
                 FieldChange::Keep => None,
                 FieldChange::Set(v) => v,
             },
+            waits_on_task_ids,
         };
         self.run(
             actor_user_id,
@@ -194,6 +228,12 @@ impl WdbAdapter {
             .ok_or(ProjectTaskWriteError::NotFound)?;
         if record.revision != expected_revision {
             return Err(ProjectTaskWriteError::Conflict);
+        }
+        if let Some(waits) = fields.waits_on_task_ids {
+            if waits != record.waits_on_task_ids {
+                check_waits(&self.list_project_tasks(channel_id)?, task_id, &waits)?;
+                record.waits_on_task_ids = waits;
+            }
         }
         record.title = fields.title;
         record.description = fields.description;

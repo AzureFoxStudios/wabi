@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { checkWikiEvidence } from './wiki-evidence-browser-check.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-wiki-ui-');
@@ -34,7 +35,7 @@ try {
 	assert.ok(ready, 'isolated backend ready');
 	const registration = await fetch(`${backend}/api/auth/register`, {
 		method: 'POST', headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username: 'wiki_fixture', password: 'Local-mobile-fixture-9825!' })
+		body: JSON.stringify({ username: 'Lena', password: 'Local-mobile-fixture-9825!' })
 	});
 	assert.equal(registration.status, 200);
 	const account = await registration.json();
@@ -59,6 +60,12 @@ try {
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
 
+    await waitForAppShell(page);
+    // Search, sources, history and moving a page first; then the editing journey below, on a fresh page.
+    await checkWikiEvidence({ page, backend, account, scratch, origin });
+    assert.deepEqual(errors, []);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin, { waitUntil: 'networkidle' });
     await waitForAppShell(page);
     const created = await fetch(`${backend}/api/channels`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account.accessToken}` },
@@ -221,12 +228,12 @@ try {
     assert.equal(creates, 1, 'one create request despite double click');
     const revisionResponse = page.waitForResponse(response => response.url().endsWith('/revisions') && response.request().method() === 'GET');
     await page.getByRole('button', { name: 'Page actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Revision history', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'History', exact: true }).click();
     const revisions = await (await revisionResponse).json();
     assert.ok(revisions.revisions.length > 0, 'saved page has revisions');
     await page.locator('.wiki-drawer-item').first().waitFor();
     assert.equal(await page.locator('.wiki-drawer-item').count(), revisions.revisions.length);
-    await page.getByRole('button', { name: 'Close revision history', exact: true }).click();
+    await page.getByRole('button', { name: 'Close history', exact: true }).click();
 
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByText('wiki_journey', { exact: true }).first().click();
@@ -297,8 +304,11 @@ try {
         } finally { release(); window.fetch = original; view.dispose(); }
     }, channel.id);
     assert.deepEqual(errors, []);
-    console.log(`PASS Wiki editing, independent stores/revisions, delayed responses and logout; evidence ${scratch}`);
-
+    console.log(`PASS Wiki search, sources, history, editing, independent stores/revisions, delayed responses and logout; evidence ${scratch}`);
+} catch (error) {
+    console.error('Browser fixture', scratch);
+    await page?.screenshot({path: scratch + '/failed.png'}).catch(() => {});
+    throw error;
 } finally {
     await browser?.close(); await vite?.close(); server.kill('SIGTERM');
     await new Promise(resolve => { if (server.exitCode !== null) resolve(); else { server.once('exit', resolve); setTimeout(resolve, 5000); } });

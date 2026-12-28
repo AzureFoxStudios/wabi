@@ -130,10 +130,10 @@ pub(super) async fn forget(state: &AppState, bot: u64) {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Connect {
-    bot_user_id: u64,
-    app: AiApp,
+    pub(super) bot_user_id: u64,
+    pub(super) app: AiApp,
     /// The address in the keeper's address bar.
-    origin: String,
+    pub(super) origin: String,
 }
 
 pub(super) async fn connect(State(state): State<Arc<AppState>>, auth: AuthUser, Json(input): Json<Connect>) -> Result<Json<Value>> {

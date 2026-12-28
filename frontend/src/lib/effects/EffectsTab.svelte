@@ -1,4 +1,5 @@
-<!-- The moving background: which one, its colors and its pace. Shown and saved as it is changed. -->
+<!-- The details of the moving background: which one, its colors and its pace. Shown and saved as it is changed.
+     Whether there is one at all is chosen a step earlier (Theme background, AppearanceSettingsTab). -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { _ } from '$lib/i18n';
@@ -8,10 +9,10 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
-	import { toHex } from '$lib/theme/roles';
 	import { saveThemeNow, saveThemeSoon } from '$lib/theme/themeRecord';
-	import { currentTheme, themeStore } from '$lib/theme/themeStore';
+	import { clearOwnBackground, currentTheme, sceneryChoice, themeStore } from '$lib/theme/themeStore';
 	import type { ThemeAmbientOverride } from '../../types/theme';
+	import { ambientValues, changeAmbient, chooseAmbient } from './ambientChoice';
 	import { effectsRegistry } from './registry';
 	import './built-in';
 	import { registerImportedEffect } from './importEffect';
@@ -25,39 +26,35 @@
 	};
 
 	let effects = $state(effectsRegistry.list());
-	const ambient = $derived($currentTheme.ambient);
 	const saved = $derived($themeStore.themeAmbient);
-	const effect = $derived(ambient?.effect ?? 'none');
+	const now = $derived(ambientValues($currentTheme));
+	const effect = $derived(now.effect);
+	/** The colors this background really draws with: a control that changes nothing is not shown. */
+	const palette = $derived.by(() => {
+		const chosen = effects.find((item) => item.id === effect);
+		const uses = chosen?.defaultConfig;
+		return [true, Boolean(uses?.color2), Boolean(uses?.color3) && !(chosen?.paintsGround && $currentTheme.look)];
+	});
 	const everywhere = $derived(Boolean(saved?.globalOverride));
 	const joker = $derived((saved?.state?.joker as JokerState | undefined) ?? 'title');
-	const hex = (value: string | undefined, fallback: string) => (value && toHex(value)) || fallback;
-	const now = $derived({
-		effect,
-		color: hex(ambient?.color, hex($currentTheme.colors.accentHex, '#d2a24c')),
-		color2: hex(ambient?.color2, '#006bb4'),
-		color3: hex(ambient?.color3, '#162325'),
-		intensity: ambient?.intensity ?? 0.3,
-		size: ambient?.size ?? 1,
-		speed: ambient?.speed ?? 1
-	});
 
 	const times = (value: number) => `${value.toFixed(1)}×`;
 
+	const save = () => saveThemeSoon(() => showToast($_('et.save_failed'), 'error'));
+
 	function change(patch: Partial<ThemeAmbientOverride>) {
-		themeStore.setThemeAmbient({
-			...now,
-			themeId: $currentTheme.id,
-			globalOverride: everywhere,
-			...patch,
-			// The old-monitor effect is kept in the same record.
-			state: { ...(saved?.state ?? {}), ...(patch.state ?? {}) }
-		});
-		saveThemeSoon(() => showToast($_('et.save_failed'), 'error'));
+		changeAmbient(patch);
+		save();
+	}
+
+	function putBack() {
+		clearOwnBackground();
+		save();
 	}
 
 	function choose(id: string) {
-		const start = effectsRegistry.get(id)?.defaultConfig;
-		change({ effect: id, ...(start ? { ...now, ...start, effect: id } : {}) });
+		chooseAmbient(id);
+		save();
 	}
 
 	function importEffect() {
@@ -110,14 +107,11 @@
 			</div>
 		{/if}
 		<div class="w-srow settings-srow--sub">
-			<div class="w-srow__text">
-				<p class="w-srow__label">{$_('et.colors')}</p>
-				<p class="w-srow__hint">{$_('et.colors_desc')}</p>
-			</div>
+			<div class="w-srow__text"><p class="w-srow__label">{$_('et.colors')}</p></div>
 			<div class="w-srow__control colors">
 				<ColorField label={$_('et.color1')} value={now.color} onchange={(color) => change({ color })} />
-				<ColorField label={$_('et.color2')} value={now.color2} onchange={(color2) => change({ color2 })} />
-				<ColorField label={$_('et.color3')} value={now.color3} onchange={(color3) => change({ color3 })} />
+				{#if palette[1]}<ColorField label={$_('et.color2')} value={now.color2} onchange={(color2) => change({ color2 })} />{/if}
+				{#if palette[2]}<ColorField label={$_('et.color3')} value={now.color3} onchange={(color3) => change({ color3 })} />{/if}
 			</div>
 		</div>
 		<SettingsRange sub id="effect-intensity" label={$_('et.intensity')} text={`${Math.round(now.intensity * 100)}%`} value={now.intensity} min={0} max={1} step={0.05} oninput={(intensity) => change({ intensity })} />
@@ -131,6 +125,12 @@
 				<p class="w-srow__hint">{$_('et.apply_all_desc')}</p>
 			</div>
 			<div class="w-srow__control"><Switch labelledby="effect-everywhere" checked={everywhere} onchange={(globalOverride) => change({ globalOverride })} /></div>
+		</div>
+	{/if}
+	{#if $sceneryChoice.ownBackground}
+		<div class="w-srow">
+			<div class="w-srow__text"><p class="w-srow__label">{$_('et.changed')}</p></div>
+			<div class="w-srow__control"><button type="button" class="w-btn w-btn--sm" onclick={putBack}>{$_('et.put_back')}</button></div>
 		</div>
 	{/if}
 	<div class="w-srow">

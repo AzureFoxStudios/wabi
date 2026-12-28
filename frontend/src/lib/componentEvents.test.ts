@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: a picture in an album's list did not open and the small map's search found
+//   nothing: both waited for an event that was never sent. Fixed in 668fa6c84.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';

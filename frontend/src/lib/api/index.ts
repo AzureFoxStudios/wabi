@@ -172,6 +172,7 @@ export {
 	reorderMediaAlbumItems,
 	deleteMediaAlbum,
 	deleteMediaAlbumItem,
+	setMediaAlbumItemSpoiler,
 	MediaAlbumApiError,
 	type MediaAlbumScopeType,
 	type MediaAlbum,

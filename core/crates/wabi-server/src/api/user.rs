@@ -50,7 +50,7 @@ pub(crate) fn profile_text(
 /// tags of the England, Scotland and Wales flags. Only complete sequences
 /// match, so a stray mark is still found. Names that differ only in these
 /// marks clash (`wabidb::projections::users`).
-fn emoji_sequences() -> &'static regex::Regex {
+pub(crate) fn emoji_sequences() -> &'static regex::Regex {
     static SEQUENCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     SEQUENCES.get_or_init(|| {
         const PICTURE: &str =
@@ -413,6 +413,10 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
                 .post(update_settings),
         )
         .route("/profile/{id}", axum::routing::get(get_user_profile))
+        .route(
+            "/profile/{id}/page",
+            axum::routing::get(super::profile_page::read_page).delete(super::profile_page::remove_page),
+        )
         .route(
             "/layout",
             axum::routing::get(get_layout)

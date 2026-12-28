@@ -5,6 +5,7 @@
 	import { currentChannel, socket, connected } from '$lib/socket';
 	import { getWabiDB } from '$lib/wabidb';
 	import { _ } from '$lib/i18n';
+	import { tablesAsText } from '$lib/messageTables';
 	import ChannelPickerDialog from './ChannelPickerDialog.svelte';
 
 	export let visible: boolean = false;
@@ -37,7 +38,7 @@
 		visible = false;
 	}
 
-	$: what = message ? (message.text || message.fileName || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+	$: what = message ? tablesAsText(message.text || message.fileName || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
 </script>
 
 {#if visible && message}

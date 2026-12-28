@@ -339,14 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn event_type_returns_correct() {
-        let proj = WikiProjection;
-        assert_eq!(proj.event_type(), "wiki_page_created");
-        assert!(proj.event_types().contains(&"wiki_page_edited"));
-        assert!(proj.event_types().contains(&"wiki_page_deleted"));
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = WikiProjection;

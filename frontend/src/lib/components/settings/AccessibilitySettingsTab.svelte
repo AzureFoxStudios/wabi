@@ -16,6 +16,7 @@
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import UiSizeRow from './UiSizeRow.svelte';
 	import { ACCESSIBILITY_TEXT_SIZES, textSizeOptions, textSizeValue } from './settingsFrame';
 
 	const stored = getStoredAccessibilitySettings();
@@ -124,6 +125,7 @@
 <section class="settings-block" aria-labelledby="a11y-seeing-title">
 	<h3 class="settings-block__title" id="a11y-seeing-title">{$_('a11y.seeing')}</h3>
 	<div class="w-srows">
+		<UiSizeRow />
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="a11y-text-size">{$_('a11y.text_size')}</p>

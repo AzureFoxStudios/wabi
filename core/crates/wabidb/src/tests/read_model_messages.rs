@@ -235,6 +235,11 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 }
 
 fn capture_warnings() -> (Logs, tracing::subscriber::DefaultGuard) {
+    // With one listener alone, `tracing` asks only the thread that reaches a log line first, which can
+    // be another test's, and then nobody hears that line again. With two it asks both.
+    static SECOND: std::sync::LazyLock<tracing::Dispatch> =
+        std::sync::LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    std::sync::LazyLock::force(&SECOND);
     let logs = Logs::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(logs.clone())

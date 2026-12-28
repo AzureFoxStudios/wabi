@@ -16,12 +16,20 @@ const metadata = new Map(JSON.parse(raw).map((entry) => [entry.hexcode, entry]))
 const catalogPath = new URL('../static/openmoji/emojis.json', import.meta.url);
 const original = await readFile(catalogPath, 'utf8');
 const catalog = JSON.parse(original);
+// A group and its place in it, the order phones use. Skin colours of another picture, OpenMoji's own
+// extras and loose parts get none: they can be searched and shown, but not browsed.
+const groups = {
+  'smileys-emotion': 'smileys', 'people-body': 'people', 'animals-nature': 'nature', 'food-drink': 'food',
+  'travel-places': 'travel', activities: 'activities', objects: 'objects', symbols: 'symbols', flags: 'flags'
+};
 const enriched = catalog.map((emoji) => {
   const entry = metadata.get(emoji.id);
   if (!entry?.annotation || !entry.openmoji_author) {
     throw new Error(`No matching OpenMoji 15.1.0 metadata for ${emoji.id}; catalog was not changed.`);
   }
-  return { ...emoji, displayName: entry.annotation, artist: entry.openmoji_author };
+  const { group: _group, order: _order, ...kept } = emoji;
+  const place = !entry.skintone && groups[entry.group] ? { group: groups[entry.group], order: Number(entry.order) } : {};
+  return { ...kept, displayName: entry.annotation, artist: entry.openmoji_author, ...place };
 });
 const result = `${JSON.stringify(enriched)}\n`;
 if (process.argv.includes('--check')) {

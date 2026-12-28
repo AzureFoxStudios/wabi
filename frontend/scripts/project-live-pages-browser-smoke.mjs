@@ -67,8 +67,8 @@ try {
 	await card('Before anybody looked');
 	const reader = await open('helper');
 	const names = (await reader.locator('.project-tabs button').allTextContents()).map((name) => name.trim());
-	assert.deepEqual(names, ['Board', 'Schedule', 'Wiki', 'Forum', 'Gallery', 'Discussion']);
-	ok('a project shows its six pages, and no Assistant or Connect AI');
+	assert.deepEqual(names, ['Board', 'Catch up', 'Decisions', 'Reviews', 'Workroom', 'Automations', 'Search', 'Schedule', 'Wiki', 'Forum', 'Gallery', 'Discussion']);
+	ok('a project shows its eleven pages, and no Assistant or Connect AI');
 
 	await reader.getByText('Before anybody looked').first().waitFor();
 	await staysAway(reader, 'cards from before the first visit are not new');

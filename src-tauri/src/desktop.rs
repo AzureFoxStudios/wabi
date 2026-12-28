@@ -230,6 +230,12 @@ pub fn perform_action(app: &tauri::AppHandle, action: &str) -> Result<f64, Strin
             *level = next;
         }
         "zoom-level" => {}
+        exact if zoom_to(exact).is_some() => {
+            let next = zoom_to(exact).unwrap_or(1.0);
+            let mut level = state.0.lock().map_err(|e| e.to_string())?;
+            window.set_zoom(next).map_err(|e| e.to_string())?;
+            *level = next;
+        }
         _ => return Err("Unknown desktop action".into()),
     }
     let level = *state.0.lock().map_err(|e| e.to_string())?;
@@ -247,6 +253,12 @@ pub fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+/// "zoom-to-125" is 1.25, within the same bounds as the steps.
+fn zoom_to(action: &str) -> Option<f64> {
+    let percent: u32 = action.strip_prefix("zoom-to-")?.parse().ok()?;
+    Some((f64::from(percent) / 100.0).clamp(0.5, 3.0))
+}
+
 fn next_zoom(current: f64, action: &str) -> f64 {
     match action {
         "zoom-in" => (current + 0.1).min(3.0),
@@ -257,12 +269,19 @@ fn next_zoom(current: f64, action: &str) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::next_zoom;
+    use super::{next_zoom, zoom_to};
     #[test]
     fn zoom_is_bounded_and_resettable() {
         assert_eq!(next_zoom(3.0, "zoom-in"), 3.0);
         assert_eq!(next_zoom(0.5, "zoom-out"), 0.5);
         assert_eq!(next_zoom(2.3, "zoom-reset"), 1.0);
         assert!((next_zoom(1.0, "zoom-in") - 1.1).abs() < f64::EPSILON);
+    }
+    #[test]
+    fn an_exact_zoom_is_read_and_bounded() {
+        assert_eq!(zoom_to("zoom-to-125"), Some(1.25));
+        assert_eq!(zoom_to("zoom-to-900"), Some(3.0));
+        assert_eq!(zoom_to("zoom-to-"), None);
+        assert_eq!(zoom_to("zoom-in"), None);
     }
 }

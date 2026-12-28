@@ -9,6 +9,8 @@ import {
 	type AttachmentStorageMetadata,
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
+import { addSmallCopy } from './smallCopy';
+import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
 
 export type UploadedFileRecord = {
 	fileUrl: string;
@@ -17,7 +19,11 @@ export type UploadedFileRecord = {
 	mimeType?: string | null;
 	attachmentStorage?: AttachmentStorageMetadata;
 	attachmentEncryption?: E2eeAttachmentMeta;
+	smallCopy?: SmallCopyMeta;
 };
+
+/** The keys of small copies travel in the encrypted message, which has a limit (256 KB): with more files than this, none get one. */
+const MOST_SEALED_COPIES = 100;
 
 export interface UploadOrchestratorContext {
 	files: File[];
@@ -37,7 +43,8 @@ export interface UploadOrchestratorContext {
 	/** When set, files are added to this existing album instead of a new one. */
 	targetAlbumId: number | null;
 	getCompressionMetadata: (file: File) => UploadVideoCompressionMetadata | undefined;
-	onProgress: (pct: number) => void;
+	/** `exact` is the same percentage before rounding: a third of three files is one whole file. */
+	onProgress: (pct: number, exact: number) => void;
 	isCurrent?: () => boolean;
 	/** The member's Stop; cancels the upload request in flight (see uploadFileResumable). */
 	signal?: AbortSignal;
@@ -106,13 +113,16 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			channelId,
 			(filePct) => {
 				const overall = ((completedFiles + filePct / 100) / totalFiles) * 100;
-				onProgress(Math.round(overall));
+				onProgress(Math.round(overall), overall);
 			},
 			persistentResume,
 			videoCompression,
 			ctx.isCurrent,
 			ctx.signal
 		);
+		assertCurrent();
+		// Before the message goes, so that everybody gets the copy first.
+		const smallCopy = e2eeUpload && totalFiles > MOST_SEALED_COPIES ? undefined : await addSmallCopy({ file, fileUrl: result.fileUrl, channelId, encrypted: Boolean(attachmentEncryption), signal: ctx.signal });
 		assertCurrent();
 		completedFiles++;
 
@@ -125,7 +135,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			fileSize: file.size,
 			mimeType: file.type || null,
 			attachmentStorage: result.attachmentStorage,
-			attachmentEncryption
+			attachmentEncryption,
+			smallCopy
 		});
 	}
 
@@ -147,7 +158,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					attachmentName: f.fileName,
 					attachmentSize: f.fileSize,
 					attachmentMime: f.mimeType,
-					caption: messageInput || null
+					caption: messageInput || null,
+					...(markAsSpoiler ? { spoiler: true } : {})
 				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
 		} else {
@@ -164,7 +176,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					attachmentName: f.fileName,
 					attachmentSize: f.fileSize,
 					attachmentMime: f.mimeType,
-					caption: messageInput || null
+					caption: messageInput || null,
+					...(markAsSpoiler ? { spoiler: true } : {})
 				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
 			createdAlbumName = album.name;
@@ -183,6 +196,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				fileSize: f.fileSize,
 				attachmentStorage: f.attachmentStorage,
 				attachmentEncryption: f.attachmentEncryption,
+				smallCopy: f.smallCopy,
 				replyTo: replyToId,
 				isSpoiler: markAsSpoiler,
 				entities: captionEntities

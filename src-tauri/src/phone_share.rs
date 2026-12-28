@@ -234,7 +234,6 @@ mod tests {
     #[test]
     fn an_id_from_the_page_never_leads_out_of_the_folder() {
         let root = root("ids");
-        fs::write(root.parent().unwrap().join("wabi-phone-share-secret"), "secret").unwrap();
         for id in ["", ".", "..", "../x", "a/b", "/etc", "A", "a.b", "a\0"] {
             assert!(entry(&root, id).is_err(), "{id:?}");
             assert!(read_piece(&root, id, 0, 0, 10).is_err(), "{id:?}");

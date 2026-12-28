@@ -193,11 +193,16 @@ pub(crate) fn album_item() -> AlbumItemRecord {
         created_at_micros: 1_730_000_000_000_013,
         is_deleted: true,
         added_by_user_id: None,
+        is_spoiler: false,
     }
 }
 
 pub(crate) fn album_item_with_adder() -> AlbumItemRecord {
     AlbumItemRecord { added_by_user_id: Some(4_200_000_001), ..album_item() }
+}
+
+pub(crate) fn album_item_spoiler() -> AlbumItemRecord {
+    AlbumItemRecord { is_spoiler: true, ..album_item_with_adder() }
 }
 
 pub(crate) fn wiki_page() -> WikiPageRecord {
@@ -545,6 +550,8 @@ const ALBUM_ITEM_LEGACY: &str =
 const ALBUM_ITEM_V1: &str = "ffffffffffffffffffff414c49540105616c695f3105616c625f310e2f75706c6f6164732f612e6a706705612e6a70670180890f010a696d6167652f6a70656700059a80b1b7a0db920601";
 /// Version 2: who added the item after the fields of version 1.
 const ALBUM_ITEM_V2: &str = "ffffffffffffffffffff414c49540205616c695f3105616c625f310e2f75706c6f6164732f612e6a706705612e6a70670180890f010a696d6167652f6a70656700059a80b1b7a0db9206010181d4dbd20f";
+/// Version 3: the spoiler mark after the fields of version 2.
+const ALBUM_ITEM_V3: &str = "ffffffffffffffffffff414c49540305616c695f3105616c625f310e2f75706c6f6164732f612e6a706705612e6a70670180890f010a696d6167652f6a70656700059a80b1b7a0db9206010181d4dbd20f01";
 const WIKI_PAGE_LEGACY: &str =
     "06706167655f310a63685f67656e6572616c0552756c657310232052756c65730a4265206b696e642e079c80b1b7a0db92069e80b1b7a0db92060006706167655f300572756c657304";
 const WIKI_REVISION_LEGACY: &str =
@@ -663,6 +670,19 @@ fn golden_album_item_record_v2() {
     assert_eq!(album_items::decode_record(&bytes(ALBUM_ITEM_V2)).unwrap(), album_item_with_adder());
     let v1_payload = &ALBUM_ITEM_V1[crate::format::versioned::HEADER_LEN * 2..];
     assert!(ALBUM_ITEM_V2[crate::format::versioned::HEADER_LEN * 2..].starts_with(v1_payload));
+}
+
+#[test]
+fn golden_album_item_record_v3() {
+    let header = crate::format::versioned::HEADER_LEN * 2;
+    assert_eq!(hex::encode(album_items::encode_record(&album_item_spoiler())), ALBUM_ITEM_V3);
+    assert_eq!(album_items::decode_record(&bytes(ALBUM_ITEM_V3)).unwrap(), album_item_spoiler());
+    assert_eq!(ALBUM_ITEM_V3[header..], format!("{}01", &ALBUM_ITEM_V2[header..]));
+    // An item from before version 2 can be marked too: it still names nobody.
+    let old = AlbumItemRecord { is_spoiler: true, ..album_item() };
+    let encoded = hex::encode(album_items::encode_record(&old));
+    assert_eq!(encoded, format!("{}{}0001", &ALBUM_ITEM_V3[..header], &ALBUM_ITEM_V1[header..]));
+    assert_eq!(album_items::decode_record(&bytes(&encoded)).unwrap(), old);
 }
 
 /// An item without a recorded adder is read, and still written, as version 1.
@@ -814,6 +834,7 @@ fn every_durable_record_is_versioned() {
         ("AlbumRecord", albums::encode_record(&album())),
         ("AlbumItemRecord", album_items::encode_record(&album_item())),
         ("AlbumItemRecord with adder", album_items::encode_record(&album_item_with_adder())),
+        ("AlbumItemRecord spoiler", album_items::encode_record(&album_item_spoiler())),
         ("WikiPageRecord", wiki::encode_record(&wiki_page())),
         ("WikiRevisionRecord", wiki::encode_revision_record(&wiki_revision())),
         ("ForumPostRecord", forum::encode_record(&forum_post())),
@@ -1081,6 +1102,7 @@ fn record_codec_never_writes_unversioned_bytes() {
     check("AlbumRecord", album(), &mut failed);
     check("AlbumItemRecord", album_item(), &mut failed);
     check("AlbumItemRecord with adder", album_item_with_adder(), &mut failed);
+    check("AlbumItemRecord spoiler", album_item_spoiler(), &mut failed);
     check("WikiPageRecord", wiki_page(), &mut failed);
     check("WikiRevisionRecord", wiki_revision(), &mut failed);
     check("ForumPostRecord", forum_post(), &mut failed);

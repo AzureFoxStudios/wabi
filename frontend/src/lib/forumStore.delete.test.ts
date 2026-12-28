@@ -33,11 +33,18 @@ test('a refused edit, deletion or solution shows the server reason',async()=>{
  expect(await w.markSolution('forum','thread','starter')).toBeNull();expect(get(w.forumErrorStore)).toContain('choose its solution');
  expect(get(w.forumThreadsStore)[0].body).toBe('Body');w.dispose();
 });
-test('renaming a category re-sends each thread title and tags',async()=>{
- const w=createForumWorkspace();respond=()=>json({threads:[{...post,tags:['kept'],category:'General'}]});await w.loadThreads('forum');
+test('renaming a label keeps the title and the other labels, and touches only threads that carry it',async()=>{
+ const other={...post,post_id:'other',thread_id:'other',tags:[],category:'Phone'};
+ const w=createForumWorkspace();respond=()=>json({threads:[{...post,tags:['kept'],category:'General'},other]});await w.loadThreads('forum');
  const sent:unknown[]=[];respond=(_url,init)=>{if(init?.method==='PUT'){sent.push(JSON.parse(String(init.body)));return json({...post,tags:['kept'],category:'Renamed'});}return json({threads:[]});};
- expect(await w.renameForumCategory('forum','General','Renamed')).toBe(true);
+ expect(await w.renameForumLabel('forum','general','Renamed')).toBe(true);
  expect(sent).toEqual([{body:'Body',title:'Title',tags:['kept'],category:'Renamed'}]);w.dispose();
+});
+test('an edit of the text keeps the labels',async()=>{
+ const w=createForumWorkspace();respond=()=>json({threads:[{...post,tags:['kept'],category:'General'}]});await w.loadThreads('forum');
+ let sent:unknown;respond=(_url,init)=>{sent=JSON.parse(String(init?.body));return json(post);};
+ await w.updateForumPost('forum','thread','starter',{body:'New'});
+ expect(sent).toEqual({body:'New',title:'Title',tags:['kept'],category:'General'});w.dispose();
 });
 test('a refused new thread, reply or vote shows the server reason',async()=>{
  const w=createForumWorkspace();respond=()=>json({threads:[post]});await w.loadThreads('forum');

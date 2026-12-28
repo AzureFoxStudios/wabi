@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import {
-	FORUM_SORT_OPTIONS,
+	FORUM_SORTS,
 	forumActionCopy,
+	forumActivity,
 	forumCanMarkSolution,
-	forumFilterCategories,
+	forumHasNewReplies,
 	forumMillis,
 	forumPoints,
+	forumQuote,
 	forumRenameCopy,
-	forumRowsShowCategory,
 	forumScore,
+	forumSorts,
 	forumVersionNote,
 	forumVoteLabel,
 	forumVoteSourceNote,
@@ -44,6 +46,33 @@ function post(overrides: Partial<ForumPost>): ForumPost {
 	} as ForumPost;
 }
 
+describe('new replies in the list', () => {
+	const thread = { author_user_id: 2, created_at_micros: 100, last_reply_at_micros: 300, last_reply_user_id: 3 };
+
+	test('only for a thread read here before, or written by the reader, that somebody else answered since', () => {
+		expect(forumHasNewReplies(thread, 200, 1)).toBe(true);
+		expect(forumHasNewReplies(thread, 300, 1)).toBe(false);
+		expect(forumHasNewReplies(thread, undefined, 1)).toBe(false);
+		expect(forumHasNewReplies(thread, undefined, 2)).toBe(true);
+		expect(forumHasNewReplies(thread, undefined, undefined)).toBe(false);
+	});
+
+	test('never for the reader\'s own answer, and not without a word from the server', () => {
+		expect(forumHasNewReplies(thread, 200, 3)).toBe(false);
+		expect(forumHasNewReplies({ ...thread, last_reply_at_micros: undefined }, 200, 1)).toBe(false);
+	});
+});
+
+describe('quoting a post', () => {
+	test('every line is quoted and says whose words they are', () => {
+		expect(forumQuote('Mira', 'First line.  \n\nSecond line.\n')).toBe('> **Mira:** First line.\n>\n> Second line.');
+	});
+
+	test('a name cannot start formatting or a link', () => {
+		expect(forumQuote('*a* [b](c) `d` ~e~', 'x')).toBe('> **\\*a\\* \\[b\\](c) \\`d\\` \\~e\\~:** x');
+	});
+});
+
 describe('votes', () => {
 	test('the score is up minus down, never their sum', () => {
 		expect(forumScore({ votes_up: 7, votes_down: 2 })).toBe(5);
@@ -74,8 +103,21 @@ describe('the thread list says how it is ordered', () => {
 	];
 	const ids = (list: ForumPost[]) => list.map((thread) => thread.post_id);
 
-	test('newest first by default, oldest first on request', () => {
-		expect(FORUM_SORT_OPTIONS[0].value).toBe('newest');
+	test('the thread somebody answered last comes first; without answers the thread itself counts', () => {
+		const answered = [threads[0], threads[1], { ...threads[2], last_reply_at_micros: 4_000_000_000_000_000 }];
+		expect(forumActivity(answered[2])).toBe(4_000_000_000_000_000);
+		expect(ids(sortForumThreads(answered, 'active'))).toEqual(['c', 'b', 'a']);
+		expect(ids(sortForumThreads(threads, 'active'))).toEqual(['b', 'a', 'c']);
+	});
+
+	test('an older server does not say when a thread was answered, so newest leads there', () => {
+		expect(FORUM_SORTS[0]).toBe('active');
+		expect(forumSorts([])).toBe(FORUM_SORTS);
+		expect(forumSorts([{ reply_count: 0 }])).toBe(FORUM_SORTS);
+		expect(forumSorts([{}])).toEqual(['newest', 'top', 'oldest']);
+	});
+
+	test('newest first, or oldest first', () => {
 		expect(ids(sortForumThreads(threads, 'newest'))).toEqual(['b', 'a', 'c']);
 		expect(ids(sortForumThreads(threads, 'oldest'))).toEqual(['c', 'a', 'b']);
 	});
@@ -95,18 +137,6 @@ describe('the thread list says how it is ordered', () => {
 		expect(forumMillis(1_700_000_000_000_000)).toBe(1_700_000_000_000);
 		expect(forumMillis(1_700_000_000_123_999)).toBe(1_700_000_000_123);
 		expect(forumMillis(900_000_000_000)).toBe(900_000_000_000);
-	});
-});
-
-describe('list rows show a category only when it tells rows apart', () => {
-	test('one category everywhere: no pill on every row', () => {
-		expect(forumRowsShowCategory(['Discussion', 'Discussion'], false)).toBe(false);
-	});
-	test('mixed categories in an unfiltered list: shown', () => {
-		expect(forumRowsShowCategory(['Discussion', 'Events'], false)).toBe(true);
-	});
-	test('filtered to one category: the toolbar already says it', () => {
-		expect(forumRowsShowCategory(['Discussion', 'Events'], true)).toBe(false);
 	});
 });
 
@@ -192,14 +222,5 @@ describe('where a score comes from', () => {
 	test('older votes without a voter are named as well', () => {
 		expect(note({ unattributed_votes: 3 })).toBe('forum.votes_unattributed 3');
 		expect(note({ ai_votes: 1, unattributed_votes: 3 })).toBe('forum.ai_votes 1 forum.votes_unattributed 3');
-	});
-});
-
-describe('the category filter lists what can be found', () => {
-	const counts = new Map([['Discussion', 4], ['Events', 1]]);
-	test('categories in use, ones added on this device and the applied one; unused defaults left out', () => {
-		expect(forumFilterCategories(['General', 'Bug', 'Discussion', 'Events'], counts, [], null)).toEqual(['Discussion', 'Events']);
-		expect(forumFilterCategories(['General', 'Bug', 'Discussion', 'Garden'], counts, ['Garden'], null)).toEqual(['Discussion', 'Garden']);
-		expect(forumFilterCategories(['General', 'Bug', 'Discussion'], counts, [], 'General')).toEqual(['General', 'Discussion']);
 	});
 });

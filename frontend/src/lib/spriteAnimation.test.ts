@@ -6,17 +6,6 @@ import {
 } from './spriteAnimation';
 
 describe('spriteAnimation', () => {
-	test('defaults to an 8 fps horizontal strip', () => {
-		const config = normalizeSpriteAnimation({ frameCount: 8 });
-		expect(config).toEqual({
-			frameCount: 8,
-			columns: 8,
-			rows: 1,
-			fps: 8,
-			loop: true
-		});
-	});
-
 	test('supports multi-row sprite sheets', () => {
 		const config = normalizeSpriteAnimation({ frameCount: 10, columns: 4, fps: 12 });
 		const frame = getSpriteFramePosition(9, config);

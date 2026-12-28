@@ -6,7 +6,7 @@ mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://fixture.inva
 mock.module('./api/channelAccess', () => ({ fetchChannel: (_channel: string, url: string, init?: RequestInit) => respond(url, init) }));
 mock.module('./fileLinks/uploadLinkStore', () => ({ signUploadUrl: (url: string) => url }));
 mock.module('./groupAccess', () => ({ groupMembership: { realm: () => {}, onContextChanged: () => () => {}, onRevoked: () => () => {} } }));
-const { createForumWorkspace } = await import('./forumStore');
+const { createForumWorkspace, withRepliesOf } = await import('./forumStore');
 
 const row = (id: string, starter = false) => ({ post_id: id, thread_id: 'thread', channel_id: 'forum', author_user_id: 2, title: starter ? 'Title' : '', body: id, is_thread_starter: starter, created_at_micros: 1 });
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -102,4 +102,60 @@ test('a look that stepped back, or met a thread still opening, says that one is 
 	// Signed out or elsewhere: nothing is due, so nobody asks again and again.
 	w.dispose();
 	expect(await w.refresh('forum')).toBe(true);
+});
+
+const counted = (facts: Record<string, unknown> = {}) => ({ ...row('starter', true), reply_count: 0, last_reply_at_micros: null, last_reply_user_id: null, has_solution: false, ...facts });
+const facts = (w: Awaited<ReturnType<typeof open>>) => {
+	const [thread] = get(w.forumThreadsStore);
+	return [thread.reply_count, thread.last_reply_at_micros, thread.last_reply_user_id, thread.has_solution];
+};
+
+test('the row of a thread says what its open replies say: after loading, a look, an answer and a removal', async () => {
+	threads = [counted()]; posts = [row('starter', true)];
+	respond = serve;
+	const w = createForumWorkspace();
+	await w.loadThreads('forum');
+	expect(facts(w)).toEqual([0, undefined, undefined, false]);
+	posts = [...posts, { ...row('a'), author_user_id: 3, created_at_micros: 5 }, { ...row('b'), author_user_id: 4, created_at_micros: 7, is_solution: true } as never];
+	await w.loadPosts('forum', 'thread');
+	expect(facts(w)).toEqual([2, 7, 4, true]);
+	respond = (_url, init) => json(init?.method === 'POST' ? { ...row('mine'), author_user_id: 9, created_at_micros: 9 } : { deleted: true });
+	await w.createPost('forum', 'thread', 'mine');
+	expect(facts(w)).toEqual([3, 9, 9, true]);
+	await w.deleteForumPost('forum', 'thread', 'b');
+	expect(facts(w)).toEqual([2, 9, 9, false]);
+	w.dispose();
+});
+
+test('an older server that never counted stays without a count, and so does a thread that is not all here', () => {
+	const old = row('starter', true) as never;
+	expect(withRepliesOf(old, [row('starter', true), row('a')] as never)).toBe(old);
+	const known = counted({ reply_count: 4 }) as never;
+	expect(withRepliesOf(known, undefined)).toBe(known);
+	expect(withRepliesOf(known, [row('a')] as never)).toBe(known);
+});
+
+test('the list counts replies: as the server says, and the reader\'s own at once', async () => {
+	threads = [{ ...row('starter', true), reply_count: 1 } as never]; posts = [row('starter', true), row('answer')];
+	respond = (url, init) => init?.method === 'DELETE' ? json({ deleted: true }) : init?.method !== 'POST' ? serve(url)
+		: json(url.endsWith('/vote') ? { ...row('starter', true), votes_up: 1 } : row('mine'));
+	const w = createForumWorkspace();
+	const count = () => get(w.forumThreadsStore).map((t) => t.reply_count);
+	await w.loadThreads('forum');
+	// Not opened yet: only the server knows how many there are.
+	await w.createPost('forum', 'thread', 'mine');
+	expect(count()).toEqual([1]);
+	await w.loadPosts('forum', 'thread');
+	await w.createPost('forum', 'thread', 'mine');
+	expect(count()).toEqual([2]);
+	await w.votePost('forum', 'thread', 'starter', 'up');
+	expect(count()).toEqual([2]);
+	await w.deleteForumPost('forum', 'thread', 'answer');
+	expect(count()).toEqual([1]);
+	w.dispose();
+	// An older server says nothing, and nothing is made up.
+	const old = await open();
+	await old.createPost('forum', 'thread', 'mine');
+	expect(get(old.forumThreadsStore)[0].reply_count).toBeUndefined();
+	old.dispose();
 });

@@ -66,6 +66,8 @@ export interface CustomTheme {
 	};
 	backgroundImage?: BackgroundImage;
 	panelColors?: PanelColors;
+	/** The built-in theme whose corners, title face, scenery and movement it wears (lib/theme/customTheme.ts). */
+	base?: string;
 	[key: string]: any;
 }
 
@@ -88,6 +90,7 @@ export interface ThemePreferences {
 
 /** User's saved background-effect tweaks (from EffectsTab). */
 export interface ThemeAmbientOverride {
+	/** Empty when only `state` was chosen: every theme then keeps its own background. */
 	effect: string;
 	/** The theme it was made on; it shows there only, unless `globalOverride`. */
 	themeId?: string;
@@ -98,6 +101,6 @@ export interface ThemeAmbientOverride {
 	size: number;
 	speed: number;
 	globalOverride?: boolean;
-	/** Effect-specific state, e.g. `{ state: 'title' | 'blind' | 'shop' }` for Joker. */
+	/** What counts on every theme: `scenery` (ambientOverride.ts), `crtDistortion`, and Joker's table (`joker`). */
 	state?: Record<string, unknown>;
 }

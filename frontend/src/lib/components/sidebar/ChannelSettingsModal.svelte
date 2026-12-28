@@ -27,10 +27,16 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
+	import PickList from '$lib/components/ui/PickList.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import RoleAccessPicker from './RoleAccessPicker.svelte';
 	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveProblem, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
+	import { loadAnnouncementAis, pickedIds, samePicked, saveAnnouncementAis, type AnnouncementAi } from '$lib/announcementAis';
 	import {
-		gateOptions,
+		OPEN_TO_ALL,
+		roomAccess,
+		sameAccess,
+		type RoomAccess,
 		canManageChannel,
 		channelDraftDirty,
 		channelSettingsNote,
@@ -84,7 +90,6 @@
 	const uid = `cs-${Math.random().toString(36).slice(2, 8)}`;
 	const formId = `${uid}-form`;
 	$: RETENTION_OPTIONS = retentionOptions($_);
-	$: GATE_OPTIONS = gateOptions($_);
 
 	// ---------------------------------------------------------------- who may do what
 	$: isStaff = canManageChannel($currentUser?.highestRole);
@@ -109,7 +114,9 @@
 	$: persistTab = canTogglePersistMessages ? persistToggleTab(channelKind) : null;
 
 	// ---------------------------------------------------------------- tabs
-	let activeTab: ChannelSettingsTab = 'general';
+	/** The section it opens on. */
+	export let startTab: ChannelSettingsTab = 'general';
+	let activeTab: ChannelSettingsTab = startTab;
 	$: if (!tabs.some((tab) => tab.id === activeTab)) activeTab = 'general';
 	const tabButtons: Record<string, HTMLButtonElement | null> = {};
 
@@ -118,11 +125,13 @@
 		if (id === 'permissions') {
 			ensureGateLoaded();
 			ensureAiSpaceLoaded();
+			ensurePostersLoaded();
 		}
 	}
 
 	/** At 640px and under the tablist is a row (see the style block); say so to assistive tech. */
 	let tabsHorizontal = false;
+	onMount(() => selectTab(startTab));
 	onMount(() => {
 		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 		const query = window.matchMedia('(max-width: 640px)');
@@ -244,10 +253,12 @@
 
 	// ---------------------------------------------------------------- who can open (channel gate)
 	let gateStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
-	let gateBase: string | null = null;
-	let tempGate = '';
+	let gateBase: RoomAccess | null = null;
+	let tempGate = OPEN_TO_ALL;
+	/** Older servers keep a rank with a room, but take no roles here. */
+	let gateTakesRoles = false;
 	let gateServer = '';
-	$: gateApplies = hasChannelGate(channelKind);
+	$: gateApplies = hasChannelGate(channelKind) || isFolder;
 
 	async function gateRequest(path: string, init: RequestInit, server: string): Promise<Record<string, unknown>> {
 		const token = getAuthToken(server);
@@ -269,8 +280,8 @@
 		try {
 			const data = await gateRequest('/channel-gates', {}, server);
 			if (gateServer !== server) return;
-			const roles = (data.minRoles ?? {}) as Record<string, string>;
-			gateBase = roles[channel.id] ?? '';
+			gateTakesRoles = data.roleIds !== undefined;
+			gateBase = roomAccess(data, channel.id);
 			tempGate = gateBase;
 			gateStatus = 'ready';
 		} catch (error) {
@@ -320,8 +331,44 @@
 	}
 
 	function ensureAiSpaceLoaded(): void {
-		if (isStaff && gateApplies && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
+		if (isStaff && gateApplies && !isFolder && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
 	}
+
+	// ---------------------------------------------------------------- AIs that post announcements
+	/** 'none': an older server, which has no such list. */
+	let posterStatus: 'idle' | 'loading' | 'ready' | 'none' | 'error' = 'idle';
+	let posters: AnnouncementAi[] = [];
+	let posterBase: number[] | null = null;
+	let tempPosters: number[] = [];
+	let posterServer = '';
+	$: canPickPosters = isStaff && channelKind === 'announcement';
+
+	async function loadPosters(): Promise<void> {
+		const server = $activeServerUrl;
+		const id = channel.id;
+		posterServer = server;
+		posterStatus = 'loading';
+		try {
+			const token = getAuthToken(server);
+			if (!token) throw new Error('not signed in');
+			const answer = await loadAnnouncementAis({ server, token }, id);
+			if (posterServer !== server || channel.id !== id) return;
+			posters = answer ?? [];
+			posterBase = answer && pickedIds(answer);
+			tempPosters = posterBase ?? [];
+			posterStatus = answer ? 'ready' : 'none';
+		} catch (error) {
+			if (posterServer !== server || channel.id !== id) return;
+			console.warn('[channel-settings] announcement AI load failed', error);
+			posterStatus = 'error';
+		}
+	}
+
+	function ensurePostersLoaded(): void {
+		if (canPickPosters && (posterStatus === 'idle' || posterStatus === 'error')) void loadPosters();
+	}
+
+	const posterChoice = (ai: AnnouncementAi) => ({ id: String(ai.id), label: ai.name });
 
 	// ---------------------------------------------------------------- Lore binding (spec 2026-08-28 P1.4)
 	let loreBindingAvailable = false;
@@ -472,6 +519,10 @@
 		aiBase = null;
 		tempAi = '';
 		aiProblem = '';
+		posterStatus = 'idle';
+		posters = [];
+		posterBase = null;
+		tempPosters = [];
 		saveError = '';
 		clearState = 'idle';
 	}
@@ -493,6 +544,7 @@
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
 		aiSpace: aiBase,
+		announcementAis: posterBase,
 		// Nothing stores this yet (see the handoff), so the client default is the baseline.
 		afkAnnounce: true
 	} satisfies ChannelDraftBaseline;
@@ -510,6 +562,7 @@
 			renderWindow: tempLiveRenderWindow,
 			gate: gateStatus === 'ready' ? tempGate : null,
 			aiSpace: aiEditable ? tempAi : null,
+			announcementAis: posterStatus === 'ready' ? tempPosters : null,
 			afkAnnounce: liveActive ? tempAfkAnnounce : true,
 			retention: draftRetention,
 			liveFields: liveActive ? [tempLiveTtl, tempLiveCap, tempLiveGrace, tempLiveAttachMax] : []
@@ -680,7 +733,7 @@
 		const opening = aiReady !== null && effectiveChoice(tempAi, aiReady.follows) === 'ai';
 		const steps = await planSave(
 			{
-				gate: gateStatus === 'ready' && gateBase !== null && tempGate !== gateBase,
+				gate: gateStatus === 'ready' && gateBase !== null && !sameAccess(tempGate, gateBase),
 				mark: aiEditable && aiBase !== null && tempAi !== aiBase,
 				warning: aiWarning
 			},
@@ -696,13 +749,31 @@
 			try {
 				await gateRequest(
 					`/channel-gates/${encodeURIComponent(channel.id)}`,
-					{ method: 'PUT', body: JSON.stringify({ minRole: tempGate || null }) },
+					{ method: 'PUT', body: JSON.stringify({ minRole: tempGate.minRole || null, ...(gateTakesRoles ? { roleIds: tempGate.roleIds } : {}) }) },
 					gateServer || $activeServerUrl
 				);
 				gateBase = tempGate;
 			} catch (error) {
 				console.warn('[channel-settings] channel gate save failed', error);
 				saveError = 'gate';
+				saving = false;
+				activeTab = 'permissions';
+				return;
+			}
+			saving = false;
+		}
+		// Before the room can become a human space, where no AI is left to change.
+		if (posterStatus === 'ready' && posterBase && !samePicked(tempPosters, posterBase)) {
+			saving = true;
+			try {
+				const token = getAuthToken(posterServer);
+				if (!token) throw new Error('not signed in');
+				posters = await saveAnnouncementAis({ server: posterServer, token }, channel.id, posterBase, tempPosters);
+				posterBase = pickedIds(posters);
+				tempPosters = posterBase;
+			} catch (error) {
+				console.warn('[channel-settings] announcement AI save failed', error);
+				saveError = 'posters';
 				saving = false;
 				activeTab = 'permissions';
 				return;
@@ -956,11 +1027,14 @@
 					{#if isChatLikeChannel && !isConversation}
 						<div class="w-srow">
 							<div class="w-srow__text">
-								<p class="w-srow__label" id="{uid}-spoiler-label">{$_('chset.spoiler_label')}</p>
-								<p class="w-srow__hint" id="{uid}-spoiler-hint">{$_('chset.spoiler_hint')}</p>
+								<!-- On: the words are a spoiler themselves, and a click on them turns it off again. -->
+								<label class="cs-spoiler" class:spoiler-switch={isStaff} class:spoiler-switch--on={isStaff && tempForceSpoiler} for="{uid}-spoiler">
+									<span class="w-srow__label" id="{uid}-spoiler-label">{$_('chset.spoiler_label')}</span>
+									<span class="w-srow__hint" id="{uid}-spoiler-hint">{$_('chset.spoiler_hint')}</span>
+								</label>
 							</div>
 							<div class="w-srow__control">
-								<Switch labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={tempForceSpoiler} disabled={!isStaff} />
+								<Switch id="{uid}-spoiler" labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={tempForceSpoiler} disabled={!isStaff} />
 							</div>
 						</div>
 					{/if}
@@ -1090,28 +1164,31 @@
 								<p class="w-srow__label" id="{uid}-gate-label"><Icon name="eye" size={14} />{$_('channel_access.col_who')} {placeName}</p>
 								<p class="w-srow__hint">
 									{isStaff
-										? $_('chset.gate_staff_hint')
+										? $_(isFolder ? 'community_roles.folder' : 'chset.gate_staff_hint')
 										: $_('chset.gate_member_hint')}
 								</p>
 							</div>
 							{#if isStaff}
 								<div class="w-srow__control">
-									{#if gateStatus === 'ready'}
-										<Select ariaLabel="{$_('channel_access.col_who')} {placeName}" options={GATE_OPTIONS} bind:value={tempGate} align="end" />
-									{:else if gateStatus === 'loading' || gateStatus === 'idle'}
+									{#if gateStatus === 'loading' || gateStatus === 'idle'}
 										<span class="w-skel cs-skel" aria-hidden="true"></span>
 										<span class="w-sr-only" role="status">{$_('chset.checking_gate')}</span>
 									{/if}
 								</div>
 							{/if}
 						</div>
+						{#if isStaff && gateStatus === 'ready'}
+							<div class="cs-roles">
+								<RoleAccessPicker access={tempGate} withRoles={gateTakesRoles} label="{$_('channel_access.col_who')} {placeName}" onchange={(next) => (tempGate = next)} />
+							</div>
+						{/if}
 						{#if isStaff && gateStatus === 'error'}
 							<Notice class="cs-notice" title={$_('chset.gate_check_title')} text={$_('chset.gate_check_text')} onretry={() => void loadGate()} retryLabel={$_('volunteer_boost.check_again')} />
 						{/if}
 						{#if saveError === 'gate'}
 							<Notice class="cs-notice" title={$_('chset.gate_save_title')} text={$_('chset.gate_save_text')} />
 						{/if}
-						{#if isStaff}
+						{#if isStaff && !isFolder}
 							<div class="w-srow w-srow--seal cs-ai-row">
 								<div class="w-srow__text">
 									<p class="w-srow__label"><Icon name="users" size={14} />{$_('ai_space.label')}</p>
@@ -1136,6 +1213,37 @@
 							{/if}
 							{#if saveError === 'ai_space'}
 								<Notice class="cs-notice" title={$_('ai_space.label')} text={aiProblem} />
+							{/if}
+						{/if}
+						{#if canPickPosters && posterStatus !== 'none'}
+							<div class="w-srow w-srow--seal">
+								<div class="w-srow__text">
+									<p class="w-srow__label"><Icon name="megaphone" size={14} />{$_('announce_ai.label')}</p>
+									<p class="w-srow__hint">{$_(posterStatus === 'ready' && !posters.length ? 'announce_ai.no_ais' : 'announce_ai.hint')}</p>
+								</div>
+								<div class="w-srow__control">
+									{#if posterStatus === 'loading' || posterStatus === 'idle'}<span class="w-skel cs-skel" aria-hidden="true"></span>{/if}
+								</div>
+							</div>
+							{#if posterStatus === 'ready' && posters.length}
+								<div class="cs-roles">
+									<PickList
+										label={$_('announce_ai.label')}
+										picked={posters.filter((ai) => tempPosters.includes(ai.id)).map(posterChoice)}
+										find={(query) => posters.filter((ai) => !tempPosters.includes(ai.id) && ai.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(posterChoice)}
+										placeholder={$_('announce_ai.find')}
+										emptyText={$_('announce_ai.nobody')}
+										noneText={(query) => $_(query ? 'announce_ai.none' : 'announce_ai.all_picked', { values: { query } })}
+										onpick={(id) => (tempPosters = [...tempPosters, Number(id)])}
+										ondrop={(id) => (tempPosters = tempPosters.filter((held) => held !== Number(id)))}
+									/>
+								</div>
+							{/if}
+							{#if posterStatus === 'error'}
+								<Notice class="cs-notice" title={$_('announce_ai.load_failed')} onretry={() => void loadPosters()} retryLabel={$_('ai_space.retry')} />
+							{/if}
+							{#if saveError === 'posters'}
+								<Notice class="cs-notice" title={$_('announce_ai.save_failed')} text={$_('announce_ai.save_failed_text')} />
 							{/if}
 						{/if}
 					{/if}
@@ -1276,6 +1384,20 @@
 </BaseModal>
 
 <style>
+	/* One row with the words above it. */
+	.w-srow:has(+ .cs-roles) {
+		border-bottom: 0;
+		min-height: 0;
+	}
+	.cs-roles {
+		padding-bottom: 14px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.cs-spoiler {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
 	/* Nav on the left, the panel scrolls beside it; the nav stays at the top while it does. */
 	.cs-layout {
 		display: grid;

@@ -436,6 +436,29 @@ impl WebPushStore {
         Ok(())
     }
 
+    /// Switch channels on and off for an account and leave the others as they
+    /// are, in one step, so that two screens (or a screen and the account's AI)
+    /// never take each other's choice back. A channel named in both is off.
+    /// `None`, and nothing changed, when the list would hold more than `most`.
+    pub async fn change_push_channels(
+        &self, user_id: i64, on: &BTreeSet<String>, off: &BTreeSet<String>, most: usize,
+    ) -> anyhow::Result<Option<BTreeSet<String>>> {
+        let changed = self.change(|data| {
+            let before = data.push_channels.get(&user_id).cloned().unwrap_or_default();
+            let after: BTreeSet<String> = before.union(on).filter(|id| !off.contains(*id)).cloned().collect();
+            if after.len() > most && after.len() > before.len() {
+                return None;
+            }
+            if after.is_empty() {
+                data.push_channels.remove(&user_id);
+            } else {
+                data.push_channels.insert(user_id, after.clone());
+            }
+            Some(after)
+        }).await?;
+        Ok(changed)
+    }
+
     pub async fn list_for_user(&self, user_id: i64) -> Vec<PushSubscriptionRecord> {
         self.inner
             .read()
@@ -692,6 +715,23 @@ mod tests {
         assert!(reopened.preferences_for(6).await.direct_messages, "other accounts keep defaults");
         reopened.set_preferences(5, PushPreferences::default()).await.unwrap();
         assert!(!std::fs::read_to_string(dir.join("web_push.json")).unwrap().contains("\"5\""));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn switching_some_channels_leaves_the_others_and_never_grows_past_the_most() {
+        let dir = test_dir("channels-change");
+        let store = WebPushStore::new_persistent(&dir);
+        let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<BTreeSet<String>>();
+        store.set_push_channels(5, set(&["a", "b"])).await.unwrap();
+        let after = store.change_push_channels(5, &set(&["c", "d"]), &set(&["a", "d"]), 3).await.unwrap();
+        assert_eq!(after, Some(set(&["b", "c"])), "named in both is off");
+        assert_eq!(store.change_push_channels(5, &set(&["e", "f"]), &set(&[]), 3).await.unwrap(), None);
+        assert_eq!(WebPushStore::new_persistent(&dir).push_channels_for(5).await, set(&["b", "c"]), "a refusal changes nothing");
+        // A list that is already too long can still be made shorter.
+        assert_eq!(store.change_push_channels(5, &set(&[]), &set(&["b"]), 0).await.unwrap(), Some(set(&["c"])));
+        store.change_push_channels(5, &set(&[]), &set(&["c"]), 3).await.unwrap();
+        assert!(!std::fs::read_to_string(dir.join("web_push.json")).unwrap().contains("\"5\""), "nothing on leaves nothing stored");
         let _ = std::fs::remove_dir_all(dir);
     }
 

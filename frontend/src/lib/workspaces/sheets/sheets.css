@@ -691,45 +691,12 @@
 	color: var(--w-text);
 	font-size: calc(13px * var(--w-fs));
 }
-.sheet-suggest__list {
-	margin: 0;
-	padding: 4px;
-	list-style: none;
-}
-.sheet-suggest__item {
-	display: flex;
-	align-items: baseline;
-	gap: 12px;
-	padding: 5px 8px;
-	border-radius: var(--radius-sm);
-	cursor: pointer;
-}
-.sheet-suggest__item.active {
-	background: var(--w-accent-soft);
-}
-.sheet-suggest__name {
-	flex: none;
-	font: var(--w-t-mono);
-	font-size: calc(13px * var(--w-fs));
-	font-weight: 600;
-}
-.sheet-suggest__summary {
-	min-width: 0;
-	overflow: hidden;
-	color: var(--w-mute);
-	font-size: calc(12px * var(--w-fs));
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
 .sheet-suggest__hint {
 	margin: 0;
 	padding: 6px 10px;
 	color: var(--w-mute);
 	font: var(--w-t-mono);
 	font-size: calc(12px * var(--w-fs));
-}
-.sheet-suggest__list + .sheet-suggest__hint {
-	border-top: var(--w-bw) solid var(--w-line);
 }
 .sheet-suggest__hint strong {
 	color: var(--w-text);

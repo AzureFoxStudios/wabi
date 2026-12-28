@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: pages in Admin ran up to 135px off the right edge of a 320px phone. Fixed
+//   in 9210e5390.
 // Full application, real isolated WabiDB + HTTP/socket server, headful Chromium.
 // No live account, host service restart, microphone acquisition or Lore binary.
 // Run AFTER checks/builds: node scripts/workspace-browser-smoke.mjs [part …]

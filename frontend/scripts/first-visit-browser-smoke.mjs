@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: after one lost script file the sign-in page never finished and the app did
+//   not open. Fixed in 6f653396e.
 // The first visit with the production build that the server itself serves (the other checks use the
 // development server, which loads everything by itself and hides mistakes in how a build is cut up):
 // what the sign-in page asks for, its words in every language, the start without a connection, a

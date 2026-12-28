@@ -7,13 +7,11 @@
 	} from '$lib/displayEnhancements';
 	import { brandName } from '$lib/branding';
 	import { activeServerSettings, clearServerMutedChannelIds } from '$lib/serverSettings';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import { confirmAction } from '$lib/confirm';
 	import AddonRow from './AddonRow.svelte';
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.navigation;
 
 	let hideMutedCategoriesEnabled = false;
 	let serverCounterEnabled = true;
@@ -60,7 +58,6 @@
 		label="Hide muted channels"
 		description="Leave channels you muted on this device out of the sidebar."
 		enabled={hideMutedCategoriesEnabled}
-		badge={SECTION}
 		onToggle={toggleHideMutedCategoriesAddon}
 	>
 		{#snippet preferences()}
@@ -84,7 +81,6 @@
 		label="Server channel count"
 		description="Shows how many channels there are above the channel list."
 		enabled={serverCounterEnabled}
-		badge={SECTION}
 		onToggle={toggleServerCounterAddon}
 	/>
 {/if}
@@ -95,7 +91,6 @@
 		label="Mark adult channels"
 		description="Adds a clear warning tag to channels marked for adults."
 		enabled={betterNsfwTagEnabled}
-		badge={SECTION}
 		onToggle={toggleBetterNsfwTagAddon}
 	/>
 {/if}
@@ -106,7 +101,6 @@
 		label="People list tools"
 		description="Adds search, filters and sorting to the People panel."
 		enabled={betterFriendListEnabled}
-		badge={SECTION}
 		onToggle={toggleBetterFriendListAddon}
 	/>
 {/if}

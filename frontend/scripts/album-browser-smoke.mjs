@@ -136,9 +136,12 @@ try {
 	const kept = await call(`/albums/${album}/items`, 'GET', undefined, owner);
 	assert.deepEqual(kept.items.map(item => item.attachment_name), ['one.png', 'two.png', 'three.png']);
 	await page.unroute('**/items/reorder');
-	// After saving, the page reads the album once more. An item added before that would be no surprise to it.
 	await readAgain;
-	// The album changed meanwhile: the reason is shown and the list is the real one.
+	// The album changed meanwhile: the reason is shown and the list is the real one. The page reads
+	// the album after saving and every 20 seconds, so until its next save it is given the album as it was.
+	let asItWas = true;
+	page.on('request', request => { if (request.url().endsWith('/items/reorder')) asItWas = false; });
+	await page.route(url => url.pathname.endsWith(`/albums/${album}/items`), route => asItWas ? route.fulfill({ json: kept }) : route.continue());
 	const extra = (await call(`/albums/${album}/items`, 'POST', { attachmentUrl: file, attachmentName: 'four.png', attachmentMime: 'image/png' }, adder)).item.id;
 	await row('three.png').dragTo(row('one.png'));
 	await page.getByRole('alert').filter({ hasText: 'The order was not saved' }).waitFor();

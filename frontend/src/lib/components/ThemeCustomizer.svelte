@@ -1,19 +1,18 @@
 <!--
-	Your own theme: six colors, optional colors per panel, and a small window that shows the result.
-	Nothing on screen changes until it is saved; the preview is drawn from the same roles the app uses.
+	Your own theme: six colors on the look of any theme, optional colors per panel, and a small window that shows
+	the result. Nothing on screen changes until it is saved; the preview is drawn from the same roles the app uses.
 -->
 <script lang="ts">
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { confirmAction } from '$lib/confirm';
 	import { showToast } from '$lib/toast';
-	import { getAuthToken } from '$lib/authSession';
 	import { buildCustomTheme, readableText, readsWell } from '$lib/theme/customTheme';
 	import { gradientOf, readGradient, safePanelFill } from '$lib/theme/panelColors';
 	import { mixHex, readableOn, toHex } from '$lib/theme/roles';
-	import { resetThemePreferences } from '$lib/theme/themeApi';
 	import { saveThemeRecord } from '$lib/theme/themeRecord';
-	import { currentTheme, themeStore } from '$lib/theme/themeStore';
+	import { themePickerGroups } from '$lib/theme/themePicker';
+	import { THEMES } from '$lib/theme/themes';
+	import { currentTheme, themeStore, wornCustomTheme } from '$lib/theme/themeStore';
 	import type { CustomTheme, PanelColorOverride, PanelColors, ThemeAmbientOverride } from '../../types/theme';
 	import ThemePreview from './ThemePreview.svelte';
 	import SettingsRange from './settings/SettingsRange.svelte';
@@ -21,6 +20,7 @@
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Segmented from './ui/Segmented.svelte';
+	import Select from './ui/Select.svelte';
 	import Switch from './ui/Switch.svelte';
 
 	const FIELDS = ['bgSecondary', 'bgTertiary', 'bgPrimary', 'textPrimary', 'textSecondary', 'accentHex'] as const;
@@ -29,7 +29,12 @@
 	const PANELS = ['serverRail', 'leftSidebar', 'center', 'rightPanel'] as const;
 	type PanelKey = (typeof PANELS)[number];
 
+	/** Themes a look can be borrowed from. Wabi Ink stands for the plain one. */
+	const PLAIN = 'wabi-ink';
+	const looks = themePickerGroups(THEMES).flatMap((group) => group.themes.map((theme) => ({ value: theme.id, label: theme.name, group: $_(`settings.appearance.group_${group.id}`) })));
+
 	let colors = $state<Colors>(seed());
+	let base = $state(seedBase());
 	let panels = $state<Record<PanelKey, PanelColorOverride>>(seedPanels(null));
 	let panelsOn = $state(false);
 	let panel = $state<PanelKey>('leftSidebar');
@@ -51,6 +56,11 @@
 		};
 	}
 
+	function seedBase(): string {
+		const id = $themeStore.themeId === 'custom' ? $themeStore.customTheme?.base : $themeStore.themeId;
+		return id && Object.hasOwn(THEMES, id) ? id : PLAIN;
+	}
+
 	function seedPanels(saved: PanelColors | null | undefined): Record<PanelKey, PanelColorOverride> {
 		return Object.fromEntries(
 			PANELS.map((key) => [key, { enabled: false, mode: 'solid', bg: get(currentTheme).colors.bgSecondary, autoText: true, ...saved?.[key] }])
@@ -64,7 +74,8 @@
 		if (from === seededFrom) return;
 		seededFrom = from;
 		colors = seed();
-		const saved = $themeStore.customTheme?.panelColors;
+		base = seedBase();
+		const saved = wornCustomTheme($themeStore)?.panelColors;
 		panels = seedPanels(saved);
 		panelsOn = saved ? (saved.enabled ?? PANELS.some((key) => saved[key]?.enabled)) : false;
 	});
@@ -73,8 +84,11 @@
 	const draft = $derived<CustomTheme>({
 		colors: { ...colors, textTertiary: mixHex(colors.textSecondary, colors.bgSecondary, 0.2), accent: colors.accentHex },
 		backgroundImage: $themeStore.customTheme?.backgroundImage,
-		panelColors
+		panelColors,
+		base
 	});
+	/** Another theme is on, but one made earlier is kept: there is room for one. */
+	const replaces = $derived($themeStore.customTheme !== null && $themeStore.themeId !== 'custom');
 	const readable = $derived(readsWell(colors.textPrimary, colors.bgSecondary) && readsWell(colors.textPrimary, colors.bgTertiary));
 	const chosen = $derived(panels[panel]);
 	const gradient = $derived(readGradient(chosen.bg));
@@ -98,18 +112,6 @@
 			failed = true;
 		} finally {
 			saving = false;
-		}
-	}
-
-	async function reset() {
-		if (!(await confirmAction({ title: $_('theme_c.reset_title'), body: $_('theme_c.reset_body'), confirm: $_('theme_c.reset_to_default'), danger: true }))) return;
-		try {
-			if (getAuthToken()) await resetThemePreferences();
-			themeStore.reset();
-			if (!getAuthToken()) await saveThemeRecord();
-		} catch (error) {
-			console.error('[Theme] Could not reset the theme:', error);
-			showToast($_('theme_c.reset_failed'), 'error');
 		}
 	}
 
@@ -137,6 +139,7 @@
 				if (hex) next[field] = hex;
 			}
 			colors = next;
+			if (typeof theme.base === 'string' && Object.hasOwn(THEMES, theme.base)) base = theme.base;
 			if (theme.panelColors) {
 				panels = seedPanels(null);
 				for (const key of PANELS) {
@@ -159,7 +162,16 @@
 </script>
 
 <div class="own-theme">
-	<p class="settings-block__hint">{$_('theme_c.create_desc')}</p>
+	<p class="settings-block__hint">{$_('theme_c.create_desc')}{replaces ? ` ${$_('theme_c.replaces')}` : ''}</p>
+	<div class="w-srows">
+		<div class="w-srow">
+			<div class="w-srow__text">
+				<p class="w-srow__label">{$_('theme_c.base')}</p>
+				<p class="w-srow__hint">{$_('theme_c.base_desc')}</p>
+			</div>
+			<div class="w-srow__control"><Select ariaLabel={$_('theme_c.base')} align="end" options={looks} bind:value={base} /></div>
+		</div>
+	</div>
 	<div class="bench">
 		<div class="fields">
 			{#each FIELDS as field (field)}
@@ -243,7 +255,6 @@
 		<button type="button" class="w-btn w-btn--quiet" onclick={exportTheme}><Icon name="download" size={16} />{$_('theme_c.export_theme')}</button>
 		<button type="button" class="w-btn w-btn--quiet" onclick={() => fileInput.click()}><Icon name="upload" size={16} />{$_('theme_c.import_theme')}</button>
 		<input bind:this={fileInput} type="file" accept=".json,application/json" hidden aria-label={$_('theme_c.import_theme')} onchange={(event) => void importTheme(event.currentTarget)} />
-		<button type="button" class="w-btn w-btn--quiet reset" onclick={reset}>{$_('theme_c.reset_to_default')}</button>
 	</div>
 </div>
 
@@ -292,15 +303,9 @@
 		flex-wrap: wrap;
 		gap: 8px;
 	}
-	.reset {
-		margin-left: auto;
-	}
 	@container (max-width: 560px) {
 		.bench {
 			grid-template-columns: minmax(0, 1fr);
-		}
-		.reset {
-			margin-left: 0;
 		}
 	}
 </style>

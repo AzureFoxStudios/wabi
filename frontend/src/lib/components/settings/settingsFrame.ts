@@ -123,6 +123,43 @@ export function settingsTabOrder(canManageAdmin: boolean, extra: ExtraPages = {}
 	return [...settingsNavGroups('', canManageAdmin, extra).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
 }
 
+export interface SettingsPart {
+	id: string;
+	/** Locale key of its name in the strip. */
+	labelKey: string;
+}
+
+/**
+ * A page that holds more than about a screen, on several subjects, is cut into parts: a strip under its name
+ * says which there are and which one is open, and one shows at a time. The first is where the page opens.
+ * A long page that is one list with its own search box folds its groups instead (SettingsFold.svelte).
+ */
+export const SETTINGS_PARTS: Partial<Record<SettingsTab, readonly SettingsPart[]>> = {
+	profile: [
+		{ id: 'about', labelKey: 'settings.parts.about_you' },
+		{ id: 'look', labelKey: 'settings.parts.look' },
+		{ id: 'account', labelKey: 'settings.parts.account' }
+	],
+	privacy: [
+		{ id: 'messages', labelKey: 'settings.parts.messages' },
+		{ id: 'files', labelKey: 'settings.parts.files' },
+		{ id: 'device', labelKey: 'settings.parts.device' }
+	],
+	appearance: [
+		{ id: 'theme', labelKey: 'settings.parts.theme' },
+		{ id: 'reading', labelKey: 'settings.parts.reading' },
+		{ id: 'people', labelKey: 'settings.parts.people' },
+		{ id: 'effects', labelKey: 'settings.parts.effects' }
+	]
+};
+
+/** The part to show: the one opened before, else the page's first. */
+export function openPartId(page: SettingsTab, opened: Partial<Record<SettingsTab, string>>): string | null {
+	const parts = SETTINGS_PARTS[page];
+	if (!parts) return null;
+	return parts.find((part) => part.id === opened[page])?.id ?? parts[0].id;
+}
+
 /**
  * Where an outside request opens. The old "Server" page held this device's location and
  * bandwidth-sharing choices, which now live under Privacy & security.
@@ -246,6 +283,8 @@ export interface SettingsSearchEntry {
 	label: string;
 	/** Other words people use for it. */
 	keywords?: string[];
+	/** The part of the page it is in, on a page that has them (SETTINGS_PARTS). */
+	part?: string;
 }
 
 /**
@@ -254,30 +293,30 @@ export interface SettingsSearchEntry {
  */
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	// Account
-	{ tab: 'profile', label: 'Display name', keywords: ['name', 'nickname'] },
-	{ tab: 'profile', label: 'Profile picture', keywords: ['avatar', 'photo', 'picture'] },
-	{ tab: 'profile', label: 'Banner', keywords: ['header image', 'cover'] },
-	{ tab: 'profile', label: 'Status message', keywords: ['status', 'custom status'] },
-	{ tab: 'profile', label: 'About me', keywords: ['bio', 'description'] },
-	{ tab: 'profile', label: 'Password', keywords: ['change password', 'account', 'sign in'] },
-	{ tab: 'privacy', label: 'Privacy & security', keywords: ['encryption', 'server-readable', 'who can read', 'privacy'] },
-	{ tab: 'privacy', label: 'Add to gallery from private conversations', keywords: ['gallery', 'dm', 'private', 'encrypted', 'images'] },
-	{ tab: 'privacy', label: 'Direct file offers', keywords: ['file', 'transfer', 'send file', 'friends', 'peer to peer'] },
-	{ tab: 'privacy', label: 'Directions GPS', keywords: ['location', 'gps', 'directions'] },
-	{ tab: 'privacy', label: 'Boost this server', keywords: ['bandwidth', 'volunteer', 'relay', 'network address'] },
+	{ tab: 'profile', part: 'about', label: 'Display name', keywords: ['name', 'nickname'] },
+	{ tab: 'profile', part: 'look', label: 'Profile picture', keywords: ['avatar', 'photo', 'picture'] },
+	{ tab: 'profile', part: 'look', label: 'Banner', keywords: ['header image', 'cover'] },
+	{ tab: 'profile', part: 'about', label: 'Status message', keywords: ['status', 'custom status'] },
+	{ tab: 'profile', part: 'about', label: 'About me', keywords: ['bio', 'description'] },
+	{ tab: 'profile', part: 'account', label: 'Password', keywords: ['change password', 'account', 'sign in'] },
+	{ tab: 'privacy', part: 'messages', label: 'Privacy & security', keywords: ['encryption', 'server-readable', 'who can read', 'privacy'] },
+	{ tab: 'privacy', part: 'files', label: 'Add to gallery from private conversations', keywords: ['gallery', 'dm', 'private', 'encrypted', 'images'] },
+	{ tab: 'privacy', part: 'files', label: 'Direct file offers', keywords: ['file', 'transfer', 'send file', 'friends', 'peer to peer'] },
+	{ tab: 'privacy', part: 'device', label: 'Directions GPS', keywords: ['location', 'gps', 'directions'] },
+	{ tab: 'privacy', part: 'device', label: 'Boost this server', keywords: ['bandwidth', 'volunteer', 'relay', 'network address'] },
 	{ tab: 'notifications', label: 'Notifications', keywords: ['alerts', 'desktop notifications', 'push'] },
 	{ tab: 'notifications', label: 'Notification sound', keywords: ['sound', 'chime', 'volume'] },
 	{ tab: 'notifications', label: 'Message preview', keywords: ['preview', 'notification text'] },
 	{ tab: 'notifications', label: 'Mentions', keywords: ['@everyone', '@here', 'role mentions'] },
 	{ tab: 'notifications', label: 'Ringtone', keywords: ['call sound', 'ring'] },
 	// This device
-	{ tab: 'appearance', label: 'Theme', keywords: ['color', 'colour', 'dark mode', 'light mode', 'high contrast', 'daylight'] },
-	{ tab: 'appearance', label: 'Text size', keywords: ['font size', 'zoom', 'scale', 'bigger text'] },
-	{ tab: 'appearance', label: 'Message density', keywords: ['compact', 'cozy', 'spacing'] },
-	{ tab: 'appearance', label: 'Your messages on the right', keywords: ['align', 'bubbles', 'own messages'] },
-	{ tab: 'appearance', label: 'Reduce motion', keywords: ['animation', 'motion', 'movement'] },
-	{ tab: 'appearance', label: 'Language', keywords: ['locale', 'translation', 'english', 'español', 'ไทย'] },
-	{ tab: 'appearance', label: 'Chat background', keywords: ['backdrop', 'wallpaper', 'background image', 'scene'] },
+	{ tab: 'appearance', part: 'theme', label: 'Theme', keywords: ['color', 'colour', 'dark mode', 'light mode', 'thai', 'more themes'] },
+	{ tab: 'appearance', part: 'reading', label: 'Text size', keywords: ['font size', 'zoom', 'scale', 'bigger text'] },
+	{ tab: 'appearance', part: 'reading', label: 'Message density', keywords: ['compact', 'cozy', 'spacing'] },
+	{ tab: 'appearance', part: 'reading', label: 'Your messages on the right', keywords: ['align', 'bubbles', 'own messages'] },
+	{ tab: 'appearance', part: 'reading', label: 'Reduce motion', keywords: ['animation', 'motion', 'movement'] },
+	{ tab: 'appearance', part: 'reading', label: 'Language', keywords: ['locale', 'translation', 'english', 'español', 'ไทย'] },
+	{ tab: 'appearance', part: 'people', label: 'Chat background', keywords: ['backdrop', 'wallpaper', 'background image', 'scene'] },
 	{ tab: 'chat', label: 'Avatars in chat', keywords: ['profile pictures', 'avatars'] },
 	{ tab: 'chat', label: 'Send button', keywords: ['composer'] },
 	{ tab: 'chat', label: 'Deletion timer', keywords: ['expiry', 'countdown', 'retention'] },
@@ -287,12 +326,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'layout', label: 'Keep panels inline', keywords: ['window', 'pop-out', 'detach', 'floating', 'new window'] },
 	{ tab: 'layout', label: 'Server rail', keywords: ['servers', 'rail density', 'rail side'] },
 	{ tab: 'chat', label: 'Video compression', keywords: ['upload', 'video quality'] },
-	{ tab: 'appearance', label: 'Profile decorations', keywords: ['cosmetics', 'nameplates', 'styled names', 'banners'] },
-	{ tab: 'appearance', label: 'Customize theme', keywords: ['custom theme', 'colors', 'panel colors', 'import theme'] },
-	{ tab: 'appearance', label: 'One font for every name', keywords: ['uniform font', 'name font', 'username font'] },
-	{ tab: 'appearance', label: 'Moving background', keywords: ['background effects', 'ambient', 'animated background', 'rain', 'joker'] },
-	{ tab: 'appearance', label: 'Old monitor', keywords: ['crt', 'scanlines', 'distortion'] },
-	{ tab: 'appearance', label: 'Pointer effects', keywords: ['cursor', 'mouse', 'trail', 'feelers'] },
+	{ tab: 'appearance', part: 'people', label: 'Show profile decorations', keywords: ['cosmetics', 'nameplates', 'styled names', 'banners'] },
+	{ tab: 'appearance', part: 'theme', label: 'Customize theme', keywords: ['custom theme', 'colors', 'panel colors', 'import theme'] },
+	{ tab: 'appearance', part: 'people', label: 'One font for every name', keywords: ['uniform font', 'name font', 'username font'] },
+	{ tab: 'appearance', part: 'theme', label: 'Theme background', keywords: ['moving background', 'background effects', 'ambient', 'animated background', 'scenery', 'still', 'plain', 'simple', 'rain'] },
+	{ tab: 'appearance', part: 'theme', label: 'Start over', keywords: ['reset theme', 'default theme', 'undo'] },
+	{ tab: 'appearance', part: 'effects', label: 'Old monitor', keywords: ['crt', 'scanlines', 'distortion'] },
+	{ tab: 'appearance', part: 'effects', label: 'Pointer effects', keywords: ['cursor', 'mouse', 'trail', 'feelers'] },
+	{ tab: 'appearance', part: 'effects', label: 'Upload animation', keywords: ['loading', 'progress', 'black and white', 'uploading'] },
+	{ tab: 'appearance', part: 'effects', label: 'How new posts, pages and pictures come in', keywords: ['animation', 'project', 'discussion', 'forum', 'wiki', 'gallery', 'write', 'drop', 'flip', 'sound'] },
 	{ tab: 'accessibility', label: 'Text size', keywords: ['interface scale', 'zoom', 'larger'] },
 	{ tab: 'accessibility', label: 'Color assist', keywords: ['colour assist', 'saturation', 'contrast', 'filters'] },
 	{ tab: 'accessibility', label: 'Reduce motion', keywords: ['animation', 'vestibular'] },
@@ -325,6 +367,11 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 export interface SettingsSearchResult extends SettingsSearchEntry {
 	/** Title of the page the result opens. */
 	pageLabel: string;
+	/** Found in the page's own search box: what to type there, and how many it finds (settingsLongLists.ts). */
+	within?: string;
+	count?: number;
+	/** A theme by its name: its card is brought into view, folded away or not. */
+	theme?: string;
 }
 
 function normalize(text: string): string {
@@ -345,7 +392,8 @@ export function searchSettings(query: string, canManageAdmin: boolean, limit = 8
 		const page = PAGES[entry.tab];
 		const label = normalize(entry.label);
 		let score = 0;
-		if (label.startsWith(needle)) score = 4;
+		if (label === needle) score = 5;
+		else if (label.startsWith(needle)) score = 4;
 		else if (label.split(' ').some((word) => word.startsWith(needle))) score = 3;
 		else if (label.includes(needle)) score = 2;
 		else if ((entry.keywords ?? []).some((keyword) => normalize(keyword).includes(needle)) || normalize(page.label).includes(needle)) score = 1;

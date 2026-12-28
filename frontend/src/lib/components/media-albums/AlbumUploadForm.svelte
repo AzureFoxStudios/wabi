@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
+	import Switch from '../ui/Switch.svelte';
 	import { formatBytes } from './mediaAlbumHelpers';
 
 	export let draftUploadFile: File | null = null;
 	export let draftUploadCaption: string = '';
+	export let draftUploadSpoiler = false;
 	export let isUploadingAlbumFile: boolean = false;
 	export let uploadInputElement: HTMLInputElement | null = null;
 
@@ -67,4 +69,5 @@
 		bind:value={draftUploadCaption}
 		placeholder={$_('aup.caption_ph')}
 	/>
+	<label class="upload-local-spoiler" title={$_('gallery.upload_spoiler_hint')}><Switch bind:checked={draftUploadSpoiler} label={$_('gallery.upload_spoiler')} /><span>{$_('gallery.upload_spoiler')}</span></label>
 </div>

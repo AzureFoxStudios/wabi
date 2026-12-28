@@ -5,9 +5,11 @@ import type {
   FileAttachment as ProtocolFileAttachment,
   MessageEntity as ProtocolMessageEntity,
   MessageView as ProtocolMessageView,
+  SmallCopyMeta,
   UserView as ProtocolUserView,
   VoiceChannelSettings as ProtocolVoiceChannelSettings
 } from '../../../packages/wabi-protocol/src/index';
+import type { ProfilePageHint } from './profilePage/model';
 
 export type FileAttachment = ProtocolFileAttachment;
 export type MessageEntity = ProtocolMessageEntity;
@@ -26,6 +28,7 @@ type MessageOptionalProtocolField =
   | 'files'
   | 'attachmentEncryption'
   | 'attachmentStorage'
+  | 'smallCopy'
   | 'isPinned'
   | 'isEdited'
   | 'encrypted'
@@ -50,6 +53,7 @@ export interface Message extends Omit<ProtocolMessageView, MessageOptionalProtoc
   files?: FileAttachment[];
   attachmentEncryption?: AttachmentEncryptionMeta;
   attachmentStorage?: AttachmentStorageMeta;
+  smallCopy?: SmallCopyMeta;
   isPinned?: boolean;
   isEdited?: boolean;
   encrypted?: boolean;
@@ -106,6 +110,9 @@ export interface Emoji {
   isCustom: boolean;
   type?: 'emoji' | 'sticker';
   source?: 'default' | 'openmoji' | 'custom';
+  /** Bundled emoji only: the group to browse it in and its place there. See emojiGroups.ts. */
+  group?: string;
+  order?: number;
 }
 
 export interface User {
@@ -122,6 +129,8 @@ export interface User {
   overlayOffsetY?: number;
   bio?: Exclude<ProtocolUserView['bio'], null>;
   statusMessage?: string;
+  /** What the small card needs of somebody's page (lib/profilePage); null when they have none. */
+  profilePage?: ProfilePageHint | null;
   joinedAt?: Exclude<ProtocolUserView['joinedAt'], null>;
   dbUserId?: Exclude<ProtocolUserView['dbUserId'], null>;
   roles?: Exclude<ProtocolUserView['roles'], null>;

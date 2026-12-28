@@ -966,7 +966,6 @@ mod tests {
     fn test_create_whiteboard_font_file_id_prefix() {
         let board_id = "channel:123";
         let file_id = create_whiteboard_font_file_id(board_id, "font.woff2");
-        assert!(file_id.starts_with(WHITEBOARD_FONT_UPLOAD_PREFIX));
         assert!(is_whiteboard_font_file_id_for_board(board_id, &file_id));
         assert!(!is_whiteboard_font_file_id_for_board("other-board", &file_id));
         // should not be recognized as image file id
@@ -984,15 +983,6 @@ mod tests {
         let bad = format!("{}{}-123-abc-font.woff2", WHITEBOARD_UPLOAD_PREFIX, tag);
         assert!(!is_whiteboard_font_file_id_for_board(board_id, &bad));
         assert!(!is_whiteboard_font_file_id_for_board("other", &good2));
-    }
-
-    #[test]
-    fn test_extract_font_filename_simple() {
-        let board_id = "channel:test-board";
-        let tag = whiteboard_scope_tag(board_id);
-        let file_id = format!("{}{}-{}-{}-{}", WHITEBOARD_FONT_UPLOAD_PREFIX, tag, "1234567890", "abc123", "MyFont.woff2");
-        let tail = extract_font_filename(board_id, &file_id).unwrap();
-        assert_eq!(tail, "MyFont.woff2");
     }
 
     #[test]

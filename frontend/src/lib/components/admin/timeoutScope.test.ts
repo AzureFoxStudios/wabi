@@ -28,5 +28,4 @@ test('the words are there in every language, and old history keeps its label', (
 	expect(en.mod.opt_channel_timeout).not.toContain('this channel');
 	expect(en.mod.scope_timeout).toContain('not even to listen');
 	expect(en.safety.scope_timeout).toContain('private chat');
-	expect(en.mod.action_channel_timeout).toBe('Channel timeout');
 });

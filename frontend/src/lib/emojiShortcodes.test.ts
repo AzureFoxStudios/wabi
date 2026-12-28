@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import catalog from '../../static/openmoji/emojis.json';
 import { nextStandardShortcode, standardEmoji, standardNames, suggestStandardEmoji } from './emojiShortcodes';
+import { computeUnicodeEmojiConversion } from './unicodeEmojisCore';
 import { detectMessageKind } from './components/chat/messageSend';
 import { filterEmojiLibrary } from './emoji-library';
 import type { Emoji } from './socket-types';
@@ -38,6 +39,20 @@ describe('standard emoji names', () => {
 		expect(finish('ha :joy: :fire:!')).toBe('ha 😂 🔥!');
 		expect(finish(':joy::joy:')).toBe('😂😂');
 		for (const text of [':jo', ':seal_joy:', 'at 10:100:5', '`:joy:`', 'http://host:100:x', ':unknown_name:']) expect(finish(text)).toBe(text);
+	});
+
+	test('optional send conversion follows the same code, escape, URL and boundary rules', () => {
+		const item: Emoji = { id: '1F600', name: 'test_face', type: 'emoji', category: 'default',
+			isCustom: false, source: 'default', url: '/openmoji/png/1F600.png' };
+		const entries = [item, { ...item, name: 'test_copy', type: 'sticker' as const }];
+		const unchanged = '\x60:test_face:\x60 \\:test_face: https://a.test/:test_face: value:test_face: 10:10:00';
+		const both = { convertDefault: true, convertOpenmoji: true };
+		const typed = unchanged + ' :test_copy::test_face::test_face:';
+		expect(computeUnicodeEmojiConversion(typed, entries, both)).toEqual({
+			convertedTokens: 2, unknownTokens: 1, shortcodeCollisions: 0, convertedText: unchanged + ' :test_copy:😀😀'
+		});
+		expect(computeUnicodeEmojiConversion(typed, entries, { ...both, convertDefault: false }).convertedText).toBe(typed);
+		expect(computeUnicodeEmojiConversion(typed, [{ ...item, url: '/openmoji/png/1F602.png' }], both).convertedText.endsWith('😂😂')).toBe(true);
 	});
 
 	test('suggestions begin with the exact name', () => {

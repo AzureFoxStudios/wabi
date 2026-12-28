@@ -56,19 +56,21 @@ const BLOCKED_BY: &[&str] = &[
 const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("server_identity", "content", "admin:branding", &["admin_policies.json#frontend_app_metadata"]),
     ("translator", "content", "settings:admin", &["admin_policies.json#translator_assist"]),
-    ("room_gates", "per_item", "admin:moderation", &["server_center.json#channelMinRoles", "server_center.json#channelCommunityRoles"]),
-    ("community_roles", "per_item", "admin:roles", &["server_center.json#communityRoles", "server_center.json#reactionRoles"]),
+    ("room_gates", "per_item", "admin:moderation", &["server_center.json#channelMinRoles", "server_center.json#channelCommunityRoles", "server_center.json#channelExtraRoles"]),
+    ("community_roles", "per_item", "admin:roles", &["server_center.json#communityRoles", "server_center.json#reactionRoles", "server_center.json#waitForRole"]),
     ("room_retention", "per_item", "none", &["channel_retention.json"]),
     ("voice_rooms", "per_item", "none", &["voice_policies.json", "voice_listen_only_speakers.json"]),
     ("room_ai_marks", "per_item", "admin:ai", &["ai_spaces.json#rooms"]),
-    ("bot_rooms", "per_item", "admin:ai", &["bot_post_policy.json"]),
+    ("bot_rooms", "per_item", "admin:ai", &["bot_post_policy.json", "server_center.json#announcementAis"]),
     ("bot_sponsors", "per_item", "none", &["bot_ai_sponsors.json"]),
     ("member_ais", "per_item", "none", &["bot_requests.json"]),
     // Members sign their AI apps in to one of these; there is no server-wide
     // setting for that.
     ("ai_connections", "per_item", "admin:ai", &["ai_connections.json"]),
     ("invitations", "per_item", "settings:admin", &["join-invites-v1.json"]),
+    ("forum_labels", "per_item", "none", &["forum_extras.json"]),
     ("lore_roles", "per_item", "lore", &["lore_roles.json#roles"]),
+    ("lore_git_backups", "per_item", "lore", &["lore_backups.json"]),
     ("service_roles", "per_item", "admin:roles", &[]),
     ("private_access_devices", "per_item", "admin:infrastructure", &[]),
     ("payment_blocks", "per_item", "admin:payments", &[]),
@@ -465,6 +467,7 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     let lore_built = cfg!(feature = "wabi-lore");
     let lore_saved = state.addon_enabled("lore", Some("WABI_LORE_ENABLED"), false).await;
     rows.push(addon("addon_steam", running.steam_enabled, env_override(Some("WABI_STEAM_ENABLED")), true, None));
+    rows.push(addon("addon_game_search", running.game_search_enabled, env_override(Some("WABI_GAME_SEARCH_ENABLED")), true, None));
     rows.push(addon("addon_project_workers", running.project_workers_enabled, env_override(Some("WABI_PROJECT_WORKERS_ENABLED")), true, None));
     rows.push(addon("addon_game_sync", running.game_sync_enabled, env_override(Some("WABI_GAME_SYNC_ENABLED")), true, None));
     rows.push(addon("addon_tailcat", running.tailcat_enabled, None, true, None));
@@ -583,7 +586,8 @@ fn payments_word(policy: &payments::PaymentAccessPolicy) -> &'static str {
 /// `running` is what the server does now. `saved` is given for the one add-on
 /// that reads its switch when the server starts.
 fn addon(id: &'static str, running: bool, env: Option<bool>, built: bool, saved: Option<bool>) -> Rule {
-    let mut rule = Rule::new("features", id, "addons.json", "settings:addons").on_off(false, running);
+    // Looking up a game by name is the only one that is on from the start.
+    let mut rule = Rule::new("features", id, "addons.json", "settings:addons").on_off(id == "addon_game_search", running);
     if env.is_some() {
         rule.fixed = true;
         rule.blocked_by.push("set_on_server_machine");
@@ -619,7 +623,7 @@ mod tests {
     /// Files a copy of the server carries that hold what people did or made,
     /// or what machines are paired: no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "conversation_hidden.json", "job_queue.json",
+        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "job_queue.json",
         "media_rooms.json", "node_registry.json", "owner_handover.json", "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json",
         "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];
@@ -666,6 +670,8 @@ mod tests {
         // Every other file a copy of the server carries.
         let split = [POLICIES, CENTER, "lore_roles.json", AI_SPACES];
         found.extend(crate::instance_sidecars::NAMES.iter().filter(|name| !split.contains(name)).map(|name| name.to_string()));
+        // A setting that a copy does not carry, because it holds tokens (`instance_sidecars`).
+        found.insert("lore_backups.json".to_owned());
         found
     }
 

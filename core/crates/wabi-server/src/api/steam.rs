@@ -1,4 +1,5 @@
-//! Opt-in Steam adapter. Libraries are owner-only, on demand, and never broadcast.
+//! Opt-in Steam adapter. Libraries are owner-only, on demand, and never broadcast. Their play times only
+//! put the owner's own list in order; no other route has them and nothing stores them.
 //! OpenID uses a browser receipt AND the initiating Wabi session; no password or
 //! Wabi bearer token appears in a redirect, callback page, or imported library.
 use axum::{extract::{DefaultBodyLimit, RawQuery, State}, http::{header, HeaderValue}, response::{Html, IntoResponse, Response}, Json, Router};
@@ -13,11 +14,12 @@ use super::games::{account, bad, text};
 const OP: &str = "https://steamcommunity.com/openid/login";
 const NS: &str = "http://specs.openid.net/auth/2.0";
 const LIBRARY: &str = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/";
+const SUGGESTED: usize = 48;
 const FLOW_TTL: Duration = Duration::from_secs(600);
 pub type SharedHttpClient = Arc<reqwest::Client>;
 pub fn shared_http_client() -> SharedHttpClient {
     Arc::new(reqwest::Client::builder().https_only(true)
-        .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(12))
         .build().expect("Steam HTTPS client configuration"))
 }
 /// Steam is compiled in; this resolves the runtime switch (env → persisted → off).
@@ -26,8 +28,8 @@ pub async fn enabled_for(state: &AppState) -> bool {
         .addon_enabled("steam", Some("WABI_STEAM_ENABLED"), false)
         .await
 }
-fn key() -> Option<String> { std::env::var("STEAM_API_KEY").ok().map(|s|s.trim().to_string()).filter(|s|!s.is_empty()) }
-async fn require_enabled(state: &AppState) -> Result<()> {
+pub(crate) fn key() -> Option<String> { std::env::var("STEAM_API_KEY").ok().map(|s|s.trim().to_string()).filter(|s|!s.is_empty()) }
+pub(crate) async fn require_enabled(state: &AppState) -> Result<()> {
     if enabled_for(state).await {
         Ok(())
     } else {
@@ -75,7 +77,7 @@ impl SteamCache {
         self.nonces.retain(|_,until|*until>now);
         self.limits.retain(|_,(start,_)|start.elapsed()<FLOW_TTL);
     }
-    fn admit(&mut self, uid: u64, action: &'static str, max: u8) -> Result<()> {
+    pub(crate) fn admit(&mut self, uid: u64, action: &'static str, max: u8) -> Result<()> {
         self.prune();
         if self.limits.len()>=2048 && !self.limits.contains_key(&(uid,action)) {return Err(AppError::TooManyRequests("Steam service is busy".into()));}
         let e=self.limits.entry((uid,action)).or_insert((Instant::now(),0));
@@ -101,6 +103,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/link/complete",axum::routing::post(complete))
         .route("/unlink",axum::routing::post(unlink))
         .route("/library",axum::routing::post(library))
+        .route("/achievements",axum::routing::post(super::achievements::list))
         .route("/status",axum::routing::get(retired_status))
         .route("/rich-presence",axum::routing::get(retired_status))
         .layer(DefaultBodyLimit::max(16384))
@@ -111,7 +114,9 @@ async fn capabilities(auth: AuthUser, State(state): State<Arc<AppState>>) -> Res
     account(&state,&auth).await?;
     let on = enabled_for(&state).await;
     Ok(Json(json!({"enabled":on,"linking":on && configured_origin().is_ok(),
-        "library":on && key().is_some(),"liveActivity":false,"sessionJoining":false})))
+        "library":on && key().is_some(),"liveActivity":false,"sessionJoining":false,
+        // What this server knows that an older one does not; the app asks before it offers them.
+        "search":super::game_art::enabled_for(&state).await,"achievements":on && key().is_some(),"badgesBlock":true})))
 }
 async fn retired_status(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
     account(&state,&auth).await?;
@@ -190,6 +195,17 @@ fn verified_body(bytes: &[u8]) -> bool {
     }
     fields.get("ns")==Some(&NS) && fields.get("is_valid")==Some(&"true")
 }
+/// Hands the code to the Wabi tab in this browser that asked for it (`games/steamReturn.ts`), and shows it
+/// for the case that Wabi runs somewhere else, say in the desktop app. All values are ours and are plain
+/// letters and digits.
+fn callback_page(steam_id: &str, ticket: &str, receipt: &str, once: &str) -> String {
+    format!("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Connect Steam to Wabi</title>\
+<style>body{{max-width:34rem;margin:12vh auto;padding:0 20px;font:16px/1.5 system-ui,sans-serif;color-scheme:light dark}}code{{display:block;padding:12px;border:1px solid;border-radius:8px;overflow-wrap:anywhere}}</style>\
+<main id=page><h1>Back to Wabi</h1><p>Steam account {steam_id}</p><p>Wabi should pick this up by itself. If it doesn't, copy this code into the Wabi window where you started:</p><p><code>{receipt}</code></p><p>It works for ten minutes. Don't give it to anyone. If you didn't start this in Wabi, close this page.</p></main>\
+<script nonce='{once}'>const wabi=new BroadcastChannel('wabi-steam'),ticket='{ticket}';\
+wabi.onmessage=({{data}})=>{{if(data?.ticket===ticket&&data.done===true)document.getElementById('page').innerHTML='<h1>Steam connected</h1><p>You can close this tab.</p>';}};\
+wabi.postMessage({{ticket,receipt:'{receipt}'}});</script></html>")
+}
 async fn callback(State(state): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> Result<Response> {
     // Anonymous by necessity (Steam's browser redirect lands here), so it must
     // not tell a stranger whether Steam is on (answer 39): with Steam off it
@@ -222,9 +238,12 @@ async fn callback(State(state): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
     }
     // Receipt is only returned to the authenticated Steam browser, never exposed
     // by a polling endpoint. A forwarded auth URL cannot silently bind an account.
+    // The same goes for the script: only the Wabi tab that holds this ticket and its proof can use the code.
     let _=nonce;
-    let mut response=Html(format!("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Complete Steam connection</title><h1>Steam verified</h1><p>Steam account {steam_id}</p><p>Only continue if you started this connection in Wabi. Copy the code below into that Wabi window, then choose Finish connecting. Do not send this code to anyone.</p><p style='overflow-wrap:anywhere'><code>{receipt}</code></p><p>This code expires in ten minutes. No library or activity has been shared.</p>")).into_response();
-    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"));
+    let once=secret();
+    let mut response=Html(callback_page(&steam_id,ticket,&receipt,&once)).into_response();
+    let policy=format!("default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{once}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_str(&policy).map_err(|_|bad("Could not finish; start again in Wabi"))?);
     Ok(response)
 }
 #[derive(Deserialize)] #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -254,6 +273,8 @@ async fn unlink(auth: AuthUser, State(state): State<Arc<AppState>>, Json(body): 
     let row=state.wdb.mutate_game_profile(uid,&body.revision,|r|{r.steam_id=None;r.show_steam_link=false;Ok(())}).await?;
     Ok(Json(json!({"revision":row.revision,"entries":row.entries,"steamId":null,"showSteamLink":false})))
 }
+/// Most played first. The minutes go to the owner of the library and nowhere else: they are not stored,
+/// and the board has no field for them.
 fn library_entries(value: &Value) -> Result<Value> {
     let response=value.get("response").and_then(Value::as_object).ok_or_else(||bad("Malformed Steam library response"))?;
     let Some(count)=response.get("game_count").and_then(Value::as_u64) else {
@@ -266,11 +287,15 @@ fn library_entries(value: &Value) -> Result<Value> {
         if items.len()>20000 {return Err(bad("Steam library exceeds the supported import size"));}
         for item in items {
             let id=item.get("appid").and_then(Value::as_u64).filter(|n|*n>0 && *n<=u32::MAX as u64).ok_or_else(||bad("Invalid Steam game ID"))?;
-            let title=item.get("name").and_then(Value::as_str).filter(|s|text(s,120,true)).ok_or_else(||bad("Invalid Steam game title"))?;
-            if seen.insert(id) {games.push(json!({"key":format!("steam:{id}"),"title":title}));}
+            // Steam has games without a name and with very long ones; one of those must not cost the whole library.
+            let title:String=item.get("name").and_then(Value::as_str).unwrap_or("").trim().chars().filter(|c|!c.is_control()).take(120).collect();
+            let minutes=item.get("playtime_forever").and_then(Value::as_u64).unwrap_or(0);
+            if seen.insert(id) && text(&title,120,true) {games.push((minutes,json!({"key":format!("steam:{id}"),"title":title,"minutes":minutes})));}
         }
     } else if count>0 {return Err(bad("Steam library response is incomplete"));}
-    if games.len()!=count as usize {return Err(bad("Steam library response is incomplete"));}
+    if seen.len()!=count as usize {return Err(bad("Steam library response is incomplete"));}
+    games.sort_by_key(|(minutes,_)|std::cmp::Reverse(*minutes));
+    let games:Vec<Value>=games.into_iter().map(|(_,game)|game).collect();
     Ok(json!({"availability":"available","games":games}))
 }
 async fn library(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
@@ -288,7 +313,13 @@ async fn library(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<J
     let response=state.steam_http.get(LIBRARY).query(&[("key",api_key.as_str()),("input_json",input.as_str())])
         .send().await.map_err(|_|bad("Steam library is unavailable; try again later"))?;
     let value:Value=serde_json::from_slice(&bounded(response,4*1024*1024).await?).map_err(|_|bad("Malformed Steam library response"))?;
-    let library=library_entries(&value)?;
+    let mut library=library_entries(&value)?;
+    // The ones to suggest: most played, and games the store would offer to anybody.
+    let played:Vec<u32>=library["games"].as_array().into_iter().flatten().filter(|game|game["minutes"].as_u64()>Some(0))
+        .filter_map(|game|game["key"].as_str()?.strip_prefix("steam:")?.parse().ok()).take(SUGGESTED).collect();
+    let suggested=if super::game_art::enabled_for(&state).await {state.game_art.games(&played).await}else{vec![]};
+    state.game_art.offer(uid,suggested.iter().map(|game|super::game_art::cover_name(game.id))).await;
+    library["suggested"]=suggested.iter().map(|game|format!("steam:{}",game.id)).collect();
     account(&state,&auth).await?;
     if state.wdb.get_game_profile(uid)?.steam_id!=row.steam_id {return Err(AppError::Conflict("Steam connection changed during import".into()));}
     Ok(Json(library))
@@ -314,6 +345,11 @@ async fn library(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<J
         assert!(assertion(&good,&ret,now+601).is_err());assert!(assertion(&good,&ret,now-61).is_err());
         let mut bad=good;bad.insert("openid.response_nonce".into(),"💥".repeat(25));assert!(assertion(&bad,&ret,now).is_err());
     }
+    #[test] fn the_last_page_runs_one_script_and_shows_the_code_as_well() {
+        let page=callback_page("76561197960287930","ticket","receipt","once");
+        assert_eq!(page.matches("<script").count(),1);
+        assert!(page.contains("<script nonce='once'>") && page.contains("<code>receipt</code>") && !page.contains("{{"));
+    }
     #[test] fn steam_callback_rejects_duplicates_and_untrusted_urls() {
         assert!(callback_fields("ticket=a&ticket=b").is_err());
         assert!(callback_fields("url=https://evil.invalid").is_err());
@@ -325,10 +361,13 @@ async fn library(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<J
         assert!(verified_body(format!("ns:{NS}\nis_valid:true\n").as_bytes()));
         for body in ["is_valid:true", "is_valid:trueevil", "ns:bad\nis_valid:true", "is_valid:false\nis_valid:true"] {assert!(!verified_body(body.as_bytes()));}
     }
-    #[test] fn steam_library_is_minimal_and_private_is_not_empty_success() {
-        let v=library_entries(&json!({"response":{"game_count":1,"games":[{"appid":570,"name":"Dota 2","playtime_forever":1234,"img_icon_url":"tracking"}]}})).unwrap();
-        assert!(!v.to_string().contains("playtime"));assert!(!v.to_string().contains("tracking"));
+    #[test] fn steam_library_is_most_played_first_and_private_is_not_empty_success() {
+        let v=library_entries(&json!({"response":{"game_count":2,"games":[{"appid":10,"name":"Counter-Strike","rtime_last_played":1},
+            {"appid":570,"name":"Dota 2","playtime_forever":1234,"img_icon_url":"tracking"}]}})).unwrap();
+        assert_eq!(v["games"],json!([{"key":"steam:570","title":"Dota 2","minutes":1234},{"key":"steam:10","title":"Counter-Strike","minutes":0}]));
         assert_eq!(library_entries(&json!({"response":{}})).unwrap()["availability"],"unavailable");
+        let odd=library_entries(&json!({"response":{"game_count":3,"games":[{"appid":1},{"appid":2,"name":"x".repeat(200)},{"appid":3,"name":"Balatro"}]}})).unwrap();
+        assert_eq!(odd["games"].as_array().unwrap().iter().map(|game|game["title"].as_str().unwrap().len()).collect::<Vec<_>>(),[120,7]);
         assert!(library_entries(&json!({"response":{"game_count":1}})).is_err());
         assert_eq!(library_entries(&json!({"response":{"game_count":0}})).unwrap()["games"],json!([]));
     }

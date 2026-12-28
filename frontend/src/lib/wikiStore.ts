@@ -42,11 +42,14 @@ async function refusalOf(res: Response): Promise<WikiRefusal> {
 export function createWikiWorkspace() {
 	const wikiPages = writable<WikiPage[]>([]);
 	const wikiRevisions = writable<WikiRevision[]>([]);
+	const historyStatus = writable<'idle' | 'loading' | 'ready' | 'failed'>('idle');
 	const wikiLoading = writable(false);
 	const wikiError = writable<string | null>(null);
 	const wikiChannelId = writable<string | null>(null);
 	let loadRequestId = 0;
 	let revisionRequestId = 0;
+	/** The page whose versions are in `wikiRevisions`. */
+	let revisionsOf: string | null = null;
 	let loadFailed = false;
 
 	const wikiPagesStore = wikiPages;
@@ -57,9 +60,9 @@ export function createWikiWorkspace() {
 	let generation = 0;
 	let disposed = false;
 	function clear() {
-	 generation += 1; loadRequestId += 1; revisionRequestId += 1;
+	 generation += 1; loadRequestId += 1; revisionRequestId += 1; revisionsOf = null;
 	 wikiPages.set([]); wikiRevisions.set([]); wikiChannelId.set(null);
-	 wikiLoading.set(false); wikiError.set(null);
+	 wikiLoading.set(false); wikiError.set(null); historyStatus.set('idle');
 	}
 	function capture(channelId: string) {
 	 const version = generation, token = getAuthToken(), server = getServerUrl();
@@ -145,7 +148,7 @@ export function createWikiWorkspace() {
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			const pages: WikiPage[] = (data.pages || []).map((p: Record<string, unknown>) => normalizeWikiPage(p));
 			loadFailed = false;
-			wikiPages.set(pages);
+			wikiPages.set(pages.filter(page => !page.isDeleted));
 		} catch (err) {
 			if (requestId !== loadRequestId || !isCurrent() || quiet) return;
 			loadFailed = true;
@@ -175,7 +178,7 @@ export function createWikiWorkspace() {
 			return Array.isArray(rows) ? rows : null;
 		};
 		try {
-			const pages = (await read('', 'pages'))?.map(normalizeWikiPage);
+			const pages = (await read('', 'pages'))?.map(normalizeWikiPage).filter(page => !page.isDeleted);
 			if (!current() || requestId !== loadRequestId || get(wikiPages) !== shown || hold()) return false;
 			if (!pages) return true;
 			if (loadFailed) { loadFailed = false; wikiError.set(null); }
@@ -185,18 +188,21 @@ export function createWikiWorkspace() {
 			const open = openPageId();
 			const version = (list: WikiPage[]) => list.find((page) => page.pageId === open)?.updatedAtMicros;
 			if (!open || version(pages) === undefined || version(pages) === version(shown)) return true;
-			const revisionRequest = revisionRequestId;
-			const revisions = (await read(`/${encodeURIComponent(open)}/revisions`, 'revisions'))?.map(normalizeWikiRevision);
-			if (revisions && current() && revisionRequest === revisionRequestId && openPageId() === open) wikiRevisions.set(revisions);
+			await loadRevisions(channelId, open);
 		} catch { /* The next look tries again. What is on the page stays. */ }
 		return true;
 	}
 
 	async function loadRevisions(channelId: string, pageId: string): Promise<void> {
 		const requestId = ++revisionRequestId;
-	 const isCurrent = capture(channelId);
-	 if (!isCurrent()) return;
-	 wikiRevisions.set([]);
+		const isCurrent = capture(channelId);
+		if (!isCurrent()) return;
+		// The versions of the same page stay until the answer is here, so its edit count does not jump.
+		if (revisionsOf !== pageId) {
+			revisionsOf = pageId;
+			wikiRevisions.set([]);
+			historyStatus.set('loading');
+		} else if (get(historyStatus) !== 'ready') historyStatus.set('loading');
 		try {
 			const res = await fetchChannel(channelId,
 				`${apiBase()}/${encodeURIComponent(channelId)}/pages/${encodeURIComponent(pageId)}/revisions`,
@@ -205,11 +211,14 @@ export function createWikiWorkspace() {
 			if (!res.ok) throw new Error(`Failed to load revisions: ${res.statusText}`);
 			const data = await res.json();
 			if (requestId !== revisionRequestId || !isCurrent()) return;
-			const revisions: WikiRevision[] = (data.revisions || []).map((r: Record<string, unknown>) => normalizeWikiRevision(r));
-			wikiRevisions.set(revisions);
-		} catch (err) {
+			if (!Array.isArray(data.revisions)) throw new Error('Invalid history');
+			const revisions: WikiRevision[] = data.revisions.map(normalizeWikiRevision);
+			wikiRevisions.set(revisions.filter(row => (!row.channelId || row.channelId === channelId) && (!row.pageId || row.pageId === pageId))
+				.sort((a, b) => a.createdAtMicros - b.createdAtMicros));
+			historyStatus.set('ready');
+		} catch {
 			if (requestId !== revisionRequestId || !isCurrent()) return;
-			wikiError.set(err instanceof Error ? err.message : 'Failed to load revisions');
+			historyStatus.set('failed');
 			wikiRevisions.set([]);
 		}
 	}
@@ -314,7 +323,8 @@ export function createWikiWorkspace() {
 	}
 
 	function formatWikiTime(micros: number): string {
-		const ms = micros > 1e12 ? Math.floor(micros / 1000) : micros;
+		if (!Number.isFinite(micros) || micros <= 0) return '—';
+		const ms = micros > 1e14 ? Math.floor(micros / 1000) : micros;
 		const now = Date.now();
 		const diff = now - ms;
 		const seconds = Math.floor(diff / 1000);
@@ -333,7 +343,7 @@ export function createWikiWorkspace() {
 		}
 	}
 
-	return { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, refresh, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, findWikiAuthor, formatWikiTime, dispose };
+	return { wikiPagesStore, wikiRevisionsStore, historyStatus, wikiLoadingStore, wikiErrorStore, loadWiki, refresh, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, findWikiAuthor, formatWikiTime, dispose };
 }
 
 // Compatibility facade for non-view callers and presentation helpers.

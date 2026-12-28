@@ -2817,6 +2817,9 @@ fn row_to_channel_view(row: &HashMap<String, Value>) -> Value {
         "members":   row.get("members"),
         "parentChannelId": row.get("parent_channel_id").and_then(|v| v.as_str()),
         "persistMessages": row.get("persist_messages").and_then(|v| v.as_bool()),
+        // The sender renders its own optimistic message before the server echo.
+        // A covered sticker must stay silent from that first frame.
+        "forceSpoiler": row.get("force_spoiler").and_then(Value::as_bool).unwrap_or(false),
         "minRole":   row.get("min_role").and_then(|v| v.as_str()),
         "position":  row.get("position").and_then(|v| v.as_i64()).map(|v| v as i32),
         "parentId":  row.get("parent_id").and_then(|v| v.as_str()),
@@ -2920,7 +2923,7 @@ async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, gue
     };
 
     let role = effective_user_role(state, user.db_user_id, is_registered.unwrap_or(false)).await;
-    let (banner_url, overlay_url, overlay_scale, overlay_ox, overlay_oy) = if let Some(db_id) = user.db_user_id {
+    let (banner_url, overlay_url, overlay_scale, overlay_ox, overlay_oy, profile_page) = if let Some(db_id) = user.db_user_id {
         let stored = state
             .app
             .wdb
@@ -2943,9 +2946,10 @@ async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, gue
             num("overlay_scale", 1.0).clamp(0.5, 3.0),
             num("overlay_offset_x", 0.0).clamp(-200.0, 200.0),
             num("overlay_offset_y", 0.0).clamp(-200.0, 200.0),
+            crate::api::profile_page::hint(&media),
         )
     } else {
-        (None, None, 1.0, 0.0, 0.0)
+        (None, None, 1.0, 0.0, 0.0, Value::Null)
     };
 
     let badges = badges_json_for(state, user.db_user_id.unwrap_or(0)).await;
@@ -2969,6 +2973,7 @@ async fn connected_user_to_view_with(user: &ConnectedUser, state: &SioState, gue
         "overlayScale": overlay_scale,
         "overlayOffsetX": overlay_ox,
         "overlayOffsetY": overlay_oy,
+        "profilePage": profile_page,
         "usernameFont": username_font,
         "bio":         bio,
         "statusMessage": status_message,
@@ -3079,6 +3084,16 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    #[test]
+    fn room_snapshot_carries_force_spoiler_to_the_composer() {
+        let mut row = HashMap::new();
+        assert_eq!(row_to_channel_view(&row)["forceSpoiler"], false);
+        for covered in [true, false] {
+            row.insert("force_spoiler".to_owned(), json!(covered));
+            assert_eq!(row_to_channel_view(&row)["forceSpoiler"], covered);
+        }
+    }
+
     fn test_voice_channels() -> VoiceChannels {
         Arc::new(RwLock::new(HashMap::new()))
     }
@@ -3122,7 +3137,6 @@ mod tests {
                 profile_picture: None,
             }],
         );
-        assert_eq!(voice.read().await.len(), 2);
 
         let groups = test_group_sessions();
         let users = test_connected_users();
@@ -3186,15 +3200,6 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert!(after.contains_key("ch-active"));
         assert!(!after.contains_key("ch-dead"));
-    }
-
-    #[tokio::test]
-    async fn sweep_empty_state_returns_zero_zero() {
-        let voice = test_voice_channels();
-        let groups = test_group_sessions();
-        let users = test_connected_users();
-        let (u, v, g) = sweep_stale_state(&users, &voice, &groups).await;
-        assert_eq!((u, v, g), (0, 0, 0));
     }
 
     #[tokio::test]

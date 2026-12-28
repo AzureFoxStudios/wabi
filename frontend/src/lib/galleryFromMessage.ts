@@ -31,8 +31,10 @@ export async function addAttachmentsToGallery(options: {
 	galleryName?: string;
 	items: MessageAttachmentActionItem[];
 	fetchAttachment: FetchAttachment;
+	/** The message is a spoiler: its pictures stay covered in the gallery. */
+	spoiler?: boolean;
 	/** Injected in tests; the real one uploads through a gallery workspace of its own. */
-	upload?: (channelId: string, files: File[], channelName?: string) => Promise<GalleryUploadResult>;
+	upload?: (channelId: string, files: File[], channelName?: string, spoiler?: boolean) => Promise<GalleryUploadResult>;
 }): Promise<GalleryUploadResult> {
 	const files: File[] = [];
 	const unreadable: string[] = [];
@@ -52,7 +54,7 @@ export async function addAttachmentsToGallery(options: {
 	}
 	let result: GalleryUploadResult;
 	if (options.upload) {
-		result = await options.upload(options.galleryChannelId, files, options.galleryName);
+		result = await options.upload(options.galleryChannelId, files, options.galleryName, options.spoiler);
 	} else {
 		// A workspace of its own: the shared one refuses an upload while it shows another gallery.
 		// Loaded on use: the gallery store pulls in the app's stores, which this module's callers
@@ -60,7 +62,7 @@ export async function addAttachmentsToGallery(options: {
 		const { createGalleryWorkspace } = await import('./galleryStore');
 		const workspace = createGalleryWorkspace();
 		try {
-			result = await workspace.uploadGalleryImages(options.galleryChannelId, files, options.galleryName);
+			result = await workspace.uploadGalleryImages(options.galleryChannelId, files, options.galleryName, options.spoiler);
 		} finally {
 			workspace.dispose();
 		}

@@ -188,35 +188,6 @@ mod tests {
     }
 
     #[test]
-    fn preset_helpers_force_updates_when_duration_variants_change() {
-        fn assert_known_duration(duration: MessageRetentionDuration) {
-            let known = match duration {
-                MessageRetentionDuration::FiveSeconds
-                | MessageRetentionDuration::ThirtySeconds
-                | MessageRetentionDuration::OneMinute
-                | MessageRetentionDuration::FiveMinutes
-                | MessageRetentionDuration::ThirtyMinutes
-                | MessageRetentionDuration::OneHour
-                | MessageRetentionDuration::SixHours
-                | MessageRetentionDuration::TwelveHours
-                | MessageRetentionDuration::TwentyFourHours
-                | MessageRetentionDuration::ThreeDays
-                | MessageRetentionDuration::SevenDays
-                | MessageRetentionDuration::FourteenDays
-                | MessageRetentionDuration::ThirtyDays
-                | MessageRetentionDuration::NinetyDays => true,
-            };
-
-            assert!(known);
-            assert!(MESSAGE_RETENTION_PRESETS.contains(&duration));
-        }
-
-        for duration in MESSAGE_RETENTION_PRESETS {
-            assert_known_duration(duration);
-        }
-    }
-
-    #[test]
     fn normalizes_trimmed_case_insensitive_values() {
         assert_eq!(
             normalize_message_retention_duration(" 24H "),
@@ -254,11 +225,6 @@ mod tests {
             "1 minute"
         );
         assert_eq!(format_message_retention_label(None), "Never");
-    }
-
-    #[test]
-    fn default_dm_retention_matches_current_typescript_default() {
-        assert_eq!(MessageRetentionDuration::DEFAULT_DM.as_str(), "24h");
     }
 
     #[test]

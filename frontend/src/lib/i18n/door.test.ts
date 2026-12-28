@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: the sign-in page showed raw keys, because some words did not come with the
+//   first page. Fixed in 6ac63b7a4.
 import { describe, expect, test } from 'bun:test';
 import en from './locales/en.json';
 import es from './locales/es.json';

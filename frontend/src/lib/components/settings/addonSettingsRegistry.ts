@@ -95,6 +95,11 @@ export const LOCAL_ADDON_CONTROL_META: Record<string, LocalAddonControlMeta> = {
 		section: 'chat',
 		terms: ['timestamp', 'date', 'time']
 	},
+	spoiler_all_messages: {
+		label: 'HideEverythingBehindSpoilers',
+		section: 'spoilers',
+		terms: ['spoiler', 'hide', 'every message', 'all servers']
+	},
 	reveal_all_spoilers: {
 		label: 'RevealAllSpoilers',
 		section: 'spoilers',

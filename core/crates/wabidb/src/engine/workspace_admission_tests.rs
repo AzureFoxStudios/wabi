@@ -6,7 +6,7 @@ use crate::{
 };
 use tokio::sync::oneshot;
 
-const INDEXES: [&str; 11] = [
+const INDEXES: [&str; 15] = [
     "wiki_pages",
     "wiki_revisions",
     "forum_posts",
@@ -16,6 +16,10 @@ const INDEXES: [&str; 11] = [
     "gallery_feedback",
     "project_tasks",
     "project_task_history",
+    "project_decisions",
+    "project_reviews",
+    "project_handovers",
+    "project_rules",
     "project_runs",
     "project_workers",
 ];
@@ -168,7 +172,7 @@ async fn all_workspace_events_accept_local_and_legacy_writes_and_replay_same_sta
     }
     let before = engine.barrier().current();
     let expected = rows(&engine.projection_state());
-    assert_eq!(entries(dir.path()), 51); // One placement plus 2 × (23 events + 2 legacy task encodings).
+    assert_eq!(entries(dir.path()), 59); // One placement plus 2 × (27 events + 2 legacy task encodings).
     for index in INDEXES {
         assert!(engine.projection_state().index_len(index) >= 2, "{index}");
     }
@@ -182,7 +186,7 @@ async fn all_workspace_events_accept_local_and_legacy_writes_and_replay_same_sta
         .unwrap();
     assert_eq!(reopened.barrier().current(), before);
     assert_eq!(rows(&reopened.projection_state()), expected);
-    assert_eq!(entries(dir.path()), 51);
+    assert_eq!(entries(dir.path()), 59);
     assert!(reopened.is_healthy());
 }
 

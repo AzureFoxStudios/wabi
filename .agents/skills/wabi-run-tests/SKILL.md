@@ -12,6 +12,9 @@ failures come from the environment rather than the code.
 every one that needs no container or device (`docs/testing/RUN_THE_CHECKS.md`).
 The rest of this page is for a single test, a small disk and reading a failure.
 
+Before you write a test, read `docs/testing/GOOD_TESTS.md`: which tests have caught
+mistakes here, and which kinds are not kept.
+
 ## What CI runs
 
 `.github/workflows/ci.yml` (on push to `main` and every PR):

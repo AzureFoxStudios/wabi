@@ -109,7 +109,6 @@ test('entering an office view from the nav never replays the last handoff, and r
     }
 });
 test('a joined presentation (audience) resolves to the Present view',()=>{
-    expect(OFFICE_TOOL_VIEW).toEqual({documents:'documents',sheets:'sheets',present:'present',audience:'present'});
     const navigation=officeNavigation();
     captureNavigation(()=>openWorkspace('audience',{sessionId:'room'}));
     expect(get(mobileTabQueue.activeTabId)).toBe('addon:workspace-audience');

@@ -125,9 +125,23 @@ pub fn file_views(message: &Message) -> Vec<Value> {
     if crate::api::e2ee::is_ciphertext(&message.content) {
         return Vec::new();
     }
-    message.files.iter().map(|file| json!({
-        "fileUrl": file.file_url, "fileName": file.file_name, "fileSize": file.file_size,
-    })).collect()
+    message.files.iter().map(|file| file_view(&file.file_url, &file.file_name, file.file_size)).collect()
+}
+
+pub fn file_view(url: &str, name: &str, size: u64) -> Value {
+    json!({ "fileUrl": url, "fileName": name, "fileSize": size })
+}
+
+/// Put these file views in the view of a message. The app draws one file from the
+/// top-level fields, several as a group.
+pub fn show_files(view: &mut Value, files: Vec<Value>) {
+    if let [file] = files.as_slice() {
+        for field in ["fileUrl", "fileName", "fileSize"] {
+            view[field] = file[field].clone();
+        }
+    } else {
+        view["files"] = json!(files);
+    }
 }
 
 /// The type the app draws. The envelope of an encrypted message always reads
@@ -158,15 +172,7 @@ pub fn stored_message_view(message: &Message, username: &str) -> Value {
     if let Some(entities) = extras.entities_json.as_deref().and_then(|stored| serde_json::from_str::<Value>(stored).ok()) {
         view["entities"] = entities;
     }
-    match message.files.as_slice() {
-        // The app draws one file from the top-level fields, several as a group.
-        [file] if !encrypted => {
-            view["fileUrl"] = json!(file.file_url);
-            view["fileName"] = json!(file.file_name);
-            view["fileSize"] = json!(file.file_size);
-        }
-        _ => view["files"] = json!(file_views(message)),
-    }
+    show_files(&mut view, file_views(message));
     view
 }
 

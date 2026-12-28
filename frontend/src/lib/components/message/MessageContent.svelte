@@ -5,9 +5,11 @@
 	import { parseMessage } from '$lib/markdown';
 	import { emojis } from '$lib/emoji-store';
 	import { isSticker, largeEmotes } from '$lib/emoteSize';
+	import { bundledSticker, namesPicture } from '$lib/stickers/catalog';
 	import { _, currentLocale } from '$lib/i18n';
 	import { translatorLanguageName } from './translatorLanguageName';
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
+	import StickerPlayer from './StickerPlayer.svelte';
 	import MessageFileContent from './MessageFileContent.svelte';
 	import MessageLinkEmbeds from './MessageLinkEmbeds.svelte';
 	import LongMessagePreview from './LongMessagePreview.svelte';
@@ -131,9 +133,9 @@
 		: false;
 
 	// An edit changes the words and not the type: after one, the words are what the message says.
-	$: sentAsEmote = message.type === 'emoji' && Boolean(message.emojiUrl)
-		&& (!messageText?.trim() || messageText.trim() === `:${message.emojiName}:`);
-	$: sticker = sentAsEmote && isSticker(message.emojiName ?? '', $emojis);
+	$: named = namesPicture(messageText ?? '', message.emojiName ?? '');
+	$: sentAsEmote = message.type === 'emoji' && Boolean(message.emojiUrl) && (!messageText?.trim() || named !== null);
+	$: sticker = sentAsEmote && (named === 'sticker' || Boolean(bundledSticker(message.emojiName, message.emojiUrl)) || isSticker(message.emojiName ?? '', $emojis));
 
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
@@ -154,7 +156,8 @@
 			if (!body) return;
 			const root = getComputedStyle(document.documentElement);
 			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
-			const limit = 22 * (Number.parseFloat(root.fontSize) || 16) * scale;
+			// A table is looked over at one glance, so it gets twice the room before it folds.
+			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
 		const observer = new ResizeObserver(measure);
@@ -431,6 +434,12 @@
 			<RemoteMediaGate url={message.emojiUrl}>
 				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 			</RemoteMediaGate>
+		{:else if sticker && isWabiServerMediaUrl(message.emojiUrl)}
+			{#key JSON.stringify([message.clientMessageId || message.id, message.emojiName, message.emojiUrl, effectiveSpoiler])}
+				<StickerPlayer name={message.emojiName} address={message.emojiUrl} spoiled={effectiveSpoiler}
+					messageKey={JSON.stringify([currentChannel, message.userId, message.clientMessageId || message.id])}
+					timestamp={message.timestamp} />
+			{/key}
 		{:else}
 			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}

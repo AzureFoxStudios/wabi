@@ -4,7 +4,7 @@
  * The staff ranks (owner, admin, moderator) come first and are fixed; they live with the account
  * (`highestRole`) and are given in People. Every other role is listed here: a person can hold
  * several, staff give or take any of them, and a member may pick up the ones marked for
- * self-choice in Welcome. Rooms can require one (the role editor, "Rooms that need a role").
+ * self-choice in Welcome. A room can name some of them, and any one opens it (RoleAccessPicker).
  *
  * Storage and endpoints keep their earlier "community role" names so existing servers and older
  * apps keep working; only the wording changed.
@@ -20,6 +20,8 @@ export interface ListedRole {
 	description: string;
 	/** Members may give themselves this role in Welcome; otherwise only staff give it. */
 	selfAssignable: boolean;
+	/** Its name and holders are shown only to its holders and to staff. */
+	hidden: boolean;
 }
 
 export const listedRoles = writable<ListedRole[]>([]);
@@ -35,7 +37,8 @@ export function normalizeListedRoles(raw: unknown): ListedRole[] {
 			name: typeof role.name === 'string' ? role.name : '',
 			description: typeof role.description === 'string' ? role.description : '',
 			// A server from before the flag sends none: all its roles were self-chosen.
-			selfAssignable: role.selfAssignable !== false
+			selfAssignable: role.selfAssignable !== false,
+			hidden: role.hidden === true
 		}));
 }
 
@@ -109,6 +112,17 @@ export async function setMemberRoles(userId: number, roleIds: string[]): Promise
 		else delete next[String(userId)];
 		return next;
 	});
+}
+
+export interface WaitingMember { userId: number; username: string; handle: string | null; joinedAt: number }
+/** Members without a listed role, the longest waiting first. `on`: new members are told to wait. */
+export interface WaitingMembers { on: boolean; total: number; members: WaitingMember[] }
+
+export async function waitingMembers(): Promise<WaitingMembers> {
+	return (await request('/waiting-members')) as unknown as WaitingMembers;
+}
+export async function setMembersWait(on: boolean): Promise<void> {
+	await request('/waiting-members', { method: 'PUT', body: JSON.stringify({ on }) });
 }
 
 export function heldRoleIds(userId: number | string): string[] {

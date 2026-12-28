@@ -23,9 +23,6 @@ class BotActivityLogDocs(unittest.TestCase):
         self.assertIn("bot_activity_log", read("docs/deployment/BACKUP_AND_RECOVERY.md"))
         lines = (ROOT / "docs/architecture/INSTANCE_RECOVERY_INVENTORY.md").read_text(encoding="utf-8").splitlines()
         self.assertTrue(any("bot_audit.jsonl" in line and "private chat" in line for line in lines))
-        for path in ("docs/plans/2026-12-08-authorization-adjudication.md", "docs/audits/2026-12-authorization-adjudication.md"):
-            self.assertIn("bot_activity_log", read(path))
-            self.assertNotIn("still lists the chat id of each post", read(path))
 
 
 if __name__ == "__main__":

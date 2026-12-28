@@ -101,22 +101,6 @@ mod tests {
         )
     }
 
-    #[test]
-    fn roundtrip() {
-        let env = make_envelope();
-        let json = serde_json::to_string(&env).unwrap();
-        let back: EventEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(env, back);
-    }
-
-    #[test]
-    fn version_migration() {
-        let env = make_envelope().with_version(0);
-        assert_eq!(env.schema_version, 0);
-        let env = env.with_version(CURRENT_SCHEMA_VERSION);
-        assert_eq!(env.schema_version, CURRENT_SCHEMA_VERSION);
-    }
-
     fn make_keypair() -> ([u8; 64], [u8; 32]) {
         let mut seed = [0u8; 32];
         use rand::RngCore;

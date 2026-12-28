@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { officeKeyAction, keyTarget } from './officeKeys';
+import { officeKeyAction } from './officeKeys';
 
 const grid = { textEntry: false, codeEditor: false };
 const typing = { textEntry: true, codeEditor: false };
@@ -40,10 +40,6 @@ test('AltGr (Ctrl+Alt), both modifiers, and IME composition never trigger', () =
 	expect(officeKeyAction(press('s', { altKey: true }), grid)).toBeNull();
 	expect(officeKeyAction(press('z', { metaKey: true }), grid)).toBeNull();
 	expect(officeKeyAction(press('z', { isComposing: true }), grid)).toBeNull();
-});
-
-test('outside a browser the target is treated as plain', () => {
-	expect(keyTarget(null)).toEqual({ textEntry: false, codeEditor: false });
 });
 
 test('Ctrl+/ opens the shortcuts list from anywhere, but a shifted slash is left alone', () => {

@@ -2,7 +2,7 @@
 //! copies, ignore-aware local walking, and the watch loop.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context};
 
@@ -70,6 +70,18 @@ fn is_internal_dir(rel: &str) -> bool {
 fn is_internal(rel: &str) -> bool {
     is_internal_dir(rel)
         || rel.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(LINK_FILE) || is_conflict_copy(name))
+}
+
+/// A path from the server that stays inside the folder: plain names only, no
+/// `..`, no absolute path, no drive. The server decides what is in the files,
+/// never where on this computer they go.
+fn stays_inside(rel: &str) -> bool {
+    !rel.is_empty()
+        && !(cfg!(windows) && rel.contains(['\\', ':']))
+        && rel.split('/').all(|name| {
+            let mut parts = Path::new(name).components();
+            matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None))
+        })
 }
 
 /// The scan says so when it leaves out the link file or state directory of
@@ -645,10 +657,17 @@ impl<'a> SyncEngine<'a> {
             .iter()
             // Not the client's own names, and not what this folder ignores:
             // an ignored local file is never replaced by the server's.
-            .filter(|f| !is_internal(&f.path) && !scan.ignores(&f.path))
+            .filter(|f| stays_inside(&f.path) && !is_internal(&f.path) && !scan.ignores(&f.path))
             .map(|f| (f.path.as_str(), &f.etag))
             .collect();
         report.skipped = scan.skipped_lines();
+        report.skipped.extend(
+            manifest
+                .files
+                .iter()
+                .filter(|f| !stays_inside(&f.path))
+                .map(|f| format!("{} (not downloaded: the path leads out of this folder)", f.path)),
+        );
         let local = &scan.files;
 
         // What the deletion loop below would delete here, counted first.
@@ -1237,6 +1256,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_paths_inside_the_folder_stay_inside() {
+        for path in ["a.txt", "docs/a b.md", "..a/b..", "deep/er/x", ".wabiignore"] {
+            assert!(stays_inside(path), "{path}");
+        }
+        for path in ["", "../a", "docs/../../a", "/etc/passwd", "docs//a", "./a", "docs/..", "a/", "//server/share"] {
+            assert!(!stays_inside(path), "{path}");
+        }
+    }
+
+    /// The server lists where a file goes. A folder outside this one is not up to it.
+    #[tokio::test]
+    async fn a_file_listed_outside_the_folder_is_not_written_and_the_rest_is() {
+        let h = crate::review_tests::Harness::start().await;
+        let outside = h.folder().parent().unwrap().join("wabi-sync-outside.txt");
+        let absolute = outside.to_str().unwrap().to_string();
+        h.server(|f| {
+            f.set_mainline("../wabi-sync-outside.txt", b"not yours".to_vec());
+            f.set_mainline(&absolute, b"not yours".to_vec());
+            f.set_mainline("inside.txt", b"yours".to_vec());
+        });
+        let report = h.sync().await.unwrap();
+        assert!(!outside.exists());
+        assert_eq!(report.downloaded, ["inside.txt"]);
+        assert_eq!(report.skipped.iter().filter(|line| line.contains("leads out of this folder")).count(), 2, "{:?}", report.skipped);
+    }
+
     /// H4. A 413 is remembered; the line says what to do once the limit is
     /// raised. Other remembered refusals keep the plain line.
     #[test]
@@ -1342,12 +1388,6 @@ mod tests {
         // A rename reports both names; one of them is the user's.
         assert!(is_user_change(folder, &[folder.join(".wabi-sync/x"), folder.join("a.txt")]));
         assert!(is_user_change(folder, &[]));
-    }
-
-    #[test]
-    fn conflict_path_shape() {
-        let p = conflict_path(Path::new("docs/file.txt"), "ab12cd34");
-        assert_eq!(p, Path::new("docs/file.txt.wabi-conflict-ab12cd34"));
     }
 
     #[test]

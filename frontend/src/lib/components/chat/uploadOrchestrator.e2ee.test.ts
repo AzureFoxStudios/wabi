@@ -27,6 +27,11 @@ mock.module('./uploadResumable', () => ({
 	}
 }));
 
+let copied: Record<string, unknown>[] = [];
+mock.module('./smallCopy', () => ({
+	addSmallCopy: async (photo: Record<string, unknown>) => { copied.push(photo); return { width: 9, height: 6 }; }
+}));
+
 const { orchestrateUpload } = await import('./uploadOrchestrator');
 
 function context(channelType: string) {
@@ -55,6 +60,28 @@ describe('upload E2EE boundary', () => {
 	beforeEach(() => {
 		encryptCalls = 0;
 		uploadedNames = [];
+		copied = [];
+	});
+
+	test('the small copy is asked for after the photo, as private as the photo, and goes with the message', async () => {
+		const open = await orchestrateUpload(context('text'));
+		const sealed = await orchestrateUpload(context('dm'));
+		expect(copied).toMatchObject([
+			{ fileUrl: '/uploads/test', channelId: 'ch_test', encrypted: false }, { fileUrl: '/uploads/test', channelId: 'ch_test', encrypted: true }
+		]);
+		// Made from the picture itself, never from what was encrypted.
+		expect(copied.map(({ file }) => (file as File).name)).toEqual(['hello.txt', 'hello.txt']);
+		expect([open.options.smallCopy, sealed.options.smallCopy]).toEqual([{ width: 9, height: 6 }, { width: 9, height: 6 }]);
+		const two = await orchestrateUpload({ ...context('text'), files: [...context('text').files, ...context('text').files] });
+		expect(two.options.files).toMatchObject([{ smallCopy: { width: 9, height: 6 } }, { smallCopy: { width: 9, height: 6 } }]);
+	});
+
+	test('an encrypted message with very many files stays short enough to be sent', async () => {
+		const files = Array.from({ length: 101 }, () => context('dm').files[0]);
+		const sealed = await orchestrateUpload({ ...context('dm'), files });
+		expect((sealed.options.files as { smallCopy?: unknown }[]).some(({ smallCopy }) => smallCopy)).toBe(false);
+		await orchestrateUpload({ ...context('text'), files });
+		expect(copied).toHaveLength(101);
 	});
 
 	test('shared-channel upload never probes or encrypts through private-room E2EE', async () => {

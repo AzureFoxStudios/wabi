@@ -96,7 +96,7 @@ try {
 	await large.waitFor();
 	assert.match(await large.getAttribute('src'), /\/uploads\//);
 	await page.screenshot({ path: `${shots}/2-messages.png` });
-	assert.equal(await large.evaluate((image) => Math.round(image.getBoundingClientRect().height)), 96);
+	assert.equal(await large.evaluate((image) => Math.round(image.getBoundingClientRect().height)), 184);
 	ok('a sticker is a large picture of its own');
 
 	// `wave` alone would be 👋, a standard name. One to nine emotes, uploaded and standard ones mixed; the tenth message has words as well.
@@ -132,8 +132,10 @@ try {
 	await composer.pressSequentially(':tabby_wave:');
 	await composer.press('Escape');
 	await page.locator('.chat-container .composer__send').click();
-	await large.nth(1).waitFor();
-	assert.equal(await large.nth(1).evaluate((image) => Math.round(image.getBoundingClientRect().height * 10) / 10), measured.computer[0].height);
+	// The box sends it as text, and the message draws it large.
+	const alone = messages.locator('.markdown-content[data-emotes="1"] img.emoji-inline');
+	await alone.nth(1).waitFor();
+	assert.equal(await alone.nth(1).evaluate((image) => Math.round(image.getBoundingClientRect().height * 10) / 10), measured.computer[0].height);
 	ok('one uploaded emote sent from the message box is as large as one in a text');
 	console.log(JSON.stringify({ shots }));
 } catch (error) {

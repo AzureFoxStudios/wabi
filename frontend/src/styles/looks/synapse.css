@@ -1,0 +1,42 @@
+/* Synapse: cells passing it on. Paints: 1 cyan stain, 2 indigo stain, 3 magenta stain, 4 white, 5 dark field. */
+:root[data-char='synapse'],
+.w-wears[data-char='synapse'] {
+	--w-serif: 'Comfortaa', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-5) url('./art/synapse.webp') center / cover no-repeat;
+	/* a signal going down the row: lit where it is, a trace where it was */
+	--k-row: linear-gradient(90deg, color-mix(in srgb, var(--k-3) 34%, transparent), color-mix(in srgb, var(--k-2) 34%, transparent) 45%, color-mix(in srgb, var(--k-1) 34%, transparent));
+	--k-row-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-1) 52%, transparent), 0 0 18px color-mix(in srgb, var(--k-2) 40%, transparent);
+	--k-key: linear-gradient(90deg, color-mix(in srgb, var(--k-2) 18%, transparent), color-mix(in srgb, var(--k-1) 14%, transparent));
+	--k-main: linear-gradient(90deg, color-mix(in srgb, var(--k-1) 80%, var(--k-4)), color-mix(in srgb, var(--k-2) 74%, var(--k-4)));
+	--k-main-text: var(--k-5);
+	--k-chip: var(--k-5);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-2) 86%, transparent), 0 0 18px color-mix(in srgb, var(--k-2) 46%, transparent);
+	--k-title-shadow: 0 0 18px color-mix(in srgb, var(--k-1) 44%, transparent);
+	/* membrane, then the glow of the stain */
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3.5px var(--k-1), 0 0 18px 2px color-mix(in srgb, var(--k-1) 46%, transparent);
+	--k-row-mark: var(--k-4);
+	--k-field: var(--k-5);
+}
+:root[data-char='synapse'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 19%, transparent);
+}
+:root[data-char='synapse'] .messages-pane .message:nth-child(3n) {
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3.5px var(--k-3), 0 0 18px 2px color-mix(in srgb, var(--k-3) 44%, transparent);
+}
+:root[data-char='synapse'] .messages-pane .message:nth-child(3n + 1) {
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3.5px var(--k-2), 0 0 18px 2px color-mix(in srgb, var(--k-2) 56%, transparent);
+}
+/* The row's tools and counts come up on the right, so the signal stays only while that end is empty. */
+:root[data-char='synapse'] .channel-sidebar .channel-item.active:not(:hover, :focus-within, .unread) {
+	background: radial-gradient(circle at calc(100% - 17px) 50%, var(--k-4) 0 2.5px, color-mix(in srgb, var(--k-1) 70%, transparent) 3px, transparent 13px), var(--k-row);
+}
+:root[data-char='synapse'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 52%, var(--w-line-strong));
+	background: var(--k-field);
+	box-shadow: -14px 0 30px -14px color-mix(in srgb, var(--k-3) 56%, transparent), 14px 0 30px -14px color-mix(in srgb, var(--k-1) 66%, transparent);
+}
+:root[data-char='synapse'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 30px color-mix(in srgb, var(--k-1) 34%, transparent);
+}

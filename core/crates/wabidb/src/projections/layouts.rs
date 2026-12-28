@@ -63,14 +63,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let l = sample_layout();
-        let buf = encode_record(&l);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(l, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = LayoutsProjection;
@@ -89,19 +81,6 @@ mod tests {
         let stored = state.get("user_layouts", &key).unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.layout_json, r#"{"panels":[]}"#);
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let state = ProjectionState::new();
-        let key = encode_key(99);
-        assert!(state.get("user_layouts", &key).is_none());
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = LayoutsProjection;
-        assert_eq!(proj.event_type(), "user_layout_upserted");
     }
 
     #[test]

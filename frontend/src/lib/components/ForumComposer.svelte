@@ -9,35 +9,37 @@
 	import { composerDraftRealm } from '$lib/composerDraftState';
 	import type { ForumAttachment } from '$lib/forumStore';
 	import { uploadFileResumable } from './chat/uploadResumable';
+	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { confirmAction } from '$lib/confirm';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from './ui/Icon.svelte';
-	import Select from './ui/Select.svelte';
+	import ForumLabelPicker from './ForumLabelPicker.svelte';
+	import { uniqueLabels } from '$lib/forumLabels';
 	import Segmented from './ui/Segmented.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	import TextSuggestions from './TextSuggestions.svelte';
+	import { pasteTable } from '$lib/tablePaste';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
-	/** New-thread form (title, category, body) instead of the reply dock. */
+	/** New-thread form (title, labels, body) instead of the reply dock. */
 	export let showTitle = false;
-	export let categoryOptions: string[] = [];
-	/** The category a new thread starts in (the list's applied filter). */
-	export let initialCategory = '';
+	export let labelOptions: string[] = [];
+	/** The labels a new thread starts with (the ones the list is narrowed to). */
+	export let initialLabels: string[] = [];
 	/** Reply dock: whose thread this answers ("Reply to Mira…"). */
 	export let replyTo = '';
 	export let channelId = '';
 	export let draftSurface = 'center';
 	export let draftKey = 'new';
 	/** True when the post was accepted; a string is the server's reason for refusing it. */
-	export let onSubmit: (body: string, title?: string, category?: string) => Promise<true | string | false>;
+	export let onSubmit: (body: string, title?: string, labels?: string[]) => Promise<true | string | false>;
 	export let onCancel: (() => void) | undefined = undefined;
 	/** The reply dock opened or folded: while it is open its "Post reply" is the view's primary. */
 	export let onExpandedChange: ((expanded: boolean) => void) | undefined = undefined;
 
 	const MAX_FORUM_IMAGES = 8;
 	const MAX_FORUM_IMAGE_BYTES = 25 * 1024 * 1024;
-	const NEW_CATEGORY = '\u0000new';
 	const uid = `forum-composer-${draftSurface}-${draftKey}`.replace(/[^A-Za-z0-9_-]/g, '-');
 
 	const draftOwner = forumDrafts.open(channelId, captureGroupAccess(channelId), `${draftSurface}:${draftKey}`);
@@ -45,8 +47,8 @@
 	let mounted = true;
 	let discarded = false;
 	let titleValue = restored?.title || '';
-	let categoryChoice = '';
-	let newCategoryName = '';
+	let labels: string[] = [];
+	let newLabel = '';
 	let bodyValue = restored?.body || '';
 	let view: 'write' | 'preview' = 'write';
 	let selectedFiles: File[] = restored?.files || [];
@@ -61,16 +63,13 @@
 	let uploadedScope = JSON.stringify([composerDraftRealm(), channelId]);
 	let uploadProgress = 0;
 	let uploadError: string | null = null;
-	setCategory(restored ? restored.category : initialCategory);
+	// The thumbnails arrive as they upload (lib/uploadArrival); nothing here waits for it.
+	const arrival = createArrivalRun();
+	$: if (selectedFiles.length > 0) arrival.warm();
+	labels = restored ? savedLabels(restored) : initialLabels;
 	// The reply dock starts collapsed (a field-button), unless a kept draft is waiting in it.
 	let expanded = showTitle || hasContent();
 
-	$: categorySelectOptions = [
-		{ value: '', label: $_('forum_composer.no_category') },
-		...categoryOptions.map((cat) => ({ value: cat, label: cat })),
-		{ value: NEW_CATEGORY, label: $_('forum_composer.new_category') },
-	];
-	$: categoryValue = categoryChoice === NEW_CATEGORY ? newCategoryName : categoryChoice;
 	$: canSubmit = (bodyValue.trim().length > 0 || selectedFiles.length > 0) && !isSubmitting;
 	$: idleLabel = showTitle ? $_('forum.post_thread') : $_('forum.post_reply');
 	$: busyLabel = isUploading ? $_('wb.uploading') : $_('forum_composer.posting');
@@ -83,26 +82,21 @@
 		return Boolean(bodyValue.trim() || titleValue.trim() || selectedFiles.length);
 	}
 
-	function setCategory(category: string) {
-		const name = category.trim();
-		if (!name || categoryOptions.includes(name)) {
-			categoryChoice = name;
-			newCategoryName = '';
-		} else {
-			categoryChoice = NEW_CATEGORY;
-			newCategoryName = name;
-		}
+	/** A kept draft holds one label to a line; one from before labels holds its category. */
+	function savedLabels(draft: ForumDraft): string[] {
+		return uniqueLabels(draft.category.split('\n'));
 	}
 
 	function snapshot(): ForumDraft {
-		return { body: bodyValue, title: titleValue, category: categoryValue, files: selectedFiles, uploaded: [...uploadedFiles] };
+		return { body: bodyValue, title: titleValue, category: uniqueLabels([...labels, newLabel]).join('\n'), files: selectedFiles, uploaded: [...uploadedFiles] };
 	}
 
 	function restore(draft: ForumDraft) {
 		revokePreviews();
 		bodyValue = draft.body;
 		titleValue = draft.title;
-		setCategory(draft.category);
+		labels = savedLabels(draft);
+		newLabel = '';
 		selectedFiles = draft.files;
 		previews = selectedFiles.map(file => URL.createObjectURL(file));
 		uploadedFiles.clear();
@@ -212,7 +206,8 @@
 		uploadedFiles.clear();
 		bodyValue = '';
 		titleValue = '';
-		setCategory(initialCategory);
+		labels = initialLabels;
+		newLabel = '';
 		view = 'write';
 		revokePreviews();
 		selectedFiles = [];
@@ -240,12 +235,15 @@
 		try {
 			const uploaded: ForumAttachment[] = [];
 			isUploading = selectedFiles.some(file => !uploadedFiles.has(file));
+			if (isUploading) arrival.start(selectedFiles);
 			for (let i = 0; i < selectedFiles.length; i++) {
 				const file = selectedFiles[i];
 				let attachment = uploadedFiles.get(file);
 				if (!attachment) {
 					const result = await uploadFileResumable(file, submittingChannel || 'forum', (pct) => {
-						uploadProgress = Math.round(((i + pct / 100) / selectedFiles.length) * 100);
+						const overall = ((i + pct / 100) / selectedFiles.length) * 100;
+						uploadProgress = Math.round(overall);
+						arrival.progress(overall);
 					}, true, undefined, isCurrent);
 					attachment = { url: result.fileUrl, name: result.fileName || file.name,
 						size: result.fileSize ?? file.size, mime: file.type || 'image/*' };
@@ -259,7 +257,7 @@
 			if (!isCurrent()) throw new Error('Account or channel changed; post was not sent');
 			const accepted = await onSubmit(finalBody,
 				showTitle ? titleValue.trim() || undefined : undefined,
-				showTitle ? categoryValue.trim() || undefined : undefined);
+				showTitle ? uniqueLabels([...labels, newLabel]) : undefined);
 			if (accepted === true) {
 				transaction.settle(() => ({ body: '', title: '', category: '', files: [], uploaded: [] }));
 				if (mounted && draftOwner.current()) {
@@ -278,11 +276,12 @@
 			transaction.finish();
 			isUploading = false;
 			isSubmitting = false;
+			arrival.drop();
 		}
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (suggestions?.handleKey(e)) return;
+		if (e.isComposing || e.keyCode === 229 || suggestions?.handleKey(e)) return;
 		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			void handleSubmit();
@@ -301,6 +300,17 @@
 		openButton?.focus();
 	}
 
+	/** Ctrl+Enter posts from every field of the form and from the preview, not only from the text. */
+	function postOnCtrlEnter(node: HTMLFormElement) {
+		const press = (e: KeyboardEvent) => {
+			if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.defaultPrevented) return;
+			e.preventDefault();
+			void handleSubmit();
+		};
+		node.addEventListener('keydown', press);
+		return { destroy: () => node.removeEventListener('keydown', press) };
+	}
+
 	/** Enter in a single-line field moves on to the body instead of submitting the form. */
 	function nextOnEnter(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
@@ -317,6 +327,16 @@
 			confirm: showTitle ? $_('forum_composer.discard_thread') : $_('forum_composer.discard_reply'),
 			danger: true,
 		});
+	}
+
+	/** Puts a quote under what is already written and leaves the caret after it. */
+	export async function quote(words: string): Promise<void> {
+		if (isSubmitting) return;
+		const kept = bodyValue.trimEnd();
+		bodyValue = `${kept ? `${kept}\n\n` : ''}${words}\n\n`;
+		await expand();
+		textarea?.setSelectionRange(bodyValue.length, bodyValue.length);
+		if (textarea) textarea.scrollTop = textarea.scrollHeight;
 	}
 
 	/** Leaving the thread or the form: asks before a non-empty draft is dropped. */
@@ -362,6 +382,7 @@
 		class:forum-new-thread={showTitle}
 		aria-label={showTitle ? $_('forum.new_thread') : replyTo ? $_('forum_composer.reply_to_aria', { values: { name: replyTo } }) : $_('messages.actions.reply')}
 		on:submit|preventDefault={() => void handleSubmit()}
+		use:postOnCtrlEnter
 	>
 		<div class="forum-composer-inner">
 			{#if showTitle}
@@ -379,27 +400,8 @@
 					/>
 				</div>
 				<div class="forum-form-row">
-					<span class="w-label" id="{uid}-category">{$_('forum.category')}</span>
-					<div class="forum-category-choice">
-						<Select
-							ariaLabel={$_('forum.category')}
-							heading={$_('forum.category')}
-							options={categorySelectOptions}
-							bind:value={categoryChoice}
-							disabled={isSubmitting}
-						/>
-						{#if categoryChoice === NEW_CATEGORY}
-							<input
-								type="text"
-								class="w-field w-field--chrome forum-new-category"
-								placeholder={$_('forum_composer.new_category_placeholder')}
-								aria-label={$_('forum_composer.new_category_label')}
-								bind:value={newCategoryName}
-								disabled={isSubmitting}
-								on:keydown={nextOnEnter}
-							/>
-						{/if}
-					</div>
+					<span class="w-label" id="{uid}-labels">{$_('forum_labels.labels')}</span>
+					<ForumLabelPicker options={labelOptions} bind:value={labels} bind:pending={newLabel} labelledby="{uid}-labels" disabled={isSubmitting} />
 				</div>
 			{/if}
 			<div class="forum-composer-head">
@@ -425,7 +427,9 @@
 					aria-label={showTitle ? $_('forum_composer.post') : replyTo ? $_('forum_composer.reply_to_aria', { values: { name: replyTo } }) : $_('messages.actions.reply')}
 					aria-keyshortcuts="Control+Enter"
 					on:keydown={handleKeydown}
-					on:input={() => { autosize(); suggestions?.update(); }}
+					on:paste={pasteTable}
+					on:input={event => { autosize(); if (!(event instanceof InputEvent && event.isComposing)) suggestions?.update(); }}
+					on:compositionend={() => suggestions?.update()}
 					on:blur={() => suggestions?.close()}
 				></textarea>
 				<TextSuggestions bind:this={suggestions} field={textarea} bind:value={bodyValue} />
@@ -435,6 +439,7 @@
 					{#each previews as preview, i}
 						<div class="forum-attach-thumb">
 							<img src={preview} alt={selectedFiles[i]?.name || $_('forum_composer.image_alt', { values: { n: i + 1 } })} />
+							{#if $arrival.views && $arrival.stage !== 'idle'}<svelte:component this={$arrival.views.Over} state={$arrival} index={i} />{/if}
 							<button
 								type="button"
 								class="forum-attach-remove"
@@ -479,6 +484,8 @@
 					<span class="forum-draft-note" title={$_('forum_composer.draft_note_title')}>{$_('locality.draft_kept')}</span>
 				{/if}
 				<span class="forum-composer-actions">
+					<!-- The button names its keys to screen readers; this is for eyes, where there is a keyboard. -->
+					<span class="forum-keys-hint" aria-hidden="true"><kbd class="w-kbd">Ctrl Enter</kbd> {$_('forum_composer.send_hint')}</span>
 					{#if !showTitle || onCancel}
 						<button type="button" class="w-btn w-btn--quiet" on:click={() => void handleCancel()} disabled={isSubmitting}>{$_('common.cancel')}</button>
 					{/if}

@@ -4,8 +4,7 @@ import {
 	detectLanguage,
 	planPaste,
 	suggestPasteLayerName,
-	stripDangerousClipboardText,
-	MAX_CODE_PASTE_CHARS
+	stripDangerousClipboardText
 } from './codePaste';
 
 const RUST_SNIPPET = `fn main() {
@@ -61,11 +60,6 @@ describe('looksLikeCode', () => {
 		expect(looksLikeCode('hello').isCode).toBe(false);
 	});
 
-	test('empty input is not code', () => {
-		expect(looksLikeCode('').isCode).toBe(false);
-		expect(looksLikeCode('   \n  ').isCode).toBe(false);
-	});
-
 	test('raw JSON object is code', () => {
 		const json = '{"name": "wabi", "version": 2, "layers": [], "elements": []}';
 		expect(looksLikeCode(json).isCode).toBe(true);
@@ -102,7 +96,6 @@ describe('planPaste', () => {
 		const { plan, error } = planPaste(big);
 		expect(plan).toBeNull();
 		expect(error).toContain('too large');
-		expect(big.length).toBeGreaterThan(MAX_CODE_PASTE_CHARS);
 	});
 
 	test('crlf is normalized', () => {

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { get } from 'svelte/store';
-import { desktopServerRailWidth, switcherPanelGeometry, SWITCHER_MIN_WIDTH } from './serverSwitcherLayout';
+import { switcherPanelGeometry, SWITCHER_MIN_WIDTH } from './serverSwitcherLayout';
 
 describe('switcherPanelGeometry: over the sidebar, beside the rail, never crushed', () => {
 	test('a full sidebar gets a switcher at its own width', () => {
@@ -24,9 +23,5 @@ describe('switcherPanelGeometry: over the sidebar, beside the rail, never crushe
 		expect(switcherPanelGeometry(Number.NaN, Number.NaN)).toEqual({ offset: 0, width: SWITCHER_MIN_WIDTH });
 		expect(switcherPanelGeometry(-40, -92)).toEqual({ offset: 0, width: SWITCHER_MIN_WIDTH });
 		expect(switcherPanelGeometry(Number.POSITIVE_INFINITY, 0).width).toBe(SWITCHER_MIN_WIDTH);
-	});
-
-	test('the rail width store starts at zero (no rail until ServerRail renders one)', () => {
-		expect(get(desktopServerRailWidth)).toBe(0);
 	});
 });

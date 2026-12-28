@@ -1,5 +1,7 @@
 //! A server that is stopped at a bad moment starts again: settings files are
 //! replaced whole, and the first upload leaves nothing that blocks a start.
+//! GOOD TEST. Caught: a new server that was stopped during its first upload did not start again.
+//!   Fixed in 87e5e7d5d.
 use std::{io::Read, path::Path};
 use wabi_server::{
     addon_switches::AddonSwitches,

@@ -59,6 +59,10 @@ export function sendPanelToStage(panel: WorkspacePanelManifest): boolean {
 		openNotesSurface();
 		return true;
 	}
+	if (panel.component === 'activity') {
+		window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'notifications' } }));
+		return true;
+	}
 	if (panel.component === 'dms') {
 		const channelId = get(selectedDmChannelId);
 		const detail = channelId ? { view: 'dm', channelId, preserveRightPanel: true } : { view: 'dm', preserveRightPanel: true };

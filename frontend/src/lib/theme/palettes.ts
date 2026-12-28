@@ -3,18 +3,18 @@
  * Compact color definitions — ~20 colors per theme instead of 84
  * All other colors and gradients are derived via buildTokens.ts
  *
- * Curated core set (8): a good dark, a good light, high-contrast (a11y),
- * forest, sakura (flower), space, blue, and warm red (ember).
- * Each carries a signature ambient effect.
+ * Every theme except Wabi Ink and High Contrast also wears a look (`look`, see looks.ts and
+ * lookPalettes.ts): its own material and scenery, next to its signature ambient effect.
  */
 
 import type { BasePalette } from './buildTokens';
+import { LOOK_PALETTES } from './lookPalettes';
 
 export const darkPalette: BasePalette = {
 	id: 'dark',
+	character: 'dark',
 	name: 'Midnight Violet',
-	description:
-		'Deep indigo midnight with quiet glass surfaces and restrained violet light. The default Wabi direction.',
+	description: 'Dark indigo and violet. The default.',
 	bgBase: '#12162E',
 	bgRaised: '#1B2040',
 	bgSunken: '#0A0D1E',
@@ -33,13 +33,13 @@ export const darkPalette: BasePalette = {
 	warning: '#F5BB56',
 	danger: '#FF7189',
 	ambient: { effect: 'constellations', color: '#B698FF', intensity: 0.28 },
+	look: { side: 0.66, stage: 0.84, scene: ['#0f0f2c', '#716698'], paints: ['#b698ff', '#6f35d4', '#f4efff', '#2a1f66', '#0a0d1e'] },
 };
 
 export const wabiInkPalette: BasePalette = {
 	id: 'wabi-ink',
 	name: 'Wabi Ink',
-	description:
-		'Warm ink and brushed gold on near-black charcoal, with a vermilion seal. Quiet, paper-like, built for long reading.',
+	description: 'Near-black with gold and a red seal. Good for long reading.',
 	bgBase: '#101315',
 	bgRaised: '#1B2125',
 	bgSunken: '#0A0C0D',
@@ -62,8 +62,9 @@ export const wabiInkPalette: BasePalette = {
 
 export const lightPalette: BasePalette = {
 	id: 'light',
+	character: 'light',
 	name: 'Daylight',
-	description: 'Warm parchment with soft amber accents. Crisp and readable, like late morning sun.',
+	description: 'Light, warm paper with amber.',
 	bgBase: '#faf9f6',
 	bgRaised: '#f2efe8',
 	bgSunken: '#ffffff',
@@ -82,19 +83,21 @@ export const lightPalette: BasePalette = {
 	warning: '#d97706',
 	danger: '#dc2626',
 	ambient: { effect: 'none', intensity: 0 },
+	look: { side: 0.82, stage: 0.89, scene: ['#d2c2a3', '#fefbef'], paints: ['#fffdf6', '#e8d3a2', '#8a7448', '#ac500a', '#1c1917'] },
 };
 
 export const midnightBluePalette: BasePalette = {
 	id: 'blue',
+	character: 'blue',
 	name: 'Midnight Blue',
-	description: 'Abyssal navy with cyan grid lines — cold, focused, unmistakably submerged.',
+	description: 'Navy with a cyan grid.',
 	bgBase: '#040b16',
 	bgRaised: '#0a1628',
 	bgSunken: '#02080f',
 	bgPrimary: 'linear-gradient(160deg, #02080f 0%, #071220 100%)',
 	textPrimary: '#d0ecfd',
 	textSecondary: '#88c5e8',
-	textMuted: '#4b8db5',
+	textMuted: '#6fabcf',
 	accent: '#06b6d4',
 	accentSecondary: '#0ea5e9',
 	statusOnline: '#10b981',
@@ -106,13 +109,14 @@ export const midnightBluePalette: BasePalette = {
 	warning: '#f59e0b',
 	danger: '#ef4444',
 	ambient: { effect: 'cyberpunk-grid', color: '#06b6d4', intensity: 0.45 },
+	look: { side: 0.7, stage: 0.86, scene: ['#021325', '#165a7a'], paints: ['#22d3ee', '#0ea5e9', '#0b3a56', '#9ae6fa', '#02080f'] },
 };
 
 export const vscodeHighContrastPalette: BasePalette = {
 	id: 'high-contrast',
 	character: 'contrast',
 	name: 'High Contrast',
-	description: 'Pure black with electric amber. Maximum contrast for accessibility — no soft surfaces.',
+	description: 'Black and amber. The easiest to read, no moving background.',
 	bgBase: '#000000',
 	bgRaised: '#0a0a0a',
 	bgSunken: '#000000',
@@ -135,15 +139,16 @@ export const vscodeHighContrastPalette: BasePalette = {
 
 export const forestPalette: BasePalette = {
 	id: 'forest',
+	character: 'forest',
 	name: 'Forest',
-	description: 'Deep emerald and warm earth. Living darkness with drifting firefly motes.',
+	description: 'Dark green with fireflies.',
 	bgBase: '#08140b',
 	bgRaised: '#0e1e14',
 	bgSunken: '#050d07',
 	bgPrimary: 'linear-gradient(160deg, #050d07 0%, #0c1a10 100%)',
 	textPrimary: '#e8f7ed',
 	textSecondary: '#b5d9bf',
-	textMuted: '#6ba37b',
+	textMuted: '#93c7a2',
 	accent: '#4ade80',
 	accentSecondary: '#22c55e',
 	statusOnline: '#4ade80',
@@ -164,19 +169,21 @@ export const forestPalette: BasePalette = {
 		frostOpacity: 0.75,
 		frostBlur: 6,
 	},
+	look: { side: 0.76, stage: 0.9, scene: ['#040f08', '#a8c89a'], paints: ['#4ade80', '#1f5a37', '#c9f2a8', '#fbbf24', '#050d07', '#10331f'] },
 };
 
 export const emberPalette: BasePalette = {
 	id: 'ember',
+	character: 'ember',
 	name: 'Embers',
-	description: 'Hot coals under dark ash — rising embers with a deep, flickering glow.',
+	description: 'Dark ash with rising embers.',
 	bgBase: '#140800',
 	bgRaised: '#1f0f00',
 	bgSunken: '#0a0500',
 	bgPrimary: 'linear-gradient(160deg, #0a0500 0%, #1a0c00 100%)',
 	textPrimary: '#fde8cc',
 	textSecondary: '#f5c98a',
-	textMuted: '#d4924c',
+	textMuted: '#dfa264',
 	accent: '#f97316',
 	accentSecondary: '#ef4444',
 	statusOnline: '#4ade80',
@@ -197,19 +204,21 @@ export const emberPalette: BasePalette = {
 		frostOpacity: 0.9,
 		frostBlur: 12,
 	},
+	look: { side: 0.75, stage: 0.87, scene: ['#140d0a', '#ce7a2e'], paints: ['#ff9b3d', '#e8480f', '#ffd27a', '#5a1c06', '#0a0500'] },
 };
 
 export const sakuraPalette: BasePalette = {
 	id: 'sakura',
+	character: 'sakura',
 	name: 'Sakura',
-	description: 'Soft falling petals over a twilight plum canvas. Gentle, romantic, and calm.',
+	description: 'Dark plum with falling petals.',
 	bgBase: '#241a26',
 	bgRaised: '#33263a',
 	bgSunken: '#1a131c',
 	bgPrimary: 'linear-gradient(135deg, #1a131c 0%, #2e2233 60%, #3a2436 100%)',
 	textPrimary: '#f6e9ef',
 	textSecondary: '#e3c9d6',
-	textMuted: '#b78fa3',
+	textMuted: '#d6b4c5',
 	accent: '#f5a0c0',
 	accentSecondary: '#ff8cb8',
 	statusOnline: '#7ee0a8',
@@ -221,19 +230,21 @@ export const sakuraPalette: BasePalette = {
 	warning: '#f6c453',
 	danger: '#f06a8a',
 	ambient: { effect: 'sakura', color: '#f5a0c0', intensity: 0.55 },
+	look: { side: 0.83, stage: 0.9, scene: ['#241421', '#f6dcd6'], paints: ['#f7a9c6', '#ffe3ec', '#d2476f', '#5d2a47', '#1a131c'] },
 };
 
 export const spacePalette: BasePalette = {
 	id: 'space',
+	character: 'space',
 	name: 'Space',
-	description: 'Deep cosmic void lit by stars that breathe in and out of existence.',
+	description: 'Black with stars.',
 	bgBase: '#03040a',
 	bgRaised: '#070c20',
 	bgSunken: '#010208',
 	bgPrimary: 'linear-gradient(160deg, #010208 0%, #060c24 55%, #08102c 100%)',
 	textPrimary: '#dfe6ff',
 	textSecondary: '#aebbe6',
-	textMuted: '#7d8bc0',
+	textMuted: '#9ba8d8',
 	accent: '#8eaaff',
 	accentSecondary: '#5fd0ff',
 	statusOnline: '#5be0a0',
@@ -253,21 +264,22 @@ export const spacePalette: BasePalette = {
 		frostOpacity: 0.88,
 		frostBlur: 6,
 	},
+	look: { side: 0.74, stage: 0.87, scene: ['#02040c', '#8fbfd8'], paints: ['#9cc3ff', '#5fd0ff', '#f0d6b0', '#1b2f7a', '#010208'] },
 };
 
 export const jokerPalette: BasePalette = {
 	id: 'joker',
 	character: 'pixel',
 	name: 'Joker',
-	description: 'Joker energy — red and blue paint over black, chunky pixel vibe. Use the Balatro state toggle for title / blind / shop.',
+	description: 'Red and blue swirl, pixel font.',
 	bgBase: '#162325',
 	bgRaised: '#202c2e',
 	bgSunken: '#0a0c0d',
 	bgPrimary: 'linear-gradient(135deg, #0a0c0d 0%, #1a2224 100%)',
 	textPrimary: '#f7f0e2',
 	textSecondary: '#c9c0b0',
-	textMuted: '#8f8878',
-	accent: '#de443b',
+	textMuted: '#b5ac9b',
+	accent: '#ea7c71', // the card red, lifted until it reads as text over the swirl
 	accentSecondary: '#006bb4',
 	statusOnline: '#4ade80',
 	statusAway: '#fbbf24',
@@ -288,20 +300,22 @@ export const jokerPalette: BasePalette = {
 		frostOpacity: 0.6,
 		frostBlur: 10,
 	},
+	look: { side: 0.82, stage: 0.88, scene: ['#152122', '#de443b'], paints: ['#de443b', '#006bb4', '#f7f0e2', '#7d1f1a', '#0a0c0d'] },
 };
 
 export const spirePalette: BasePalette = {
 	id: 'spire',
+	character: 'spire',
 	name: 'The Spire',
-	description: 'Deep night skies spinning around the Spire peak — Slay the Spire vibes for long climbs.',
+	description: 'Night sky turning around the Spire.',
 	bgBase: '#0a0f1e',
 	bgRaised: '#131b2e',
 	bgSunken: '#05070d',
 	bgPrimary: 'linear-gradient(160deg, #05070d 0%, #101831 100%)',
 	textPrimary: '#e6e9f5',
 	textSecondary: '#b7c1de',
-	textMuted: '#7d88ab',
-	accent: '#7b9cf5',
+	textMuted: '#a5b0dc',
+	accent: '#9db6ff',
 	accentSecondary: '#4a6cf7',
 	statusOnline: '#4ade80',
 	statusAway: '#fbbf24',
@@ -322,19 +336,21 @@ export const spirePalette: BasePalette = {
 		frostOpacity: 0.82,
 		frostBlur: 8,
 	},
+	look: { side: 0.78, stage: 0.88, scene: ['#090d22', '#cdae7a'], paints: ['#e8ce8e', '#7b9cf5', '#1b2550', '#a37c33', '#05070d'] },
 };
 
 export const matrixPalette: BasePalette = {
 	id: 'matrix',
+	character: 'matrix',
 	name: 'Matrix',
-	description: 'Digital rain over near-black. Wake up, Neo.',
+	description: 'Green code rain on black.',
 	bgBase: '#020603',
 	bgRaised: '#06130a',
 	bgSunken: '#000000',
 	bgPrimary: 'linear-gradient(160deg, #000000 0%, #041008 100%)',
 	textPrimary: '#d8ffe0',
 	textSecondary: '#9fe8b4',
-	textMuted: '#5fa875',
+	textMuted: '#7cc691',
 	accent: '#00ff41',
 	accentSecondary: '#00cc66',
 	statusOnline: '#00ff41',
@@ -355,19 +371,21 @@ export const matrixPalette: BasePalette = {
 		frostOpacity: 0.85,
 		frostBlur: 8,
 	},
+	look: { side: 0.78, stage: 0.88, scene: ['#010502', '#4b7256'], paints: ['#00ff41', '#c8ffcf', '#003b12', '#000000'] },
 };
 
 export const warpPalette: BasePalette = {
 	id: 'warp',
+	character: 'warp',
 	name: 'Warp Speed',
-	description: 'Hyperspace streaks streaming toward the horizon — kept dim and blurred so chat stays readable.',
+	description: 'Star streaks, dimmed so chat stays readable.',
 	bgBase: '#04070d',
 	bgRaised: '#0b1420',
 	bgSunken: '#02040a',
 	bgPrimary: 'linear-gradient(160deg, #02040a 0%, #0a1424 100%)',
 	textPrimary: '#e0f2ff',
 	textSecondary: '#aecdf2',
-	textMuted: '#6f90b8',
+	textMuted: '#90aed4',
 	accent: '#5fd0ff',
 	accentSecondary: '#2f8fff',
 	statusOnline: '#4ade80',
@@ -389,20 +407,22 @@ export const warpPalette: BasePalette = {
 		frostOpacity: 0.9,
 		frostBlur: 12,
 	},
+	look: { side: 0.74, stage: 0.88, scene: ['#040a17', '#447dc3'], paints: ['#6bd4ff', '#3d6ef2', '#e6f6ff', '#0d2560', '#02040a'] },
 };
 
 export const stormPalette: BasePalette = {
 	id: 'storm',
+	character: 'storm',
 	name: 'Storm',
-	description: 'Overcast steel and muted indigo — calm before the squall.',
+	description: 'Dark gray with lightning.',
 	bgBase: '#0f1117',
 	bgRaised: '#181b24',
 	bgSunken: '#0a0c12',
 	bgPrimary: 'linear-gradient(160deg, #0a0c12 0%, #14171f 100%)',
 	textPrimary: '#d8dce6',
-	textSecondary: '#9ca3b4',
-	textMuted: '#6b7280',
-	accent: '#818cf8',
+	textSecondary: '#bcc3d2',
+	textMuted: '#a2aabd',
+	accent: '#9ca7ff',
 	accentSecondary: '#6366f1',
 	statusOnline: '#4ade80',
 	statusAway: '#fbbf24',
@@ -422,19 +442,21 @@ export const stormPalette: BasePalette = {
 		frostOpacity: 0.85,
 		frostBlur: 10,
 	},
+	look: { side: 0.77, stage: 0.89, scene: ['#141824', '#8890b6'], paints: ['#9aa5ff', '#dfe5f5', '#4a5268', '#ee7a7a', '#0a0c12'] },
 };
 
 export const synapsePalette: BasePalette = {
 	id: 'synapse',
+	character: 'synapse',
 	name: 'Synapse',
-	description: 'Neon cyan and electric indigo — neural pathways firing in the dark.',
+	description: 'Cyan and indigo neural network.',
 	bgBase: '#060a14',
 	bgRaised: '#0d1520',
 	bgSunken: '#030610',
 	bgPrimary: 'linear-gradient(160deg, #030610 0%, #0a1220 100%)',
 	textPrimary: '#d0f0ff',
 	textSecondary: '#7dd3fc',
-	textMuted: '#5b8ab5',
+	textMuted: '#87b6df',
 	accent: '#22d3ee',
 	accentSecondary: '#6366f1',
 	statusOnline: '#4ade80',
@@ -455,19 +477,21 @@ export const synapsePalette: BasePalette = {
 		frostOpacity: 0.82,
 		frostBlur: 10,
 	},
+	look: { side: 0.79, stage: 0.89, scene: ['#050916', '#fff4ff'], paints: ['#22d3ee', '#7c83ff', '#e254d6', '#eafcff', '#030610'] },
 };
 
 export const longcatPalette: BasePalette = {
 	id: 'longcat',
+	character: 'longcat',
 	name: 'Longcat',
-	description: 'Pixelated neon ribbon tail winding through the dark — playful, soft, and endless.',
+	description: 'A very long pixel cat.',
 	bgBase: '#10061a',
 	bgRaised: '#1a0f26',
 	bgSunken: '#0a0510',
 	bgPrimary: 'linear-gradient(160deg, #0a0510 0%, #160f26 100%)',
 	textPrimary: '#ffe4f7',
 	textSecondary: '#f0a6e8',
-	textMuted: '#b77ec4',
+	textMuted: '#d9a7e4',
 	accent: '#ff7ac6',
 	accentSecondary: '#7af0ff',
 	statusOnline: '#4ade80',
@@ -489,19 +513,21 @@ export const longcatPalette: BasePalette = {
 		frostOpacity: 0.88,
 		frostBlur: 8,
 	},
+	look: { side: 0.79, stage: 0.88, scene: ['#1d0b37', '#fff6fb'], paints: ['#ff7ac6', '#7af0ff', '#fff2a8', '#fff6fb', '#3a1048', '#0a0510'] },
 };
 
 export const diamondsPalette: BasePalette = {
 	id: 'diamonds',
+	character: 'diamonds',
 	name: 'Diamonds',
-	description: 'Ice-blue jewels on deep velvet — facets pulse and shimmer as a glint sweeps the case.',
+	description: 'Ice-blue gems that sparkle.',
 	bgBase: '#0a1424',
 	bgRaised: '#12203a',
 	bgSunken: '#060d1a',
 	bgPrimary: 'linear-gradient(160deg, #060d1a 0%, #0e1c33 55%, #142644 100%)',
 	textPrimary: '#e3f2ff',
 	textSecondary: '#a8cdf0',
-	textMuted: '#6d94bd',
+	textMuted: '#97badf',
 	accent: '#7dd8ff',
 	accentSecondary: '#bfeaff',
 	statusOnline: '#5be0a0',
@@ -523,6 +549,7 @@ export const diamondsPalette: BasePalette = {
 		frostOpacity: 0.84,
 		frostBlur: 10,
 	},
+	look: { side: 0.79, stage: 0.89, scene: ['#070f22', '#f0f9ff'], paints: ['#7dd8ff', '#e6f7ff', '#2f6fb8', '#12305c', '#060d1a'] },
 };
 
 // ===== ALL PALETTES =====
@@ -544,6 +571,7 @@ export const ALL_PALETTES: BasePalette[] = [
 	synapsePalette,
 	longcatPalette,
 	diamondsPalette,
+	...LOOK_PALETTES,
 ];
 
 export const DEFAULT_PALETTE = wabiInkPalette;

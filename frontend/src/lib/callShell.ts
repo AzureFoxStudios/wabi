@@ -201,7 +201,7 @@ export function recordingNoteWords(
  * global connection badge lives. Each publishes how far it rises from the bottom of the window
  * there; the badge stays clear of the highest one (ConnectionBadge.svelte).
  */
-export const CORNER_BADGE_ZONE = { width: 160, height: 36 } as const;
+export const CORNER_BADGE_ZONE = { width: 340, height: 44 } as const;
 
 type Box = { left: number; top: number; right: number; bottom: number };
 

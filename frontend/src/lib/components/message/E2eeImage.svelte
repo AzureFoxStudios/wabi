@@ -7,8 +7,10 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
 	import { _ } from '$lib/i18n';
-	import { holdPhotoSpace, photoBox, whenNear } from './photoSpace';
-	import type { AttachmentEncryptionMeta } from '../../../../../packages/wabi-protocol/src';
+	import { holdPhotoSpace, photoBox, whenNear, withPhotoSize } from './photoSpace';
+	import { loadCopy, loadQuietly } from './quietPhotos';
+	import { smallUrl } from '$lib/fileLinks/uploadLinks';
+	import type { AttachmentEncryptionMeta, SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
 
 	/**
 	 * Image from an E2EE room, decrypted in the browser for display: the
@@ -16,21 +18,34 @@
 	 * client. It starts when the picture comes near the screen, shows a
 	 * loading state while the file downloads + decrypts, and falls back to an
 	 * honest "can't decrypt" card when the key or the metadata is unavailable
-	 * on this device.
+	 * on this device. A photo with a small copy shows that one, and is itself
+	 * loaded behind it. Opening it never asks the server for anything, so that
+	 * whoever runs the server cannot tell who opens which photo (`quietPhotos.ts`).
 	 */
 	export let channelId: string;
 	export let url: string;
 	export let encryption: AttachmentEncryptionMeta;
+	export let small: SmallCopyMeta | null | undefined = undefined;
 	export let alt = '';
 	export let label = '';
 	export let imgClass = '';
 	export let spoiled = false;
 	export let title: string | undefined = undefined;
-	/** `opened`: the picture was a spoiler and a click has already shown it. */
-	export let onActivate: (objectUrl: string, opened: boolean) => void = () => {};
+	/**
+	 * `photo` gives the address of the photo itself, which may still be on its way; null when it is
+	 * not wanted any more. `opened`: the picture was a spoiler and a click has already shown it.
+	 */
+	export let onActivate: (photo: () => Promise<string | null>, opened: boolean) => void = () => {};
 	export let onContextMenu: ((event: MouseEvent) => void) | undefined = undefined;
 
 	let objectUrl = '';
+	/** What is shown is the small copy. */
+	let isSmall = false;
+	/** The photo itself, once it is there. */
+	let photoObjectUrl = '';
+	/** Ends when the photo is there, or did not come at the first try. */
+	let behind: Promise<unknown> = Promise.resolve();
+	let opening = false;
 	let failed = false;
 	let disposed = false;
 	let generation = 0;
@@ -41,8 +56,13 @@
 	onDestroy(() => {
 		disposed = true;
 		generation += 1;
-		if (objectUrl) revokeLocalFileUrl(objectUrl);
+		forget();
 	});
+
+	function forget(): void {
+		for (const address of [objectUrl, photoObjectUrl]) if (address) revokeLocalFileUrl(address);
+		objectUrl = photoObjectUrl = '';
+	}
 
 	// Key on primitive fields only: message updates (edits, reactions) replace
 	// the message object, and an object-identity dependency would re-decrypt
@@ -53,38 +73,85 @@
 			: '';
 	$: if (near && decKey && decKey !== loadedKey) void load(decKey);
 	// In a gallery the tile has its size already.
-	$: box = imgClass.includes('inline-image') ? photoBox(url) : null;
+	$: box = imgClass.includes('inline-image') ? photoBox(withPhotoSize(url, small)) : null;
+
+	/** The decrypted bytes at `address`. The server is asked each time whether the file may still be opened. */
+	async function read(key: string, address: string, meta: AttachmentEncryptionMeta, init: RequestInit = {}): Promise<Blob> {
+		const forgotten = mediaCopiesForgotten();
+		// Decrypted before in this window: the server only says yes or no, without sending the file.
+		// `url` is the plain address, so a new link changes nothing.
+		const kept = keptDecrypted(key);
+		const response = await fetchUpload(address, kept ? { method: 'HEAD' } : init);
+		if (!response.ok) {
+			dropDecrypted(key);
+			throw Object.assign(new Error(`fetch failed with ${response.status}`), { final: [401, 403, 404, 410].includes(response.status) });
+		}
+		if (kept) return kept;
+		const sealed = await response.blob();
+		const plain = await decryptAttachmentBlob(channelId, sealed, meta).catch((error) => { throw Object.assign(new Error('decrypt failed', { cause: error }), { final: true }); });
+		keepDecrypted(key, url, plain, forgotten);
+		return plain;
+	}
+
+	/** The small copy, or nothing when it does not open: then the photo itself says why, or is shown. */
+	async function readSmall(key: string): Promise<Blob | null> {
+		if (!small?.encryption) return null;
+		try {
+			const { encryption: meta } = small;
+			return await loadCopy(() => read(`${key}|small`, smallUrl(url), meta));
+		} catch (error) {
+			console.warn('The small copy of an encrypted photo did not open:', error);
+			return null;
+		}
+	}
 
 	async function load(key: string): Promise<void> {
 		const myGeneration = ++generation;
+		const stale = () => disposed || myGeneration !== generation;
 		try {
-			const forgotten = mediaCopiesForgotten();
-			// Decrypted before in this window: the server only says whether the file may still be
-			// opened, without sending it. `url` is the plain address, so a new link changes nothing.
-			const kept = keptDecrypted(key);
-			const response = await fetchUpload(url, kept && { method: 'HEAD' });
-			if (!response.ok) {
-				dropDecrypted(key);
-				throw new Error(`fetch failed with ${response.status}`);
-			}
-			const plain = kept ?? await decryptAttachmentBlob(channelId, await response.blob(), encryption);
-			if (!kept) keepDecrypted(key, url, plain, forgotten);
-			if (disposed || myGeneration !== generation) return;
+			const copy = await readSmall(key);
+			if (stale()) return;
+			const plain = copy ?? await read(key, url, encryption);
+			if (stale()) return;
 			loadedKey = key;
 			failed = false;
-			if (objectUrl) revokeLocalFileUrl(objectUrl);
+			forget();
+			isSmall = Boolean(copy);
 			objectUrl = localFileUrl(plain);
+			if (isSmall) behind = loadQuietly(() => loadPhoto(key, stale), () => !stale());
 		} catch (error) {
-			if (disposed || myGeneration !== generation) return;
+			if (stale()) return;
 			loadedKey = key; // Cache the failure so we never spin on retries.
 			failed = true;
 			console.error('E2EE image decrypt failed:', error);
 		}
 	}
 
+	async function loadPhoto(key: string, stale: () => boolean): Promise<boolean | null> {
+		try {
+			const plain = await read(key, url, encryption, { priority: 'low' });
+			if (!stale()) photoObjectUrl = localFileUrl(plain);
+			return true;
+		} catch (error) {
+			console.error('E2EE photo did not open; its small copy is shown:', error);
+			return (error as { final?: boolean }).final ? null : false;
+		}
+	}
+
+	/** It waits for its turn like every other photo: hurrying it, or asking again, would tell that it was opened. */
+	async function photo(): Promise<string | null> {
+		if (!isSmall || photoObjectUrl) return photoObjectUrl || objectUrl;
+		if (opening) return null;
+		const myGeneration = generation;
+		opening = true;
+		await behind;
+		opening = false;
+		return disposed || myGeneration !== generation ? null : photoObjectUrl || objectUrl;
+	}
+
 	function handleClick(event: MouseEvent) {
 		if (event.button !== 0 || failed || !objectUrl) return;
-		onActivate(objectUrl, isOpenedSpoiler(event.currentTarget));
+		onActivate(photo, isOpenedSpoiler(event.currentTarget));
 	}
 </script>
 
@@ -97,6 +164,8 @@
 		src={objectUrl}
 		alt={alt || label}
 		class={imgClass}
+		class:opening
+		aria-busy={opening}
 		data-spoiler={spoiled ? 'true' : 'false'}
 		{title}
 		on:click={handleClick}
@@ -121,6 +190,10 @@
 {/if}
 
 <style>
+	.opening {
+		cursor: progress;
+		opacity: 0.7;
+	}
 	.e2ee-loading,
 	.e2ee-fallback {
 		width: 100%;

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '../ui/Icon.svelte';
-	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import EmojiPicture from './EmojiPicture.svelte';
+	import { consumeKey, revealOption, suggestionKey } from '$lib/suggestions/navigation';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { emojis, ensureEmojisLoaded } from '$lib/emoji-store';
@@ -52,19 +53,18 @@
 
 	function handleKeydown(event: KeyboardEvent) {
 		if (!open) return;
-		if (event.key === 'Escape') {
-			event.preventDefault();
-			event.stopPropagation();
-			close(true);
-		} else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-			if (event.target !== search && !results?.contains(event.target as Node)) return;
-			const options = Array.from(results?.querySelectorAll<HTMLButtonElement>('[data-emoji-option]') || []);
-			if (!options.length) return;
-			event.preventDefault();
-			const current = options.indexOf(event.target as HTMLButtonElement);
-			const next = current < 0 ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
-				: (current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
-			options[next].focus();
+		const options = Array.from(results?.querySelectorAll<HTMLButtonElement>('[data-emoji-option]') ?? []);
+		const index = options.indexOf(event.target as HTMLButtonElement);
+		const action = suggestionKey(event, options.length, index, false);
+		if (action === 'close') { consumeKey(event); close(true); return; }
+		if (event.target !== search && index < 0) return;
+		if (event.target === search && query.trim() && suggestionKey(event, options.length, 0, false) === 'accept') {
+			consumeKey(event);
+			select(visible[0].id);
+		} else if (action && typeof action === 'object' && results) {
+			consumeKey(event);
+			options[action.move].focus({ preventScroll: true });
+			revealOption(results, options[action.move]);
 		}
 	}
 </script>
@@ -78,7 +78,7 @@
 	<button bind:this={trigger} type="button" class="w-field reaction-emoji-trigger" {disabled}
 		aria-labelledby={`${id}-label ${id}-value`} aria-expanded={open} aria-controls={`${id}-options`}
 		onclick={toggle} onkeydown={handleKeydown}>
-		{#if selected}<img src={shownUrl(selected.url)} alt="" width="20" height="20" />{/if}
+		{#if selected}<EmojiPicture emoji={selected} />{/if}
 		<span id={`${id}-value`}>{selected ? getReactionEmojiLabel(selected) : value ? $_('reaction_emoji.unavailable') : $_('reaction_emoji.choose')}</span>
 		<Icon name="chevDown" size={16} />
 	</button>
@@ -97,7 +97,7 @@
 			<div class="reaction-emoji-results" bind:this={results} role="group" aria-label={$_('reaction_emoji.matches_aria')}>
 				{#each visible as emoji (emoji.id)}
 					<button type="button" data-emoji-option aria-pressed={value === emoji.id} onclick={() => select(emoji.id)} onkeydown={handleKeydown}>
-						<img src={shownUrl(emoji.url)} alt="" width="22" height="22" loading="lazy" decoding="async" />
+						<EmojiPicture {emoji} />
 						<span>{getReactionEmojiLabel(emoji)}</span>
 					</button>
 				{:else}
@@ -116,6 +116,7 @@
 </div>
 
 <style>
+	.reaction-emoji-select { --picture-size: 20px; }
 	.reaction-emoji-select {
 		display: flex;
 		flex-direction: column;
@@ -132,10 +133,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	img {
-		flex: none;
-		object-fit: contain;
 	}
 
 	.reaction-emoji-picker {

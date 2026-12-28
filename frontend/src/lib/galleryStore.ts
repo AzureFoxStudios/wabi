@@ -11,6 +11,7 @@ import {
 	listMediaAlbumItems,
 	createMediaAlbum,
 	addMediaAlbumItem,
+	setMediaAlbumItemSpoiler,
 	type MediaAlbum,
 	type MediaAlbumItem
 } from '$lib/api';
@@ -27,6 +28,12 @@ export interface GalleryItem {
 	uploadedBy: number;
 	uploadedAt: number;
 	creator: User | null;
+	/** Shown covered until somebody opens it. */
+	spoiler: boolean;
+	/** Where the server keeps it, and who may cover it besides whoever uploaded it. */
+	itemId: number;
+	addedBy: number | null;
+	albumOwner: number;
 }
 
 export interface GalleryCreator {
@@ -301,7 +308,11 @@ export function createGalleryWorkspace() {
 			caption: raw.caption,
 			uploadedBy: raw.uploadedBy,
 			uploadedAt: raw.uploadedAt,
-			creator: null
+			creator: null,
+			spoiler: raw.spoiler,
+			itemId: raw.id,
+			addedBy: raw.addedBy,
+			albumOwner: album.createdBy
 		};
 	}
 
@@ -451,7 +462,8 @@ export function createGalleryWorkspace() {
 	async function uploadGalleryImages(
 		channelId: string,
 		files: File[],
-		channelName?: string
+		channelName?: string,
+		spoiler = false
 	): Promise<GalleryUploadResult> {
 		const result: GalleryUploadResult = { uploaded: 0, errors: [], perFileErrors: [] };
 		if (disposed) {
@@ -545,7 +557,8 @@ export function createGalleryWorkspace() {
 						attachmentUrl: uploaded.fileUrl,
 						attachmentName: uploaded.fileName,
 						attachmentSize: uploaded.fileSize,
-						attachmentMime: resolveGalleryMime(file)
+						attachmentMime: resolveGalleryMime(file),
+						...(spoiler ? { spoiler } : {})
 					});
 					result.uploaded++;
 				} catch (error) {
@@ -565,6 +578,17 @@ export function createGalleryWorkspace() {
 		return result;
 	}
 
+	/** Cover a work as a spoiler, or uncover it, for everybody. Throws what the server says against it. */
+	async function setSpoiler(work: GalleryItem, spoiler: boolean): Promise<void> {
+		const token = getAuthToken();
+		const channelId = get(galleryChannelId);
+		if (!token || !channelId) return;
+		const isCurrent = capture(channelId);
+		const saved = await setMediaAlbumItemSpoiler(token, work.albumId, work.itemId, spoiler);
+		if (!isCurrent()) return;
+		galleryItems.update((items) => items.map((item) => (item.id === work.id ? { ...item, spoiler: saved.spoiler } : item)));
+	}
+
 	return {
 		galleryItemsStore,
 		galleryCreatorsStore,
@@ -575,6 +599,7 @@ export function createGalleryWorkspace() {
 		loadGallery,
 		refresh,
 		uploadGalleryImages,
+		setSpoiler,
 		refreshCreators,
 		dispose
 	};
