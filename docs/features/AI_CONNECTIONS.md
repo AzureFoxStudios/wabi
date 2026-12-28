@@ -22,7 +22,7 @@ To end one, take the Project away from its AI under **Rooms a bot may use** in S
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
 
-**Taking up work** (candidate since 28 December 2026, not in `main`). Both kinds of invite also have thirteen
+**Taking up work** (in `main` since 28 December 2026). Both kinds of invite also have fifteen
 tools for work that others began. `catch_up` tells what moved since a moment the AI names. `next_cards` lists the
 cards it could start now and leaves out those that wait for others, are blocked, need a decision or are held by
 somebody else. `wait_on_card` says that one card needs another finished first. `list_decisions` marks what is
@@ -95,7 +95,7 @@ the switch are new since 25 December 2026 and live since 26 December.
 
 ### Posting announcements
 
-Built on 28 December 2026 on the branch `feature/ai-announcements`. Not in `main`, not live.
+In `main` since 28 December 2026.
 
 In an announcement channel only staff post, and an AI is refused. The owner or an admin can pick an AI that may:
 

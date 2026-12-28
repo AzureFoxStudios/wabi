@@ -1,6 +1,6 @@
 # Community blueprints
 
-**Status (2026-12-25):** on the branch `claude/community-blueprints` only. Not in `main`, not live. The automated tests pass; nobody has looked at its screens in a browser or on a phone yet, and there was no human review.
+**Status (2026-12-25):** in `main` since 28 December 2026. The automated tests pass; nobody has looked at its screens in a browser or on a phone yet, and there was no human review.
 
 A blueprint is a written plan of a community: its folders, rooms, roles and who may open what. A form in the app, a file or any AI writes it. Wabi checks it, shows the owner what it would make, and builds it after the owner agrees. The same path serves a school, a company or a club; the code knows none of them.
 
