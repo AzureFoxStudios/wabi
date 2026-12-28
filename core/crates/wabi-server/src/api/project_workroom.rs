@@ -21,6 +21,7 @@ use super::{
     project_tasks::{require_project, require_unblocked_for_bot},
 };
 use crate::{
+    ai_spaces::is_hidden,
     adapter::project_handovers::{Answer, HandoverWriteError, NewHandover},
     auth_extractor::AuthUser,
     bot_surface_limits::admit_write,
@@ -60,8 +61,9 @@ fn write_error(error: HandoverWriteError) -> AppError {
 pub(super) async fn workroom(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>) -> Result<Json<Value>> {
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(&state).await?;
-    channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let room = channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     require_project(&state, &channel_id).await?;
+    let cutoff = channel_access::history_cutoff(&state, &auth, &room).await?;
     let now = now();
     let tasks = state.wdb.list_project_tasks(&channel_id)?;
     let title = |id: &str| tasks.iter().find(|task| task.task_id == id).map(|task| task.title.clone());
@@ -69,7 +71,7 @@ pub(super) async fn workroom(State(state): State<Arc<AppState>>, auth: AuthUser,
     // Somebody who left the Project is not in its workroom, whatever they said before.
     let mut heard = vec![];
     for row in state.project_presence.list(&channel_id, now) {
-        if channel_access::require_access(&state, row.user_id, &channel_id).await.is_ok() {
+        if !is_hidden(cutoff, row.since_micros) && channel_access::require_access(&state, row.user_id, &channel_id).await.is_ok() {
             heard.push(row);
         }
     }
@@ -94,7 +96,7 @@ pub(super) async fn workroom(State(state): State<Arc<AppState>>, auth: AuthUser,
 
     let mut offers = vec![];
     let mut answered = vec![];
-    for row in state.wdb.list_project_handovers(&channel_id)? {
+    for row in state.wdb.list_project_handovers(&channel_id)?.into_iter().filter(|row| !is_hidden(cutoff, row.created_at_micros)) {
         let open = row.state == HandoverState::Offered;
         if open && !state.wdb.still_holds(&row)? {
             continue;
@@ -269,10 +271,14 @@ where
     Done: std::future::Future<Output = Result<ProjectHandoverRecord>> + Send + 'static,
 {
     let authorization = channel_access::admit_mutation(&state, &auth).await?;
-    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let (log_state, caller, room, this) = (state.clone(), auth.clone(), channel_id.clone(), id.clone());
     bot_work_log::run(&log_state, &caller, authorization, &room, event, Target::Known("handover", id), async move {
-        channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+        let room = channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
         require_project(&state, &channel_id).await?;
+        let cutoff = channel_access::history_cutoff(&state, &auth, &room).await?;
+        if state.wdb.list_project_handovers(&channel_id)?.iter().any(|row| row.handover_id == this && is_hidden(cutoff, row.created_at_micros)) {
+            return Err(write_error(HandoverWriteError::NotFound));
+        }
         admit_write(&state, &auth, &channel_id).await?;
         Ok(Json(json!(work(state, auth, channel_id).await?)))
     })

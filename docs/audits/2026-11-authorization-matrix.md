@@ -276,13 +276,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/preview.rs:1127` | API | `(root-level)` | `/loop` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/api/privacy.rs:56` | API | `/privacy` | `/` | GET | `summary` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/privacy.rs:57` | API | `/privacy` | `/channels/{channel_id}` | GET | `channel_summary` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/project_briefing.rs:41` | API | `(nested)` | `/{channel_id}/briefing` | GET | `briefing` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_briefing.rs:42` | API | `(nested)` | `/{channel_id}/briefing` | GET | `briefing` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_decisions.rs:28` | API | `(nested)` | `/{channel_id}/decisions` | GET/POST | `list_decisions, create_decision` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_decisions.rs:29` | API | `(nested)` | `/{channel_id}/decisions/{decision_id}/review` | POST | `review_decision` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/project_reviews.rs:32` | API | `(nested)` | `/{channel_id}/reviews` | GET/POST | `list_reviews, ask_review` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/project_reviews.rs:33` | API | `(nested)` | `/{channel_id}/reviews/{review_id}` | PUT | `renew_review` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/project_reviews.rs:34` | API | `(nested)` | `/{channel_id}/reviews/{review_id}/verdicts` | POST | `judge_review` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/project_reviews.rs:35` | API | `(nested)` | `/{channel_id}/reviews/{review_id}/withdraw` | POST | `withdraw_review` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/project_reviews.rs:33` | API | `(nested)` | `/{channel_id}/reviews` | GET/POST | `list_reviews, ask_review` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_reviews.rs:34` | API | `(nested)` | `/{channel_id}/reviews/{review_id}` | PUT | `renew_review` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/project_reviews.rs:35` | API | `(nested)` | `/{channel_id}/reviews/{review_id}/verdicts` | POST | `judge_review` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/project_reviews.rs:36` | API | `(nested)` | `/{channel_id}/reviews/{review_id}/withdraw` | POST | `withdraw_review` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/project_runs.rs:26` | API | `(nested)` | `/{channel_id}/workers` | GET/POST | `workers, register_worker` | AuthUser bearer, channel_access module, owner |
 | `core/crates/wabi-server/src/api/project_runs.rs:30` | API | `(nested)` | `/{channel_id}/workers/{worker_id}/heartbeat` | POST | `worker_heartbeat` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/project_runs.rs:34` | API | `(nested)` | `/{channel_id}/workers/{worker_id}` | DELETE | `disable_worker` | AuthUser bearer, channel_access module, owner |
@@ -295,10 +295,10 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/project_tasks.rs:36` | API | `/projects` | `/{channel_id}/tasks/{task_id}` | GET/PUT | `get_task, update_task` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_tasks.rs:40` | API | `/projects` | `/{channel_id}/history` | GET | `history` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_tasks.rs:41` | API | `/projects` | `/{channel_id}/members` | GET | `list_members` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/project_workroom.rs:40` | API | `(nested)` | `/{channel_id}/workroom` | GET | `workroom` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/project_workroom.rs:41` | API | `(nested)` | `/{channel_id}/workroom/me` | POST/DELETE | `check_in, check_out` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/project_workroom.rs:42` | API | `(nested)` | `/{channel_id}/handovers` | POST | `offer` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/project_workroom.rs:43` | API | `(nested)` | `/{channel_id}/handovers/{handover_id}/answer` | POST | `answer` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/project_workroom.rs:41` | API | `(nested)` | `/{channel_id}/workroom` | GET | `workroom` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_workroom.rs:42` | API | `(nested)` | `/{channel_id}/workroom/me` | POST/DELETE | `check_in, check_out` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/project_workroom.rs:43` | API | `(nested)` | `/{channel_id}/handovers` | POST | `offer` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/project_workroom.rs:44` | API | `(nested)` | `/{channel_id}/handovers/{handover_id}/answer` | POST | `answer` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/public.rs:14` | API | `/public` | `/build-info` | GET | `get_build_info` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/public.rs:15` | API | `/public` | `/launch-page` | GET | `get_launch_page` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/public.rs:16` | API | `/public` | `/frontend-app-metadata` | GET | `get_frontend_metadata` | AuthUser bearer |

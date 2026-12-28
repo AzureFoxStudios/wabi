@@ -14,6 +14,7 @@ use wabidb::projections::project_reviews::{LorePlace, ProjectReviewRecord, Revie
 
 use super::{project_decisions::{linked, text}, project_tasks::require_project};
 use crate::{
+    ai_spaces::is_hidden,
     adapter::project_reviews::{ReviewWork, ReviewWriteError},
     auth_extractor::AuthUser,
     bot_surface_limits::admit_write,
@@ -48,9 +49,12 @@ fn write_error(error: ReviewWriteError) -> AppError {
 pub(super) async fn list_reviews(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>) -> Result<Json<Value>> {
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(&state).await?;
-    channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let room = channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     require_project(&state, &channel_id).await?;
-    let reviews = state.wdb.list_project_reviews(&channel_id)?;
+    // What people looked at while this was a human space stays hidden from an AI account.
+    let cutoff = channel_access::history_cutoff(&state, &auth, &room).await?;
+    let mut reviews = state.wdb.list_project_reviews(&channel_id)?;
+    reviews.retain(|row| !is_hidden(cutoff, row.created_at_micros));
     if auth.is_guest {
         let mut people = vec![];
         for row in &reviews {
@@ -199,10 +203,14 @@ where
     Done: std::future::Future<Output = Result<ProjectReviewRecord>> + Send + 'static,
 {
     let authorization = channel_access::admit_mutation(&state, &auth).await?;
-    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let (log_state, caller, room, this) = (state.clone(), auth.clone(), channel_id.clone(), id.clone());
     bot_work_log::run(&log_state, &caller, authorization, &room, event, Target::Known("review", id), async move {
-        channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+        let room = channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
         require_project(&state, &channel_id).await?;
+        let cutoff = channel_access::history_cutoff(&state, &auth, &room).await?;
+        if state.wdb.get_project_review(&channel_id, &this)?.is_some_and(|row| is_hidden(cutoff, row.created_at_micros)) {
+            return Err(write_error(ReviewWriteError::NotFound));
+        }
         admit_write(&state, &auth, &channel_id).await?;
         Ok(Json(json!(work(state, auth, channel_id).await?)))
     })

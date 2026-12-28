@@ -401,3 +401,35 @@ async fn a_card_changes_hands_only_when_somebody_takes_it() {
     let w = w.restart().await;
     assert_eq!(read(&w, &w.person(w.hana), &plant).await["assigneeUserId"], json!(w.milo));
 }
+
+#[tokio::test]
+async fn what_people_wrote_while_the_room_was_theirs_alone_stays_hidden_from_an_ai() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let hana = w.person(w.hana);
+    let space = |mode: &'static str| {
+        let (w, owner, path) = (&w, w.person(w.owner), format!("/server-center/ai-spaces/{}", w.project));
+        async move { w.call(Method::PUT, &path, &owner, json!({"mode": mode})).await }
+    };
+    let (status, said) = space("human").await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(decide(&w, &hana, json!({"question": "BEFORE", "approve": true})).await.0, 200);
+    assert_eq!(w.call(Method::POST, &format!("/forum/{}/threads", w.project), &hana, json!({"title": "BEFORE", "body": "x"})).await.0, 200);
+    assert_eq!(w.call(Method::POST, &format!("/wiki/{}/pages", w.project), &hana, json!({"title": "BEFORE", "body": "x"})).await.0, 200);
+    let (_, plan) = ask_review(&w, &hana, json!({"title": "BEFORE"})).await;
+    let dig = card(&w, &hana, "Dig", json!({})).await;
+    let (_, gift) = offer(&w, &hana, &dig, json!({"left": "BEFORE"})).await;
+    for path in ["briefing", "decisions", "reviews", "workroom"] {
+        assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.project), &bot.key, Value::Null).await.0, 200);
+    }
+    assert_eq!(space("ai").await.0, 200);
+    assert_eq!(decide(&w, &hana, json!({"question": "AFTER", "approve": true})).await.0, 200);
+    let (all, listed) = (briefing(&w, &bot.key, 0).await, decisions(&w, &bot.key).await);
+    let (_, reviews) = w.call(Method::GET, &format!("/projects/{}/reviews", w.project), &bot.key, Value::Null).await;
+    let seen = format!("{all}{}{reviews}{}", json!(listed), workroom(&w, &bot.key).await);
+    assert_eq!(say(&w, &bot.key, &plan, "comment", "Hello").await.0, 404);
+    assert_eq!(answer(&w, &bot.key, &gift, "accept").await.0, 404);
+    assert!(seen.contains("AFTER") && !seen.contains("BEFORE"), "{seen}");
+    assert_eq!(decisions(&w, &hana).await.len(), 2);
+    assert_eq!(briefing(&w, &hana, 0).await["threads"]["total"], 1);
+}

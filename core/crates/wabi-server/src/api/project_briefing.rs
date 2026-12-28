@@ -27,6 +27,7 @@ use wabidb::{
 
 use super::project_tasks::require_project;
 use crate::{
+    ai_spaces::is_hidden,
     auth_extractor::AuthUser,
     channel_access,
     error::{AppError, Result},
@@ -263,7 +264,9 @@ pub(super) async fn briefing(
 ) -> Result<Json<Value>> {
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(&state).await?;
-    channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let room = channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    // What people wrote while this was a human space stays hidden from an AI account.
+    let cutoff = channel_access::history_cutoff(&state, &auth, &room).await?;
     require_project(&state, &channel_id).await?;
     let now = chrono::Utc::now().timestamp_micros();
     let since = query.since_micros.unwrap_or(now - DAY_MICROS);
@@ -300,9 +303,11 @@ pub(super) async fn briefing(
     working.sort_by_key(|task| std::cmp::Reverse(task.updated_at_micros));
     let (ready, held_up) = next_cards(&tasks, me);
 
-    let decisions = state.wdb.list_project_decisions(&channel_id)?;
+    let mut decisions = state.wdb.list_project_decisions(&channel_id)?;
+    decisions.retain(|row| !is_hidden(cutoff, row.created_at_micros));
     let of = |wanted: &dyn Fn(&ProjectDecisionRecord) -> bool| part(decisions.iter().filter(|row| wanted(row)).map(|row| json!(row)).collect());
-    let reviews = state.wdb.list_project_reviews(&channel_id)?;
+    let mut reviews = state.wdb.list_project_reviews(&channel_id)?;
+    reviews.retain(|row| !is_hidden(cutoff, row.created_at_micros));
     let of_reviews = |wanted: &dyn Fn(&ProjectReviewRecord) -> bool| {
         part(
             reviews
@@ -318,13 +323,13 @@ pub(super) async fn briefing(
                 .collect(),
         )
     };
-    let mut pages: Vec<_> = state.wdb.list_wiki_pages(&channel_id).await?.into_iter().filter(|page| !page.is_deleted && page.updated_at_micros > since).collect();
+    let mut pages: Vec<_> = state.wdb.list_wiki_pages(&channel_id).await?.into_iter().filter(|page| !page.is_deleted && page.updated_at_micros > since && !is_hidden(cutoff, page.created_at_micros)).collect();
     pages.sort_by_key(|page| std::cmp::Reverse(page.updated_at_micros));
     let pages = pages
         .into_iter()
         .map(|page| json!({"pageId": page.page_id, "title": page.title, "isNew": page.created_at_micros > since, "updatedAtMicros": page.updated_at_micros}))
         .collect();
-    let threads = threads(&state, &channel_id, since).await?;
+    let threads = threads(&state, &channel_id, since, cutoff).await?;
 
     let out = json!({
         "sinceMicros": since,
@@ -349,9 +354,12 @@ pub(super) async fn briefing(
 }
 
 /// Threads with something new, the latest first.
-async fn threads(state: &AppState, channel_id: &str, since: i64) -> Result<Vec<Value>> {
+async fn threads(state: &AppState, channel_id: &str, since: i64, cutoff: Option<i64>) -> Result<Vec<Value>> {
     let mut rows = vec![];
     for thread in state.wdb.list_forum_threads(channel_id).await? {
+        if is_hidden(cutoff, thread.created_at_micros) {
+            continue;
+        }
         let posts = state.wdb.list_forum_posts(channel_id, &thread.thread_id).await?;
         let new: Vec<_> = posts.iter().filter(|post| post.created_at_micros > since).collect();
         let Some(last) = new.iter().map(|post| post.created_at_micros).max() else { continue };
