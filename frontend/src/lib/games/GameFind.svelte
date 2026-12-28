@@ -30,45 +30,51 @@
 	let words = $state(''), open = $state(false), active = $state(0);
 	let found = $state.raw<LibraryGame[]>([]);
 	let phase = $state<'idle' | 'looking' | 'ready' | 'failed' | 'off'>('idle');
+	let slow = $state(false);
 	/** Enter came before the answer: it counts once the answer is here. */
 	let entered = false;
 	let field = $state<HTMLInputElement | null>(null), list = $state<HTMLUListElement | null>(null);
 
-	/** The words themselves are the last resort, so they come only when Steam had its say. */
-	const alone = $derived(typed && phase !== 'looking' && (!store || [...words.trim()].length > 1));
+	/** The words themselves are the last resort: they come when Steam had its say, or takes too long to have it. */
+	const alone = $derived(typed && (phase !== 'looking' || slow) && (!store || [...words.trim()].length > 1));
 	const rows = $derived(findRows(words, library, found, taken).filter((row) => alone || row.from !== 'typed'));
 	const pickable = $derived(rows.filter((row) => !row.taken));
 
-	let timer: ReturnType<typeof setTimeout> | undefined, ticket = 0;
-	onDestroy(() => { clearTimeout(timer); ticket++; });
+	let timer: ReturnType<typeof setTimeout> | undefined, patience: ReturnType<typeof setTimeout> | undefined, ticket = 0;
+	function stop() { clearTimeout(timer); clearTimeout(patience); slow = false; ticket++; }
+	onDestroy(stop);
 
 	function look() {
-		clearTimeout(timer);
-		const mine = ++ticket, asked = words.trim();
+		stop();
+		const mine = ticket, asked = words.trim();
 		active = 0; entered = false;
 		if (!store || [...asked].length < 2) { found = []; phase = 'idle'; return; }
 		phase = 'looking';
+		patience = setTimeout(() => { slow = true; found = []; }, 1500);
 		timer = setTimeout(async () => {
 			let answer: { enabled: boolean; games: LibraryGame[]; failed?: boolean } | null = null;
 			try { answer = await client.request(`/games/search?q=${encodeURIComponent([...asked].slice(0, 60).join(''))}`); } catch { /* said below */ }
 			if (mine !== ticket) return;
+			clearTimeout(patience);
 			found = (answer?.games ?? []).filter((game) => typeof game?.title === 'string' && /^steam:\d+$/.test(game.key));
 			phase = !answer || answer.failed ? 'failed' : answer.enabled ? 'ready' : 'off';
-			if (entered) enter();
+			if (entered) enter(true);
 		}, 250);
 	}
 	function pick(row: FoundGame | undefined) {
 		if (!row || row.taken) return;
 		words = ''; found = []; phase = 'idle'; open = false; entered = false;
-		clearTimeout(timer); ticket++;
+		stop();
 		onpick(row);
 		field?.focus();
 	}
-	/** The words alone are never picked while Steam may still know the game. */
-	function enter() {
+	/** `late`: pressed before the answer came. That never picks the words alone, which were not on offer then. */
+	function enter(late = false) {
 		const row = pickable[active];
-		if (phase === 'looking' && row?.from !== 'library') { entered = true; return; }
-		if (entered && row?.from === 'typed') { entered = false; return; }
+		entered = false;
+		// Rows from Steam that are up while it is still looking belong to the words before.
+		if (phase === 'looking' && (!row || row.from === 'steam')) { entered = true; return; }
+		if (late && row?.from === 'typed') return;
 		pick(row);
 	}
 	function onkeydown(event: KeyboardEvent) {
@@ -83,7 +89,7 @@
 			event.preventDefault();
 			event.stopPropagation();
 			words = ''; found = []; phase = 'idle'; open = false;
-			clearTimeout(timer); ticket++;
+			stop();
 		}
 	}
 	$effect(() => { if (open && rows.length) list?.scrollIntoView({ block: 'nearest' }); });

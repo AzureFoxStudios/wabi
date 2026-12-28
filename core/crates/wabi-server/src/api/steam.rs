@@ -19,7 +19,7 @@ const FLOW_TTL: Duration = Duration::from_secs(600);
 pub type SharedHttpClient = Arc<reqwest::Client>;
 pub fn shared_http_client() -> SharedHttpClient {
     Arc::new(reqwest::Client::builder().https_only(true)
-        .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(12))
         .build().expect("Steam HTTPS client configuration"))
 }
 /// Steam is compiled in; this resolves the runtime switch (env → persisted → off).

@@ -4,11 +4,15 @@
 // Run from frontend, after a static build: node scripts/profile-games-browser-smoke.mjs
 // WABI_PROFILE_SHOTS=<folder> keeps pictures of the screen there.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { emptyServer } from './disposable-server.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
-const { origin, stop } = await emptyServer();
+// WABI_PROFILE_GAMES=off runs with the search switched off, =away with a Steam that cannot be reached:
+// then a game must go on by its name alone, without a long wait.
+const without = process.env.WABI_PROFILE_GAMES;
+const { origin, stop } = await emptyServer({ env: without === 'off' ? { WABI_GAME_SEARCH_ENABLED: '0' } : without === 'away' ? { HTTPS_PROXY: 'http://10.255.255.1:9' } : {} });
 async function call(path, method = 'GET', body, person) {
 	const response = await fetch(`${origin}/api${path}`, {
 		method, headers: { 'Content-Type': 'application/json', ...(person ? { Authorization: `Bearer ${person.accessToken}` } : {}) },
@@ -70,6 +74,26 @@ try {
 	await press(mine, 'Start empty');
 	await mine.locator('.pp-add__kinds button').filter({ hasText: 'Favorite games' }).click();
 	const find = block(mine, 'games').getByRole('combobox');
+	if (without) {
+		for (const name of ['Balatro', 'Hades', 'Celeste']) {
+			const from = Date.now();
+			await find.fill(name);
+			await block(mine, 'games').getByRole('option').filter({ hasText: `Add “${name}”` }).waitFor();
+			await find.press('Enter');
+			await block(mine, 'games').locator('.pp-cover__title').filter({ hasText: name }).waitFor();
+			console.log(`${name} by its name alone: ${Date.now() - from} ms`);
+			assert.ok(Date.now() - from < 2500, 'no long wait');
+		}
+		await picture(mine, `without-${without}`);
+		await press(mine, 'Save page');
+		await saved(mine);
+		assert.deepEqual((await boardOf(maker)).entries.map(({ title }) => title), ['Balatro', 'Hades', 'Celeste']);
+		assert.deepEqual(errors, []);
+		await browser.close();
+		await stop();
+		console.log(`Profile games without the search (${without}): adding by name works.`);
+		process.exit(0);
+	}
 	await find.fill('balatro');
 	await onSteam(block(mine, 'games')).waitFor();
 	await mine.waitForTimeout(600);
@@ -132,6 +156,32 @@ try {
 	await games.getByRole('button', { name: 'Save changes' }).click();
 	await games.locator('.save').waitFor({ state: 'hidden' });
 	assert.equal((await boardOf(maker)).entries.find(({ title }) => title === 'Hades')?.visibility, 'private');
+
+	// Connecting Steam: one click opens Steam in a tab, and the window finishes by itself. Steam and the three
+	// answers around it are stand-ins; the last page is the server's own, with its script and its policy.
+	const joining = await signedIn(maker), steps = [];
+	const source = await readFile(new URL('../../core/crates/wabi-server/src/api/steam.rs', import.meta.url), 'utf8');
+	const last = source.slice(source.indexOf('fn callback_page')).match(/format!\("([^]*?)<\/html>"\)/)[1].replace(/\\\n\s*/g, '').replaceAll('{{', '\u0001').replaceAll('}}', '\u0002')
+		.replaceAll('{steam_id}', '76561197960435530').replaceAll('{ticket}', 'a'.repeat(64)).replaceAll('{receipt}', 'b'.repeat(64)).replaceAll('{once}', 'c'.repeat(64)).replaceAll('\u0001', '{').replaceAll('\u0002', '}');
+	const policy = source.match(/format!\("(default-src 'none';[^"]*)"\)/)[1].replace('{once}', 'c'.repeat(64));
+	const around = joining.context();
+	await around.route('**/api/steam/capabilities', route => route.fulfill({ json: { enabled: true, linking: true, library: false, search: true, achievements: false, badgesBlock: true, liveActivity: false, sessionJoining: false } }));
+	await around.route('**/api/steam/link/start', route => route.fulfill({ json: { ticket: 'a'.repeat(64), proof: 'd'.repeat(64), authorizeUrl: 'https://steamcommunity.com/openid/login?x=1', expiresIn: 600 } }));
+	await around.route('https://steamcommunity.com/**', route => { steps.push('steam'); return route.fulfill({ contentType: 'text/html', body: `<script>location.replace('${origin}/api/steam/link/callback?ticket=${'a'.repeat(64)}')</script>` }); });
+	await around.route('**/api/steam/link/callback**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', headers: { 'content-security-policy': policy }, body: last }));
+	await around.route('**/api/steam/link/complete', async route => {
+		steps.push(route.request().postDataJSON());
+		const now = await boardOf(maker);
+		await route.fulfill({ json: { revision: now.revision, entries: now.entries, showSteamLink: false, steamId: '76561197960435530' } });
+	});
+	await joining.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'games' } })));
+	await joining.getByRole('button', { name: 'Open Steam' }).click();
+	const [tab] = await Promise.all([around.waitForEvent('page'), joining.locator('.games button.steam').click()]);
+	await joining.locator('.games').getByText('Steam connected').first().waitFor();
+	await tab.getByText('You can close this tab.').waitFor();
+	assert.deepEqual(steps, ['steam', { ticket: 'a'.repeat(64), proof: 'd'.repeat(64), receipt: 'b'.repeat(64) }]);
+	await picture(joining, 'steam-connected');
+	elsewhere.length = 0;
 
 	// With Steam connected: suggestions by play time, and achievements. The answers are made up here.
 	const library = [['steam:646570', 'Slay the Spire', 48000], ['steam:1145360', 'Hades', 9120], ['steam:367520', 'Hollow Knight', 4300], ['steam:105600', 'Terraria', 90]].map(([key, title, minutes]) => ({ key, title, minutes }));

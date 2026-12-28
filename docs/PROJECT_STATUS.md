@@ -476,10 +476,13 @@ favorite games, pictures, links and more). Games come from the person's own game
 a Join button that types a message into the direct chat. Nobody else's playtime and no "playing now" is shown, and
 Steam is not asked when somebody looks. Staff can take a page down. See [profile pages](features/PROFILE_DESIGNS.md#profile-pages).
 
-Games are picked on the page while it is edited, and in the Games window, by typing a name: the server looks it up in
-Steam's store and keeps the cover. With Steam connected the editor suggests what its owner plays the most, and a Badges
-block shows this server's badges and the achievements they picked. Valve does not document the store methods, so the
-search can stop working without notice; a game can still be added by its name.
+**Not in `main` and not live yet**, on branch `feature/profile-games`: games are picked on the page while it is edited,
+and in the Games window, by typing a name. The server looks it up in Steam's store and keeps the cover. With Steam
+connected the editor suggests what its owner plays the most, and a Badges block shows this server's badges and the
+achievements they picked. Valve does not document the store methods, so the search can stop working without notice; a
+game can still be added by its name. Checked in Chromium against a real server and Steam's real store, and with Steam
+switched off and out of reach. Not checked with a real Steam account: signing in (only with a stand-in for Steam), a
+library with play time, and saving an achievement.
 
 Checked in Chromium on Linux with demo content; the old monitor also in Firefox 162 and in WebKitGTK, the engine of
 the Linux desktop app, but not in the app itself. Profile pages were also run with

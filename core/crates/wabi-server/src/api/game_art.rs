@@ -53,6 +53,9 @@ const MAX_KEPT: u64 = 256 * 1024 * 1024;
 /// How long a search, and what the store said about a game, stands.
 const FRESH: Duration = Duration::from_secs(6 * 3600);
 const MAX_REMEMBERED: usize = 4000;
+/// A server without internet must not let every search wait for the same answer. After a connection that
+/// failed, nobody tries again for this long.
+const AWAY: Duration = Duration::from_secs(20);
 const RESULTS: usize = 8;
 /// "Adult Only Sexual Content" and "Frequent Nudity or Sexual Content" in Steam's list. Games with one of
 /// these are not offered and their covers not fetched; their names can still be typed in.
@@ -125,6 +128,8 @@ pub struct GameArt {
     memory: Mutex<Memory>,
     fetching: Semaphore,
     written: AtomicU32,
+    /// When Steam could not be reached last.
+    unreachable: std::sync::Mutex<Option<Instant>>,
     canned: std::sync::Mutex<Option<Canned>>,
 }
 
@@ -136,6 +141,7 @@ impl GameArt {
             memory: Mutex::default(),
             fetching: Semaphore::new(6),
             written: AtomicU32::new(0),
+            unreachable: std::sync::Mutex::default(),
             canned: std::sync::Mutex::default(),
         }
     }
@@ -158,7 +164,14 @@ impl GameArt {
             return canned.answers.iter().find(|(start, ..)| url.as_str().starts_with(start.as_str()))
                 .map(|(_, status, body)| (*status, body.clone()));
         }
-        let mut response = self.http.get(url).send().await.ok()?;
+        if self.unreachable.lock().unwrap().is_some_and(|at| at.elapsed() < AWAY) { return None; }
+        let mut response = match self.http.get(url).timeout(Duration::from_secs(6)).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                if error.is_connect() { *self.unreachable.lock().unwrap() = Some(Instant::now()); }
+                return None;
+            }
+        };
         let status = response.status().as_u16();
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.ok()? {
