@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (455 declarations; 408 under `api/`)
+## HTTP routes (459 declarations; 412 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -70,6 +70,10 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/ai_connect.rs:59` | API | `/ai-connections` | `/{id}/review` | POST | `review` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/ai_connect.rs:60` | API | `/ai-connections` | `/{id}/allow` | POST | `allow` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/ai_connect.rs:61` | API | `/ai-connections` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/ai_list.rs:43` | API | `(nested)` | `/` | GET | `list` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/ai_list.rs:44` | API | `(nested)` | `/rights` | POST | `set_rights` | AuthUser bearer, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/ai_list.rs:45` | API | `(nested)` | `/name` | POST | `rename` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/ai_list.rs:46` | API | `(nested)` | `/disconnect` | POST | `disconnect_ai` | AuthUser bearer, owner |
 | `core/crates/wabi-server/src/api/albums.rs:118` | API | `/albums` | `/` | GET/POST | `list_albums, create_album` | AuthUser bearer, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:119` | API | `/albums` | `/{id}` | GET/DELETE | `get_album, delete_album` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:120` | API | `/albums` | `/{id}/items` | GET/POST | `list_items, add_item` | AuthUser bearer, membership gate, gate |

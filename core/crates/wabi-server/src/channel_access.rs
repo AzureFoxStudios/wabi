@@ -668,6 +668,9 @@ const OTHER_CANNOT_TAKE_PART: &str = "An account this request needs cannot take 
 /// What a muted person is told. A mute has no end time.
 pub const MUTED_TEXT: &str = "You are muted in this channel. It has no end time: it lasts until an admin lifts it.";
 
+/// What a muted AI is told. The owner's "read only" for it is a mute: see `api/ai_list.rs`.
+pub const READ_ONLY_TEXT: &str = "You can read this room but not write in it: this AI is set to read only here.";
+
 /// Whether a mute stops this person from writing in this channel. Never the
 /// owner, and without asking, so a damaged record cannot lock them out.
 pub async fn mute_stops_writing(state: &AppState, channel_id: &str, user_id: i64) -> Result<bool> {
@@ -688,7 +691,8 @@ pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &s
         return Err(timeout.refusal());
     }
     if mute_stops_writing(state, channel_id, user_id).await? {
-        return Err(AppError::Restricted { code: "muted", message: MUTED_TEXT.into(), until: None });
+        let message = if state.bot_registry.is_bot(user_id as u64).await { READ_ONLY_TEXT } else { MUTED_TEXT };
+        return Err(AppError::Restricted { code: "muted", message: message.into(), until: None });
     }
     require_unrestricted_keeper(state, user_id, channel_id).await
 }

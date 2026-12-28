@@ -445,7 +445,7 @@ class StopTests(unittest.TestCase):
 class AnyServerTests(unittest.TestCase):
  def test_67_the_connector_names_no_particular_server(self):
   # It serves any Wabi: the server, Project and bot come only from the operator's own files.
-  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/admin/ServerAiPanel.svelte',*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
+  root=pathlib.Path(__file__).resolve().parents[3];files=[*(root/'frontend/src/lib/components/admin'/name for name in ('AiConnectForm.svelte','AiTable.svelte','AiSettings.svelte')),*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
   for folder in ('helpers/wabi-project/src','helpers/wabi-project/assets','helpers/wabi-project/service','helpers/wabi-project/scripts','integrations/wabi-project-plugin'):files+=[p for p in (root/folder).rglob('*') if p.is_file()]
   self.assertGreater(len(files),25);self.assertTrue({'wabi-project-mcp.test.mjs','wabi-project-plugin.test.mjs','contracts.py'}<={p.name for p in files})
   for p in files:
@@ -560,6 +560,7 @@ class WholeServerTests(unittest.TestCase):
   wabi=Wabi();m,mock=self.connector(wabi);row=lambda r:{'roomId':r['id'],'name':r['name'],'kind':r['kind']}
   self.assertEqual(m.call('list_rooms',{'limit':3}),{'botName':'helper','serverUrl':mock.url,'defaultRoomId':'project_one','items':[row(r) for r in ROOMS[:3]],'total':4,'nextOffset':3,'contentTrust':TRUST})
   self.assertEqual(m.call('list_rooms',{'offset':3})['items'],[row(ROOMS[3])]);self.assertEqual(used(mock),['GET /bot/rooms']*2);self.assertEqual(m.call('list_rooms',{'roomId':'project_one'}),'Unsupported argument: roomId')
+  wabi.rooms[1]['readOnly']=True;self.assertEqual([r.get('readOnly') for r in m.call('list_rooms')['items']],[None,True,None,None])
   wabi.rooms.pop(0);self.assertIsNone(m.call('list_rooms')['defaultRoomId']);m,_=self.connector(channel=None);self.assertIsNone(m.call('list_rooms')['defaultRoomId'])
  def test_72_every_tool_works_in_the_room_it_names_or_the_default_room(self):
   m,mock=self.connector()

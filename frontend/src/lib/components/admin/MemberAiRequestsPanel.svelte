@@ -1,17 +1,17 @@
 <script lang="ts">
 	/**
-	 * Server Center › AI: the owner answers members who ask for an AI of their own, and pauses or
-	 * retires the AIs they said yes to. What the list says and what an answer means is decided in
-	 * ownerAiRequests.ts; the server decides the rest. Only the owner sees this: it refuses admins.
+	 * Server Center › AI: the owner answers members who ask for an AI of their own. The AIs they said
+	 * yes to are in the table of AIs; they are here only while the server cannot read its file with
+	 * them, to pause or retire one all the same. What the list says and what an answer means is
+	 * decided in ownerAiRequests.ts. Only the owner sees this: the server refuses admins.
 	 */
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
-	import { requestStepupToken } from '$lib/api/stepup';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-	import { botRoomsRequest } from '$lib/botRoomsLink';
-	import { confirmAction, promptPassword } from '$lib/confirm';
-	import { asksPassword, decideOwnerAi, groupRequests, loadOwnerAiRequests, ownerAiRow, type OwnerAiAction, type OwnerAiList, type OwnerAiRow } from '$lib/ownerAiRequests';
+	import { listReader, onAiListNews } from '$lib/aiListNews';
+	import { askAndDecide } from '$lib/ownerAiDecision';
+	import { groupRequests, loadOwnerAiRequests, ownerAiRow, type OwnerAiAction, type OwnerAiList, type OwnerAiRow } from '$lib/ownerAiRequests';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
 
@@ -39,12 +39,6 @@
 	const asked = (row: OwnerAiRow) => row.memberUserId === me ? $_('member_ai.asked_you', { values: { date: date(row) } }) : $_('member_ai.asked', { values: { name: member(row), date: date(row) } });
 	const keptBy = (row: OwnerAiRow) => row.memberUserId === me ? $_('member_ai.kept_by_you') : $_('member_ai.kept_by', { values: { name: member(row) } });
 	const say = (key: string, row: OwnerAiRow) => $_(`member_ai.${key}`, { values: { ai: row.shownName, member: member(row) } });
-	function pauseState(row: OwnerAiRow): string {
-		if (row.switchedOff) return 'state_off';
-		if (!row.memberInGoodStanding) return 'state_stopped';
-		if (row.paused) return row.pausedByOther ? 'state_both' : 'state_you';
-		return row.pausedByOther ? 'state_keeper' : 'state_on';
-	}
 
 	/** The server, account and visit this work belongs to, taken before anything is awaited. */
 	function scope() {
@@ -52,19 +46,21 @@
 		return { server, here: () => before === realm && generation === authSessionGeneration(server) };
 	}
 
-	async function load(): Promise<void> {
+	/** `quiet`: nobody asked, so a failure leaves the list as it is. */
+	async function read(quiet: boolean): Promise<void> {
 		if (!isOwner) return;
 		const ticket = ++epoch, work = scope();
-		reading = true;
+		reading = !quiet;
 		await ensureFreshAccessToken(work.server).catch(() => undefined);
 		const token = getAuthToken(work.server);
 		const found: OwnerAiList = token ? await loadOwnerAiRequests({ server: work.server, token }) : { view: 'error' };
-		if (ticket !== epoch || !work.here()) return;
+		if (ticket !== epoch || !work.here() || (quiet && found.view === 'error')) return;
 		list = found;
 		reading = false;
 		if (found.view === 'ready') known = groupRequests(found.requests.map((request) => ownerAiRow(request, me))).kept;
 		else if (found.view !== 'unreadable') known = [];
 	}
+	const { now: load, hear } = listReader(read);
 	function clear(): void { epoch += 1; list = null; known = []; reading = false; saving = false; note = null; reasons = {}; }
 	/** The button keeps the focus, and the answer is also said when nothing changed. */
 	async function checkAgain(): Promise<void> {
@@ -74,59 +70,24 @@
 		if (list?.view === 'ready') note = { text: $_('member_ai.checked'), error: false };
 	}
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
+	onMount(() => onAiListNews(() => void hear()));
 	onMount(() => onAuthSessionCleared(clear));
 	onDestroy(clear);
-
-	const askPassword = (action: OwnerAiAction, row: OwnerAiRow, problem: string) => promptPassword({
-		title: say(`${action.kind}_title`, row),
-		body: [problem, action.kind === 'approve'
-			? $_(row.memberUserId === me ? 'member_ai.approve_body_you' : 'member_ai.approve_body', { values: { count: count(row), member: member(row) } })
-			: $_(row.pausedByOther ? 'member_ai.resume_body_other' : 'member_ai.resume_body')].filter(Boolean).join(' '),
-		label: $_('member_ai.password'), confirm: $_(`member_ai.${action.kind}_confirm`), cancel: $_('common.cancel')
-	});
 
 	async function decide(action: OwnerAiAction, row: OwnerAiRow): Promise<void> {
 		if (saving || !isOwner) return;
 		const work = scope();
 		note = null;
-		if (action.kind === 'deny' || action.kind === 'retire') {
-			const agreed = await confirmAction({
-				title: say(`${action.kind}_title`, row), body: $_(`member_ai.${action.kind}_body`),
-				confirm: $_(`member_ai.${action.kind}_confirm`), cancel: $_('common.cancel'), danger: true
-			});
-			if (!agreed || !work.here()) return;
-		}
-		let problem = '';
-		for (;;) {
-			let password: string | null = null;
-			if (asksPassword(action.kind)) {
-				password = await askPassword(action, row, problem);
-				if (!password || !work.here()) return;
-			}
-			saving = true;
-			await ensureFreshAccessToken(work.server).catch(() => undefined);
-			const token = getAuthToken(work.server);
-			if (!work.here()) return;
-			const answer = token
-				? await decideOwnerAi({ server: work.server, token }, action, password, { stepup: requestStepupToken })
-				: { outcome: 'failed' as const, key: 'member_ai.not_sent', reason: undefined };
-			password = null;
-			if (!work.here()) return;
-			if (answer.outcome === 'password') {
-				saving = false;
-				problem = answer.reason ?? $_(answer.key);
-				continue;
-			}
-			const text = answer.outcome === 'done'
-				? say(answer.note ? `${action.kind}_unsaved` : `done_${action.kind}`, row)
-				: $_(answer.key, { values: { reason: answer.reason ?? '' } });
-			// What the list says next is the server's word, also after a "no".
-			await load();
-			if (!work.here()) return;
-			saving = false;
-			note = { text, error: answer.outcome !== 'done' };
-			break;
-		}
+		const said = await askAndDecide(work, action, {
+			ai: row.shownName, member: member(row), pausedByOther: row.pausedByOther,
+			approveBody: $_(row.memberUserId === me ? 'member_ai.approve_body_you' : 'member_ai.approve_body', { values: { count: count(row), member: member(row) } })
+		}, (on) => (saving = on));
+		if (!said || !work.here()) return;
+		// What the list says next is the server's word, also after a "no".
+		await load();
+		if (!work.here()) return;
+		saving = false;
+		note = said;
 		await tick();
 		// The button that was pressed may be gone: keep the focus where the news is.
 		news?.focus();
@@ -194,27 +155,6 @@
 				</ul>
 			{:else}<p>{$_('member_ai.none_open')}</p>{/if}
 
-			<h4 id="{uid}-kept">{$_('member_ai.kept_title')}</h4>
-			{#if groups.kept.length}
-				<ul aria-labelledby="{uid}-kept">
-					{#each groups.kept as row (row.requestId)}
-						{@const bot = row.botUserId as number}
-						<li>
-							<strong><bdi>{row.shownName}</bdi></strong>
-							{@render marks(row)}
-							<p>{keptBy(row)}{#if row.computer}{' · '}{$_('member_ai.computer')}{/if} · <span class:is-paused={pauseState(row) !== 'state_on'}>{$_(`member_ai.${pauseState(row)}`)}</span></p>
-							<div class="choices">
-								{#if !row.switchedOff}
-								<button type="button" class="w-btn" aria-label={say(row.paused ? 'resume_name' : 'pause_name', row)} disabled={saving} onclick={() => void decide({ kind: row.paused ? 'resume' : 'pause', botUserId: bot }, row)}>{$_(row.paused ? 'member_ai.resume' : 'member_ai.pause')}</button>
-								<button type="button" class="w-btn" aria-label={say('rooms_name', row)} disabled={saving} onclick={() => botRoomsRequest.set({ id: bot, name: row.username })}>{$_('member_ai.rooms')}</button>
-								{/if}
-								<button type="button" class="w-btn w-btn--danger" aria-label={say('retire_name', row)} disabled={saving} onclick={() => void decide({ kind: 'retire', botUserId: bot }, row)}>{$_('member_ai.retire')}</button>
-							</div>
-						</li>
-					{/each}
-				</ul>
-			{:else}<p>{$_('member_ai.none_kept')}</p>{/if}
-
 			{#if groups.over.length}
 				<details>
 					<summary>{$_('member_ai.over_title', { values: { count: groups.over.length } })}</summary>
@@ -246,7 +186,6 @@
 	.news { outline: none; }
 	.news:not(:has(p)) { display: none; }
 	.is-error { color: var(--w-danger); }
-	.is-paused { color: var(--w-text); }
 	summary { width: fit-content; cursor: pointer; color: var(--w-mute); border-radius: var(--radius-inner); }
 	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	@media (max-width: 640px) {

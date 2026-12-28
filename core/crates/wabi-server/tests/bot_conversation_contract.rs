@@ -679,7 +679,7 @@ async fn asking_first_says_when_the_bot_is_timed_out_or_muted() {
     let blacklist = w.state.get_blacklist().await.unwrap();
     blacklist.restrict_channel(&w.room, w.one.id as i64, "test", Some(end)).await.unwrap();
     w.state.wdb.mute_user(&w.room, w.owner, w.two.id, i64::MAX).await.unwrap();
-    for (bot, why) in [(&w.one, "Bot is timed out in this channel"), (&w.two, "Bot is muted in this channel")] {
+    for (bot, why) in [(&w.one, "Bot is timed out in this channel"), (&w.two, wabi_server::channel_access::READ_ONLY_TEXT)] {
         let (status, said) = w.ask(&w.room, bot, &called).await;
         assert_eq!(status, StatusCode::OK, "{said}");
         assert_eq!(said["allowed"], json!(false));

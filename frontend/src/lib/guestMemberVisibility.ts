@@ -6,7 +6,8 @@
  * - `members-hidden` { dbUserIds }: people it no longer shares a room with;
  * - `people-named` { people }: just a name, for a reaction or post by somebody it shares no room with.
  *
- * Registered members never receive them. People who are only a name stay out of the People panel.
+ * Registered members receive only the first, for an AI that was connected. People who are only a name
+ * stay out of the lists of people. So does an AI that was disconnected: it only names what it wrote.
  */
 import type { User } from './socket-types';
 
@@ -46,14 +47,19 @@ export function hideMembers(users: User[], serverMembers: User[], payload: unkno
 	};
 }
 
+/** Somebody's account ended. An AI stays as a name, or its messages would look like a person's. */
+export function endMember(current: User[], dbUserId: number): User[] {
+	return current.flatMap((user) => (user.dbUserId !== dbUserId ? [user] : user.isBot ? [{ ...user, status: 'offline' as const, nameOnly: true }] : []));
+}
+
 export function nameMembers(current: User[], payload: unknown): User[] {
 	const known = new Set(current.map((user) => user.dbUserId));
 	const added: User[] = [];
 	for (const entry of entries(payload, 'people')) {
-		const { dbUserId, username } = (entry ?? {}) as { dbUserId?: unknown; username?: unknown };
+		const { dbUserId, username, isBot } = (entry ?? {}) as { dbUserId?: unknown; username?: unknown; isBot?: unknown };
 		if (typeof dbUserId !== 'number' || typeof username !== 'string' || !username || known.has(dbUserId)) continue;
 		known.add(dbUserId);
-		added.push({ id: `user-${dbUserId}`, dbUserId, username, color: '', status: 'offline', nameOnly: true });
+		added.push({ id: `user-${dbUserId}`, dbUserId, username, color: '', status: 'offline', nameOnly: true, ...(isBot === true && { isBot }) });
 	}
 	return added.length ? [...current, ...added] : current;
 }

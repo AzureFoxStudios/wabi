@@ -3,7 +3,8 @@
  * SocketManager class: Socket connection lifecycle and state management
  */
 
-import { hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
+import { aiListChanged } from './aiListNews';
+import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { landingRoom } from './channelTypes';
 import { selfInRoster } from './selfInRoster';
@@ -798,6 +799,7 @@ export class SocketManager {
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
+			aiListChanged();
 			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
 			const nextChannels = offered.filter(channel => channel.type !== 'group' || (realm && groupMembership.apply(channel, realm)));
 			if (realm) {
@@ -1527,15 +1529,25 @@ export class SocketManager {
 			));
 		});
 
-		// A guest's account ends with their visit; nobody stays behind in the lists.
+		// A guest's account ends with their visit, an AI's when it is disconnected; nobody stays behind in the lists.
 		on('user-deleted', (payload: { dbUserId?: number }) => {
 			if (!payload?.dbUserId) return;
-			const stays = (user: User) => user.dbUserId !== payload.dbUserId;
-			users.update((current) => current.filter(stays));
-			serverMembers.update((current) => current.filter(stays));
+			const { dbUserId } = payload;
+			users.update((current) => current.filter((user) => user.dbUserId !== dbUserId));
+			serverMembers.update((current) => endMember(current, dbUserId));
 		});
+		// The owner gave an AI another name.
+		on('user-renamed', (payload: { dbUserId?: number; username?: string }) => {
+			const { dbUserId, username } = payload ?? {};
+			if (!dbUserId || !username) return;
+			const named = (user: User) => (user.dbUserId === dbUserId ? { ...user, username } : user);
+			users.update((current) => current.map(named));
+			serverMembers.update((current) => current.map(named));
+		});
+		// To the owner: the table of AIs in Server Center reads differently now.
+		on('ai-list-changed', aiListChanged);
 
-		// Sent to guests only: who they started or stopped sharing a room with, and bare names.
+		// To guests: who they started or stopped sharing a room with, and bare names. To everybody: an AI that was connected.
 		on('members-visible', (payload: unknown) => {
 			serverMembers.update((current) => mergeVisibleMembers(current, payload));
 			users.update((current) => mergeVisibleMembers(current, { members: onlineSubset(payload) }));

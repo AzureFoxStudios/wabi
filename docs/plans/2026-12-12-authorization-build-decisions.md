@@ -576,7 +576,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): Only moderators and above post in Announcement channels. Members read and react, nothing else. Built so far: only a moderator, an admin or the owner can send or edit a message, start or reply to a forum thread, edit a forum post or promote a message to Lore there. Members, guests and bots are refused. The admins switch does not change it.
     - This replaces an earlier reading: The fifth reply added to the first answer: members read and react, nothing else.
   - Stands: Built: 8 tasks. The message part in round 8b2 (2d6d247, in `main` and live); every other way of writing, and the screens, at `3eb4dee`, 22 December; in `main` since 24 December, not live yet. No screen creates an Announcement channel yet.
-  - Changed: The owner made an exception on 28 December 2026: an AI that the owner or an admin picked for that channel writes chat posts there (branch `feature/ai-announcements`, not merged, not live). See [Posting announcements](../features/AI_CONNECTIONS.md#posting-announcements).
+  - Changed: The owner made an exception on 28 December 2026: an AI that the owner or an admin picked for that channel writes chat posts there (live since that day). See [Posting announcements](../features/AI_CONNECTIONS.md#posting-announcements).
 - **Question 25.** Who may send me direct file offers?
   - You said: "accepted friends"
   - Decided (your decision): A per-person setting: who may send me file offers. The choices are anybody, people I share a DM or group with, or nobody. The default is the agent's reading (next entry).

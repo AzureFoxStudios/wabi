@@ -578,6 +578,10 @@ async fn a_computer_rests_on_an_approval_and_there_is_one_for_each_member() {
     let (_, owners) = w.call(Method::GET, "/bot/member-ai/requests", &w.person(w.owner), Value::Null).await;
     let rows = owners["requests"].as_array().unwrap();
     assert_eq!(rows.iter().map(|row| (row["computer"].as_bool().unwrap(), row["keptByMember"].as_u64().unwrap())).collect::<Vec<_>>(), [(false, 1), (true, 1)]);
+    // The owner's table tells it apart from the AI.
+    let (_, table) = w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await;
+    let shown: std::collections::BTreeSet<_> = table["ais"].as_array().unwrap().iter().map(|row| (row["botUserId"].as_u64().unwrap(), row["kind"].as_str().unwrap(), row["computer"].as_bool().unwrap())).collect();
+    assert_eq!(shown, [(ai.id, "member", false), (bot.id, "member", true)].into());
     // Nobody else can sign in to it.
     let web = Web::of(&w);
     let id = one["id"].as_str().unwrap();
@@ -607,6 +611,20 @@ async fn a_computer_ends_with_the_last_approved_ai_and_with_its_member() {
     unban(&w, w.hana).await;
     assert_eq!(retire(&w, w.owner, &second).await.1["computerRetired"], true);
     assert!(web.tool(&program, "sync_computer", report(50)).await.is_err());
+    assert_eq!(w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await.1["ais"], json!([]), "both are gone from the table");
+}
+
+/// The owner sees it nowhere any more, so it may not be what lets a computer in.
+#[tokio::test]
+async fn a_computer_does_not_rest_on_an_ai_that_is_switched_off() {
+    let w = world().await;
+    let web = Web::of(&w);
+    let first = approved(&w, w.hana, "hana-claude", &[]).await;
+    assert_eq!(post(&w, &w.person(w.owner), "/bot/disable", None, json!({"botUserId": first.id})).await.0, 200);
+    assert_eq!(computer(&w, w.hana).await.0, 403);
+    let second = approved(&w, w.hana, "hana-codex", &[]).await;
+    computer_in(&w, &web, w.hana).await;
+    assert_eq!(retire(&w, w.owner, &second).await.1["computerRetired"], true);
 }
 
 #[tokio::test]
