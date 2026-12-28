@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 import { connected, socket } from '../socketConnectionState';
 import type { ProjectCard } from './sharedCards';
@@ -47,7 +47,7 @@ afterEach(() => {
 	asked.length = joined.length = saved.length = 0;
 	channels.set([]); personal.set(false); socket.set(null); connected.set(false); projectCardsShown.set(true);
 });
-process.on('exit', () => { globalThis.fetch = realFetch; });
+afterAll(() => { globalThis.fetch = realFetch; });
 const titles = () => get(projectTasks).map((task) => `${task.projectName}: ${task.title}`);
 
 test('my dated cards of every project I can open, beside my own tasks, without joining a project', async () => {
