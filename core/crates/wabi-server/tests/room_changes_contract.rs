@@ -108,11 +108,25 @@ impl Client {
     }
     /// The announcements up to the first one that names `room`, that one included.
     async fn changes_until(&mut self, room: &str) -> Vec<Value> {
+        self.until(EVENT, room).await.into_iter().filter(|event| event[0] == EVENT).collect()
+    }
+    /// Everything up to the first `name` about `room`, that one included.
+    async fn until(&mut self, name: &str, room: &str) -> Vec<Value> {
+        self.up_to(&format!("{name} for {room}"), |event| event[0] == name && event[1]["channelId"] == room).await
+    }
+    /// What a page does first. Only then is the device told what is meant for its account.
+    async fn open_the_page(&mut self) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!(["join", "test client"]))).await;
+        self.up_to("init", |event| event[0] == "init").await;
+    }
+    async fn up_to(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
         for _ in 0..40 {
-            if let Some(last) = self.events.iter().position(|event| event[0] == EVENT && event[1]["channelId"] == room) {
-                return self.events.drain(..=last).filter(|event| event[0] == EVENT).collect();
+            if let Some(last) = self.events.iter().position(&wanted) {
+                return self.events.drain(..=last).collect();
             }
-            let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+            let path = self.path();
+            let more = Self::transport(&self.app, Method::GET, &path, String::new());
+            let Ok(batch) = tokio::time::timeout(Duration::from_secs(4), more).await else { break };
             for packet in batch.split('\u{1e}') {
                 if let Some(payload) = packet.strip_prefix("42") {
                     self.events.push(serde_json::from_str(payload).unwrap());
@@ -121,7 +135,7 @@ impl Client {
                 }
             }
         }
-        panic!("no announcement for {room}: {:?}", self.events);
+        panic!("no {what}: {:?}", self.events);
     }
 }
 
@@ -289,6 +303,47 @@ impl World {
         self.change_the_square().await;
         assert_eq!(reader.changes_until(&self.square).await, [changed(&self.square, "forum")], "nothing was announced twice");
     }
+    /// An AI of the whole server, let into the four rooms, that the member signed in to.
+    async fn signed_in_ai(&self) -> Ai {
+        let w = self;
+        let made = w.proven("/api/ai-connections/server", json!({"app": "codex", "origin": ORIGIN})).await;
+        let id = made["id"].as_str().unwrap().to_owned();
+        w.let_bot_in(made["botUserId"].as_u64().unwrap()).await;
+
+        // The member presses Allow and the app signs in.
+        let app = w.done("", Method::POST, &format!("/mcp/{id}/register"), json!({
+            "client_name": "Codex", "redirect_uris": [BACK], "token_endpoint_auth_method": "none",
+        })).await;
+        let client = app["client_id"].as_str().unwrap();
+        let verifier = "v".repeat(43);
+        let allowed = w.done(&w.person(w.member), Method::POST, &format!("/api/ai-connections/{id}/allow"), json!({
+            "client_id": client, "redirect_uri": BACK, "response_type": "code", "state": "s",
+            "code_challenge": URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+            "code_challenge_method": "S256", "resource": format!("{ORIGIN}/mcp/{id}"),
+        })).await;
+        let back = reqwest::Url::parse(allowed["returnUrl"].as_str().unwrap()).unwrap();
+        let code = back.query_pairs().find(|(name, _)| name == "code").unwrap().1.into_owned();
+        let form = reqwest::Url::parse_with_params("http://x/", [
+            ("grant_type", "authorization_code"), ("client_id", client), ("code", code.as_str()), ("code_verifier", verifier.as_str()), ("redirect_uri", BACK),
+        ]).unwrap().query().unwrap().to_owned();
+        let (status, tokens) = w.send(Method::POST, &format!("/mcp/{id}/token"), "", None, "application/x-www-form-urlencoded", form).await;
+        assert_eq!(status, StatusCode::OK, "{tokens}");
+        let access = format!("Bearer {}", tokens["access_token"].as_str().unwrap());
+        Ai { id, bot: made["botUserId"].as_u64().unwrap(), access }
+    }
+    async fn tool(&self, ai: &Ai, name: &str, args: Value) -> Value {
+        let reply = self.done(&ai.access, Method::POST, &format!("/mcp/{}", ai.id), json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args},
+        })).await;
+        assert!(reply["result"]["isError"].is_null(), "{name}: {reply}");
+        serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+}
+
+struct Ai {
+    id: String,
+    bot: u64,
+    access: String,
 }
 
 #[tokio::test]
@@ -372,40 +427,8 @@ async fn a_reader_is_told_of_every_change_a_bot_makes() {
 #[tokio::test]
 async fn a_reader_is_told_of_every_change_an_ai_connection_makes() {
     let w = world().await;
-    let made = w.proven("/api/ai-connections/server", json!({"app": "codex", "origin": ORIGIN})).await;
-    let id = made["id"].as_str().unwrap().to_owned();
-    w.let_bot_in(made["botUserId"].as_u64().unwrap()).await;
-
-    // The member presses Allow and the app signs in.
-    let app = w.done("", Method::POST, &format!("/mcp/{id}/register"), json!({
-        "client_name": "Codex", "redirect_uris": [BACK], "token_endpoint_auth_method": "none",
-    })).await;
-    let client = app["client_id"].as_str().unwrap();
-    let verifier = "v".repeat(43);
-    let allowed = w.done(&w.person(w.member), Method::POST, &format!("/api/ai-connections/{id}/allow"), json!({
-        "client_id": client, "redirect_uri": BACK, "response_type": "code", "state": "s",
-        "code_challenge": URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
-        "code_challenge_method": "S256", "resource": format!("{ORIGIN}/mcp/{id}"),
-    })).await;
-    let back = reqwest::Url::parse(allowed["returnUrl"].as_str().unwrap()).unwrap();
-    let code = back.query_pairs().find(|(name, _)| name == "code").unwrap().1.into_owned();
-    let form = reqwest::Url::parse_with_params("http://x/", [
-        ("grant_type", "authorization_code"), ("client_id", client), ("code", code.as_str()), ("code_verifier", verifier.as_str()), ("redirect_uri", BACK),
-    ]).unwrap().query().unwrap().to_owned();
-    let (status, tokens) = w.send(Method::POST, &format!("/mcp/{id}/token"), "", None, "application/x-www-form-urlencoded", form).await;
-    assert_eq!(status, StatusCode::OK, "{tokens}");
-    let access = format!("Bearer {}", tokens["access_token"].as_str().unwrap());
-
-    let tool = |name: &'static str, args: Value| {
-        let (w, access, id) = (&w, &access, &id);
-        async move {
-            let reply = w.done(access, Method::POST, &format!("/mcp/{id}"), json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args},
-            })).await;
-            assert!(reply["result"]["isError"].is_null(), "{name}: {reply}");
-            serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
-        }
-    };
+    let ai = w.signed_in_ai().await;
+    let tool = |name: &'static str, args: Value| w.tool(&ai, name, args);
     let mut reader = w.connect(w.reader).await;
 
     let thread = tool("create_thread", json!({"roomId": w.forum, "title": "Bean soup", "body": "Soak overnight"})).await;
@@ -581,4 +604,54 @@ async fn a_write_succeeds_with_nobody_to_tell() {
     drop(state.wdb.take_room_changes());
     state.wdb.create_forum_thread(&forum, "y", owner, Some("y"), None, None).await.unwrap();
     assert_eq!(state.wdb.list_forum_threads(&forum).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_ai_that_reads_is_shown_to_the_people_of_that_place_and_to_nobody_else() {
+    const SEEN: &str = "ai-seen";
+    let w = world().await;
+    let ai = w.signed_in_ai().await;
+    let kitchen = w.room("Kitchen", ChannelKind::Text, &[w.owner, w.member, w.reader]).await;
+    w.proven("/api/bot/channel-access", json!({"botUserId": ai.bot, "channelId": kitchen, "allow": true})).await;
+    let mut reader = w.connect(w.reader).await;
+    let mut member = w.connect(w.member).await;
+    let mut outsider = w.connect(w.outsider).await;
+    let word = |event: &Value| event[1].clone();
+
+    // A forum page is open without having joined the room.
+    let thread = w.state.wdb.create_forum_thread(&w.forum, "Which beans?", w.member, Some("Beans"), None, None).await.unwrap();
+    w.tool(&ai, "read_thread", json!({"roomId": w.forum, "threadId": thread})).await;
+    let told = word(reader.until(SEEN, &w.forum).await.last().unwrap());
+    assert_eq!((&told["threadId"], &told["userId"], &told["seen"]), (&json!(thread), &json!(ai.bot), &json!("reading")));
+    let post = told["messageId"].clone();
+    w.tool(&ai, "nothing_to_add", json!({"roomId": w.forum, "threadId": thread, "postId": post})).await;
+    let told = word(reader.until(SEEN, &w.forum).await.last().unwrap());
+    assert_eq!((&told["messageId"], &told["seen"]), (&post, &json!("nothing")));
+
+    // A chat, as its messages.
+    Client::transport(&w.app, Method::POST, &reader.path(), format!("42{}", json!(["join-channel", kitchen]))).await;
+    reader.until("channel-messages", &kitchen).await;
+    let asked = w.state.wdb.send_message(&kitchen, w.member, "@codex which soup?", false, &[]).await.unwrap();
+    w.tool(&ai, "read_chat", json!({"roomId": kitchen})).await;
+    let told = word(reader.until(SEEN, &kitchen).await.last().unwrap());
+    assert_eq!((&told["messageId"], &told["threadId"], &told["seen"]), (&json!(asked), &Value::Null, &json!("reading")));
+
+    // The private chat of the member: on their devices only.
+    member.open_the_page().await;
+    reader.open_the_page().await;
+    w.tool(&ai, "message_my_person", json!({"text": "The beans are up"})).await;
+    let mut pair = [format!("user-{}", w.member), format!("user-{}", ai.bot)];
+    pair.sort();
+    let private = format!("dm-{}", pair.join("-"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let said = w.state.wdb.send_message(&private, w.member, "Water them", false, &[]).await.unwrap();
+    w.tool(&ai, "read_my_private_chat", json!({})).await;
+    let told = word(member.until(SEEN, &private).await.last().unwrap());
+    assert_eq!((&told["messageId"], &told["seen"]), (&json!(said), &json!("reading")));
+
+    w.change_the_square().await;
+    let heard = reader.until(EVENT, &w.square).await;
+    assert!(!heard.iter().any(|event| event[0] == SEEN), "{heard:?}");
+    let heard = outsider.until(EVENT, &w.square).await;
+    assert!(!heard.iter().any(|event| event[0] == SEEN), "{heard:?}");
 }

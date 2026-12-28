@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createTypingAnnouncer, typingSegments } from './typingRow';
+import { aiSeenSegments, createTypingAnnouncer, typingSegments } from './typingRow';
 
 // Contract: design spec §7.17 (typing row) and §10 (live regions: typing is polite, throttled).
 
@@ -7,7 +7,9 @@ const EN: Record<string, string> = {
 	'chat.typing.one': '{user} is writing',
 	'chat.typing.two': '{user1} and {user2} are writing',
 	'chat.typing.many': 'Several people are writing',
-	'chat.typing.multi': 'Several people are writing'
+	'chat.typing.multi': 'Several people are writing',
+	'chat.ai_seen.reading': '{user} is reading',
+	'chat.ai_seen.nothing': '{user} read it and has nothing to add'
 };
 const t = (key: string, options?: { values?: Record<string, string> }) =>
 	(EN[key] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => options?.values?.[name] ?? '');
@@ -36,6 +38,17 @@ describe('typingSegments', () => {
 		const late = (key: string, options?: { values?: Record<string, string> }) => (key === 'chat.typing.one' ? `Escribiendo: ${options?.values?.user}` : key);
 		expect(typingSegments(['Iris'], late)).toEqual([{ text: 'Escribiendo: ' }, { text: 'Iris', name: true }]);
 	});
+});
+
+test('one sentence for each AI, with its name marked', () => {
+	expect(aiSeenSegments([{ name: 'codex', kind: 'reading' }, { name: 'claude', kind: 'nothing' }], t)).toEqual([
+		{ text: 'codex', name: true },
+		{ text: ' is reading' },
+		{ text: ' · ' },
+		{ text: 'claude', name: true },
+		{ text: ' read it and has nothing to add' }
+	]);
+	expect(aiSeenSegments([], t)).toEqual([]);
 });
 
 describe('createTypingAnnouncer (one polite announcement per 10 s)', () => {

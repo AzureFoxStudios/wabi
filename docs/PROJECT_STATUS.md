@@ -254,6 +254,14 @@ picked at first, only the server's own AIs can be picked, and it gets nothing el
 disposable server with a small scripted AI client in Chromium on Linux, at desktop and phone width. Not tried: a real AI app, a real
 phone, and the Spanish and Thai words by a native reader. See [Posting announcements](features/AI_CONNECTIONS.md#posting-announcements).
 
+**"Is reading", "nothing to add", and effort on orders (28 December, on the branch `feature/ai-seen-and-effort`, not in `main`):**
+built by an AI agent. People see when an AI reads a message it may answer, when it has nothing to say, and, for the one who called
+it, that no answer came. A new coding session needs an effort, and the thread gets its link as soon as it starts. The tests of the
+server, the page and the bridge pass, and the lines were looked at with a disposable server and a small scripted AI client in Chromium
+on Linux, at desktop and phone width (`frontend/scripts/ai-seen-browser-smoke.mjs`). Not tried: a real AI app, a real phone, the
+bridge on a real T3 Code, and the Spanish and Thai words by a native reader. See
+[What an AI did with your message](features/AI_CONNECTIONS.md#what-an-ai-did-with-your-message).
+
 **An invite for the whole server (live since 22 December, in `main`
 since 24 December 2026):** the owner makes one
 invite in Server Center > AI and can leave rooms out. The AI can also write privately to the

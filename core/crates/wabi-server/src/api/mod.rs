@@ -13,6 +13,7 @@ pub(crate) mod ai_private_chat;
 mod ai_workflow;
 mod ai_tools;
 mod ai_dispatch;
+mod ai_seen;
 pub mod bot_sponsors;
 pub mod bots;
 pub mod cad;

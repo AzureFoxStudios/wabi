@@ -834,10 +834,10 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 47);
+        assert_eq!(tools.len(), 48);
         for tool in tools {
             // The tools for pictures have their own tests, at `gallery` and at `news`.
-            assert!(["prepare_chat_picture", "post_in_chat", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            assert!(["prepare_chat_picture", "post_in_chat", "nothing_to_add", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
     }
@@ -2504,6 +2504,87 @@ async fn an_ai_posts_uncalled_in_an_ordinary_room_only_where_the_owner_allowed_i
     assert_eq!(r.refused("post_in_chat", &json!({"roomId": "ch_none", "text": "x"})).await, NOT_OPEN);
 }
 
+/// "Nothing to add" is only about a person's message that the AI may answer, in a room it reaches.
+#[tokio::test]
+async fn an_ai_says_it_has_nothing_to_add_only_where_it_could_answer() {
+    let r = rooms().await;
+    let called = r.called.clone();
+    assert_eq!(r.tool("nothing_to_add", json!({"roomId": r.chat, "messageId": called})).await["shown"], true);
+    let talk = r.w.say(&r.chat, r.w.owner, "Nice weather").await; // the owner did not call it
+    assert!(!r.refused("nothing_to_add", &json!({"roomId": r.chat, "messageId": talk})).await.is_empty());
+    for wrong in [json!({"roomId": r.chat}), json!({"roomId": r.chat, "messageId": called, "postId": "post_1"}), json!({"roomId": r.forum, "threadId": r.thread["threadId"]})] {
+        assert!(r.refused("nothing_to_add", &wrong).await.contains("Give messageId"), "{wrong}");
+    }
+    let post = asks(&r, r.w.member).await;
+    let here = json!({"roomId": r.forum, "threadId": r.thread["threadId"], "postId": post});
+    assert_eq!(r.tool("nothing_to_add", here.clone()).await["shown"], true);
+    let mut own = here.clone();
+    own["postId"] = r.thread["threadId"].clone(); // the thread of an AI
+    assert!(r.refused("nothing_to_add", &own).await.contains("no such post"));
+    let mut elsewhere = here;
+    elsewhere["roomId"] = json!("ch_none");
+    assert_eq!(r.refused("nothing_to_add", &elsewhere).await, NOT_OPEN);
+}
+
+#[tokio::test]
+async fn people_are_shown_an_ai_that_reads_what_it_may_answer_and_nothing_else() {
+    let r = rooms().await;
+    let shown = |message: &str| r.w.state.ai_seen.known(r.bot as i64, message) == Some(wabi_server::ai_seen::Seen::Reading);
+    // It is told after the AI has its answer.
+    let soon = |message: String| async move {
+        for _ in 0..100 {
+            if shown(&message) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    };
+    let talk = r.w.say(&r.chat, r.w.owner, "Nice weather").await;
+    r.tool("read_chat", json!({"roomId": r.chat})).await;
+    assert!(soon(r.called.clone()).await, "also when somebody wrote after the call");
+    assert!(!shown(&talk), "people who talk among themselves are not told who looks in");
+    // While its member is timed out it may not answer, and nobody is told that it reads.
+    let list = r.w.state.get_blacklist().await.unwrap();
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    let asked = r.w.say(&r.chat, r.w.owner, "@codex and the peas?").await;
+    list.restrict_channel(&r.chat, r.w.member as i64, "cool off", Some(later)).await.unwrap();
+    r.tool("read_chat", json!({"roomId": r.chat})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    assert!(!shown(&asked) && r.w.state.ai_seen.refused(r.bot as i64, &asked, now));
+    // A minute later it is asked again.
+    list.remove_channel_restriction(&r.chat, r.w.member as i64, true).await.unwrap();
+    assert!(!r.w.state.ai_seen.refused(r.bot as i64, &asked, now + 60_000));
+    // Looking often costs the AI none of its own questions.
+    for _ in 0..13 {
+        for n in 0..5 {
+            r.w.say(&r.chat, r.w.owner, &format!("And {n} more words")).await;
+        }
+        r.tool("read_chat", json!({"roomId": r.chat})).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    r.tool("may_i_answer", json!({"roomId": r.chat, "messageId": r.called})).await;
+
+    let post = asks(&r, r.w.member).await;
+    r.tool("read_thread", json!({"roomId": r.forum, "threadId": r.thread["threadId"]})).await;
+    assert!(soon(post).await);
+
+    r.tool("message_my_person", json!({"text": "The beans are up"})).await;
+    let chat = private_chat(r.w.member, r.bot);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let said = r.w.say(&chat, r.w.member, "Good, water them").await;
+    r.tool("read_my_private_chat", json!({})).await;
+    assert!(soon(said).await);
+
+    // What it answered at once is not shown as being read afterwards.
+    let quick = r.w.say(&r.chat, r.w.member, "@codex and peas?").await;
+    r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": quick, "text": "Yes"})).await;
+    r.tool("read_chat", json!({"roomId": r.chat})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!shown(&quick));
+}
+
 // ── Coding sessions on the member's own computer ────────────────────────────
 
 fn computer(updates: Value) -> Value {
@@ -2585,7 +2666,16 @@ async fn an_order_needs_a_fresh_post_of_the_member_themself() {
     start.as_object_mut().unwrap().remove("sessionId");
     start["projectId"] = json!("p2");
     start["title"] = json!("Peas");
+    // A new session needs an effort, and where it comes from: the AI has to ask first if it does not know.
+    assert!(r.refused("start_coding_session", &start).await.contains("Missing argument: effort"));
+    start["effort"] = json!("medium");
+    start["effortFrom"] = json!("guess");
+    assert!(r.refused("start_coding_session", &start).await.contains("Invalid argument: effortFrom"));
+    start["effortFrom"] = json!("said");
     assert!(r.refused("start_coding_session", &start).await.contains("not approved"));
+    let mut half = order(&r, &own);
+    half["effort"] = json!("high");
+    assert!(r.refused("send_to_coding_session", &half).await.contains("together"));
     assert_eq!(r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["requests"], json!([]), "nothing reached the computer");
 }
 
