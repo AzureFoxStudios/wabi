@@ -3,7 +3,9 @@
 	 * The wiki's page tree (design contract §8.7): the PAGES kicker with the one "New page"
 	 * action, a chrome search field, and 32px rows (44px on touch) in the sidebar's selection
 	 * grammar. No page glyph and no NEW badge: a row is its title, with a chevron only on pages
-	 * that have sub-pages.
+	 * that have sub-pages. Under the pointer a row also offers "+", a new page under it; without a
+	 * pointer the page's ⋯ menu and the "Under" choice while writing do the same. A search result
+	 * whose title does not hold the words shows where its text does.
 	 *
 	 * Keyboard and assistive tech follow the WAI-ARIA tree pattern: role=tree with treeitems that
 	 * carry aria-level, aria-expanded (parents) and aria-selected; one tab stop (roving tabindex);
@@ -11,7 +13,7 @@
 	 * Enter or Space open the page, and typing a letter jumps to the next title that starts with it.
 	 */
 	import type { WikiPage } from '$lib/wikiStore';
-	import { buildWikiTree, sortWikiPages, type WikiTreeNode } from '$lib/wikiHelpers';
+	import { buildWikiTree, sortWikiPages, wikiSearchSnippet, type WikiSnippet, type WikiTreeNode } from '$lib/wikiHelpers';
 	import { _ } from '$lib/i18n';
 	import Icon from './ui/Icon.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
@@ -47,6 +49,10 @@
 			.filter((page) => `${page.title}\n${page.body}`.toLocaleLowerCase().includes(normalizedQuery))
 			.map((page) => page.pageId)
 	);
+	$: snippets = new Map(normalizedQuery ? visiblePages.flatMap((page): [string, WikiSnippet][] => {
+		const found = matchingIds.has(page.pageId) ? wikiSearchSnippet(page, searchQuery) : null;
+		return found ? [[page.pageId, found]] : [];
+	}) : []);
 	$: visibleTree = normalizedQuery ? filterTree(tree) : tree;
 	$: if (normalizedQuery && normalizedQuery !== previousSearch) {
 		previousSearch = normalizedQuery;
@@ -176,6 +182,7 @@
 	{@const parent = node.children.length > 0}
 	{@const open = parent && !collapsed.has(pageId)}
 	{@const active = pageId === activePageId}
+	{@const found = snippets.get(pageId)}
 	<!-- The row is the treeitem; its sub-pages are its group. The chevron is a pointer target for
 	     open/close only; the keys above do the same from the row. -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -188,7 +195,7 @@
 		aria-selected={active}
 		aria-current={active ? 'page' : undefined}
 		aria-expanded={parent ? open : undefined}
-		aria-label={node.page.title}
+		aria-label={found ? `${node.page.title}. ${found.before}${found.match}${found.after}` : node.page.title}
 		tabindex={pageId === tabStop ? 0 : -1}
 		on:click|stopPropagation={() => {
 			focusId = pageId;
@@ -196,7 +203,7 @@
 		}}
 		on:focus|self={() => (focusId = pageId)}
 	>
-		<span class="wiki-tree-row" style="--wiki-tree-level: {level - 1}" title={node.page.title}>
+		<span class="wiki-tree-row" class:found={Boolean(found)} style="--wiki-tree-level: {level - 1}" title={node.page.title}>
 			{#if parent}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<span
@@ -209,6 +216,16 @@
 				<span class="wiki-tree-chevron wiki-tree-chevron--leaf" aria-hidden="true"></span>
 			{/if}
 			<span class="wiki-tree-title">{node.page.title}</span>
+			{#if onNewChild && !newPageDisabled && !normalizedQuery}
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<span
+					class="wiki-tree-add"
+					aria-hidden="true"
+					title={$_('wiki.new_page_under', { values: { title: node.page.title } })}
+					on:click|stopPropagation={() => onNewChild?.(node.page)}
+				><Icon name="plus" size={14} /></span>
+			{/if}
+			{#if found}<span class="wiki-tree-found">{found.before}<mark>{found.match}</mark>{found.after}</span>{/if}
 		</span>
 		{#if open}
 			<ul role="group" class="wiki-tree-group">

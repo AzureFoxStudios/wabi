@@ -10,6 +10,9 @@ export type WikiDraft = {
 	editBody: string;
 	editSavedTitle: string;
 	editSavedBody: string;
+	/** The page it is filed under while editing, '' for the top level; null in a draft that never knew. */
+	editParentId: string | null;
+	editSavedParentId: string | null;
 	showNewPage: boolean;
 	newPageTitle: string;
 	newPageBody: string;

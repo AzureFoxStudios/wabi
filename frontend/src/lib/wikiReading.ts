@@ -108,9 +108,13 @@ export function hangsMarkers(paneWidth: number): boolean {
 	return (paneWidth - block) / 2 >= 48;
 }
 
-/** The tree is a column of its own from a 760px wiki; narrower, and in the panel, it stacks. */
-export function treeColumnShown(wikiWidth: number, inPanel: boolean): boolean {
-	return !inPanel && wikiWidth >= 760;
+/**
+ * The tree is a column of its own from a 720px wiki; narrower, and in the panel, it stacks. The
+ * revision history needs a column too: under 1000px it takes the tree's place while it is open, so
+ * that the page being compared keeps a readable width.
+ */
+export function treeColumnShown(wikiWidth: number, inPanel: boolean, historyShown = false): boolean {
+	return !inPanel && wikiWidth >= (historyShown ? 1000 : 720);
 }
 
 /**

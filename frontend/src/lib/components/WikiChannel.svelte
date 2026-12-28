@@ -6,7 +6,11 @@
 	 *   the one "New page" action, the page search and the tree. There is no separate toolbar row.
 	 * - A page reads on one 720px column: a 44px breadcrumb row (with Edit, Fullscreen and the
 	 *   page's ⋯), the serif title, the meta line, a hairline, then the one prose style (.w-prose).
-	 *   Title, meta and prose share one left edge.
+	 *   Title, meta and prose share one left edge. Below it: the pages under it, the pages that link
+	 *   here, and the previous and next page (WikiPageEnd).
+	 * - Without an open page the pane is the wiki's contents page (WikiContents).
+	 * - A page is filed under another one with "Under" in the meta line while writing, with "+" on a
+	 *   tree row or from the page's ⋯; a [[link]] to a page that does not exist yet starts that page.
 	 * - ON THIS PAGE (.w-outline) sits in the right margin when the reading pane has room for it
 	 *   (a stage of about 1100px and up), under the page tree when the tree is a column, and as a
 	 *   collapsed disclosure under the meta otherwise (phones, the companion panel).
@@ -31,10 +35,13 @@
 	import { uploadFileResumable } from './chat/uploadResumable';
 	import WikiPageTree from './WikiPageTree.svelte';
 	import WikiRevisionDrawer from './WikiRevisionDrawer.svelte';
+	import WikiContents from './WikiContents.svelte';
+	import WikiPageEnd from './WikiPageEnd.svelte';
 	import WritingEditor from './WritingEditor.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
 	import Notice from './ui/Notice.svelte';
+	import Select from './ui/Select.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import LoadLine from './ui/LoadLine.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
@@ -49,7 +56,7 @@
 	import { forumShareItems } from '$lib/forumMenus';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages, wikiRevisionCaption } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, wikiChildPages, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, type WikiWantedPage } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -128,6 +135,11 @@
 	let previewing = false;
 	let editSavedTitle = '';
 	let editSavedBody = '';
+	/** The page this one is filed under while editing; '' is the top level. */
+	let editParentId = '';
+	let editSavedParentId = '';
+	/** The title a new page was started with from a link: nobody has typed it, so leaving it loses nothing. */
+	let givenTitle = '';
 	let imageInput: HTMLInputElement | null = null;
 	let imageUploading = false;
 	let saveState: 'idle' | 'dirty' | 'saving' | 'saved' | 'failed' = 'idle';
@@ -140,6 +152,8 @@
 	let paneWidth = 0;
 	let proseEl: HTMLDivElement | null = null;
 	let startTitleEl: HTMLHeadingElement | null = null;
+	let articleTitleEl: HTMLHeadingElement | null = null;
+	let titleInput: HTMLInputElement | null = null;
 	let outlineHeadings: OutlineHeading[] = [];
 	let currentOutlineId: string | null = null;
 	let outlineOpen = false;
@@ -151,7 +165,7 @@
 	let mounted = true;
 	let editorEpoch = 0;
 	function snapshot(): WikiDraft {
-		return { selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody,
+		return { selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, editParentId, editSavedParentId,
 			showNewPage, newPageTitle, newPageBody, newPageParentId };
 	}
 	function restoreDraft(draft?: WikiDraft) {
@@ -164,6 +178,9 @@
 		editBody = draft?.editBody ?? '';
 		editSavedTitle = draft?.editSavedTitle ?? '';
 		editSavedBody = draft?.editSavedBody ?? '';
+		editParentId = draft?.editParentId ?? '';
+		editSavedParentId = draft?.editSavedParentId ?? '';
+		givenTitle = '';
 		showNewPage = draft?.showNewPage ?? false;
 		newPageTitle = draft?.newPageTitle ?? '';
 		newPageBody = draft?.newPageBody ?? '';
@@ -235,6 +252,10 @@
 	$: ancestorCrumbs = breadcrumbs.slice(0, -1);
 	$: newPageParent = newPageParentId ? allPages.find((p) => p.pageId === newPageParentId) || null : null;
 	$: newPageCrumbs = newPageParent ? getWikiBreadcrumbs(allPages, newPageParent.pageId) : [];
+	// Where a page can be filed. One being edited cannot go under itself or a page of its own.
+	$: parentOptions = showNewPage ? wikiParentOptions(allPages, $_('wiki.top_level'))
+		: editMode ? wikiParentOptions(allPages, $_('wiki.top_level'), selectedPageId) : [];
+	$: linkTarget = wikiLinkIndex(allPages);
 
 	$: if (selectedPage && effectiveChannel && loadedPageKey !== `${effectiveChannel}/${selectedPage.pageId}`) {
 		loadedPageKey = `${effectiveChannel}/${selectedPage.pageId}`;
@@ -293,12 +314,20 @@
 	$: displayTime = selectedPage ? formatWikiTime(selectedPage.updatedAtMicros) : '';
 	$: displayRevisionCount = allRevisions.length;
 	$: authorName = displayAuthor?.username || (selectedPage ? `User #${selectedPage.authorUserId}` : '');
+	// Each kept version names who replaced it, so the newest one names who wrote what is shown now.
+	$: lastEdit = allRevisions.filter((revision) => revision.pageId === selectedPageId)
+		.reduce<WikiRevision | null>((newest, revision) => (newest && newest.createdAtMicros >= revision.createdAtMicros ? newest : revision), null);
+	$: lastEditorName = lastEdit && lastEdit.editorUserId !== selectedPage?.authorUserId
+		? $forumAuthors.get(lastEdit.editorUserId)?.username || $_('wiki.revision_user', { values: { id: lastEdit.editorUserId } }) : '';
 
 	/** The unsaved writing a move would drop: an edited page, a new page with words, or none. */
 	function writingAtRisk(): 'edit' | 'new' | null {
 		if (editIsDirty) return 'edit';
-		if (showNewPage && (newPageTitle.trim() || newPageBody.trim())) return 'new';
+		if (newPageHasWords()) return 'new';
 		return null;
+	}
+	function newPageHasWords(): boolean {
+		return showNewPage && Boolean(newPageBody.trim() || (newPageTitle.trim() && newPageTitle !== givenTitle));
 	}
 
 	/**
@@ -330,7 +359,7 @@
 	}
 
 	function closeNewPage() {
-		showNewPage = false; newPageTitle = ''; newPageBody = ''; newPageParentId = null; createError = '';
+		showNewPage = false; newPageTitle = ''; newPageBody = ''; newPageParentId = null; createError = ''; givenTitle = '';
 	}
 
 	function openPage(page: WikiPage) {
@@ -343,6 +372,26 @@
 		viewRevision = null;
 		previewing = false;
 		outlineOpen = false;
+		void tick().then(toPageTop);
+	}
+
+	/** A page opens at its beginning, wherever the last one was left. In the panel its host scrolls. */
+	function toPageTop() {
+		if (!mounted) return;
+		for (let el: HTMLElement | null = readingPane; el; el = el.parentElement) {
+			el.scrollTop = 0;
+			if (el.matches(inPanel ? '.right-panel-embedded' : '.wiki-channel')) return;
+		}
+	}
+
+	/** What was pressed is gone from the screen: focus goes to the title instead of falling to <body>. */
+	async function focusTitle(always = false) {
+		await tick();
+		if (mounted && (always || document.activeElement === document.body)) (articleTitleEl ?? startTitleEl)?.focus({ preventScroll: true });
+	}
+	/** Opens a page from within the reading pane: reading goes on at its title. (The tree keeps the focus itself.) */
+	function followTo(page: WikiPage) {
+		if (selectPage(page)) void focusTitle(true);
 	}
 
 	function selectPage(page: WikiPage): boolean {
@@ -376,11 +425,24 @@
 		editBody = selectedPage.body;
 		editSavedTitle = editTitle;
 		editSavedBody = editBody;
+		// A page whose parent was deleted stands at the top level.
+		editParentId = allPages.some((page) => page.pageId === selectedPage!.parentPageId) ? selectedPage.parentPageId : '';
+		editSavedParentId = editParentId;
 		previewing = false;
 		editMode = true;
 		viewRevision = null;
 		showHistory = false;
 		saveProblem = '';
+		// On a touch screen the keyboard would cover the page before anyone has chosen where to write.
+		if (!window.matchMedia?.('(pointer: coarse)').matches) void focusWriter();
+	}
+
+	/** The editor mounts and makes its view in an effect. */
+	async function focusWriter() {
+		const epoch = editorEpoch;
+		await tick();
+		await new Promise((resolve) => requestAnimationFrame(resolve));
+		if (mounted && epoch === editorEpoch) writer?.focus();
 	}
 
 	function handleCancelEdit() {
@@ -391,6 +453,7 @@
 			previewing = false;
 			saveState = 'idle';
 			saveProblem = '';
+			void focusTitle();
 		});
 	}
 
@@ -448,17 +511,20 @@
 		const savingPage = selectedPage.pageId;
 		const title = editTitle;
 		const body = editBody;
+		const parent = editParentId;
 		saveState = 'saving';
 		let refusal: WikiRefusal | null = null;
 		const result = await updateWikiPage(effectiveChannel, selectedPage.pageId, {
 			expectedUpdatedAtMicros: selectedPage.updatedAtMicros,
 			title,
 			body,
+			// Said only when it was moved, so a save never undoes a move somebody else made.
+			...(parent !== editSavedParentId ? { parentPageId: parent } : {}),
 		}, (value) => { refusal = value; });
 		if (mounted && owner === draftOwner) owner?.save(snapshot());
 		if (result) transaction.settle(draft => ({ ...draft,
-			editSavedTitle: title, editSavedBody: body,
-			editMode: draft.editTitle !== title || draft.editBody !== body
+			editSavedTitle: title, editSavedBody: body, editSavedParentId: parent,
+			editMode: draft.editTitle !== title || draft.editBody !== body || (draft.editParentId ?? '') !== parent
 		}));
 		transaction.finish();
 		if (!mounted || !owner?.current() || effectiveChannel !== savingChannel || selectedPageId !== savingPage) return;
@@ -472,6 +538,10 @@
 		}
 		// After a conflict the newer page is fetched too, so that saving again can succeed.
 		if (result || (refusal as WikiRefusal | null)?.status === 409) void loadWiki(effectiveChannel);
+		if (result) {
+			void loadRevisions(effectiveChannel, savingPage);
+			void focusTitle();
+		}
 	}
 
 	function handleHistory() {
@@ -521,17 +591,29 @@
 		}
 	}
 
-	function startNewPage(parentId: string | null) {
+	function startNewPage(parentId: string | null, title = '') {
 		editorEpoch += 1; imageUploading = false;
 		editMode = false;
 		createError = '';
-		newPageTitle = '';
+		newPageTitle = title;
+		givenTitle = title;
 		newPageBody = '';
 		newPageParentId = parentId;
 		previewing = false;
 		showNewPage = true;
 		showTreeOnMobile = false;
+		if (title) void focusWriter();
+		else void tick().then(() => { if (mounted) titleInput?.focus(); });
+		void tick().then(toPageTop);
 	}
+
+	/** A page that others already link to: under the same page as the one with the link, or under that one. */
+	function writeMissing(title: string, from: WikiPage) {
+		if (!canWrite || draftOwner?.isSending()) return;
+		const parent = allPages.find((page) => page.pageId === from.parentPageId) ?? from;
+		afterDiscard(() => startNewPage(parent.pageId, title));
+	}
+	const writeWanted = (wanted: WikiWantedPage) => writeMissing(wanted.title, wanted.from[0]);
 
 	function handleOpenNewPage() {
 		if (draftOwner?.isSending() || showNewPage) return;
@@ -551,6 +633,7 @@
 			closeNewPage();
 			previewing = false;
 			if (!selectedPageId) showTreeOnMobile = true;
+			void focusTitle();
 		});
 	}
 
@@ -580,7 +663,10 @@
 			createError = reason ? $_('wiki.not_saved_because', { values: { reason } }) : $_('wiki.not_created');
 			wikiErrorStore.set(null);
 		}
-		if (result) void loadWiki(effectiveChannel);
+		if (result) {
+			void loadWiki(effectiveChannel);
+			void focusTitle().then(toPageTop);
+		}
 	}
 
 	let deletingPage = false;
@@ -656,6 +742,7 @@
 
 	// The page's ⋯: its own actions first, then the share actions every object offers.
 	$: pageMenuItems = shareRecord ? [
+		...(canWrite ? [{ id: 'new-child', label: $_('wiki.new_page_here'), icon: 'plus', onSelect: () => handleNewChild(selectedPage) }] satisfies MenuEntry[] : []),
 		{ id: 'history', label: 'Revision history', icon: 'history', onSelect: handleHistory },
 		{ id: 'citation', label: 'Copy page citation', icon: 'quote', onSelect: () => void copyWikiCitation() },
 		{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } },
@@ -674,28 +761,23 @@
 	] satisfies MenuEntry[];
 
 	// [[Page title]] and [[Page title|label]] link wiki pages to each other. Unknown titles stay visible as
-	// "missing" links so a typo or an unwritten page is obvious instead of silently plain text.
-	function wikiLinkTarget(raw: string): WikiPage | undefined {
-		const key = raw.trim().toLocaleLowerCase();
-		return allPages.find((page) => page.title.trim().toLocaleLowerCase() === key || page.slug === key || slugify(page.title) === slugify(raw));
-	}
+	// "missing" links so a typo or an unwritten page is obvious instead of silently plain text; pressing
+	// one starts that page.
 	// [[Title]] and [[Title|label]] become anchors AFTER markdown parsing: parseMessage treats a
 	// "#wikipage-…" destination as a channel reference and breaks the surrounding link.
 	function escapeWikiText(value: string): string {
 		return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 	}
-	function renderWikiBody(markdown: string): string {
+	function renderWikiBody(markdown: string, target = linkTarget): string {
 		const links: string[] = [];
-		// Code stays literal: only prose outside fences and inline code gets wiki links.
-		const stage = (prose: string) => prose.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_match, title: string, label?: string) => {
-			const target = wikiLinkTarget(title);
-			const text = escapeWikiText((label || title).trim());
-			links.push(target
-				? `<a href="#wikipage-${escapeWikiText(String(target.pageId))}" class="wiki-link">${text}</a>`
-				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" title="${$_('wiki.missing_link_title')}">${text}</a>`);
+		const staged = mapWikiLinks(markdown, (title, label) => {
+			const page = target(title);
+			const text = escapeWikiText(label || title);
+			links.push(page
+				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${text}</a>`
+				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>`);
 			return `wabiwikilinkx${links.length - 1}x`;
 		});
-		const staged = markdown.split(/(```[\s\S]*?```|`[^`\n]*`)/g).map((part, index) => (index % 2 === 1 ? part : stage(part))).join('');
 		return parseMessage(staged, [], { allowTables: true }).replace(/wabiwikilinkx(\d+)x/g, (_m, i: string) => links[Number(i)] ?? '');
 	}
 	let mentionedUser = null as User | null;
@@ -718,17 +800,18 @@
 		event.preventDefault();
 		const id = anchor.getAttribute('href')!.slice('#wikipage-'.length);
 		const page = allPages.find((candidate) => candidate.pageId === id);
-		if (page) selectPage(page);
+		if (page) followTo(page);
+		else if (id === 'missing' && selectedPage && anchor.dataset.wikiTitle) writeMissing(anchor.dataset.wikiTitle, selectedPage);
 	}
-	/** Pages that link here with [[this title]]. */
-	$: backlinks = selectedPage
-		? allPages.filter((page) => page.pageId !== selectedPage!.pageId && new RegExp('\\[\\[\\s*' + selectedPage!.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*(\\||\\]\\])', 'i').test(page.body))
-		: [];
-	$: renderedBody = displayBody ? renderWikiBody(displayBody) : '';
-	$: editIsDirty = editMode && (editTitle !== editSavedTitle || editBody !== editSavedBody);
+	/** In a preview the links show where they lead; following one would leave the text being written. */
+	function handlePreviewClick(event: MouseEvent) {
+		if ((event.target as HTMLElement | null)?.closest?.('a[href^="#wikipage-"]')) event.preventDefault();
+	}
+	$: renderedBody = displayBody ? renderWikiBody(displayBody, linkTarget) : '';
+	$: editIsDirty = editMode && (editTitle !== editSavedTitle || editBody !== editSavedBody || editParentId !== editSavedParentId);
 	$: if (editMode && editIsDirty && (saveState === 'idle' || saveState === 'saved')) saveState = 'dirty';
 	$: if (editMode && !editIsDirty && saveState === 'dirty') saveState = 'idle';
-	$: newPageDirty = showNewPage && Boolean(newPageTitle.trim() || newPageBody.trim());
+	$: newPageDirty = showNewPage && Boolean(newPageBody.trim() || (newPageTitle.trim() && newPageTitle !== givenTitle));
 	$: editStatus = saveState === 'saving' ? $_('wiki.status_saving')
 		: saveState === 'failed' ? (saveProblem || $_('wiki.status_failed'))
 		: editIsDirty ? $_('wiki.status_unsaved')
@@ -737,7 +820,7 @@
 	$: newPageStatus = creatingPage ? $_('wiki.status_creating') : createError || (newPageDirty ? $_('wiki.status_unsaved_draft') : $_('wiki.status_new_draft'));
 
 	// ---- ON THIS PAGE: headings come from the rendered page, so the outline always matches it ----
-	$: sideShown = treeColumnShown(wikiWidth, inPanel);
+	$: sideShown = treeColumnShown(wikiWidth, inPanel, showHistory);
 	$: outline = buildWikiOutline(outlineHeadings);
 	$: outlineEntries = flattenOutline(outline);
 	$: outlineAt = outlinePlace(paneWidth, sideShown);
@@ -793,7 +876,7 @@
 	function keepDraft(..._changed: unknown[]) {
 		if (mounted) draftOwner?.save(snapshot());
 	}
-	$: keepDraft(selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, showNewPage, newPageTitle, newPageBody, newPageParentId);
+	$: keepDraft(selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, editParentId, editSavedParentId, showNewPage, newPageTitle, newPageBody, newPageParentId);
 
 	onDestroy(() => {
 		draftOwner?.save(snapshot());
@@ -807,7 +890,7 @@
 
 	if (typeof window !== 'undefined') {
 		const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-			if (!editIsDirty && !(showNewPage && (newPageTitle.trim() || newPageBody.trim()))) return;
+			if (!editIsDirty && !newPageHasWords()) return;
 			event.preventDefault();
 			event.returnValue = '';
 		};
@@ -854,6 +937,14 @@
 	</div>
 {/snippet}
 
+{#snippet underWhich(parentId: string, onChoose: (parentId: string) => void, busy: boolean)}
+	{#if parentOptions.length > 1}
+		<Select class="wiki-under" label={$_('wiki.under')} ariaLabel={$_('wiki.under')} heading={$_('wiki.under')} options={parentOptions} value={parentOptions.some((option) => option.value === parentId) ? parentId : ''} disabled={busy} onchange={onChoose} />
+	{:else}
+		<span>{$_('wiki.top_level')}</span>
+	{/if}
+{/snippet}
+
 {#snippet pagesToggle()}
 	<!-- Shown only while the tree stacks above the page (wiki.css): it opens and closes the tree. -->
 	<button type="button" class="w-btn w-btn--quiet w-btn--sm wiki-pages-toggle" aria-expanded={showTreeOnMobile} on:click={() => { showTreeOnMobile = !showTreeOnMobile; }}>
@@ -864,7 +955,9 @@
 <div class="wiki-channel" class:in-panel={inPanel} bind:clientWidth={wikiWidth}>
 	<input class="wiki-image-input" type="file" accept="image/*" tabindex="-1" aria-hidden="true" bind:this={imageInput} on:change={(event) => { const file = (event.currentTarget as HTMLInputElement).files?.[0]; if (file) void handleImage(file); }} />
 	<div class="wiki-body" class:has-drawer={showHistory}>
-		<div class="wiki-side" class:hidden-mobile={!showTreeOnMobile}>
+		<!-- Where the tree stacks, the contents page below already lists the pages: only New page and the
+		     search stay above it, and the list comes back with a search (wiki.css). -->
+		<div class="wiki-side" class:hidden-mobile={!showTreeOnMobile} class:is-start={!selectedPage && !showNewPage && !wikiSearchQuery.trim()}>
 			<WikiPageTree
 				pages={allPages}
 				activePageId={showNewPage ? null : selectedPageId}
@@ -893,7 +986,7 @@
 							<ol>
 								<li><button type="button" class="wiki-crumb" on:click={goToOverview}>{$_('places.wiki')}</button></li>
 								{#each newPageCrumbs as crumb (crumb.pageId)}
-									<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) selectPage(page); }}>{crumb.title}</button></li>
+									<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) followTo(page); }}>{crumb.title}</button></li>
 								{/each}
 								<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><span class="wiki-crumb wiki-crumb--current" aria-current="page">{$_('wiki.new_page')}</span></li>
 							</ol>
@@ -908,15 +1001,15 @@
 					<div class="wiki-page">
 						<div class="wiki-article wiki-article--writing">
 							<header class="wiki-article-head">
-								<input class="wiki-title-input" type="text" aria-label={$_('wiki.page_title')} placeholder={$_('wiki.page_title')} bind:value={newPageTitle} disabled={creatingPage} />
-								<p class="wiki-meta">
-									<span>{newPageParent ? `Under ${newPageParent.title}` : 'Top-level page'}</span>
-									<span class="wiki-meta-sep" aria-hidden="true">·</span>
+								<input class="wiki-title-input" type="text" aria-label={$_('wiki.page_title')} placeholder={$_('wiki.page_title')} bind:value={newPageTitle} bind:this={titleInput} disabled={creatingPage} />
+								<div class="wiki-meta">
+									{@render underWhich(newPageParentId ?? '', (parentId) => { newPageParentId = parentId || null; }, creatingPage)}
 									<span class="wiki-meta-status" class:problem={Boolean(createError)} role="status">{#if createError}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{:else if newPageDirty && !creatingPage}<span class="w-dot w-dot--warn" aria-hidden="true"></span>{/if}{newPageStatus}</span>
-								</p>
+								</div>
 							</header>
 							{#if previewing}
-								<div class="w-prose wiki-prose wiki-preview">{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+								<div class="w-prose wiki-prose wiki-preview" on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={newPageBody} onchange={(value) => { newPageBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={creatingPage} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -943,23 +1036,9 @@
 						</div></div>
 					{/if}
 					<div class="wiki-page">
-						<section class="wiki-article wiki-start" aria-labelledby={`wiki-start-title-${draftSurface}`}>
-							<h1 class="wiki-start-title" id={`wiki-start-title-${draftSurface}`} tabindex="-1" bind:this={startTitleEl}>{$_('wiki.explore_title')}</h1>
-							<p class="wiki-start-hint">{$_('wiki.explore_hint')}</p>
-							<p class="w-kicker wiki-start-kicker">{$_('wiki.topics')}</p>
-							<ul class="wiki-start-list">
-								{#each allPages.filter(page => !page.parentPageId || !allPages.some(parent => parent.pageId === page.parentPageId)) as page (page.pageId)}
-									{@const children = allPages.filter(child => child.parentPageId === page.pageId).length}
-									<li><button type="button" class="wiki-start-row" on:click={() => selectPage(page)}><span class="wiki-start-row-title">{page.title}</span>{#if children > 0}<span class="w-count">{children} {children === 1 ? 'page' : 'pages'}</span>{/if}</button></li>
-								{/each}
-							</ul>
-							<p class="w-kicker wiki-start-kicker">{$_('wiki.recently_updated')}</p>
-							<ul class="wiki-start-list">
-								{#each [...allPages].sort((a,b) => b.updatedAtMicros-a.updatedAtMicros).slice(0,5) as page (page.pageId)}
-									<li><button type="button" class="wiki-start-row" on:click={() => selectPage(page)}><span class="wiki-start-row-title">{page.title}</span><span class="wiki-start-time">{formatWikiTime(page.updatedAtMicros)}</span></button></li>
-								{/each}
-							</ul>
-						</section>
+						<WikiContents pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={followTo} onwrite={canWrite ? writeWanted : undefined}>
+							{#snippet heading()}<h1 class="wiki-start-title" id={`wiki-start-title-${draftSurface}`} tabindex="-1" bind:this={startTitleEl}>{$_('wiki.contents')}</h1>{/snippet}
+						</WikiContents>
 					</div>
 				{/if}
 			{:else}
@@ -969,7 +1048,7 @@
 						<ol>
 							<li><button type="button" class="wiki-crumb" on:click={goToOverview}>{$_('places.wiki')}</button></li>
 							{#each ancestorCrumbs as crumb (crumb.pageId)}
-								<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) selectPage(page); }}>{crumb.title}</button></li>
+								<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) followTo(page); }}>{crumb.title}</button></li>
 							{/each}
 							<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><span class="wiki-crumb wiki-crumb--current" aria-current="page">{selectedPage.title}</span></li>
 						</ol>
@@ -1007,14 +1086,14 @@
 						<div class="wiki-article wiki-article--writing">
 							<header class="wiki-article-head">
 								<input class="wiki-title-input" type="text" aria-label={$_('wiki.page_title')} placeholder={$_('wiki.page_title')} bind:value={editTitle} aria-invalid={saveProblem ? 'true' : undefined} />
-								<p class="wiki-meta">
-									<span>{$_('wiki.editing')}</span>
-									<span class="wiki-meta-sep" aria-hidden="true">·</span>
+								<div class="wiki-meta">
+									{@render underWhich(editParentId, (parentId) => { editParentId = parentId; }, saveState === 'saving')}
 									<span class="wiki-meta-status" class:problem={saveState === 'failed'} role="status">{#if saveState === 'failed'}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{:else if editIsDirty && saveState !== 'saving'}<span class="w-dot w-dot--warn" aria-hidden="true"></span>{/if}{editStatus}</span>
-								</p>
+								</div>
 							</header>
 							{#if previewing}
-								<div class="w-prose wiki-prose wiki-preview">{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+								<div class="w-prose wiki-prose wiki-preview" on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={editBody} onchange={(value) => { editBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={saveState === 'saving'} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1034,15 +1113,16 @@
 								</div>
 							{/if}
 							<header class="wiki-article-head">
-								<h1 class="wiki-article-title" id={`wiki-title-${draftSurface}`}>{displayTitle}</h1>
+								<h1 class="wiki-article-title" id={`wiki-title-${draftSurface}`} tabindex="-1" bind:this={articleTitleEl}>{displayTitle}</h1>
 								<p class="wiki-meta" style={$inkFor(displayAuthor?.color || displayAuthor?.roleColor)}>
 									<span class="wiki-av" aria-hidden="true">
 										{#if displayAuthor?.profilePicture}<ProfileMedia src={mediaUrl(displayAuthor.profilePicture)} alt="" />{:else}{(authorName || '?').charAt(0).toUpperCase()}{/if}
 									</span>
 									<span class="wiki-meta-name" title={displayAuthor ? undefined : 'This author is not in the server member directory.'}>{authorName}</span>
-									<span class="wiki-meta-sep" aria-hidden="true">·</span>
-									<span>{$_('wiki.updated')} <time class="wiki-meta-time">{displayTime}</time></span>
 									{#if !viewRevision}
+										<!-- An old version says when it ended in its banner; the time of the page now is not its own. -->
+										<span class="wiki-meta-sep" aria-hidden="true">·</span>
+										<span>{$_('wiki.updated')} <time class="wiki-meta-time">{displayTime}</time>{#if lastEditorName}{' '}{$_('wiki.updated_by', { values: { name: lastEditorName } })}{/if}</span>
 										<span class="wiki-meta-sep" aria-hidden="true">·</span>
 										{#if displayRevisionCount > 0}
 											<button type="button" class="wiki-meta-link" aria-expanded={showHistory} on:click={handleHistory}>{wikiVersionNote(displayRevisionCount)}</button>
@@ -1063,16 +1143,7 @@
 							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 							<div class="w-prose wiki-prose" bind:this={proseEl} on:click={handleBodyClick}>{@html renderedBody}</div>
 							{#if mentionOpen}<UserPopout user={mentionedUser} bind:isOpen={mentionOpen} anchorElement={mentionAnchor} isOwnProfile={mentionedUser?.dbUserId === $presenceCurrentUser?.dbUserId} />{/if}
-							{#if backlinks.length > 0 && !viewRevision}
-								<aside class="wiki-backlinks" aria-label={$_('wiki.linked_from')}>
-									<p class="w-kicker">{$_('wiki.linked_from')}</p>
-									<ul>
-										{#each backlinks as page (page.pageId)}
-											<li><button type="button" class="wiki-backlink" on:click={() => selectPage(page)}>{page.title}</button></li>
-										{/each}
-									</ul>
-								</aside>
-							{/if}
+							{#if !viewRevision}<WikiPageEnd pages={allPages} page={selectedPage} onopen={followTo} />{/if}
 						</article>
 						{#if outlineVisible && outlineAt === 'margin'}
 							<aside class="wiki-margin">{@render outlineList(outline, true)}</aside>

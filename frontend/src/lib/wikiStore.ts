@@ -196,7 +196,8 @@ export function createWikiWorkspace() {
 		const requestId = ++revisionRequestId;
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return;
-	 wikiRevisions.set([]);
+		// The versions of the same page stay until the answer is here, so its edit count does not jump.
+		if (get(wikiRevisions).some((revision) => revision.pageId !== pageId)) wikiRevisions.set([]);
 		try {
 			const res = await fetchChannel(channelId,
 				`${apiBase()}/${encodeURIComponent(channelId)}/pages/${encodeURIComponent(pageId)}/revisions`,

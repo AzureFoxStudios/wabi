@@ -76,8 +76,18 @@
 	min-height: 0;
 	overflow: hidden;
 }
+/* The history is a third column. With less than 1000px it takes the tree's place while it is open
+   (wikiReading.treeColumnShown), so the page being compared keeps a readable width. */
 .wiki-body.has-drawer {
 	grid-template-columns: clamp(220px, 22%, 280px) minmax(0, 1fr) 280px;
+}
+@container wiki (min-width: 720px) and (max-width: 999.98px) {
+	.wiki-channel:not(.in-panel) .wiki-body.has-drawer {
+		grid-template-columns: minmax(0, 1fr) 280px;
+	}
+	.wiki-channel:not(.in-panel) .wiki-body.has-drawer > .wiki-side {
+		display: none;
+	}
 }
 
 /* ---------- the tree column: PAGES · New page · search · rows ---------- */
@@ -103,7 +113,8 @@
 	gap: 8px;
 	flex: none;
 	box-sizing: border-box;
-	height: 44px;
+	/* The same height as the breadcrumb row beside it: 44, and 52 on touch, where its button is 44. */
+	height: var(--wiki-crumbs-h);
 	padding: 0 12px 0 20px;
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
@@ -183,6 +194,48 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+/* "+" under the pointer: a new page under this one. The row's title gives way only while it shows;
+   the page's menu and "Under" while writing do the same without a pointer. */
+.wiki-tree-add {
+	display: none;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	border-radius: var(--radius-sm);
+	color: var(--w-faint);
+}
+.wiki-tree-add:hover {
+	background: var(--w-raise);
+	color: var(--w-text);
+}
+@media (hover: hover) and (pointer: fine) {
+	.wiki-tree-row:hover {
+		grid-template-columns: 16px minmax(0, 1fr) auto;
+	}
+	.wiki-tree-row:hover > .wiki-tree-add {
+		display: grid;
+	}
+}
+/* A result found by its text shows the words around the match, under its title. */
+.wiki-tree-row.found {
+	padding-block: 6px;
+}
+.wiki-tree-found {
+	display: -webkit-box;
+	grid-column: 2 / -1;
+	overflow: hidden;
+	color: var(--w-faint);
+	font: var(--w-t-small);
+	overflow-wrap: anywhere;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+.wiki-tree-found mark {
+	border-radius: 2px;
+	background: var(--w-accent-soft);
+	color: var(--w-text);
 }
 .wiki-tree-empty {
 	display: flex;
@@ -464,7 +517,6 @@ button.wiki-crumb:hover {
 	color: var(--w-danger);
 	text-decoration-style: dashed;
 	text-decoration-color: color-mix(in srgb, var(--w-danger) 60%, transparent);
-	cursor: help;
 }
 .wiki-preview-empty {
 	color: var(--w-faint);
@@ -492,12 +544,7 @@ button.wiki-crumb:hover {
 	padding-top: 12px;
 }
 
-/* Linked from: a kicker and the pages as words, under a hairline. */
-.wiki-backlinks {
-	margin-top: 48px;
-	padding-top: 16px;
-	border-top: var(--w-bw) solid var(--w-line);
-}
+/* Linked from: a kicker and the pages as words. */
 .wiki-backlinks ul {
 	display: flex;
 	flex-wrap: wrap;
@@ -593,27 +640,118 @@ button.wiki-crumb:hover {
 	flex: none;
 }
 
-/* ---------- overview: the wiki's topics and recent pages as ledger rows ---------- */
+/* ---------- the contents page (WikiContents.svelte): every top-level page with its first words and
+   the pages under it; what changed lately and what nobody has written yet in the margin column,
+   or below where the pane has none ---------- */
 .wiki-start-title {
 	color: var(--w-text);
 	font: 600 calc(30px * var(--w-fs)) / calc(38px * var(--w-fs)) var(--w-serif);
 	letter-spacing: 0.005em;
 	text-wrap: balance;
 }
+:is(.wiki-start-title, .wiki-article-title):focus:not(:focus-visible) {
+	outline: none;
+}
+:is(.wiki-start-title, .wiki-article-title):focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 4px;
+	border-radius: var(--radius-sm);
+}
 .wiki-start-hint {
 	margin-top: 10px;
+	color: var(--w-faint);
+	font: var(--w-t-small);
+}
+.wiki-contents,
+.wiki-contents-children,
+.wiki-start-list {
+	padding: 0;
+	list-style: none;
+}
+.wiki-contents {
+	margin-top: 26px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.wiki-contents-item {
+	padding: 16px 0 18px;
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.wiki-contents-page {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--w-text);
+	text-align: start;
+	cursor: pointer;
+}
+.wiki-contents-title {
+	display: block;
+	overflow-wrap: break-word;
+	font: 600 calc(19px * var(--w-fs)) / calc(26px * var(--w-fs)) var(--w-serif);
+	text-wrap: balance;
+	text-decoration: underline;
+	text-decoration-color: transparent;
+	text-underline-offset: 4px;
+	transition: text-decoration-color var(--w-dur-1) var(--w-ease);
+}
+.wiki-contents-page:hover .wiki-contents-title {
+	text-decoration-color: color-mix(in srgb, var(--w-text) 45%, transparent);
+}
+.wiki-contents-lead {
+	display: block;
+	max-width: 68ch;
+	margin-top: 2px;
 	color: var(--w-mute);
 	font: var(--w-t-ui);
 	text-wrap: pretty;
+}
+.wiki-contents-children {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 18px;
+	margin-top: 8px;
+}
+.wiki-contents-child {
+	margin: 0;
+	padding: 2px 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--w-accent);
+	font: var(--w-t-ui);
+	text-align: start;
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, var(--w-accent) 45%, transparent);
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+.wiki-contents-child:hover {
+	text-decoration-color: var(--w-accent);
+}
+.wiki-contents-more {
+	color: var(--w-mute);
+	text-decoration-color: color-mix(in srgb, var(--w-mute) 45%, transparent);
+}
+:is(.wiki-contents-page, .wiki-contents-child):focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 3px;
+}
+
+/* Beside the contents, or below them: short ledger rows. */
+.wiki-start-aside {
+	grid-column: 1;
+	min-width: 0;
 }
 .wiki-start-kicker {
 	margin: 36px 0 8px;
 }
 .wiki-start-list {
-	margin: 0;
-	padding: 0;
 	border-top: var(--w-bw) solid var(--w-line);
-	list-style: none;
 }
 .wiki-start-row {
 	display: flex;
@@ -656,6 +794,119 @@ button.wiki-crumb:hover {
 	color: var(--w-faint);
 	font: var(--w-t-micro);
 	font-variant-numeric: tabular-nums;
+}
+/* A title pages link to and nobody has written: the danger ink of a missing [[link]] stays with the
+   link in its sentence; here it is an invitation, so it is quiet, with who asks for it below. */
+.wiki-start-row--wanted {
+	flex-direction: column;
+	align-items: stretch;
+	justify-content: center;
+	gap: 0;
+	padding-block: 8px;
+}
+.wiki-start-row--wanted .wiki-start-row-title {
+	text-decoration: underline dashed color-mix(in srgb, var(--w-text) 45%, transparent);
+	text-underline-offset: 3px;
+}
+.wiki-start-from,
+.wiki-end-lead {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--w-faint);
+	font: var(--w-t-small);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.wiki-content-pane.is-wide .wiki-start-aside {
+	grid-column: 2;
+	padding-top: 48px;
+}
+.wiki-content-pane.is-wide .wiki-start-aside .wiki-start-kicker:first-child {
+	margin-top: 0;
+}
+.wiki-content-pane.is-wide .wiki-start-aside .wiki-start-row {
+	gap: 10px;
+	min-height: 36px;
+	padding-inline: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.wiki-content-pane.is-wide .wiki-start-aside .wiki-start-row--wanted {
+	gap: 0;
+}
+.wiki-content-pane.is-wide .wiki-start-aside .wiki-start-row:hover {
+	background: transparent;
+	color: var(--w-text);
+}
+
+/* ---------- where a page leads on to (WikiPageEnd.svelte) ---------- */
+.wiki-end {
+	margin-top: 48px;
+}
+.wiki-end .wiki-start-list {
+	margin-top: 8px;
+}
+/* The title keeps its words; the first words of the page take what is left. */
+.wiki-end-row {
+	justify-content: flex-start;
+}
+.wiki-end-row .wiki-start-row-title {
+	flex: 0 0 auto;
+	max-width: 60%;
+}
+.wiki-end-lead {
+	flex: 1 1 0;
+}
+.wiki-turn {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 16px;
+	margin-top: 48px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.wiki-turn-page {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	margin: 0;
+	padding: 14px 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--w-text);
+	text-align: start;
+	cursor: pointer;
+}
+.wiki-turn-page--next {
+	grid-column: 2;
+	align-items: flex-end;
+	text-align: end;
+}
+.wiki-turn-word {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--w-faint);
+	font: var(--w-t-small);
+}
+.wiki-turn-title {
+	max-width: 100%;
+	overflow: hidden;
+	font: 600 calc(17px * var(--w-fs)) / calc(24px * var(--w-fs)) var(--w-serif);
+	text-overflow: ellipsis;
+	text-decoration: underline;
+	text-decoration-color: transparent;
+	text-underline-offset: 4px;
+	white-space: nowrap;
+	transition: text-decoration-color var(--w-dur-1) var(--w-ease);
+}
+.wiki-turn-page:hover .wiki-turn-title {
+	text-decoration-color: color-mix(in srgb, var(--w-text) 45%, transparent);
+}
+.wiki-turn-page:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
 }
 
 /* ---------- revision history (WikiRevisionDrawer.svelte): a column of hairline entries ---------- */
@@ -833,7 +1084,7 @@ button.wiki-crumb:hover {
 }
 
 /* ---------- the tree stacks above the page: phones, narrow stages ---------- */
-@container wiki (max-width: 759.98px) {
+@container wiki (max-width: 719.98px) {
 	.wiki-body,
 	.wiki-body.has-drawer {
 		display: flex;
@@ -856,7 +1107,8 @@ button.wiki-crumb:hover {
 	.wiki-tree-list {
 		padding-inline: calc(var(--wiki-gutter) - 8px);
 	}
-	.wiki-side.hidden-mobile {
+	.wiki-side.hidden-mobile,
+	.wiki-side.is-start .wiki-tree-list {
 		display: none;
 	}
 	.wiki-content-pane {
@@ -905,7 +1157,8 @@ button.wiki-crumb:hover {
 	border-right: 0;
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
-.wiki-channel.in-panel .wiki-side.hidden-mobile {
+.wiki-channel.in-panel .wiki-side.hidden-mobile,
+.wiki-channel.in-panel .wiki-side.is-start .wiki-tree-list {
 	display: none;
 }
 .wiki-channel.in-panel .wiki-content-pane {
@@ -963,6 +1216,15 @@ button.wiki-crumb:hover {
 	}
 	.wiki-start-row {
 		min-height: 52px;
+	}
+	.wiki-content-pane.is-wide .wiki-start-aside .wiki-start-row {
+		min-height: 44px;
+	}
+	.wiki-contents-children {
+		gap: 0 18px;
+	}
+	:is(.wiki-contents-child, .wiki-backlink) {
+		min-height: 44px;
 	}
 }
 

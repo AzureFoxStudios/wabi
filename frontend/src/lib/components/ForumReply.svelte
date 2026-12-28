@@ -18,6 +18,8 @@
 
 	export let reply: ForumPost;
 	export let isSolution = false;
+	/** Written by the person who started the thread. */
+	export let byAuthor = false;
 	export let onVote: (direction: 'up' | 'down') => void;
 	export let onMarkSolution: () => void;
 	export let channelId: string;
@@ -29,6 +31,8 @@
 	export let votesOffered = true;
 	/** Offered to the thread's author on other people's replies, and to moderators (forumCanMarkSolution). */
 	export let canMarkSolution = true;
+	/** Puts words of this reply in the reader's own answer. Null for someone who cannot answer. */
+	export let onQuote: ((body: HTMLElement | null) => void) | null = null;
 	/** The solution request for this reply is running. */
 	export let marking = false;
 	/** A failure of an action on this reply, said under its actions (§7.16). */
@@ -37,6 +41,7 @@
 	export let draftSurface = 'center';
 
 	let actionsEl: HTMLElement | null = null;
+	let bodyEl: HTMLElement | null = null;
 	$: myVote = reply.my_vote;
 	$: voteNote = forumVoteSourceNote(reply, $_);
 	$: up = forumVoteState('up', myVote, voting, reply.vote_final);
@@ -49,7 +54,7 @@
 	}
 
 	$: author = $forumAuthors.get(reply.author_user_id);
-	$: authorName = author?.username ?? `Member #${reply.author_user_id}`;
+	$: authorName = author?.username ?? $_('forum_channel.member_number', { values: { id: reply.author_user_id } });
 	$: attachments = reply.attachments ?? extractForumAttachments(reply.body);
 	$: textBody = stripForumImageMarkdown(reply.body);
 	$: score = forumScore(reply);
@@ -63,24 +68,25 @@
 			subtitle: author?.username,
 		},
 		canManageForumPost($currentUser, reply.author_user_id, author?.highestRole, $staffPeerActions.adminsOnAdmins)
-			? [{ id: 'delete-reply', label: 'Delete reply', icon: 'trash', danger: true, disabled: deleting, onSelect: onDelete }]
+			? [{ id: 'delete-reply', label: $_('forum_channel.delete_reply'), icon: 'trash', danger: true, disabled: deleting, onSelect: onDelete }]
 			: [],
 	);
 	$: edited = forumVersionNote(reply, formatForumTime);
 </script>
 
-<article class="forum-reply" data-forum-post={reply.post_id} class:is-solution={isSolution} aria-label={`Reply from ${authorName}`}>
+<article class="forum-reply" data-forum-post={reply.post_id} class:is-solution={isSolution} tabindex="-1" aria-label={$_('forum.reply_from', { values: { name: authorName } })}>
 	<span class="forum-av forum-av--28" style={$inkFor(author?.color || author?.roleColor)} aria-hidden="true">
 		{#if author?.profilePicture}<ProfileMedia src={mediaUrl(author.profilePicture)} alt="" />{:else}{(authorName.trim().charAt(0) || '?').toUpperCase()}{/if}
 	</span>
 	<div class="forum-reply-main">
 		<p class="forum-reply-meta">
-			<span class="forum-reply-author" style={$inkFor(author?.color || author?.roleColor)} title={author ? undefined : 'This author is not in the server member directory.'}>{authorName}</span>
+			<span class="forum-reply-author" style={$inkFor(author?.color || author?.roleColor)} title={author ? undefined : $_('forum_channel.author_not_in_directory')}>{authorName}</span>
+			{#if byAuthor}<span class="forum-reply-role">{$_('forum.thread_author')}</span>{/if}
 			<time class="forum-reply-time" datetime={new Date(forumMillis(reply.created_at_micros)).toISOString()}>{formatForumTime(reply.created_at_micros)}</time>
 			{#if reply.edited_at_micros}<span class="forum-reply-edited">{edited}</span>{/if}
-			{#if isSolution}<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved')}</span>{/if}
+			{#if isSolution}<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solution')}</span>{/if}
 		</p>
-		<div class="forum-reply-body"><ForumBody text={textBody} /></div>
+		<div class="forum-reply-body" bind:this={bodyEl}><ForumBody text={textBody} /></div>
 		{#if attachments.length > 0}
 			<div class="forum-files-gallery" class:has-more={attachments.length > 4}>
 				{#each attachments.slice(0, 4) as attachment, index}
@@ -116,7 +122,7 @@
 		{/if}
 		<div class="forum-actions" bind:this={actionsEl}>
 			{#if votesOffered}
-				<div class="forum-vote" role="group" aria-label={`Votes on ${authorName}'s reply`} aria-busy={voting}>
+				<div class="forum-vote" role="group" aria-label={$_('forum.votes_on_reply', { values: { name: authorName } })} aria-busy={voting}>
 					<button
 						type="button"
 						class="forum-vote-btn"
@@ -143,15 +149,19 @@
 			{:else}
 				<p class="forum-score">{$_('forum.score', { values: { count: score } })}</p>
 			{/if}
+			{#if onQuote}
+				<!-- Pressing keeps the reader's selection, so that it is still there to be quoted. -->
+				<button type="button" class="w-btn w-btn--quiet forum-quote" on:mousedown|preventDefault on:click={() => onQuote?.(bodyEl)}>
+					<Icon name="quote" size={14} />
+					{$_('forum.quote')}
+				</button>
+			{/if}
 			{#if canMarkSolution && !isSolution}
 				<button type="button" class="w-btn w-btn--quiet forum-mark-solution" aria-busy={marking} aria-disabled={marking ? 'true' : undefined} on:click={() => { if (!marking) onMarkSolution(); }}>
 					<Icon name="check" size={14} />
-					Mark as solution
+					{$_('forum.mark_solution')}
 				</button>
 			{/if}
-			<Menu class="w-ibtn forum-more" label="Reply actions" triggerLabel={`Actions for ${authorName}'s reply`} align="end" items={menuItems}>
-				<Icon name="more" />
-			</Menu>
 		</div>
 		{#if voteNote}<p class="forum-vote-source">{voteNote}</p>{/if}
 		{#if notice}
@@ -159,5 +169,10 @@
 				<Notice title={notice.title} text={notice.text} error={notice.error} ondismiss={() => onDismissNotice(actionsEl)} />
 			</div>
 		{/if}
+	</div>
+	<div class="forum-reply-tools">
+		<Menu class="w-ibtn forum-more" label={$_('forum.reply_actions')} triggerLabel={$_('forum.actions_for_reply', { values: { name: authorName } })} align="end" items={menuItems}>
+			<Icon name="more" />
+		</Menu>
 	</div>
 </article>

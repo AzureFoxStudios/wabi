@@ -28,11 +28,16 @@ impl Forum {
         self.w.call(Method::POST, &format!("{}/{}/vote", self.posts, self.thread), who, json!({"direction": direction})).await
     }
 
-    /// The first post, as the list of posts and the list of threads both show it.
+    /// The first post, as the list of posts and the list of threads both show it. The list of
+    /// threads adds what it knows of the replies, and nothing else may differ.
     async fn seen(&self, who: &str) -> Value {
         let (status, posts) = self.w.call(Method::GET, &self.posts, who, json!({})).await;
         assert_eq!(status, 200, "{posts}");
-        let (_, threads) = self.w.call(Method::GET, &format!("/forum/{}/threads", self.room), who, json!({})).await;
+        let (_, mut threads) = self.w.call(Method::GET, &format!("/forum/{}/threads", self.room), who, json!({})).await;
+        let row = threads["threads"][0].as_object_mut().expect("a thread");
+        for of_replies in ["reply_count", "last_reply_at_micros", "last_reply_user_id", "has_solution"] {
+            assert!(row.remove(of_replies).is_some(), "the list of threads lacks {of_replies}");
+        }
         assert_eq!(posts["posts"][0], threads["threads"][0]);
         posts["posts"][0].clone()
     }

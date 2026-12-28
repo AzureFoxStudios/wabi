@@ -15,6 +15,8 @@ const panelCss = read('../styles/surfaces/panel.css');
 const readingCss = read('../styles/surfaces/reading.css');
 const channel = read('./components/WikiChannel.svelte');
 const tree = read('./components/WikiPageTree.svelte');
+const contents = read('./components/WikiContents.svelte');
+const pageEnd = read('./components/WikiPageEnd.svelte');
 const notes = read('./components/NotesWorkspace.svelte');
 const writer = read('./components/WritingEditor.svelte');
 // The shared writing page (wiki, Notes and Documents): its look, the bubble and Insert.
@@ -104,7 +106,7 @@ describe('wiki.css and the HELD blocks draw only with roles and tokens', () => {
 		expect(css).toMatch(/:root\[data-char='contrast'\] \.wiki-tree-row:hover \{[^}]*inset 0 0 0 1px var\(--w-line-strong\)/);
 	});
 
-	test('the page is one 720 column with the outline in the right margin; the tree stacks under 760', () => {
+	test('the page is one 720 column with the outline in the right margin; the tree stacks under 720', () => {
 		const css = withoutComments(wikiCss);
 		expect(css).toMatch(/\.wiki-page \{[^}]*grid-template-columns: minmax\(0, 720px\)/);
 		// One reading block: the breadcrumb line and the page share its width and left edge.
@@ -115,7 +117,9 @@ describe('wiki.css and the HELD blocks draw only with roles and tokens', () => {
 		expect(css).not.toMatch(/minmax\(0, 1fr\) minmax\(0, 720px\)/);
 		expect(css).toMatch(/\.wiki-content-pane\.is-wide \{[^}]*--wiki-block: 1000px/);
 		expect(css).toMatch(/\.wiki-body \{[^}]*grid-template-columns: clamp\(220px, 22%, 280px\) minmax\(0, 1fr\)/);
-		expect(css).toContain('@container wiki (max-width: 759.98px)');
+		expect(css).toContain('@container wiki (max-width: 719.98px)');
+		// Three columns need 1000px: under that the open history takes the tree's place.
+		expect(css).toContain('@container wiki (min-width: 720px) and (max-width: 999.98px)');
 		// The companion fix: the content pane never forces a 62vh minimum inside the panel host.
 		expect(css).not.toContain('62vh');
 	});
@@ -296,6 +300,64 @@ describe('WikiChannel (§8.7, forum-wiki#3, #10, #11, #12)', () => {
 		expect(channel).not.toContain('## starts a heading');
 		expect(notes).not.toContain('Type [[ to link a note');
 		expect(html).toContain('<span class="w-dot w-dot--warn" aria-hidden="true"></span>');
+	});
+});
+
+describe('finding and filing pages (§8.7)', () => {
+	const html = markup(channel);
+	const save = channel.slice(channel.indexOf('async function handleSaveEdit()'), channel.indexOf('function handleHistory()'));
+
+	test('the overview is a table of contents, with what changed lately and what is not written yet', () => {
+		expect(html).toContain('<WikiContents');
+		expect(html).toContain('onwrite={canWrite ? writeWanted : undefined}');
+		for (const part of ['buildWikiTree(', 'wikiLead(', 'wikiWantedPages(']) expect(contents).toContain(part);
+		expect(markup(contents)).toContain("$_('wiki.not_written')");
+	});
+
+	test('a page leads on: the pages under it, the links to it, the previous and the next one', () => {
+		expect(html).toContain('{#if !viewRevision}<WikiPageEnd');
+		for (const part of ['wikiChildPages(', 'wikiNeighbours(', 'wikiBacklinks(']) expect(pageEnd).toContain(part);
+	});
+
+	test('where the tree stacks the contents page is the list, and a search brings the tree back', () => {
+		expect(html).toContain('class:is-start={!selectedPage && !showNewPage && !wikiSearchQuery.trim()}');
+		const css = withoutComments(wikiCss);
+		expect(css).toMatch(/@container wiki \(max-width: 719\.98px\) \{[\s\S]*\.wiki-side\.is-start \.wiki-tree-list \{\s*display: none/);
+		expect(css).toMatch(/\.wiki-channel\.in-panel \.wiki-side\.is-start \.wiki-tree-list \{\s*display: none/);
+	});
+
+	test('a save says where the page is filed only when it was moved, so it never undoes a move by somebody else', () => {
+		expect(save).toContain('...(parent !== editSavedParentId ? { parentPageId: parent } : {}),');
+		expect(channel).toContain('editBody !== editSavedBody || editParentId !== editSavedParentId');
+		// The page being edited is left out of its own choices, with everything under it.
+		expect(channel).toContain("wikiParentOptions(allPages, $_('wiki.top_level'), selectedPageId)");
+	});
+
+	test('a [[link]] to a page that does not exist starts that page, for people who can write', () => {
+		expect(channel).toContain("else if (id === 'missing' && selectedPage && anchor.dataset.wikiTitle) writeMissing(");
+		expect(channel).toMatch(/function writeMissing\([^)]*\) \{\s*if \(!canWrite \|\| draftOwner\?\.isSending\(\)\) return;/);
+		expect(channel).toContain('data-wiki-title="${escapeWikiText(title)}"');
+		// The title came from the link: leaving it untouched loses nothing, so nothing is asked.
+		expect(channel).toContain('newPageBody.trim() || (newPageTitle.trim() && newPageTitle !== givenTitle)');
+	});
+
+	test('a page opens at its top, and what is pressed inside the page hands the focus to the new title', () => {
+		const open = channel.slice(channel.indexOf('function openPage('), channel.indexOf('function selectPage('));
+		expect(open).toContain('void tick().then(toPageTop);');
+		expect(open).toContain('if (selectPage(page)) void focusTitle(true);');
+		expect(html).toMatch(/<h1 class="wiki-article-title"[^>]*tabindex="-1"[^>]*bind:this=\{articleTitleEl\}/);
+	});
+
+	test('"+" on a tree row is for the pointer only; its row, the page menu and "Under" serve everyone', () => {
+		expect(markup(tree)).toMatch(/class="wiki-tree-add"\s*aria-hidden="true"/);
+		expect(withoutComments(wikiCss)).toMatch(/@media \(hover: hover\) and \(pointer: fine\) \{[^@]*\.wiki-tree-add \{\s*display: grid/);
+		expect(channel).toContain("label: $_('wiki.new_page_here')");
+		expect(html).toContain('{@render underWhich(');
+	});
+
+	test('an old version never carries the time of the page as it is now', () => {
+		const meta = html.slice(html.indexOf('class="wiki-meta-name"'), html.indexOf('class="wiki-meta-time"'));
+		expect(meta).toContain('{#if !viewRevision}');
 	});
 });
 

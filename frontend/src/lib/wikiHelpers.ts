@@ -1,4 +1,5 @@
 import type { WikiPage } from './wikiStore';
+import { clip, plainWords } from './forumPreview';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
@@ -41,14 +42,56 @@ export function buildWikiTree(pages: WikiPage[]): WikiTreeNode[] {
 	const activePages = sortWikiPages(pages);
 	const nodes = new Map(activePages.map((page) => [page.pageId, { page, children: [] as WikiTreeNode[] }]));
 	const roots: WikiTreeNode[] = [];
+	const parentOf = (page: WikiPage) => (page.parentPageId ? nodes.get(page.parentPageId) : undefined);
+	// Two people can file two pages under each other at the same moment. The first page of such a
+	// circle stands at the top level; otherwise the whole circle would be missing from the tree.
+	const opened = new Set<string>();
+	const opensCircle = (page: WikiPage) => {
+		const circle = new Set<string>([page.pageId]);
+		for (let up = parentOf(page); up; up = parentOf(up.page)) {
+			if (up.page.pageId === page.pageId) return ![...circle].some((id) => opened.has(id));
+			if (circle.has(up.page.pageId)) return false;
+			circle.add(up.page.pageId);
+		}
+		return false;
+	};
 
 	for (const node of nodes.values()) {
-		const parent = node.page.parentPageId ? nodes.get(node.page.parentPageId) : undefined;
-		if (parent) parent.children.push(node);
-		else roots.push(node);
+		const parent = parentOf(node.page);
+		if (parent && !opensCircle(node.page)) parent.children.push(node);
+		else {
+			if (parent) opened.add(node.page.pageId);
+			roots.push(node);
+		}
 	}
 
 	return roots;
+}
+
+/** Every page once, in the order the tree shows them: a page, then the pages under it. */
+export function wikiReadingOrder(pages: WikiPage[]): WikiPage[] {
+	const walk = (nodes: WikiTreeNode[]): WikiPage[] => nodes.flatMap((node) => [node.page, ...walk(node.children)]);
+	return walk(buildWikiTree(pages));
+}
+
+/** The pages before and after this one in reading order. */
+export function wikiNeighbours(pages: WikiPage[], pageId: string): { previous: WikiPage | null; next: WikiPage | null } {
+	const order = wikiReadingOrder(pages);
+	const at = order.findIndex((page) => page.pageId === pageId);
+	return { previous: at > 0 ? order[at - 1] : null, next: at >= 0 ? (order[at + 1] ?? null) : null };
+}
+
+/**
+ * Where a page can be filed: the top level (value ''), then every page, as deep as in the tree.
+ * A page being moved cannot go under itself or under a page of its own.
+ */
+export function wikiParentOptions(pages: WikiPage[], topLevel: string, movingPageId?: string | null): { value: string; label: string; depth: number }[] {
+	const walk = (nodes: WikiTreeNode[], depth: number): { value: string; label: string; depth: number }[] =>
+		nodes.flatMap((node) => (node.page.pageId === movingPageId ? [] : [
+			{ value: node.page.pageId, label: node.page.title, depth },
+			...walk(node.children, depth + 1)
+		]));
+	return [{ value: '', label: topLevel, depth: 0 }, ...walk(buildWikiTree(pages), 0)];
 }
 
 /**
@@ -115,6 +158,113 @@ export function slugifyWikiTitle(title: string): string {
 		.trim()
 		.replace(/[^\p{Letter}\p{Number}]+/gu, '-')
 		.replace(/^-+|-+$/g, '');
+}
+
+/** Runs `say` over every [[Title]] and [[Title|label]] in Markdown. Code, fenced or inline, stays as it is. */
+export function mapWikiLinks(markdown: string, say: (title: string, label: string | undefined) => string): string {
+	return markdown
+		.split(/(```[\s\S]*?```|`[^`\n]*`)/g)
+		.map((part, index) => (index % 2 === 1 ? part : part.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_match, title: string, label?: string) => say(title.trim(), label?.trim()))))
+		.join('');
+}
+
+/** The titles a page links to with [[Title]], each once, in the order they stand there. */
+export function wikiLinkTitles(markdown: string): string[] {
+	const titles = new Map<string, string>();
+	mapWikiLinks(markdown, (title) => {
+		const key = title.toLocaleLowerCase();
+		if (title && !titles.has(key)) titles.set(key, title);
+		return '';
+	});
+	return [...titles.values()];
+}
+
+/**
+ * A title down to its letters and numbers, for links that differ in case, accents or punctuation.
+ * Vowel and tone signs stay (Thai, Hindi): without them different words would become the same.
+ */
+function wikiTitleWords(title: string): string {
+	return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^\p{Letter}\p{Mark}\p{Number}]+/u).filter(Boolean).join('-');
+}
+
+/**
+ * Finds the page a [[Title]] means: by its title, then its slug, then its words alone. A title
+ * without any word (an emoji) only matches as it is written.
+ */
+export function wikiLinkIndex(pages: WikiPage[]): (title: string) => WikiPage | undefined {
+	const byTitle = new Map<string, WikiPage>();
+	const bySlug = new Map<string, WikiPage>();
+	const byWords = new Map<string, WikiPage>();
+	const first = (map: Map<string, WikiPage>, key: string, page: WikiPage) => { if (key && !map.has(key)) map.set(key, page); };
+	for (const page of pages) {
+		if (page.isDeleted) continue;
+		first(byTitle, page.title.trim().toLocaleLowerCase(), page);
+		first(bySlug, page.slug, page);
+		first(byWords, wikiTitleWords(page.title), page);
+	}
+	return (title) => {
+		const key = title.trim().toLocaleLowerCase();
+		return byTitle.get(key) ?? bySlug.get(key) ?? byWords.get(wikiTitleWords(title));
+	};
+}
+
+/** Pages that link to this one, in reading order. */
+export function wikiBacklinks(pages: WikiPage[], pageId: string): WikiPage[] {
+	const target = wikiLinkIndex(pages);
+	return wikiReadingOrder(pages).filter((page) => page.pageId !== pageId && wikiLinkTitles(page.body).some((title) => target(title)?.pageId === pageId));
+}
+
+export interface WikiWantedPage {
+	title: string;
+	/** The pages that link to it. */
+	from: WikiPage[];
+}
+
+/** Titles that pages link to and nobody has written yet, the most linked ones first. */
+export function wikiWantedPages(pages: WikiPage[]): WikiWantedPage[] {
+	const target = wikiLinkIndex(pages);
+	const wanted = new Map<string, WikiWantedPage>();
+	for (const page of wikiReadingOrder(pages)) {
+		for (const title of wikiLinkTitles(page.body)) {
+			if (target(title)) continue;
+			const key = wikiTitleWords(title) || title.toLocaleLowerCase();
+			const known = wanted.get(key);
+			if (!known) wanted.set(key, { title, from: [page] });
+			else if (!known.from.includes(page)) known.from.push(page);
+		}
+	}
+	return [...wanted.values()].sort((a, b) => b.from.length - a.from.length);
+}
+
+/** The first words of a page for a list: no headings, code or tables, because those are no sentence. */
+export function wikiLead(body: string, most = 150): string {
+	const prose = body.replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n').filter((line) => !/^\s*(?:#{1,6}\s|\|)/.test(line)).join('\n');
+	return clip(plainWords(prose), most);
+}
+
+export interface WikiSnippet {
+	before: string;
+	match: string;
+	after: string;
+}
+
+/** Why a page is among the search results when its title does not say so: the first match in its text. */
+export function wikiSearchSnippet(page: Pick<WikiPage, 'title' | 'body'>, query: string, before = 18, after = 60): WikiSnippet | null {
+	const needle = query.trim();
+	if (!needle || page.title.toLocaleLowerCase().includes(needle.toLocaleLowerCase())) return null;
+	const words = plainWords(page.body);
+	const hit = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'iu').exec(words);
+	if (!hit) return null;
+	const end = hit.index + hit[0].length;
+	let start = Math.max(0, hit.index - before);
+	// Start at a word, unless that would leave nothing in front of the match.
+	const space = start > 0 ? words.slice(start, hit.index).search(/\s/) : -1;
+	if (space >= 0 && start + space + 1 < hit.index) start += space + 1;
+	return {
+		before: `${start > 0 ? '…' : ''}${words.slice(start, hit.index)}`,
+		match: hit[0],
+		after: clip(words.slice(end), after)
+	};
 }
 
 export function getWikiCitation(

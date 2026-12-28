@@ -128,3 +128,20 @@ test('a wiki that failed to open recovers by itself', async () => {
 	expect([get(w.wikiErrorStore), bodies(w)]).toEqual([null, ['Clay']]);
 	w.dispose();
 });
+
+test('the versions of a page stay on screen while they are read again, and never show on another page', async () => {
+	const w = await open();
+	const version = (pageId: string) => ({ revisionId: `of-${pageId}`, pageId });
+	revisions = [version('soil')];
+	await w.loadRevisions('wiki', 'soil');
+	const seen: number[] = [];
+	w.wikiRevisionsStore.subscribe((now) => seen.push(now.length));
+	await w.loadRevisions('wiki', 'soil');
+	expect(seen).not.toContain(0);
+	revisions = [version('glaze')];
+	const reading = w.loadRevisions('wiki', 'glaze');
+	expect(seen.at(-1)).toBe(0);
+	await reading;
+	expect(seen.at(-1)).toBe(1);
+	w.dispose();
+});

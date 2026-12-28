@@ -149,9 +149,21 @@ describe('forum.css draws only with roles and tokens', () => {
 });
 
 describe('layout (§8.7)', () => {
-	test('a 44px toolbar, and the list beside the reading pane from 1050px of forum width', () => {
+	test('a 44px toolbar, and the list beside the open thread from 1050px of forum width', () => {
 		expect(value('.forum-toolbar', 'height')).toBe('44px');
-		expect(value('.forum-panes', 'grid-template-columns', '@container forum (min-width: 1050px)')).toBe('clamp(280px, 34%, 400px) minmax(0, 1fr)');
+		expect(value('.forum-channel.is-reading .forum-panes', 'grid-template-columns', '@container forum (min-width: 1050px)')).toBe('clamp(280px, 34%, 400px) minmax(0, 1fr)');
+	});
+
+	test('with no thread open the list is the page: no empty reading pane, columns where there is room', () => {
+		// The two panes belong to reading only, so half the stage is never kept for "Choose a thread".
+		expect(value('.forum-panes', 'grid-template-columns', '@container forum (min-width: 1050px)')).toBeUndefined();
+		expect(channel).not.toContain('choose_thread');
+		expect(forumRules.some((rule) => declarations(rule).some(({ property, value }) => property === 'container' && value === 'forum-list / inline-size'))).toBe(true);
+		expect(value('.forum-list-col', 'display')).toBe('none');
+		expect(value('.forum-list-col', 'display', '@container forum-list (min-width: 680px)')).not.toBe('none');
+		// Every row says both itself, so the list also reads without its column heads.
+		expect(markup(row)).toContain('forum-post-row-replies');
+		expect(markup(row)).toContain('forum-post-row-latest');
 	});
 
 	test('the panes are a grid of one row that fills the forum, whatever host flexes around it', () => {
@@ -165,11 +177,11 @@ describe('layout (§8.7)', () => {
 
 	test('the list column ends on the footer rule beside the reply dock (§2.2)', () => {
 		const wide = '@container forum (min-width: 1050px)';
-		expect(value('.forum-panes', 'grid-template-rows', wide)).toBe('minmax(0, 1fr) var(--w-foot, 80px)');
-		expect(value('.forum-panes::after', 'border-top', wide)).toBe('var(--w-bw) solid var(--w-line)');
-		expect(value('.forum-panes::after', 'grid-area', wide)).toBe('2 / 1 / 3 / 2');
-		expect(value('.forum-reading-pane', 'grid-area', wide)).toBe('1 / 2 / 3 / 3');
-		expect(value('.forum-channel:not(.has-dock) .forum-panes::after', 'grid-column', wide)).toBe('1 / 3');
+		expect(value('.forum-channel.is-reading .forum-panes', 'grid-template-rows', wide)).toBe('minmax(0, 1fr) var(--w-foot, 80px)');
+		expect(value('.forum-channel.is-reading .forum-panes::after', 'border-top', wide)).toBe('var(--w-bw) solid var(--w-line)');
+		expect(value('.forum-channel.is-reading .forum-panes::after', 'grid-area', wide)).toBe('2 / 1 / 3 / 2');
+		expect(value('.forum-channel.is-reading .forum-reading-pane', 'grid-area', wide)).toBe('1 / 2 / 3 / 3');
+		expect(value('.forum-channel.is-reading:not(.has-dock) .forum-panes::after', 'grid-column', wide)).toBe('1 / 3');
 		expect(channel).toContain('class:has-dock=');
 	});
 
@@ -326,12 +338,15 @@ describe('markup: words over glyphs, true labels (§2.6, §9)', () => {
 		}
 	});
 
-	test('the solution: a quiet "Mark as solution" for the thread author or a moderator, "Solved" as mark plus word', () => {
+	test('the solution: a quiet "Mark as solution" for the thread author or a moderator, said as mark plus word', () => {
 		expect(markup(reply)).toContain('w-btn w-btn--quiet forum-mark-solution');
 		expect(markup(reply)).toContain('Mark as solution');
 		expect(channel).toContain('forumCanMarkSolution(canPickSolution, $currentUser?.dbUserId, reply.author_user_id)');
 		expect(channel).toContain('canManageForumPost($currentUser, threadStarter.author_user_id)');
-		for (const source of [channel, row, reply]) expect(markup(source)).toContain('<Icon name="checkCircle" size={14} />Solved');
+		// The thread is solved; the reply is the solution. An answer further down is named under the question.
+		for (const source of [channel, row]) expect(markup(source)).toContain('<Icon name="checkCircle" size={14} />Solved');
+		expect(markup(reply)).toContain('<Icon name="checkCircle" size={14} />Solution');
+		expect(markup(channel)).toContain('class="forum-answer"');
 	});
 
 	test('one control path: no "All threads" button or Categories overlay (forum-wiki#6)', () => {
