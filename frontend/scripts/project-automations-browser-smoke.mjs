@@ -71,8 +71,11 @@ const pick = async (tab, control, option) => {
 	await tab.getByRole('menuitemradio', { name: option }).filter({ visible: true }).first().click();
 };
 try {
-	const bot = await api('/api/bots', owner, { username: 'helper', channelIds: [room] });
-	const key = `Bearer ${bot.token ?? bot.apiKey ?? bot.bot?.token}`;
+	const proof = await api('/api/auth/stepup', owner, { password });
+	const stepped = { 'X-Stepup-Token': proof.stepupToken ?? proof.stepup_token ?? proof.token };
+	const bot = await api('/api/bot/create', owner, { username: 'helperai' }, 'POST', stepped);
+	await api('/api/bot/project-access', owner, { botUserId: bot.botUserId, channelId: room, allow: true }, 'POST', stepped);
+	const key = `Bot ${bot.botToken}`;
 	const rule = (name, trigger, title, turnOn) => ({ operationId: randomUUID(), name, trigger, card: { title, description: '', priority: 'medium' }, turnOn });
 	const refused = await ask(`${project}/automations`, key, rule('Sneaky', { kind: 'card_finished' }, 'No', true));
 	assert.equal(refused.status, 403);
