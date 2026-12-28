@@ -7655,6 +7655,10 @@
     "set_sound_hint": "Una nota por imagen, cada vez más aguda. En silencio durante las llamadas."
   },
   "spb": {
+    "cards_view": "Tarjetas",
+    "table_view": "Tabla",
+    "timeline_view": "Cronología",
+    "no_rows": "No hay tarjetas para mostrar.",
     "card_blocked": "Bloqueada",
     "card_decision": "Necesita una decisión",
     "steps_done": "{done} de {total} pasos hechos",

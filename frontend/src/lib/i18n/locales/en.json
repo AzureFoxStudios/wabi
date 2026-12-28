@@ -7655,6 +7655,10 @@
     "set_sound_hint": "One note per picture, going up. Silent during calls."
   },
   "spb": {
+    "cards_view": "Cards",
+    "table_view": "Table",
+    "timeline_view": "Timeline",
+    "no_rows": "No cards to show.",
     "card_blocked": "Blocked",
     "card_decision": "Needs a decision",
     "steps_done": "{done} of {total} steps done",

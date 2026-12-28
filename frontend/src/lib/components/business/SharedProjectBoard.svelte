@@ -17,9 +17,17 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
+	import ProjectTable from './ProjectTable.svelte';
 	import ProjectColors from './ProjectColors.svelte';
 	import { defaultLens, throughLens, groupKey, ink } from '$lib/business/projectColors';
 	let lens = defaultLens();
+	let view = 'cards';
+	$: views = [
+		{ value: 'cards', label: $_('spb.cards_view') },
+		{ value: 'table', label: $_('spb.table_view') },
+		{ value: 'timeline', label: $_('spb.timeline_view') }
+	];
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
 	import NewCardStack from './NewCardStack.svelte';
 	import ProjectBurndown from './ProjectBurndown.svelte';
@@ -49,6 +57,8 @@
 	let draggingId: string | null = null;
 	let dragMark: ReturnType<typeof setTimeout> | null = null;
 	let showOverview = readOverview();
+	let tableOverview = false;
+	$: overviewVisible = view === 'cards' ? showOverview : tableOverview;
 	let requestEpoch = 0;
 	let shown = false;
 	let showScrapped = false;
@@ -294,6 +304,10 @@
         } catch (cause) { await load(); error=cause instanceof Error?cause.message:$_('spb.claim_failed'); }
         finally { saving=false; }
     }
+	function claimAllowed(user: number | null, assignee: number | null, status: TodoStatus) {
+		return user != null && (assignee == null || assignee === user && status !== 'in_progress') &&
+			['ideas', 'todo', 'in_progress'].includes(status);
+	}
 	function getAssigneeName(id: number | undefined, roster = members): string {
 		if (!id) return '';
 		const member = roster.find(item => item.id === id);
@@ -312,6 +326,10 @@
 		try { const saved = localStorage.getItem('wabi:projectOverview'); return saved === null ? roomy : saved !== '0'; } catch { return roomy; }
 	}
 	function toggleOverview(): void {
+		if (view !== 'cards') {
+			tableOverview = !tableOverview;
+			return;
+		}
 		showOverview = !showOverview;
 		try { localStorage.setItem('wabi:projectOverview', showOverview ? '1' : '0'); } catch { /* Session choice still works. */ }
 	}
@@ -325,6 +343,7 @@
 <section class="shared-project-board" bind:this={board} tabindex="-1" aria-label={$_('spb.aria_plan')}>
 	<LoadLine active={loading} label={$_('spb.loading_board')} class="board-load" />
 	<div class="board-tools">
+		<Segmented mode="pressed" label={$_('spb.aria_plan')} options={views} bind:value={view} />
 		<p class="board-summary" aria-label={$_('spb.board_progress')}>
 			<span><b>{trackedTasks.length}</b> {$_('spb.on_board')}</span>
 			<span><b>{workingCount}</b> {$_('spb.sum_working')}</span>
@@ -337,7 +356,7 @@
 			</div>
 		{/if}
 		<div class="board-tools__end">
-			{#if tasks.length}<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={showOverview} onclick={toggleOverview}>{$_('spb.overview')}</button>{/if}
+			{#if tasks.length}<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={overviewVisible} onclick={toggleOverview}>{$_('spb.overview')}</button>{/if}
 			{#if scrappedCount || showScrapped}<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={showScrapped} onclick={() => showScrapped = !showScrapped}>{$_('project_schedule.set_aside')} <span class="w-count">{scrappedCount}</span></button>{/if}
 			<Tooltip text={$_('spb.burn_title')} placement="bottom"><button type="button" class="w-ibtn" aria-pressed={showBurn} aria-label={$_('spb.burn_title')} onclick={toggleBurndown}><Icon name="chart" /></button></Tooltip>
 			<Tooltip text={$_('spb.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('spb.refresh')} disabled={loading} onclick={() => void load()}><Icon name="refresh" /></button></Tooltip>
@@ -352,7 +371,14 @@
 	{#if error && !modalOpen}<div class="board-notice"><Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} /></div>{/if}
 	{#if !loading}
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
-		{#if showOverview}<ProjectMap {tasks} history={history as any} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
+		{#if overviewVisible}<ProjectMap {tasks} history={history as any} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
+		{#if view !== 'cards'}
+			<ProjectTable cards={showScrapped ? visibleTasks : trackedTasks} all={visibleTasks} {lens}
+				timeline={view === 'timeline'} who={(id) => getAssigneeName(id, members)}
+				open={(id) => handleCardClick({ id })} claim={(card) => void claimTask(toTodo(card))}
+				canClaim={(card) => claimAllowed(currentUserId, card.assigneeUserId, card.status)}
+				{saving} />
+		{:else}
 		<div class="board-lanes">
 			<KanbanBoardColumns layout="grid"
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
@@ -362,13 +388,14 @@
 				getAssigneeColor={(id) => (id && $plannerUserById.get(id)?.color) || ''}
 				getAssigneeAvatarUrl={(id) => (id ? $plannerUserById.get(id)?.profile_picture : undefined)}
 				{getAssigneeName} {claimTask} isReadOnly={saving}
-				canClaim={(todo) => currentUserId != null && (!todo.assignedTo || Number(todo.assignedTo)===currentUserId && todo.status!=='in_progress') && ['ideas','todo','in_progress'].includes(todo.status)}
+				canClaim={(todo) => claimAllowed(currentUserId, todo.assignedTo ? Number(todo.assignedTo) : null, todo.status)}
 				getClaimLabel={(todo) => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task')}
 				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: getAssigneeName(task.assigneeUserId) } }) : ''; }}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />
 		</div>
+		{/if}
 	{/if}
 </section>
 {#key tracker}
@@ -400,7 +427,7 @@
 	.board-progress { display: flex; align-items: center; gap: 8px; color: var(--w-faint); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
 	.board-progress__track { width: 88px; height: 2px; overflow: hidden; background: var(--w-line-strong); }
 	.board-progress__track > div { height: 100%; background: var(--w-ok); transition: width var(--w-dur-1) var(--w-ease); }
-	.board-tools__end { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+	.board-tools__end { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline-start: auto; }
 	.board-tools__end .w-btn--quiet[aria-pressed='true'] { background: var(--w-raise); color: var(--w-text); }
 	.board-tools__end .w-btn--primary { margin-inline-start: 8px; }
 	/* On a narrow stage the lanes and the overview already carry these counts. */
