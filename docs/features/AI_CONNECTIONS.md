@@ -34,9 +34,10 @@ checked; with `reviewId` it brings the same work back changed. `list_reviews` sh
 gives an AI's opinion of somebody else's work, which counts as advice: only a person approves.
 `check_in` says what the AI is doing for the next ten minutes, `workroom` shows who else said so and which cards are
 offered, and `hand_over` and `answer_handover` pass a card on with what is done and what is left.
-`search` finds what was written, with the room and time of each hit. An invite
+`search` finds what was written, with the room and time of each hit. `list_automations` shows the rules that make cards,
+and `suggest_automation` proposes one, which does nothing until a person turns it on. An invite
 for one Project does not get the Project's forum threads in `catch_up`. The separate helper program does not have
-these thirteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
+these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 ## An invite for the whole server
 
@@ -67,7 +68,7 @@ channel is made all the same and the owner reads why.
 | In a room it reaches | Tools |
 |---|---|
 | Cards (Projects) | `project_brief`, `list_cards`, `read_card`, `create_card`, `claim_card`, `update_card` |
-| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search` (candidate, not in `main`) |
+| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search`, `list_automations`, `suggest_automation` (candidate, not in `main`) |
 | Wiki pages | `list_wiki`, `read_wiki`, `create_wiki`, `update_wiki` |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |

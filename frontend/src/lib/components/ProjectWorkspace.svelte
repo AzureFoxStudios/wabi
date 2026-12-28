@@ -10,6 +10,7 @@
 	import ProjectReviews from './business/ProjectReviews.svelte';
 	import ProjectWorkroom from './business/ProjectWorkroom.svelte';
 	import ProjectSearch from './business/ProjectSearch.svelte';
+	import ProjectRules from './business/ProjectRules.svelte';
 	import WikiChannel from './WikiChannel.svelte';
 	import ForumChannel from './ForumChannel.svelte';
 	import GalleryChannel from './GalleryChannel.svelte';
@@ -34,7 +35,7 @@
 	} = $props();
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
-	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'search' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'search' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
 	let remembered: string | null = $state(null);
 	let tab: View = $state('plan');
     let connectionsEnabled=$state(false);
@@ -87,6 +88,7 @@
 			{ id: 'decisions', label: $_('pflow.decisions') },
 			{ id: 'reviews', label: $_('pflow.reviews') },
 			{ id: 'workroom', label: $_('pflow.workroom') },
+			{ id: 'automations', label: $_('pflow.automations') },
 			{ id: 'search', label: $_('pflow.search') },
 			{ id: 'schedule', label: $_('project_schedule.heading') },
 			{ id: 'wiki', label: $_('places.wiki') },
@@ -171,6 +173,7 @@
 				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'search'}<ProjectSearch channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
+				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
