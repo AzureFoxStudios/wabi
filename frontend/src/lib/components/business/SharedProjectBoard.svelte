@@ -16,6 +16,9 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+	import ProjectColors from './ProjectColors.svelte';
+	import { defaultLens, throughLens, groupKey, ink } from '$lib/business/projectColors';
+	let lens = defaultLens();
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
 	import NewCardStack from './NewCardStack.svelte';
 	import ProjectBurndown from './ProjectBurndown.svelte';
@@ -68,7 +71,7 @@
 	$: scrappedCount = visibleTasks.filter(task => task.status === 'scrapped').length;
 	$: completionPercent = trackedTasks.length ? Math.round(doneCount / trackedTasks.length * 100) : 0;
 	$: sortedTodosByColumn = Object.fromEntries(columns.map(column => [column.id,
-		visibleTasks.filter(task => task.status === column.id).map(toTodo)])) as Record<TodoStatus, Todo[]>;
+		throughLens(visibleTasks.filter(task => task.status === column.id), lens).map(toTodo)])) as Record<TodoStatus, Todo[]>;
 
 	function toTodo(task: ProjectCard): Todo {
 		return {
@@ -346,12 +349,18 @@
 			<button type="button" class="w-btn w-btn--primary" onclick={() => openAddModal('todo')}><Icon name="plus" size={16} />{$_('spb.new_card')}</button>
 		</div>
 	</div>
+	{#if (!error || modalOpen) && visibleTasks.length}
+		<div class="color-row">
+			<ProjectColors items={showScrapped ? visibleTasks : trackedTasks} bind:lens who={getAssigneeName} />
+		</div>
+	{/if}
 	{#if error && !modalOpen}<div class="board-notice"><Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} /></div>{/if}
 	{#if !loading}
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
 		{#if showOverview}<ProjectMap {tasks} history={history as any} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
 		<div class="board-lanes">
-			<KanbanBoardColumns layout="grid" columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
+			<KanbanBoardColumns layout="grid"
+				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
 				formatEstimateHours={(minutes) => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } })}
 				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks)}
@@ -386,6 +395,7 @@
 	/* One page that scrolls: the tools row stays, the overview and the lanes move under it. */
 	.board-frame { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 	.shared-project-board { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; background: var(--w-bg); color: var(--w-text); }
+	.color-row { padding-inline: var(--w-gutter); }
 	.shared-project-board:focus { outline: none; }
 	.shared-project-board > :global(*) { flex-shrink: 0; }
 	.shared-project-board > :global(.board-load) { position: absolute; inset: 0 0 auto; }

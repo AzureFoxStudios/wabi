@@ -16,7 +16,10 @@
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 
-	let { channelId }: { channelId: string } = $props();
+	import ProjectColors from './ProjectColors.svelte';
+	import { defaultLens, throughLens, groupKey, ink } from '$lib/business/projectColors';
+	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (id: string) => void } = $props();
+	let lens = $state(defaultLens());
 	type Item = { taskId: string; title: string; status: string; priority: string; dueDateMillis: number | null; assigneeUserId: number | null; isArchived: boolean };
 	let items = $state<Item[]>([]);
 	let members = $state<Record<number, string>>({});
@@ -55,11 +58,13 @@
 		const byDay = new Map<string, Item[]>();
 		for (const item of dated) byDay.set(dayKey(item.dueDateMillis!), [...(byDay.get(dayKey(item.dueDateMillis!)) ?? []), item]);
 		const out = [...byDay.entries()].map(([key, rows]) => ({
-			key, rows, overdue: key < todayKey && rows.some((row) => row.status !== 'done'), today: key === todayKey,
+			key, rows, overdue: key < todayKey, today: key === todayKey,
 			label: new Date(rows[0].dueDateMillis!).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
 		}));
 		const undated = items.filter((item) => item.dueDateMillis == null);
-		return undated.length ? [...out, { key: 'none', rows: undated, overdue: false, today: false, label: $_('project_schedule.no_date') }] : out;
+		if (undated.length) out.push({ key: 'none', rows: undated, overdue: false, today: false, label: $_('project_schedule.no_date') });
+		return out.map(group => ({ ...group, rows: throughLens(group.rows, lens) })).filter(group => group.rows.length);
+
 	});
 	const who = (id: number | null) => (id == null ? '' : members[id] ?? $_('project_schedule.member_id', { values: { id } }));
 
@@ -73,31 +78,38 @@
 <section class="schedule" aria-label={$_('project_schedule.aria_label')}>
 	<LoadLine active={loading} label={$_('project_schedule.loading')} class="schedule-load" />
 	<header>
-		<p>{$_('project_schedule.hint')}</p>
+		<div><h2>{$_('project_schedule.heading')}</h2><p>{$_('project_schedule.hint')}</p></div>
 		<div class="actions">
 			{#if notice}<span class="notice" role="status">{notice}</span>{/if}
-			<button type="button" class="w-btn w-btn--quiet" onclick={copyText} disabled={!groups.length}><Icon name="copy" size={16} />{$_('project_schedule.copy_as_text')}</button>
+			<button type="button" class="w-btn w-btn--quiet" onclick={copyText} disabled={loading || !!error || !groups.length}><Icon name="copy" size={16} />{$_('project_schedule.copy_as_text')}</button>
 			<Tooltip text={$_('network_health.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('network_health.refresh')} onclick={() => void load()} disabled={loading}><Icon name="refresh" /></button></Tooltip>
 		</div>
 	</header>
 	{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
-	{:else if !groups.length}{#if !loading}<EmptyState icon="calendarCheck" as="h3" title={$_('project_schedule.empty_title')} text={$_('project_schedule.empty')} />{/if}
+	{:else if !items.length}{#if !loading}<EmptyState icon="calendarCheck" as="h3" title={$_('project_schedule.empty_title')} text={$_('project_schedule.empty')} />{/if}
 	{:else}
-		<div class="table-scroll"><table>
-			<thead><tr><th>{$_('project_schedule.th_day')}</th><th>{$_('project_schedule.th_what')}</th><th>{$_('project_schedule.th_who')}</th><th>{$_('project_schedule.th_status')}</th></tr></thead>
-			<tbody>
-				{#each groups as group (group.key)}
-					{#each group.rows as row, index (row.taskId)}
-						<tr class:done={row.status === 'done'} class:overdue={group.overdue && row.status !== 'done'}>
-							<td class="day">{#if index === 0}<span class:today={group.today}>{group.label}</span>{#if group.today}<em>{$_('project_schedule.today')}</em>{:else if group.overdue}<em class="late">{$_('project_schedule.overdue')}</em>{/if}{/if}</td>
-							<td class="what">{row.title}</td>
-							<td class="who">{who(row.assigneeUserId)}</td>
-							<td class="state">{STATUS[row.status] ?? row.status}</td>
-						</tr>
+		<ProjectColors {items} bind:lens {who} />
+		{#each groups as group (group.key)}
+			<section class="day">
+				<h3>
+					{#if group.today}<strong>{$_('project_schedule.today')}</strong>
+					{:else if group.overdue && group.rows.some(row => row.status !== 'done')}<strong class="late">{$_('project_schedule.overdue')}</strong>{/if}
+					{group.label}
+				</h3>
+				<div>
+					{#each group.rows as row (row.taskId)}
+						<button type="button" class="entry" class:done={row.status === 'done'} onclick={() => onOpenCard(row.taskId)}>
+							<i style:background={ink(lens.mode, groupKey(row, lens.mode))}></i>
+							<span class="title">{row.title}</span>
+							<span>{who(row.assigneeUserId) || $_('kan.opt_unassigned')}</span>
+							<span class:urgent={row.priority === 'urgent'}>{$_(`kan.pri_${row.priority}`)}</span>
+							<span>{STATUS[row.status] ?? row.status}</span>
+							<Icon name="arrowRight" size={14} />
+						</button>
 					{/each}
-				{/each}
-			</tbody>
-		</table></div>
+				</div>
+			</section>
+		{:else}<p role="status">{$_('pflow.no_group')}</p>{/each}
 	{/if}
 </section>
 
@@ -108,18 +120,28 @@
 	header p { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 	.notice { margin-inline-end: 8px; color: var(--w-mute); font: var(--w-t-small); }
-	.table-scroll { overflow-x: auto; }
-	table { width: 100%; border-collapse: collapse; }
-	th { padding: 0 16px 8px 0; border-bottom: var(--w-bw) solid var(--w-line-strong); color: var(--w-faint); font: var(--w-t-kicker); letter-spacing: 0.12em; text-align: start; text-transform: uppercase; }
-	td { padding: 10px 16px 10px 0; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); vertical-align: baseline; }
-	.day { width: 1%; min-width: 7rem; color: var(--w-mute); font: var(--w-t-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-	.day em { display: block; margin-top: 2px; color: var(--w-faint); font: var(--w-t-micro); }
-	.day em.late { color: var(--w-danger); }
-	.day .today { color: var(--w-text); }
-	.what { overflow-wrap: anywhere; }
-	.who, .state { width: 1%; color: var(--w-mute); font: var(--w-t-small); white-space: nowrap; }
-	tr.done .what { color: var(--w-mute); text-decoration: line-through; text-decoration-color: var(--w-line-strong); }
-	tr.overdue .what { color: var(--w-text); }
-	/* A day's own cards share its rule: only the last row of the day draws one across the date. */
-	tr:has(+ tr .day:empty) .day { border-bottom-color: transparent; }
+	.schedule { container: agenda / inline-size; }
+	h2, h3 { margin: 0; font: var(--w-t-heading); }
+	h2 { font: var(--w-t-title); margin-bottom: 4px; }
+	h3 { padding: 14px 0 6px; }
+	h3 strong { display: block; color: var(--w-accent); font: var(--w-t-kicker); text-transform: uppercase; letter-spacing: .08em; }
+	.day { display: grid; grid-template-columns: minmax(0, 1fr); border-bottom: var(--w-bw) solid var(--w-line-strong); }
+	.entry { display: grid; align-items: center; width: 100%; text-align: start; min-height: 50px; padding: 10px 6px; gap: 4px 10px; grid-template-columns: 8px minmax(0, 1fr) auto auto 14px; border: 0; border-radius: 0; background: none; font: var(--w-t-small); color: var(--w-mute); overflow-wrap: anywhere; cursor: pointer; }
+	.entry + .entry { border-top: var(--w-bw) solid var(--w-line); }
+	.entry:hover { background: var(--w-raise); }
+	.entry:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.entry i { width: 7px; height: 7px; border-radius: 50%; grid-row: 1; }
+	.title { color: var(--w-text); font: var(--w-t-label); }
+	.done .title { color: var(--w-mute); }
+	.urgent, .late { color: var(--w-danger); }
+	@container agenda (min-width: 50rem) {
+		.day { grid-template-columns: minmax(9rem, 19%) minmax(0,1fr); gap: 14px; }
+		.entry { grid-template-columns: 8px minmax(0,2fr) minmax(0,1fr) minmax(0,.65fr) minmax(0,.8fr) 14px; }
+	}
+	@container agenda (max-width: 49.999rem) {
+		.title { grid-column: 2 / 5; }
+		.entry :global(svg) { grid-column: 5; grid-row: 1; }
+		.entry span:nth-child(3) { grid-column: 2; }
+		.actions { flex-wrap: wrap; margin: 0; }
+	}
 </style>

@@ -203,7 +203,7 @@
 				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
+				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
 				{:else if tab === 'forum'}<ForumChannel channelId={selected.id} draftSurface="project" />
