@@ -114,6 +114,7 @@
 			const left = new Map([...row?.querySelectorAll('.held') ?? []].map((item) => [item, item.getBoundingClientRect().left]));
 			const n = run.n + turn.length - 1;
 			latest = null;
+			letGo();
 			for (const picture of turn) landed.add(changes.get(picture.id)!.token);
 			await tick();
 			const moves = movesNow(), host = itemOf(next.id);
@@ -152,6 +153,7 @@
 		const moves = movesNow();
 		if (!moves || gone || !shown.some((one) => one.id === picture.id)) return;
 		latest = picture.id;
+		letGo();
 		await tick();
 		const host = itemOf(picture.id);
 		if (!host) return;
@@ -183,9 +185,12 @@
 	let row = $state<HTMLElement>();
 	let hovering = false;
 	let wasFront = false;
+	/** What a finger brought out goes back when something happens; what the mouse or the keys are on stays. */
+	function letGo() { if (!hovering && !row?.contains(document.activeElement)) picked = null; }
 	const open = (picture: NewsPicture) => void navigateToRef({ kind: 'gallery_work', channelId, workId: picture.id });
 	function activate(event: MouseEvent, picture: NewsPicture) {
-		// A finger on a picture further down first brings it out.
+		// A finger on a picture further down first brings it out. Lifting it ends its hover before the
+		// click comes, so nothing may move then: the click would land on the neighbour.
 		if (event.detail && !wasFront) { picked = picture.id; return; }
 		open(picture);
 	}
@@ -202,7 +207,7 @@
 <StreamRow kind="stream-news" {at} {...headline} {nameOf} {colorOf}>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <ul class="hand" bind:this={row} bind:clientWidth={width} onkeydown={keydown}
-	onpointerleave={() => { hovering = false; picked = null; }}
+	onpointerleave={(event) => { if (event.pointerType !== 'touch') { hovering = false; picked = null; } }}
 	onfocusout={(event) => { if (!hovering && !event.currentTarget.contains(event.relatedTarget as Node | null)) picked = null; }}>
 	{#if rest}
 		{@const next = here[rest - 1]}

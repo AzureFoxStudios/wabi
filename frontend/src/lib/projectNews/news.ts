@@ -80,6 +80,11 @@ export const WATCHED_MS = 75_000;
 export const DUE_MS = 4000;
 /** While much is going on, one read takes in everything of this long. */
 const SPACED_MS = 700;
+/** After this many reads within ten seconds a lot is going on: from there each read waits longer and brings more. */
+const BUSY_READS = 5;
+const BUSY_SPACED_MS = 2000;
+/** The server had too many questions at once: everybody comes back, but not all together. */
+const LATER_MS = 4000;
 
 type Found = Map<string, Omit<Change, 'token'>>;
 
@@ -157,7 +162,7 @@ export function followProjectNews(channelId: string): Readable<ProjectNews> {
 			if (stopped || mine !== epoch || !sameSession()) return;
 			if (response.status === 404) absent = true;
 			if ([401, 403, 404].includes(response.status)) return forget();
-			if (!response.ok) return;
+			if (!response.ok) { if (response.status === 429) later(kinds); return; }
 			const body = await response.json();
 			if (stopped || mine !== epoch || !sameSession()) return;
 			take(kinds, body);
@@ -197,14 +202,26 @@ export function followProjectNews(channelId: string): Readable<ProjectNews> {
 
 		const wanted = new Set<NewsKind>();
 		let joint: Promise<void> | null = null;
-		let last = -Infinity;
+		let reads: number[] = [];
+		const rest = () => {
+			const now = performance.now();
+			reads = reads.filter((at) => at > now - 10_000);
+			return Math.max(30, (reads.at(-1) ?? -Infinity) + (reads.length >= BUSY_READS ? BUSY_SPACED_MS : SPACED_MS) - now);
+		};
+		function later(kinds: NewsKind[]) {
+			const timer = setTimeout(() => {
+				timers.delete(timer);
+				for (const kind of kinds) look(kind).catch(() => { /* The watcher looks again. */ });
+			}, LATER_MS * (1 + Math.random()));
+			timers.add(timer);
+		}
 		/** The three pages often change together, or one of them again and again: one read for all of it. */
 		function look(kind: NewsKind): Promise<void> {
 			wanted.add(kind);
-			return joint ??= new Promise((resolve) => setTimeout(resolve, Math.max(30, last + SPACED_MS - performance.now()))).then(() => {
+			return joint ??= new Promise((resolve) => setTimeout(resolve, rest())).then(() => {
 				joint = null;
 				const kinds = KINDS.filter((one) => wanted.delete(one));
-				last = performance.now();
+				reads.push(performance.now());
 				return stopped ? undefined : read(kinds);
 			});
 		}

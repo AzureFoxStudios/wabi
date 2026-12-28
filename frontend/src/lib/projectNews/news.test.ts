@@ -129,3 +129,29 @@ test('signing out takes it off the screen, and a server from before this is not 
 	say('forum'); await looked();
 	expect(asked.length).toBe(1);
 });
+
+test('while a lot goes on it asks less often, and a server that is too busy is asked again a little later', async () => {
+	// Time runs 20 times faster here.
+	const wait = globalThis.setTimeout, clock = performance.now.bind(performance);
+	globalThis.setTimeout = ((run: () => void, ms = 0) => wait(run, ms / 20)) as typeof setTimeout;
+	performance.now = () => clock() * 20;
+	try {
+		const { say } = wire();
+		now = { posts: [], pages: [], pictures: [] };
+		const at: number[] = [];
+		respond = (url) => { at.push(performance.now()); return serve(url); };
+		stop = followProjectNews('plan').subscribe(() => {});
+		for (let turn = 0; turn < 60; turn++) { say('gallery'); await new Promise((done) => wait(done, 10)); }
+		const gaps = at.slice(1).map((one, index) => one - at[index]);
+		expect(at.length).toBeGreaterThan(5);
+		expect(Math.min(...gaps)).toBeGreaterThan(650);
+		expect(Math.min(...gaps.slice(5))).toBeGreaterThan(1900);
+
+		await new Promise((done) => wait(done, 200));
+		let tries = 0;
+		respond = (url) => ++tries === 1 ? new Response('{}', { status: 429 }) : serve(url);
+		say('gallery');
+		await new Promise((done) => wait(done, 700));
+		expect(tries).toBe(2);
+	} finally { globalThis.setTimeout = wait; performance.now = clock; }
+});
