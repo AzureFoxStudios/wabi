@@ -71,9 +71,11 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { createMessageRowKeys } from '$lib/messageRowKeys';
 	import { isNearMessageBottom } from '$lib/messageViewport';
-	import { computeStreamMarks, localDayKey, type StreamMark } from './message/streamMarks';
-	import StreamCards from './message/StreamCards.svelte';
-	import { cardTime, NO_CARDS, placeCards, type ProjectCardsState } from '$lib/projectCards';
+	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
+	import StreamEntries from '$lib/projectNews/StreamEntries.svelte';
+	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
+	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
+	import { placeEntries, splitAtDay } from '$lib/projectNews/place';
 	import Icon from './ui/Icon.svelte';
 	import { addMediaAlbumItem, createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 	import { retentionClockShouldTick } from '$lib/messageRetentionClock';
@@ -140,6 +142,7 @@
 	export let firstUnreadMessageId: string | null = null;
 	/** Cards of the project this conversation belongs to; drawn between the messages, never as messages. */
 	export let projectCards: ProjectCardsState = NO_CARDS;
+	export let projectNews: ProjectNews = NO_NEWS;
 	const dispatch = createEventDispatcher();
 	const MESSAGE_RENDER_BATCH = 120;
 	const MESSAGE_ANIMATION_BURST_WINDOW_MS = 600;
@@ -2060,14 +2063,9 @@
 
 	// Day rules, the unread rule and grouping for the rows actually drawn (§7.17, streamMarks.ts).
 	// They render inside the keyed #each below; keys are untouched.
-	// Messages out of sight, earlier or later: cards from that time would pile up at that end.
+	// Messages out of sight, earlier or later: what happened then would pile up at that end.
 	$: olderOutOfSight = visibleMessageStart > 0 || hasMoreServerHistory;
-	$: cardSlots = placeCards(projectCards.cards, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight, $channelHasNewerHistory[historyKey] ?? false);
-	/** Cards made on the day a message opens belong under that day's rule, the ones before it above. */
-	function splitAtDay(slot: typeof projectCards.cards, day: string | undefined) {
-		const under = day ? slot.filter((card) => localDayKey(cardTime(card)) === day) : slot;
-		return { above: day ? slot.filter((card) => !under.includes(card)) : [], under };
-	}
+	$: entrySlots = placeEntries(projectCards.cards, projectNews, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight, $channelHasNewerHistory[historyKey] ?? false);
 	let streamMarks: StreamMark[] = [];
 	$: streamMarks = computeStreamMarks(visibleMessages, {
 		isRendered: (message) => {
@@ -2075,10 +2073,13 @@
 			return isRenderableMessage(message as Message) && !getFilteredIncomingMessage(message as Message).hidden;
 		},
 		firstUnreadId: firstUnreadMessageId,
-		breakBefore: (index) => cardSlots[index]?.length > 0,
+		breakBefore: (index) => entrySlots[index]?.length > 0,
 		locale: $currentLocale,
 		words: { today: $_('messages.day_today'), yesterday: $_('messages.day_yesterday') }
 	});
+
+	// Drawn after the message before them, in its block: the next message then leaves them alone.
+	$: entriesBefore = entrySlots.map((entries, index) => splitAtDay(entries, streamMarks[index]?.day?.key));
 
 	// Start of the conversation: the channel's name and description over its first message.
 	$: streamChannelName = activeMessageChannel?.name || '';
@@ -2276,6 +2277,7 @@
 	</div>
 {/if}
 
+{#if entriesBefore[0]?.above.length}<StreamEntries entries={entriesBefore[0].above} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
 	{@const author = getUserByMessageAuthor(message)}
@@ -2297,9 +2299,8 @@
 		{@const shouldAnimateMessage = !burstAnimationSuppressed && visibleMessages.length - localIndex <= ($animationPassStore.level === 'full' ? 48 : 24)}
 		{@const quickReactionEmojis = getQuickReactionEmojis(message)}
 
-	{@const cardsHere = splitAtDay(cardSlots[localIndex] ?? [], mark?.day?.key)}
-	{#if cardsHere.above.length}<StreamCards cards={cardsHere.above} state={projectCards} />{/if}
-	{#if hideByFilter && cardsHere.under.length}<StreamCards cards={cardsHere.under} state={projectCards} />{/if}
+	{@const under = entriesBefore[localIndex]?.under ?? []}
+	{@const next = entriesBefore[localIndex + 1]?.above ?? []}
 	{#if !hideByFilter}
 		<!-- Day rule and unread rule: drawn inside this keyed block, never as rows of their own -->
 		{#if mark?.day}
@@ -2315,7 +2316,7 @@
 				<span class="stream-day__label">{#if mark.day.relative}<span class="stream-day__rel">{mark.day.relative}</span>{' · '}{/if}{mark.day.date}</span>
 			</div>
 		{/if}
-		{#if cardsHere.under.length}<StreamCards cards={cardsHere.under} state={projectCards} />{/if}
+		{#if under.length}<StreamEntries entries={under} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 		{#if mark?.unread}
 			<div class="stream-new new-messages-divider" role="separator" aria-label={$_('messages.new_messages_label')}>
 				<span class="stream-new__kicker" aria-hidden="true">{$_('messages.new_kicker')}</span>
@@ -2413,8 +2414,8 @@
 			</div>
 		{/if}
 	{/if}
+	{#if next.length}<StreamEntries entries={next} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {/each}
-{#if cardSlots[visibleMessages.length]?.length}<StreamCards cards={cardSlots[visibleMessages.length]} state={projectCards} />{/if}
 
 {#if (goesOn || historyFailure === 'after' || historyFailure === 'latest') && !onShowResult}
 	{@const failed = historyFailure === 'after' || historyFailure === 'latest'}

@@ -75,6 +75,7 @@
 	import { createHistoryReader } from '$lib/historyView';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
+	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
 
 	const dispatch = createEventDispatcher();
 
@@ -146,8 +147,10 @@
 		|| ((currentChannelType === 'planning' || currentChannelType === 'lore') && projectChannelMode === 'chat');
 	// A project's Discussion shows the cards being made beside what is being said.
 	const noProjectCards = readable(NO_CARDS);
+	const noProjectNews = readable(NO_NEWS);
 	$: discussionProjectId = projectChannelMode === 'chat' ? viewChannelId : '';
 	$: projectCards = discussionProjectId ? followProjectCards(discussionProjectId) : noProjectCards;
+	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
 	let paymentTargetKind: 'channel' | 'dm' | 'group' | 'workspace' | null = null;
@@ -304,7 +307,14 @@
 			if (sameRoom && newest && newest.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
 		}
 	}
-	$: if (messages.length || pinnedMessages.length || $projectCards.cards.length) void scrollToBottom();
+	$: if (messages.length || pinnedMessages.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
+	// A post that gets an answer moves down. Whoever reads further up stays where they are.
+	$: if ($projectNews !== NO_NEWS || $projectCards !== NO_CARDS) void holdPlace();
+	async function holdPlace(): Promise<void> {
+		const putBack = historyReader.hold();
+		await tick();
+		putBack();
+	}
 
 	async function runFullHistorySearchBackfill(): Promise<void> {
 		if (!searchInput.trim() || !canGatherHistory || !viewChannelId) return;
@@ -516,6 +526,7 @@
 				{filteredMessages}
 				{pinnedMessages}
 				projectCards={$projectCards}
+				projectNews={$projectNews}
 				firstUnreadMessageId={companion ? null : ($channelFirstUnread[viewChannelId] ?? null)}
 				{channelPaneAnimation}
 				{searchBackfillBusy}

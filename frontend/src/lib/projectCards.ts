@@ -76,18 +76,18 @@ export function cardChanges(before: readonly ProjectCard[] | null, after: readon
 }
 
 /**
- * Where each card goes in a conversation: before the first message written after it, or after the
- * last one. `slots[i]` are the cards before message `i`; the extra last slot is the end.
- * With `older`, earlier messages are not loaded, and neither are the cards from that time shown;
+ * Where each thing goes in a conversation: before the first message written after it, or after the
+ * last one. `slots[i]` stand before message `i`; the extra last slot is the end.
+ * With `older`, earlier messages are not loaded, and neither are the things from that time shown;
  * `newer` says the same of the end, where they would otherwise pile up out of their time.
  */
-export function placeCards(cards: readonly ProjectCard[], times: readonly number[], older = false, newer = false): ProjectCard[][] {
-	const slots: ProjectCard[][] = Array.from({ length: times.length + 1 }, () => []);
+export function placeInTime<T>(things: readonly T[], timeOf: (thing: T) => number, times: readonly number[], older = false, newer = false): T[][] {
+	const slots: T[][] = Array.from({ length: times.length + 1 }, () => []);
 	let at = 0;
-	for (const card of cards) {
-		while (at < times.length && times[at] <= cardTime(card)) at++;
+	for (const thing of things) {
+		while (at < times.length && times[at] <= timeOf(thing)) at++;
 		if (times.length && ((at === 0 && older) || (at === times.length && newer))) continue;
-		slots[at].push(card);
+		slots[at].push(thing);
 	}
 	return slots;
 }
