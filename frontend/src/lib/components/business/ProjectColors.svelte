@@ -1,10 +1,15 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { groupKey, ink, compareKeys, type ColorCard, type ColorMode, type Lens } from '$lib/business/projectColors';
+	import type { Snippet } from 'svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
+	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 
-	let { items, lens = $bindable(), who }: {
+	let { items, lens = $bindable(), who, bar = false, children }: {
 		items: ColorCard[]; lens: Lens; who: (id: number) => string;
+		/** One tight row of the Board's toolbar; `children` stand at its end. */
+		bar?: boolean; children?: Snippet;
 	} = $props();
 	const modes = $derived([
 		{ value: 'status', label: $_('kanban_task.status') },
@@ -27,9 +32,16 @@
 	}
 </script>
 
-<div class="colors">
+{#snippet group()}
+	<button class="w-btn w-btn--sm w-btn--quiet group" type="button" aria-pressed={lens.grouped} onclick={() => lens.grouped = !lens.grouped}>
+		{#if bar}<Icon name="layers" size={16} />{/if}<span>{$_('pflow.group_color')}</span>
+	</button>
+{/snippet}
+
+<div class="colors" class:bar>
 	<Select label={$_('pflow.color_by')} heading={$_('pflow.color_by')} options={modes} value={lens.mode}
 		onchange={(mode) => lens = { ...lens, mode: mode as ColorMode, filter: '' }} />
+	{#if bar}<Tooltip text={$_('pflow.group_color')} placement="bottom">{@render group()}</Tooltip>{/if}
 	<div class="legend" role="group" aria-label={$_('pflow.show')}>
 		<button type="button" aria-pressed={!lens.filter} onclick={() => lens.filter = ''}>{$_('gallery.filter_all')} <small>{items.length}</small></button>
 		{#each groups as group (group.key)}
@@ -40,9 +52,8 @@
 			</button>
 		{/each}
 	</div>
-	<button class="w-btn w-btn--sm w-btn--quiet" type="button" aria-pressed={lens.grouped} onclick={() => lens.grouped = !lens.grouped}>
-		{$_('pflow.group_color')}
-	</button>
+	{#if !bar}{@render group()}{/if}
+	{@render children?.()}
 </div>
 
 <style>
@@ -58,5 +69,22 @@
 	@media (max-width: 600px), (pointer: coarse) {
 		.legend { order: 2; flex-basis: 100%; }
 		button { min-height: 44px; }
+	}
+	/* In the toolbar the groups stand right after what makes them, and wrap instead of running off the side. */
+	.bar { flex-wrap: nowrap; gap: 4px; padding-block: 0 8px; border: 0; }
+	.bar .legend { order: 0; flex: 1 1 0; flex-wrap: wrap; overflow: visible; gap: 0; margin-inline-start: 4px; }
+	.bar .legend button { padding: 6px 5px; gap: 5px; }
+	.bar .group { height: 32px; }
+	.bar .group[aria-pressed='true'] { background: var(--w-raise); color: var(--w-text); }
+	@container stage (max-width: 1079.98px) {
+		.bar .group { width: 28px; padding: 0; }
+		.bar .group span, .bar :global(.w-select__label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	}
+	@container stage (max-width: 599.98px) {
+		.bar { flex-wrap: wrap; gap: 0 2px; }
+		.bar .legend { display: contents; }
+	}
+	@media (pointer: coarse) {
+		.bar .group { min-width: 44px; height: 44px; }
 	}
 </style>

@@ -3,24 +3,22 @@
 	import { tick } from 'svelte';
 	import type { ProjectCard } from '$lib/business/sharedCards';
 	import type { Lens } from '$lib/business/projectColors';
-	import { ink, groupKey, throughLens } from '$lib/business/projectColors';
+	import { ink, groupKey } from '$lib/business/projectColors';
 	import { dayKey, dueDay } from '$lib/business/plannerCalendar';
 	import { weekOf, isLate } from '$lib/business/projectCalendar';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import BaseModal from '../BaseModal.svelte';
-	import Icon from '../ui/Icon.svelte';
 
-	let { cards, all, lens, timeline, who, open, claim, canClaim, saving }: {
-		cards: ProjectCard[]; all: ProjectCard[]; lens: Lens; timeline: boolean;
+	let { rows, query, week, all, lens, timeline, who, open, claim, canClaim, saving }: {
+		/** What the toolbar's group and filter field leave. */
+		rows: ProjectCard[]; query: string; week: Date; all: ProjectCard[]; lens: Lens; timeline: boolean;
 		who: (id: number) => string; open: (id: string) => void;
 		claim: (card: ProjectCard) => void; canClaim: (card: ProjectCard) => boolean; saving: boolean;
 	} = $props();
 
-	let query = $state('');
 	let picked = $state('');
 	let sheet = $state(false);
 	let width = $state(0);
-	let week = $state(new Date());
 	let list = $state<HTMLDivElement>();
 	const narrow = $derived(width < 860);
 	const days = $derived(weekOf(week));
@@ -31,20 +29,12 @@
 	const columns = projectColumns();
 	const owner = (card: ProjectCard) => card.assigneeUserId == null ? $_('kan.opt_unassigned') : who(card.assigneeUserId);
 	const status = (card: ProjectCard) => columns.find(c => c.id === card.status)?.label ?? card.status;
-	const rows = $derived.by(() => {
-		const term = query.trim().toLowerCase();
-		return throughLens(cards, lens).filter(card => !term ||
-			[card.taskId, card.title, card.description, owner(card)].some(text => text?.toLowerCase().includes(term)));
-	});
 	const chosen = $derived(rows.find(card => card.taskId === picked));
 	const current = $derived(chosen ?? rows[0]);
 	$effect(() => {
 		if (!narrow || !chosen) sheet = false;
 	});
 
-	function step(delta: number) {
-		week = new Date(week.getFullYear(), week.getMonth(), week.getDate() + delta * 7);
-	}
 	function select(card: ProjectCard) {
 		picked = card.taskId;
 		sheet = narrow;
@@ -84,7 +74,7 @@
 		{#if card.decision}<p class="warn"><b>{$_('spb.card_decision')}</b> · {card.decision.question}</p>{/if}
 		<dl>
 			<dt>{$_('kanban_task.status')}</dt><dd>{status(card)}</dd>
-			<dt>{$_('kanban_task.priority')}</dt><dd>{$_('kan.pri_' + card.priority)}</dd>
+			<dt>{$_('kanban_task.priority')}</dt><dd>{$_(`kan.pri_${card.priority}`)}</dd>
 			<dt>{$_('kanban_task.assignee')}</dt><dd>{owner(card)}</dd>
 			<dt>{$_('kanban_task.due_date')}</dt><dd class:late={isLate(card)}>{card.dueDateMillis == null ? $_('project_schedule.no_date') : full.format(dueDay(card.dueDateMillis))}</dd>
 		</dl>
@@ -107,21 +97,6 @@
 {/snippet}
 
 <div class="planner-table" bind:clientWidth={width}>
-	<div class="tools">
-		<label class="w-field w-field--chrome">
-			<Icon name="search" size={16} />
-			<input type="search" placeholder={$_('kan.filter_tasks')} aria-label={$_('kan.filter_tasks')} bind:value={query} />
-			<span aria-live="polite">{rows.length}/{cards.length}</span>
-		</label>
-		{#if timeline}
-			<div class="week">
-				<button type="button" class="w-ibtn" aria-label={$_('project_calendar.prev_week')} onclick={() => step(-1)}><Icon name="chevLeft" /></button>
-				<b aria-live="polite">{date.format(days[0])} – {full.format(days[6])}</b>
-				<button type="button" class="w-ibtn" aria-label={$_('project_calendar.next_week')} onclick={() => step(1)}><Icon name="chevRight" /></button>
-				<button type="button" class="w-btn w-btn--sm" onclick={() => week = new Date()}>{$_('messages.day_today')}</button>
-			</div>
-		{/if}
-	</div>
 	<div class="split">
 		<div class="list" bind:this={list}>
 			<table class:timeline aria-label={$_(timeline ? 'spb.timeline_view' : 'spb.table_view')}>
@@ -153,7 +128,7 @@
 									</td>
 								{/each}
 							{:else}
-								<td class="priority" style:color={ink('priority',card.priority)}>{$_('kan.pri_' + card.priority)}</td>
+								<td class="priority" style:color={ink('priority',card.priority)}>{$_(`kan.pri_${card.priority}`)}</td>
 								<td class="person" title={owner(card)}>{owner(card)}</td>
 								<td class="due" class:late={isLate(card)} title={due ? full.format(due) : ''}>{due ? date.format(due) : '—'}</td>
 								<td class="checks">{@render count(card)}</td>
@@ -175,16 +150,13 @@
 	</div>
 </div>
 <style>
-	.planner-table { container: ledger / inline-size; min-width: 0; padding: 0 var(--w-gutter) 16px; color: var(--w-text); font: var(--w-t-ui); }
-	.tools, .week, .actions, .count, h4, .step { display: flex; gap: 8px; align-items: center; }
-	.tools, .actions, h4 { flex-wrap: wrap; }
-	.tools { justify-content: space-between; padding: 8px 0 12px; }
-	.tools label { width: min(100%, 310px); }
-	.tools input { min-width: 0; }
-	.tools span, .count { font: var(--w-t-mono); color: var(--w-mute); }
-	.week { font: var(--w-t-small); gap: 4px; flex-wrap: wrap; }
-	.split { display: grid; grid-template-columns: minmax(0,1fr) minmax(260px,26%); border-block: var(--w-bw) solid var(--w-line); }
-	.list, aside { overflow: auto; min-width: 0; height: clamp(310px, 62dvh, 900px); scroll-padding-top: 54px; }
+	/* The list takes what the toolbar leaves of the page, and never less than most of a screen. */
+	.planner-table { container: ledger / inline-size; box-sizing: border-box; display: flex; flex-direction: column; flex: 1 0 clamp(310px, 62dvh, 900px); min-height: 0; min-width: 0; padding: 0 var(--w-gutter) 16px; color: var(--w-text); font: var(--w-t-ui); }
+	.actions, .count, h4, .step { display: flex; gap: 8px; align-items: center; }
+	.actions, h4 { flex-wrap: wrap; }
+	.count { font: var(--w-t-mono); color: var(--w-mute); }
+	.split { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr) minmax(260px,26%); border-block: var(--w-bw) solid var(--w-line); }
+	.list, aside { overflow: auto; min-width: 0; scroll-padding-top: 54px; }
 	aside { background: var(--w-bg2); border-left: var(--w-bw) solid var(--w-line); }
 	.list { container: rows / inline-size; }
 	table { width: 100%; border-spacing: 0; table-layout: fixed; text-align: start; }
@@ -226,8 +198,7 @@
 	.link { display: block; border: 0; background: none; padding: 6px 0; color: var(--w-accent); cursor: pointer; text-align: start; font: inherit; }
 	.empty { padding: 20px; }
 	@container ledger (max-width: 859px) {
-		.split { grid-template-columns: minmax(0,1fr); }
-		.list { height: auto; max-height: 65dvh; }
+		.split { flex-grow: 0; grid-template-columns: minmax(0,1fr); }
 	}
 	@container rows (max-width: 799px) {
 		.priority { display: none; }

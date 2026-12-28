@@ -95,7 +95,7 @@ const cell = (tab, day) => calendar(tab).locator(`[data-day="${key(day)}"]`);
 const pill = (where, title) => where.getByRole('button', { name: new RegExp(`^${title}, .*Open card$`) });
 const span = (tab, name) => calendar(tab).getByRole('radio', { name, exact: true }).click();
 const dialog = (tab) => tab.getByRole('dialog').filter({ has: tab.locator('#card-title') });
-const planner = (tab) => openWorkspace(tab, { view: 'planner', label: 'Planner' });
+const planner = (tab) => openWorkspace(tab, { view: 'planner', label: 'My Planner' });
 const settle = (tab) => tab.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))); });
 const fits = async (tab, where) => assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
 const shot = async (tab, name) => { await tab.waitForTimeout(400); await settle(tab); await tab.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 85 }); };
@@ -137,7 +137,7 @@ try {
 		await board.locator('.board-lanes').waitFor();
 		await switchBoard('Table').click();
 		const table = board.locator('.planner-table');
-		await table.getByRole('searchbox').fill('Order paper bags');
+		await board.getByRole('searchbox').fill('Order paper bags');
 		await table.locator('.pick').filter({ hasText: 'Order paper bags' }).press('Enter');
 		const inspector = mina1.locator('.inspect');
 		await inspector.getByRole('heading', { name: 'Order paper bags' }).waitFor();

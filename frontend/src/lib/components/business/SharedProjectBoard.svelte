@@ -20,9 +20,14 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ProjectTable from './ProjectTable.svelte';
 	import ProjectColors from './ProjectColors.svelte';
+	import ProjectWeekNav from './ProjectWeekNav.svelte';
+	import { tableRows } from '$lib/business/projectTable';
 	import { defaultLens, throughLens, groupKey, ink } from '$lib/business/projectColors';
 	let lens = defaultLens();
 	let view = 'cards';
+	/** The Table and the Timeline share both; the lanes use neither. */
+	let query = '';
+	let week = new Date();
 	$: views = [
 		{ value: 'cards', label: $_('spb.cards_view') },
 		{ value: 'table', label: $_('spb.table_view') },
@@ -73,6 +78,8 @@
 	$: trackedTasks = visibleTasks.filter(task => task.status !== 'scrapped');
 	$: doneCount = trackedTasks.filter(task => task.status === 'done').length;
 	$: workingCount = trackedTasks.filter(task => task.status === 'in_progress').length;
+	$: listed = showScrapped ? visibleTasks : trackedTasks;
+	$: rows = tableRows(listed, lens, query, card => card.assigneeUserId == null ? $_('kan.opt_unassigned') : getAssigneeName(card.assigneeUserId, members));
 	$: scrappedCount = visibleTasks.filter(task => task.status === 'scrapped').length;
 	$: completionPercent = trackedTasks.length ? Math.round(doneCount / trackedTasks.length * 100) : 0;
 	$: sortedTodosByColumn = Object.fromEntries(columns.map(column => [column.id,
@@ -344,28 +351,37 @@
 	<LoadLine active={loading} label={$_('spb.loading_board')} class="board-load" />
 	<div class="board-tools">
 		<Segmented mode="pressed" label={$_('spb.aria_plan')} options={views} bind:value={view} />
-		<p class="board-summary" aria-label={$_('spb.board_progress')}>
-			<span><b>{trackedTasks.length}</b> {$_('spb.on_board')}</span>
-			<span><b>{workingCount}</b> {$_('spb.sum_working')}</span>
-			<span><b>{doneCount}</b> {$_('spb.sum_done')}</span>
-		</p>
-		{#if trackedTasks.length}
-			<div class="board-progress" title={$_('spb.percent_complete', { values: { p: completionPercent } })}>
-				<div class="board-progress__track" role="progressbar" aria-label={$_('spb.cards_done')} aria-valuenow={completionPercent} aria-valuemin="0" aria-valuemax="100"><div style:width={`${completionPercent}%`}></div></div>
-				<span aria-hidden="true">{completionPercent}%</span>
-			</div>
+		<div class="board-count" title={$_('spb.percent_complete', { values: { p: completionPercent } })}>
+			<p class="board-summary" aria-label={$_('spb.board_progress')}>
+				<span class="fold"><b>{trackedTasks.length}</b> {$_('spb.on_board')}</span>
+				<span class="fold"><b>{workingCount}</b> {$_('spb.sum_working')}</span>
+				<span><b>{doneCount}</b><i aria-hidden="true">/{trackedTasks.length}</i> {$_('spb.sum_done')}</span>
+				{#if trackedTasks.length}<span class="fold" aria-hidden="true">{completionPercent}%</span>{/if}
+			</p>
+			{#if trackedTasks.length}
+				<div class="board-progress" role="progressbar" aria-label={$_('spb.cards_done')} aria-valuenow={completionPercent} aria-valuemin="0" aria-valuemax="100"><div style:width={`${completionPercent}%`}></div></div>
+			{/if}
+		</div>
+		{#if tasks.length}<Tooltip text={$_('spb.overview')} placement="bottom"><button type="button" class="w-btn w-btn--quiet w-btn--sm board-key board-overview" aria-pressed={overviewVisible} onclick={toggleOverview}><Icon name="map" size={16} /><span>{$_('spb.overview')}</span></button></Tooltip>{/if}
+		{#if view !== 'cards'}
+			<label class="w-field w-field--chrome board-find">
+				<Icon name="search" size={16} />
+				<input type="search" placeholder={$_('kan.filter_tasks')} aria-label={$_('kan.filter_tasks')} bind:value={query} />
+				<span class:all={rows.length === listed.length} aria-live="polite">{rows.length}/{listed.length}</span>
+			</label>
 		{/if}
 		<div class="board-tools__end">
-			{#if tasks.length}<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={overviewVisible} onclick={toggleOverview}>{$_('spb.overview')}</button>{/if}
-			{#if scrappedCount || showScrapped}<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={showScrapped} onclick={() => showScrapped = !showScrapped}>{$_('project_schedule.set_aside')} <span class="w-count">{scrappedCount}</span></button>{/if}
+			{#if scrappedCount || showScrapped}<Tooltip text={$_('project_schedule.set_aside')} placement="bottom"><button type="button" class="w-btn w-btn--quiet w-btn--sm board-key" aria-pressed={showScrapped} onclick={() => showScrapped = !showScrapped}><Icon name="inbox" size={16} /><span class="fold">{$_('project_schedule.set_aside')}</span> <span class="w-count">{scrappedCount}</span></button></Tooltip>{/if}
 			<Tooltip text={$_('spb.burn_title')} placement="bottom"><button type="button" class="w-ibtn" aria-pressed={showBurn} aria-label={$_('spb.burn_title')} onclick={toggleBurndown}><Icon name="chart" /></button></Tooltip>
 			<Tooltip text={$_('spb.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('spb.refresh')} disabled={loading} onclick={() => void load()}><Icon name="refresh" /></button></Tooltip>
-			<button type="button" class="w-btn w-btn--primary" onclick={() => openAddModal('todo')}><Icon name="plus" size={16} />{$_('spb.new_card')}</button>
+			<button type="button" class="w-btn w-btn--primary board-new" onclick={() => openAddModal('todo')}><Icon name="plus" size={16} /><span>{$_('spb.new_card')}</span></button>
 		</div>
 	</div>
-	{#if (!error || modalOpen) && visibleTasks.length}
+	{#if visibleTasks.length || (view === 'timeline' && shown)}
 		<div class="color-row">
-			<ProjectColors items={showScrapped ? visibleTasks : trackedTasks} bind:lens who={getAssigneeName} />
+			<ProjectColors items={listed} bind:lens who={getAssigneeName} bar>
+				{#if view === 'timeline'}<ProjectWeekNav bind:week />{/if}
+			</ProjectColors>
 		</div>
 	{/if}
 	{#if error && !modalOpen}<div class="board-notice"><Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} /></div>{/if}
@@ -373,7 +389,7 @@
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
 		{#if overviewVisible}<ProjectMap {tasks} history={history as any} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
 		{#if view !== 'cards'}
-			<ProjectTable cards={showScrapped ? visibleTasks : trackedTasks} all={visibleTasks} {lens}
+			<ProjectTable {rows} {query} {week} all={visibleTasks} {lens}
 				timeline={view === 'timeline'} who={(id) => getAssigneeName(id, members)}
 				open={(id) => handleCardClick({ id })} claim={(card) => void claimTask(toTodo(card))}
 				canClaim={(card) => claimAllowed(currentUserId, card.assigneeUserId, card.status)}
@@ -421,17 +437,42 @@
 	.shared-project-board:focus { outline: none; }
 	.shared-project-board > :global(*) { flex-shrink: 0; }
 	.shared-project-board > :global(.board-load) { position: absolute; inset: 0 0 auto; }
-	.board-tools { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; box-sizing: border-box; min-height: 52px; padding: 10px var(--w-gutter); background: var(--w-bg); }
-	.board-summary { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; color: var(--w-mute); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
+	.board-tools { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; box-sizing: border-box; padding: 8px var(--w-gutter); background: var(--w-bg); }
+	.board-tools > :global(.w-seg > button) { padding-inline: 9px; }
+	.board-count { display: grid; gap: 4px; margin-inline: 4px; }
+	.board-summary { display: flex; gap: 10px; margin: 0; color: var(--w-mute); font: var(--w-t-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 	.board-summary b { color: var(--w-text); font-weight: 500; }
-	.board-progress { display: flex; align-items: center; gap: 8px; color: var(--w-faint); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
-	.board-progress__track { width: 88px; height: 2px; overflow: hidden; background: var(--w-line-strong); }
-	.board-progress__track > div { height: 100%; background: var(--w-ok); transition: width var(--w-dur-1) var(--w-ease); }
-	.board-tools__end { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline-start: auto; }
-	.board-tools__end .w-btn--quiet[aria-pressed='true'] { background: var(--w-raise); color: var(--w-text); }
-	.board-tools__end .w-btn--primary { margin-inline-start: 8px; }
-	/* On a narrow stage the lanes and the overview already carry these counts. */
-	@container stage (max-width: 759.98px) { .board-progress, .board-summary span:nth-child(n + 2) { display: none; } }
+	.board-summary i { display: none; font-style: normal; }
+	.board-progress { height: 2px; overflow: hidden; background: var(--w-line-strong); }
+	.board-progress > div { height: 100%; background: var(--w-ok); transition: width var(--w-dur-1) var(--w-ease); }
+	.board-find { flex: 1 1 110px; width: auto; max-width: 310px; height: 32px; }
+	.board-find input { min-width: 0; }
+	.board-find span { color: var(--w-mute); font: var(--w-t-mono); }
+	/* Nothing filtered away: the number says nothing yet, and the field needs the room. */
+	.board-find .all { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.board-tools__end { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; }
+	.board-key { height: 32px; padding-inline: 8px; }
+	.board-key[aria-pressed='true'] { background: var(--w-raise); color: var(--w-text); }
+	.board-new { margin-inline-start: 6px; }
+	/* Next to a panel there is no room for every word: the icons stay, their names go to the tooltip and to
+	   screen readers, and the count says it in one: 6/24 done. */
+	@container stage (max-width: 1079.98px) {
+		.fold { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+		.board-summary i { display: inline; }
+		.board-key { min-width: 32px; padding: 0 7px; }
+	}
+	@container stage (min-width: 600px) and (max-width: 1079.98px) {
+		.board-overview span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	}
+	@container stage (max-width: 599.98px) { .board-overview :global(svg) { display: none; } }
+	@container stage (max-width: 739.98px) {
+		.board-new { width: 32px; padding: 0; }
+		.board-new span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	}
+	@media (pointer: coarse) {
+		.board-key, .board-find { height: 44px; }
+		.board-key, .board-new { min-width: 44px; }
+	}
 	.board-notice { padding: 0 var(--w-gutter) 12px; }
 	/* Lanes keep their own height here: the page scrolls, not each lane. */
 	.board-lanes { position: relative; flex: 1 0 auto; min-width: 0; overflow-x: auto; }
