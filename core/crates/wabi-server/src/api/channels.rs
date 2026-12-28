@@ -835,62 +835,67 @@ async fn join_channel(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
-    let user_id = auth.user_id;
-    if crate::channel_access::is_dm_of_others(user_id, &id) {
+    join_room(&state, auth.user_id, auth.is_bot, &id).await?;
+    Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
+}
+
+/// Make an account a member of a room it may open, or say why not.
+pub(super) async fn join_room(state: &Arc<AppState>, user_id: i64, is_bot: bool, id: &str) -> Result<()> {
+    if crate::channel_access::is_dm_of_others(user_id, id) {
         return Err(AppError::Forbidden("Conversation membership required".into()));
     }
-    let channel = match state.wdb.get_channel(&id).await
+    let channel = match state.wdb.get_channel(id).await
         .map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? {
         Some(channel) => channel,
         None if id.starts_with("dm-") => return Err(AppError::Forbidden("Conversation membership required".into())),
         None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
     };
-    let already_member = crate::channel_access::is_member(&state, user_id, &id).await?;
+    let already_member = crate::channel_access::is_member(state, user_id, id).await?;
     // Before the answers below, which tell a Project from another room.
-    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
+    if crate::channel_access::closed_to_ai_account(state, user_id, &channel).await {
         return Err(if already_member { crate::channel_access::human_space_refusal() } else { AppError::NotFound(format!("Channel {id} not found")) });
     }
-    if crate::channel_access::room_is_secret(&state, user_id, &channel).await? {
+    if crate::channel_access::room_is_secret(state, user_id, &channel).await? {
         return Err(AppError::NotFound(format!("Channel {id} not found")));
     }
     let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist.is_channel_banned(&id, user_id).await.is_some() {
+    if blacklist.is_channel_banned(id, user_id).await.is_some() {
         return Err(AppError::Forbidden("Banned from this channel".into()));
     }
     if crate::channel_access::is_conversation(channel.channel_kind) {
-        return if already_member && !crate::channel_access::dm_deleted_by(&state, user_id, &channel)? { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
+        return if already_member && !crate::channel_access::dm_deleted_by(state, user_id, &channel)? { Ok(()) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
     }
     // Bots never join by themselves: the owner grants each channel through
     // /api/bot/channel-access (or /api/bot/project-access for Projects). A bot
     // token reaches only channels someone chose for it, so text a bot reads in
     // one channel cannot steer it into joining and posting in another.
-    if auth.is_bot && !already_member {
+    if is_bot && !already_member {
         return Err(AppError::Forbidden(if matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
             "The server owner must grant this bot project access".into()
         } else {
             "The server owner must grant this bot access to this channel".into()
         }));
     }
-    if !crate::channel_access::channel_role_allows(&state, user_id, &id).await? {
+    if !crate::channel_access::channel_role_allows(state, user_id, id).await? {
         return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
     }
-    if already_member { return Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))); }
+    if already_member { return Ok(()); }
     let user_role = state.get_user_highest_role(user_id).await;
     let role_priority = |r: &str| match r.to_lowercase().as_str() {
         "owner" => 3, "admin" => 2, "moderator" => 1, "member" => 1, _ => 0,
     };
-    let channel_raw = state.wdb.get_channel_raw(&id).await?;
+    let channel_raw = state.wdb.get_channel_raw(id).await?;
     let min_role = channel_raw.as_ref().and_then(|ch| ch.get("min_role").and_then(|v| v.as_str()));
     if let Some(min_role_str) = min_role {
         if role_priority(&user_role) < role_priority(min_role_str) {
             return Err(AppError::Unauthorized(format!("channel requires {min_role_str} role")));
         }
     }
-    state.wdb.add_channel_member(&id, user_id as u64, wabidb::domain::MemberRole::Member).await
+    state.wdb.add_channel_member(id, user_id as u64, wabidb::domain::MemberRole::Member).await
         .map_err(|e| AppError::Internal(format!("wdb add_channel_member: {e}")))?;
-    crate::socketio::announce_new_shared_members(&state, &id, user_id);
-    Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
+    crate::socketio::announce_new_shared_members(state, id, user_id);
+    Ok(())
 }
 
 async fn list_channel_reactions(

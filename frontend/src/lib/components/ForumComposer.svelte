@@ -301,6 +301,17 @@
 		openButton?.focus();
 	}
 
+	/** Ctrl+Enter posts from every field of the form and from the preview, not only from the text. */
+	function postOnCtrlEnter(node: HTMLFormElement) {
+		const press = (e: KeyboardEvent) => {
+			if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.defaultPrevented) return;
+			e.preventDefault();
+			void handleSubmit();
+		};
+		node.addEventListener('keydown', press);
+		return { destroy: () => node.removeEventListener('keydown', press) };
+	}
+
 	/** Enter in a single-line field moves on to the body instead of submitting the form. */
 	function nextOnEnter(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
@@ -362,6 +373,7 @@
 		class:forum-new-thread={showTitle}
 		aria-label={showTitle ? $_('forum.new_thread') : replyTo ? $_('forum_composer.reply_to_aria', { values: { name: replyTo } }) : $_('messages.actions.reply')}
 		on:submit|preventDefault={() => void handleSubmit()}
+		use:postOnCtrlEnter
 	>
 		<div class="forum-composer-inner">
 			{#if showTitle}
@@ -479,6 +491,8 @@
 					<span class="forum-draft-note" title={$_('forum_composer.draft_note_title')}>{$_('locality.draft_kept')}</span>
 				{/if}
 				<span class="forum-composer-actions">
+					<!-- The button names its keys to screen readers; this is for eyes, where there is a keyboard. -->
+					<span class="forum-keys-hint" aria-hidden="true"><kbd class="w-kbd">Ctrl Enter</kbd> {$_('forum_composer.send_hint')}</span>
 					{#if !showTitle || onCancel}
 						<button type="button" class="w-btn w-btn--quiet" on:click={() => void handleCancel()} disabled={isSubmitting}>{$_('common.cancel')}</button>
 					{/if}

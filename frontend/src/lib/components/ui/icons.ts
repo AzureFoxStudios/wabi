@@ -17,7 +17,7 @@
  * Meanings fixed by the contract (§6) and the reference mockups: `book` Wiki · `forum` Forum ·
  * `voice` voice room · `megaphone` Announcements · `dm` DMs · `chat` the phone nav's Chat destination · `users` People ·
  * `note` Notes and Scratchpad · `pages` Documents · `sheet` Sheets · `present` Present ·
- * `calendarCheck` My Planner · `bell` Activity · `lockOpen` Server-readable · `hourglass`
+ * `calendarCheck` My Planner · `bell` Activity and notifications · `feed` following a channel · `lockOpen` Server-readable · `hourglass`
  * Encryption pending · `lock` Experimental encryption · `clock` retention · `headphones`
  * listening · `micOff` muted · `shield` Privacy & security · `key` Admin. A text channel is a
  * typeset `#`, not an icon; `hash` exists only for places that cannot typeset it (menus, the
@@ -48,6 +48,8 @@ export const ICONS = {
 	calendarCheck: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 16l2 2 4-4"/>',
 	columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/>',
 	bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+	// Following a channel: its messages come to the Following list. Nothing rings, so it is not the bell.
+	feed: '<path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>',
 	home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
 	inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
 	image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',

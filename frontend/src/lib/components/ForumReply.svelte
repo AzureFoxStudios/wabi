@@ -11,6 +11,8 @@
 	import { forumMillis, forumScore, forumVersionNote, forumVoteLabel, forumVoteSourceNote, forumVoteState } from '$lib/forumView';
 	import { forumShareItems } from '$lib/forumMenus';
 	import { inkFor } from '$lib/theme/identity';
+	import type { Arrivals } from '$lib/arrivals';
+	import { slideInWhenSeen } from '$lib/actions/slideInWhenSeen';
 	import { slugify } from '$lib/objectRefRegistry';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -35,6 +37,8 @@
 	export let notice: { title: string; text: string; error: string } | null = null;
 	export let onDismissNotice: (actions: HTMLElement | null) => void = () => {};
 	export let draftSurface = 'center';
+	/** Replies that came in while the thread was open slide in. */
+	export let arrivals: Arrivals | undefined = undefined;
 
 	let actionsEl: HTMLElement | null = null;
 	$: myVote = reply.my_vote;
@@ -69,7 +73,7 @@
 	$: edited = forumVersionNote(reply, formatForumTime);
 </script>
 
-<article class="forum-reply" class:is-solution={isSolution} aria-label={`Reply from ${authorName}`}>
+<article class="forum-reply" class:is-solution={isSolution} aria-label={`Reply from ${authorName}`} use:slideInWhenSeen={{ id: reply.post_id, arrivals }}>
 	<span class="forum-av forum-av--28" style={$inkFor(author?.color || author?.roleColor)} aria-hidden="true">
 		{#if author?.profilePicture}<ProfileMedia src={mediaUrl(author.profilePicture)} alt="" />{:else}{(authorName.trim().charAt(0) || '?').toUpperCase()}{/if}
 	</span>

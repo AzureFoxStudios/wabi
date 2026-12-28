@@ -6,6 +6,8 @@
 	import { wikiCardExcerpt } from '$lib/forumPreview';
 	import { forumPoints, forumScore } from '$lib/forumView';
 	import { forumShareItems } from '$lib/forumMenus';
+	import type { Arrivals } from '$lib/arrivals';
+	import { slideInWhenSeen } from '$lib/actions/slideInWhenSeen';
 	import { slugify } from '$lib/objectRefRegistry';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -16,6 +18,8 @@
 	export let showCategory = false;
 	export let onClick: () => void;
 	export let channelId: string;
+	/** Threads that came in while the list was on screen slide in. */
+	export let arrivals: Arrivals | undefined = undefined;
 
 	$: author = $forumAuthors.get(thread.author_user_id);
 	$: authorName = author?.username ?? `Member #${thread.author_user_id}`;
@@ -35,7 +39,7 @@
 </script>
 
 <!-- The row is one button (Enter opens the thread); its ⋯ sits beside it, never inside it. -->
-<div class="forum-post-row" class:active>
+<div class="forum-post-row" class:active use:slideInWhenSeen={{ id: thread.post_id, arrivals }}>
 	<button type="button" class="forum-post-row-open" aria-current={active ? 'true' : undefined} on:click={onClick}>
 		{#if showCategory || thread.is_solution}
 			<span class="forum-post-row-kicker">
@@ -61,6 +65,10 @@
 			<span>{formatForumTime(thread.created_at_micros)}</span>
 			<span aria-hidden="true">·</span>
 			<span>{points}</span>
+			{#if thread.reply_count !== undefined}
+				<span aria-hidden="true">·</span>
+				<span class="forum-post-row-replies"><Icon name="reply" size={12} />{thread.reply_count} {$_(thread.reply_count === 1 ? 'forum_channel.reply_singular' : 'forum_channel.reply_plural')}</span>
+			{/if}
 			{#if attachments.length > 0}<span class="sr-only">, {attachments.length} {attachments.length === 1 ? 'image' : 'images'}</span>{/if}
 		</span>
 	</button>

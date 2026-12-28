@@ -170,3 +170,55 @@ async fn guest_forum_vote_is_refused_and_not_counted() {
         .unwrap();
     assert_eq!(post.votes_up, 1);
 }
+
+/// The thread list says how many answers a thread has: not the opening post, not a removed answer.
+#[tokio::test]
+async fn the_thread_list_counts_the_answers_that_are_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let member = state.wdb.create_user("member", None, "registered-test-hash").await.unwrap();
+    let ch = state.wdb.create_channel("forum", ChannelKind::Forum, member, false).await.unwrap();
+    let other = state.wdb.create_channel("other", ChannelKind::Forum, member, false).await.unwrap();
+    for room in [&ch, &other] {
+        state.wdb.add_channel_member(room, member, MemberRole::Member).await.unwrap();
+    }
+    let busy = state.wdb.create_forum_thread(&ch, "body", member, Some("busy"), None, None).await.unwrap();
+    let quiet = state.wdb.create_forum_thread(&ch, "body", member, Some("quiet"), None, None).await.unwrap();
+    let elsewhere = state.wdb.create_forum_thread(&other, "body", member, Some("elsewhere"), None, None).await.unwrap();
+    state.wdb.create_forum_post(&other, &elsewhere, "not here", member, None).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, member, false);
+    let counts = async || {
+        let (status, value) = request(&app, Method::GET, &format!("/forum/{ch}/threads"), &token, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        let of = |id: &str| value["threads"].as_array().unwrap().iter().find(|t| t["post_id"] == *id).unwrap()["reply_count"].clone();
+        (of(&busy), of(&quiet))
+    };
+    assert_eq!(counts().await, (json!(0), json!(0)));
+    let mut answers = Vec::new();
+    for n in 0..3 {
+        answers.push(state.wdb.create_forum_post(&ch, &busy, &format!("answer {n}"), member, None).await.unwrap());
+    }
+    assert_eq!(counts().await, (json!(3), json!(0)));
+    state.wdb.delete_forum_post(&ch, &busy, &answers[1], member).await.unwrap();
+    assert_eq!(counts().await, (json!(2), json!(0)));
+}
+
+/// `POST /push/channels/change` switches what it names and leaves the rest, for oneself only.
+#[tokio::test]
+async fn switching_a_few_channels_keeps_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let member = state.wdb.create_user("member", None, "registered-test-hash").await.unwrap();
+    let other = state.wdb.create_user("other", None, "registered-test-hash").await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, member, false);
+    let send = async |bearer: &str, body: Value| request(&app, Method::POST, "/push/channels/change", bearer, body).await;
+    assert_eq!(send(&token, json!({"on": ["ch_1", " ch_2 "]})).await, (StatusCode::OK, json!({"enabled": ["ch_1", "ch_2"]})));
+    assert_eq!(send(&token, json!({"on": ["ch_3"], "off": ["ch_1"]})).await, (StatusCode::OK, json!({"enabled": ["ch_2", "ch_3"]})));
+    assert_eq!(send(&token, json!({"on": [""]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send(&jwt(&state, member, true), json!({"off": ["ch_2"]})).await.0, StatusCode::FORBIDDEN, "a guest has none");
+    let (_, read) = request(&app, Method::GET, "/push/channels", &token, Value::Null).await;
+    assert_eq!(read, json!({"enabled": ["ch_2", "ch_3"]}));
+    assert!(state.push_store.push_channels_for(other as i64).await.is_empty());
+}

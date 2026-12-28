@@ -42,6 +42,8 @@ export interface ForumPost {
 	is_solution: boolean;
 	category?: string;
 	attachments?: ForumAttachment[];
+	/** On a thread in the list: how many answers it has. An older server does not say. */
+	reply_count?: number;
 }
 
 export type ForumCategory = string;
@@ -203,7 +205,16 @@ export function createForumWorkspace() {
 			is_solution: Boolean(t.is_solution),
 			category: t.category != null ? String(t.category) : undefined,
 			attachments: extractForumAttachments(body),
+			reply_count: t.reply_count != null ? Number(t.reply_count) : undefined,
 		};
+	}
+
+	/** The reader's own answer, or one they removed, counts in the list at once. */
+	function recountReplies(threadId: string): void {
+		const posts = get(forumPostsByThread).get(threadId);
+		if (!posts?.some((post) => post.is_thread_starter)) return;
+		const reply_count = posts.filter((post) => !post.is_thread_starter).length;
+		forumThreads.update((ts) => ts.map((t) => t.thread_id === threadId && t.reply_count !== undefined && t.reply_count !== reply_count ? { ...t, reply_count } : t));
 	}
 
 	/** `quiet`: looking again while the list is shown. It says nothing, and a failure leaves what is there. */
@@ -342,7 +353,7 @@ export function createForumWorkspace() {
 			if (!isCurrent()) return post;
 			forumError.set(null);
 			// A refresh may have brought it already.
-			forumThreads.update((ts) => [post, ...ts.filter((t) => t.post_id !== post.post_id)]);
+			forumThreads.update((ts) => [{ ...post, reply_count: post.reply_count ?? 0 }, ...ts.filter((t) => t.post_id !== post.post_id)]);
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
@@ -381,6 +392,7 @@ export function createForumWorkspace() {
 				next.set(threadId, [...existing.filter((p) => p.post_id !== post.post_id), post]);
 				return next;
 			});
+			recountReplies(threadId);
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
@@ -495,6 +507,7 @@ export function createForumWorkspace() {
 	  if (result.deleted !== true) throw new Error('The server did not confirm deletion.');
 	  forumThreads.update(items => items.filter(item => item.post_id !== postId));
 	  forumPostsByThread.update(items => { const next = new Map(items); next.set(threadId, (next.get(threadId) || []).filter(item => item.post_id !== postId)); return next; });
+	  recountReplies(threadId);
 	  if (!get(forumThreads).some(item => item.thread_id === threadId) && get(forumSelectedThreadId) === threadId) forumSelectedThreadId.set(null);
 	  forumError.set(null);
 	  return true;
@@ -533,7 +546,8 @@ export function createForumWorkspace() {
 			return next;
 		});
 		forumThreads.update((ts) =>
-			ts.map((t) => (t.post_id === updated.post_id ? updated : t))
+			// An answer about one post does not say how many replies the thread has.
+			ts.map((t) => (t.post_id === updated.post_id ? { ...updated, reply_count: updated.reply_count ?? t.reply_count } : t))
 		);
 	}
 

@@ -7,6 +7,7 @@ pub mod auth;
 pub mod blobs;
 pub mod ai_connect;
 mod ai_gallery;
+mod ai_notifications;
 pub(crate) mod ai_private_chat;
 mod ai_tools;
 mod ai_dispatch;

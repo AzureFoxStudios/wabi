@@ -33,6 +33,7 @@
 		type ForumAction,
 		type ForumSort
 	} from '$lib/forumView';
+	import { watchArrivals } from '$lib/arrivals';
 	import { forumShareItems } from '$lib/forumMenus';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -345,6 +346,12 @@
 		? (threadStarter.attachments ?? extractForumAttachments(threadStarter.body))
 		: [];
 	$: starterText = threadStarter ? stripForumImageMarkdown(threadStarter.body) : '';
+	// What comes in while the list or the thread is open slides in; what was there when it opened does not.
+	const threadArrivals = watchArrivals();
+	const replyArrivals = watchArrivals();
+	$: listedIds = allThreads.filter((thread) => thread.channel_id === effectiveChannel).map((thread) => thread.post_id);
+	$: newThreads = threadArrivals(effectiveChannel ?? '', listedIds.length ? listedIds : null);
+	$: newReplies = replyArrivals(`${effectiveChannel}:${selectedThreadId}`, selectedPosts.length ? threadReplies.map((reply) => reply.post_id) : null);
 	$: hasSolution = threadReplies.some((r) => r.is_solution);
 	$: canCurrentUserPost = Boolean($currentUser?.dbUserId);
 	$: starterCategory = threadStarter ? categorizeThread(threadStarter) : '';
@@ -688,6 +695,7 @@
 								<ForumPostRow
 									{thread}
 									active={thread.post_id === selectedThreadId}
+									arrivals={newThreads}
 									showCategory={showRowCategory}
 									onClick={() => void selectThread(thread)}
 									channelId={effectiveChannel}
@@ -833,6 +841,7 @@
 									<ForumReply
 										{reply}
 										{draftSurface}
+										arrivals={newReplies}
 										isSolution={reply.is_solution}
 										voting={Boolean(votingIds[reply.post_id])}
 										canVote={canCurrentUserPost}

@@ -139,6 +139,19 @@ it. The member needs no @-mention.
 - Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
   key, removing the connection.
 
+### Your own notifications
+
+`read_my_person_notifications` shows which rooms alert the member whose sign-in the AI works
+with, and `change_my_person_notifications` switches some on or off ("turn on the Sabi rooms").
+
+- Neither takes a person: it is always the member themselves. The settings of others can be neither
+  read nor changed.
+- Both know only the rooms that are open to the AI and the member. The rest stays as it is, and the
+  AI is not told of it.
+- The answer names what was switched, what was so already and what could not be, and the AI is asked
+  to pass that on. The Allow page says that this can be done.
+- Switching a room on joins the member to it when they may open it, as the switch in Settings does.
+
 ### Your own computer: coding sessions and what is left of each AI
 
 A member can connect their computer with the T3 bridge, a separate program that signs in

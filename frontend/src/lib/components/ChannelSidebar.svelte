@@ -104,6 +104,9 @@
 		cycleChannelFollowAlertLevel,
 		toggleChannelFollow
 	} from '$lib/following';
+	import { buildPushChannelRows, pushChannelsInFolder } from '$lib/pwa/pushChannels';
+	import { loadPushChannelChoice, pushChannelChoice, switchPushChannels, type PushChannelChoice } from '$lib/pwa/pushChannelChoice';
+	import { alertsReachThisDevice } from '$lib/pwa/pushReach';
 	import { setWhiteboardSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { activeServerSettings, toggleServerMutedChannelId } from '$lib/serverSettings';
@@ -1056,7 +1059,31 @@
 	}
 	function handleSaveChannelSettings(e: CustomEvent<{ channelId: string; updates: Parameters<typeof updateChannelSettings>[1] }>) { updateChannelSettings(e.detail.channelId, e.detail.updates); showChannelSettingsModal = false; }
 	function handleChannelLongPress(e: TouchEvent, ch: Channel) { const t = e.touches?.[0] || e.changedTouches?.[0]; if (t) handleChannelRightClick(new MouseEvent('contextmenu', { clientX: t.clientX, clientY: t.clientY, bubbles: true }), ch); }
-	function handleChannelRightClick(e: MouseEvent, ch: Channel) { e.preventDefault(); contextMenuChannel = ch; contextMenuPosition = { x: e.clientX, y: e.clientY }; showContextMenu = true; }
+	function handleChannelRightClick(e: MouseEvent, ch: Channel) { e.preventDefault(); contextMenuChannel = ch; contextMenuPosition = { x: e.clientX, y: e.clientY }; showContextMenu = true; if (channelsToAlert(ch).length > 0) void loadPushChannelChoice(); }
+	/** The channels whose notifications this row's menu switches: its own, or all of a folder. */
+	function channelsToAlert(ch: Channel): string[] {
+		// Guests have no notifications of their own.
+		if (!$currentUser?.dbUserId || $currentUser.isRegistered === false) return [];
+		return (ch.type as string | undefined) === 'category' ? pushChannelsInFolder($channels, ch.id) : buildPushChannelRows([ch]).map((row) => row.id);
+	}
+	let switchingAlerts = false;
+	/** The menu closes at once, so what came of it is said in a toast, in full when nothing would ring here. */
+	async function switchAlerts(ch: Channel, ids: string[], on: boolean): Promise<void> {
+		if (switchingAlerts) return;
+		switchingAlerts = true;
+		try {
+			const result = await switchPushChannels(ids, on);
+			if (result.saved === false) { showToast($_('notif.channel_not_saved')); return; }
+			if (result.closed.length > 0) showToast(ids.length === 1 ? $_('notif.join_failed') : $_('notif.joined_not_all', { values: { count: result.closed.length } }), 'warning');
+			if (result.closed.length === ids.length) return;
+			const said = $_(on ? 'notif.room_on' : 'notif.room_off', { values: { name: ch.name } });
+			const reach = on ? await alertsReachThisDevice() : 'yes';
+			if (reach === 'yes') showToast(said, 'info');
+			else showToast(`${said} ${$_(reach === 'app' ? 'notif.not_this_app' : 'notif.not_this_device')}`, 'warning', 10_000);
+		} finally {
+			switchingAlerts = false;
+		}
+	}
 	function closeContextMenu() { showContextMenu = false; contextMenuChannel = null; }
 	function isChannelBookmarked(ch: Channel) { return !!$currentUser?.id && (ch.pinnedBy?.includes($currentUser.id) ?? false); }
 	function toggleChannelBookmark(ch: Channel) { isChannelBookmarked(ch) ? unpinChannel(ch.id) : pinChannel(ch.id); }
@@ -1064,7 +1091,7 @@
 	// Built when the menu opens; the reactive inputs are passed in so a mute or follow change
 	// while it is open re-renders the rows.
 	$: channelMenuItems = contextMenuChannel
-		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts })
+		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts, alerts: $pushChannelChoice })
 		: [];
 	/**
 	 * Channel menu (spec §7.4, §9.6): sentence case at the source, kicker groups (Open, Follow,
@@ -1074,7 +1101,7 @@
 	 */
 	function buildChannelMenuItems(
 		ch: Channel,
-		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number> }
+		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number>; alerts: PushChannelChoice }
 	): MenuEntry[] {
 		const sup = ch.type === 'text' || ch.type === 'public' || ch.type === 'group' || !ch.type;
 		const isCategory = (ch.type as string | undefined) === 'category';
@@ -1105,11 +1132,32 @@
 			}
 		}
 
+		const alertIds = channelsToAlert(ch);
+		if (alertIds.length > 0) {
+			const on = alertIds.filter((id) => state.alerts.on.has(id)).length;
+			const ready = state.alerts.state === 'ready';
+			items.push(
+				{ id: 'notify-kicker', type: 'kicker', label: $_('chan_sidebar.kick_notif') },
+				{
+					id: 'toggle-notify',
+					label: isCategory ? $_('chan_sidebar.notify_folder') : $_('chan_sidebar.notify_me'),
+					icon: 'bell',
+					role: 'menuitemcheckbox',
+					checked: ready && on === alertIds.length,
+					disabled: !ready || switchingAlerts,
+					hint: state.alerts.state === 'loading' ? $_('chan_sidebar.notif_loading')
+						: !ready ? $_('chan_sidebar.notif_unknown')
+						: isCategory ? $_('notif.channels_count', { values: { on, total: alertIds.length } }) : undefined,
+					onSelect: () => void switchAlerts(ch, alertIds, on < alertIds.length)
+				}
+			);
+		}
+
 		if (sup) {
 			const followCount = $currentServerFollowedChannels.length;
 			items.push(
 				{ id: 'follow-kicker', type: 'kicker', label: $_('chan_sidebar.kick_follow') },
-				{ id: 'toggle-follow', label: $_('chan_sidebar.follow_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'bell', role: 'menuitemcheckbox', checked: followed, onSelect: () => toggleChannelFollowState(ch.id) },
+				{ id: 'toggle-follow', label: $_('chan_sidebar.follow_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'feed', role: 'menuitemcheckbox', checked: followed, hint: $_('chan_sidebar.follow_what'), onSelect: () => toggleChannelFollowState(ch.id) },
 				{ id: 'follow-alerts', label: followed ? $_('chan_sidebar.change_alerts') : $_('chan_sidebar.follow_noun_alerts', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'flag', hint: $_(FOLLOW_ALERT_LEVEL_KEYS[followedChannelPreferences.get(ch.id)?.alertLevel || 'off']), onSelect: () => cycleFollowAlert(ch.id) },
 				{ id: 'follow-feed', label: $_('chan_sidebar.open_follow_feed'), icon: 'list', hint: followCount > 0 ? $_('chan_sidebar.n_followed', { values: { count: followCount } }) : $_('chan_sidebar.none_followed'), disabled: followCount === 0, onSelect: openFollowingView }
 			);

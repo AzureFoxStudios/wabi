@@ -539,7 +539,7 @@
 			{@render channelButton()}
 			<div class="row-tray">
 				{#if isVoice}
-					<!-- Voice rooms cannot be followed (the follow feed is about messages), so no bell. -->
+					<!-- Voice rooms cannot be followed (the follow feed is about messages), so no Follow. -->
 					<button
 						type="button"
 						class="w-ibtn w-ibtn--sm"
@@ -553,9 +553,9 @@
 						class="w-ibtn w-ibtn--sm"
 						aria-pressed={followed}
 						aria-label={$_('ucl.follow_name', { values: { name: channel.name } })}
-						title={$_('chan_sidebar.kick_follow')}
+						title={$_('chan_sidebar.follow_what')}
 						on:click|stopPropagation={(event) => onToggleChannelFollow(channel.id, event)}
-					><Icon name="bell" size={16} /></button>
+					><Icon name="feed" size={16} /></button>
 					<button
 						type="button"
 						class="w-ibtn w-ibtn--sm"

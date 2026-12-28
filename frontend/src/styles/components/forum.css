@@ -446,6 +446,36 @@
 	opacity: 1;
 }
 
+.forum-post-row-replies {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* ---------- a post that comes in while you look ----------
+   It rises 8px into place and keeps a tint for a moment, so it is noticed. slideInWhenSeen adds the
+   class and takes it off at the end; motion.css ends it at once for reduced motion. */
+@keyframes forum-arrive {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+		background-color: var(--w-accent-soft);
+	}
+	14% {
+		opacity: 1;
+		transform: none;
+	}
+	50% {
+		background-color: var(--w-accent-soft);
+	}
+	to {
+		background-color: transparent;
+	}
+}
+.forum-channel :is(.forum-post-row, .forum-reply).is-arriving {
+	animation: forum-arrive 2s var(--w-ease);
+}
+
 /* ---------- article ---------- */
 .forum-article,
 .forum-replies,
@@ -897,6 +927,11 @@
 	gap: 8px;
 	margin-left: auto;
 }
+.forum-keys-hint {
+	color: var(--w-faint);
+	font: var(--w-t-micro);
+	white-space: nowrap;
+}
 .forum-composer-error {
 	margin: 0;
 }
@@ -1047,6 +1082,9 @@
 
 /* ---------- touch: 44px targets, tools always visible ---------- */
 @media (pointer: coarse) {
+	.forum-keys-hint {
+		display: none;
+	}
 	.forum-toolbar {
 		height: 56px;
 	}
@@ -1091,6 +1129,9 @@
 
 /* Phones and the companion panel: the resting dock is a slimmer bar. */
 @container forum (max-width: 519.98px) {
+	.forum-keys-hint {
+		display: none;
+	}
 	.forum-reply-dock {
 		height: auto;
 		padding-block: 8px;
