@@ -12,6 +12,8 @@
    140px (the planner-cal container is 1256px or wider: 7 × 140 + 28 + 248, plannerCalendar.ts
    ASIDE_BESIDE_FROM); otherwise the head's "1 overdue · 7 due this week" stands in for it.
    Below a 720px stage the month is an agenda list (CalendarImpl measures its width).
+   The Calendar of a shared project (ProjectCalendar.svelte) draws its cards with these same rules,
+   under a root that carries `.planner`; what only it has is in its own component.
    ========================================================================== */
 
 .planner .cal {
@@ -353,6 +355,11 @@
 	overflow: hidden;
 	overflow-wrap: anywhere;
 	text-overflow: ellipsis;
+}
+/* The shared project a card comes from, after its title. */
+.planner .cal-task__project {
+	color: var(--w-mute);
+	font: var(--w-t-micro);
 }
 .planner .cal-task__title:hover .cal-task__text {
 	text-decoration: underline;

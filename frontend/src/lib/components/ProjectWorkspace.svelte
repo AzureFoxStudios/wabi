@@ -4,7 +4,7 @@
 	import { switchChannel } from '$lib/channelStore';
     import { currentUser } from '$lib/presenceIdentity';
 	import SharedProjectBoard from './business/SharedProjectBoard.svelte';
-	import ProjectSchedule from './business/ProjectSchedule.svelte';
+	import ProjectCalendar from './business/ProjectCalendar.svelte';
 	import ProjectBriefing from './business/ProjectBriefing.svelte';
 	import ProjectDecisions from './business/ProjectDecisions.svelte';
 	import ProjectReviews from './business/ProjectReviews.svelte';
@@ -35,7 +35,7 @@
 	} = $props();
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
-	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'search' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'search' | 'automations' | 'calendar' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
 	let remembered: string | null = $state(null);
 	let tab: View = $state('plan');
     let connectionsEnabled=$state(false);
@@ -84,13 +84,13 @@
 	const views = $derived.by(() => {
 		const list: { id: View; label: string }[] = [
 			{ id: 'plan', label: $_('project_detail.tab_board') },
+			{ id: 'calendar', label: $_('project_calendar.heading') },
 			{ id: 'briefing', label: $_('pflow.catch_up') },
 			{ id: 'decisions', label: $_('pflow.decisions') },
 			{ id: 'reviews', label: $_('pflow.reviews') },
 			{ id: 'workroom', label: $_('pflow.workroom') },
 			{ id: 'automations', label: $_('pflow.automations') },
 			{ id: 'search', label: $_('pflow.search') },
-			{ id: 'schedule', label: $_('project_schedule.heading') },
 			{ id: 'wiki', label: $_('places.wiki') },
 			{ id: 'forum', label: $_('places.forum') },
 			{ id: 'gallery', label: $_('places.gallery') }
@@ -175,7 +175,7 @@
 				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'search'}<ProjectSearch channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
+				{:else if tab === 'calendar'}<ProjectCalendar channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
 				{:else if tab === 'forum'}<ForumChannel channelId={selected.id} draftSurface="project" />

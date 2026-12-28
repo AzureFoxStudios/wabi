@@ -15,6 +15,9 @@
 	 * on screen, it steps aside and the head says "1 overdue · 7 due this week", each opening the
 	 * Tasks companion on that filter.
 	 *
+	 * A person's own cards from shared projects stand among the tasks (business/projectDeadlines.ts):
+	 * named by their project, opened and ticked off in the project itself, never stored in the Planner.
+	 *
 	 * Keyboard: the grid is one tab stop; arrows move a day or a week, Home/End to the week's
 	 * ends, PageUp/PageDown by a month, Enter opens the day. Tab moves into the day's controls.
 	 */
@@ -22,7 +25,6 @@
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import {
 		calendarEvents,
-		todos,
 		selectedDate,
 		addCalendarEvent,
 		updateCalendarEvent,
@@ -43,6 +45,10 @@
 	import { buildCalendarEventData } from '$lib/business/calendarForm';
 	import { dateWords } from '$lib/business/plannerBoard';
 	import { openPlannerTasksPanel, tasksListShown } from '$lib/business/plannerTasksPanel';
+	import { cardSaved, plannerTasks } from '$lib/business/projectDeadlines';
+	import { isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
+	import { tickProjectTask } from '$lib/business/projectTaskTick';
+	import ProjectCardEditor from './ProjectCardEditor.svelte';
 	import { fitDayLines } from './calendarFit';
 	import {
 		AGENDA_BELOW,
@@ -77,6 +83,8 @@
 	let lastAddSignal = 0;
 	/** The task open in the task dialog (a title was pressed). */
 	let openTodo: Todo | null = null;
+	/** The project card open over the calendar. */
+	let openCard: ProjectTask['card'] | null = null;
 	/** The roving day of the grid (one tab stop): the key of the day that takes focus. */
 	let activeDay = new Date();
 	let gridEl: HTMLElement | null = null;
@@ -163,7 +171,7 @@
 		for (const list of map.values()) list.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startDate - b.startDate);
 		return map;
 	})();
-	$: taskMap = groupTasksByDay($todos);
+	$: taskMap = groupTasksByDay($plannerTasks);
 
 	function eventsOn(date: Date, map: Map<string, CalendarEvent[]>): CalendarEvent[] {
 		return map.get(dayKey(date)) ?? [];
@@ -172,8 +180,8 @@
 		return map.get(dayKey(date)) ?? [];
 	}
 
-	$: overdue = overdueOf($todos, now);
-	$: upcoming = upcomingOf($todos, now);
+	$: overdue = overdueOf($plannerTasks, now);
+	$: upcoming = upcomingOf($plannerTasks, now);
 	$: agendaList = agenda ? agendaDays(currentMonth, eventsByDay, taskMap, now) : [];
 	// The side list steps aside while a Tasks list (the companion, or the Planner's in-surface
 	// split) shows the same tasks beside the page; the CSS also hides it when the month is narrow.
@@ -271,12 +279,14 @@
 
 	// ── tasks ──
 	function openTask(todo: Todo) {
-		openTodo = todo;
+		if (isProjectTask(todo)) openCard = todo.card;
+		else openTodo = todo;
 	}
 
 	/** The checkbox is the only thing that completes a task, and Undo puts it back. */
-	function complete(todo: Todo) {
+	function complete(todo: Todo, box: HTMLInputElement) {
 		if (isReadOnly) return;
+		if (isProjectTask(todo)) return void tickProjectTask(todo, box);
 		const { patch, undo } = completeTask(todo);
 		updateTodo(todo.id, patch);
 		toast($_('project_detail.marked_done', { values: { title: todo.title } }), {
@@ -439,11 +449,11 @@
 			checked={false}
 			disabled={isReadOnly}
 			tabindex={inCell && !active ? -1 : 0}
-			on:change={() => complete(task)}
+			on:change={(event) => complete(task, event.currentTarget)}
 		/>
 	</label>
 	<button type="button" class="cal-task__title" tabindex={inCell && !active ? -1 : 0} on:click={() => openTask(task)}>
-		<span class="cal-task__text">{task.title}</span>
+		<span class="cal-task__text">{task.title}{#if isProjectTask(task)}{' '}<span class="cal-task__project">{task.projectName}</span>{/if}</span>
 	</button>
 {/snippet}
 
@@ -719,4 +729,8 @@
 
 {#if openTodo}
 	<PlannerTaskDialog todo={openTodo} {isReadOnly} onclose={() => (openTodo = null)} />
+{/if}
+
+{#if openCard}
+	<ProjectCardEditor channelId={openCard.channelId} taskId={openCard.taskId} onsaved={cardSaved} onclose={() => (openCard = null)} />
 {/if}
