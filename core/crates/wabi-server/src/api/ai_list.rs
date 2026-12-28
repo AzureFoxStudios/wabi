@@ -43,7 +43,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/", axum::routing::get(list))
         .route("/rights", axum::routing::post(set_rights))
         .route("/name", axum::routing::post(rename))
-        .route("/disconnect", axum::routing::post(disconnect))
+        .route("/disconnect", axum::routing::post(disconnect_ai))
 }
 
 /// What an AI may do in one room, least first. An Announcement channel has the first
@@ -92,7 +92,7 @@ pub(super) async fn rights_in(state: &AppState, bot: u64, channel: &Channel) -> 
 /// Give an AI exactly these rights in a community room. What is taken away comes first,
 /// so a failure on the way leaves it with less and never with more. Call it under the
 /// writer of the membership gate.
-pub(super) async fn give(state: &Arc<AppState>, actor: i64, bot: u64, channel: &Channel, rights: Rights) -> Result<()> {
+pub(super) async fn give_rights(state: &Arc<AppState>, actor: i64, bot: u64, channel: &Channel, rights: Rights) -> Result<()> {
     let room = channel.channel_id.as_str();
     if rights == Rights::None {
         take_out(state, bot, room).await?;
@@ -319,7 +319,7 @@ async fn set_rights(State(state): State<Arc<AppState>>, auth: AuthUser, headers:
             }
             super::bots::refuse_new_grant(&state, bot, &channel).await?;
         }
-        give(&state, actor, bot, &channel, input.rights).await?;
+        give_rights(&state, actor, bot, &channel, input.rights).await?;
         Ok((channel.channel_kind, before, rights_in(&state, bot, &channel).await?))
     };
     let (kind, before, after) = match proof {
@@ -435,7 +435,7 @@ struct Disconnect {
     bot_user_id: u64,
 }
 
-async fn disconnect(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Disconnect>) -> Result<Json<Value>> {
+async fn disconnect_ai(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Disconnect>) -> Result<Json<Value>> {
     require_owner(&state, &auth).await?;
     let rooms = end(&state, auth, Which::Bot(which.bot_user_id)).await?;
     Ok(Json(json!({ "botUserId": which.bot_user_id, "disconnected": true, "roomsLeft": rooms })))

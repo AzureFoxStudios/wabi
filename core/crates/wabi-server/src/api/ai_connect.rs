@@ -11,7 +11,7 @@
 //! and only two kinds of return exist: a program on that person's own
 //! computer, or one of the fixed `WEB_RETURNS`.
 
-use super::{ai_list::{end, give, holder, wake_up, Holder, Rights, Which}, ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
+use super::{ai_list::{end, give_rights, holder, wake_up, Holder, Rights, Which}, ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
 use crate::{
     ai_connections::{now, AiApp, AiConnections, Approval, Connection, Reach, Session, Tokens, ACCESS_SECONDS},
     auth_extractor::{ensure_human_principal, AuthUser, STEPUP_HEADER},
@@ -321,7 +321,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
             };
             let made = async {
                 if let Some(channel) = &project {
-                    give(&state, actor, bot_user_id, channel, Rights::Answer).await?;
+                    give_rights(&state, actor, bot_user_id, channel, Rights::Answer).await?;
                 }
                 state.ai_connections.insert(connection.clone()).await.map_err(internal)
             }.await;

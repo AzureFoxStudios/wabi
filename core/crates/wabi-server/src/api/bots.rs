@@ -546,7 +546,7 @@ async fn set_bot_channel_access(
             wabidb::domain::ChannelKind::Announcement => super::ai_list::Rights::Read,
             _ => super::ai_list::Rights::Answer,
         };
-        super::ai_list::give(&state, actor, req.bot_user_id, &channel, rights).await?;
+        super::ai_list::give_rights(&state, actor, req.bot_user_id, &channel, rights).await?;
     } else if !req.allow {
         take_out(&state, req.bot_user_id, &req.channel_id).await?;
     }
