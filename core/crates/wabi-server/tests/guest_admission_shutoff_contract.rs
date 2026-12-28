@@ -432,6 +432,30 @@ async fn a_restart_while_closed_signs_out_at_boot() {
     assert!(!token_revoked(&state, &member_access).await);
 }
 
+/// While guest access is closed, the first pass runs beside the rest of the start and uses
+/// the live connections. It used to get hold of them before they were set up, about once in
+/// 400 starts: it crashed, and the server refused every backup until the next restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nobody_gets_the_live_connections_before_they_are_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    write_auth_policy(dir.path(), json!({"mode": "closed", "allowGuest": false, "allowRegister": false, "emailVerifyRequired": false}));
+    let state = server(dir.path()).await;
+    let watched = state.clone();
+    // Quicker than any task of the server: looks without a pause.
+    let first_look = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
+            if let Some(io) = watched.socket_io() {
+                return io.of("/").is_some();
+            }
+            std::hint::spin_loop();
+        }
+        panic!("the live connections were never handed out");
+    });
+    let _app = app(&state);
+    assert!(first_look.join().unwrap(), "handed out before they were set up");
+}
+
 /// A desktop-hosted server closes guest access even when the saved setting is
 /// open: guests already on file are signed out at boot, members are not.
 #[tokio::test(flavor = "current_thread")]
