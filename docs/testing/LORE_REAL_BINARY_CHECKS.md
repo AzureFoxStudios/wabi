@@ -1,6 +1,13 @@
 # Lore checks against the real `lore` program
 
-Written 2026-11-11. **Not yet run.** Nothing below has been executed against the real program; this page says how to do it and what to send back.
+Written 2026-11-11. **First run 2026-12-27** with lore 0.8.6 on Linux: all 8 checks passed. What they showed:
+
+- `lore stage .` stages nothing without `--scan`, so Git import had never worked with the real program. Fixed; `git_backup_tests.rs::a_backup_comes_back_with_the_real_lore_program` covers it (`cargo test -p wabi-lore --lib real_lore -- --ignored`, same variable).
+- q5: after a stop on a review branch the *service alone* stays there. In the server the note in `unfinished.rs` leads back before the next change; `a_stop_during_a_review_upload_leaves_the_project_on_its_own_branch` stops at each step and shows it.
+- q6: `lore branch create` goes to the new branch by itself, and the program leaves no branch while something is staged. A review upload during a staged batch, and the button for a new branch, left the project on the other branch. Fixed on 28 December: waiting files are set aside for the length of a change (`waiting.rs`), so nobody's upload takes them along either.
+- q7: the program writes in place on a branch switch, so the guard on running downloads is needed.
+- Uploading identical bytes again was an error ("Nothing staged for commit"). Fixed on 28 December: the answer is the newest revision with `unchanged`, and nothing new is recorded.
+- `lore status` names files with spaces; Wabi left those out. Fixed on 28 December.
 
 ## Why
 

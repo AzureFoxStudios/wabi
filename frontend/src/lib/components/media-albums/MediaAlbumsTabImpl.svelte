@@ -48,6 +48,8 @@
 		import { e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, roomAlbumsAgreed, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 		import { albumsCanOpenByAgreement, albumsUnavailable } from '$lib/privacy/contentEgress';
 		import AlbumsAgreement from './AlbumsAgreement.svelte';
+		import ScreenshotPipePanel from './ScreenshotPipePanel.svelte';
+		import { isDesktopTauri } from '$lib/tauri-platform';
 		import { socket as liveSocket } from '$lib/socket';
 
 	$: activeChannel = $channels.find((channel) => channel.id === $currentChannel) || null;
@@ -930,6 +932,10 @@
 					onUpload={() => void addUploadedFileItem()}
 					onFileChange={(event) => void handleAlbumFileChange(event)}
 				/>
+
+				{#if isDesktopTauri()}
+					<ScreenshotPipePanel channelId={scopeId} conversation={albumsKeepReason !== null} albumId={selectedAlbumValue.id} albumName={selectedAlbumValue.name} />
+				{/if}
 
 				<!-- A developer instrument (§9.4): adding an item by URL and MIME type is for dev builds only. -->
 				{#if import.meta.env.DEV}

@@ -202,6 +202,7 @@ export async function createChannel(
 				name: created.name || channelName,
 				createdAt: Date.now(),
 				type: (created.channel_type || channelType || 'text') as Channel['type'],
+				...(created.description ? { description: created.description } : {}),
 				...(created.force_spoiler != null ? { forceSpoiler: created.force_spoiler } : {}),
 				...(nestedParent ? { parentId: nestedParent } : {})
 			} as Channel;

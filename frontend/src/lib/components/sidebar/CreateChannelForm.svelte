@@ -17,6 +17,7 @@
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
+	import { roomCanNotify } from '$lib/pwa/pushChannels';
 	import { hasChannelGate, OPEN_TO_ALL, type RoomAccess } from './channelSettingsModel';
 	import RoleAccessPicker from './RoleAccessPicker.svelte';
 
@@ -50,6 +51,9 @@
 	export let onDescriptionChange: (value: string) => void;
 	export let onTypeChange: (value: CreateableChannelType) => void;
 	export let onForceSpoilerChange: (value: boolean) => void = () => {};
+	/** Notifications of the new room for the person making it; everybody else switches them on themselves. */
+	export let notifyMe = true;
+	export let onNotifyMeChange: (value: boolean) => void = () => {};
 	export let onFolderChoiceChange: (value: string) => void = () => {};
 	export let onNewFolderNameChange: (value: string) => void = () => {};
 	export let onSubmit: () => void | Promise<void>;
@@ -232,6 +236,13 @@
 			/>
 			<span>{$_('cch.spoiler')}</span>
 		</label>
+
+		{#if roomCanNotify(newChannelType)}
+			<label class="w-choice create-gap create-notify">
+				<input class="w-check" type="checkbox" checked={notifyMe} on:change={(e) => onNotifyMeChange((e.currentTarget as HTMLInputElement).checked)} />
+				<span>{$_('cch.notify_me')}</span>
+			</label>
+		{/if}
 
 		{#if aiNames.length && aiCanUse(newChannelType)}
 			<label class="w-choice create-gap create-ai">

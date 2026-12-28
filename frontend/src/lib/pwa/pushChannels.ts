@@ -95,3 +95,12 @@ export function groupPushChannels(list: Channel[], query = ''): PushChannelGroup
 export function pushChannelsInFolder(list: Channel[], folderId: string): string[] {
 	return groupPushChannels(list).find((group) => group.id === folderId)?.rows.map((row) => row.id) ?? [];
 }
+
+/** Kinds of room whose new posts send notifications, so the new-room form offers them. */
+export const roomCanNotify = (type: string): boolean => type === 'text' || type === 'announcement' || type === 'forum';
+
+/** Switches one more room on for this account. False when it could not be saved; the rest of the list is never lost. */
+export async function notifyAboutRoom(channelId: string): Promise<boolean> {
+	const { changePushChannelPrefs } = await import('./pushClient');
+	return (await changePushChannelPrefs([channelId], [])) !== null;
+}

@@ -76,6 +76,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { savedServerRailItems } from '$lib/savedServers';
 	import { desktopServerRailPinned } from '$lib/serverNavigationPreference';
 	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { startGameScreenshots } from '$lib/gameScreenshotPipe';
 	import { toggleScratchpad } from '$lib/scratchpadPanel';
 	import InstallAppBanner from '$lib/components/pwa/InstallAppBanner.svelte';
 	import {
@@ -615,6 +616,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startMessageLinks);
 	onMount(startAskedPlaces);
 	onMount(startOldBotKeysNotice);
+	onMount(startGameScreenshots);
 	// Floating panels come back where they were left, each account with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
 	onMount(() => startPanelWindows(dockPanel, openNotesSurface));

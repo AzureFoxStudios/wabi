@@ -8,6 +8,8 @@ use axum::{
     Router,
 };
 use futures_util::StreamExt;
+use base64::Engine;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use std::{
     net::{IpAddr, SocketAddr},
@@ -27,14 +29,21 @@ struct BridgeState {
     upstream: Url,
     nonce: String,
     client: reqwest::Client,
+    /// Sent to the approved address only, never to Git and never after a redirect.
+    sign_in: Option<reqwest::header::HeaderValue>,
+    refused: Arc<AtomicU16>,
     stop: tokio::sync::watch::Receiver<bool>,
 }
+
+/// No answer came at all.
+const NO_ANSWER: u16 = 599;
 
 /// Git's libcurl may read netrc or use platform SSO even with Git helpers
 /// disabled. It therefore talks only to this private local adapter. All
 /// credentials terminate here; anonymous reqwest owns the actual HTTPS hop.
-struct GitBridge {
-    url: String,
+pub(crate) struct GitBridge {
+    pub(crate) url: String,
+    refused: Arc<AtomicU16>,
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -48,6 +57,24 @@ impl Drop for GitBridge {
 
 impl GitBridge {
     async fn start(upstream: Url, address: SocketAddr) -> Result<Self> {
+        Self::open(upstream, address, None, CLONE_TIMEOUT).await
+    }
+
+    /// With an access token, as GitHub, GitLab, Forgejo and Gitea take it: as a password,
+    /// where the name does not matter.
+    pub(crate) async fn start_signed_in(upstream: Url, address: SocketAddr, token: &str, time: Duration) -> Result<Self> {
+        let pair = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"));
+        let mut sign_in = reqwest::header::HeaderValue::from_str(&format!("Basic {pair}"))?;
+        sign_in.set_sensitive(true);
+        Self::open(upstream, address, Some(sign_in), time).await
+    }
+
+    /// The last answer that was no success: 0 for none, 599 when nobody answered.
+    pub(crate) fn refused_with(&self) -> u16 {
+        self.refused.load(Ordering::Relaxed)
+    }
+
+    async fn open(upstream: Url, address: SocketAddr, sign_in: Option<reqwest::header::HeaderValue>, time: Duration) -> Result<Self> {
         #[cfg(not(test))]
         {
             validate_url(upstream.as_str())?;
@@ -60,7 +87,7 @@ impl GitBridge {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(CLONE_TIMEOUT)
+            .timeout(time)
             .resolve(
                 upstream.host_str().context("Git source has no host")?,
                 address,
@@ -70,10 +97,13 @@ impl GitBridge {
         let address = listener.local_addr()?;
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let (stop, receiver) = tokio::sync::watch::channel(false);
+        let refused = Arc::new(AtomicU16::new(0));
         let state = Arc::new(BridgeState {
             upstream,
             nonce: nonce.clone(),
             client,
+            sign_in,
+            refused: refused.clone(),
             stop: receiver,
         });
         let app = Router::new().fallback(bridge_request).with_state(state);
@@ -82,6 +112,7 @@ impl GitBridge {
         });
         Ok(Self {
             url: format!("http://{address}/{nonce}/"),
+            refused,
             stop,
             task,
         })
@@ -127,6 +158,9 @@ async fn bridge_request_inner(state: &BridgeState, request: Request) -> Result<R
         upstream.query_pairs_mut().append_pair("service", service);
     }
     let mut operation = state.client.request(parts.method.clone(), upstream);
+    if let Some(sign_in) = &state.sign_in {
+        operation = operation.header("authorization", sign_in.clone());
+    }
     // Never copy request headers wholesale: Authorization, cookies, Host,
     // proxy credentials, trace headers and ambient client certificates stay
     // outside the actual remote transfer.
@@ -164,7 +198,10 @@ async fn bridge_request_inner(state: &BridgeState, request: Request) -> Result<R
             .header("content-type", expected)
             .body(reqwest::Body::wrap_stream(limited));
     }
-    let upstream = operation.send().await?;
+    let upstream = operation.send().await.inspect_err(|_| state.refused.store(NO_ANSWER, Ordering::Relaxed))?;
+    if !upstream.status().is_success() {
+        state.refused.store(upstream.status().as_u16(), Ordering::Relaxed);
+    }
     if upstream.status().is_redirection() {
         bail!("Git source redirects are disabled");
     }
@@ -187,7 +224,7 @@ async fn bridge_request_inner(state: &BridgeState, request: Request) -> Result<R
     Ok(response)
 }
 
-fn bridge_command(cwd: &Path) -> Command {
+pub(crate) fn bridge_command(cwd: &Path) -> Command {
     let mut command = isolated_command(cwd);
     command.args([
         "-c",
@@ -257,7 +294,7 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn approved_address(url: &Url) -> Result<SocketAddr> {
+pub(crate) async fn approved_address(url: &Url) -> Result<SocketAddr> {
     let host = url.host_str().context("Git source has no host")?;
     let port = url
         .port_or_known_default()

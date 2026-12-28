@@ -47,6 +47,8 @@
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openReaderDocument } from '$lib/readerWorkspace';
+	import { isBookFile } from '$lib/bookFile';
+	import { openUploadedBook } from '$lib/openBook';
 	import type { GalleryMediaTypeFilter } from '$lib/galleryFilter';
 
 	export let channelId: string | undefined = undefined;
@@ -313,6 +315,8 @@
 		if (picked && kind === 'document') {
 			if (/\.(md|txt)$/i.test(picked.attachmentName)) {
 				void fetchUpload(resolvedUrl).then((response) => response.text()).then((text) => openReaderDocument(picked.attachmentName, text, /\.md$/i.test(picked.attachmentName) ? 'markdown' : 'text', 'generated')).catch(() => window.open(resolvedUrl, '_blank', 'noopener'));
+			} else if (isBookFile(picked.attachmentName)) {
+				void openUploadedBook(picked.attachmentName, resolvedUrl);
 			} else {
 				void signedUploadUrl(resolvedUrl).then((url) => window.open(url, '_blank', 'noopener'));
 			}

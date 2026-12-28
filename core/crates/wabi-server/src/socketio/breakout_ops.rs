@@ -433,8 +433,8 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
     // it is Live there. Before anybody is let in.
     if prepared {
         // Listed first, so a change of the voice room's rule meanwhile reaches them too.
-        state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).insert(parent_channel_id.clone(), children.clone());
         let kept = async {
+            crate::api::retention_policy::follow(&state.app.config.data_dir, &parent_channel_id, &children)?;
             let mut label = crate::api::channels::retention_label(&state.app, &parent_channel_id).await?;
             loop {
                 for room in &children {
@@ -461,7 +461,6 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         }
     }
     if !prepared {
-        state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).remove(&parent_channel_id);
         for room in &created {
             if state.app.wdb.delete_channel(&room.id, actor).await.is_ok() {
                 crate::api::channels::forget_channel_retention(&state.app, &room.id).await;
@@ -690,7 +689,6 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         emit_voice_channel_state(&state, &io, &room.id).await;
     }
     let actor = identity.user_id as u64;
-    state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).remove(&parent_channel_id);
     // Noted first, so that a stop from here on leaves no file open.
     let closing = crate::upload_uses::RoomsClosing { rooms: rooms.iter().map(|room| room.id.clone()).collect(), deleter: identity.user_id };
     state.app.pending_closings.note_rooms(&closing);

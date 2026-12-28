@@ -984,3 +984,19 @@ async fn a_blocked_address_is_blocked_in_both_spellings() {
         assert_eq!(tower::ServiceExt::oneshot(app.clone(), request).await.unwrap().status(), answer, "{seen}");
     }
 }
+
+/// It was thrown away without a word: the form offered it and the room came without.
+#[tokio::test]
+async fn a_new_room_keeps_its_description() {
+    let w = world().await;
+    let (status, made) = new_room(&w, w.admin, "garden", json!({"description": "  What grows where  "})).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["description"], "What grows where");
+    let (_, list) = w.call(Method::GET, "/channels", &w.person(w.milo), Value::Null).await;
+    let room = list["channels"].as_array().unwrap().iter().find(|room| room["id"] == made["id"]).unwrap();
+    assert_eq!((&room["description"], &room["position"]), (&made["description"], &made["position"]));
+
+    for empty in [json!({}), json!({"description": null}), json!({"description": "  "})] {
+        assert_eq!(new_room(&w, w.admin, "plain", empty).await.1["description"], Value::Null);
+    }
+}

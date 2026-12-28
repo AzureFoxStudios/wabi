@@ -980,6 +980,22 @@ button.forum-tile-open:hover {
 	padding-bottom: 10px;
 	font: inherit;
 }
+/* Above the first reply not read yet. */
+.forum-new-line {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin: 0 0 -1px;
+	color: var(--w-accent);
+}
+.forum-new-line .w-kicker {
+	color: inherit;
+}
+.forum-new-line::after {
+	content: '';
+	flex: 1;
+	border-top: var(--w-bw) solid currentColor;
+}
 .forum-reply {
 	display: grid;
 	grid-template-columns: 28px minmax(0, 1fr);

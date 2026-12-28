@@ -79,6 +79,7 @@
 	import VoiceUserCard from './sidebar/VoiceUserCard.svelte';
 	import ProfileCard from './sidebar/ProfileCard.svelte';
 	import CreateChannelForm from './sidebar/CreateChannelForm.svelte';
+	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -104,7 +105,6 @@
 		cycleChannelFollowAlertLevel,
 		toggleChannelFollow
 	} from '$lib/following';
-	import { buildPushChannelRows, pushChannelsInFolder } from '$lib/pwa/pushChannels';
 	import { loadPushChannelChoice, pushChannelChoice, switchPushChannels, type PushChannelChoice } from '$lib/pwa/pushChannelChoice';
 	import { alertsReachThisDevice } from '$lib/pwa/pushReach';
 	import { setWhiteboardSurface } from '$lib/whiteboard/whiteboardSurface';
@@ -123,6 +123,7 @@
 	let newChannelDescription = '';
 	let newChannelType: CreateableChannelType = 'text';
 	let newChannelForceSpoiler = false;
+	let newChannelNotify = true;
 	let newChannelAi = false;
 	let newChannelAccess = OPEN_TO_ALL;
 	let newChannelAiSpace: 'human' | 'ai' | '' = '';
@@ -977,6 +978,8 @@
 				newChannelAi && aiCanUse(createdType) ? { refused: (why) => showToast(why, 'error') } : undefined,
 				hasChannelGate(createdType) ? { ...newChannelAccess, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
 			);
+			if (newChannelNotify && createdId && roomCanNotify(createdType)) void notifyAboutRoom(createdId).then((on) => { if (!on) showToast($_('cch.notify_failed'), 'error'); });
+			newChannelNotify = true;
 			newChannelName = '';
 			newChannelDescription = '';
 			newChannelType = 'text';
@@ -999,6 +1002,7 @@
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
+		newChannelNotify = true;
 		newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 		createChannelError = '';
 		createFolderChoice = 'none';
@@ -1457,6 +1461,8 @@
 		newChannelDescription={newChannelDescription}
 		{newChannelType}
 		forceSpoiler={newChannelForceSpoiler}
+		notifyMe={newChannelNotify}
+		onNotifyMeChange={(v) => (newChannelNotify = v)}
 		aiNames={connectedAis}
 		aiAccess={newChannelAi}
 		onAiAccessChange={(v) => (newChannelAi = v)}

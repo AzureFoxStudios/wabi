@@ -498,3 +498,118 @@ async fn basic_direct_operations_work() {
     assert!(repo.read("notes/n.txt").is_none(), "deleted file is still in the working tree");
     println!("OBSERVED basic: status at the end\n{}", repo.status().await);
 }
+
+/// What waits to be published stays that, whatever others do meanwhile (`src/waiting.rs`).
+#[tokio::test]
+#[ignore = "needs the real lore program: set WABI_LORE_REAL_BINARY"]
+async fn files_that_wait_are_not_taken_along_and_stop_nobody() {
+    let repo = Repo::new().await;
+    let mainline = repo.current_branch().await;
+    for (name, held) in [("batch one.txt", &b"1"[..]), ("folder/ö two.txt", b"2"), ("a.txt", b"v2, waits")] {
+        let source = repo.source(held);
+        repo.service.stage_file(CHANNEL, source.to_str().unwrap(), name).await.unwrap();
+    }
+    let waits = || async {
+        let status = repo.status().await;
+        let staged = status.split("Changes staged for commit:").nth(1).unwrap_or_else(|| panic!("{status}")).to_owned();
+        for name in ["batch one.txt", "folder/ö two.txt", "a.txt"] { assert!(staged.contains(name), "{name} still waits: {status}"); }
+        assert_eq!(repo.current_branch().await, mainline);
+        assert_eq!(repo.read("a.txt").as_deref(), Some(&b"v2, waits"[..]));
+    };
+
+    // Somebody changes another file, sends one for review, deletes one and makes a branch.
+    repo.upload("other.txt", b"mine", "only mine").await.unwrap();
+    waits().await;
+    let review = repo.promote("b.txt", b"for review", "", Some("uploads/check-batch")).await.unwrap();
+    assert!(review.pending_review && repo.read("b.txt").is_none());
+    waits().await;
+    repo.service.delete_file(CHANNEL, "other.txt", "away").await.unwrap();
+    waits().await;
+    repo.service.create_branch(CHANNEL, "feature", None).await.unwrap();
+    waits().await;
+    repo.service.approve_review_branch(CHANNEL, "uploads/check-batch").await.unwrap();
+    assert_eq!(repo.read("b.txt").as_deref(), Some(&b"for review"[..]));
+    waits().await;
+
+    // The file that waits itself cannot go for review: coming back would replace it.
+    let refused = repo.promote("a.txt", b"v3", "", Some("uploads/check-same")).await.unwrap_err();
+    assert!(matches!(wabi_lore::LoreError::find(&refused), Some(wabi_lore::LoreError::WaitsToBePublished)), "{refused:#}");
+    assert!(!repo.branches().await.iter().any(|name| name.contains("check-same")));
+    waits().await;
+
+    let sealed = repo.service.commit_staged(CHANNEL, "the batch", AUTHOR).await.unwrap();
+    assert!(!sealed.hash.is_empty());
+    assert!(!repo.status().await.contains("staged for commit"));
+}
+
+#[tokio::test]
+#[ignore = "needs the real lore program: set WABI_LORE_REAL_BINARY"]
+async fn the_same_bytes_again_are_no_error_and_no_revision() {
+    let repo = Repo::new().await;
+    let first = repo.upload("a.txt", b"v2", "second").await.unwrap();
+    let again = repo.upload("a.txt", b"v2", "again").await.unwrap();
+    assert_eq!((again.unchanged, &again.revision.hash), (true, &first.revision.hash));
+    let review = repo.promote("a.txt", b"v2", "", Some("uploads/same")).await.unwrap();
+    assert!(review.unchanged && !review.pending_review);
+    assert_eq!(repo.branches().await, ["Local branches:", "*main"]);
+    repo.service.set_auto_branch_on_upload(CHANNEL, true).await.unwrap();
+    let review = repo.upload("a.txt", b"v2", "again").await.unwrap();
+    assert!(review.unchanged && !review.pending_review && review.review_branch.is_none());
+    assert_eq!(repo.branches().await, ["Local branches:", "*main"]);
+}
+
+/// The server is ended by force at each step of an upload that goes for review, while other
+/// files wait. The next start brings the project back to its own branch and loses nothing.
+#[tokio::test]
+#[ignore = "needs the real lore program: set WABI_LORE_REAL_BINARY"]
+async fn a_stop_during_a_review_upload_leaves_the_project_on_its_own_branch() {
+    for step in 0..4 {
+        let repo = Repo::new().await;
+        let source = repo.source(b"batch");
+        repo.service.stage_file(CHANNEL, source.to_str().unwrap(), "batch file.txt").await.unwrap();
+        repo.service.set_auto_branch_on_upload(CHANNEL, true).await.unwrap();
+        let sha256 = wabi_lore::etag_for_bytes(b"for review");
+        let change = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, "my file.txt", "review", AUTHOR, Some(&sha256));
+        repo.service.begin_change(CHANNEL, change, None).await.unwrap();
+        // By hand what the upload does until the stop.
+        let lore = |args: &[&str]| {
+            let done = std::process::Command::new(real_binary()).current_dir(&repo.tree).args(["--offline", "--local"]).args(args).output().unwrap();
+            assert!(done.status.success(), "{args:?} {}", String::from_utf8_lossy(&done.stderr));
+        };
+        std::fs::write(repo.dir.path().join("lore").join(format!("waiting-{CHANNEL}.txt")), "batch file.txt").unwrap();
+        lore(&["unstage", "."]);
+        lore(&["branch", "create", "uploads/cut-off"]);
+        if step > 0 { std::fs::write(repo.tree.join("my file.txt"), "for review").unwrap(); }
+        if step > 1 { lore(&["stage", "my file.txt"]); }
+        if step > 2 { lore(&["commit", "review"]); }
+
+        let restarted = LoreService::new(config(&repo.dir.path().join("lore")));
+        restarted.load_existing_repos(vec![LoreRepoSeed {
+            channel_id: CHANNEL, repo_name: "real-binary-check".into(), lore_server_url: String::new(), created_by: AUTHOR, created_at_micros: 0,
+        }]).await;
+        let finished = restarted.finish_changes(CHANNEL).await;
+        assert_eq!(finished.len(), usize::from(step > 0), "step {step}");
+        assert_eq!(repo.current_branch().await, "main", "step {step}");
+        assert!(repo.read("my file.txt").is_none(), "step {step}: it waits for review and is not in the project");
+        let status = repo.status().await;
+        assert!(status.contains("Changes staged for commit:") && status.contains("batch file.txt"), "step {step}: {status}");
+        if step > 0 {
+            restarted.approve_review_branch(CHANNEL, "uploads/cut-off").await.unwrap();
+            assert_eq!(repo.read("my file.txt").as_deref(), Some(&b"for review"[..]), "step {step}");
+        }
+    }
+}
+
+/// The same for a stop while a branch is made.
+#[tokio::test]
+#[ignore = "needs the real lore program: set WABI_LORE_REAL_BINARY"]
+async fn a_new_branch_leaves_the_project_where_it_is() {
+    let repo = Repo::new().await;
+    repo.service.create_branch(CHANNEL, "feature", None).await.unwrap();
+    assert_eq!(repo.branches().await, ["Local branches:", "*main", "feature"]);
+    assert!(repo.service.create_branch(CHANNEL, "feature", None).await.is_err());
+    assert_eq!(repo.current_branch().await, "main");
+    repo.upload("c.txt", b"on main", "c").await.unwrap();
+    repo.promote("d.txt", b"on feature", "feature", None).await.unwrap();
+    assert!(repo.read("c.txt").is_some() && repo.read("d.txt").is_none());
+}

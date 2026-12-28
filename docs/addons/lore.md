@@ -363,6 +363,10 @@ and the Lore router at `/addons/lore` within it).
 | `POST` | `/api/addons/lore/repos/import` | Files-only git import (body: `{ channelId, name, upstreamUrl }`). Returns repo or `409` (repo exists) / `502` (clone failed) / `400` with the validation reason when the URL is not an acceptable public HTTPS Git URL (test: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::invalid_import_url_is_400_with_the_reason`). |
 | `POST` | `/api/addons/lore/repos/{channel_id}/external` | Register a read-only external mirror pointer (body: `{ name, upstreamUrl }`). |
 | `POST` | `/api/addons/lore/repos/{channel_id}/mirror/refresh` | Invalidate the mirror fetch cache (next read re-fetches upstream). Webhook receiver target. |
+| `GET` `PUT` `DELETE` | `/api/addons/lore/repos/{channel_id}/backup` | The Git backup of this project (§14.4a). Owner of the server only. `PUT` body: `{ address, token?, automatic }`. The token is never given back. |
+| `POST` | `/api/addons/lore/repos/{channel_id}/backup/run` | Start a Git backup now; answers at once, `GET …/backup` says how it went. |
+| `GET` | `/api/addons/lore/repos/{channel_id}/backup/versions` | The versions of the backup, newest first: `{ versions: [{ commit, at }] }`. Owner only. |
+| `POST` | `/api/addons/lore/repos/{channel_id}/backup/restore` | Bring one version back into this empty project. Body: `{ commit }`. Owner only; answers at once, as `run` does. |
 | `POST` | `/api/addons/lore/repos/{channel_id}/snapshot` | Commit current staged state + record a revision. |
 
 > **Mirror repos are read-only pointers.** Every write endpoint on a `Mirror`
@@ -384,6 +388,8 @@ Tests named here are `path::test_name`. Paths: `core/crates/wabi-server/src/api/
 | `DELETE` | `/api/addons/lore/repos/{channel_id}/lock/{*path}` | Release a lock. Same coverage as acquire. |
 
 > **Note on `GET .../files/{*path}`:** a request **without** a `Range` header is served from a private streamed snapshot that is removed when the response completes or the client disconnects (test: `core/crates/wabi-server/src/api/lore.rs::tests::streamed_snapshots_preserve_ranges_and_remove_private_files_on_completion_or_disconnect`). A request **with** a `Range` header does not copy the file: it reads the requested bytes from a confined handle (`LoreService::open_content_for_download`), holding `io_gate` while the handle is opened and, on an ETag cache miss, while it is hashed, but never while bytes stream to the client, and creates no temporary file (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::range_request_for_1kib_of_a_50mib_file_makes_no_temp_copy`). Wabi's own writers (and the revision cache) replace files by rename, so an open handle keeps showing the bytes it was opened on (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::rename_replacement_mid_response_completes_with_the_old_bytes`). How the external `lore` program changes working-tree files on branch switch, merge and approve (replace or write in place) is **not verified**; see `docs/testing/LORE_REAL_BINARY_CHECKS.md`. Two guards make the response honest either way. On an ETag cache miss the file is stamped (size, mtime, inode) and hashed while `io_gate` is still held, once per (repo, path, revision) per process; a cache hit hashes nothing (test: `core/addons/lore/backend/src/lib.rs::tests::download_hash_on_a_cache_miss_runs_while_io_gate_is_held`). After the gate is released the stream compares the handle's stamp before and after every 64 KiB chunk and ends the body with an error if the file changed underneath it, so the client gets a broken response, never bytes from two versions (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::in_place_rewrite_mid_response_ends_the_body_in_an_error`). Its answer for an unsatisfiable or malformed range is still the whole file with 200 (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::range_forms_keep_their_previous_answers`). The download `ETag` is always the full SHA-256 of the body, for every file size (the sampled `q-` form is only the manifest/`If-Match` etag, below). For a Range request that SHA-256 is computed once per (repo, path, revision) and kept in memory while the file's size, mtime and inode are unchanged; it is not recomputed on later requests, and a replaced file gets a new value (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::download_etag_is_stable_and_not_recomputed_for_the_same_content`). The first Range request after a server restart for a file hashes it once; the cache is not persisted. A full (no `Range`) download still hashes its own snapshot every time and does not use or fill that cache. Earlier text described a stable cache under `$TMPDIR/wabi-lore-cache/` with a background cleanup task; no such cache exists in the code. Reads pinned with `?revision=` use a per-revision cache (tests: `core/addons/lore/backend/src/lib.rs::tests::test_rev_cache_roundtrip`, `core/addons/lore/backend/src/lib.rs::tests::revision_cache_never_follows_leaf_or_directory_links`, and for a Range read of a pinned revision `core/crates/wabi-server/tests/lore_range_download_contract.rs::pinned_revision_range_reads_the_cached_revision_without_a_copy`); it is unbounded by default and can be bounded with `WABI_LORE_REVCACHE_KEEP` (see §8.4a, "Revision cache behaviour").
+
+**Files that wait and changes by others.** Files staged with `?stageOnly=true` wait for one common commit. An upload, a deletion, a review upload, a new branch or an approval by somebody else leaves them waiting and does not take them along (`core/addons/lore/backend/src/waiting.rs`; tests with the real program: `core/addons/lore/backend/tests/real_lore_binary.rs::files_that_wait_are_not_taken_along_and_stop_nobody`). One case is refused with **423** `WaitsToBePublished`: a file that itself waits cannot be sent to another branch. An upload of exactly the bytes that are there answers 200 with `unchanged: true` and makes no revision.
 
 ### 8.3 History & diff
 
@@ -959,6 +965,28 @@ over. For a channel that wants the old history browsable, register the same
 upstream as an external mirror (`POST .../external`) so the reads come from
 upstream while Wabi keeps its own native repo for writes. The upstream URL is
 recorded in `LoreRepo.imported_from` (test: `core/addons/lore/backend/src/lib.rs::tests::real_git_import_adopts_empty_auto_created_native_repo`).
+
+### 14.4a Git backup
+
+*Built 27 December 2026 on `local/owner-requests`; not in `main`, not live.*
+
+A project keeps a second copy of its files in a Git repository elsewhere, so that a problem with Lore costs nothing. The owner of the server sets it up in the project's Settings: the https address and an access token of that site.
+
+- Each backup is one commit on top of the last one, in the branch `wabi-backup`. Nothing is ever forced, and no other branch is touched (tests: `core/addons/lore/backend/src/git_backup_tests.rs`, against a real Git server).
+- It holds the files as they are now, byte for byte. Lore's own history is not carried over; the history of the backup starts with its first commit.
+- With "Back up by itself after changes" it runs a few minutes after a change, and once after a start. After a failure it waits half an hour. "Back up now" runs at once.
+- Files over 100 MB are left out where GitHub is the target, because GitHub refuses the whole backup otherwise. The screen names them.
+- Only the owner of the server sees, sets up or starts it, and only as a member of the project's channel. The token is in `lore_backups.json` (mode 0600), is sent only to that address, and is never given out again (tests: `core/crates/wabi-server/tests/lore_backup_contract.rs`). When somebody else becomes the owner, backups stand still until that person sets them up.
+- Detaching or deleting the project forgets the address and the token. What was sent stays in the other repository.
+- A read-only copy of an outside repository (§14.3) is not backed up.
+
+**Bringing files back.** Make a new project (or use one that is empty), and enter the same address and token under Git backup. Wabi sees that the project is empty while the backup holds files, leaves the backup as it is, and offers its versions by date (the newest 200). The chosen one becomes the project's files, byte for byte, and the backup goes on from there. A project that holds files is never written over. To go back to an older version while the old project is still there, remove the backup in the old one first: one repository serves one project.
+
+Without Wabi, `git clone --branch wabi-backup <address>` gives the same files; the project's own `.gitattributes` can change line endings in such a clone.
+
+What does not come back, because it is not in the backup: Lore's own history and other branches, files that Wabi leaves out under `.wabiignore` and `.loreignore` and those two files, empty folders, the mark that a file is a program, files over 100 MB with GitHub, and the project's settings in Wabi.
+
+Tests: `core/addons/lore/backend/src/git_backup_tests.rs::a_backup_comes_back_on_another_server_byte_for_byte`, and the same with the real program (`a_backup_comes_back_with_the_real_lore_program`, run on 27 December 2026 with lore 0.8.6, passed). Not tried yet: a real GitHub repository.
 
 ### 14.5 Embedded mode
 

@@ -6,6 +6,9 @@
 	import { browser } from '$app/environment';
 	import ReaderIcon from './ReaderIcon.svelte';
 	import ReaderImageAnnotator from './ReaderImageAnnotator.svelte';
+	import ReaderDrawnPage from './ReaderDrawnPage.svelte';
+	import { BookError } from '$lib/readerEpub';
+	import { isBookFile } from '$lib/bookFile';
 	import ReaderImportSheet from './ReaderImportSheet.svelte';
 	import './readerCode.css';
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
@@ -17,7 +20,7 @@
 	} from './readerDocumentTools';
 	import {
 		readerSelection, readerHistory, readerPreferences, readerProgressByDocument,
-		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile,
+		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile, openReaderBook,
 		openReaderImagesFromFiles, clearReaderSelection, updateReaderPreferences, setReaderDocumentProgress,
 		type ReaderDocumentFormat, type ReaderPreferences, type ReaderTheme,
 		type ReaderFontFamily, type ReaderContentWidth, type ImageFitMode, type ReadingDirection
@@ -78,6 +81,7 @@
 	const isCodeDocument = $derived($readerSelection?.format === 'code');
 	const images = $derived($readerSelection?.images || []);
 	const textLayout = $derived(isCodeDocument ? 'scroll' : layout);
+	const isPrinted = $derived(!!images[0]?.draw);
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
 	const html = $derived($readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
 	const theme = $derived($readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
@@ -99,6 +103,16 @@
 		media.addEventListener('change', update);
 		try { layout = localStorage.getItem('wabi:reader:layout:v1') === 'paged' ? 'paged' : 'scroll'; } catch { /* optional preference */ }
 		return () => media.removeEventListener('change', update);
+	});
+
+	let lightboxDrawn = $state('');
+	$effect(() => {
+		const draw = lightboxIndex === null ? undefined : images[lightboxIndex]?.draw;
+		if (!draw) return;
+		const stop = new AbortController();
+		let url = '';
+		draw(stop.signal).then((made) => { url = made; if (stop.signal.aborted) URL.revokeObjectURL(made); else lightboxDrawn = made; }, () => {});
+		return () => { stop.abort(); lightboxDrawn = ''; if (url) URL.revokeObjectURL(url); };
 	});
 
 	$effect(() => {
@@ -331,7 +345,7 @@
 		const existing = bookmarks.find((mark) => mark.anchor.block === anchor.block && Math.abs(mark.anchor.offset - anchor.offset) < 0.05);
 		if (existing) removeReaderBookmark($readerSelection.docKey, existing.id);
 		else {
-			const label = isImageMode ? $_('rann.image_n', { values: { n: currentPage } }) : (blocks[anchor.block]?.textContent?.trim().slice(0, 100) || displayTitle);
+			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : (blocks[anchor.block]?.textContent?.trim().slice(0, 100) || displayTitle);
 			addReaderBookmark($readerSelection.docKey, label, anchor);
 		}
 	}
@@ -392,9 +406,19 @@
 		input.value = '';
 		if (!file) return;
 		error = '';
+		if (isBookFile(file.name)) {
+			busy = true;
+			try {
+				rememberPosition();
+				const missing = await openReaderBook(file, file.name, (n) => $_('rti.page_n', { values: { n } }));
+				if (missing) error = $_('rti.pictures_missing', { values: { n: missing } });
+			} catch (problem) { console.warn('[Reader] Could not open the book', (problem as Error)?.cause ?? problem); error = $_(`rti.book_${problem instanceof BookError ? problem.problem : 'damaged'}`, { values: { name: file.name } }); }
+			finally { busy = false; }
+			return;
+		}
 		if (file.size > 20 * 1024 * 1024) { error = $_('rti.too_large'); return; }
-		// The Reader is for text. A PDF, an e-book or a picture would be a page of signs.
-		if (new Uint8Array(await file.slice(0, 4096).arrayBuffer()).includes(0) || /\.(pdf|epub|docx?|odt|zip)$/i.test(file.name)) { error = $_('rti.not_text', { values: { name: file.name } }); return; }
+		// The rest is text. An office file or a picture would be a page of signs.
+		if (new Uint8Array(await file.slice(0, 4096).arrayBuffer()).includes(0) || /\.(docx?|odt|zip)$/i.test(file.name)) { error = $_('rti.not_text', { values: { name: file.name } }); return; }
 		busy = true;
 		try { rememberPosition(); await openTemporaryReaderFile(file); }
 		catch { error = $_('rti.read_failed'); }
@@ -522,7 +546,7 @@
 				{#if isImageMode}
 					<div class="reader-gallery" data-fit={$readerPreferences.imageFit} dir={$readerPreferences.readingDirection === 'rtl' ? 'rtl' : 'ltr'}>
 						{#each images as image, index (`${index}:${image.url}`)}
-							<figure class="reader-image-page"><ReaderImageAnnotator {image} pageIndex={index} documentKey={$readerSelection.docKey} on:open={() => { lightboxIndex = index; }} /><figcaption>{index + 1} / {images.length}<span>{image.alt}</span></figcaption></figure>
+							<figure class="reader-image-page">{#if image.draw}<ReaderDrawnPage {image} pageIndex={index} documentKey={$readerSelection.docKey} onopen={() => { lightboxIndex = index; }} />{:else}<ReaderImageAnnotator {image} pageIndex={index} documentKey={$readerSelection.docKey} on:open={() => { lightboxIndex = index; }} />{/if}<figcaption>{index + 1} / {images.length}<span>{image.alt}</span></figcaption></figure>
 						{/each}
 					</div>
 				{:else}
@@ -558,7 +582,7 @@
 					<div class="reader-sidebar-content">
 						{#if sidebarTab === 'contents'}
 							{#if isImageMode}
-								<h2 class="reader-section-label">{$_('gallery.filter_images')}</h2>{#each images as image, index}<button class="reader-outline-item" class:active={currentPage === index + 1} type="button" onclick={() => { const target = blocks[index]; if (target && viewport) scrollReaderToElement(viewport, target, horizontal); }}><span>{index + 1}.</span>{image.alt || $_('rann.image_n', { values: { n: index + 1 } })}</button>{/each}
+								<h2 class="reader-section-label">{isPrinted ? $_('office.editor.contents') : $_('gallery.filter_images')}</h2>{#each images as image, index}<button class="reader-outline-item" class:active={currentPage === index + 1} type="button" onclick={() => { const target = blocks[index]; if (target && viewport) scrollReaderToElement(viewport, target, horizontal); }}><span>{index + 1}.</span>{image.alt || $_('rann.image_n', { values: { n: index + 1 } })}</button>{/each}
 							{:else if outline.length}
 								<nav aria-label={$_('rti.toc_aria')}>{#each outline as heading}<button type="button" class="reader-outline-item" class:active={activeHeading === heading.id} style:--outline-indent={`${Math.min(3, heading.level - 1) * 12}px`} onclick={() => goToHeading(heading.id)}>{heading.label}</button>{/each}</nav>
 							{:else}<h2 class="reader-section-label">{$_('office.editor.contents')}</h2><p class="reader-panel-hint">{$_('rti.no_headings')}</p><button class="reader-secondary-button" type="button" onclick={() => seek(0)}>{$_('rti.back_begin')}</button>{/if}
@@ -591,7 +615,7 @@
 			{/if}
 		</div>
 		<footer class="reader-footer">
-			<div class="reader-pagination"><button type="button" class="reader-tool" aria-label={$_('rti.prev_page')} disabled={atStart} onclick={() => movePage(-1)}><ReaderIcon name="left" size={16} /></button><span>{isImageMode ? $_('rti.image_of', { values: { current: currentPage, total: totalPages } }) : textLayout === 'paged' ? $_('rti.page_of', { values: { current: currentPage, total: totalPages } }) : $_('rti.continuous')}</span><button type="button" class="reader-tool" aria-label={$_('rti.next_page')} disabled={atEnd} onclick={() => movePage(1)}><ReaderIcon name="right" size={16} /></button></div>
+			<div class="reader-pagination"><button type="button" class="reader-tool" aria-label={$_('rti.prev_page')} disabled={atStart} onclick={() => movePage(-1)}><ReaderIcon name="left" size={16} /></button><span>{isImageMode ? $_(isPrinted ? 'rti.page_of' : 'rti.image_of', { values: { current: currentPage, total: totalPages } }) : textLayout === 'paged' ? $_('rti.page_of', { values: { current: currentPage, total: totalPages } }) : $_('rti.continuous')}</span><button type="button" class="reader-tool" aria-label={$_('rti.next_page')} disabled={atEnd} onclick={() => movePage(1)}><ReaderIcon name="right" size={16} /></button></div>
 			<div class="reader-position"><input type="range" min="0" max="100" value={progress} aria-label={$_('rti.reading_position')} aria-valuetext={$_('rti.through', { values: { p: progress } })} oninput={(e) => seek(Number(e.currentTarget.value))} /><span>{progress}%</span></div>
 			<span class="reader-footer-hint">{atEnd ? $_('rti.end') : isImageMode ? '' : isCodeDocument ? $_('rti.lines_count', { values: { n: (codeBlocks[0]?.lineCount || 0).toLocaleString() } }) : $_('rti.min_left', { values: { n: Math.max(1, Math.ceil(minutes * (1 - progress / 100))) } })}</span>
 		</footer>
@@ -613,12 +637,12 @@
 		</div>
 	{/if}
 
-	<input bind:this={fileInput} class="reader-hidden-input" type="file" accept=".txt,.text,.md,.markdown,.html,.htm,.js,.jsx,.mjs,.cjs,.ts,.tsx,.py,.java,.c,.h,.cc,.cpp,.cxx,.hpp,.cs,.go,.rs,.rb,.sh,.bash,.zsh,.json,.css,.xml,.svg,.sql,.yaml,.yml,.toml,.svelte,.vue,.kt,.kts,.swift,.lua,.php,.dart,.r,.gradle,.gitignore" onchange={handleFileChange} />
+	<input bind:this={fileInput} class="reader-hidden-input" type="file" accept=".epub,.pdf,.txt,.text,.md,.markdown,.html,.htm,.js,.jsx,.mjs,.cjs,.ts,.tsx,.py,.java,.c,.h,.cc,.cpp,.cxx,.hpp,.cs,.go,.rs,.rb,.sh,.bash,.zsh,.json,.css,.xml,.svg,.sql,.yaml,.yml,.toml,.svelte,.vue,.kt,.kts,.swift,.lua,.php,.dart,.r,.gradle,.gitignore" onchange={handleFileChange} />
 	<input bind:this={imageInput} class="reader-hidden-input" type="file" accept=".jpg,.jpeg,.png,.gif,.webp,.bmp" multiple onchange={handleImages} />
 	{#if importPanelOpen}<ReaderImportSheet bind:importTitle bind:importContent bind:importFormat onClose={closeImport} onSubmit={submitImport} />{/if}
 	{#if lightboxIndex !== null && images[lightboxIndex]}
 		<dialog bind:this={lightbox} class="reader-lightbox" aria-label={$_('rti.image_viewer')} oncancel={() => { lightboxIndex = null; }} onclick={(e) => { if (e.target === lightbox) lightboxIndex = null; }}>
-			<div class="reader-lightbox-image"><img src={shownUrl(images[lightboxIndex].url)} alt={images[lightboxIndex].alt} /></div>
+			<div class="reader-lightbox-image">{#if images[lightboxIndex].draw}{#if lightboxDrawn}<img src={lightboxDrawn} alt={images[lightboxIndex].alt} />{/if}{:else}<img src={shownUrl(images[lightboxIndex].url)} alt={images[lightboxIndex].alt} />{/if}</div>
 			<div class="reader-lightbox-toolbar"><button type="button" class="reader-secondary-button" disabled={lightboxIndex === 0} onclick={() => { lightboxIndex = Math.max(0, (lightboxIndex || 0) - 1); }}>{$_('messages.viewer.previous')}</button><span>{lightboxIndex + 1} / {images.length}</span><button type="button" class="reader-secondary-button" disabled={lightboxIndex === images.length - 1} onclick={() => { lightboxIndex = Math.min(images.length - 1, (lightboxIndex || 0) + 1); }}>{$_('login.wizard.next')}</button><button type="button" class="reader-secondary-button" onclick={() => { lightboxIndex = null; }}>{$_('common.close')}</button></div>
 		</dialog>
 	{/if}

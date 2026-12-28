@@ -36,6 +36,7 @@
 	import LorePushCalendar from './LorePushCalendar.svelte';
 	import LoreHistoryBrowser from './LoreHistoryBrowser.svelte';
 	import LoreRolesAdmin from './LoreRolesAdmin.svelte';
+	import LoreGitBackup from './LoreGitBackup.svelte';
 	import LoreConnectModal from './LoreConnectModal.svelte';
 	import LoreConnectPanel from '../sidebar/LoreConnectPanel.svelte';
 	import LoreActivityFeed from './LoreActivityFeed.svelte';
@@ -441,6 +442,7 @@
 					{#if reviewDirty}<div class="lw-acts"><button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={!may.canManage || !!busy} onclick={() => void run($_('lore_project.busy_saving_policy'), async auth => { await updateLoreRepoSettings(auth, channelId, { auto_branch_on_upload: !!reviewDraft }); if (active()) reviewDraft = null; })}>{$_('lore_project.save_policy')}</button><button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!!busy} onclick={() => reviewDraft = null}>{$_('common.cancel')}</button></div>{/if}
 				</div></section>
 				<section class="lw-set"><h3>{$_('lore_project.on_this_computer')}</h3><div><p>{$_('lore_project.on_computer_body')}</p><div class="lw-acts"><button type="button" class="w-btn w-btn--sm" onclick={() => navigate('changes')}>{$_('lore_project.manage_local_folder')}</button></div></div></section>
+				{#if !preview && !readOnly && $currentUser?.highestRole === 'owner'}<LoreGitBackup {channelId} getToken={() => getAuthToken(serverUrl)} onrestored={() => void reload()} />{/if}
 				{#if may.canManage}<section class="lw-set"><h3>{$_('lore_project.danger_zone')}</h3><div><p>{$_('lore_project.danger_body')}</p><div class="lw-acts"><button type="button" class="w-btn w-btn--sm" disabled={!!busy} onclick={() => askToRemove('detach', repo!.repoName)}>{$_('lore_project.detach_repo')}</button><button type="button" class="w-btn w-btn--sm w-btn--danger" disabled={!!busy} onclick={() => askToRemove('delete', repo!.repoName)}>{$_('lore_project.delete_repo')}</button></div></div></section>{/if}
 			{/if}
 		</div></section>

@@ -23,6 +23,8 @@ use super::*;
 pub enum ChangeKind {
     Upload,
     Delete,
+    /// Only a visit to another branch: there is nothing to bring to its end but the way back.
+    Visit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +148,7 @@ impl LoreService {
     }
 
     pub(super) fn forget_changes(&self, channel_id: i64) {
+        self.forget_waiting(channel_id);
         if let Err(error) = self.save_unfinished(channel_id, &[]) {
             warn!(channel_id, %error, "the list of unfinished changes of a deleted Lore project stays");
         }
@@ -156,8 +159,18 @@ impl LoreService {
     /// `end_change`. What the program still refuses stays noted and stops nobody.
     pub async fn finish_changes(&self, channel_id: i64) -> Vec<(UnfinishedChange, String)> {
         let mut changes = self.unfinished(channel_id);
-        let Some(repo) = self.get_repo(channel_id).await.filter(|repo| !changes.is_empty() && !repo.read_only()) else { return Vec::new() };
+        let Some(repo) = self.get_repo(channel_id).await.filter(|repo| !repo.read_only()) else { return Vec::new() };
         let _io = self.io_gate.lock().await;
+        if changes.is_empty() {
+            self.put_back_after(&repo).await;
+            return Vec::new();
+        }
+        let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+        if let Err(error) = self.set_aside_again(&repo, &paths).await {
+            warn!(channel_id, %error, "files that wait to be published could not be set aside; unfinished Lore changes stay noted");
+            return Vec::new();
+        }
+        let mut away = false;
         let mut done = Vec::new();
         let mut never_arrived = Vec::new();
         for change in &changes {
@@ -170,19 +183,21 @@ impl LoreService {
                 // already back on its own one, finishing it here would pass the review by.
                 match self.current_branch_name(&repo).await {
                     Ok(current) if current == *home => {
-                        warn!(channel_id, path = %change.path, author = change.author_id, "a Lore change for another branch was cut off and is given up; it has to be sent again");
+                        if change.kind != ChangeKind::Visit { warn!(channel_id, path = %change.path, author = change.author_id, "a Lore change for another branch was cut off and is given up; it has to be sent again"); }
                         never_arrived.push(change.id.clone());
                         continue;
                     }
                     Ok(_) => {}
                     Err(error) => {
                         warn!(channel_id, %error, "the branch of a Lore project cannot be told");
+                        away = true;
                         break;
                     }
                 }
             }
             let file = RepoDir::open(&repo.working_tree).and_then(|root| root.open_file(&change.path));
             let arrived = match (change.kind, file) {
+                (ChangeKind::Visit, _) => false,
                 (ChangeKind::Delete, file) => file.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
                 (ChangeKind::Upload, Err(_)) => false,
                 (ChangeKind::Upload, Ok(file)) => match change.sha256.clone() {
@@ -194,6 +209,7 @@ impl LoreService {
             if let Some(branch) = &change.back_to {
                 if let Err(error) = self.go_back_to(&repo, branch).await {
                     warn!(channel_id, %error, "could not leave the branch of an unfinished Lore change");
+                    away = true;
                     break;
                 }
             }
@@ -204,6 +220,9 @@ impl LoreService {
                     warn!(channel_id, path = %change.path, %error, "an unfinished Lore change cannot be finished yet");
                 }
             }
+        }
+        if !away {
+            self.put_back_after(&repo).await;
         }
         if !never_arrived.is_empty() {
             changes.retain(|change| !never_arrived.contains(&change.id));
@@ -247,6 +266,30 @@ impl LoreService {
         self.etag_cache.lock().unwrap().remove(&(repo.channel_id, change.path.clone()));
         info!(channel_id = repo.channel_id, path = %change.path, author = change.author_id, %revision, "Finished a Lore change that was cut off");
         Ok(Some(revision))
+    }
+
+    /// Under the I/O gate: `work` may leave the branch the project is on. Afterwards the project
+    /// is back on it, also after a failure and, by the note, after a stop in the middle.
+    pub(super) async fn on_another_branch<T>(&self, repo: &LoreRepo, work: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+        let home = self.current_branch_name(repo).await?;
+        self.set_aside(repo, None, true).await?;
+        let mut visit = UnfinishedChange::new(ChangeKind::Visit, "", "", 0, None);
+        visit.back_to = Some(home.clone());
+        let id = visit.id.clone();
+        let mut changes = self.unfinished(repo.channel_id);
+        changes.push(visit);
+        let done = match self.save_unfinished(repo.channel_id, &changes) {
+            Ok(()) => work.await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = self.go_back_to(repo, &home).await {
+            // The note stays: the next change begins with the way back.
+            done?;
+            return Err(error);
+        }
+        self.end_change(repo.channel_id, &id).await;
+        self.put_back_after(repo).await;
+        done
     }
 
     async fn go_back_to(&self, repo: &LoreRepo, branch: &str) -> anyhow::Result<()> {

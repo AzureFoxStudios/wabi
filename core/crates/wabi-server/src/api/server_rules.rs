@@ -70,6 +70,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("invitations", "per_item", "settings:admin", &["join-invites-v1.json"]),
     ("forum_labels", "per_item", "none", &["forum_extras.json"]),
     ("lore_roles", "per_item", "lore", &["lore_roles.json#roles"]),
+    ("lore_git_backups", "per_item", "lore", &["lore_backups.json"]),
     ("service_roles", "per_item", "admin:roles", &[]),
     ("private_access_devices", "per_item", "admin:infrastructure", &[]),
     ("payment_blocks", "per_item", "admin:payments", &[]),
@@ -667,6 +668,8 @@ mod tests {
         // Every other file a copy of the server carries.
         let split = [POLICIES, CENTER, "lore_roles.json", AI_SPACES];
         found.extend(crate::instance_sidecars::NAMES.iter().filter(|name| !split.contains(name)).map(|name| name.to_string()));
+        // A setting that a copy does not carry, because it holds tokens (`instance_sidecars`).
+        found.insert("lore_backups.json".to_owned());
         found
     }
 

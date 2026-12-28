@@ -248,6 +248,8 @@ export interface CreateChannelResponse {
 	min_role?: string;
 	role_ids?: string[];
 	ai_space?: string;
+	/** What was saved. An older server drops it and answers null. */
+	description?: string | null;
 }
 
 /** Empty: everybody, and as the server is set. */
