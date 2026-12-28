@@ -12,7 +12,7 @@ import { waitForAppShell } from './smoke-shell.mjs';
 // WABI_PROFILE_GAMES=off runs with the search switched off, =away with a Steam that cannot be reached:
 // then a game must go on by its name alone, without a long wait.
 const without = process.env.WABI_PROFILE_GAMES;
-const { origin, stop } = await emptyServer({ env: without === 'off' ? { WABI_GAME_SEARCH_ENABLED: '0' } : without === 'away' ? { HTTPS_PROXY: 'http://10.255.255.1:9' } : {} });
+const { origin, stop } = await emptyServer({ env: without === 'off' ? { WABI_GAME_SEARCH_ENABLED: '0' } : without === 'away' ? { HTTPS_PROXY: 'http://192.0.2.1:9' } : {} });
 async function call(path, method = 'GET', body, person) {
 	const response = await fetch(`${origin}/api${path}`, {
 		method, headers: { 'Content-Type': 'application/json', ...(person ? { Authorization: `Bearer ${person.accessToken}` } : {}) },
