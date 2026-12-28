@@ -296,10 +296,12 @@ try {
 	// Opened before it is there, and while it still waits in line: it does not jump the line.
 	const early = await page.evaluate((loading) => [...document.querySelectorAll('.row')].findIndex((row, index) => index !== 1 && row.querySelector('.inline-image') && !loading.includes('sealedcopied' + index + '.png')), wholes());
 	assert.ok(early >= 0);
-	const before = asked();
+	// The click may scroll another row into view, which then asks for its own small copy.
+	const ofTheTap = () => asked().filter((one) => !one.includes(' small ') || one.startsWith(`sealedcopied${early}.`));
+	const before = ofTheTap();
 	await page.locator('.inline-image').nth(early).click();
 	await page.waitForTimeout(500);
-	assert.deepEqual(asked(), before, 'an early tap asks for nothing');
+	assert.deepEqual(ofTheTap(), before, 'an early tap asks for nothing');
 	assert.equal(await page.evaluate(() => window.opened.length), 0);
 	deliver();
 	await page.waitForFunction(() => window.opened.length === 1);

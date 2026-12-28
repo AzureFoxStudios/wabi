@@ -72,8 +72,8 @@ try {
 		'a notification for a private chat': { at: link({ wabiNav: 'dm', channelId: dm }), wanted: 'chat with ben' },
 		'a link to a message': { at: `${address}/#channel/${garden}/message/msg_none`, wanted: 'garden' },
 		'a notification pressed while the app loads': { pressed: { wabiNav: 'channel', channelId: garden }, wanted: 'garden' },
-		'a room pressed on another server': { stored: { 'wabi.pendingChannelNavigation.v1': JSON.stringify({ serverUrl: server.origin, channelId: garden, createdAt: Date.now() }) }, wanted: 'garden' },
-		'friend requests of another server': { stored: { 'wabi.pendingActivityServer': server.origin }, wanted: 'activity' },
+		'a room pressed on another server': { stored: () => ({ 'wabi.pendingChannelNavigation.v1': JSON.stringify({ serverUrl: server.origin, channelId: garden, createdAt: Date.now() }) }), wanted: 'garden' },
+		'friend requests of another server': { stored: () => ({ 'wabi.pendingActivityServer': server.origin }), wanted: 'activity' },
 		'a notification for a room that is gone': { at: link({ wabiNav: 'channel', channelId: 'ch_gone' }), wanted: 'general', says: 'You cannot open the room this link points to.' }
 	};
 	for (const [size, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
@@ -103,7 +103,7 @@ try {
 						listen(name, ...rest);
 						if (name === 'message') setTimeout(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'wabi-navigate', payload: pressed } })), 0);
 					};
-				}, { pressed, stored });
+				}, { pressed, stored: stored?.() }); // pressed just now: the app forgets an old one
 				page = await app.tab(context, person, { shell: false, at });
 				await shows(page, wanted, what);
 				if (says) await page.getByText(says).first().waitFor();
