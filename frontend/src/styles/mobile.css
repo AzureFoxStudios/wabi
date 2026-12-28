@@ -5,12 +5,6 @@
    ========================================================================== */
 
 @media (max-width: 768px) {
-	/* PureRef's floating launcher keeps clear of the phone's thumb zone. */
-	.pureref-button-container {
-		bottom: var(--space-3);
-		right: var(--space-3);
-	}
-
 	/* No horizontal page scroll. */
 	body {
 		overflow-x: hidden;

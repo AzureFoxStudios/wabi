@@ -7,19 +7,10 @@ Schema: `docs/addons/plugin-schema.md`.
 
 ## What remains in this folder
 
-Historical / experimental trees that are **not** the live Rust addon platform:
-
-- `content/`, `media/`, `compliance/` — older layout sketches
 - `payments-*` — reference / ported payment modules (server has its own payments API)
 
-They are **not** loaded via runtime package install.
-
-## Dead Node layer (A5 — archived)
-
-Moved to `archive/addons-dead-node-layer/`:
-
-- `packages/` — old `.wabip` / `.wabi-plugin` install packages
-- `source/` — old Node/TS plugin sources
+They are **not** loaded via runtime package install. The older layout sketches and the old Node layer
+(`.wabip` packages, Node/TS sources) were removed in December 2026; the Git history has them.
 
 There is **no** `POST /api/plugins/install`, no copy-into-`plugins/` workflow, and
 no remote frontend import. Frontend modules load only via static bundled
