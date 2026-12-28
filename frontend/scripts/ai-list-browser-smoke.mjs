@@ -188,8 +188,8 @@ try {
 	await row('herald').waitFor();
 	await table.getByText('@claude keeps working too.').waitFor();
 	for (const mention of ['@herald', '@claude']) {
-		const call = await api('/api/messages', member.accessToken, { channel_id: room['Seed plan'], content: `${mention} which seeds?` }).catch(() => null);
-		if (call) assert(!(await claude.tool('reply_in_chat', { roomId: room['Seed plan'], messageId: call.id, text: 'Beans' })).refused, mention);
+		const call = await api('/api/messages', member.accessToken, { channel_id: room['Seed plan'], content: `${mention} which seeds?` });
+		assert(!(await claude.tool('reply_in_chat', { roomId: room['Seed plan'], messageId: call.id, text: 'Beans' })).refused, mention);
 	}
 	await shot('5-renamed');
 	ok('renaming works at once, a taken name is refused, and the first name goes on calling it');

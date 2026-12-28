@@ -104,6 +104,28 @@ async fn what_the_owner_cannot_give_is_refused_and_changes_nothing() {
     }
 }
 
+/// The settings promise that the first name goes on calling it, before the owner renames it.
+#[tokio::test]
+async fn every_kind_of_ai_answers_to_its_new_name_and_its_first() {
+    let w = world().await;
+    let room = chat_room(&w, "Chat", &[w.owner, w.hana]).await;
+    // Made the way the app does: `World::bot` leaves out the first @name.
+    let (status, made) = w.proven(Method::POST, "/bot/create", json!({"username": "Helper"})).await;
+    assert_eq!(status, 200, "{made}");
+    let own = Bot { id: made["botUserId"].as_u64().unwrap(), key: format!("Bot {}", made["botToken"].as_str().unwrap()) };
+    w.join(&room, own.id).await;
+    let hers = ai_of(&w, w.hana, "robin", &[&room]).await;
+    open_to_people(&w, w.hana, &hers).await;
+    for (bot, first, new) in [(&own, "helper", "Scout"), (&hers, "robin", "Wren")] {
+        assert_eq!(post(&w, &w.person(w.owner), "/bot/ais/name", None, json!({"botUserId": bot.id, "name": new})).await.0, 200);
+        for name in [first, new] {
+            assert_eq!(answers(&w, bot, name, w.owner, &room).await.0, 200, "@{name}");
+        }
+        let row = ais(&w).await.into_iter().find(|row| row["botUserId"] == bot.id).unwrap();
+        assert_eq!((&row["name"], &row["firstName"]), (&json!(new), &json!(first)));
+    }
+}
+
 /// Its keeper could write there through it. Reading is no problem.
 #[tokio::test]
 async fn a_members_ai_never_gets_to_post_announcements() {
@@ -208,5 +230,10 @@ async fn people_see_an_ai_go_and_a_new_name_at_once() {
     let left = late["serverMembers"].as_array().expect("members").iter().find(|user| user["dbUserId"] == json!(bot.id)).expect("the name for its messages");
     assert_eq!((&left["nameOnly"], &left["isBot"], &left["status"]), (&json!(true), &json!(true), &json!("offline")));
     assert!(late["serverMembers"].as_array().expect("members").iter().filter(|user| user["nameOnly"] == json!(true)).count() == 1);
+    // Switched on again, it is back in the window that was open all the time.
+    assert_eq!(w.proven(Method::POST, "/bot/rotate", json!({"botUserId": bot.id})).await.0, 200);
+    hana.settle().await;
+    let back = hana.events.iter().find(|event| event[0] == "members-visible").expect("the AI is back");
+    assert_eq!((&back[1]["members"][0]["dbUserId"], &back[1]["members"][0]["nameOnly"]), (&json!(bot.id), &Value::Null));
     assert_eq!(accounts(&w.project).await, json!([]));
 }

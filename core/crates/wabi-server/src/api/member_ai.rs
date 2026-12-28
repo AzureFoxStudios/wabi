@@ -249,6 +249,7 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
     drop(grants);
     let (request_id, bot, name) = made?;
     state.bot_policy.record(AuditEvent::new(bot, "member_ai_approved").actor(actor)).await;
+    crate::socketio::announce_account(&state, bot as i64).await;
     Ok(Json(json!({ "requestId": request_id, "botUserId": bot, "username": name })))
 }
 

@@ -6,8 +6,8 @@
  * - `members-hidden` { dbUserIds }: people it no longer shares a room with;
  * - `people-named` { people }: just a name, for a reaction or post by somebody it shares no room with.
  *
- * Registered members never receive them. People who are only a name stay out of the People panel.
- * So does an AI that was disconnected, for everybody: it only names what it wrote.
+ * Registered members receive only the first, for an AI that was connected. People who are only a name
+ * stay out of the lists of people. So does an AI that was disconnected: it only names what it wrote.
  */
 import type { User } from './socket-types';
 

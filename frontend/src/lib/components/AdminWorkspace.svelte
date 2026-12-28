@@ -2,6 +2,7 @@
 	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { dmRefusalKey } from '$lib/guestAccount';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
@@ -231,7 +232,7 @@
 	// Keep offline registered members visible. Online entries provide current presence.
 	const rosterUsers = $derived.by(() => {
 		const byId = new Map<string, User>();
-		for (const user of $serverMembers) byId.set(String(user.dbUserId ?? user.id), user);
+		for (const user of listedMembers($serverMembers)) byId.set(String(user.dbUserId ?? user.id), user);
 		for (const user of $users) byId.set(String(user.dbUserId ?? user.id), user);
 		return [...byId.values()];
 	});

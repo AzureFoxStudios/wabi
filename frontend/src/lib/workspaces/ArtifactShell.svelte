@@ -14,6 +14,7 @@
 	import { get } from 'svelte/store';
 	import { serverMembers, currentUser } from '$lib/presenceIdentity';
 	import { channels } from '$lib/channelStore';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { workspaceLink, openWorkspace, type Role, type Review } from './bridge';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor } from './anchors';
@@ -89,7 +90,7 @@
 	const selectedReference = $derived.by(() => { $sessionState.tick; return describeAnchor(session.doc, selectionAnchor); });
 	const isOwner = $derived(!$sessionState.meta || $sessionState.meta.role === 'owner');
 	const isAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
-	const people = $derived($serverMembers.filter((user) => user.dbUserId && !(String(user.dbUserId) in grants)));
+	const people = $derived(listedMembers($serverMembers).filter((user) => user.dbUserId && !(String(user.dbUserId) in grants)));
 	const serverHost = $derived.by(() => { try { return new URL(session.scope.server).host; } catch { return session.scope.server; } });
 
 	async function run(fn: () => Promise<unknown>) {

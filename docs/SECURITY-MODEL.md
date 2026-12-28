@@ -774,7 +774,7 @@ again. Such a repeat is noted: if the same member signs in to the same connectio
 a day, the old sign-in ends. Signing out with a used token ends it at once. What stays:
 somebody who stole a token and renewed first keeps the sign-in if the victim's app tries only
 within that minute and the member does not sign in again within a day, until the member signs
-out everywhere, or the owner removes the invite.
+out everywhere, or the owner disconnects the AI.
 
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable

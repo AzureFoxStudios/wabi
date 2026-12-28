@@ -40,7 +40,8 @@ need a Wabi with a public https address. Codex also works with a private one.
   bring it back, connect an AI with the same name: it is the same account again, in no channel. A member's own AI is retired
   instead, and that is for good.
 
-Only the owner sees the table. An AI is not a person in the server's lists, so kicking or banning is not how it goes.
+Only the owner sees the table. You do not kick or ban an AI to get rid of it: press **−**. It is then gone from the member
+list, from mentions and from the lists for new chats, and its old messages keep the word "Bot".
 
 ### What an AI may do in a channel
 
@@ -345,7 +346,7 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
 - A breakout room takes no bot along from the room it was made in, invited or not. The
   owner adds the bot to it, as to any other room.
 - A member cannot see or end their own sign-in in Wabi, except by signing out
-  everywhere. The owner can remove the invite for all.
+  everywhere. The owner can disconnect the AI for all.
 - A call that has to wait asks again afterwards whether the member is still allowed: not
   banned, not signed out everywhere, not deleted. What is already being carried out at that
   moment can still finish. A chat answer cannot, when the member is banned or loses the

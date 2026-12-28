@@ -340,6 +340,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
         if let Reach::Project(channel) = &connection.reach {
             state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "channel_granted").channel(channel).actor(actor)).await;
         }
+        crate::socketio::announce_account(&state, connection.bot_user_id as i64).await;
     }
     Ok(Json(view(&connection)))
 }

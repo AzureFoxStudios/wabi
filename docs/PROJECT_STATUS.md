@@ -1,6 +1,6 @@
 # Wabi Project Status
 
-**Updated:** 2026-12-26
+**Updated:** 2026-12-28
 
 **Purpose:** canonical product-status boundary for operators, contributors, reviewers, and AI agents.
 
@@ -276,7 +276,7 @@ member can ask for an AI account of their own, and the owner approves it once
 with their password. The AI then goes only where its member can go, stops when that member is banned, and staff act on it only
 when they stand above that member. The member or the owner pauses it, the owner retires it. The member signs an AI app in with Allow and their password, without anybody seeing a key, chooses its rooms, decides who may
 call it (at first only they and their other AIs), and reads its log. Tried with scripted programs on test servers.
-Screens: Server Center › AI has the owner's list (approve, deny, pause, retire) and the switch "Members may let their own AI into rooms"; an AI's message in a room says whose AI wrote it; the room's
+Screens: Server Center › AI has the owner's list (approve, deny; pause and retire are in the table of AIs on the branch `feature/ai-list`) and the switch "Members may let their own AI into rooms"; an AI's message in a room says whose AI wrote it; the room's
 "AI space" or "Human space" note lists its AIs; staff take an AI out of the room from the message menu. A guest reads only "a member's AI". The Allow page is there too.
 The member asks for and runs it on Settings › My AI (tried in a browser with a pretend AI app; not on a real phone). The owner can let members' AIs call the server's AIs; that is off at first.
 Rules: [security model](SECURITY-MODEL.md); design: [the plan](plans/2026-12-23-members-own-ai.md).

@@ -1535,7 +1535,7 @@ export class SocketManager {
 			serverMembers.update((current) => current.map(named));
 		});
 
-		// Sent to guests only: who they started or stopped sharing a room with, and bare names.
+		// To guests: who they started or stopped sharing a room with, and bare names. To everybody: an AI that was connected.
 		on('members-visible', (payload: unknown) => {
 			serverMembers.update((current) => mergeVisibleMembers(current, payload));
 			users.update((current) => mergeVisibleMembers(current, { members: onlineSubset(payload) }));

@@ -178,6 +178,7 @@ async fn handle_create(
     drop(grants_guard);
     if let Ok(Json(bot)) = &made {
         state.bot_policy.record(AuditEvent::new(bot.bot_user_id, "created").actor(actor)).await;
+        crate::socketio::announce_account(&state, bot.bot_user_id as i64).await;
     }
     made
 }
@@ -242,6 +243,8 @@ async fn handle_rotate(
         .await;
     if result.is_ok() {
         state.bot_policy.record(AuditEvent::new(bot_user_id, "token_rotated").actor(actor)).await;
+        // A bot that was switched off is on again.
+        crate::socketio::announce_account(&state, bot_user_id as i64).await;
     }
     result
 }
