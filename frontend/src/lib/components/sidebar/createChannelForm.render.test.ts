@@ -11,7 +11,7 @@ const html = (newChannelType: string, loreAvailable: boolean, more: object = {})
 	showCreateInput: true, canCreate: true, newChannelName: '', newChannelDescription: '', newChannelType, loreAvailable,
 	onNameChange: nothing, onDescriptionChange: nothing, onTypeChange: nothing, onSubmit: nothing, ...more
 } } as never).body;
-const radios = (shown: string) => shown.match(/<input[^>]*name="create-channel-kind"[^>]*>/g) ?? [];
+const radios = (shown: string): string[] => shown.match(/<input[^>]*name="create-channel-kind"[^>]*>/g) ?? [];
 const files = (shown: string) => /create-files[\s\S]*?(<input[^>]*>)/.exec(shown)?.[1];
 
 test('a project with files and one without are the same kind', () => {
