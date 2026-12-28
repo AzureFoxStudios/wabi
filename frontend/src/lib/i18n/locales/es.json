@@ -9510,6 +9510,7 @@
     "paused_member": "En pausa por su miembro",
     "paused_both": "En pausa por ti y por su miembro",
     "stopped": "Detenida: su persona está vetada o ya no está",
+    "off": "Desactivada. Pulsa − para terminar.",
     "own_key": "Clave propia",
     "used": "Usada {ago}",
     "unused": "Sin usar desde el último reinicio",

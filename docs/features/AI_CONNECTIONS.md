@@ -51,7 +51,7 @@ these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 - **−** disconnects it. Every app is signed out at once, its key stops working and it leaves its channels, private chats
   excepted: those keep it as a switched-off account. What it wrote stays. To
   bring it back, connect an AI with the same name: it is the same account again, in no channel. A member's own AI is retired
-  instead, and that is for good.
+  instead, and that is for good. One that was switched off in another way stays in the table until you do that.
 
 Only the owner sees the table. You do not kick or ban an AI to get rid of it: press **−**. It is then gone from the member
 list, from mentions and from the lists for new chats, and its old messages keep the word "Bot".

@@ -208,7 +208,10 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
     let off = state.bot_registry.switched_off_now();
     let mut ais = vec![];
     for bot in state.bot_registry.ids() {
-        if off.contains(&bot) {
+        let off = off.contains(&bot);
+        // One that is off is gone. Only a member's that was not retired stays, or the owner
+        // could never finish that.
+        if off && !matches!(state.member_ais.of(bot), Ok(Some(ai)) if !ai.retired) {
             continue;
         }
         let Some(user) = state.wdb.get_user(bot).await? else { continue };
@@ -219,7 +222,9 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
         let key = state.bot_registry.fingerprint(bot).await;
         let own: Vec<_> = connections.remove(&bot).unwrap_or_default().into_iter()
             .filter(|(connection, _)| Some(&connection.bot_key) == key.as_ref()).collect();
-        ais.push(row(&state, &user, own).await?);
+        let mut row = row(&state, &user, own).await?;
+        row["switchedOff"] = json!(off);
+        ais.push(row);
     }
     Ok(Json(json!({ "ais": ais })))
 }

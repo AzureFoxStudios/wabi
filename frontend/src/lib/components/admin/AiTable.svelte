@@ -148,7 +148,7 @@
 	const pausedBy = ({ keeper }: Ai) => (!keeper || keeper.id === me || !keeper.pausedByKeeper ? 'paused_you' : keeper.pausedByOwner ? 'paused_both' : 'paused_member');
 	const people = (ai: Ai) => [...new Set(ai.people.map((person) => person.name ?? '?'))].join(', ');
 	const apps = (ai: Ai) => [...new Set(ai.people.map((person) => person.app).filter(Boolean))].join(', ');
-	const DOT = { on: 'ok', waiting: 'off', paused: 'warn', stopped: 'danger' } as const;
+	const DOT = { on: 'ok', waiting: 'off', paused: 'warn', stopped: 'danger', off: 'danger' } as const;
 </script>
 
 <svelte:window onfocus={() => { if (list) void load(true); }} />
@@ -183,13 +183,13 @@
 							<div>
 								{#if state === 'waiting'}<span>{$_('ai_list.waiting')}</span>
 								{:else if state === 'paused'}<span>{$_(`ai_list.${pausedBy(ai)}`)}</span>
-								{:else if state === 'stopped'}<span>{$_('ai_list.stopped')}</span>
+								{:else if state === 'stopped' || state === 'off'}<span>{$_(`ai_list.${state}`)}</span>
 								{:else if ai.people.length}<span><bdi>{people(ai)}</bdi></span>{#if apps(ai)}<small>{apps(ai)}</small>{/if}
 								{:else}<span>{$_('ai_list.own_key')}</span>{/if}
 							</div>
-							<div>{#if ai.lastUsedAt !== null}<span>{$_('ai_list.used', { values: { ago: ago(ai.lastUsedAt, now, $currentLocale || undefined) } })}</span>{:else if state !== 'waiting'}<span>{$_('ai_list.unused')}</span>{/if}</div>
+							<div>{#if ai.lastUsedAt !== null}<span>{$_('ai_list.used', { values: { ago: ago(ai.lastUsedAt, now, $currentLocale || undefined) } })}</span>{:else if state !== 'waiting' && state !== 'off'}<span>{$_('ai_list.unused')}</span>{/if}</div>
 							<div class="ends">
-								<button type="button" class="w-ibtn" id="{uid}-{ai.id}" aria-expanded={open} aria-label={$_('ai_list.settings_of', { values: { ai: ai.shown } })} title={$_('ai_list.settings')} disabled={busy} onclick={() => void toggle(ai)}><Icon name="more" /></button>
+								{#if state !== 'off'}<button type="button" class="w-ibtn" id="{uid}-{ai.id}" aria-expanded={open} aria-label={$_('ai_list.settings_of', { values: { ai: ai.shown } })} title={$_('ai_list.settings')} disabled={busy} onclick={() => void toggle(ai)}><Icon name="more" /></button>{/if}
 								<button type="button" class="w-ibtn" aria-label={$_(ai.kind === 'member' ? 'member_ai.retire_name' : 'ai_list.disconnect_of', { values: { ai: ai.shown } })} title={$_(ai.kind === 'member' ? 'member_ai.retire' : 'ai_list.disconnect')} disabled={busy} onclick={() => void disconnect(ai)}><Icon name="minus" /></button>
 							</div>
 						</div>

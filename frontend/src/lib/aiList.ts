@@ -19,6 +19,8 @@ export type Ai = {
 	kind: AiKind;
 	/** The account of a member's own computer: it passes work on and is no AI. */
 	computer: boolean;
+	/** A member's AI that is off for good and not retired yet. Others that are off are not listed. */
+	switchedOff: boolean;
 	project: { id: string; name: string } | null;
 	keeper: AiKeeper | null;
 	/** One for `server` and `project`; a member's own AI can have several. */
@@ -48,7 +50,7 @@ export function readAis(body: unknown): Ai[] | null {
 		if (typeof row.botUserId !== 'number' || !text(row.name) || !KINDS.includes(String(row.kind))) return null;
 		const keeper = fields(row.keeper), project = fields(row.project);
 		ais.push({
-			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind, computer: row.computer === true,
+			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind, computer: row.computer === true, switchedOff: row.switchedOff === true,
 			project: text(project.id) ? { id: String(project.id), name: text(project.name) ?? String(project.id) } : null,
 			keeper: typeof keeper.id === 'number' ? {
 				id: keeper.id, name: text(keeper.name) && revealHidden(String(keeper.name)),
@@ -63,9 +65,10 @@ export function readAis(body: unknown): Ai[] | null {
 	return ais.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 }
 
-export type AiState = 'on' | 'waiting' | 'paused' | 'stopped';
+export type AiState = 'on' | 'waiting' | 'paused' | 'stopped' | 'off';
 /** `waiting`: it has an address, and no app is signed in with it. Such a row can change by itself. */
 export function aiState(ai: Ai): AiState {
+	if (ai.switchedOff) return 'off';
 	if (ai.keeper && !ai.keeper.inGoodStanding) return 'stopped';
 	if (ai.keeper?.pausedByKeeper || ai.keeper?.pausedByOwner) return 'paused';
 	return ai.kind !== 'key' && !ai.people.length ? 'waiting' : 'on';

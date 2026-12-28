@@ -9510,6 +9510,7 @@
     "paused_member": "Paused by its member",
     "paused_both": "Paused by you and by its member",
     "stopped": "Stopped: its person is banned or gone",
+    "off": "Switched off. Press − to finish.",
     "own_key": "Own key",
     "used": "Used {ago}",
     "unused": "Not used since the last restart",

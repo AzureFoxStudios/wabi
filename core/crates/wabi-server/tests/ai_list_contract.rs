@@ -200,6 +200,21 @@ async fn the_table_has_every_kind_of_ai_and_ends_each_the_right_way() {
     assert!(row(&rows, &hers).is_none() && row(&rows, &helper).is_none(), "{rows:?}");
 }
 
+/// Switched off and not retired: the member still counts as having it, so the owner must see
+/// it to finish that. An AI of the owner's that is off is simply gone.
+#[tokio::test]
+async fn a_members_ai_that_is_off_stays_in_the_table_until_it_is_retired() {
+    let w = world().await;
+    let (own, hers) = (w.bot("helper", &[]).await, ai_of(&w, w.hana, "robin", &[]).await);
+    for bot in [&own, &hers] {
+        assert_eq!(post(&w, &w.person(w.owner), "/bot/disable", None, json!({"botUserId": bot.id})).await.0, 200);
+    }
+    let rows = ais(&w).await;
+    assert_eq!(rows.iter().map(|row| (&row["botUserId"], &row["switchedOff"])).collect::<Vec<_>>(), [(&json!(hers.id), &json!(true))]);
+    assert_eq!(retire(&w, w.owner, &hers).await.0, 200);
+    assert!(ais(&w).await.is_empty());
+}
+
 /// Nobody can be left thinking that an AI is still there, in a window that is open or in
 /// one that opens later.
 #[tokio::test]
