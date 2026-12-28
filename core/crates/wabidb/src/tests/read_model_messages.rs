@@ -2010,3 +2010,73 @@ async fn pins_replies_and_gifs_are_rebuilt_from_the_log() {
     close(engine, dir.path()).await;
     assert_eq!(file_contents(dir.path()), kept, "the rebuilt file holds the same rows");
 }
+
+/// Every file below `dir` that holds `text`.
+fn files_with(dir: &Path, text: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with(&path, text));
+        } else if std::fs::read(&path).unwrap().windows(text.len()).any(|part| part == text.as_bytes()) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Text that was edited out, deleted or cleared is in no file of the data
+/// folder, while the server runs and after a restart. The events carry the text
+/// as older builds wrote them, so a rebuild from the log must leave it out too.
+#[tokio::test]
+async fn edited_and_deleted_text_is_in_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    // Long enough to spill onto pages of its own.
+    let long = |word: &str| format!("{word} ").repeat(900);
+    let mut first = message("ch_a", "m1", 7, 100);
+    first.encrypted_body_ref = long("first-canary");
+    send(&engine, "message_created", &first).await;
+    for n in 0..200 {
+        send(&engine, "message_created", &message("ch_a", &format!("other-{n}"), 8, 200 + n)).await;
+    }
+    let mut cleared = message("ch_b", "m2", 7, 100);
+    cleared.encrypted_body_ref = "cleared-canary".into();
+    send(&engine, "message_created", &cleared).await;
+    assert!(!files_with(dir.path(), "first-canary").is_empty(), "the search finds stored text");
+
+    first.encrypted_body_ref = "second-canary".into();
+    first.edit_history = vec![(100, "history-canary".into())];
+    first.files = vec![crate::projections::messages::FileAttachmentRecord {
+        file_url: "/uploads/file-canary".into(), file_name: "a.png".into(), file_size: 1,
+    }];
+    send(&engine, "message_edited", &first).await;
+    assert_eq!(files_with(dir.path(), "first-canary"), Vec::<std::path::PathBuf>::new(), "edited out");
+    assert!(!files_with(dir.path(), "second-canary").is_empty());
+
+    first.is_deleted = true;
+    send(&engine, "message_deleted", &first).await;
+    let clear = ChannelMessagesCleared { channel_id: "ch_b".into(), cleared_at_micros: 600 };
+    commit(&engine, vec![event("channel_messages_cleared", "ch_b", serde_json::to_vec(&clear).unwrap())])
+        .await
+        .unwrap();
+    let canaries = ["first-canary", "second-canary", "history-canary", "file-canary", "cleared-canary"];
+    let nowhere = |when: &str| {
+        for text in canaries {
+            assert_eq!(files_with(dir.path(), text), Vec::<std::path::PathBuf>::new(), "{text} {when}");
+        }
+    };
+    nowhere("while it runs");
+    let live = all_reads(&engine.projection_state());
+    close(engine, dir.path()).await;
+    nowhere("after a stop");
+    std::fs::remove_file(read_model_file(dir.path())).unwrap();
+    let engine = open(dir.path()).await;
+    nowhere("after a rebuild from the log");
+    let state = engine.projection_state();
+    assert_eq!(all_reads(&state), live);
+    let gone = message_lookup::get(&state, "m1").unwrap().unwrap();
+    assert!(gone.is_deleted && gone.author_user_id == 7 && gone.created_at_micros == 100);
+    assert_eq!(message_lookup::get(&state, "other-0").unwrap().unwrap().encrypted_body_ref, "body of other-0");
+    close(engine, dir.path()).await;
+}

@@ -290,6 +290,8 @@ pub(crate) struct ReadModel {
     wal_threshold: AtomicU64,
     /// Commits since the write-ahead log was last measured.
     commits_since_wal_check: AtomicU64,
+    /// Rows were removed for good and the write-ahead log may still hold them.
+    erased: AtomicBool,
     /// Test hook: panic inside the trim while the gate is closed.
     #[cfg(test)]
     panic_in_trim: AtomicBool,
@@ -431,6 +433,12 @@ fn make_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Move the write-ahead log into the database file and empty it. `false`: a
+/// reader still uses it, so it was not emptied.
+fn truncate_log(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| Ok(row.get::<_, i64>(0)? == 0))
+}
+
 fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
@@ -531,6 +539,7 @@ impl ReadModel {
             gate: Gate::default(),
             wal_threshold: AtomicU64::new(WAL_TRIM_THRESHOLD),
             commits_since_wal_check: AtomicU64::new(0),
+            erased: AtomicBool::new(false),
             #[cfg(test)]
             panic_in_trim: AtomicBool::new(false),
         }
@@ -784,6 +793,9 @@ impl ReadModel {
             conn.pragma_update(None, "journal_mode", "WAL")?;
             conn.pragma_update(None, "synchronous", "NORMAL")?;
             conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
+            // Overwrite removed rows with zeros: a deleted message must not
+            // stay readable in the file.
+            conn.pragma_update(None, "secure_delete", "ON")?;
             if !existed {
                 create_tables(&conn, generation)?;
             }
@@ -887,6 +899,18 @@ impl ReadModel {
         })
     }
 
+    /// [`Self::write`] for rows whose content must not stay in the files. When
+    /// `f` removed a row, the write-ahead log is emptied right after the
+    /// commit: it still holds the pages as they were (`secure_delete` only
+    /// blanks the database file).
+    pub(crate) fn erase(&self, f: impl FnOnce(&Connection) -> Result<usize>) -> Result<usize> {
+        let removed = self.write(f)?;
+        if removed > 0 {
+            self.erased.store(true, Ordering::Relaxed);
+        }
+        Ok(removed)
+    }
+
     /// Run `f` on a connection that sees committed rows. An in-memory or
     /// frozen store has one connection, so `f` must not call back into it.
     pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -920,8 +944,10 @@ impl ReadModel {
         })?;
         writer.in_transaction = false;
         self.messages_applied.fetch_max(seq, Ordering::AcqRel);
+        // An erase that found the log in use is tried again at the next commit.
         if self.file.is_some()
-            && self.commits_since_wal_check.fetch_add(1, Ordering::Relaxed) % WAL_CHECK_EVERY == 0
+            && (self.commits_since_wal_check.fetch_add(1, Ordering::Relaxed) % WAL_CHECK_EVERY == 0
+                || self.erased.load(Ordering::Relaxed))
         {
             self.trim_log(writer);
         }
@@ -1079,7 +1105,7 @@ impl ReadModel {
     fn trim_log(&self, writer: &Writer) {
         let Some(path) = &self.file else { return };
         let size = std::fs::metadata(sidecar(path, "-wal")).map_or(0, |wal| wal.len());
-        if size <= self.wal_threshold.load(Ordering::Relaxed) {
+        if size <= self.wal_threshold.load(Ordering::Relaxed) && !self.erased.load(Ordering::Relaxed) {
             return;
         }
         let _ = writer.conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
@@ -1093,11 +1119,13 @@ impl ReadModel {
         }
         // No read statement is running and none can start: nothing to wait for.
         let _ = writer.conn.busy_timeout(Duration::from_millis(100));
-        let result = writer.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let result = truncate_log(&writer.conn);
         let _ = writer.conn.busy_timeout(BUSY_TIMEOUT);
         drop(_closed);
-        if let Err(error) = result {
-            tracing::debug!("write-ahead log truncate failed: {error}");
+        match result {
+            Ok(true) => self.erased.store(false, Ordering::Relaxed),
+            Ok(false) => tracing::debug!("write-ahead log is in use and was not truncated"),
+            Err(error) => tracing::debug!("write-ahead log truncate failed: {error}"),
         }
     }
 
@@ -1116,10 +1144,8 @@ impl ReadModel {
     /// Move the write-ahead log into the database file and empty it. Only
     /// used at startup, when this store has no reader yet.
     fn shrink_log(&self, writer: &Writer) {
-        if self.file.is_some() {
-            let _ = writer
-                .conn
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        if self.file.is_some() && matches!(truncate_log(&writer.conn), Ok(true)) {
+            self.erased.store(false, Ordering::Relaxed);
         }
     }
 

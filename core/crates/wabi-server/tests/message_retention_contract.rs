@@ -105,7 +105,7 @@ async fn deleted_canary_stays_hidden_after_restart_but_record_attachment_and_bac
     assert_eq!(visible[0].message_id, retained);
     let deleted = reopened.get_message_typed(&message).await.unwrap().unwrap();
     assert!(deleted.is_deleted);
-    assert_eq!(deleted.content, "body-retention-canary");
+    assert_eq!(deleted.content, "", "a deleted message keeps no text");
     assert_eq!(
         std::fs::read(attachment).unwrap(),
         b"attachment-retention-canary"
