@@ -34,6 +34,7 @@ pub mod community_roster;
 pub mod device_proof;
 pub mod error;
 pub mod event_budget;
+pub mod forum_extras;
 pub mod forum_votes;
 pub mod guest_departure;
 pub(crate) mod guest_visibility;

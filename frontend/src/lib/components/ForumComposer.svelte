@@ -13,31 +13,31 @@
 	import { currentUser } from '$lib/presenceIdentity';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from './ui/Icon.svelte';
-	import Select from './ui/Select.svelte';
+	import ForumLabelPicker from './ForumLabelPicker.svelte';
+	import { uniqueLabels } from '$lib/forumLabels';
 	import Segmented from './ui/Segmented.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	import TextSuggestions from './TextSuggestions.svelte';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
-	/** New-thread form (title, category, body) instead of the reply dock. */
+	/** New-thread form (title, labels, body) instead of the reply dock. */
 	export let showTitle = false;
-	export let categoryOptions: string[] = [];
-	/** The category a new thread starts in (the list's applied filter). */
-	export let initialCategory = '';
+	export let labelOptions: string[] = [];
+	/** The labels a new thread starts with (the ones the list is narrowed to). */
+	export let initialLabels: string[] = [];
 	/** Reply dock: whose thread this answers ("Reply to Mira…"). */
 	export let replyTo = '';
 	export let channelId = '';
 	export let draftSurface = 'center';
 	export let draftKey = 'new';
 	/** True when the post was accepted; a string is the server's reason for refusing it. */
-	export let onSubmit: (body: string, title?: string, category?: string) => Promise<true | string | false>;
+	export let onSubmit: (body: string, title?: string, labels?: string[]) => Promise<true | string | false>;
 	export let onCancel: (() => void) | undefined = undefined;
 	/** The reply dock opened or folded: while it is open its "Post reply" is the view's primary. */
 	export let onExpandedChange: ((expanded: boolean) => void) | undefined = undefined;
 
 	const MAX_FORUM_IMAGES = 8;
 	const MAX_FORUM_IMAGE_BYTES = 25 * 1024 * 1024;
-	const NEW_CATEGORY = '\u0000new';
 	const uid = `forum-composer-${draftSurface}-${draftKey}`.replace(/[^A-Za-z0-9_-]/g, '-');
 
 	const draftOwner = forumDrafts.open(channelId, captureGroupAccess(channelId), `${draftSurface}:${draftKey}`);
@@ -45,8 +45,8 @@
 	let mounted = true;
 	let discarded = false;
 	let titleValue = restored?.title || '';
-	let categoryChoice = '';
-	let newCategoryName = '';
+	let labels: string[] = [];
+	let newLabel = '';
 	let bodyValue = restored?.body || '';
 	let view: 'write' | 'preview' = 'write';
 	let selectedFiles: File[] = restored?.files || [];
@@ -61,16 +61,10 @@
 	let uploadedScope = JSON.stringify([composerDraftRealm(), channelId]);
 	let uploadProgress = 0;
 	let uploadError: string | null = null;
-	setCategory(restored ? restored.category : initialCategory);
+	labels = restored ? savedLabels(restored) : initialLabels;
 	// The reply dock starts collapsed (a field-button), unless a kept draft is waiting in it.
 	let expanded = showTitle || hasContent();
 
-	$: categorySelectOptions = [
-		{ value: '', label: $_('forum_composer.no_category') },
-		...categoryOptions.map((cat) => ({ value: cat, label: cat })),
-		{ value: NEW_CATEGORY, label: $_('forum_composer.new_category') },
-	];
-	$: categoryValue = categoryChoice === NEW_CATEGORY ? newCategoryName : categoryChoice;
 	$: canSubmit = (bodyValue.trim().length > 0 || selectedFiles.length > 0) && !isSubmitting;
 	$: idleLabel = showTitle ? $_('forum.post_thread') : $_('forum.post_reply');
 	$: busyLabel = isUploading ? $_('wb.uploading') : $_('forum_composer.posting');
@@ -83,26 +77,21 @@
 		return Boolean(bodyValue.trim() || titleValue.trim() || selectedFiles.length);
 	}
 
-	function setCategory(category: string) {
-		const name = category.trim();
-		if (!name || categoryOptions.includes(name)) {
-			categoryChoice = name;
-			newCategoryName = '';
-		} else {
-			categoryChoice = NEW_CATEGORY;
-			newCategoryName = name;
-		}
+	/** A kept draft holds one label to a line; one from before labels holds its category. */
+	function savedLabels(draft: ForumDraft): string[] {
+		return uniqueLabels(draft.category.split('\n'));
 	}
 
 	function snapshot(): ForumDraft {
-		return { body: bodyValue, title: titleValue, category: categoryValue, files: selectedFiles, uploaded: [...uploadedFiles] };
+		return { body: bodyValue, title: titleValue, category: uniqueLabels([...labels, newLabel]).join('\n'), files: selectedFiles, uploaded: [...uploadedFiles] };
 	}
 
 	function restore(draft: ForumDraft) {
 		revokePreviews();
 		bodyValue = draft.body;
 		titleValue = draft.title;
-		setCategory(draft.category);
+		labels = savedLabels(draft);
+		newLabel = '';
 		selectedFiles = draft.files;
 		previews = selectedFiles.map(file => URL.createObjectURL(file));
 		uploadedFiles.clear();
@@ -212,7 +201,8 @@
 		uploadedFiles.clear();
 		bodyValue = '';
 		titleValue = '';
-		setCategory(initialCategory);
+		labels = initialLabels;
+		newLabel = '';
 		view = 'write';
 		revokePreviews();
 		selectedFiles = [];
@@ -259,7 +249,7 @@
 			if (!isCurrent()) throw new Error('Account or channel changed; post was not sent');
 			const accepted = await onSubmit(finalBody,
 				showTitle ? titleValue.trim() || undefined : undefined,
-				showTitle ? categoryValue.trim() || undefined : undefined);
+				showTitle ? uniqueLabels([...labels, newLabel]) : undefined);
 			if (accepted === true) {
 				transaction.settle(() => ({ body: '', title: '', category: '', files: [], uploaded: [] }));
 				if (mounted && draftOwner.current()) {
@@ -391,27 +381,8 @@
 					/>
 				</div>
 				<div class="forum-form-row">
-					<span class="w-label" id="{uid}-category">{$_('forum.category')}</span>
-					<div class="forum-category-choice">
-						<Select
-							ariaLabel={$_('forum.category')}
-							heading={$_('forum.category')}
-							options={categorySelectOptions}
-							bind:value={categoryChoice}
-							disabled={isSubmitting}
-						/>
-						{#if categoryChoice === NEW_CATEGORY}
-							<input
-								type="text"
-								class="w-field w-field--chrome forum-new-category"
-								placeholder={$_('forum_composer.new_category_placeholder')}
-								aria-label={$_('forum_composer.new_category_label')}
-								bind:value={newCategoryName}
-								disabled={isSubmitting}
-								on:keydown={nextOnEnter}
-							/>
-						{/if}
-					</div>
+					<span class="w-label" id="{uid}-labels">{$_('forum_labels.labels')}</span>
+					<ForumLabelPicker options={labelOptions} bind:value={labels} bind:pending={newLabel} labelledby="{uid}-labels" disabled={isSubmitting} />
 				</div>
 			{/if}
 			<div class="forum-composer-head">

@@ -52,7 +52,7 @@
 	margin: 0;
 }
 
-/* ---------- toolbar: category, sort, search · New thread ---------- */
+/* ---------- toolbar: Browse topics, sort, search · New thread ---------- */
 .forum-toolbar {
 	position: relative;
 	display: flex;
@@ -75,10 +75,6 @@
 	flex: 0 1 280px;
 	min-width: 132px;
 }
-/* A category name is the reader's own data: it never pushes the toolbar wider than its step. */
-.forum-channel .forum-category-select .w-select__value {
-	max-width: 10em;
-}
 /* Sort's own glyph shows only once it folds to a key (under 36em). */
 .forum-channel .forum-sort .forum-sort-glyph {
 	display: none;
@@ -88,6 +84,13 @@
 }
 .forum-channel .forum-new {
 	margin-left: auto;
+}
+.forum-channel .forum-browse-open {
+	flex: none;
+}
+.forum-channel .forum-browse-open[aria-expanded='true'] {
+	background: var(--w-raise);
+	color: var(--w-text);
 }
 .forum-channel .forum-back {
 	flex: none;
@@ -102,7 +105,7 @@
 	left: 0;
 }
 
-/* Category rename / add: a strip under the toolbar, where the action was asked for. */
+/* The labels of a thread: a strip under the toolbar. */
 .forum-category-editor {
 	display: flex;
 	flex-wrap: wrap;
@@ -116,15 +119,6 @@
 .forum-category-editor-label {
 	color: var(--w-text);
 	font: var(--w-t-label);
-}
-.forum-channel .forum-category-editor .w-field {
-	width: 220px;
-	max-width: 100%;
-}
-.forum-category-editor-hint {
-	flex-basis: 100%;
-	color: var(--w-faint);
-	font: var(--w-t-small);
 }
 
 /* ---------- panes ---------- */
@@ -206,7 +200,7 @@
 	.forum-channel.is-reading .forum-filters {
 		display: flex;
 	}
-	.forum-channel:not(.is-composing) .forum-back {
+	.forum-channel:not(.is-composing, .is-browsing) .forum-back {
 		display: none;
 	}
 	/* Writing a new thread takes the whole forum; the crumb leads back (the draft is kept). */
@@ -235,12 +229,14 @@
 		flex: 1 1 auto;
 		min-width: 96px;
 	}
+	.forum-channel .forum-browse-open,
 	.forum-channel.in-panel .forum-new,
 	.forum-channel:not(.is-reading, .is-composing) .forum-new {
 		aspect-ratio: 1;
 		padding: 0;
 		justify-content: center;
 	}
+	.forum-channel .forum-browse-open .forum-new-label,
 	.forum-channel.in-panel .forum-new-label,
 	.forum-channel:not(.is-reading, .is-composing) .forum-new-label {
 		position: absolute;
@@ -270,9 +266,6 @@
 /* Under 36em (phones, the companion panel) Sort folds to a key with its glyph: still there,
    named "Sort: Newest" by its label and tooltip. */
 @container forum (max-width: 35.99em) {
-	.forum-channel .forum-category-select .w-select__value {
-		max-width: 7em;
-	}
 	.forum-channel .forum-sort {
 		aspect-ratio: 1;
 		padding: 0;
@@ -293,7 +286,6 @@
 @container forum (max-width: 519.98px) {
 	.forum-toolbar,
 	.forum-category-editor,
-	.forum-category-notice,
 	.forum-panes {
 		--forum-gutter: 16px;
 	}
@@ -450,6 +442,322 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
+}
+
+/* ---------- labels: switches above the list, tags on threads, tiles in Browse topics ---------- */
+.forum-labels,
+.forum-label-picker {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.forum-labels {
+	flex: none;
+	padding: 0 var(--forum-gutter) 12px;
+}
+.forum-category-editor .forum-label-picker {
+	flex: 1 1 320px;
+}
+.forum-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	box-sizing: border-box;
+	max-width: 100%;
+	min-height: 30px;
+	padding: 2px 12px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--w-pill);
+	background: transparent;
+	color: var(--w-mute);
+	font: var(--w-t-caption);
+	cursor: pointer;
+	transition: background-color var(--w-dur-1) var(--w-ease), color var(--w-dur-1) var(--w-ease);
+}
+.forum-label:where(:not(:disabled)):hover {
+	background: var(--w-raise);
+	color: var(--w-text);
+}
+.forum-label[aria-pressed='true'] {
+	border-color: var(--w-accent);
+	background: var(--w-accent-soft);
+	color: var(--w-text);
+}
+.forum-label:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.forum-label:focus-visible,
+.forum-tile :is(button):focus-visible,
+.forum-standing:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 2px;
+}
+.forum-label--more {
+	border-color: transparent;
+}
+.forum-label-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.forum-label-dot {
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border-radius: 3px;
+	background: var(--ink, var(--w-mute));
+}
+.forum-label-count {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	gap: 4px;
+	color: var(--w-faint);
+	font: var(--w-t-mono);
+	font-variant-numeric: tabular-nums;
+}
+.forum-label-hint {
+	margin: 0;
+	color: var(--w-faint);
+	font: var(--w-t-small);
+}
+.forum-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--w-mute);
+	font: var(--w-t-caption);
+}
+.forum-channel .forum-new-label.w-field {
+	width: 160px;
+	max-width: 100%;
+}
+.forum-browse {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 32px var(--forum-gutter) 56px;
+}
+.forum-browse-inner {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	max-width: 1080px;
+	margin-inline: auto;
+}
+.forum-browse-head,
+.forum-tile-head,
+.forum-label-editor-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+}
+.forum-browse-title {
+	flex: 1;
+	margin: 0;
+	color: var(--w-text);
+	font: var(--w-t-title);
+}
+.forum-tiles,
+.forum-tile-threads,
+.forum-label-editor ol,
+.forum-awards {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.forum-tiles {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+	gap: 16px;
+}
+.forum-tile {
+	min-width: 0;
+	padding: 18px 20px 10px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-lg);
+	background: var(--w-bg2);
+}
+.forum-tile-head {
+	flex-wrap: nowrap;
+	justify-content: space-between;
+	margin: 0;
+	font: inherit;
+}
+.forum-tile-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: var(--w-text);
+	font: 600 calc(19px * var(--w-fs)) / calc(26px * var(--w-fs)) var(--w-serif);
+	overflow-wrap: anywhere;
+	text-align: start;
+}
+button.forum-tile-open {
+	cursor: pointer;
+}
+button.forum-tile-open:hover {
+	text-decoration: underline;
+	text-underline-offset: 4px;
+}
+.forum-tile-about {
+	margin: 4px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.forum-tile-threads {
+	margin-top: 10px;
+}
+.forum-tile-threads button {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 40px;
+	padding: 9px 0;
+	border: 0;
+	border-top: var(--w-bw) solid var(--w-line);
+	background: none;
+	color: var(--w-text);
+	font: var(--w-t-ui);
+	text-align: start;
+	cursor: pointer;
+}
+.forum-tile-threads button:hover .forum-tile-thread {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.forum-tile-thread {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.forum-label-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+.forum-label-editor li {
+	display: grid;
+	grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto;
+	gap: 8px;
+	padding-bottom: 8px;
+}
+.forum-label-editor-tools {
+	display: flex;
+	align-items: center;
+}
+.forum-label-editor-actions .w-btn--primary {
+	order: 1;
+}
+
+/* ---------- score and awards ---------- */
+.forum-standing {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 24px;
+	padding: 0 4px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: var(--w-faint);
+	font: var(--w-t-mono);
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+.forum-standing:hover {
+	color: var(--w-text);
+}
+.forum-standing-awards {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	margin-left: 5px;
+	color: var(--w-accent);
+}
+.forum-standing-detail {
+	flex-basis: 100%;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.forum-award-note {
+	display: flex;
+	flex: none;
+	gap: 8px;
+	margin: 0 var(--forum-gutter) 12px;
+	padding: 10px 12px;
+	border-radius: var(--radius-md);
+	background: var(--w-accent-soft);
+	color: var(--w-text);
+	font: var(--w-t-small);
+}
+.forum-award-note :where(svg),
+.forum-awards :where(li > svg) {
+	flex: none;
+	color: var(--w-accent);
+}
+.forum-awards {
+	margin-top: 14px;
+}
+.forum-awards li {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 0;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.forum-award-text {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.forum-award-why {
+	color: var(--w-text);
+	font: var(--w-t-label);
+}
+.forum-award-from {
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.forum-award-form {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 14px;
+	color: var(--w-text);
+	font: var(--w-t-label);
+}
+.forum-award-form > div {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.forum-channel .forum-award-form .w-field {
+	flex: 1 1 240px;
+	min-width: 0;
+}
+@container forum (max-width: 35.99em) {
+	.forum-browse {
+		--forum-gutter: 16px;
+		padding-top: 20px;
+	}
+	.forum-label-editor li {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.forum-label-editor li > :nth-child(2) {
+		grid-area: 2 / 1 / 3 / 3;
+	}
 }
 
 /* ---------- a post that comes in while you look ----------
@@ -1013,16 +1321,6 @@
 .forum-form-row .w-label {
 	margin-bottom: 6px;
 }
-.forum-category-choice {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-}
-.forum-channel .forum-new-category {
-	width: 240px;
-	max-width: 100%;
-}
 .forum-new-thread .forum-composer-head {
 	align-items: flex-end;
 }
@@ -1054,11 +1352,6 @@
 .forum-post-notice {
 	margin-top: 12px;
 }
-.forum-category-notice {
-	flex: none;
-	padding: 8px var(--forum-gutter);
-	border-bottom: var(--w-bw) solid var(--w-line);
-}
 .forum-channel .forum-skeleton {
 	padding: 16px var(--forum-gutter);
 }
@@ -1087,6 +1380,12 @@
 	}
 	.forum-toolbar {
 		height: 56px;
+	}
+	.forum-label,
+	.forum-standing,
+	.forum-tile-open,
+	.forum-tile-threads button {
+		min-height: 44px;
 	}
 	.forum-channel .forum-post-row .forum-more {
 		opacity: 1;
@@ -1154,6 +1453,7 @@
 /* ---------- forced colors: states drawn as fills take system colors ---------- */
 @media (forced-colors: active) {
 	.forum-post-row.active,
+	.forum-label[aria-pressed='true'],
 	.forum-vote-btn[aria-pressed='true'] {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;

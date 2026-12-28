@@ -25,6 +25,7 @@ pub mod field;
 pub mod file_offers;
 pub mod following;
 pub mod forum;
+mod forum_extras;
 pub mod friends;
 pub mod gallery;
 pub mod incidents;

@@ -93,6 +93,8 @@ pub struct AppState {
     #[cfg(target_os = "linux")]
     pub(crate) recovery_publication: Option<Arc<crate::recovery_publication_jobs::PublicationJobs>>,
     pub boosters: crate::api::boosters::Boosters,
+    /// `forum_extras.json`: labels and awards of forums.
+    pub forum_extras: crate::sidecar_store::SidecarStore<crate::forum_extras::Extras>,
     /// WabiDB engine handle. The source of truth for all persistence.
     /// Concrete `WdbAdapter` (not the trait object) — `WabiStore` is not
     /// yet dyn-compatible (its async fns need a Send bound for `dyn Trait`).
@@ -630,6 +632,7 @@ impl AppState {
         let started_at = std::time::Instant::now();
         let instance_operations = crate::instance_operations::InstanceOperations::default();
         let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
+        let forum_extras = crate::sidecar_store::SidecarStore::open(&config.data_dir, crate::forum_extras::FILE);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
         // Resolve exact storage policy before accepting requests or opening WabiDB.
         // A background hydration task can let the first Live message persist.
@@ -912,6 +915,7 @@ impl AppState {
             #[cfg(target_os = "linux")]
             recovery_publication,
             boosters,
+            forum_extras,
             wdb,
             community_roster,
             channels: RwLock::new(ChannelManager {

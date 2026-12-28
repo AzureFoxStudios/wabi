@@ -60,6 +60,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/forum.rs", "delete_post", Removal, "the author or higher staff deletes a post"),
     ("api/forum.rs", "mark_solution", Contribution, "adds or changes something others in the room see"),
     ("api/forum.rs", "vote_post", Contribution, "adds or changes something others in the room see"),
+    ("api/forum_extras.rs", "give", Contribution, "adds or changes something others in the room see"),
     ("api/gallery.rs", "add_feedback", Contribution, "adds or changes something others in the room see"),
     ("api/gallery.rs", "delete_feedback", Removal, "the author or higher staff deletes feedback"),
     ("api/gallery.rs", "delete_work", Removal, "the author or higher staff deletes a work"),

@@ -179,7 +179,7 @@ describe('layout (§8.7)', () => {
 		expect(value('.forum-channel', 'font')).toBe('var(--w-t-ui)');
 		expect(value('.forum-channel .forum-filters .w-select__label', 'display', compact)).toBe('none');
 		expect(value('.forum-channel:not(.is-reading, .is-composing) .forum-new-label', 'clip-path', compact)).toBe('inset(50%)');
-		expect(value('.forum-channel .forum-category-select .w-select__value', 'max-width')).toBe('10em');
+		expect(value('.forum-channel .forum-browse-open .forum-new-label', 'clip-path', compact)).toBe('inset(50%)');
 		expect(value('.forum-channel .forum-sort .forum-sort-glyph', 'display', narrow)).toBe('block');
 		// Sort is offered at every width (it used to vanish under 520px).
 		for (const rule of forumRules.filter((r) => r.selectors.some((sel) => /\.forum-sort\b(?![-\w])/.test(sel) && !sel.includes(' :is(') && !sel.includes('forum-sort-glyph')))) {
@@ -369,11 +369,12 @@ describe('markup: words over glyphs, true labels (§2.6, §9)', () => {
 		expect(html).toContain('<div class="forum-post-notice" use:reveal>');
 		expect(markup(reply)).toContain('<div class="forum-post-notice" use:reveal>');
 		expect(html).toContain('notice={postNotice && postNotice.postId === reply.post_id ? postNotice : null}');
-		// A rename: in the strip under the toolbar where it was asked.
-		expect(html).toContain('<div class="forum-category-notice">');
+		// Labels: in the strip or the editor where they were changed.
+		expect(html).toContain('{#if labelError}<p class="w-field-error" role="alert">');
+		expect(markup(read('./components/ForumBrowse.svelte'))).toContain('{#if problem}<Notice');
 		// Only a load failure reaches the store's notice above the article; actions claim theirs.
 		expect(channel).toContain('$: if (actionsInFlight === 0) loadError = storeError;');
-		for (const action of ['votePost', 'markSolution', 'deleteForumPost', 'createPost', 'createThread', 'renameForumCategory']) {
+		for (const action of ['votePost', 'markSolution', 'deleteForumPost', 'createPost', 'createThread', 'renameForumLabel', 'saveLabels', 'giveAward', 'takeOffAward']) {
 			expect(channel, action).toContain(`runAction(() => ${action}(`);
 		}
 		expect(html).not.toContain('{error}</');
@@ -394,10 +395,10 @@ describe('markup: words over glyphs, true labels (§2.6, §9)', () => {
 		expect(composer).toContain('$: onExpandedChange?.(expanded);');
 	});
 
-	test('focus comes back after a reply posts and after the category strip closes', () => {
+	test('focus comes back after a reply posts and after the labels strip closes', () => {
 		expect(composer).toContain('if (!showTitle) void collapse();');
-		expect(channel).toContain("closeCategoryEditor(true)");
-		expect(channel).toContain(".querySelector<HTMLElement>('.forum-category-select')?.focus()");
+		expect(channel).toContain('closeLabels(true)');
+		expect(channel).toContain("starterActionsEl?.querySelector<HTMLElement>('.forum-more')?.focus()");
 	});
 
 	test('the dock draws the same stamp as the byline: the picture when there is one', () => {
