@@ -57,9 +57,12 @@ fn write_error(error: DecisionWriteError) -> AppError {
 pub(super) async fn list_decisions(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>) -> Result<Json<Value>> {
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(&state).await?;
-    channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let room = channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     require_project(&state, &channel_id).await?;
-    let decisions = state.wdb.list_project_decisions(&channel_id)?;
+    // What people agreed on while this was a human space stays hidden from an AI account.
+    let cutoff = channel_access::history_cutoff(&state, &auth, &room).await?;
+    let mut decisions = state.wdb.list_project_decisions(&channel_id)?;
+    decisions.retain(|row| !crate::ai_spaces::is_hidden(cutoff, row.created_at_micros));
     if auth.is_guest {
         let mut people = vec![];
         for row in &decisions {

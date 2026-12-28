@@ -56,6 +56,7 @@ An agreed decision is never edited. A newer one names it in `replacesDecisionId`
 `GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which cards are in progress, and what changed after that moment: cards, decisions, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.
 
 - It is put together from this one Project's stored records when somebody asks. No AI writes it, nothing of it is stored, and it holds nothing from another room. It passes the same access check as the board.
+- An AI account does not get decisions, wiki pages or threads that were made while the Project was a human space, here or in the list of decisions.
 - A card is listed once, with what is different between its version before that moment and now. Edits that undo each other are not listed.
 - "In progress" is what a card says. It does not show that somebody is working on it now.
 - It does not cover the Discussion or the Gallery.
