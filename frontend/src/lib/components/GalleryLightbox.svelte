@@ -10,9 +10,11 @@
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Menu from './ui/Menu.svelte';
+	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import { openShareModal } from '$lib/shareStore';
 	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
-	import { slugify } from '$lib/objectRefRegistry';
+	import { galleryRef } from '$lib/galleryRef';
+	import { uncover } from '$lib/spoilers';
 	import {
 		createGalleryFeedbackSession,
 		shouldClearFeedbackDraft,
@@ -34,6 +36,10 @@
 	export let onFilterByCreator: (creator: GalleryCreator) => void = () => {};
 	export let channelId: string | null = null;
 	export let workId: string | null = null;
+	/** Whether a work is still under its spoiler cover for this person. */
+	export let covered: (item: GalleryItem) => boolean = () => false;
+	export let mayCover: (item: GalleryItem) => boolean = () => false;
+	export let onSpoiler: (item: GalleryItem, spoiler: boolean) => void = () => {};
 
 	// One session per mounted lightbox: its own items/loading/error stores,
 	// request lifetime, and disposal. Nothing is shared across servers,
@@ -46,16 +52,8 @@
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
-	$: shareRecord = currentItem ? {
-		kind: 'gallery_work' as const,
-		id: currentItem.id,
-		slug: slugify(currentItem.attachmentName),
-		title: currentItem.attachmentName,
-		channelId: channelId || '',
-		subtitle: currentItem.creator?.username,
-		thumbUrl: currentItem.attachmentUrl,
-		updatedAt: currentItem.uploadedAt,
-	} : null;
+	$: shareRecord = currentItem ? galleryRef(currentItem, channelId || '') : null;
+	$: isHidden = currentItem !== null && covered(currentItem);
 	$: currentCreator = currentItem?.creator
 		? creators.find((c) => c.dbUserId === currentItem?.creator?.dbUserId) || null
 		: null;
@@ -239,7 +237,7 @@
 
 {#if visible && currentItem}
 	{@const item = currentItem}
-	<MediaViewer name={item.attachmentName} {facts} onclose={close}>
+	<MediaViewer name={isHidden ? $_('gallery.spoiler') : item.attachmentName} {facts} onclose={close}>
 		{#snippet actions()}
 			{#if shareRecord}
 				{@const record = shareRecord}
@@ -250,14 +248,21 @@
 					align="end"
 					items={[
 						{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => void copyToClipboard(buildShareLink(record)) },
-						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyToClipboard(buildShareRefText(record)) }
+						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyToClipboard(buildShareRefText(record)) },
+						...(mayCover(item) ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => onSpoiler(item, !item.spoiler) }] : [])
 					]}
 				><Icon name="more" /></Menu>
 			{/if}
 		{/snippet}
 
 		<div class="stand">
-			{#if feedbackMode && !isClip}
+			{#if isHidden}
+				<button type="button" class="picture picture--hidden" aria-label={$_('gallery.show_spoiler')} on:click={() => uncover(item.id)}>
+					<SpoilerCover on hug>
+						{#if isClip}<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline><track kind="captions" /></video>{:else}<img src={shownUrl(item.attachmentUrl)} alt="" />{/if}
+					</SpoilerCover>
+				</button>
+			{:else if feedbackMode && !isClip}
 				<div class="picture">
 					<div
 						class="picture__press"
@@ -301,8 +306,11 @@
 				</div>
 				{#if currentCreator}<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => { handleFilterByCreator(); close(); }}>{$_('gallery.more_by', { values: { name: currentCreator.username } })}</button>{/if}
 			</div>
-			{#if item.caption}<p class="caption">{item.caption}</p>{/if}
-			{#if feedbackMode}
+			{#if item.caption && !isHidden}<p class="caption">{item.caption}</p>{/if}
+			{#if isHidden}
+				<!-- What people say about it can give it away as well. -->
+				<p class="quiet quiet--hidden">{$_('gallery.spoiler_hides')}</p>
+			{:else if feedbackMode}
 				<div class="feedback" bind:this={feedbackEl}>
 					<header><h3>{$_('gallery.feedback_count', { values: { count: feedbackList.length } })}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
 					{#if feedbackError}<div class="fault"><Notice title={feedbackError} /></div>{/if}
@@ -356,6 +364,8 @@
 	.stand { display: grid; place-items: center; width: 100%; height: 100%; min-width: 0; min-height: 0; container-type: size; }
 	.picture { position: relative; max-width: 100%; max-height: 100%; }
 	.picture :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
+	.picture--hidden { margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
+	.picture--hidden:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.picture__press { cursor: crosshair; }
 	.picture__press:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 
@@ -383,6 +393,7 @@
 	.feedback h3 { margin: 0; font: var(--w-t-label); }
 	.feedback header span, .quiet { color: var(--w-mute); font: var(--w-t-small); }
 	.quiet { margin: 0; padding: 4px 16px; }
+	.quiet--hidden { padding-block: 14px; }
 	.fault { padding: 0 16px 8px; }
 	.notes { flex: 1; min-height: 0; overflow-y: auto; }
 	.said { display: flex; gap: 10px; width: 100%; margin: 0; padding: 10px 16px; border: 0; border-bottom: var(--w-bw) solid var(--w-line); background: none; color: var(--w-text); text-align: start; cursor: pointer; }

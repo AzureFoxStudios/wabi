@@ -1456,7 +1456,15 @@
     "share": "Share to a channel",
     "copy_link": "Copy link",
     "copy_ref": "Copy reference",
-    "empty_clip": "Say what you think of this clip."
+    "empty_clip": "Say what you think of this clip.",
+    "spoiler": "Spoiler",
+    "show_spoiler": "Spoiler. Click to show it",
+    "mark_spoiler": "Mark as spoiler",
+    "unmark_spoiler": "Remove spoiler",
+    "upload_spoiler": "As spoiler",
+    "upload_spoiler_hint": "What you add next stays covered until someone clicks it",
+    "spoiler_hides": "The caption and comments show up once you open it.",
+    "spoiler_failed": "The spoiler mark was not changed"
   },
   "notebook": {
     "blank_title": "Your personal notebook",

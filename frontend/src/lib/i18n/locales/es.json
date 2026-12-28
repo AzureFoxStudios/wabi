@@ -1456,7 +1456,15 @@
     "share": "Compartir en un canal",
     "copy_link": "Copiar enlace",
     "copy_ref": "Copiar referencia",
-    "empty_clip": "Di qué te parece este vídeo."
+    "empty_clip": "Di qué te parece este vídeo.",
+    "spoiler": "Spoiler",
+    "show_spoiler": "Spoiler. Haz clic para verlo",
+    "mark_spoiler": "Marcar como spoiler",
+    "unmark_spoiler": "Quitar spoiler",
+    "upload_spoiler": "Como spoiler",
+    "upload_spoiler_hint": "Lo que añadas ahora queda tapado hasta que alguien haga clic",
+    "spoiler_hides": "El texto y los comentarios aparecen cuando lo abras.",
+    "spoiler_failed": "No se cambió la marca de spoiler"
   },
   "notebook": {
     "blank_title": "Tu cuaderno personal",

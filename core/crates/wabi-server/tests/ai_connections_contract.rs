@@ -2010,10 +2010,16 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     assert_eq!((&listed["total"], &listed["items"][0]["fileName"]), (&json!(1), &json!("beans.png")), "{listed}");
     let next = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
     assert_eq!(put(&r.w, &next, 0, PNG).await.0, StatusCode::OK);
-    assert_eq!(r.tool("publish_gallery_image", publish(&room, &next)).await["albumId"], done["albumId"]);
+    let mut hidden = publish(&room, &next);
+    hidden["spoiler"] = json!("yes");
+    assert_eq!(r.refused("publish_gallery_image", &hidden).await, "Invalid argument: spoiler");
+    hidden["spoiler"] = json!(true);
+    assert_eq!(r.tool("publish_gallery_image", hidden).await["albumId"], done["albumId"]);
     // One upload is one picture.
     r.refused("publish_gallery_image", &publish(&room, &next)).await;
-    assert_eq!(r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await["total"], 2);
+    let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
+    assert_eq!(listed["total"], 2);
+    assert_eq!([&listed["items"][0]["spoiler"], &listed["items"][1]["spoiler"]], [&json!(false), &json!(true)], "{listed}");
 }
 
 /// A project holds its own forum and gallery beside its cards and wiki.

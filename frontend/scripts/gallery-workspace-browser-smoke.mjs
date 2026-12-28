@@ -20,14 +20,14 @@ async function check(name, action) {
   await persist();
 }
 const svg = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#453584"/><circle cx="320" cy="200" r="120" fill="#9cd8cc"/><text x="70" y="370" fill="white" font-size="26">SYNTHETIC GALLERY QA IMAGE</text></svg>');
-const albums = [1, 2].map(id => ({ id, scopeType: 'channel', scopeId: 'gallery-fixture', name: `Synthetic album ${id}`, createdBy: 42, createdAt: 1700000000000000, updatedAt: 1700000000000000 }));
+const albums = [1, 2].map(id => ({ id, scopeType: 'channel', scopeId: 'gallery-fixture', name: `Synthetic album ${id}`, createdBy: 7, createdAt: 1700000000000000, updatedAt: 1700000000000000 }));
 const items = Array.from({ length: 9 }, (_, i) => ({ id: i + 1, albumId: i < 7 ? 1 : 2, attachmentUrl: svg, attachmentName: i === 8 ? 'motion.webm' : `study-${i + 1}.svg`, attachmentMime: i === 8 ? 'video/webm' : 'image/svg+xml', caption: i === 7 ? 'older needle' : 'synthetic artwork', uploadedBy: i % 2 ? 77 : 42, uploadedAt: 1800000000000000 - i * 1000000 }));
 let mode = 'healthy', saveFail = false, feedback = [], postCount = 0, gate = null, releaseGate = null;
 report.fixture = { albums, items, auth: 'noncredential synthetic token; no authentication tested' };
 const entry = `
 import { mount, unmount } from 'svelte';
 import GalleryChannel from '/src/lib/components/GalleryChannel.svelte';
-import { currentChannel, channels, users } from '/src/lib/socket';
+import { currentChannel, currentUser, channels, users } from '/src/lib/socket';
 import { setAuthToken, setStoredDbUserId } from '/src/lib/authSession';
 import '/src/styles/styles.css';
 import { initI18n } from '/src/lib/i18n';
@@ -35,6 +35,7 @@ initI18n();
 setAuthToken('synthetic-gallery-only'); setStoredDbUserId(42);
 currentChannel.set('gallery-fixture');
 channels.set([{ id:'gallery-fixture', name:'Synthetic Gallery', channelType:'gallery' }]);
+currentUser.set({ id:'fixture-42', dbUserId:42, username:'Synthetic Alice', highestRole:'member' });
 users.set([{ id:'fixture-42', dbUserId:42, username:'Synthetic Alice', color:'#c2acff' }]);
 let center, panel;
 window.fixture = {
@@ -56,7 +57,7 @@ try {
   await vite.listen();
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   report.origin = origin;
-  browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || '/usr/bin/chromium-browser' });
+  browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || '/usr/bin/chromium-browser' });
   report.browser = browser.version();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(90_000);
@@ -77,6 +78,13 @@ try {
       const id = Number(album[1]);
       if(mode === 'total' || (mode === 'partial' && id === 2)) return json({ error: 'Explicit synthetic album 503' }, 503);
       return json({ album: albums.find(a => a.id === id), items: items.filter(i => i.albumId === id) });
+    }
+    const mark = url.pathname.match(/^\/api\/albums\/(\d+)\/items\/(\d+)\/spoiler$/);
+    if (mark && request.method() === 'PUT') {
+      const item = items.find(i => i.albumId === Number(mark[1]) && i.id === Number(mark[2]));
+      if (item.uploadedBy !== 42) return json({ error: 'Not yours' }, 403);
+      item.spoiler = request.postDataJSON().spoiler;
+      return json({ item });
     }
     const work = url.pathname.match(/^\/api\/gallery\/([^/]+)\/works\/([^/]+)\/feedback$/);
     if(work) {
@@ -126,6 +134,31 @@ try {
   await check('Existing saved marker must not block placing a second marker', async () => { await open(); await viewer.getByRole('button',{name:'Place feedback marker on media',exact:true}).click({ position: { x: 140, y: 140 } }); assert.equal(await input(center).isEnabled(),true); });
   await close();
   await check('Panel feedback draft does not replace center feedback draft on same work', async () => { await open('study-2.svg'); await viewer.getByRole('button',{name:'Place feedback marker on media',exact:true}).click({ position: { x: 140, y: 140 } }); await input(center).fill('Independent center unsent'); await close(); await page.evaluate(() => window.fixture.panel(true)); await count(panel,9); await open('study-2.svg',panel); await viewer.getByRole('button',{name:'Place feedback marker on media',exact:true}).click({ position: { x: 140, y: 140 } }); await input(panel).fill('Independent panel unsent'); await close(panel); await open('study-2.svg'); assert.equal(await input(center).inputValue(),'Independent center unsent'); await close(); await open('study-2.svg',panel); assert.equal(await input(panel).inputValue(),'Independent panel unsent'); await shot('10-independent-feedback'); await close(panel); await page.evaluate(() => window.fixture.panel(false)); });
+  await check('A spoiler: marked in the viewer, covered in the grid without its name, shown by the first press, opened by the second', async () => {
+    const tile = center.locator('.works .work').filter({ has: page.locator('.gallery-card') }).nth(1);
+    const card = tile.locator('.gallery-card'), more = viewer.getByRole('button', { name: 'More actions', exact: true });
+    assert.equal(await card.getAttribute('aria-label'), 'Open study-3.svg');
+    await card.click(); await more.click(); await page.getByRole('menuitem', { name: 'Mark as spoiler', exact: true }).click();
+    const show = viewer.getByRole('button', { name: 'Spoiler. Click to show it', exact: true });
+    await show.waitFor(); await shot('11-spoiler-viewer');
+    assert.equal(await viewer.getByText('study-3.svg').count(), 0, 'the viewer does not say its name');
+    assert.equal(await viewer.locator('.lightbox-feedback-input').count(), 0, 'nor what people said');
+    await close();
+    assert.equal(await card.getAttribute('aria-label'), 'Spoiler. Click to show it');
+    assert.doesNotMatch(await tile.evaluate(node => node.outerHTML.replace(/src="[^"]*"/g, '')), /study-3/);
+    const blurred = () => card.locator('img').evaluate(image => getComputedStyle(image).filter);
+    assert.match(await blurred(), /blur\((2\d|[3-9]\d)/); await shot('12-spoiler-grid');
+    await card.click();
+    assert.equal(await blurred(), 'none'); assert.equal(await viewer.count(), 0, 'the first press only shows it');
+    await card.click(); await viewer.locator('.lightbox-feedback-input').waitFor(); await more.click();
+    await page.getByRole('menuitem', { name: 'Remove spoiler', exact: true }).click();
+    assert.equal(items[2].spoiler, false); await close();
+    assert.equal(await card.getAttribute('aria-label'), 'Open study-3.svg');
+    // Somebody else's work: nothing to choose.
+    await open('study-2.svg'); await more.click(); await page.getByRole('menuitem', { name: 'Copy link', exact: true }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Mark as spoiler', exact: true }).count(), 0);
+    await page.keyboard.press('Escape'); if (await viewer.count()) await close();
+  });
   await check('No uncaught browser page errors', async () => assert.deepEqual(report.pageErrors, []));
   await check('No unconfigured API or off-origin requests escaped the synthetic boundary', async () => assert.deepEqual(report.unexpectedRequests, []));
 } catch(error) {

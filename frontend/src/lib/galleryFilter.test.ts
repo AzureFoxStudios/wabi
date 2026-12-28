@@ -22,6 +22,10 @@ function item(overrides: Partial<GalleryItem> = {}): GalleryItem {
 		uploadedBy: 7,
 		uploadedAt: 1_700_000_000_000,
 		creator: null,
+		spoiler: false,
+		itemId: 1,
+		addedBy: 7,
+		albumOwner: 7,
 		...overrides
 	};
 }

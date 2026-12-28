@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request stops the older run of this workflow for it. Any other run
+# (main, a tag, the schedule, by hand) is alone in its group, so it is never stopped or skipped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # No job writes to the repository or calls the GitHub API.
 permissions:
   contents: read
@@ -21,10 +27,40 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.23.4
+      # A pull request builds the image without optimisation, which takes half
+      # the time: what it checks is the recipe and the install, not the speed.
       - name: Build the source-only Authority image
-        run: docker build --build-arg WABI_SOURCE_REVISION -t wabi-candidate:ci -f core/crates/wabi-server/Dockerfile .
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ github.event_name == 'pull_request' && '0' || '3' }}
+        run: docker build --build-arg WABI_SOURCE_REVISION --build-arg CARGO_PROFILE_RELEASE_OPT_LEVEL -t wabi-candidate:ci -f core/crates/wabi-server/Dockerfile .
       - name: Fresh Compose install and restart
         run: node scripts/authority-compose-smoke.mjs --runtime docker --image wabi-candidate:ci
+
+  # The scripts, set-up programs and documents. These tests need no build, so they run beside
+  # the Rust tests instead of making them wait.
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+
+      - name: Reject tracked operator state
+        run: python3 scripts/check-runtime-files.py
+
+      # Shared Media Node controller is intentionally Python-stdlib-only. The tests
+      # of scripts/setup-forWindows.ps1 need PowerShell 7 and are skipped without
+      # it, so the step stops by itself when the runner has none.
+      - name: Shared Media Node controller and set-up script tests
+        run: |
+          if ! WABI_TEST_PWSH="$(command -v pwsh)"; then
+            echo "::error::pwsh (PowerShell 7) is not on this runner, so the tests of scripts/setup-forWindows.ps1 would be skipped."
+            exit 1
+          fi
+          export WABI_TEST_PWSH
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
   test:
     runs-on: ubuntu-latest
@@ -33,6 +69,9 @@ jobs:
     # and its test fails. A failing test still names its file and line.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      # Nearly every server test writes and syncs data into a folder of its own. In
+      # memory they do not wait for the disk, which is a sixth of their time.
+      TMPDIR: /dev/shm
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -50,22 +89,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Reject tracked operator state
-        run: python3 scripts/check-runtime-files.py
-
-      # Shared Media Node controller is intentionally Python-stdlib-only. The tests
-      # of scripts/setup-forWindows.ps1 need PowerShell 7 and are skipped without
-      # it, so the step stops by itself when the runner has none.
-      - name: Shared Media Node controller and set-up script tests
-        run: |
-          if ! WABI_TEST_PWSH="$(command -v pwsh)"; then
-            echo "::error::pwsh (PowerShell 7) is not on this runner, so the tests of scripts/setup-forWindows.ps1 would be skipped."
-            exit 1
-          fi
-          export WABI_TEST_PWSH
-          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-
-      # --- Frontend: install from committed lockfile, then test + type-check ---
+      # --- Frontend: only what the server embeds. Its unit tests and type check
+      #     run in frontend-checks (build.yml), for the same commits ---
       - name: Install frontend deps
         working-directory: frontend
         run: npm ci --no-audit --no-fund
@@ -74,23 +99,8 @@ jobs:
         run: npm audit --audit-level=high
         continue-on-error: true
 
-      - name: Install bun (for bun test + svelte-check)
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Runtime toolchain fingerprint (Node2Shell floor)
-        run: node scripts/security/toolchain-fingerprint.mjs --require-bun
-
-      - name: Frontend unit tests
-        working-directory: frontend
-        run: bun test --isolate src/lib
-
-      - name: Frontend svelte-check
-        working-directory: frontend
-        run: bun run check
-
       # wabi-server uses rust_embed for frontend/build, so the static SPA must
-      # exist before cargo check/test compile the server crate.
+      # exist before cargo test compiles the server crate.
       - name: Build frontend assets for Rust embedding
         working-directory: frontend
         run: |
@@ -102,19 +112,28 @@ jobs:
         working-directory: frontend
         run: node scripts/check-first-visit.mjs
 
-      # --- Compile smoke after generating the assets required by wabi-server ---
-      - name: Cargo check
-        run: cargo check --workspace
-
       # --- Full Rust test suite (wabidb crash/power-loss/property tests run in
       #     tempfile temp dirs — never touch real data/) ---
-      - name: Cargo test
-        run: cargo test --workspace
-
-      - name: Disposable Authority backup and restore
+      # `cargo test` runs one test program after the other, and there are over 200. nextest
+      # runs the same tests out of all programs side by side, each in a process of its own.
+      - name: Install cargo-nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1
         run: |
-          cargo build -p wabi-server --bin wabi-server
-          node scripts/authority-backup-restore-smoke.mjs --binary target/debug/wabi-server
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cargo-nextest.tar.gz"
+          curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$archive" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
+      - name: Rust tests
+        run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Examples in the Rust documentation (nextest leaves them out)
+        run: cargo test --locked --workspace --doc
+
+      # The tests above have already built this server; building it alone would compile it again.
+      - name: Disposable Authority backup and restore
+        run: node scripts/authority-backup-restore-smoke.mjs --binary target/debug/wabi-server
 
       - name: Disposable Authority timed retention and restart
         run: node scripts/authority-retention-smoke.mjs --binary target/debug/wabi-server
@@ -168,9 +187,17 @@ jobs:
         run: python3 scripts/security/npm_audit_gate.py --mode blocking
       - name: Cargo advisories (existing rust debt graded, report-only)
         continue-on-error: true
+        # The released program, held against its published checksum. Compiling it
+        # here took two minutes on every push.
+        env:
+          CARGO_DENY: cargo-deny-0.20.2-x86_64-unknown-linux-musl
+          CARGO_DENY_SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
         run: |
-          cargo install cargo-deny --version 0.20.2 --locked --quiet
-          cargo deny check advisories licenses sources
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$CARGO_DENY.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP" "$CARGO_DENY/cargo-deny"
+          "$RUNNER_TEMP/$CARGO_DENY/cargo-deny" check advisories licenses sources
 
   # ------------------------------------------------------------------------
   # Feature-gated code the default `test` job never compiles: the wabi-lore
@@ -178,6 +205,9 @@ jobs:
   # ------------------------------------------------------------------------
   features-full:
     runs-on: ubuntu-latest
+    # A failing test still names its file and line.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -208,15 +238,15 @@ jobs:
       - name: Cargo check (full feature bundle)
         run: cargo check --locked -p wabi-server --features full
 
-      - name: Lore tests
-        run: cargo test --locked -p wabi-server --features wabi-lore --lib -- lore
-
       # The Lore integration tests are feature-gated (#![cfg(feature = "wabi-lore")]),
-      # so `cargo test --workspace` compiles them to nothing. Run each file here.
+      # so `cargo test --workspace` compiles them to nothing. Name each file here.
       # test_ci_workflow_jobs.py fails when a file with such a test is missing.
       # wabi_sync_contract.rs runs the wabi-sync client against the real router.
-      - name: Lore integration tests
+      # One compile for all of them keeps the four cores busy: file by file, each
+      # waited for its own.
+      - name: Lore tests
         run: |
+          tests=()
           for file in core/crates/wabi-server/tests/lore_*.rs \
             core/crates/wabi-server/tests/attack_closing_contract.rs \
             core/crates/wabi-server/tests/ai_space_lore_contract.rs \
@@ -224,8 +254,11 @@ jobs:
             core/crates/wabi-server/tests/bots_paused_contract.rs \
             core/crates/wabi-server/tests/server_rules_contract.rs \
             core/crates/wabi-server/tests/wabi_sync_contract.rs; do
-            cargo test --locked -p wabi-server --features wabi-lore --test "$(basename "$file" .rs)"
+            tests+=(--test "$(basename "$file" .rs)")
           done
+          cargo test --locked -p wabi-server --features wabi-lore --lib "${tests[@]}" --no-run
+          cargo test --locked -p wabi-server --features wabi-lore --lib -- lore
+          cargo test --locked -p wabi-server --features wabi-lore "${tests[@]}"
 
   # ------------------------------------------------------------------------
   # WabiDB crash-injection tests: #[ignore] + test-harness feature, so neither

@@ -62,6 +62,8 @@ A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The A
 upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
 on a computer, such as Codex or Claude Code, and not for one that has only its tools, such as a
 plain chat on a website. The picture lands in the album the Gallery page itself would use.
+With `spoiler: true` it is covered from the start, as when a person uploads it as a spoiler;
+`list_gallery` says which pictures are covered.
 A picture counts as two writes toward the room's limit for each AI (usual 20 a minute), and the first
 one in a Gallery without an album as three. When the limit stops `publish_gallery_image`, nothing is
 lost: the same call works a minute later.

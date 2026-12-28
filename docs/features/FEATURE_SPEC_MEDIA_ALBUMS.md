@@ -53,6 +53,7 @@ Users need a persistent, collaborative "album" surface to find media quickly and
   - `uploaded_by`
   - `uploaded_at`
   - `caption` (optional)
+  - `spoiler` (covered until somebody clicks it; set by whoever may delete the item, `PUT /api/albums/{id}/items/{item_id}/spoiler`)
 
 ## Wabi Integration Points
 - Frontend:

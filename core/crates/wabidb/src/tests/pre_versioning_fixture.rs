@@ -77,8 +77,10 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "user_layouts" => show(layouts::decode_record(value)),
         "whiteboard_docs" => show(whiteboard_docs::decode_record(value)),
         "albums" => show(albums::decode_record(value)),
-        // The same: an item without a recorded adder reads as it did then.
-        "album_items" => show(album_items::decode_record(value)).replace(", added_by_user_id: None", ""),
+        // The same: an item without a recorded adder or a spoiler mark reads as it did then.
+        "album_items" => show(album_items::decode_record(value))
+            .replace(", is_spoiler: false", "")
+            .replace(", added_by_user_id: None", ""),
         "wiki_pages" => show(wiki::decode_record(value)),
         "wiki_revisions" => show(wiki::decode_revision_record(value)),
         "forum_posts" => show(forum::decode_record(value)),
@@ -865,10 +867,10 @@ async fn message_versions_mix_in_a_directory_from_before_versioning() {
     }
 }
 
-/// Items with and without a recorded adder in one directory: the fixture's
-/// unversioned one, one added after the upgrade, and both removed later. The
-/// old one keeps its version-1 bytes and stays without an adder, the new one
-/// keeps its adder, whichever saved files are left.
+/// Items of every version in one directory: the fixture's unversioned one, one
+/// added after the upgrade, both removed later, and the two marked as spoilers.
+/// The old one keeps its version-1 bytes and stays without an adder, the new
+/// one keeps its adder, the marks stay, whichever saved files are left.
 #[tokio::test]
 async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
     use album_items::{AlbumItemsProjection, AlbumItemRecord};
@@ -912,7 +914,15 @@ async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
     commit(engine.clone(), "album_item_removed", old.clone()).await;
     new.is_deleted = true;
     commit(engine.clone(), "album_item_removed", new.clone()).await;
-    let mut want = vec![old.clone(), new.clone()];
+    // One marked as it is added, and the fixture's kind of item marked later.
+    let spoiler = AlbumItemRecord { is_deleted: false, ..sample::album_item_spoiler() };
+    let seq = commit(engine.clone(), "album_item_added", spoiler.clone()).await;
+    let spoiler = AlbumItemRecord { item_id: format!("item_{seq:x}"), ..spoiler };
+    let plain = AlbumItemRecord { is_deleted: false, ..sample::album_item() };
+    let seq = commit(engine.clone(), "album_item_added", plain.clone()).await;
+    let marked = AlbumItemRecord { item_id: format!("item_{seq:x}"), is_spoiler: true, ..plain };
+    commit(engine.clone(), "album_item_updated", marked.clone()).await;
+    let mut want = vec![old.clone(), new.clone(), spoiler.clone(), marked.clone()];
     want.sort_by_key(|item| item.item_id.clone());
     assert_eq!(list(&engine), want);
     let live = describe_state(&engine.projection_state());
@@ -938,7 +948,7 @@ async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
             state.get("album_items", &album_items::encode_key("alb_1", &item.item_id)).unwrap()
                 [crate::format::versioned::HEADER_LEN - 1]
         };
-        assert_eq!((version(&old), version(&new)), (1, 2), "{case}");
+        assert_eq!([&old, &new, &spoiler, &marked].map(version), [1, 2, 3, 3], "{case}");
         drop(engine);
         drop(super::wait_for_stopped_engine(&data).await);
         let receipt = inspect_receipt(&data).await.unwrap();

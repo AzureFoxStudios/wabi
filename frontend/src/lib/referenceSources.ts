@@ -7,6 +7,7 @@ import { get } from 'svelte/store';
 import { authSessionGeneration, getAuthToken } from './authSession';
 import { channels } from './channelStore';
 import { groupMembership } from './groupAccess';
+import { galleryRef } from './galleryRef';
 import { objectRefStore, registerObjectRef, slugify, unregisterObjectRef, type ObjectRefRecord } from './objectRefRegistry';
 import { getServerUrl } from './serverUrl';
 
@@ -63,9 +64,7 @@ async function readRoom(section: ObjectSection, channelId: string): Promise<Obje
 	try {
 		await gallery.loadGallery(channelId);
 		if (get(gallery.galleryErrorStore)) return null;
-		return get(gallery.galleryItemsStore).map((item) => ({
-			kind: 'gallery_work', id: item.id, slug: slugify(item.attachmentName), title: item.attachmentName, channelId, thumbUrl: item.attachmentUrl, updatedAt: item.uploadedAt
-		}));
+		return get(gallery.galleryItemsStore).map((item) => galleryRef(item, channelId));
 	} finally { gallery.dispose(); }
 }
 

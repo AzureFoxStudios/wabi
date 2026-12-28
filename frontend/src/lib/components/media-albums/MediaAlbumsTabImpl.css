@@ -239,6 +239,14 @@
 	justify-content: space-between;
 	gap: 12px;
 }
+.media-albums-tab .upload-local-spoiler {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	cursor: pointer;
+}
 .media-albums-tab .debug-add-item {
 	color: var(--w-mute);
 	font: var(--w-t-small);
@@ -411,12 +419,30 @@
 	min-height: 0;
 	padding: 20px 64px;
 	background: var(--w-sink);
+	container-type: size;
 }
 .media-albums-tab .album-viewer-stage :is(img, video) {
 	max-width: 100%;
 	max-height: 100%;
 	min-height: 0;
 	object-fit: contain;
+}
+/* As large as the open picture: the button around it has no height to take a share of. */
+.media-albums-tab .album-viewer-hidden :is(img, video) {
+	display: block;
+	max-width: 100cqw;
+	max-height: 100cqh;
+}
+.media-albums-tab .album-viewer-hidden {
+	max-width: 100%;
+	max-height: 100%;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	cursor: pointer;
 }
 .media-albums-tab .album-viewer-nav {
 	position: absolute;
