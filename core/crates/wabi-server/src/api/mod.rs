@@ -74,6 +74,8 @@ pub mod user;
 pub mod whiteboard;
 pub mod wiki;
 
+pub mod achievements;
+pub mod game_art;
 pub mod games;
 pub mod invites;
 

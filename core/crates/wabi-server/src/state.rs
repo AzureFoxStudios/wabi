@@ -248,6 +248,8 @@ pub struct AppState {
     /// Shared HTTP client for Steam upstream fetches — one connection pool
     /// instead of a fresh client (TLS handshake) per cache miss.
     pub steam_http: crate::api::steam::SharedHttpClient,
+    /// Game search and the pictures of games. See api/game_art.rs.
+    pub game_art: Arc<crate::api::game_art::GameArt>,
     /// Guest creation rate limiter (IP → count). WS-5b.
     pub guest_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
     /// Slows down password guessing. Memory only; see login_guard.rs.
@@ -899,6 +901,7 @@ impl AppState {
         } else {
             None
         };
+        let game_art = Arc::new(crate::api::game_art::GameArt::new(crate::api::steam::shared_http_client(), &config.data_dir));
         let state = Self {
             domain_modules,
             config,
@@ -979,6 +982,7 @@ impl AppState {
             },
             steam_cache: Arc::new(Mutex::new(Default::default())),
             steam_http: crate::api::steam::shared_http_client(),
+            game_art,
             guest_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             login_guard: Default::default(),
             guest_departure_clock: Arc::new(tokio::sync::Mutex::new(

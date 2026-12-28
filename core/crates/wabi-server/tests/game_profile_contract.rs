@@ -263,3 +263,137 @@ async fn steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on
     assert_eq!(*status,StatusCode::BAD_REQUEST);
     assert!(body.to_string().contains("Missing connection ticket"),"{body}");
 }
+
+/// One JPEG as far as its first bytes go, which is all that is looked at.
+const PICTURE: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+fn store_answer() -> Vec<u8> {
+    json!({"response":{"store_items":[
+        {"appid":2834460,"type":11,"visible":true,"name":"Balatro Soundtrack"},
+        {"appid":2379780,"type":0,"visible":true,"name":"Balatro","assets":{"asset_url_format":"steam/apps/2379780/${FILENAME}?t=1","library_capsule":"library_600x900.jpg"}},
+        {"appid":570,"type":0,"visible":true,"name":"Dota 2","assets":{"asset_url_format":"steam/apps/570/${FILENAME}","library_capsule":"a/b.jpg"}}
+    ]}}).to_string().into_bytes()
+}
+fn canned(answers: &[(&str, u16, Vec<u8>)]) -> Vec<(String, u16, Vec<u8>)> {
+    answers.iter().map(|(start,status,body)|(start.to_string(),*status,body.clone())).collect()
+}
+const STORE_SEARCH: &str = "https://api.steampowered.com/IStoreQueryService/SearchSuggestions/v1/";
+const STORE_ITEMS: &str = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/";
+const PICTURES: &str = "https://shared.steamstatic.com/";
+
+#[tokio::test]
+async fn a_game_is_found_by_name_without_steam_being_set_up() {
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    let a=state.wdb.create_user("a",None,"hash").await.unwrap();let ta=jwt(&state,a);
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    state.game_art.answer_for_tests(canned(&[(STORE_SEARCH,200,store_answer())]));
+    assert_eq!(request(&app,Method::GET,"/games/search?q=balatro","",Value::Null).await.0,StatusCode::UNAUTHORIZED);
+    let (status,found)=request(&app,Method::GET,"/games/search?q=%20Balatro%20",&ta,Value::Null).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(found,json!({"enabled":true,"games":[{"key":"steam:2379780","title":"Balatro"},{"key":"steam:570","title":"Dota 2"}]}));
+    // Steam learns the words, and nothing of who typed them or on which server.
+    let asked=state.game_art.asked_for_tests();
+    assert_eq!(asked.len(),1);
+    for word in ["wabi","user","key="] {assert!(!asked[0].to_lowercase().contains(word),"{word} in {}",asked[0]);}
+    request(&app,Method::GET,"/games/search?q=balatro",&ta,Value::Null).await;
+    assert!(state.game_art.asked_for_tests().is_empty(),"the second time it is known");
+    for short in ["","b","%20%20b%20"] {
+        assert_eq!(request(&app,Method::GET,&format!("/games/search?q={short}"),&ta,Value::Null).await.1["games"],json!([]));
+    }
+    assert!(state.game_art.asked_for_tests().is_empty());
+    // Steam down is said, and is not "there is no such game".
+    state.game_art.answer_for_tests(canned(&[(STORE_SEARCH,503,b"no".to_vec())]));
+    assert_eq!(request(&app,Method::GET,"/games/search?q=hades",&ta,Value::Null).await.1,json!({"enabled":true,"games":[],"failed":true}));
+    state.set_addon_enabled("game-search",false).await.unwrap();
+    state.game_art.asked_for_tests();
+    assert_eq!(request(&app,Method::GET,"/games/search?q=zelda",&ta,Value::Null).await.1,json!({"enabled":false,"games":[]}));
+    assert!(state.game_art.asked_for_tests().is_empty());
+}
+
+#[tokio::test]
+async fn looking_at_somebodys_games_asks_steam_nothing() {
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    let owner=state.wdb.create_user("owner",None,"hash").await.unwrap();
+    let visitor=state.wdb.create_user("visitor",None,"hash").await.unwrap();
+    let (to,tv)=(jwt(&state,owner),jwt(&state,visitor));
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let get=|path:&'static str,token:String|{let app=app.clone();async move {
+        let request=Request::get(path).header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap();
+        let answer=app.oneshot(request).await.unwrap();
+        let (status,headers)=(answer.status(),answer.headers().clone());
+        (status,headers,to_bytes(answer.into_body(),1024*1024).await.unwrap())
+    }};
+    state.game_art.answer_for_tests(canned(&[(STORE_ITEMS,200,store_answer()),(PICTURES,200,PICTURE.to_vec())]));
+    let shared=|game:&str|json!({"key":game,"title":"A game","platform":"","tags":[],"note":"","rotation":false,"favorite":false,"invitations":false,"visibility":"server"});
+    let (_,saved)=request(&app,Method::PUT,"/games/me",&to,json!({"revision":"0","entries":[shared("steam:570")],"showSteamLink":false})).await;
+    assert_ne!(saved["revision"],"0");
+    assert_eq!(get("/games/cover/570",String::new()).await.0,StatusCode::UNAUTHORIZED);
+    assert_eq!(get("/games/cover/570",tv.clone()).await.0,StatusCode::NOT_FOUND);
+    assert!(state.game_art.asked_for_tests().is_empty(),"a visitor made the server ask Steam");
+    let (status,headers,body)=get("/games/cover/570",to.clone()).await;
+    assert_eq!((status,&body[..]),(StatusCode::OK,PICTURE));
+    assert_eq!(headers["content-type"],"image/jpeg");assert_eq!(headers["x-content-type-options"],"nosniff");
+    assert!(headers["cache-control"].to_str().unwrap().starts_with("private"));
+    assert_eq!(state.game_art.asked_for_tests().last().unwrap(),"https://shared.steamstatic.com/store_item_assets/steam/apps/570/a/b.jpg");
+    // Now it is here, and the visitor has it too.
+    assert_eq!(get("/games/cover/570",tv.clone()).await.0,StatusCode::OK);
+    // A game that is on nobody's board and was not offered is not fetched, whoever asks.
+    for path in ["/games/cover/2379780","/games/cover/0","/games/cover/..%2f570","/games/achievement/570/8cddd631acb7f6438c486c05311743c81bb6c87c.jpg","/games/achievement/570/x.jpg"] {
+        assert_eq!(get(path,to.clone()).await.0,StatusCode::NOT_FOUND,"{path}");
+    }
+    assert!(state.game_art.asked_for_tests().is_empty());
+    // A page of HTML is no picture, and is not asked for again.
+    request(&app,Method::PUT,"/games/me",&to,json!({"revision":saved["revision"],"entries":[shared("steam:2379780")],"showSteamLink":false})).await;
+    state.game_art.answer_for_tests(canned(&[(STORE_ITEMS,200,store_answer()),(PICTURES,200,b"<html>".to_vec())]));
+    assert_eq!(get("/games/cover/2379780",to.clone()).await.0,StatusCode::NOT_FOUND);
+    state.game_art.asked_for_tests();
+    assert_eq!(get("/games/cover/2379780",to).await.0,StatusCode::NOT_FOUND);
+    assert!(state.game_art.asked_for_tests().is_empty());
+}
+
+#[tokio::test]
+async fn play_time_and_achievements_go_to_their_owner_only() {
+    let _env=STEAM_ENV.lock().await;
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    std::env::set_var("STEAM_API_KEY","test-steam-key");
+    let owner=state.wdb.create_user("owner",None,"hash").await.unwrap();
+    let visitor=state.wdb.create_user("visitor",None,"hash").await.unwrap();
+    let (to,tv)=(jwt(&state,owner),jwt(&state,visitor));
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let linked=state.wdb.mutate_game_profile(owner,"0",|row|{row.steam_id=Some("76561198000000000".into());Ok(())}).await.unwrap();
+    let icon="8cddd631acb7f6438c486c05311743c81bb6c87c.jpg";
+    state.game_art.answer_for_tests(canned(&[
+        (STORE_ITEMS,200,store_answer()),
+        ("https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/",200,json!({"playerstats":{"success":true,"achievements":[{"apiname":"BAL_01","achieved":1,"unlocktime":1700000000},{"apiname":"BAL_02","achieved":0}]}}).to_string().into_bytes()),
+        ("https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/",200,json!({"response":{"achievements":[
+            {"internal_name":"BAL_01","localized_name":"Ante Up!","localized_desc":"Reach Ante 4","icon":icon,"player_percent_unlocked":"89.6"},
+            {"internal_name":"BAL_02","localized_name":"Ante Upper!","localized_desc":"Reach Ante 8","icon":icon,"player_percent_unlocked":"74.2"}]}}).to_string().into_bytes()),
+        (PICTURES,200,PICTURE.to_vec()),
+    ]));
+    let wanted=json!({"appId":2379780});
+    assert_eq!(request(&app,Method::POST,"/steam/achievements",&to,wanted.clone()).await.0,StatusCode::NOT_FOUND,"Steam is off");
+    state.set_addon_enabled("steam",true).await.unwrap();
+    let (_,can)=request(&app,Method::GET,"/steam/capabilities",&to,Value::Null).await;
+    assert_eq!((&can["search"],&can["achievements"],&can["badgesBlock"]),(&json!(true),&json!(true),&json!(true)));
+    assert_eq!(request(&app,Method::POST,"/steam/achievements",&tv,wanted.clone()).await.0,StatusCode::BAD_REQUEST,"no Steam account of their own");
+    assert!(state.game_art.asked_for_tests().is_empty());
+    let (status,list)=request(&app,Method::POST,"/steam/achievements",&to,wanted).await;
+    assert_eq!(status,StatusCode::OK,"{list}");
+    assert_eq!(list["achievements"].as_array().unwrap().len(),1);
+    let one=&list["achievements"][0];
+    assert_eq!((&one["id"],&one["game"],&one["rare"],&one["app"]),(&json!("BAL_01"),&json!("Balatro"),&json!(896),&json!(2379780)));
+    assert!(!list.to_string().contains("1700000000")&&!list.to_string().contains("test-steam-key"));
+    // Its picture is fetched for the person who was shown it, then kept.
+    let path=format!("/games/achievement/2379780/{icon}");
+    let picture=|token:String|{let (app,path)=(app.clone(),path.clone());async move {
+        app.oneshot(Request::get(path).header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap().status()
+    }};
+    assert_eq!(picture(tv.clone()).await,StatusCode::NOT_FOUND);
+    assert_eq!(picture(to.clone()).await,StatusCode::OK);
+    assert_eq!(picture(tv.clone()).await,StatusCode::OK);
+    // Whatever somebody adds to their board, minutes are refused and never reach the record or a visitor.
+    let mut with_minutes=entry(true);with_minutes["minutes"]=json!(1234);
+    assert_eq!(request(&app,Method::PUT,"/games/me",&to,json!({"revision":linked.revision,"entries":[with_minutes],"showSteamLink":false})).await.0,StatusCode::UNPROCESSABLE_ENTITY);
+    let (_,seen)=request(&app,Method::GET,&format!("/games/profile/{owner}"),&tv,Value::Null).await;
+    assert_eq!(seen,json!({"entries":[],"steamProfileUrl":null}));
+    std::env::remove_var("STEAM_API_KEY");
+}

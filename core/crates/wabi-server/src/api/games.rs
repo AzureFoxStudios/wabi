@@ -16,8 +16,12 @@ pub fn routes(state:Arc<AppState>)->Router<Arc<AppState>> {
         .route("/profile/{id}",axum::routing::get(profile))
         .route("/match",axum::routing::post(matches))
         .route("/members/{channel_id}",axum::routing::get(members))
+        .route("/search",axum::routing::get(super::game_art::search))
         .layer(DefaultBodyLimit::max(131072))
         .layer(axum::middleware::from_fn(no_store))
+        // Pictures, which a browser may keep.
+        .route("/cover/{app}",axum::routing::get(super::game_art::cover))
+        .route("/achievement/{app}/{file}",axum::routing::get(super::game_art::icon))
         .with_state(state)
 }
 pub(crate) async fn account(state:&AppState,auth:&AuthUser)->Result<u64> {

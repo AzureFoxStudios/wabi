@@ -465,6 +465,7 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     let lore_built = cfg!(feature = "wabi-lore");
     let lore_saved = state.addon_enabled("lore", Some("WABI_LORE_ENABLED"), false).await;
     rows.push(addon("addon_steam", running.steam_enabled, env_override(Some("WABI_STEAM_ENABLED")), true, None));
+    rows.push(addon("addon_game_search", running.game_search_enabled, env_override(Some("WABI_GAME_SEARCH_ENABLED")), true, None));
     rows.push(addon("addon_project_workers", running.project_workers_enabled, env_override(Some("WABI_PROJECT_WORKERS_ENABLED")), true, None));
     rows.push(addon("addon_game_sync", running.game_sync_enabled, env_override(Some("WABI_GAME_SYNC_ENABLED")), true, None));
     rows.push(addon("addon_tailcat", running.tailcat_enabled, None, true, None));
@@ -583,7 +584,8 @@ fn payments_word(policy: &payments::PaymentAccessPolicy) -> &'static str {
 /// `running` is what the server does now. `saved` is given for the one add-on
 /// that reads its switch when the server starts.
 fn addon(id: &'static str, running: bool, env: Option<bool>, built: bool, saved: Option<bool>) -> Rule {
-    let mut rule = Rule::new("features", id, "addons.json", "settings:addons").on_off(false, running);
+    // Looking up a game by name is the only one that is on from the start.
+    let mut rule = Rule::new("features", id, "addons.json", "settings:addons").on_off(id == "addon_game_search", running);
     if env.is_some() {
         rule.fixed = true;
         rule.blocked_by.push("set_on_server_machine");
