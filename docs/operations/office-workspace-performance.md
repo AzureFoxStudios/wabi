@@ -33,12 +33,12 @@ Raising one parser constant would be insufficient. The current native representa
 
 ## Dependency findings
 
-As checked on 2026-09-18, the reviewed advisories for `image-size` still list no patched release:
+The two `image-size` findings are fixed since 2026-12-28: `frontend/package.json` forces version 2.0.3.
 
 - https://github.com/advisories/GHSA-w3rx-r6r6-pgpr
 - https://github.com/advisories/GHSA-5p2g-fcmc-qvqq
 
-The dependency installation audit remains non-clean. The complete Office bundle/worker inventory continues to reject shipping the affected Node parser; the Rust server does not execute the Node PPTX generator. This follow-up does not suppress audit findings, invent an unavailable version, or downgrade the presentation generator to make an audit appear clean. A change in dependency reachability or use with untrusted Node input requires reassessment.
+`pptxgenjs` 4.0.1 lists `image-size` but none of its shipped files use it. The complete Office bundle/worker inventory still rejects shipping this Node parser.
 
 ## Still outside this focused pass
 
