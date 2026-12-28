@@ -4,7 +4,7 @@
 	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
-	import { currentChannel, channels, serverMembers, users } from '$lib/socket';
+	import { currentChannel, currentUser, channels, serverMembers, users } from '$lib/socket';
 	import {
 		createGalleryWorkspace,
 		formatGalleryTime,
@@ -24,6 +24,7 @@
 		loadGallery,
 		refresh,
 		uploadGalleryImages,
+		setSpoiler,
 		refreshCreators,
 	} = galleryWorkspace;
 	import {
@@ -40,8 +41,14 @@
 	import LoadLine from './ui/LoadLine.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Segmented from './ui/Segmented.svelte';
+	import SpoilerCover from './ui/SpoilerCover.svelte';
+	import Switch from './ui/Switch.svelte';
 	import GalleryLightbox from './GalleryLightbox.svelte';
-	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
+	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
+	import { galleryRef } from '$lib/galleryRef';
+	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
+	import { showToast } from '$lib/toast';
+	import { initObjectRefRegistry, registerObjectRef } from '$lib/objectRefRegistry';
 	import { openShareModal } from '$lib/shareStore';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
@@ -66,6 +73,8 @@
 	let lightboxVisible = false;
 	let lightboxIndex = 0;
 	let lightboxItems: GalleryItem[] = [];
+	/** The viewer keeps its order while others add works, and shows each one as it is now. */
+	$: viewerItems = lightboxVisible ? lightboxItems.map((item) => allItems.find((now) => now.id === item.id) ?? item) : lightboxItems;
 	let recentItems: GalleryItem[] = [];
 	let loadedChannelId: string | null = null;
 
@@ -73,6 +82,8 @@
 	let isUploading = false;
 	let uploadErrorList: string[] = [];
 	let uploadNoticeText: string | null = null;
+	/** What is added next is a spoiler. Off again after it, like the choice for a message. */
+	let uploadAsSpoiler = false;
 	let isDragOver = false;
 	let dragDepth = 0;
 
@@ -95,6 +106,7 @@
 		isUploading = false;
 		uploadErrorList = [];
 		uploadNoticeText = null;
+		uploadAsSpoiler = false;
 		isDragOver = false;
 		dragDepth = 0;
 	}
@@ -114,31 +126,27 @@
 	initObjectRefRegistry();
 
 	$: if (allItems.length > 0 && effectiveChannel) {
-		for (const item of allItems) {
-			registerObjectRef({
-				kind: 'gallery_work',
-				id: item.id,
-				slug: slugify(item.attachmentName),
-				title: item.attachmentName,
-				channelId: effectiveChannel,
-				subtitle: item.creator?.username || undefined,
-				thumbUrl: item.attachmentUrl,
-				updatedAt: item.uploadedAt,
-			});
-		}
+		for (const item of allItems) registerObjectRef(galleryRef(item, effectiveChannel));
 	}
 
 	function shareGalleryItem(item: GalleryItem) {
-		openShareModal({
-			kind: 'gallery_work',
-			id: item.id,
-			slug: slugify(item.attachmentName),
-			title: item.attachmentName,
-			channelId: effectiveChannel,
-			subtitle: item.creator?.username || undefined,
-			thumbUrl: item.attachmentUrl,
-			updatedAt: item.uploadedAt,
-		});
+		openShareModal(galleryRef(item, effectiveChannel));
+	}
+
+	$: roomCovered = $channels.find((channel) => channel.id === effectiveChannel)?.forceSpoiler === true;
+	$: coveredNow = (item: GalleryItem) => $isCovered(item.id, item.spoiler, roomCovered);
+
+	/** Who may take a work out may cover it. The server decides again. */
+	$: mayCover = (item: GalleryItem) => mayOfferItemRemoval(
+		item, item.albumOwner, $currentUser?.dbUserId ?? null, ['owner', 'admin', 'mod'].includes(($currentUser?.highestRole ?? '').toLowerCase())
+	);
+	async function markSpoiler(item: GalleryItem, spoiler: boolean) {
+		try {
+			await setSpoiler(item, spoiler);
+			if (spoiler) coverAgain(item.id);
+		} catch (error) {
+			showToast(error instanceof Error ? error.message : $_('gallery.spoiler_failed'), 'error');
+		}
 	}
 
 	// Filters apply to the FULL list first; the recent/older split below only
@@ -300,6 +308,12 @@
 		...(allItems.some((item) => kindOf(item) === 'model') ? [{ value: 'model' as const, label: '3D' }] : [])
 	] satisfies { value: GalleryMediaTypeFilter; label: string }[];
 
+	/** The first press uncovers a spoiler, the next one opens it. */
+	function pressWork(index: number, items: GalleryItem[]) {
+		if (coveredNow(items[index])) uncover(items[index].id);
+		else openLightbox(index, items);
+	}
+
 	/** Photos and video open in the lightbox; models and documents hand off to the viewer that owns them. */
 	function openLightbox(index: number, items: GalleryItem[]) {
 		const picked = items[index];
@@ -395,8 +409,9 @@
 		uploadErrorList = [];
 		uploadNoticeText = null;
 		try {
-			const result = await uploadGalleryImages(effectiveChannel, files, channel?.name);
+			const result = await uploadGalleryImages(effectiveChannel, files, channel?.name, uploadAsSpoiler);
 			if (result.uploaded > 0) {
+				uploadAsSpoiler = false;
 				uploadNoticeText =
 					result.errors.length > 0
 						? $_('gallery.uploaded_some', { values: { count: result.uploaded, total: files.length } })
@@ -442,9 +457,12 @@
 
 <svelte:window on:paste={handlePaste} />
 
-{#snippet cover(item: GalleryItem)}
+{#snippet cover(item: GalleryItem, covered: boolean)}
 	{@const kind = kindOf(item)}
-	{#if kind === 'video'}
+	{#if kind === 'video' && covered}
+		<!-- Its first moment, and never playing under the cover. -->
+		<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline on:loadedmetadata={(event) => noteShape(item.id, event.currentTarget.videoWidth, event.currentTarget.videoHeight)}><track kind="captions" /></video>
+	{:else if kind === 'video'}
 		<video
 			src={shownUrl(item.attachmentUrl)}
 			muted
@@ -465,29 +483,37 @@
 			<span class="sheet__opens">{$_(kind === 'model' ? 'gallery.opens_model' : 'gallery.opens_document')}</span>
 		</span>
 	{:else}
-		<img src={shownUrl(item.attachmentUrl)} alt={item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
+		<img src={shownUrl(item.attachmentUrl)} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
 	{/if}
 {/snippet}
 
 {#snippet work(item: GalleryItem, index: number, items: GalleryItem[], hook: string, named: boolean)}
 	{@const creator = named ? creatorOf(item) : null}
+	{@const covered = coveredNow(item)}
 	<li class="work" style="--shape: {shapeOf(item, shapes)}">
 		<button
 			type="button"
 			class="work__open {hook}"
-			aria-label={$_('gallery.open_work', { values: { name: item.attachmentName } })}
-			on:click={() => openLightbox(index, items)}
+			aria-label={covered ? $_('gallery.show_spoiler') : $_('gallery.open_work', { values: { name: item.attachmentName } })}
+			title={covered ? $_('gallery.show_spoiler') : undefined}
+			on:click={() => pressWork(index, items)}
 			on:contextmenu|stopPropagation={(event) => { event.preventDefault(); shareGalleryItem(item); }}
-		>{@render cover(item)}</button>
+		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></button>
 		<div class="work__line">
 			{#if creator}
 				<button type="button" class="work__by" on:click={() => toggleCreatorFilter(creator)}>{creator.username}</button>
+			{:else if covered}
+				<span class="work__name">{$_('gallery.spoiler')}</span>
 			{:else}
 				<span class="work__name" title={item.attachmentName}>{item.caption || item.attachmentName}</span>
 			{/if}
 			<time>{formatGalleryTime(item.uploadedAt)}</time>
 		</div>
 	</li>
+{/snippet}
+
+{#snippet spoilerChoice()}
+	<label class="gallery-hide" title={$_('gallery.upload_spoiler_hint')}><Switch bind:checked={uploadAsSpoiler} label={$_('gallery.upload_spoiler')} disabled={isUploading} /><span>{$_('gallery.upload_spoiler')}</span></label>
 {/snippet}
 
 <div
@@ -523,6 +549,7 @@
 				{/each}
 			</div>
 		{/if}
+		{@render spoilerChoice()}
 		<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
 	</div>
 	{/if}
@@ -544,7 +571,9 @@
 		{:else if error}
 			<Notice class="gallery-error" title={error} onretry={() => effectiveChannel && loadGallery(effectiveChannel)} retryLabel={$_('common.retry')} />
 		{:else if viewState === 'empty'}
-			<EmptyState icon="image" title={$_('gallery.empty_title')} text={$_('gallery.empty_text')} action={$_('gallery.upload')} onaction={triggerUploadPicker} />
+			<EmptyState icon="image" title={$_('gallery.empty_title')} text={$_('gallery.empty_text')}>
+				{#snippet actions()}<button type="button" class="w-btn w-btn--primary" disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}{/snippet}
+			</EmptyState>
 		{:else}
 			{#if activeCreatorFilter && creatorHeader}
 				<header class="gallery-person">
@@ -585,12 +614,15 @@
 
 	<GalleryLightbox
 		bind:visible={lightboxVisible}
-		items={lightboxItems}
+		items={viewerItems}
 		bind:currentIndex={lightboxIndex}
 		creators={allCreators}
 		channelId={$currentChannel}
 		workId={lightboxItems[lightboxIndex]?.id || null}
 		onFilterByCreator={handleLightboxFilterByCreator}
+		covered={coveredNow}
+		{mayCover}
+		onSpoiler={markSpoiler}
 	/>
 </div>
 
@@ -603,7 +635,7 @@
 	/* The people take a line of their own under the tools, so Upload never leaves the first one. */
 	.gallery-people { order: 1; display: flex; flex: 1 0 100%; margin-inline-start: -6px; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 	.gallery-people::-webkit-scrollbar { display: none; }
-	.gallery-upload { margin-inline-start: auto; }
+	.gallery-hide { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
 	.creator-chip { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: var(--radius-md); background: none; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
 	.creator-chip:is(:hover, [aria-pressed='true']) { background: var(--w-raise); color: var(--w-text); }
 	.creator-chip:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }

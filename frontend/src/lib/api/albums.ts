@@ -31,6 +31,8 @@ export interface MediaAlbumItem {
 	/** Who put it in the album; null for an item from before that was recorded. */
 	addedBy: number | null;
 	uploadedAt: number;
+	/** Shown covered until somebody opens it. */
+	spoiler: boolean;
 }
 
 export type MediaAlbumErrorCode = 'ALBUM_UPLOAD_SIZE_LIMIT' | 'ALBUM_UPLOAD_RATE_LIMIT_USER' | 'ALBUM_UPLOAD_RATE_LIMIT_SCOPE';
@@ -92,7 +94,8 @@ export function normalizeAlbumItem(raw: any): MediaAlbumItem {
 		sortOrder: Number(raw?.sortOrder ?? raw?.sort_order ?? 0),
 		uploadedBy: raw?.uploadedBy ?? raw?.uploaded_by ?? 0,
 		addedBy: raw?.addedBy ?? raw?.added_by ?? null,
-		uploadedAt: microsToMillis(raw?.uploadedAt ?? raw?.createdAt ?? raw?.created_at)
+		uploadedAt: microsToMillis(raw?.uploadedAt ?? raw?.createdAt ?? raw?.created_at),
+		spoiler: raw?.spoiler === true
 	};
 }
 
@@ -189,6 +192,7 @@ export async function addMediaAlbumItem(
 		attachmentMime?: string | null;
 		messageId?: string | null;
 		caption?: string | null;
+		spoiler?: boolean;
 	},
 	/** Asked before every try: Stop, or whoever asked is gone. */
 	wanted: { signal?: AbortSignal; isCurrent?: () => boolean } = {}
@@ -233,7 +237,30 @@ export async function addMediaAlbumItem(
 		});
 	}
 	const data = await res.json();
-	return normalizeAlbumItem(data.item);
+	const item = normalizeAlbumItem(data.item);
+	if (payload.spoiler && !item.spoiler) {
+		// A server from before single spoilers ignores the wish: better no picture than a bare one.
+		await deleteMediaAlbumItem(token, albumId, item.id).catch(() => {});
+		throw new Error('This server cannot cover a single picture yet, so it was not added.');
+	}
+	return item;
+}
+
+/** Cover one picture as a spoiler, or uncover it, for everybody. */
+export async function setMediaAlbumItemSpoiler(token: string, albumId: number, itemId: number, spoiler: boolean): Promise<MediaAlbumItem> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}/spoiler`, {
+		method: 'PUT',
+		headers: {
+			Authorization: `Bearer ${token}`,
+			'Content-Type': 'application/json'
+		},
+		body: JSON.stringify({ spoiler })
+	});
+	if (!res.ok) {
+		const error = (await safeJsonParse(res)) as Record<string, any>;
+		throw new Error(error.error || 'Failed to change the spoiler mark');
+	}
+	return normalizeAlbumItem((await res.json()).item);
 }
 
 export async function reorderMediaAlbumItems(token: string, albumId: number, itemIds: number[]): Promise<MediaAlbumItem[]> {

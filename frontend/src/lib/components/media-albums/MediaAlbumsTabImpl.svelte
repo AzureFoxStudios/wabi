@@ -7,6 +7,7 @@
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
 	import { mayOfferItemRemoval } from './albumItemRemoval';
+	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { channels, currentChannel, currentUser, sendMessage } from '$lib/socket';
 
@@ -18,6 +19,7 @@
 		deleteMediaAlbum,
 		deleteMediaAlbumItem,
 		listMediaAlbumItems,
+		setMediaAlbumItemSpoiler,
 		listMediaAlbums,
 		reorderMediaAlbumItems,
 		type MediaAlbum,
@@ -115,6 +117,7 @@
 	let draftAttachmentMime = '';
 	let draftCaption = '';
 	let draftUploadCaption = '';
+	let draftUploadSpoiler = false;
 	let draftUploadFile: File | null = null;
 	let uploadInputElement: HTMLInputElement | null = null;
 	let uploadPickerMode: 'draft' | 'instant' = 'draft';
@@ -251,6 +254,27 @@
 
 	function canDeleteItem(item: MediaAlbumItem, album: MediaAlbum | null): boolean {
 		return mayOfferItemRemoval(item, album?.createdBy ?? null, currentUserDbId(), canModerateAlbums());
+	}
+
+	/** The gallery's name for the same item, so what is open there is open here. */
+	const spoilerId = (item: MediaAlbumItem) => `album-${item.albumId}-item-${item.id}`;
+	$: roomCovered = $channels.find((channel) => channel.id === scopeId)?.forceSpoiler === true;
+	$: coveredNow = (item: MediaAlbumItem) => $isCovered(spoilerId(item), item.spoiler, roomCovered);
+
+	async function toggleSpoiler(item: MediaAlbumItem): Promise<void> {
+		const token = getAuthToken();
+		if (!token || !canDeleteItem(item, selectedAlbum())) return;
+		clearError();
+		try {
+			const saved = await setMediaAlbumItemSpoiler(token, item.albumId, item.id, !item.spoiler);
+			if (saved.spoiler) coverAgain(spoilerId(item));
+			const marked = (other: MediaAlbumItem) => (other.id === item.id && other.albumId === item.albumId ? { ...other, spoiler: saved.spoiler } : other);
+			albumItems = albumItems.map(marked);
+			albumViewerItems = albumViewerItems.map(marked);
+			albumPreviewMap = Object.fromEntries(Object.entries(albumPreviewMap).map(([id, items]) => [id, items.map(marked)]));
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : $_('gallery.spoiler_failed');
+		}
 	}
 
 	$: selectedAlbumValue = albums.find((album) => album.id === selectedAlbumId) || null;
@@ -390,6 +414,7 @@
 	function resetUploadDraft(): void {
 		draftUploadFile = null;
 		draftUploadCaption = '';
+		draftUploadSpoiler = false;
 		uploadPickerMode = 'draft';
 		if (uploadInputElement) {
 			uploadInputElement.value = '';
@@ -410,7 +435,8 @@
 				attachmentName: uploaded.fileName,
 				attachmentSize: uploaded.fileSize,
 				attachmentMime: uploaded.mimeType,
-				caption: draftUploadCaption.trim() || null
+				caption: draftUploadCaption.trim() || null,
+				...(draftUploadSpoiler ? { spoiler: true } : {})
 			});
 			const refreshedItems = await loadAlbumItems(selectedAlbumId);
 			if (albumViewerAlbumId === selectedAlbumId) {
@@ -868,6 +894,7 @@
 						{isUploadingAlbumFile}
 						{lastUploadedAlbumId}
 						{previewItems}
+						covered={coveredNow}
 						canDeleteAlbumFor={canDeleteAlbum}
 						onActivate={(album) => void handleAlbumCardActivate(album)}
 						onContextMenu={(event, albumId) => openAlbumContextMenu(event, albumId)}
@@ -924,6 +951,7 @@
 				<AlbumUploadForm
 					{draftUploadFile}
 					bind:draftUploadCaption
+					bind:draftUploadSpoiler
 					{isUploadingAlbumFile}
 					bind:uploadInputElement
 					onTriggerPicker={triggerAlbumUploadPicker}
@@ -988,6 +1016,8 @@
 									canDrag={canDragReorderItems}
 									{deletingItemId}
 									canDeleteItem={canDeleteItem}
+									covered={coveredNow(item)}
+									onSpoiler={() => void toggleSpoiler(item)}
 									onOpen={() => void openSelectedAlbumViewerAtItem(item)}
 									onDelete={() => void removeItem(item.id)}
 									onDragStart={() => (draggingItemId = item.id)}
@@ -1019,6 +1049,8 @@
 				items={albumViewerItems}
 				bind:index={albumViewerIndex}
 				currentItem={albumViewerCurrentItem}
+				covered={coveredNow}
+				onUncover={(item) => uncover(spoilerId(item))}
 				onClose={closeAlbumViewer}
 				onAddMedia={(albumId) => void openAlbumUpload(albumId)}
 			/>

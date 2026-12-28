@@ -930,6 +930,9 @@
 		contextMenuVisible = false;
 	}
 
+	/** What was covered in the conversation stays covered where it is copied to. */
+	const staysSpoiler = (message: Message): boolean => Boolean(message.isSpoiler || activeMessageChannel?.forceSpoiler);
+
 	async function handleAddToAlbum(): Promise<void> {
 		if (!contextMenuMessage) return;
 		const targetMessage = contextMenuMessage;
@@ -978,6 +981,7 @@
 				keepOnDevice: false,
 				messageId: targetMessage.id,
 				items: selectedItems,
+				spoiler: staysSpoiler(targetMessage),
 				resolveAlbum: () => resolveTargetAlbum(token, scope.scopeType, scope.scopeId),
 				addItem: async (albumId, payload) => {
 					if (!keptContent) return addMediaAlbumItem(token, albumId, payload);
@@ -991,7 +995,8 @@
 						attachmentUrl: uploaded.fileUrl,
 						attachmentName: source.fileName,
 						attachmentSize: uploaded.fileSize,
-						attachmentMime: uploaded.mimeType ?? undefined
+						attachmentMime: uploaded.mimeType ?? undefined,
+						spoiler: payload.spoiler
 					});
 				}
 			});
@@ -1054,6 +1059,7 @@
 				galleryChannelId: gallery.id,
 				galleryName: gallery.name,
 				items: galleryTargetItems,
+				spoiler: galleryTargetMessage ? staysSpoiler(galleryTargetMessage) : false,
 				fetchAttachment: (item) => readAttachmentBlob(item, sourceChannelId)
 			});
 			if (result.uploaded > 0) {

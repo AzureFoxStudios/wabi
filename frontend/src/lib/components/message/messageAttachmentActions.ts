@@ -68,10 +68,12 @@ export async function addMessageAttachmentsToAlbum(options: {
 	keepOnDevice: boolean;
 	messageId: string;
 	items: MessageAttachmentActionItem[];
+	/** The message is a spoiler: its pictures stay covered in the album. */
+	spoiler?: boolean;
 	resolveAlbum: () => Promise<{ id: number; name: string } | null>;
 	addItem: (
 		albumId: number,
-		payload: { attachmentUrl: string; attachmentName: string; attachmentSize: number; messageId: string }
+		payload: { attachmentUrl: string; attachmentName: string; attachmentSize: number; messageId: string; spoiler?: boolean }
 	) => Promise<unknown>;
 }): Promise<AlbumAddOutcome> {
 	if (options.keepOnDevice) return { status: 'blocked' };
@@ -84,7 +86,8 @@ export async function addMessageAttachmentsToAlbum(options: {
 			attachmentUrl: item.fileUrl,
 			attachmentName: item.fileName,
 			attachmentSize: item.fileSize,
-			messageId: options.messageId
+			messageId: options.messageId,
+			...(options.spoiler ? { spoiler: true } : {})
 		});
 		count += 1;
 	}
