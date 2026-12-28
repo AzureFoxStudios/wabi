@@ -10971,6 +10971,9 @@
     "unread": "This could not be loaded."
   },
   "pflow": {
+    "expand": "Show all {n}",
+    "fold": "Show less",
+    "loaded": "Loaded {n} of {total}",
     "catch_up": "Catch up",
     "decisions": "Decisions",
     "decisions_hint": "What this project agreed on, and why. An idea counts only after a person agrees.",

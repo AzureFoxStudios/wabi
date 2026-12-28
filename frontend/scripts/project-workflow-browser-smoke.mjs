@@ -100,7 +100,7 @@ try {
 	await hana.screenshot({ path: `${shots}/3-answer.png` });
 	await form.getByRole('button', { name: 'Save as agreed' }).click();
 	await form.waitFor({ state: 'detached' });
-	await part(hana, 'Decided').getByText('Which colour for the walls?').waitFor();
+	await part(hana, 'What changed').getByText('Which colour for the walls?').waitFor();
 	assert.equal((await api(`${project}/tasks/${paint.taskId}`, owner)).decision ?? null, null);
 	ok('an answer on Catch up is kept as a decision and the question leaves the card');
 
