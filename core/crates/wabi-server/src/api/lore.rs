@@ -297,7 +297,11 @@ async fn record_lore_commit_and_change(
 async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64) {
     let repo_name = lore.get_repo(channel_id).await.map(|repo| repo.repo_name).unwrap_or_default();
     for (change, revision) in lore.finish_changes(channel_id).await {
-        let action = match change.kind { wabi_lore::ChangeKind::Upload => "upload", wabi_lore::ChangeKind::Delete => "delete" };
+        let action = match change.kind {
+            wabi_lore::ChangeKind::Upload => "upload",
+            wabi_lore::ChangeKind::Delete => "delete",
+            wabi_lore::ChangeKind::Visit => continue,
+        };
         // It may have been written down too, and only not struck off.
         let known = state.wdb.list_lore_file_changes(channel_id, 0).await.unwrap_or_default().iter().rev()
             .find(|known| known.path == change.path)
@@ -2674,6 +2678,15 @@ async fn upload_file(
                     auth.user_id,
                 )
                 .await?;
+            if result.unchanged {
+                // The project holds this file already: nothing to write down or to tell.
+                lore.end_change(channel_id, &change).await;
+                return Ok(Json(serde_json::json!({
+                    "revision": result.revision, "file": result.file_info, "etag": etag, "pendingReview": false,
+                    "reviewBranch": null, "wdbRecorded": false, "cursor": 0, "unchanged": true,
+                }))
+                .into_response());
+            }
 
             lore.change_is_in(channel_id, &change, &result.revision.hash).await;
             let mut wdb_recorded = false;
