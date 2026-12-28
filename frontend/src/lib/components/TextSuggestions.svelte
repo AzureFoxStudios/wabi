@@ -93,7 +93,7 @@
 	let end = 0;
 	export function update(): void {
 		const current = request();
-		if (!current || !current.provider && !/(?:^|[\s(\[{"'>])[@#^:]\S*$|^\/\S*$/.test(current.before)) { close(); return; }
+		if (!current || !current.provider && !/(?:^|[\s(\[{"'>])[@#^:]\S*$|^\/.*$/.test(current.before)) { close(); return; }
 		const { before, offset, provider } = current;
 		const id = ++revision;
 		const started = scope();

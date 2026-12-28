@@ -11,7 +11,9 @@ const adapter = isTauri || isStatic
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
-	preprocess: vitePreprocess({ script: true }),
+	// Styles are plain CSS and go through PostCSS once Svelte has compiled them. Before that, a
+	// `<style>{text}</style>` in the markup (Login.svelte) would be read as CSS as well.
+	preprocess: vitePreprocess({ script: true, style: false }),
 	kit: {
 		adapter,
 		...(isTauri

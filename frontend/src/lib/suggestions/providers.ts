@@ -1,6 +1,7 @@
 import { emoteToken, scanShortcodes, standardEmoji, suggestEmotes } from '$lib/emojiShortcodes';
 import { bundledStickers, stickerToken } from '$lib/stickers/catalog';
 import { getMatchingCommands } from '$lib/commands';
+import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 import type { Emoji } from '$lib/socket-types';
 import type { MentionSuggestion } from '$lib/components/chat/types';
 import type { SuggestionKind, SuggestionRow } from './navigation';
@@ -10,6 +11,8 @@ export interface Completion extends SuggestionRow {
 	insert: string;
 	mention?: MentionSuggestion;
 	again?: boolean;
+	/** Picking the row runs the line, so the host submits it. */
+	runs?: boolean;
 	/** Host transactions that must also adjust text after the cursor, e.g. a note alias. */
 	apply?: () => void;
 }
@@ -28,13 +31,18 @@ export interface CompletionContext {
 export type SuggestionProvider = (request: CompletionContext) => CompletionBatch | null;
 
 export const commandProvider: SuggestionProvider = ({ before }) => {
-	if (!/^\/[^\s]*$/.test(before)) return null;
+	// After the name, only the settings commands have choices to list.
+	if (!/^\/[^\s]*$/.test(before) && !(before.startsWith('/') && settingsCommandChoices(before))) return null;
 	return {
 		kind: 'command', start: 0,
-		items: getMatchingCommands(before).map(command => ({
-			key: command.name, label: '/' + command.name, detail: command.description,
-			hint: command.usage.slice(command.name.length + 1).trim(), insert: '/' + command.name + ' '
-		}))
+		items: getMatchingCommands(before).map(command => {
+			const insert = '/' + command.name + (command.runs ? '' : ' ');
+			return {
+				key: command.name, label: command.choice ?? '/' + command.name, detail: command.description,
+				hint: command.usage.slice(command.name.length + 1).trim(), insert,
+				runs: command.runs, again: !command.runs && Boolean(settingsCommandChoices(insert))
+			};
+		})
 	};
 };
 

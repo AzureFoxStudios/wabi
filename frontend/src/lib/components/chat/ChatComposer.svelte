@@ -17,6 +17,8 @@
 	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
+	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
+	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
 	import { getAuthToken } from '$lib/authSession';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
@@ -143,6 +145,8 @@ import type { MediaAlbum } from '$lib/api';
 	/** The stream scroller's scrollbar width, added to the field's right margin. */
 	let streamScrollbar = $state(0);
 	let suggestions = $state<TextSuggestions>();
+	/** The arrows were used on the list, so Enter means the marked row and not the typed line. */
+	let commandRowMarked = false;
 	let composerEntities: MessageEntity[] = $state(restoredDraft?.entities || []);
 	let previousComposerInput = restoredDraft?.text || '';
 	let selectedFiles: File[] = $state(restoredDraft?.files || []);
@@ -385,6 +389,7 @@ import type { MediaAlbum } from '$lib/api';
 			textareaElement.value = messageInput;
 			textareaElement.setSelectionRange(caret, caret);
 		}
+		commandRowMarked = false;
 		suggestions?.update();
 	}
 
@@ -403,8 +408,14 @@ import type { MediaAlbum } from '$lib/api';
 		previousComposerInput = messageInput;
 		textareaElement.value = messageInput;
 		textareaElement.setSelectionRange(caret, caret);
+		commandRowMarked = false;
+		if (item?.runs) void handleSubmit();
 	}
 	function handleKeyDown(e: KeyboardEvent) {
+		if (messageInput.startsWith('/') && !e.isComposing && e.keyCode !== 229) {
+			if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) commandRowMarked = true;
+			else if (e.key === 'Enter' && !e.shiftKey && !commandRowMarked && settingsCommandIsComplete(messageInput)) { e.preventDefault(); void handleSubmit(); return; }
+		}
 		if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || suggestions?.handleKey(e)) return;
 		if (e.key === 'ArrowUp' && !messageInput.trim() && !editingMessage) { e.preventDefault(); startEditingLastMessage(); }
 		else if (e.key === 'Escape') { e.preventDefault(); if (editingMessage) cancelEdit(); }
@@ -451,6 +462,18 @@ import type { MediaAlbum } from '$lib/api';
 		const hasFiles = selectedFiles.length > 0;
 		const hasText = Boolean(messageInput.trim());
 		if (!hasFiles && !hasText) return;
+		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
+		const settingsCommand = readSettingsCommand(messageInput);
+		if (settingsCommand) {
+			suggestions?.close();
+			if (explainSettingsCommand(settingsCommand)) return;
+			// The field first, so that Settings keeps the focus it takes. An edit it was typed into is dropped unsaved.
+			editingMessage = null;
+			clearAfterSend();
+			try { await runSettingsCommand(settingsCommand); }
+			catch (error) { console.error('[Command] Settings command failed:', error); showToast($_('settings_cmd.failed'), 'error'); }
+			return;
+		}
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
 			return;
