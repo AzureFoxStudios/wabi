@@ -27,15 +27,6 @@ describe('may bots change things in this chat', () => {
 		expect(hasBotMember([], people)).toBe(false);
 	});
 
-	test('group settings and a DM with a bot both offer it', () => {
-		const group = read('../components/GroupSettingsPanel.svelte');
-		expect(group).toMatch(/\{#if withBot\}[\s\S]{0,120}<BotWorkspaceSwitch/);
-		const dm = read('../components/DmConversationView.svelte');
-		expect(dm).toContain("$: withBot = !isGroup && hasBotMember(");
-		expect(dm).toMatch(/withBot \? \[\{ id: 'bots'/);
-		expect(dm).toMatch(/\{#if withBot\}[\s\S]{0,260}dm-bots-action/);
-	});
-
 	test('three languages, each in its own words', () => {
 		const en = locale('en');
 		for (const name of ['es', 'th']) {

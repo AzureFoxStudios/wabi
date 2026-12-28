@@ -73,6 +73,7 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	office_tools: { control: 'settings/AdminSettingsTab.svelte', sends: [{ text: "'/capabilities'" }] },
 	volunteer_boosting: { control: 'admin/VolunteerBoostersPanel.svelte', sends: [{ text: '/api/boosters/policy' }] },
 	addon_steam: ADDONS,
+	addon_game_search: ADDONS,
 	addon_project_workers: ADDONS,
 	addon_game_sync: ADDONS,
 	addon_tailcat: ADDONS,

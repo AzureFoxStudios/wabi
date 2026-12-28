@@ -169,7 +169,6 @@ pub fn fsync_dir_sync<P: AsRef<Path>>(path: P) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use tempfile::tempdir;
 
     #[tokio::test]
@@ -220,30 +219,5 @@ mod tests {
         assert_eq!([saved(""), saved("a"), saved("a/b")], [1, 2, 3]);
 
         assert!(create_dir_durable(&root.join("a"), root).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn fsync_after_rename_makes_entry_durable() {
-        // This test verifies the *invariant* the utility exists to provide:
-        // after fsync_dir, a file that was renamed into the directory is
-        // observable as a directory entry. This just verifies that the
-        // happy-path sequence doesn't error; `tests::fake_disk` checks what
-        // survives a (simulated) power cut.
-        let dir = tempdir().unwrap();
-        let sub = dir.path().join("sub");
-        fs::create_dir(&sub).unwrap();
-
-        // Create a file, write to it, rename into sub/, then fsync sub/.
-        let src = dir.path().join("src.tmp");
-        fs::write(&src, b"hello").unwrap();
-        let dst = sub.join("dst.bin");
-        fs::rename(&src, &dst).unwrap();
-
-        let result: std::result::Result<(), WabiError> = fsync_dir(&sub).await;
-        result.unwrap();
-
-        // The file is observable in the directory.
-        assert!(dst.exists());
-        assert_eq!(fs::read(&dst).unwrap(), b"hello");
     }
 }

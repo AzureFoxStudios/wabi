@@ -14,7 +14,8 @@
    translucent and blurred so the ambient <canvas> behind .app-content-layer
    shows through instead of being hidden behind opaque panels. Opacity/blur
    come from --surface-frost-* (0.6 / 6px by default when ambient is on, 1 / 0
-   off). The contrast character never gets frost: High Contrast stays solid.
+   off). The contrast character never gets frost: High Contrast stays solid. A look
+   ([data-look], styles/looks/) says itself how much its panels let through.
    Dialogs (.modal-content, .incoming-call-modal) are never frosted: they sit
    on a scrim, so translucency would only show the page behind through the
    form (spec §4.5: dialogs are --w-bg with a --w-line-strong edge).
@@ -26,9 +27,9 @@
    panelColors' explicit shell rules rely on out-ranking them.
    ========================================================================== */
 
-[data-ambient='true']:where(:not([data-char='contrast'])) .channel-sidebar,
-[data-ambient='true']:where(:not([data-char='contrast'])) .dm-panel,
-[data-ambient='true']:where(:not([data-char='contrast'])) .user-panel {
+[data-ambient='true']:where(:not([data-char='contrast'])):where(:not([data-look])) .channel-sidebar,
+[data-ambient='true']:where(:not([data-char='contrast'])):where(:not([data-look])) .dm-panel,
+[data-ambient='true']:where(:not([data-char='contrast'])):where(:not([data-look])) .user-panel {
 	/* The `background` shorthand (not background-color) also clears the component's own
 	   gradient layers, which would otherwise paint over the canvas. */
 	background: rgba(var(--surface-base-rgb), var(--surface-frost-opacity, 1)) !important;
@@ -37,13 +38,13 @@
 	backdrop-filter: blur(var(--surface-frost-blur, 0px));
 }
 
-[data-ambient='true']:where(:not([data-char='contrast'])) .input-container {
+[data-ambient='true']:where(:not([data-char='contrast'])):where(:not([data-look])) .input-container {
 	background: transparent !important;
 	box-shadow: none !important;
 }
 
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-container,
-[data-ambient='true']:where(:not([data-char='contrast'])) .main-content {
+[data-ambient='true']:where(:not([data-char='contrast'])):where(:not([data-look])) .chat-container,
+[data-ambient='true']:where(:not([data-char='contrast'])):where(:not([data-look])) .main-content {
 	/* Surface colour only — the background image lives on .chat-container::before
 	   (chat-core.css) so blur can apply to it; painting it here too would double it. */
 	background-color: rgba(var(--surface-base-rgb), var(--surface-frost-opacity, 1)) !important;

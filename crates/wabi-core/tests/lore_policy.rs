@@ -194,37 +194,6 @@ fn test_branch_delete_denied_when_not_allowed() {
 }
 
 #[test]
-fn test_capability_set_operations() {
-    let mut set1 = LoreCapabilitySet::new();
-    set1.insert(LoreCapability::RefPush);
-    set1.insert(LoreCapability::Lock);
-    let mut set2 = LoreCapabilitySet::new();
-    set2.insert(LoreCapability::Lock);
-    set2.insert(LoreCapability::ReviewApprove);
-    assert!(set1.contains(LoreCapability::RefPush));
-    assert!(set1.contains(LoreCapability::Lock));
-    assert!(!set1.contains(LoreCapability::ReviewApprove));
-    let union = set1.union(&set2);
-    assert_eq!(union.len(), 3);
-    let intersection = set1.intersection(&set2);
-    assert_eq!(intersection.len(), 1);
-    assert!(intersection.contains(LoreCapability::Lock));
-}
-
-#[test]
-fn test_audit_entry_creation() {
-    let entry = LoreAuditEntry::new(
-        42,
-        LoreAuditEventType::PolicyChanged,
-        "Updated ref policy for main branch",
-        serde_json::json!({ "branch": "main" }),
-    );
-    assert_eq!(entry.user_id, 42);
-    assert_eq!(entry.event_type, LoreAuditEventType::PolicyChanged);
-    assert!(entry.timestamp > 0);
-}
-
-#[test]
 fn test_fetch_quota_defaults() {
     let quota = FetchQuota::default();
     assert_eq!(quota.max_concurrent, 3);

@@ -468,6 +468,247 @@ async fn a_bot_cannot_post_in_an_announcement_channel() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+// ---- An AI the staff picked for one channel (owner, 28 December 2026) ----
+
+async fn picked(app: &Router, state: &AppState, who: u64, channel: &str, method: Method, body: Value) -> (StatusCode, Value) {
+    request(app, method, &format!("/server-center/announcement-ais/{channel}"), &format!("Bearer {}", token(state, who)), None, body).await
+}
+
+async fn bot_posts(app: &Router, credential: &str, channel: &str, text: &str) -> (StatusCode, Value) {
+    request(app, Method::POST, "/bot/send-message", credential, None, json!({"channel_id": channel, "content": text})).await
+}
+
+#[tokio::test]
+async fn an_ai_the_staff_picked_writes_posts_in_that_channel_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server_with_guests(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let (bot, key) = placed_bot(&app, &state, &f).await;
+    let more = state.wdb.create_channel("more news", ChannelKind::Announcement, f.owner, false).await.unwrap();
+    let other = state.wdb.create_user("other-bot", None, "registered-test-hash").await.unwrap();
+    let (other_token, _) = state.bot_registry.create(other).await.unwrap();
+    for (room, who) in [(&more, bot), (&more, f.member), (&f.news, other)] {
+        state.wdb.add_channel_member(room, who, MemberRole::Member).await.unwrap();
+    }
+
+    // Nobody is picked at first, and the screen offers the AIs that are in the channel.
+    let (status, list) = picked(&app, &state, f.admin, &f.news, Method::GET, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["ais"], json!([{"id": bot, "name": "news-bot", "allowed": false}, {"id": other, "name": "other-bot", "allowed": false}]));
+    assert!(bot_posts(&app, &key, &f.news, "too early").await.1.to_string().contains(REFUSAL));
+
+    // Only the owner and admins see or change the list. An AI does neither, for itself or another.
+    let give = json!({"add": [bot]});
+    for who in [f.moderator, f.member] {
+        for method in [Method::GET, Method::PUT] {
+            assert_eq!(picked(&app, &state, who, &f.news, method, give.clone()).await.0, StatusCode::FORBIDDEN);
+        }
+    }
+    let path = format!("/server-center/announcement-ais/{}", f.news);
+    let guest = state.wdb.create_user("guest", None, "").await.unwrap();
+    state.wdb.add_channel_member(&f.news, guest, MemberRole::Member).await.unwrap();
+    for credential in [key.clone(), format!("Bot {other_token}"), format!("Bearer {}", guest_token(&state, guest)), String::new()] {
+        for method in [Method::GET, Method::PUT] {
+            let (status, said) = request(&app, method, &path, &credential, None, give.clone()).await;
+            assert!([StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN].contains(&status), "{status} {said}");
+        }
+    }
+    assert_eq!(bot_posts(&app, &key, &f.news, "still not").await.0, StatusCode::FORBIDDEN);
+
+    // Only an AI that is in the channel, and only a channel of this kind.
+    for wrong in [f.member, 987_654] {
+        assert_eq!(picked(&app, &state, f.owner, &f.news, Method::PUT, json!({"add": [wrong]})).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(picked(&app, &state, f.owner, &more, Method::PUT, json!({"add": [other]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(picked(&app, &state, f.owner, &f.general, Method::PUT, give.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(picked(&app, &state, f.owner, "ch_none", Method::GET, json!(null)).await.0, StatusCode::NOT_FOUND);
+
+    let (status, list) = picked(&app, &state, f.admin, &f.news, Method::PUT, give.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!((&list["ais"][0]["allowed"], &list["ais"][1]["allowed"]), (&json!(true), &json!(false)), "{list}");
+    let (status, sent) = bot_posts(&app, &key, &f.news, "what is new").await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let post = state.wdb.get_message_typed(sent["messageId"].as_str().unwrap()).await.unwrap().unwrap();
+    assert_eq!((post.author_user_id, post.content.as_str()), (bot, "what is new"));
+    let shown = request(&app, Method::GET, &format!("/messages/{}", f.news), &format!("Bearer {}", token(&state, f.member)), None, json!(null)).await.1;
+    let shown = shown["messages"].as_array().unwrap().iter().find(|message| message["id"] == sent["messageId"]).unwrap().clone();
+    assert_eq!(shown["author_is_bot"], true, "marked as an AI: {shown}");
+
+    // Not another AI, and not this one in another channel, although it may post there unprompted.
+    state.bot_policy.set_unprompted(bot, &more, true).await.unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    for (credential, room) in [(format!("Bot {other_token}"), &f.news), (key.clone(), &more)] {
+        let (status, body) = bot_posts(&app, &credential, room, "me too").await;
+        assert!(status == StatusCode::FORBIDDEN && body.to_string().contains(REFUSAL), "{body}");
+    }
+    // It has no rank: the message route, forum threads and every other write stay closed.
+    let (status, body) = request(&app, Method::POST, "/messages", &key, None, json!({"channel_id": f.news, "content": "as a person"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let threads = format!("/forum/{}/threads", f.news);
+    for (method, path, body) in [
+        (Method::POST, threads.clone(), json!({"title": "t", "body": "b"})),
+        (Method::POST, format!("{threads}/{}/posts", f.seeded_thread), json!({"body": "b"})),
+        (Method::PUT, format!("{threads}/{0}/posts/{0}", f.seeded_thread), json!({"body": "b"})),
+        (Method::DELETE, format!("{threads}/{0}/posts/{0}", f.seeded_thread), json!({})),
+    ] {
+        let (status, said) = request(&app, method, &path, &key, None, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {said}");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark, "a refused write reached the store");
+    let own = own_things(&state, &f.news, f.owner, f.member).await;
+    for (name, status, body) in rest_writes(&app, &key, &f.news, &own).await {
+        assert!(status == StatusCode::FORBIDDEN && body.to_string().contains(STAFF_ONLY), "{name}: {status} {body}");
+    }
+    assert_eq!(state.wdb.get_message_typed(&f.seeded).await.unwrap().unwrap().content, "old member post");
+
+    // Members and guests post there as little as before.
+    assert_eq!(post_message(&app, &state, f.member, &f.news, "member news").await.0, StatusCode::FORBIDDEN);
+    let (status, _) = request(&app, Method::POST, "/messages", &format!("Bearer {}", guest_token(&state, guest)), None, json!({"channel_id": f.news, "content": "guest news"})).await;
+    assert_ne!(status, StatusCode::OK);
+
+    // Off the list, it is refused at once; a screen that did not know gives nothing back.
+    let (status, list) = picked(&app, &state, f.owner, &f.news, Method::PUT, json!({"remove": [bot]})).await;
+    assert_eq!((status, &list["ais"][0]["allowed"]), (StatusCode::OK, &json!(false)), "{list}");
+    assert_eq!(picked(&app, &state, f.owner, &f.news, Method::PUT, json!({"add": [other]})).await.0, StatusCode::OK);
+    let (status, body) = bot_posts(&app, &key, &f.news, "one more").await;
+    assert!(status == StatusCode::FORBIDDEN && body.to_string().contains(REFUSAL), "{body}");
+
+    // Who allowed and who stopped it is in its log.
+    let log = state.bot_policy.read_audit(bot, 100).await.unwrap();
+    for (event, actor) in [("announcements_allowed", f.admin), ("announcements_removed", f.owner)] {
+        let found: Vec<_> = log.iter().filter(|entry| entry["event"] == event).collect();
+        assert!(found.len() == 1 && found[0]["actorUserId"] == actor && found[0]["channelId"] == f.news.as_str(), "{event}: {found:?}");
+    }
+}
+
+/// The permission belongs to this key, in this channel, while the AI is in it.
+#[tokio::test]
+async fn a_picked_ai_loses_its_place_with_its_key_and_with_the_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let (bot, key) = placed_bot(&app, &state, &f).await;
+    let pick = || picked(&app, &state, f.owner, &f.news, Method::PUT, json!({"add": [bot]}));
+    let owner = async |path: &str, body: Value| {
+        let (status, said) = request(&app, Method::POST, path, &format!("Bearer {}", token(&state, f.owner)), Some(&claims_token(&state, f.owner, true)), body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {said}");
+        said
+    };
+    let refused = async |key: &str| {
+        let (status, said) = bot_posts(&app, key, &f.news, "news").await;
+        assert!(status == StatusCode::FORBIDDEN && said.to_string().contains(REFUSAL), "{said}");
+    };
+    assert_eq!(pick().await.0, StatusCode::OK);
+    assert_eq!(bot_posts(&app, &key, &f.news, "news").await.0, StatusCode::OK);
+
+    // A new key.
+    let key = format!("Bot {}", owner("/bot/rotate", json!({"botUserId": bot})).await["botToken"].as_str().unwrap());
+    refused(&key).await;
+    let list = picked(&app, &state, f.owner, &f.news, Method::GET, json!(null)).await.1;
+    assert_eq!(list["ais"][0]["allowed"], false, "{list}");
+    assert_eq!(pick().await.0, StatusCode::OK);
+    assert_eq!(bot_posts(&app, &key, &f.news, "news").await.0, StatusCode::OK);
+
+    // Out of the channel and in again.
+    for allow in [false, true] {
+        owner("/bot/channel-access", json!({"botUserId": bot, "channelId": f.news, "allow": allow})).await;
+    }
+    refused(&key).await;
+    assert_eq!(pick().await.0, StatusCode::OK);
+
+    // The list also holds after a restart, and an unreadable one lets nobody post.
+    let file = dir.path().join("server_center.json");
+    let saved = std::fs::read(&file).unwrap();
+    let stored: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(stored["announcementAis"][&f.news][0]["botUserId"], bot, "{stored}");
+    std::fs::write(&file, b"{ damaged").unwrap();
+    let (status, _) = bot_posts(&app, &key, &f.news, "news").await;
+    assert_ne!(status, StatusCode::OK);
+    let mut twice = stored.clone();
+    let entry = twice["announcementAis"][&f.news][0].clone();
+    twice["announcementAis"][&f.news].as_array_mut().unwrap().push(entry);
+    std::fs::write(&file, serde_json::to_vec(&twice).unwrap()).unwrap();
+    assert_ne!(bot_posts(&app, &key, &f.news, "news").await.0, StatusCode::OK);
+    std::fs::write(&file, &saved).unwrap();
+    assert_eq!(bot_posts(&app, &key, &f.news, "news").await.0, StatusCode::OK);
+
+    // Switched off: the key is no key any more, and the AI is not offered.
+    owner("/bot/disable", json!({"botUserId": bot})).await;
+    assert_eq!(bot_posts(&app, &key, &f.news, "news").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(picked(&app, &state, f.owner, &f.news, Method::GET, json!(null)).await.1["ais"], json!([]));
+    assert_eq!(pick().await.0, StatusCode::BAD_REQUEST);
+
+    // The list of a deleted channel goes with it.
+    let (status, said) = request(&app, Method::DELETE, &format!("/channels/{}", f.news), &format!("Bearer {}", token(&state, f.owner)), None, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(stored["announcementAis"], json!({}), "{stored}");
+}
+
+/// Being picked opens the channel. Whatever else stops a bot still does.
+#[tokio::test]
+async fn every_other_rule_still_holds_for_a_picked_ai() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let (bot, key) = placed_bot(&app, &state, &f).await;
+    let owner = format!("Bearer {}", token(&state, f.owner));
+    let proof = claims_token(&state, f.owner, true);
+    let set = async |method: Method, path: &str, body: Value| {
+        let (status, said) = request(&app, method, path, &owner, Some(&proof), body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {said}");
+    };
+    let posts = async |text: &str| bot_posts(&app, &key, &f.news, text).await;
+    assert_eq!(picked(&app, &state, f.owner, &f.news, Method::PUT, json!({"add": [bot]})).await.0, StatusCode::OK);
+
+    // A timeout in this channel.
+    let list = state.get_blacklist().await.unwrap();
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    list.restrict_channel(&f.news, bot as i64, "cool off", Some(later)).await.unwrap();
+    assert_eq!(posts("news").await.0, StatusCode::FORBIDDEN);
+    list.remove_channel_restriction(&f.news, bot as i64, true).await.unwrap();
+    assert_eq!(posts("news").await.0, StatusCode::OK);
+
+    // The owner's pause of all bots.
+    set(Method::POST, "/admin/policies/bots_paused", json!({"paused": true})).await;
+    assert_ne!(posts("news").await.0, StatusCode::OK);
+    set(Method::POST, "/admin/policies/bots_paused", json!({"paused": false})).await;
+
+    // Nobody calls it here, so its posts count for the limit outside conversations.
+    set(Method::POST, "/admin/policies/bot_surface_limits", json!({"forumWaitAfter": 10, "writesPerMinutePerRoom": 2})).await;
+    state.bot_write_budget.pass_a_minute_for_tests();
+    for wanted in [StatusCode::OK, StatusCode::OK, StatusCode::TOO_MANY_REQUESTS] {
+        let (status, said) = posts("news").await;
+        assert_eq!(status, wanted, "{said}");
+    }
+    state.bot_write_budget.pass_a_minute_for_tests();
+    assert_eq!(posts("news").await.0, StatusCode::OK);
+
+    // A room that keeps nothing takes no stored post.
+    state.channel_auto_delete_label.write().await.insert(f.news.clone(), "live".into());
+    assert_eq!(posts("news").await.0, StatusCode::BAD_REQUEST);
+    state.channel_auto_delete_label.write().await.remove(&f.news);
+
+    // A message it names must be one of this channel, called or not.
+    state.bot_write_budget.pass_a_minute_for_tests();
+    let elsewhere = state.wdb.send_message(&f.general, f.owner, "hello", false, &[]).await.unwrap();
+    let (status, _) = request(&app, Method::POST, "/bot/send-message", &key, None, json!({"channel_id": f.news, "content": "news", "replyTo": elsewhere})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Pictures come only over a connection: a field in the request is no way in.
+    let (status, sent) = request(&app, Method::POST, "/bot/send-message", &key, None,
+        json!({"channel_id": f.news, "content": "news", "pictures": [{"uploadId": "a", "uploadToken": "b"}], "files": [{"fileUrl": "/uploads/a.png"}]})).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert!(state.wdb.get_message_typed(sent["messageId"].as_str().unwrap()).await.unwrap().unwrap().files.is_empty());
+
+    // A human space takes no post, and the AI is out of it.
+    set(Method::PUT, &format!("/server-center/ai-spaces/{}", f.news), json!({"mode": "human"})).await;
+    assert_ne!(posts("news").await.0, StatusCode::OK);
+}
+
 // ---- Every other way to add or change content (22 December 2026) ----
 
 /// `server`, with guest access saved as open so a guest account can act.
@@ -999,16 +1240,4 @@ async fn a_timeout_still_stops_staff_in_an_announcement_channel() {
     let (status, body) = request(&app, Method::POST, &path, &bearer(f.moderator), None, page).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.to_string().contains("timed out"), "{body}");
-}
-
-/// The announcement step never reads the bot list while a bot's own request
-/// holds it (564a1ad and 2edcfc5 built this; this keeps it).
-#[test]
-fn a_held_bot_credential_answers_the_announcement_step_without_a_rank_read() {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/channel_access.rs")).unwrap();
-    let body = source.split("async fn announcement_poster(").nth(1).unwrap().split("\n}\n").next().unwrap();
-    let shortcut = body.find("if holds_bot_credential").expect("the shortcut is gone");
-    assert!(shortcut < body.find("staff_rank(").unwrap());
-    let body = source.split("pub async fn require_contribution(").nth(1).expect("require_contribution");
-    assert!(body.split("\n}\n").next().unwrap().contains("caller_is_bot, channel.channel_kind"));
 }

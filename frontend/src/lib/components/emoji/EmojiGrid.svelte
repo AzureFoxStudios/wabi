@@ -1,81 +1,180 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, tick, type Snippet } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import type { Emoji } from '$lib/socket';
+	import type { Emoji } from '$lib/socket-types';
+	import { consumeKey } from '$lib/suggestions/navigation';
+	import { gridKey, gridSections, gridRow, verticalCell, visibleGrid, type GridGroup } from '$lib/suggestions/grid';
+	import { bundledSticker } from '$lib/stickers/catalog';
 	import EmptyState from '../ui/EmptyState.svelte';
 	import Icon from '../ui/Icon.svelte';
+	import EmojiPicture from './EmojiPicture.svelte';
 
-	const dispatch = createEventDispatcher<{
-		select: { emoji: Emoji };
-		favorite: { emoji: Emoji };
-	}>();
+	interface Props {
+		emojis: Emoji[];
+		groups?: GridGroup[];
+		groupTools?: Snippet<[string]>;
+		onsection?: (id: string) => void;
+		stickerMode?: boolean;
+		favoriteIds?: string[];
+		editFavorites?: boolean;
+		emptyTitle?: string;
+		emptyHint?: string;
+		search?: HTMLInputElement;
+	}
+	let { emojis, groups = [], groupTools, onsection, stickerMode = false, favoriteIds = [], editFavorites = false, emptyTitle = '', emptyHint = '', search }: Props = $props();
+	const dispatch = createEventDispatcher<{ select: { emoji: Emoji }; favorite: { emoji: Emoji } }>();
+	const id = $props.id();
+	let grid: HTMLDivElement;
+	let width = $state(0);
+	let height = $state(0);
+	let scroll = $state(0);
+	let selected = $state(-1);
+	let hovered = $state(-1);
+	let focused = $state(-1);
+	const gap = $derived(stickerMode ? 4 : 2);
+	const pitch = $derived(stickerMode ? 146 : 50);
+	const columns = $derived(Math.max(1, Math.floor((width - 20 + gap) / ((stickerMode ? 104 : 48) + gap))));
+	const sections = $derived(gridSections(groups, emojis.length, columns));
+	const windowed = $derived(visibleGrid(sections, columns, pitch, scroll, height));
+	const visible = $derived(windowed.entries);
+	const inWindow = $derived(visible.some(cell => !cell.header && cell.at === selected));
+	const tabIndex = $derived(inWindow ? selected : visible.find(cell => !cell.header)?.at);
+	const activeSection = $derived(sections.find(s => scroll < s.bottom * pitch - 1)?.id ?? '');
+	$effect(() => { if (activeSection) onsection?.(activeSection); });
 
-	export let emojis: Emoji[] = [];
-	export let stickerMode = false;
-	export let favoriteIds: string[] = [];
-	export let emptyTitle = '';
-	export let emptyHint = '';
-
-	const PAGE_SIZE = 96;
-	let renderLimit = PAGE_SIZE;
-
-	$: visibleEmojis = emojis.slice(0, renderLimit);
-	$: renderLimit = Math.min(Math.max(PAGE_SIZE, renderLimit), emojis.length || PAGE_SIZE);
-
-	function labelFor(emoji: Emoji): string {
-		return emoji.displayName?.trim() || emoji.name.replace(/[_-]+/g, ' ');
+	function focusCell(index: number) {
+		void tick().then(() => grid?.querySelector<HTMLButtonElement>('[data-index="' + index + '"]')?.focus({ preventScroll: true }));
+	}
+	export function jump(id: string, keyboard = false) {
+		const section = sections.find(s => s.id === id);
+		if (!section || !grid) return;
+		selected = section.first;
+		grid.scrollTop = section.top * pitch;
+		scroll = grid.scrollTop;
+		if (keyboard) focusCell(selected);
 	}
 
-	function handleScroll(event: Event) {
-		const target = event.currentTarget as HTMLElement;
-		const nearBottom = target.scrollTop + target.clientHeight >= target.scrollHeight - 180;
-		if (nearBottom && renderLimit < emojis.length) {
-			renderLimit = Math.min(emojis.length, renderLimit + PAGE_SIZE);
+	const stars = $derived(new Set(favoriteIds));
+
+	// Creating or removing the favorites section must not move the emoji
+	// currently under the pointer to a different row.
+	async function favorite(emoji: Emoji, id: string) {
+		const top = sections.find(section => section.id === id)?.top;
+		const start = scroll;
+		dispatch('favorite', { emoji });
+		if (!id || id === 'favorites' || top === undefined) return;
+		await tick();
+		const next = sections.find(section => section.id === id)?.top;
+		if (grid && next !== undefined && next !== top) {
+			grid.scrollTop = start + (next - top) * pitch;
+			scroll = grid.scrollTop;
 		}
 	}
 
-	export function resetPagination() {
-		renderLimit = PAGE_SIZE;
+	function choose(index: number) {
+		const emoji = emojis[index];
+		if (!emoji) return;
+		if (editFavorites) {
+			const group = sections.find(section => index >= section.first && index < section.first + section.count);
+			void favorite(emoji, group?.id ?? '');
+		} else dispatch('select', { emoji });
 	}
+
+	export function resetPagination() {
+		hovered = focused = selected = -1;
+		scroll = 0;
+		if (grid) grid.scrollTop = 0;
+	}
+
+	export function handleKey(event: KeyboardEvent, cell = -1) {
+		const editing = event.target === search;
+		const current = editing ? selected : cell;
+		const action = gridKey(event, emojis.length, current, columns, editing);
+		if (action === 'close') return;
+		if (editing && search?.value.trim() && current < 0 && event.key === 'Enter' &&
+			!event.isComposing && !event.defaultPrevented && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
+			!event.altKey && event.keyCode !== 229 && emojis.length) {
+			consumeKey(event);
+			choose(0);
+		} else if (action === 'accept' && emojis[current]) {
+			consumeKey(event);
+			choose(current);
+		} else if (action && typeof action === 'object') {
+			consumeKey(event);
+			selected = groups.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+				? verticalCell(sections, current, columns, event.key === 'ArrowUp' ? -1 : 1)
+				: action.move;
+			const top = gridRow(sections, selected, columns) * pitch;
+			if (top < grid.scrollTop) grid.scrollTop = top;
+			if (top + pitch + 16 > grid.scrollTop + height) grid.scrollTop = top + pitch + 16 - height;
+			scroll = grid.scrollTop;
+			if (!editing) focusCell(selected);
+		}
+	}
+
+	$effect(() => {
+		const field = search;
+		if (!field) return;
+		field.setAttribute('aria-controls', id);
+		if (inWindow) field.setAttribute('aria-activedescendant', id + '-' + selected);
+		else field.removeAttribute('aria-activedescendant');
+		return () => {
+			field.removeAttribute('aria-controls');
+			field.removeAttribute('aria-activedescendant');
+		};
+	});
 </script>
 
-<div class="emoji-grid" class:sticker-grid={stickerMode} on:scroll={handleScroll}>
-	{#if emojis.length === 0}
-		<div class="emoji-empty"><EmptyState icon="smile" as="p" title={emptyTitle} text={emptyHint} /></div>
-	{:else}
-		{#each visibleEmojis as emoji (emoji.id)}
-			{@const name = labelFor(emoji)}
-			{@const starred = favoriteIds.includes(emoji.id)}
-			<div class="emoji-cell">
-				<button
-					type="button"
-					class="emoji-btn"
-					on:click={() => dispatch('select', { emoji })}
-					title={`${name}${emoji.artist ? ` · ${emoji.artist}` : ''}`}
-					aria-label={$_(stickerMode ? 'emoji_ui.send_sticker' : 'emoji_ui.use_emoji', { values: { name } })}
-				>
-					<img src={shownUrl(emoji.url)} alt="" loading="lazy" decoding="async" />
-					{#if stickerMode}<span>{name}</span>{/if}
-				</button>
-				<button
-					type="button"
-					class="favorite-btn"
-					aria-pressed={starred}
-					on:click|stopPropagation={() => dispatch('favorite', { emoji })}
-					aria-label={$_('emoji_ui.favorite_toggle', { values: { name } })}
-					title={$_(starred ? 'emoji_ui.unfavorite' : 'emoji_ui.favorite')}
-				>
-					<Icon name="star" size={12} />
-				</button>
+<div {id} class="emoji-grid" class:sticker-grid={stickerMode} bind:this={grid} bind:clientWidth={width} bind:clientHeight={height}
+	onscroll={() => { scroll = grid.scrollTop; }}
+	style:grid-template-columns={'repeat(' + columns + ', minmax(0, 1fr))'} style:gap={gap + 'px'}>
+	{#if windowed.before}<div class="spacer" style:height={windowed.before - gap + 'px'}></div>{/if}
+	{#each visible as cell (cell.key)}
+		{@const at = cell.at}
+		{#if cell.header}
+			<div class="group-heading" data-section={cell.section.id} style:height={pitch - gap + 'px'}>
+				<h3>{cell.section.label}</h3>
+				{@render groupTools?.(cell.section.id)}
 			</div>
-		{/each}
-		{#if renderLimit < emojis.length}
-			<button class="w-btn w-btn--quiet emoji-load-more" type="button" on:click={() => (renderLimit = Math.min(emojis.length, renderLimit + PAGE_SIZE))}>
-				{$_('emoji_picker.load_more', { values: { remaining: (emojis.length - renderLimit).toLocaleString() } })}
+		{:else}
+		{@const emoji = emojis[at]}
+		{@const name = emoji.displayName?.trim() || emoji.name.replace(/[_-]+/g, ' ')}
+		{@const starred = stars.has(emoji.id)}
+		{@const sound = stickerMode && bundledSticker(emoji.name, emoji.url)?.track}
+		<div class="emoji-cell" style:height={pitch - gap + 'px'}>
+			<button type="button" class="emoji-btn" class:active={selected === at} data-index={at} id={id + '-' + at}
+				tabindex={at === tabIndex ? 0 : -1}
+				onclick={() => choose(at)} onkeydown={event => handleKey(event, at)}
+				onpointerenter={event => { if (stickerMode && event.pointerType === 'mouse') hovered = at; }}
+				onpointerleave={() => hovered = -1}
+				onfocus={() => { if (stickerMode) focused = at; }} onblur={() => focused = -1}
+				aria-pressed={editFavorites ? starred : undefined}
+				title={name + (emoji.artist ? ' · ' + emoji.artist : '')}
+				aria-label={$_(editFavorites ? 'emoji_ui.favorite_toggle' : stickerMode ? 'emoji_ui.send_sticker' : 'emoji_ui.use_emoji', { values: { name } })}>
+				<EmojiPicture {emoji} previewing={stickerMode && (hovered >= 0 ? hovered : focused) === at} />
+				{#if editFavorites || (starred && !stickerMode)}
+					<span class="mark" class:starred class:editing={editFavorites}><Icon name="star" size={12} /></span>
+				{/if}
+				{#if stickerMode}
+					<span class="name">{name}</span>
+					{#if sound}<span class="sound"><Icon name="speaker" size={13} /></span>{/if}
+				{/if}
 			</button>
+			{#if !editFavorites}
+			<button type="button" class="favorite-btn" aria-pressed={starred}
+				tabindex={at === tabIndex ? 0 : -1}
+				onclick={event => { event.stopPropagation(); void favorite(emoji, cell.section.id); }}
+				aria-label={$_('emoji_ui.favorite_toggle', { values: { name } })}
+				title={$_(starred ? 'emoji_ui.unfavorite' : 'emoji_ui.favorite')}>
+				<Icon name="star" size={stickerMode ? 15 : 12} />
+			</button>
+			{/if}
+		</div>
 		{/if}
-	{/if}
+	{:else}
+		<div class="emoji-empty"><EmptyState icon="smile" as="p" title={emptyTitle} text={emptyHint} /></div>
+	{/each}
+	{#if windowed.after}<div class="spacer" style:height={windowed.after - gap + 'px'}></div>{/if}
 </div>
 
 <style>
@@ -84,31 +183,31 @@
 		min-width: 0;
 		min-height: 0;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
 		align-content: start;
-		gap: 2px;
+		box-sizing: border-box;
 		padding: 8px 10px 12px;
 		overflow: hidden auto;
+		overflow-anchor: none;
 		overscroll-behavior: contain;
 	}
-	.sticker-grid {
-		grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-		gap: 4px;
+	.spacer, .group-heading { grid-column: 1 / -1; }
+	h3 { margin: 0; font: inherit; }
+	.group-heading {
+		margin: 0;
+		padding: 0 6px;
+		display: flex;
+		align-items: center;
+		color: var(--w-mute);
+		font: var(--w-t-label);
 	}
-
-	.emoji-cell {
-		position: relative;
-		min-width: 0;
-	}
-
+	.emoji-cell { position: relative; min-width: 0; }
 	.emoji-btn {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 6px;
 		width: 100%;
-		height: 44px;
+		height: 100%;
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius-md);
@@ -116,85 +215,42 @@
 		color: var(--w-mute);
 		font: var(--w-t-caption);
 		cursor: pointer;
-		transition: background-color var(--w-dur-1) var(--w-ease);
 	}
-	.emoji-btn:hover {
-		background: var(--w-raise);
-		color: var(--w-text);
-	}
-	.emoji-btn:focus-visible,
-	.favorite-btn:focus-visible {
-		outline: 2px solid var(--w-accent);
-		outline-offset: -2px;
-	}
-	.emoji-btn img {
-		width: 28px;
-		height: 28px;
-		object-fit: contain;
-	}
-	.sticker-grid .emoji-btn {
-		height: 100px;
-		padding: 0 6px;
-	}
-	.sticker-grid .emoji-btn img {
-		width: 60px;
-		height: 60px;
-	}
-	.emoji-btn span {
-		width: 100%;
-		overflow: hidden;
-		text-align: center;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
+	.emoji-btn:is(:hover, .active) { background: var(--w-raise); color: var(--w-text); }
+	button:focus-visible, .emoji-btn.active { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.sticker-grid .emoji-btn { --picture-size: 98px; padding: 4px; gap: 7px; }
+	.name { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; }
+	.sound { position: absolute; top: 3px; left: 3px; color: var(--w-mute); }
 	.favorite-btn {
 		position: absolute;
 		top: 0;
 		right: 0;
 		display: grid;
 		place-items: center;
-		width: 18px;
-		height: 18px;
+		width: 20px;
+		height: 20px;
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: none;
-		color: var(--w-faint);
+		color: var(--w-mute);
 		opacity: 0;
 		cursor: pointer;
-		transition:
-			color var(--w-dur-1) var(--w-ease),
-			opacity var(--w-dur-1) var(--w-ease);
 	}
-	.emoji-cell:is(:hover, :focus-within) .favorite-btn,
-	.favorite-btn[aria-pressed='true'] {
-		opacity: 1;
-	}
-	.favorite-btn:hover {
-		color: var(--w-text);
-	}
-	.favorite-btn[aria-pressed='true'] {
-		color: var(--w-sig);
-	}
-	.favorite-btn[aria-pressed='true'] :global(path) {
-		fill: currentColor;
-	}
-
-	.emoji-empty {
-		grid-column: 1 / -1;
-		padding: 24px 8px;
-	}
-
-	.emoji-load-more {
-		grid-column: 1 / -1;
-		justify-self: center;
-		margin-top: 8px;
-	}
-
-	@media (hover: none) {
-		.favorite-btn {
-			opacity: 1;
-		}
+	.sticker-grid .favorite-btn { width: 26px; height: 26px; }
+	.emoji-cell:is(:hover, :focus-within) .favorite-btn, .favorite-btn[aria-pressed='true'] { opacity: 1; }
+	.favorite-btn:hover { color: var(--w-text); background: var(--w-raise); }
+	.favorite-btn[aria-pressed='true'] { color: var(--w-sig); }
+	.favorite-btn[aria-pressed='true'] :global(path) { fill: currentColor; }
+	.emoji-empty { grid-column: 1 / -1; padding: 18px 8px; }
+	.mark { position: absolute; top: 2px; right: 2px; display: none; }
+	.mark.editing { display: block; }
+	.mark.starred { color: var(--w-sig); }
+	.mark.starred :global(path) { fill: currentColor; }
+	@media (pointer: coarse), (max-width: 599px) {
+		.mark { display: block; }
+		.emoji-grid:not(.sticker-grid) .favorite-btn { display: none; }
+		.favorite-btn { opacity: 1; }
+		.sticker-grid .favorite-btn { width: 44px; height: 44px; place-items: start end; padding: 6px; }
 	}
 </style>

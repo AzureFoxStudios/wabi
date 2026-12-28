@@ -1,0 +1,93 @@
+/* Grunge: torn flyers and label tape on a basement wall. Paints: 1 mustard, 2 rust, 3 old paper, 4 black ink, 5 olive. */
+:root[data-char='grunge'],
+.w-wears[data-char='grunge'] {
+	--w-serif: 'Anton', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+	--w-mono: 'Special Elite', 'Courier New', monospace;
+
+	--k-scene: var(--k-4) url('./art/grunge.webp') center / cover no-repeat;
+	--k-row: url('./art/brush.svg') center / 100% 100% no-repeat;
+	--k-key: color-mix(in srgb, var(--w-sink) 70%, transparent);
+	--k-main: var(--k-1);
+	--k-main-text: var(--k-4);
+	--k-chip: linear-gradient(90deg, var(--k-3), color-mix(in srgb, var(--k-3) 86%, var(--k-1)) 40%, var(--k-3));
+	--k-chip-edge: 0 0 0 0 transparent;
+	--k-avatar-edge: 0 0 0 3px var(--k-3), 3px 4px 0 3px color-mix(in srgb, var(--w-sink) 80%, transparent);
+	/* mustard on rust paint is hard to read, so the mark is paper white too */
+	--k-row-mark: var(--w-text);
+	--k-chip-text: var(--k-4);
+	--k-chip-quiet: var(--k-4);
+	--k-tape-text: var(--w-text);
+}
+:root[data-char='grunge'] body {
+	--w-line: color-mix(in srgb, var(--k-3) 24%, transparent);
+}
+
+/* The stage is a sheet torn off along its left side. */
+@media (min-width: 769px) {
+	:root[data-char='grunge'] .app-container .main-content::before {
+		inset: 0 auto 0 -1px;
+		width: 14px;
+		height: auto;
+		background: url('./art/torn.svg') 0 0 / 14px 300px repeat-y;
+		pointer-events: none;
+	}
+}
+
+/* Poster type with the ink worn thin. The mask scuffs any script, Thai included; the second layer keeps
+   more than half the ink in the worst spots, so a name never loses a letter. */
+:root[data-char='grunge'] :is(.stage-a__title, .stream-start__title, .channel-sidebar .server-name, .w-panel__name) {
+	-webkit-mask: url('./art/grit.webp') 0 0 / 512px 256px, linear-gradient(0deg, color-mix(in srgb, currentcolor 58%, transparent) 0 100%);
+	mask: url('./art/grit.webp') 0 0 / 512px 256px, linear-gradient(0deg, color-mix(in srgb, currentcolor 58%, transparent) 0 100%);
+	letter-spacing: 0.035em;
+	text-transform: uppercase;
+}
+
+/* Section names are punched on label tape. */
+:root[data-char='grunge'] :is(.w-kicker, .people-head > :first-child) {
+	width: fit-content;
+	padding: 3px 8px 1px;
+	border-radius: 1px;
+	background: linear-gradient(180deg, color-mix(in srgb, var(--k-2) 86%, var(--k-3)), var(--k-2) 22%, color-mix(in srgb, var(--k-2) 82%, var(--k-4)));
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--w-sink) 80%, transparent);
+	color: var(--k-tape-text);
+}
+
+/* Dates are written on masking tape, stuck on by hand. */
+:root[data-char='grunge'] .messages-pane .stream-day__label {
+	padding: 4px 20px 3px;
+	font-family: var(--w-mono);
+	clip-path: polygon(0 6%, 1.5% 22%, 0 38%, 2% 52%, 0.5% 70%, 2% 84%, 0 100%, 99% 97%, 98% 82%, 100% 66%, 98.5% 48%, 100% 30%, 98% 16%, 100% 0);
+	rotate: -1.1deg;
+}
+
+/* Pictures are snapshots, none of them quite straight. */
+:root[data-char='grunge'] .messages-pane .message:nth-child(3n) .message-avatar {
+	rotate: -3deg;
+}
+:root[data-char='grunge'] .messages-pane .message:nth-child(3n + 1) .message-avatar {
+	rotate: 2.4deg;
+}
+
+/* The composer is a card held down by two bits of tape. */
+:root[data-char='grunge'] .composer .composer__field::before,
+:root[data-char='grunge'] .composer .composer__field::after {
+	content: '';
+	position: absolute;
+	top: -8px;
+	width: 46px;
+	height: 15px;
+	background: color-mix(in srgb, var(--k-3) 62%, transparent);
+	rotate: -7deg;
+	pointer-events: none;
+}
+:root[data-char='grunge'] .composer .composer__field::before {
+	left: -16px;
+	rotate: -34deg;
+}
+:root[data-char='grunge'] .composer .composer__field::after {
+	right: -16px;
+	rotate: 34deg;
+}
+:root[data-char='grunge'] .settings-nav__kicker {
+	margin-bottom: 5px;
+}

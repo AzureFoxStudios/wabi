@@ -1,0 +1,22 @@
+/* Daylight: paper on a table in the late morning. Paints: 1 sun, 2 sand, 3 umber, 4 burnt amber, 5 ink. */
+:root[data-char='light'],
+.w-wears[data-char='light'] {
+	--w-serif: 'Wabi Ellipsis', 'Shippori Mincho', 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
+
+	--k-scene: var(--k-1) url('./art/light.webp') center / cover no-repeat;
+	/* the row you are in is a slip of paper lying on the page */
+	--k-row: var(--w-sink);
+	--k-row-edge: 0 1px 1px color-mix(in srgb, var(--k-3) 22%, transparent), 0 3px 7px color-mix(in srgb, var(--k-3) 14%, transparent);
+	--k-key: var(--w-sink);
+	--k-key-edge: 0 1px 2px color-mix(in srgb, var(--k-3) 24%, transparent);
+	--k-chip: var(--w-sink);
+	--k-chip-edge: 0 1px 1px color-mix(in srgb, var(--k-3) 24%, transparent), 0 4px 10px color-mix(in srgb, var(--k-3) 18%, transparent);
+	--k-avatar-edge: 0 0 0 2.5px var(--w-sink), 0 3px 9px 2px color-mix(in srgb, var(--k-3) 34%, transparent);
+	--k-row-mark: var(--k-4);
+}
+:root[data-char='light'] .composer .composer__field {
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--k-3) 18%, transparent), 0 8px 22px color-mix(in srgb, var(--k-3) 11%, transparent);
+}
+:root[data-char='light'] .composer .composer__field:focus-within {
+	box-shadow: var(--w-ring), 0 14px 34px color-mix(in srgb, var(--k-3) 24%, transparent);
+}

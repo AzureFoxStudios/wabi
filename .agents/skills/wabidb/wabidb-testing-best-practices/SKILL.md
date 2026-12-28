@@ -55,7 +55,7 @@ cargo bench -p wabidb -- projection_read
 | Test Type | Key Files | Commands | Purpose |
 |-----------|-----------|----------|---------|
 | Unit | `src/**/mod.rs` | `cargo test` | Validate individual components |
-| Property | `src/tests/property_tests.rs` | `cargo test --features test-harness -p wabidb -- property_tests` | Property-based validation (16 tests) |
+| Property | `src/tests/property_tests.rs` | `cargo test --features test-harness -p wabidb -- property_tests` | Property-based validation of the hand-written formats |
 | Integration | `src/tests/replay_test.rs` | `cargo test --features test-harness -p wabidb -- replay_test` | End-to-end workflow validation |
 | Crash | `src/tests/crash_tests.rs` | `cargo test --features test-harness -p wabidb -- crash_tests` | Power-loss recovery validation |
 | Fuzz | `src/fuzz/mod.rs` | `cargo test --features test-harness -p wabidb -- fuzz` | Input validation and robustness (4 targets) |
@@ -77,11 +77,11 @@ cargo bench -p wabidb -- projection_read
 **Example Test Structure**:
 ```rust
 #[test]
-fn record_round_trip_minimal() {
-    let header = RecordHeader::new(RecordKind::Event, 0, [0u8; 16], 0, 0);
-    let bytes = header.encode();
-    let decoded = RecordHeader::decode(&bytes).unwrap();
-    assert_eq!(header, decoded);
+fn header_crc_mismatch_rejected() {
+    let mut bytes = sample_header().encode();
+    bytes[12] ^= 0x01; // flip a bit in commit_seq
+    let err = RecordHeader::decode(&bytes).unwrap_err();
+    assert!(err.to_string().contains("header CRC mismatch"), "got {err}");
 }
 ```
 
@@ -93,41 +93,12 @@ Each projection with soft-delete (`is_deleted`) has a 3-test pattern:
 
 ### 2. Property-Based Testing (Proptest)
 
-WabiDB uses `proptest = "1"` for property-based testing. All 16 property tests are in `src/tests/property_tests.rs`.
+WabiDB uses `proptest = "1"` for the two formats it encodes by hand, in `src/tests/property_tests.rs`:
 
-**Existing Tests** (2):
 - `record_encode_decode_round_trip` — RecordHeader encode/decode with generated commit_seq, payload_len, hashes
 - `commit_index_encode_decode_round_trip` — CommitIndexEntry encode/decode with generated fields
 
-**Projection Record Round-Trips** (5):
-- `message_record_postcard_round_trip` — MessageRecord postcard encode/decode
-- `wiki_page_record_postcard_round_trip` — WikiPageRecord postcard encode/decode
-- `forum_post_record_postcard_round_trip` — ForumPostRecord postcard encode/decode
-- `incident_record_postcard_round_trip` — IncidentRecord postcard encode/decode
-- `user_record_postcard_round_trip` — UserRecord postcard encode/decode
-
-**Key Encoding Injectivity** (3):
-- `wiki_key_encode_decode_injective` — wiki encode_key determinism and collision resistance
-- `forum_key_encode_decode_injective` — forum 3-part encode_key determinism
-- `incident_key_encode_decode_injective` — incident encode_key determinism
-
-**Domain Type JSON Round-Trips** (3):
-- `wiki_page_json_round_trip` — WikiPage serde_json round-trip
-- `forum_post_json_round_trip` — ForumPost serde_json round-trip
-- `incident_json_round_trip` — Incident serde_json round-trip
-
-**Strategy Patterns**:
-```rust
-fn short_string() -> impl Strategy<Value = String> {
-    "[a-zA-Z0-9_/.-]{0,64}"
-}
-
-fn projection_round_trip<T: Serialize + DeserializeOwned + Debug + PartialEq>(record: &T) {
-    let encoded = postcard::to_allocvec(record).expect("encode");
-    let decoded: T = postcard::from_bytes(&encoded).expect("decode");
-    assert_eq!(*record, decoded);
-}
-```
+**No round-trip tests for postcard or JSON records.** Encoding and decoding a derived type tests the library. It stays green when a field is added, removed or moved, which is what makes stored data unreadable. Add golden bytes to `src/tests/golden_records.rs` instead: what an older version wrote must still decode to the same record.
 
 ### 3. Integration Testing
 

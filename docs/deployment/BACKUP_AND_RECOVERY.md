@@ -217,6 +217,15 @@ In `main` since 24 December 2026.
 - `member_ai_placement` in `admin_policies.json`: may members let their own AI into rooms. Nothing saved means yes, unreadable means no. An older version ignores it.
 - The bot log (`bot_audit.jsonl`) has more lines and three more fields (`targetKind`, `targetId`, `via`). An older version reads them.
 
+## Labels and awards of forums
+
+On a branch, not in `main` yet. `forum_extras.json` in the data directory holds the labels staff set for each forum, and the awards people gave: which post, who gave it, who got it, when, and the reason in their words. Scores are not in it; they are counted from the posts and votes in the database.
+
+- **Missing:** every forum is without set labels, and nobody has given an award. Labels that threads carry are in the database and stay. People can give the awards they earned once more.
+- **Cannot be read:** the server starts and forums work, without set labels and awards. Neither can be changed, and Wabi never writes over the file. Put a backup back and restart. To begin anew, stop the server and move the file away.
+- **An older copy** brings back awards staff took off since, and gives people back the ones they gave since.
+- **Going back to an older version:** it ignores the file and leaves it in place. Threads keep their labels: the first is the category there, the others are tags.
+
 ## Deleting channels, and look-alike names
 
 In `main` since 24 December 2026. The same `admin_policies.json` holds two more settings that only the owner changes:
@@ -294,6 +303,10 @@ If Wabi reports that encryption state cannot be read, preserve the damaged file 
 The follow-up Shared notes feature writes `conversation_notes.json` beside the WabiDB data, outside WabiDB's event log. Preserve it with the **stopped** Authority data-directory backup, including when restoring to another machine. A WabiDB-only export cannot recover these notes. Personal browser Notes are separate and require their own client-side backup.
 
 The sidecar holds readable note text for server-readable rooms and signed ciphertext envelopes for experimental encrypted rooms. Treat it and its backups as sensitive. A missing sidecar means no saved shared notes; an unreadable or damaged sidecar is preserved and note operations fail closed rather than silently replacing it. If recovery is needed, keep the damaged file for diagnosis and restore `conversation_notes.json` from a matching stopped backup with the corresponding WabiDB and `e2ee_state.json` state. Recipients still need their client-owned keys to decrypt encrypted notes. Removing a note or room from the live server does not erase earlier backups.
+
+## An unfinished community set-up
+
+On the branch `claude/community-blueprints` only. `community_setup.json` holds the plan of a set-up while it is built. Keep it with the matching database. Rooms that were made and not opened yet are closed to everybody, also after a restore; Admin › Channels offers to go on or to take them back. An older server does not know that they are closed, and does not start when the server has more than 16 listed roles: finish or take back a set-up, and use the backup from before the update, before you go back to an older version.
 
 ## Choices about private chats
 

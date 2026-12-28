@@ -3692,7 +3692,7 @@ async fn album_item_media_metadata_survives_rest_write_and_restart() {
     let config = state.config.clone();
     drop(app);
     drop(state);
-    let reopened = AppState::new(config).await.unwrap();
+    let reopened = reopen_server(config).await;
     let items = reopened.wdb.list_items(&album).await.unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].size, Some(1234));

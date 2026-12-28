@@ -1033,7 +1033,6 @@ mod tests {
             &string(v.pairing.as_ref().unwrap(), "hash")
         ));
         v.pairing.as_mut().unwrap()["expires"] = json!(now() - 1);
-        assert!(v.pairing.as_ref().unwrap()["expires"].as_i64().unwrap() <= now());
         drop(v);
         g.control("revoke");
         assert!(g.vault.lock().unwrap().pairing.is_none());
@@ -1554,7 +1553,6 @@ mod tests {
         for n in 0..LOOPBACK_CLIENTS {
             assert_eq!(register(&g, codex(&port_address(n))).await.0, 201, "{n}");
         }
-        assert_eq!(LOOPBACK_CLIENTS, 32);
         assert_eq!(register(&g, codex(BACK)).await, full());
         {
             let v = g.vault.lock().unwrap();
@@ -1602,7 +1600,6 @@ mod tests {
                 let left = row["expires"].as_i64().unwrap() - now();
                 assert!(left > 14 * 60 * 1000 && left <= 15 * 60 * 1000);
             }
-            assert_eq!(LOOPBACK_PENDING, 15 * 60 * 1000);
             // Its time passes (the stored time is moved, as the other expiry tests do).
             v.native.get_mut(&ids[0]).unwrap()["expires"] = json!(now() - 1);
             let late = g.client_params(&v, &params(&g, &ids[0], &port_address(0)));

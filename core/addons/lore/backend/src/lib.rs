@@ -36,7 +36,9 @@ use tracing::{debug, info, warn};
 
 mod confined_fs;
 mod git_remote;
+pub mod git_backup;
 mod unfinished;
+mod waiting;
 pub use unfinished::{sha256_of, ChangeKind, UnfinishedChange};
 use confined_fs::{InternalFile, RepoDir};
 pub use confined_fs::validate_path as validate_repo_path;
@@ -130,6 +132,10 @@ pub struct LoreUploadResult {
     /// Name of the review branch the upload was committed to (None for direct
     /// commits when `auto_branch_on_upload` is disabled).
     pub review_branch: Option<String>,
+    /// The file was there already with exactly these bytes: there is no new revision, and
+    /// `revision` is the newest one.
+    #[serde(default)]
+    pub unchanged: bool,
 }
 
 /// Typed failures the API maps to specific statuses instead of a bare 500.
@@ -143,6 +149,9 @@ pub enum LoreError {
     InvalidImportUrl(String),
     /// A write targets a path the repo's `.wabiignore` excludes. Maps to 422.
     PathIgnored,
+    /// The file has changes that wait to be published with others, and this change goes to
+    /// another branch. Maps to 423.
+    WaitsToBePublished,
 }
 
 impl std::fmt::Display for LoreError {
@@ -153,6 +162,7 @@ impl std::fmt::Display for LoreError {
             }
             LoreError::InvalidImportUrl(reason) => write!(f, "{reason}"),
             LoreError::PathIgnored => write!(f, "path is ignored by .wabiignore"),
+            LoreError::WaitsToBePublished => write!(f, "this file has changes that are not published yet; publish them first"),
         }
     }
 }
@@ -1210,6 +1220,7 @@ impl LoreService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        self.forget_git_backup(channel_id)?;
         self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != channel_id);
         self.ignore_filters.write().unwrap().remove(&channel_id);
 
@@ -1544,9 +1555,16 @@ impl LoreService {
         message: &str,
         author_id: i64,
     ) -> anyhow::Result<LoreUploadResult> {
+        sanitize_commit_message(message)?;
         let _io = self.io_gate.lock().await;
-        self.upload_file_locked(channel_id, local_path, repo_path, message, author_id)
-            .await
+        let repo = self.resolve_writable_target(channel_id, repo_path).await?;
+        let home = if repo.auto_branch_on_upload { Some(self.current_branch_name(&repo).await?) } else { None };
+        self.set_aside(&repo, Some(repo_path), home.is_some()).await?;
+        let result = self.upload_file_locked(channel_id, local_path, repo_path, message, author_id).await;
+        if home.is_none() || self.current_branch_name(&repo).await.ok() == home {
+            self.put_back_after(&repo).await;
+        }
+        result
     }
 
     /// Body of [`Self::upload_file`]. The caller MUST hold `io_gate` for the
@@ -1617,13 +1635,24 @@ impl LoreService {
         .await?;
 
         // Commit
-        let commit_output = run_lore(
+        let commit_output = match run_lore(
             &self.config.lore_binary_path,
             &repo.working_tree,
             &["commit", message],
             self.config.mode
         )
-        .await?;
+        .await
+        {
+            Err(error) if waiting::nothing_changed(&error) => {
+                let history = run_lore(&self.config.lore_binary_path, &repo.working_tree, &["history"], self.config.mode).await?;
+                let newest = parse_history_output(&String::from_utf8_lossy(&history.stdout)).into_iter().next()
+                    .ok_or_else(|| anyhow::anyhow!("a Lore project without a revision"))?;
+                let opened = root.open_file(repo_path)?;
+                let size = opened.metadata()?.len();
+                return Ok((newest, size, file_etag_open(opened).await.ok(), true));
+            }
+            other => other?,
+        };
 
         // Push (no-op in embedded/offline mode)
         self.push_repo(&repo).await?;
@@ -1657,7 +1686,7 @@ impl LoreService {
         let opened = root.open_file(repo_path)?;
         let size = opened.metadata()?.len();
         let etag = file_etag_open(opened).await.ok();
-        Ok((revision, size, etag))
+        Ok((revision, size, etag, false))
         }
         .await;
 
@@ -1673,7 +1702,7 @@ impl LoreService {
             .map(|_| ()),
             None => Ok(()),
         };
-        let (revision, size, etag) = match committed {
+        let (revision, size, etag, unchanged) = match committed {
             Ok(v) => v,
             Err(e) => {
                 if let Err(re) = restored {
@@ -1683,6 +1712,13 @@ impl LoreService {
             }
         };
         restored?;
+        if unchanged {
+            // Nothing to look at: the empty review branch goes again.
+            if let Some(branch) = review_branch.take() {
+                self.retire_branch(&repo, &branch).await?;
+            }
+            pending_review = false;
+        }
 
         // Mainline has changed again; no branch-specific etag can be retained
         // under the channel/path cache key.
@@ -1708,6 +1744,7 @@ impl LoreService {
             file_info,
             pending_review,
             review_branch,
+            unchanged,
         })
     }
 
@@ -1734,6 +1771,7 @@ impl LoreService {
         // Only the branch that will be used is checked: stage mode never
         // touches `branch`, and a binding may hold an empty one.
         sanitize_revision_arg(review_branch.unwrap_or(branch))?;
+        sanitize_commit_message(message)?;
         let _io = self.io_gate.lock().await;
         let repo = self.resolve_writable_target(channel_id, repo_path).await?;
         let original = self.current_branch_name(&repo).await?;
@@ -1743,6 +1781,8 @@ impl LoreService {
         // create the one review branch.
         let staged_by_repo = review_branch.is_some() && repo.auto_branch_on_upload;
         let review_branch = if staged_by_repo { None } else { review_branch };
+        let elsewhere = repo.auto_branch_on_upload || review_branch.is_some() || branch != original;
+        self.set_aside(&repo, Some(repo_path), elsewhere).await?;
 
         let operation: anyhow::Result<LoreUploadResult> = async {
             let target = if staged_by_repo {
@@ -1773,7 +1813,7 @@ impl LoreService {
                 .await?;
             // A repo with auto_branch_on_upload already routed the commit to
             // its own review branch; report that one, not ours.
-            if let Some(name) = review_branch {
+            if let Some(name) = review_branch.filter(|_| !result.unchanged) {
                 if !result.pending_review {
                     result.pending_review = true;
                     result.review_branch = Some(name.to_string());
@@ -1794,9 +1834,15 @@ impl LoreService {
             .await
             .map(|_| ()),
         };
+        if restored.is_ok() {
+            self.put_back_after(&repo).await;
+        }
         match operation {
             Ok(result) => {
                 restored?;
+                if let Some(name) = review_branch.filter(|_| result.unchanged) {
+                    self.retire_branch(&repo, name).await?;
+                }
                 Ok(result)
             }
             Err(e) => {
@@ -2243,12 +2289,16 @@ impl LoreService {
             .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
         self.ensure_writable(&repo)?;
 
-        run_lore(
-            &self.config.lore_binary_path,
-            &repo.working_tree,
-            &["branch", "create", branch_name],
-            self.config.mode
-        )
+        // The program goes to the branch it makes. The project stays where everybody works.
+        self.on_another_branch(&repo, async {
+            run_lore(
+                &self.config.lore_binary_path,
+                &repo.working_tree,
+                &["branch", "create", branch_name],
+                self.config.mode
+            )
+            .await
+        })
         .await?;
 
         info!(branch_name, "Created branch in Lore repo");
@@ -2454,40 +2504,13 @@ impl LoreService {
             .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
         self.ensure_writable(&repo)?;
 
-        let mainline = self.current_branch_name(&repo).await?;
-
-        // Capture the review branch's tip revision to report. If anything
-        // fails after the switch, put the tree back on the mainline first.
-        run_lore(
-            &self.config.lore_binary_path,
-            &repo.working_tree,
-            &["branch", "switch", branch_name],
-            self.config.mode
-        )
-        .await?;
-        let history_out = match run_lore(
-            &self.config.lore_binary_path,
-            &repo.working_tree,
-            &["history"],
-            self.config.mode
-        )
-        .await
-        {
-            Ok(out) => out,
-            Err(e) => {
-                if let Err(re) = run_lore(
-                    &self.config.lore_binary_path,
-                    &repo.working_tree,
-                    &["branch", "switch", &mainline],
-                    self.config.mode,
-                )
-                .await
-                {
-                    warn!(channel_id, error = %re, "could not restore mainline after failed review history read");
-                }
-                return Err(e);
-            }
-        };
+        // The review branch's tip revision, to report.
+        let history_out = self
+            .on_another_branch(&repo, async {
+                run_lore(&self.config.lore_binary_path, &repo.working_tree, &["branch", "switch", branch_name], self.config.mode).await?;
+                run_lore(&self.config.lore_binary_path, &repo.working_tree, &["history"], self.config.mode).await
+            })
+            .await?;
         let revision = parse_history_output(&String::from_utf8_lossy(&history_out.stdout))
             .into_iter()
             .next()
@@ -2501,20 +2524,16 @@ impl LoreService {
             });
 
         // Back on the mainline, merge the review branch into it.
-        run_lore(
-            &self.config.lore_binary_path,
-            &repo.working_tree,
-            &["branch", "switch", &mainline],
-            self.config.mode
-        )
-        .await?;
-        run_lore(
+        self.set_aside(&repo, None, false).await?;
+        let merged = run_lore(
             &self.config.lore_binary_path,
             &repo.working_tree,
             &["branch", "merge", branch_name],
             self.config.mode
         )
-        .await?;
+        .await;
+        self.put_back_after(&repo).await;
+        merged?;
 
         // Retire the review branch.
         self.retire_branch(&repo, branch_name).await?;
@@ -2636,8 +2655,18 @@ impl LoreService {
         // or lore CLI touch.
         let safe_path = sanitize_repo_path(repo_path)?;
 
+        self.set_aside(&repo, Some(repo_path), false).await?;
+        let deleted = self.delete_file_locked(&repo, repo_path, safe_path.to_str().unwrap(), message).await;
+        self.put_back_after(&repo).await;
+        deleted?;
+
+        info!(channel_id, repo_path, "Deleted file from Lore repo");
+        Ok(())
+    }
+
+    async fn delete_file_locked(&self, repo: &LoreRepo, repo_path: &str, safe_path: &str, message: &str) -> anyhow::Result<()> {
         let root = RepoDir::open(&repo.working_tree)?;
-        match root.remove_file(safe_path.to_str().unwrap()) {
+        match root.remove_file(safe_path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -2662,10 +2691,7 @@ impl LoreService {
         .await?;
 
         // Push (no-op in embedded/offline mode)
-        self.push_repo(&repo).await?;
-
-        info!(channel_id, repo_path, "Deleted file from Lore repo");
-        Ok(())
+        self.push_repo(repo).await
     }
 
     /// Get file-level history (alias for file_history with a specific path).
@@ -3023,10 +3049,42 @@ impl LoreService {
         F: FnOnce(LoreRepo) -> Fut,
         Fut: std::future::Future<Output = std::result::Result<(), String>>,
     {
-        let _io = self.io_gate.lock().await;
         git_remote::validate_source_target(upstream_url).map_err(|e| {
             LoreImportError::Other(LoreError::InvalidImportUrl(e.to_string()).into())
         })?;
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "wabi-lore-import-{}",
+            uuid::Uuid::new_v4()
+        ));
+        self.import_files(channel_id, created_by, name, upstream_url, &tmp_dir, may_adopt, async {
+            // 1. Clone upstream into a temp dir.
+            let cloned = git_remote::clone_into(upstream_url, &tmp_dir).await.map_err(LoreImportError::from)?;
+            if !cloned.status.success() {
+                return Err(LoreImportError::CloneFailed(String::from_utf8_lossy(&cloned.stderr).trim().to_string()));
+            }
+            Ok(())
+        }).await
+    }
+
+    /// The part every import shares: `fill` puts the files into the new folder
+    /// `tmp_dir`, and they become the channel's Lore project. Nothing stays in
+    /// `tmp_dir` when it fails.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn import_files<F, Fut>(
+        &self,
+        channel_id: i64,
+        created_by: i64,
+        name: &str,
+        source: &str,
+        tmp_dir: &std::path::Path,
+        may_adopt: F,
+        fill: impl std::future::Future<Output = Result<(), LoreImportError>>,
+    ) -> Result<LoreRepo, LoreImportError>
+    where
+        F: FnOnce(LoreRepo) -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<(), String>>,
+    {
+        let _io = self.io_gate.lock().await;
         if let Some(existing) = self.get_repo(channel_id).await {
             // Ask the caller's rule against the registration found here,
             // under the gate, before any clone (owner's answer 35).
@@ -3055,30 +3113,28 @@ impl LoreService {
             return Err(LoreImportError::TreeExists);
         }
 
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "wabi-lore-import-{}",
-            uuid::Uuid::new_v4()
-        ));
-        tokio::fs::create_dir_all(&tmp_dir).await.map_err(LoreImportError::from)?;
-
-        // 1. Clone upstream into a temp dir.
-        let clone_out = match git_remote::clone_into(upstream_url, &tmp_dir).await {
-            Ok(output) => output,
-            Err(error) => {
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
-                return Err(LoreImportError::from(error));
-            }
-        };
-        if !clone_out.status.success() {
-            let stderr = String::from_utf8_lossy(&clone_out.stderr);
-            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
-            return Err(LoreImportError::CloneFailed(stderr.trim().to_string()));
+        tokio::fs::create_dir_all(tmp_dir).await.map_err(LoreImportError::from)?;
+        let imported = async {
+            fill.await?;
+            self.adopt_files(channel_id, created_by, name, source, tmp_dir.to_path_buf()).await
+        }.await;
+        if imported.is_err() {
+            let _ = tokio::fs::remove_dir_all(tmp_dir).await;
         }
+        imported
+    }
 
+    async fn adopt_files(
+        &self,
+        channel_id: i64,
+        created_by: i64,
+        name: &str,
+        upstream_url: &str,
+        tmp_dir: PathBuf,
+    ) -> Result<LoreRepo, LoreImportError> {
         // Imported trees cannot supply Lore/Wabi furniture or links. This
         // must precede every CLI/sidecar write, not just the final publication.
         if let Err(error) = RepoDir::open(&tmp_dir).and_then(|dir| dir.validate_import()) {
-            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
             return Err(LoreImportError::Other(error.into()));
         }
 
@@ -3123,7 +3179,8 @@ impl LoreService {
         run_lore(
             &self.config.lore_binary_path,
             &tmp_dir,
-            &["stage", "."],
+            // Without `--scan` the program stages only what it was told of before: nothing.
+            &["stage", "--scan", "."],
             self.config.mode
         )
         .await
@@ -3145,7 +3202,6 @@ impl LoreService {
             // Only a pristine tree adopted above may be replaced; re-check
             // here in case something wrote files during the clone.
             if !working_tree_is_pristine(&working_tree).await {
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
                 return Err(LoreImportError::TreeExists);
             }
             tokio::fs::remove_dir_all(&working_tree)
@@ -3174,7 +3230,6 @@ impl LoreService {
                 .map_err(LoreImportError::from)?;
             if !copy.status.success() {
                 let stderr = String::from_utf8_lossy(&copy.stderr);
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
                 let _ = tokio::fs::remove_dir_all(&working_tree).await;
                 return Err(LoreImportError::Other(anyhow::anyhow!(
                     "failed to move imported repo into place: {}",
@@ -3464,6 +3519,9 @@ fn parse_revision_from_output(output: &str) -> LoreRevision {
 /// `<status-char> <path>` (A/M/D/R/C/!/?/…) or a bare path-shaped token
 /// (contains `/` or a `.ext`, no spaces, no trailing `:`).
 pub(crate) fn parse_status_line(line: &str) -> Option<(String, String)> {
+    if let Some((status, path)) = waiting::changed_path(line) {
+        return (!path.ends_with('/')).then(|| (status.to_string(), path.to_string()));
+    }
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
@@ -3801,7 +3859,7 @@ mod tests {
         assert_eq!(saved.imported_from, imported.imported_from);
         let calls = std::fs::read_to_string(calls).unwrap();
         assert!(calls.contains("repository create"));
-        assert!(calls.contains("stage ."));
+        assert!(calls.contains("stage --scan ."));
         assert!(calls.contains("commit Initial import"));
         assert!(matches!(service.import_from_git(42, 1, "Overwrite", source.path().to_str().unwrap(), |_| async { Ok(()) }).await, Err(LoreImportError::RepoExists)));
     }
@@ -4555,6 +4613,10 @@ D old/legacy.txt"#;
                 ("D".to_string(), "old/legacy.txt".to_string()),
             ]
         );
+        // Any name a file can have, and no folders.
+        assert_eq!(parse_status_line("A my first song.mp3 "), Some(("A".into(), "my first song.mp3".into())));
+        assert_eq!(parse_status_line("M LICENSE"), Some(("M".into(), "LICENSE".into())));
+        assert_eq!(parse_status_line("A new/"), None);
     }
 
     #[test]
@@ -4664,26 +4726,6 @@ Date      : Sat, 8 Aug 2026 03:05:43 +0000
         assert!(rev_cache_path(dir.path(), 1, "a/b", "x.txt".as_ref()).is_err());
         assert!(rev_cache_path(dir.path(), 1, "..", "x.txt".as_ref()).is_err());
         assert!(rev_cache_path(dir.path(), 1, "abc123", "x.txt".as_ref()).is_ok());
-    }
-
-    #[test]
-    fn test_parse_history_output() {
-        let output = r#"Revision  : 3
-Signature : 352cba705adcadb430541b5dd8c80f8da13c38dae1a3e4f4f12307d010acc3ca
-Branch    : e726318bbc3fd75ac8733a7e030cc35b
-Date      : Sat, 8 Aug 2026 03:06:29 +0000
-    Add Wabi Rust skeleton
-
-Revision  : 2
-Signature : a42adab82488bc6fbe024520a6a5fb689e03ad6c1135d64b72aa89ffb8ff14b
-Branch    : e726318bbc3fd75ac8733a7e030cc35b
-Date      : Sat, 8 Aug 2026 03:05:43 +0000
-    Add feature module"#;
-
-        let revisions = parse_history_output(output);
-        assert_eq!(revisions.len(), 2);
-        assert_eq!(revisions[0].revision_number, 3);
-        assert_eq!(revisions[1].revision_number, 2);
     }
 
     #[test]

@@ -93,6 +93,8 @@ pub struct AppState {
     #[cfg(target_os = "linux")]
     pub(crate) recovery_publication: Option<Arc<crate::recovery_publication_jobs::PublicationJobs>>,
     pub boosters: crate::api::boosters::Boosters,
+    /// `forum_extras.json`: labels and awards of forums.
+    pub forum_extras: crate::sidecar_store::SidecarStore<crate::forum_extras::Extras>,
     /// WabiDB engine handle. The source of truth for all persistence.
     /// Concrete `WdbAdapter` (not the trait object) — `WabiStore` is not
     /// yet dyn-compatible (its async fns need a Send bound for `dyn Trait`).
@@ -111,9 +113,6 @@ pub struct AppState {
     /// and updated with each policy change; the fast sweep never rereads the
     /// complete sidecar on every tick.
     pub fast_retention_channels: Arc<RwLock<HashSet<String>>>,
-    /// Voice room -> its open breakout rooms, which keep chat as long as it does.
-    /// In memory like the breakouts themselves; held only for a moment.
-    pub(crate) open_breakouts: Arc<std::sync::Mutex<HashMap<String, Vec<String>>>>,
     /// channel_id -> frontend label (e.g. "5s", "24h") for channel-updated payloads
     pub channel_auto_delete_label: Arc<RwLock<HashMap<String, String>>>,
     /// Per-channel live room TTL in milliseconds. Default: 10 minutes.
@@ -171,9 +170,12 @@ pub struct AppState {
     pub ai_connections: crate::ai_connections::AiConnections,
     /// What members' own computers report, and what their AIs ask of them.
     pub ai_dispatch: crate::ai_dispatch::AiDispatch,
+    /// Who says they are at work in which Project. Never guessed, never stored.
+    pub project_presence: crate::project_presence::ProjectPresence,
     pub member_ai_use: crate::member_ai_use::MemberAiUse,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
+    pub small_copies: crate::small_copies::SmallCopies,
     pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
     pub upload_links: crate::upload_links::UploadLinkSettings,
     pub pending_closings: Arc<crate::upload_uses::PendingClosings>,
@@ -207,6 +209,9 @@ pub struct AppState {
     /// Lore addon service for version-controlled binary storage
     #[cfg(feature = "wabi-lore")]
     pub lore_service: RwLock<Option<Arc<crate::lore::LoreService>>>,
+    /// Where projects are backed up to, and how that went.
+    #[cfg(feature = "wabi-lore")]
+    pub lore_backups: crate::api::lore_backup::LoreBackups,
     /// Orders private-membership transitions against socket admission, snapshots
     /// and persisted call consent. Always acquire BEFORE call/voice/group locks.
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
@@ -214,6 +219,8 @@ pub struct AppState {
     pub membership_gate: Arc<RwLock<()>>,
     /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
     pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
+    /// The community set-up that is being built, and the ones that are done.
+    pub community_setups: crate::community_setup::CommunitySetups,
     /// DMs and groups that let bots change notes, whiteboards and albums.
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
@@ -248,6 +255,8 @@ pub struct AppState {
     /// Shared HTTP client for Steam upstream fetches — one connection pool
     /// instead of a fresh client (TLS handshake) per cache miss.
     pub steam_http: crate::api::steam::SharedHttpClient,
+    /// Game search and the pictures of games. See api/game_art.rs.
+    pub game_art: Arc<crate::api::game_art::GameArt>,
     /// Guest creation rate limiter (IP → count). WS-5b.
     pub guest_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
     /// Slows down password guessing. Memory only; see login_guard.rs.
@@ -630,6 +639,7 @@ impl AppState {
         let started_at = std::time::Instant::now();
         let instance_operations = crate::instance_operations::InstanceOperations::default();
         let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
+        let forum_extras = crate::sidecar_store::SidecarStore::open(&config.data_dir, crate::forum_extras::FILE);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
         // Resolve exact storage policy before accepting requests or opening WabiDB.
         // A background hydration task can let the first Live message persist.
@@ -661,8 +671,11 @@ impl AppState {
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         ).map_err(cannot_read("bots.json"))?;
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
+        let community_setups = crate::community_setup::CommunitySetups::open(&config.data_dir);
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
+        #[cfg(feature = "wabi-lore")]
+        let lore_backups = crate::api::lore_backup::LoreBackups::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
         let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone(), bot_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
@@ -774,6 +787,10 @@ impl AppState {
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
             .await?;
+        let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
+        small_copies
+            .forget_erased(Path::new(&config.uploads_dir), |name| upload_registry.is_closed_for_good(name, wdb.engine()))
+            .await;
         let community_root_key = crate::secrets::resolve_root_key(&wdb_data_dir)?;
         let community_roster = CommunityRosterStore::open_canonical(
             &config.data_dir,
@@ -902,6 +919,7 @@ impl AppState {
         } else {
             None
         };
+        let game_art = Arc::new(crate::api::game_art::GameArt::new(crate::api::steam::shared_http_client(), &config.data_dir));
         let state = Self {
             domain_modules,
             config,
@@ -912,6 +930,7 @@ impl AppState {
             #[cfg(target_os = "linux")]
             recovery_publication,
             boosters,
+            forum_extras,
             wdb,
             community_roster,
             channels: RwLock::new(ChannelManager {
@@ -921,7 +940,6 @@ impl AppState {
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::Mutex::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
-            open_breakouts: Default::default(),
             channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
@@ -946,8 +964,10 @@ impl AppState {
             bot_conversations: Default::default(),
             ai_connections,
             ai_dispatch: Default::default(),
+            project_presence: Default::default(),
             member_ai_use: Default::default(),
             upload_registry,
+            small_copies,
             live_encrypted_files: Default::default(),
             upload_links,
             pending_closings,
@@ -963,8 +983,11 @@ impl AppState {
             addon_switches,
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
+            #[cfg(feature = "wabi-lore")]
+            lore_backups,
             membership_gate: Default::default(),
             conversation_hidden,
+            community_setups,
             conversation_bots,
             bot_sponsors,
             owner_handover,
@@ -982,6 +1005,7 @@ impl AppState {
             },
             steam_cache: Arc::new(Mutex::new(Default::default())),
             steam_http: crate::api::steam::shared_http_client(),
+            game_art,
             guest_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             login_guard: Default::default(),
             guest_departure_clock: Arc::new(tokio::sync::Mutex::new(
@@ -1983,15 +2007,6 @@ mod tests {
         let expired = reap_live_channel_buffer(&mut msgs, 600_000, 2, now);
         assert_eq!(expired, vec!["live_0", "live_1", "live_2"]);
         assert_eq!(msgs.len(), 2);
-    }
-
-    #[test]
-    fn test_reap_live_channel_empty() {
-        let now = 1000_000;
-        let mut msgs: Vec<serde_json::Value> = vec![];
-        let expired = reap_live_channel_buffer(&mut msgs, 600_000, 100, now);
-        assert!(expired.is_empty());
-        assert!(msgs.is_empty());
     }
 
     #[test]

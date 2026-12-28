@@ -145,11 +145,10 @@ try {
     assert.equal(await page.locator('.forum-composer-textarea').inputValue(), '', 'accepted discard stays discarded on thread reopen');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('.forum-back').click();
-    await page.getByRole('button', { name: 'Category: All threads', exact: true }).click();
-    const categories = page.getByRole('menu', { name: 'Category', exact: true }).or(page.getByRole('dialog', { name: 'Category', exact: true }));
-    await categories.getByText('Add a category…', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
-    await categories.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Browse topics', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit labels', exact: true }).waitFor();
+    await page.locator('.forum-back').click();
+    await page.getByRole('button', { name: 'Edit labels', exact: true }).waitFor({ state: 'detached' });
     await openThread(page);
     await page.screenshot({ path: `${scratch}/forum-mobile.png` });
     const mobile = await page.locator('.forum-reading-pane').boundingBox();

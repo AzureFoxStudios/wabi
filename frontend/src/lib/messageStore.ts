@@ -278,7 +278,7 @@ export async function sendMessage(
 		me?.id || sock?.id || 'local';
 	const {
 		replyTo, isSpoiler, entities, gifUrl, emojiUrl, emojiName, fileUrl, fileName,
-		fileSize, files, attachmentEncryption, attachmentStorage, encrypted, iv
+		fileSize, files, attachmentEncryption, attachmentStorage, smallCopy, encrypted, iv
 	} = options as Partial<Message>;
 
 	const optimisticMessage: Message = {
@@ -304,6 +304,7 @@ export async function sendMessage(
 		...(files !== undefined ? { files } : {}),
 		...(attachmentEncryption !== undefined ? { attachmentEncryption } : {}),
 		...(attachmentStorage !== undefined ? { attachmentStorage } : {}),
+		...(smallCopy !== undefined ? { smallCopy } : {}),
 		...(encrypted !== undefined ? { encrypted } : {}),
 		...(iv !== undefined ? { iv } : {}),
 		...(e2eeEpoch !== null ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch, [E2EE_OBSERVED]: true } : {})

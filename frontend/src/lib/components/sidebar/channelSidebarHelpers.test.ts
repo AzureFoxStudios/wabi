@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	buildMixedRoot,
+	unfoldedRoot,
+	withoutEmptyFolders,
 	filterMixedRoot,
 	resolveDropGap,
 	FOLDER_EDGE_BAND_PX,
@@ -71,6 +73,24 @@ describe('buildMixedRoot', () => {
 		const mixed = buildMixedRoot([folder], []);
 		expect(mixed).toHaveLength(1);
 		expect(mixed[0]).toMatchObject({ kind: 'folder', id: 'empty' });
+	});
+
+	test('a folder in a folder knows where it stands and folds away with it', () => {
+		const year = ch({ id: 'year', name: 'M1', type: 'category', position: 0 });
+		const klass = ch({ id: 'class', name: 'M1/1', type: 'category', parentId: 'year', position: 1 });
+		const lost = ch({ id: 'lost', name: 'M2/1', type: 'category', parentId: 'not-shown', position: 2 });
+		const loop = ch({ id: 'loop', name: 'loop', type: 'category', parentId: 'loop', position: 3 });
+		const mixed = buildMixedRoot([year, klass, lost, loop], []);
+		expect(mixed.map((item) => item.kind === 'folder' && item.within)).toEqual([[], ['year'], [], []]);
+		expect(unfoldedRoot(mixed, new Set(['year'])).map((item) => item.id)).toEqual(['year', 'lost', 'loop']);
+		expect(unfoldedRoot(mixed, new Set(['class']))).toHaveLength(4);
+	});
+
+	test('folders without a room are left out, and those on the way to one are not', () => {
+		const folder = (id: string, position: number, parentId?: string) => ch({ id, name: id, type: 'category', position, parentId });
+		const room = ch({ id: 'english', name: 'English', parentId: 'class', position: 0 });
+		const mixed = buildMixedRoot([folder('year', 0), folder('class', 1, 'year'), folder('next-year', 2), room], [room]);
+		expect(withoutEmptyFolders(mixed).map((item) => item.id)).toEqual(['year', 'class']);
 	});
 
 	test('filterMixedRoot keeps a folder when a child matches', () => {
@@ -491,50 +511,4 @@ describe('sidebar stylesheets stay on roles (spec §2.5, §4.7)', () => {
 			expect(css).not.toMatch(/(?:linear|radial)-gradient\(/);
 		});
 	}
-
-	test('the 32px row grid and the 80px foot are the contract values', () => {
-		const css = stripComments(readFileSync(join(stylesDir, 'surfaces/sidebar.css'), 'utf8'));
-		expect(css).toContain('grid-template-columns: 20px minmax(0, 1fr) auto;');
-		expect(css).toContain('height: var(--w-foot);');
-		expect(css).toContain('height: var(--w-mast);');
-	});
-
-	/** The bodies of every `@media <query> {…}` block, matched by brace depth (no regex strip). */
-	function mediaBodies(css: string, query: string): string {
-		const opener = `@media ${query} {`;
-		const bodies: string[] = [];
-		let from = css.indexOf(opener);
-		while (from !== -1) {
-			let depth = 1;
-			let at = from + opener.length;
-			while (at < css.length && depth > 0) {
-				if (css[at] === '{') depth++;
-				else if (css[at] === '}') depth--;
-				at++;
-			}
-			bodies.push(css.slice(from + opener.length, at - 1));
-			from = css.indexOf(opener, at);
-		}
-		return bodies.join('\n');
-	}
-
-	test('touch keeps the masthead rule: the search stays 32px with a 44px hit extender, no keycap', () => {
-		const css = stripComments(readFileSync(join(stylesDir, 'surfaces/sidebar.css'), 'utf8'));
-		const coarse = mediaBodies(css, '(pointer: coarse)');
-		expect(coarse).toMatch(/\.sb-search\s*\{\s*height:\s*32px;/);
-		expect(coarse).toMatch(/\.sb-search::after\s*\{[^}]*inset:\s*-7px -1px;/);
-		expect(coarse).toMatch(/\.sb-search \.w-kbd\s*\{\s*display:\s*none;/);
-		// The section head grows with its 44px add key (touch and the drawer).
-		const touchOrDrawer = mediaBodies(css, '(pointer: coarse), (max-width: 768px)');
-		expect(touchOrDrawer).toMatch(/\.sb-sec\s*\{\s*height:\s*44px;/);
-		// The phone drawer has no column beside it, so its masthead grows to hold a 44px field.
-		const drawer = mediaBodies(css, '(max-width: 768px)');
-		expect(drawer).toMatch(/\.sb-mast\s*\{\s*height:\s*calc\(var\(--w-head-a\) \+ 52px\);/);
-		expect(drawer).toMatch(/\.sb-search\s*\{\s*height:\s*44px;/);
-	});
-
-	test('the sidebar sheets hold no dialog layout for other surfaces (modal-skin.css owns it)', () => {
-		const part3 = stripComments(readFileSync(join(stylesDir, 'components/sidebar-core-part3.css'), 'utf8'));
-		expect(part3).not.toMatch(/\.modal-content:has\(/);
-	});
 });

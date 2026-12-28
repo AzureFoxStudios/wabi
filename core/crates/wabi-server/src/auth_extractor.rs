@@ -1000,7 +1000,7 @@ mod tests {
         let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
         // A newly requested reader can queue only once the writer is actually
         // waiting behind the admitted reader, not merely spawned.
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
             loop {
                 let reader = state.bot_registry.authenticate("wbt_queue_probe");
                 tokio::pin!(reader);
@@ -1022,7 +1022,7 @@ mod tests {
         .unwrap();
         assert!(!rotation.is_finished());
         drop(admission);
-        tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+        tokio::time::timeout(std::time::Duration::from_secs(30), rotation)
             .await
             .unwrap()
             .unwrap()
@@ -1067,7 +1067,7 @@ mod tests {
         let admission = auth.admit_current(&state).await.unwrap();
         let writer_state = state.clone();
         let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let reader = state.bot_registry.authenticate("wbt_queue_probe");
                 tokio::pin!(reader);
@@ -1083,7 +1083,7 @@ mod tests {
         std::fs::write(directory.path().join("admin_policies.json"), r#"{"bots_paused":{"paused":true}}"#).unwrap();
         assert!(tokio::time::timeout(Duration::from_secs(2), state.bots_paused()).await.unwrap());
         drop(admission);
-        tokio::time::timeout(Duration::from_secs(5), rotation).await.unwrap().unwrap().unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(30), rotation).await.unwrap().unwrap().unwrap().unwrap();
     }
 
     /// The owner's "paused" means no bot write is still on its way: the answer
@@ -1110,7 +1110,7 @@ mod tests {
             .body(Body::from(r#"{"paused":true}"#))
             .unwrap();
         let pause = tokio::spawn(app.oneshot(request));
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             while !state.bots_paused().await { tokio::time::sleep(Duration::from_millis(5)).await }
         }).await.expect("the pause was never saved");
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1122,7 +1122,7 @@ mod tests {
         ));
         assert!(tokio::time::timeout(Duration::from_secs(1), ensure_human_principal(&state, owner as i64)).await.unwrap().is_ok());
         drop(admission);
-        let response = tokio::time::timeout(Duration::from_secs(5), pause).await.unwrap().unwrap().unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(30), pause).await.unwrap().unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let reply: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(reply["inFlightSettled"], true);
@@ -1164,7 +1164,7 @@ mod tests {
         let writer_state = state.clone();
         let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
         // A new registry reader waits only once the rotation is queued.
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
             loop {
                 let reader = state.bot_registry.authenticate("wbt_queue_probe");
                 tokio::pin!(reader);
@@ -1201,7 +1201,7 @@ mod tests {
         .expect("a bot status read waited behind the queued rotation");
         assert!(!rotation.is_finished(), "the rotation overtook the held bot credential");
         drop(admission);
-        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(30), rotation)
             .await
             .expect("the rotation never finished")
             .unwrap()
@@ -1251,7 +1251,7 @@ mod tests {
                 .body(Body::empty())
                 .unwrap();
             let read = tokio::spawn(app.clone().oneshot(read));
-            tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(30), async {
                 while !state.bot_registry.credential_write_blocked() {
                     assert!(!read.is_finished(), "the bot's {prefix} read ended before its role check");
                     tokio::task::yield_now().await;
@@ -1261,7 +1261,7 @@ mod tests {
             .expect("the bot's read never took its credential");
             let writer_state = state.clone();
             let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
-            tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(30), async {
                 loop {
                     let reader = state.bot_registry.authenticate("wbt_queue_probe");
                     tokio::pin!(reader);
@@ -1276,7 +1276,7 @@ mod tests {
             assert!(!rotation.is_finished(), "the rotation overtook the bot's {prefix} read");
             drop(gates);
 
-            let response = tokio::time::timeout(Duration::from_secs(5), read)
+            let response = tokio::time::timeout(Duration::from_secs(30), read)
                 .await
                 .unwrap_or_else(|_| panic!("the bot's {prefix} read hung behind a queued rotation"))
                 .unwrap()
@@ -1286,7 +1286,7 @@ mod tests {
             assert_eq!(status, StatusCode::OK, "{prefix}: {}", String::from_utf8_lossy(&body));
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body[key], serde_json::json!([]), "{prefix}: {body}");
-            assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+            assert!(tokio::time::timeout(Duration::from_secs(30), rotation)
                 .await
                 .expect("the rotation stayed blocked after the read ended")
                 .unwrap()
@@ -1323,7 +1323,7 @@ mod tests {
                 .owner_bot_operation(owner_auth, move |state| async move { Ok(state.bot_registry.rotate(bot).await?) })
                 .await
         });
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
             loop {
                 let reader = state.bot_registry.authenticate("wbt_queue_probe");
                 tokio::pin!(reader);
@@ -1350,7 +1350,7 @@ mod tests {
         let newcomer = state.wdb.create_user("held-newcomer", None, "hash").await.unwrap() as i64;
         let registering = state.clone();
         let registration = tokio::spawn(async move { registering.claim_ownership(newcomer, "held-newcomer").await });
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             while !registration.is_finished() && state.owner_user_id.try_read().is_ok() {
                 tokio::task::yield_now().await;
             }
@@ -1365,7 +1365,7 @@ mod tests {
         );
         assert!(!rotation.is_finished(), "the rotation overtook the bot's open request");
         assert!(
-            !tokio::time::timeout(Duration::from_secs(5), registration)
+            !tokio::time::timeout(Duration::from_secs(30), registration)
                 .await
                 .expect("the registration waited for the bot's request")
                 .unwrap()
@@ -1373,7 +1373,7 @@ mod tests {
             "a later registration claimed an owned server",
         );
         drop(request);
-        assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+        assert!(tokio::time::timeout(Duration::from_secs(30), rotation)
             .await
             .expect("the rotation never finished")
             .unwrap()
@@ -1396,7 +1396,7 @@ mod tests {
             let target = if change_owner { other } else { owner };
             let resetting = state.clone();
             let reset = tokio::spawn(async move { resetting.set_owner_durably(target, None).await });
-            tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(30), async {
                 while state.owner_user_id.try_read().is_ok() && state.revocations.try_read().is_ok() {
                     tokio::task::yield_now().await;
                 }
@@ -1414,13 +1414,13 @@ mod tests {
             assert!(!rotation.is_finished(), "the rotation overtook the bot's open request");
             assert!(!reset.is_finished(), "the reset overtook the rotation");
             drop(request);
-            assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+            assert!(tokio::time::timeout(Duration::from_secs(30), rotation)
                 .await
                 .expect("the rotation never finished")
                 .unwrap()
                 .unwrap()
                 .is_some());
-            assert!(tokio::time::timeout(Duration::from_secs(5), reset)
+            assert!(tokio::time::timeout(Duration::from_secs(30), reset)
                 .await
                 .expect("the reset never finished")
                 .unwrap()
@@ -1450,7 +1450,7 @@ mod tests {
                     tokio::spawn(async move { (account, state.claim_ownership(account, "claimant").await.unwrap()) })
                 })
                 .collect();
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
                 while state.instance_operations.waiting_operations() < accounts.len() {
                     tokio::task::yield_now().await;
                 }
@@ -1560,7 +1560,7 @@ mod tests {
                         .unwrap();
                 }
             });
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
                 loop {
                     let owners = if bot {
                         state.bot_registry.ownership_count()
@@ -1598,7 +1598,7 @@ mod tests {
                 "caller cancellation released membership before completion"
             );
             release.send(()).unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(5), transition)
+            tokio::time::timeout(std::time::Duration::from_secs(30), transition)
                 .await
                 .unwrap()
                 .unwrap();

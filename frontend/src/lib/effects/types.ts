@@ -7,6 +7,8 @@ export interface EffectConfig {
 	intensity: number;
 	size: number;
 	speed: number;
+	/** A look's picture is already behind the canvas: add to it, do not paint a ground over it. */
+	scenery?: boolean;
 	[key: string]: unknown;
 }
 
@@ -14,6 +16,8 @@ export interface AmbientEffect {
 	id: string;
 	name: string;
 	description: string;
+	/** color3 is only the ground it paints where a theme has no scenery of its own. */
+	paintsGround?: boolean;
 	/** True when the effect primarily renders through WebGL. */
 	usesWebGL?: boolean;
 	/**

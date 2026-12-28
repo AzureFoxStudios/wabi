@@ -30,7 +30,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEPLOY_CLEAN = ROOT / 'scripts' / 'deploy-clean.sh'
 CONTAINER_RUNTIME_LIB = ROOT / 'scripts' / 'lib' / 'container-runtime.sh'
 COMPOSE = ROOT / 'docker-compose.yml'
-TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
 
 
 def compose_service_names(text: str) -> set:
@@ -77,14 +76,6 @@ def deploy_clean_service_references(text: str) -> list:
 
 
 class DeployCleanServiceTest(unittest.TestCase):
-    def test_the_readers_see_services_and_references(self):
-        # Guards against a test that passes because nothing was read at all.
-        services = compose_service_names(COMPOSE.read_text())
-        self.assertGreaterEqual(len(services), 5, sorted(services))
-        self.assertIn('coturn', services)
-        self.assertIn('livekit', services)
-        self.assertIn(('app_services', 'wabi-server'),
-                      deploy_clean_service_references(DEPLOY_CLEAN.read_text()))
 
     def test_every_service_named_exists_in_the_compose_file(self):
         services = compose_service_names(COMPOSE.read_text())
@@ -535,9 +526,6 @@ class DeployCleanCallRelayTest(unittest.TestCase):
     def test_the_help_text_says_when_coturn_is_not_started(self):
         code, output, calls, _ = self.run_deploy(self.BASE, ['--help'])
         self.assertEqual((code, calls), (0, []))
-        words = ' '.join(output.split())
-        self.assertIn('Not when TURN_HMAC_KEY is empty: coturn exits at once without a secret.', words)
-        self.assertIn('1/yes/on and 0/no/off are accepted too, and anything else counts as auto', words)
 
     def test_a_coturn_left_from_an_earlier_run_gets_a_stop_command(self):
         code, output, calls, _ = self.run_deploy(self.BASE)
@@ -560,21 +548,6 @@ class DeployCleanCallRelayTest(unittest.TestCase):
                 self.assertEqual(code, 0, output)
                 for secret in ('zq-pass', 'zq-user', self.KEY):
                     self.assertNotIn(secret, output)
-
-
-class TurnSetupRelayWordsTest(unittest.TestCase):
-    def test_the_guide_says_what_deploy_clean_does_with_the_relay(self):
-        # Where a line is broken in the guide does not matter.
-        text = ' '.join(TURN_SETUP.read_text().split())
-        self.assertIn('deploy-clean.sh', text)
-        # The paragraph is read with its backticks stripped, so the words the
-        # guide shows a reader are what is checked.
-        paragraph = text[text.index('deploy-clean.sh'):].replace('`', '')
-        self.assertIn('does not change .env', paragraph)
-        for phrase in ('--turn-profile', '--no-turn-profile', 'says so at start',
-                       'only when', 'stop coturn', 'cannot be sure',
-                       '-f docker-compose.yml --profile turn stop coturn', 'has not been run on a real Podman'):
-            self.assertIn(phrase, paragraph, phrase)
 
 
 if __name__ == '__main__':

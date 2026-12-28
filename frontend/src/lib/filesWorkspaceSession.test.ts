@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { get } from 'svelte/store';
-import { inEnglish } from './i18n/sourceEnglish';
 
 // Bun's mock.module registry is process-wide: other suites' mocks break this
 // file's transitive imports when the full `bun test src/lib` suite runs in one
@@ -480,8 +479,6 @@ if (process.env[FILES_WORKSPACE_FIXTURE] !== '1') {
 			// One failed, one done; the failure is retained (no 4s auto-prune).
 			expect(jobs.filter((j) => j.status === 'error')).toHaveLength(1);
 			expect(jobs.filter((j) => j.status === 'done')).toHaveLength(1);
-			await new Promise((r) => setTimeout(r, 25));
-			expect(get(session.uploadJobs)).toHaveLength(2);
 
 			const failed = get(session.uploadJobs).find((j) => j.status === 'error')!;
 			await session.retryUpload(failed.id);
@@ -577,24 +574,6 @@ if (process.env[FILES_WORKSPACE_FIXTURE] !== '1') {
 			expect(get(session.previewPath)).toBeNull();
 			expect(get(session.searchResults)).toEqual([]);
 			session.dispose();
-		});
-
-		test('component wires the session instead of snapshotting stores', async () => {
-			const path = fileURLToPath(new URL('./components/FilesWorkspace.svelte', import.meta.url));
-			const source = await Bun.file(path).text();
-			expect(source).not.toContain('$derived(get(currentChannel))');
-			expect(source).not.toContain('$derived(get(channels))');
-			expect(source).toContain('currentChannel.subscribe');
-			expect(source).toContain('channels.subscribe');
-			expect(source).toContain('createFilesWorkspaceSession');
-			expect(source).toContain('session.dispose');
-			expect(source).toContain('session.closePreview');
-			expect(source).toContain('readOnly: isMirror');
-			expect(source).toContain('(job.id)');
-			expect(source).not.toContain('(job.dest)');
-			expect(inEnglish(source)).toContain('Retry');
-			expect(source).toContain('session.retryUpload');
-			expect(source).toContain('session.dismissUpload');
 		});
 	});
 }

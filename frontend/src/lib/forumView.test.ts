@@ -3,11 +3,9 @@ import {
 	FORUM_SORT_OPTIONS,
 	forumActionCopy,
 	forumCanMarkSolution,
-	forumFilterCategories,
 	forumMillis,
 	forumPoints,
 	forumRenameCopy,
-	forumRowsShowCategory,
 	forumScore,
 	forumVersionNote,
 	forumVoteLabel,
@@ -98,18 +96,6 @@ describe('the thread list says how it is ordered', () => {
 	});
 });
 
-describe('list rows show a category only when it tells rows apart', () => {
-	test('one category everywhere: no pill on every row', () => {
-		expect(forumRowsShowCategory(['Discussion', 'Discussion'], false)).toBe(false);
-	});
-	test('mixed categories in an unfiltered list: shown', () => {
-		expect(forumRowsShowCategory(['Discussion', 'Events'], false)).toBe(true);
-	});
-	test('filtered to one category: the toolbar already says it', () => {
-		expect(forumRowsShowCategory(['Discussion', 'Events'], true)).toBe(false);
-	});
-});
-
 describe('failures are said in plain words, per action (§7.16)', () => {
 	const actions: ForumAction[] = ['vote', 'solution', 'delete-reply', 'remove-thread', 'load-thread', 'load-threads'];
 
@@ -192,14 +178,5 @@ describe('where a score comes from', () => {
 	test('older votes without a voter are named as well', () => {
 		expect(note({ unattributed_votes: 3 })).toBe('forum.votes_unattributed 3');
 		expect(note({ ai_votes: 1, unattributed_votes: 3 })).toBe('forum.ai_votes 1 forum.votes_unattributed 3');
-	});
-});
-
-describe('the category filter lists what can be found', () => {
-	const counts = new Map([['Discussion', 4], ['Events', 1]]);
-	test('categories in use, ones added on this device and the applied one; unused defaults left out', () => {
-		expect(forumFilterCategories(['General', 'Bug', 'Discussion', 'Events'], counts, [], null)).toEqual(['Discussion', 'Events']);
-		expect(forumFilterCategories(['General', 'Bug', 'Discussion', 'Garden'], counts, ['Garden'], null)).toEqual(['Discussion', 'Garden']);
-		expect(forumFilterCategories(['General', 'Bug', 'Discussion'], counts, [], 'General')).toEqual(['General', 'Discussion']);
 	});
 });

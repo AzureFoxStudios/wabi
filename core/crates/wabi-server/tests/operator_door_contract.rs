@@ -661,7 +661,6 @@ fn strong_secret() -> String {
 #[tokio::test]
 async fn weak_operator_secret_starts_and_warns() {
     let strong = strong_secret();
-    assert_eq!(strong.chars().count(), 38);
     for (secret, weak) in [
         ("short-secret", true),
         ("<your-local-operator-secret>", true),

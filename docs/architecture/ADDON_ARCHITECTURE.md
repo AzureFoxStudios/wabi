@@ -281,7 +281,7 @@ wabi/
 ### Server Auditor Addon
 
 ```rust
-// addons/compliance/server-auditor/backend/src/lib.rs
+// A sketch: this add-on does not exist
 
 pub struct AuditorConfig {
     pub enabled: bool,

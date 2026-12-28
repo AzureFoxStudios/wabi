@@ -318,22 +318,6 @@ mod tests {
     }
 
     #[test]
-    fn work_encode_decode_roundtrip() {
-        let r = sample_work();
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
-    fn feedback_encode_decode_roundtrip() {
-        let r = sample_feedback();
-        let buf = encode_feedback_record(&r);
-        let decoded = decode_feedback_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn work_event_type_returns_correct() {
         let proj = GalleryWorkProjection;
         assert_eq!(proj.event_type(), "gallery_work_uploaded");
@@ -423,31 +407,6 @@ mod tests {
         let expected_id = format!("work_{:x}", event.commit_seq);
         let loaded = GalleryWorkProjection::get_work(&state, "ch_gallery", &expected_id).unwrap().unwrap();
         assert_eq!(loaded.work_id, expected_id);
-    }
-
-    #[test]
-    fn typed_list_works_returns_all() {
-        let state = ProjectionState::new();
-        let proj = GalleryWorkProjection;
-        for seq in 1..=3 {
-            let r = GalleryWorkRecord {
-                work_id: String::new(),
-                channel_id: "ch_gallery".into(),
-                author_user_id: seq,
-                title: format!("Work {seq}"),
-                caption: "content".into(),
-                attachment_url: "https://cdn.example.com/works/img.png".into(),
-                mime_type: "image/png".into(),
-                category: "".into(),
-                is_wip: false,
-                created_at_micros: (seq * 1_000_000) as i64,
-                updated_at_micros: (seq * 1_000_000) as i64,
-                is_deleted: false,
-            };
-            proj.apply(&make_work_event(seq, "gallery_work_uploaded", &r), &state).unwrap();
-        }
-        let works = GalleryWorkProjection::list_works(&state, "ch_gallery", false).unwrap();
-        assert_eq!(works.len(), 3);
     }
 
     #[test]

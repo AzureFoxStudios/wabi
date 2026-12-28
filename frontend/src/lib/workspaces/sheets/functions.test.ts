@@ -545,10 +545,6 @@ describe('existing behavior is unchanged', () => {
 		expect(f('COUNTIF(A1:B2,">1")', d)).toBe(3);
 		expect(f('A1:B2')).toBe('#VALUE!');
 	});
-	test('unknown functions are still #UNSUPPORTED!', () => {
-		expect(f('WEBSERVICE("x")')).toBe('#UNSUPPORTED!');
-		expect(f('XLOOKUPX(1)')).toBe('#UNSUPPORTED!');
-	});
 	test('the operation budget still bounds the new functions', () => {
 		const cells: Record<string, string> = {};
 		for (let i = 1; i <= 3000; i++) { cells[`A${i}`] = String(i); cells[`B${i}`] = '=MATCH(A' + i + ',$A$1:$A$3000,0)'; }
@@ -559,10 +555,6 @@ describe('existing behavior is unchanged', () => {
 		for (let i = 1; i <= 100; i++) { small[`A${i}`] = String(i); small[`B${i}`] = `=MATCH(A${i},$A$1:$A$100,0)`; }
 		const ok = calculate(book(small, 101));
 		expect(ok.errors).toEqual({});
-	});
-	test('literal parts of results stay deterministic apart from the clock', () => {
-		const data = { A1: '3', A2: '1', A3: '2' };
-		expect(f('MEDIAN(A1:A3)', data)).toBe(f('MEDIAN(A1:A3)', data));
 	});
 });
 

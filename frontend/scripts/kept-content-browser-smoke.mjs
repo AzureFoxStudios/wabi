@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: an <image> tag in a message no longer counted as a picture, although
+//   browsers show it as one. Fixed in 8c9e68cab.
 /**
  * Kept content in a real browser (privacy/remoteMedia.ts). The real chat renderer (markdown.ts
  * parseMessage), the real Reader renderer (readerTabHelpers.ts renderReaderHtml) and the real

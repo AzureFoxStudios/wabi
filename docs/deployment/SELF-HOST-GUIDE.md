@@ -206,3 +206,9 @@ Wabi does not provide federation or production automatic failover. Experimental
 Anchor, replication and standby work is described in
 [project status](../PROJECT_STATUS.md). Server operators can read current
 messages and DMs; private transport and retention do not make content E2EE.
+
+In chats with experimental encryption your server stores scrambled messages and
+files, but you can still see who writes to whom and when. With photo previews (on
+the branch `claude/photo-previews`, not in `main` yet) you can also tell which files
+are photos and how large each preview is. The app tells your members so. See
+[what each of these means](../SECURITY-MODEL.md#who-can-open-an-uploaded-file).

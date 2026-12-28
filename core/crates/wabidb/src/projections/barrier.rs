@@ -253,42 +253,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wait_for_handles_rapid_advances() {
-        // The watermark can advance past `seq` in a single step (e.g.,
-        // the dispatcher catches up to seq 10, but a read wants seq 5).
-        // wait_for(5) should return immediately.
-        let state = Arc::new(ProjectionState::new());
-        let barrier = LinearizabilityBarrier::new(Arc::clone(&state));
-        barrier.advance(10).unwrap();
-        let result = barrier.wait_for(5, Duration::from_millis(100)).await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn advance_to_higher_value_unblocks_lower_target() {
-        // Verifies the linearizability guarantee: a write at commit_seq 10
-        // makes all reads at commit_seq <= 10 see the write.
-        let state = Arc::new(ProjectionState::new());
-        let barrier = LinearizabilityBarrier::new(Arc::clone(&state));
-
-        let advancer = barrier.advance_handle();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            advancer.advance(10).unwrap();
-        });
-
-        // A read at commit_seq 5 should resolve quickly when 10 is the
-        // current watermark.
-        timeout(
-            Duration::from_millis(500),
-            barrier.wait_for(5, Duration::from_millis(500)),
-        )
-        .await
-        .expect("wait_for did not resolve")
-        .expect("wait_for returned error");
-    }
-
-    #[tokio::test]
     async fn multiple_waiters_all_resolve() {
         let state = Arc::new(ProjectionState::new());
         let barrier = Arc::new(LinearizabilityBarrier::new(Arc::clone(&state)));

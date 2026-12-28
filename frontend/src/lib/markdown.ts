@@ -1,5 +1,5 @@
 import { shownUrl } from './fileLinks/uploadLinkStore';
-import { marked, Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
+import { marked, Marked, Renderer, Tokenizer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).
 import Prism from '$lib/prism';
@@ -15,6 +15,7 @@ import { builtInEmojiUrl } from './builtInEmoji';
 import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
+import { readTable } from './messageTables';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -91,9 +92,6 @@ const HTML_ELEMENTS = new Set(('a abbr address area article aside audio b base b
 export const unknownTagsAsText = (html: string): string => html.replace(/<\/?(?=([a-z][\w-]*))\1[^<>]*>/gi,
 	(tag, name) => (HTML_ELEMENTS.has(name.toLowerCase()) ? tag : escapeHtml(tag)));
 
-/** Set for one parse: whether this surface draws tables, or shows them as they were written. */
-let drawsTables = false;
-
 // Custom renderer for code blocks with syntax highlighting
 const renderer = {
   /** The sanitizer drops a tag it does not know and says nothing: what is no HTML stays readable. */
@@ -103,10 +101,6 @@ const renderer = {
   /** A form field does not pass the sanitizer, and done and open tasks would look alike. */
   checkbox(token: any) {
     return token.checked ? '☑ ' : '☐ ';
-  },
-  /** Without this the sanitizer takes the table away and runs its cells together. */
-  table(token: any) {
-    return drawsTables ? (false as unknown as string) : `<pre><code>${escapeHtml(String(token.raw).trimEnd())}</code></pre>`;
   },
   code(token: any) {
     const code = token.text;
@@ -238,15 +232,70 @@ const quoteRest: TokenizerAndRendererExtension = {
   }
 };
 
+/** The most table cells one chat message draws. A larger table is shown as it was written. */
+const CHAT_TABLE_CELLS = 3000;
+/** Set for one parse: how many cells may still be drawn. */
+let cellsLeft = CHAT_TABLE_CELLS;
+
+/** Chat only. A row may leave cells out, so a few characters could ask for very many of them. */
+const chatTable = {
+  table(this: any, src: string) {
+    const found = readTable(src);
+    if (!found) return undefined;
+    const raw = src.slice(0, found.end);
+    const cells = found.columns * (found.rows + 1);
+    if (cells > cellsLeft || cells > 200 + 2 * found.pipes) {
+      return { type: 'code', raw: raw.trimEnd(), text: raw.trimEnd() } as unknown as Tokens.Table;
+    }
+    const token = Tokenizer.prototype.table.call(this, raw);
+    if (token) cellsLeft -= cells;
+    return token;
+  }
+};
+
+/** Chat only: the table in a box that scrolls sideways, because a phone is narrower than most tables. */
+const chatTableRenderer = {
+  table(this: any, token: Tokens.Table) {
+    const row = (cells: Tokens.TableCell[]) => `<tr>${cells.map((cell) => this.tablecell(cell)).join('')}</tr>`;
+    const body = token.rows.length ? `<tbody>${token.rows.map(row).join('')}</tbody>` : '';
+    return `<span class="md-table"><table><thead>${row(token.header)}</thead>${body}</table></span>\n`;
+  },
+  tablecell(this: any, cell: Tokens.TableCell) {
+    const tag = cell.header ? 'th' : 'td';
+    const classes = [cell.align === 'right' ? 'md-end' : cell.align === 'center' ? 'md-center' : '', cell.text.length > 24 ? 'md-words' : ''].filter(Boolean).join(' ');
+    return `<${tag}${classes ? ` class="${classes}"` : ''}>${this.parser.parseInline(cell.tokens)}</${tag}>`;
+  }
+};
+
 /**
  * The parsers for parseMessage: documents (wiki, forum, journal) and chat. Both are separate
  * from the shared `marked`, which the Word export also reads tokens from and would not know
  * these tokens.
  */
+// Leave Markdown syntax, link destinations, image attributes and code to the parser.
+// The renderer receives just the visible prose and still goes through the usual sanitizer.
+function renderEmoteText(this: Renderer, token: Tokens.Text | Tokens.Escape | Tokens.Tag): string | false {
+	if (token.type !== 'text' || token.tokens || token.escaped || !token.text.includes(':')) return false;
+	const escaped = Renderer.prototype.text.call(this, token);
+	let previousEnd = -1;
+	return escaped.replace(/:(custom\/)?([a-zA-Z0-9_+-]+):/g, (match, explicit, emoteName, at: number) => {
+		if (at !== previousEnd && /[\w:/]/.test(escaped.charAt(at - 1))) return match;
+		const standard = !explicit && standardEmoji(emoteName);
+		const emote = emotes.get(emoteName);
+		const emojiUrl = emojiByName.get(emoteName)?.url ?? builtInEmojiUrl(emoteName);
+		const url = emote?.url ?? emojiUrl;
+		if (!standard && (!url || !isSafeUrl(url))) return match;
+		previousEnd = at + match.length;
+		if (standard) return standard;
+		const style = emote ? (emote.type === 'animated' ? 'emote emote-animated' : 'emote') : 'emoji-inline';
+		return '<img src="' + escapeHtml(shownUrl(url!)) + '" alt="' + match + '" class="' + style + '" title="' + match + '">';
+	});
+}
+
 export const documentMarked = new Marked({ breaks: true, gfm: true });
-documentMarked.use({ renderer }, { extensions: [subtext, timestamp] });
+documentMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp] });
 export const messageMarked = new Marked({ breaks: true, gfm: true });
-messageMarked.use({ renderer }, { extensions: [subtext, timestamp, underline, quoteRest] });
+messageMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { renderer: chatTableRenderer, tokenizer: chatTable, extensions: [subtext, timestamp, underline, quoteRest] });
 
 /**
  * Parse markdown and replace emotes
@@ -439,6 +488,7 @@ function injectMessageEntityPlaceholders(
 }
 
 export type ParseMessageOptions = {
+	/** A document (wiki, forum, journal): its own Markdown, and tables that fit the page. Chat draws a table in a box that scrolls. */
 	allowTables?: boolean;
 	/**
 	 * false: after sanitizing, every element that would fetch from a host other than this Wabi
@@ -509,33 +559,14 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// First, parse markdown - use parseInline for single-line or parse for multi-line
 	let html: string;
 	try {
-		drawsTables = options.allowTables === true;
-		// Only the document surfaces ask for tables.
-		const result = (drawsTables ? documentMarked : messageMarked).parse(text, { async: false });
+		cellsLeft = CHAT_TABLE_CELLS;
+		const result = (options.allowTables ? documentMarked : messageMarked).parse(text, { async: false });
 		html = typeof result === 'string' ? result : String(result);
 	} catch (e) {
 		console.error('Markdown parse error:', e);
 		html = text; // Fallback to plain text
 	}
 
-
-	// Replace emote codes with images (custom emotes uploaded by users)
-	html = html.replace(/:([a-zA-Z0-9_+-]+):/g, (match, emoteName, at: number) => {
-		// A standard name comes first, so nothing uploaded can change what :joy: means.
-		const standard = /[\w:/]/.test(html.charAt(at - 1)) ? undefined : standardEmoji(emoteName);
-		if (standard) return standard;
-		const emote = emotes.get(emoteName);
-		if (emote && isSafeUrl(emote.url)) {
-			return `<img src="${escapeHtml(shownUrl(emote.url))}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;
-		}
-		// If not an emote, check if it's an emoji. The list may not be loaded yet, so Wabi's own
-		// emoji are also known by name alone.
-		const emojiUrl = emojiByName.get(emoteName)?.url ?? builtInEmojiUrl(emoteName);
-		if (emojiUrl && isSafeUrl(emojiUrl)) {
-			return `<img src="${escapeHtml(shownUrl(emojiUrl))}" alt=":${escapeHtml(emoteName)}:" class="emoji-inline" title=":${escapeHtml(emoteName)}:">`;
-		}
-		return match; // Return original if neither emote nor emoji found
-	});
 
 	for (const replacement of replacements) {
 		html = html.split(replacement.token).join(replacement.html);
@@ -544,7 +575,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
 	const clean = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS: [
-			...(options.allowTables ? ['table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption'] : []),
+			'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
 			'p',
 			'br',
 			'strong',

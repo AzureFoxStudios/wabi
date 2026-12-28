@@ -3,6 +3,7 @@ import { writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
+import { BookError } from '$lib/readerEpub';
 
 export const READER_ADDON_ID = 'reader';
 
@@ -41,6 +42,8 @@ export interface ImagePage {
 	height?: number;
 	/** SHA-256 of imported image bytes; stable across temporary object URLs. */
 	digest?: string;
+	/** Makes the picture when it is wanted, such as a page of a PDF; `url` is only its name then. */
+	draw?: (signal: AbortSignal) => Promise<string>;
 }
 
 export interface ReaderDocumentSelection {
@@ -195,6 +198,7 @@ const readerHistory = writable<ReaderDocumentSelection[]>([]);
 onAuthSessionCleared(() => {
 	readerSelection.set(null);
 	readerHistory.set([]);
+	void import('$lib/readerPdf').then(({ closePdf }) => closePdf()).catch(() => {});
 });
 const readerPreferences = writable<ReaderPreferences>(
 	normalizePreferences(readJson<Partial<ReaderPreferences> | null>(READER_PREFS_STORAGE_KEY, null))
@@ -300,6 +304,24 @@ export function updateReaderSelectionDocument(patch: { title?: string; content?:
 		return nextSelection;
 	});
 	if (nextSelection) pushReaderHistory(nextSelection);
+}
+
+const MAX_BOOK_BYTES = 300 * 1024 * 1024;
+
+/** Opens an EPUB as text and a PDF page by page, as printed. Gives the number of pictures left out. */
+export async function openReaderBook(file: Blob, name: string, pageName: (page: number) => string): Promise<number> {
+	if (file.size > MAX_BOOK_BYTES) throw new BookError('too_large');
+	const plainName = name.replace(/\.(epub|pdf)$/i, '');
+	if (/\.pdf$/i.test(name)) {
+		const { readPdf } = await import('$lib/readerPdf');
+		const book = await readPdf(file, pageName);
+		openReaderImageDocument(book.title || plainName, book.pages);
+		return 0;
+	}
+	const { readEpub } = await import('$lib/readerEpub');
+	const book = await readEpub(file);
+	openReaderDocument([book.title || plainName, book.author].filter(Boolean).join(' · '), book.html, 'html', 'local-temp', undefined, undefined, { remoteMedia: false });
+	return book.missingPictures;
 }
 
 export async function openTemporaryReaderFile(file: File): Promise<void> {

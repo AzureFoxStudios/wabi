@@ -183,6 +183,7 @@ async fn promote_requires_membership_of_the_target_repo_channel() {
                repository:create|stage:*|status:--scan|branch:*) exit 0 ;;\n\
                commit:*) echo commit >> '{}'\n\
                  printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               status:) exit 0 ;;\n\
                *) echo unexpected >&2; exit 1 ;;\n\
              esac\n",
             commit_log.display()
@@ -303,6 +304,7 @@ async fn a_bot_cannot_promote_and_post_an_untriggered_announcement() {
                repository:create|stage:*|status:--scan|branch:*) exit 0 ;;\n\
                commit:*) echo commit >> '{}'\n\
                  printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               status:) exit 0 ;;\n\
                *) echo unexpected >&2; exit 1 ;;\n\
              esac\n",
             commit_log.display()
@@ -502,6 +504,7 @@ async fn promote_refuses_an_attachment_of_a_deleted_message() {
                repository:create|stage:*|status:--scan|branch:*) exit 0 ;;\n\
                commit:*) echo commit >> '{}'\n\
                  printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               status:) exit 0 ;;\n\
                *) echo unexpected >&2; exit 1 ;;\n\
              esac\n",
             commit_log.display()
@@ -653,6 +656,7 @@ async fn promote_refuses_a_revoked_upload() {
                repository:create|stage:*|status:--scan|branch:*) exit 0 ;;\n\
                commit:*) echo commit >> '{}'\n\
                  printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n\
+               status:) exit 0 ;;\n\
                *) echo unexpected >&2; exit 1 ;;\n\
              esac\n",
             commit_log.display()

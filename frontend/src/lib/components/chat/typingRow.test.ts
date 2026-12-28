@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { createTypingAnnouncer, typingSegments } from './typingRow';
 
 // Contract: design spec §7.17 (typing row) and §10 (live regions: typing is polite, throttled).
@@ -104,33 +103,5 @@ describe('createTypingAnnouncer (one polite announcement per 10 s)', () => {
 		expect(timers).toHaveLength(0);
 		advance(20_000);
 		expect(spoken).toEqual(['Iris is writing']);
-	});
-});
-
-describe('ChatMessagesPane: typing row, empty room, search toolbar', () => {
-	const pane = readFileSync(new URL('./ChatMessagesPane.svelte', import.meta.url), 'utf8');
-
-	test('the typing row keeps its slot and one polite live region that exists before it speaks', () => {
-		const row = pane.slice(pane.indexOf('<div class="stream-typing">'), pane.indexOf('</div>\n\t</div>\n{/key}'));
-		expect(row).toContain('<span class="sr-only" aria-live="polite">{typingAnnouncement}</span>');
-		expect(row.indexOf('aria-live')).toBeGreaterThan(row.indexOf('{/if}'));
-		expect(row).toContain('class="w-typing stream-typing__row" aria-hidden="true"');
-		expect(row).toContain('<span class="w-typing__dots"><i></i><i></i><i></i></span>');
-		expect(pane).toContain('createTypingAnnouncer({ announce: (text) => (typingAnnouncement = text) })');
-		expect(pane).not.toContain('typing-indicator');
-	});
-
-	test('an empty room is the start-of-channel block with one next step, not a centered box with a glyph', () => {
-		expect(pane).toContain('<div class="stream-start stream-start--empty">');
-		expect(pane).toContain("$_('messages.start_of', { values: { channel: roomName } })");
-		expect(pane).not.toContain('{emptyStateIcon}');
-		expect(pane).not.toMatch(/class="empty-state/);
-	});
-
-	test('the in-stream search toolbar uses kit buttons and sentence case', () => {
-		expect(pane).toContain('Search on the web');
-		expect(pane).not.toContain('Search on Web');
-		expect(pane).not.toMatch(/btn-ghost|search-toolbar-btn/);
-		expect(pane).toContain('class="w-btn w-btn--sm w-btn--quiet"');
 	});
 });

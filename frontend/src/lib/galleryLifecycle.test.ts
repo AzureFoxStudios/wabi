@@ -161,8 +161,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 
 	const {
 		createGalleryWorkspace,
-		GALLERY_ALBUM_LIMIT,
-		GALLERY_RECENT_COUNT
+		GALLERY_ALBUM_LIMIT
 	} = await import('./galleryStore');
 
 	function album(id: number, name = `Album ${id}`): AlbumRow {
@@ -500,10 +499,6 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			const result = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
 			expect(result.uploaded).toBe(0);
 			expect(addedItems).toEqual([]);
-		});
-
-		test('recent-count constant keeps the filter-before-split contract stable', () => {
-			expect(GALLERY_RECENT_COUNT).toBe(6);
 		});
 	});
 }

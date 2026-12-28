@@ -48,6 +48,7 @@
 		parseCoordinate
 	} from './mapWorkspaceHelpers';
 
+	import { matchingPlaces } from '$lib/placeMatches';
 	import MapPlaceSidebar from './map/MapPlaceSidebar.svelte';
 	import MapCompactToolbar from './map/MapCompactToolbar.svelte';
 	import MapPlaceHeader from './map/MapPlaceHeader.svelte';
@@ -114,22 +115,7 @@
 	let suppressViewportClick = false;
 
 	$: normalizedQuery = searchQuery.trim().toLowerCase();
-	$: visiblePlaces = $placeRegistry.filter((place) => {
-		if (!normalizedQuery) return true;
-		const haystack = [
-			place.name,
-			place.slug,
-			place.id,
-			place.building || '',
-			place.floor || '',
-			place.description || '',
-			...place.aliases,
-			...place.tags
-		]
-			.join(' ')
-			.toLowerCase();
-		return haystack.includes(normalizedQuery);
-	});
+	$: visiblePlaces = matchingPlaces($placeRegistry, normalizedQuery);
 	$: activePlace = preview ? (previewPlace || $placeRegistry.find(place => place.id === initialPlaceId || place.slug === initialPlaceId) || visiblePlaces[0] || null) :
 		($focusedMapPlace &&
 			visiblePlaces.find(
@@ -139,7 +125,7 @@
 		visiblePlaces[0] ||
 		null;
 	$: isCompactLayout = variant === 'compact';
-	$: compactPlaceSuggestions = normalizedQuery ? visiblePlaces.slice(0, 12) : [];
+	$: compactPlaceSuggestions = isCompactLayout && normalizedQuery ? visiblePlaces.slice(0, 12) : [];
 	$: canManagePlaces =
 		!preview && variant !== 'compact' &&
 		($currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin');
@@ -872,9 +858,7 @@
 				bind:searchQuery
 				{compactPlaceSuggestions}
 				{activePlace}
-				{editorMode}
-				{normalizedQuery}
-				on:selectPlace={(event) => void selectPlace(event.detail)}
+				onselect={(place) => void selectPlace(place)}
 			/>
 		{/if}
 		{#if stagePlace}

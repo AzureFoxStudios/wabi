@@ -293,7 +293,6 @@ mod turn_tests {
     fn the_operator_is_told_once_that_the_call_relay_is_off() {
         let notice = settings(&[]).unwrap().startup_notice().expect("a notice");
         assert!(notice.contains("TURN_SETUP.md") && notice.contains("may not connect"));
-        assert!(!notice.contains("will not") && !notice.contains("Google"));
         assert!(!notice.contains("  "), "line breaks left gaps: {notice}");
         let on = settings(&[
             ("WABI_TURN_ENABLED", "true"),

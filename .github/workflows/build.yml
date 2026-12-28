@@ -39,11 +39,11 @@ env:
 
 jobs:
   # On a pull request this job answers one question: does the app still build,
-  # package and pass its native checks on each system? That needs no
-  # optimisation, one Mac architecture and no RPM, whose packing alone takes
-  # minutes. Those installers say "unoptimised" in their name. Pushes to main,
-  # release tags and runs started by hand build the full installers, so start
-  # this workflow by hand on a branch to get its real ones.
+  # package and pass its native checks on Linux and Windows? That needs no
+  # optimisation and no RPM, whose packing alone takes minutes. Those installers
+  # say "unoptimised" in their name. Pushes to main, release tags and runs
+  # started by hand build the full installers and the Mac's, so start this
+  # workflow by hand on a branch to get its real ones.
   build-tauri:
     permissions:
       contents: read
@@ -52,16 +52,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: macos-latest
-            args: ${{ github.event_name != 'pull_request' && '--target universal-apple-darwin' || '' }}
-            artifact-platform: macos
-          - platform: ubuntu-22.04
-            args: ${{ github.event_name == 'pull_request' && '--bundles deb,appimage' || '' }}
-            artifact-platform: linux
-          - platform: windows-latest
-            args: ''
-            artifact-platform: windows
+        # No Mac on a pull request since 28 December 2026: 42 of 155 never got a machine, and that
+        # turned the whole run red. How to bring it back: docs/deployment/BUILD-NATIVE.md, "Mac".
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[
+          {"platform":"ubuntu-22.04","args":"--bundles deb,appimage","artifact-platform":"linux"},
+          {"platform":"windows-latest","args":"","artifact-platform":"windows"}
+          ]' || '[
+          {"platform":"macos-latest","args":"--target universal-apple-darwin","artifact-platform":"macos"},
+          {"platform":"ubuntu-22.04","args":"","artifact-platform":"linux"},
+          {"platform":"windows-latest","args":"","artifact-platform":"windows"}
+          ]') }}
 
     runs-on: ${{ matrix.platform }}
     steps:

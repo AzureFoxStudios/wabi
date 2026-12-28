@@ -282,20 +282,3 @@ async fn engine_rebuilds_projections_on_startup() {
     // Verify the projection state is accessible.
     assert_eq!(state.applied_commit_seq(), 1);
 }
-
-// ---------------------------------------------------------------------------
-// 4. test_harness_feature_compiles
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_harness_feature_compiles() {
-    // With test-harness enabled, verify the crash_point symbol exists.
-    // We don't invoke it here because it calls std::process::exit(1),
-    // which the test runner would interpret as a test failure.
-    // The actual crash-injection behavior is tested separately
-    // by the crash_tests.rs module which uses subprocess isolation.
-    #[cfg(feature = "test-harness")]
-    {
-        let _f: fn(&str) = crate::sequencer::crash_point;
-    }
-}

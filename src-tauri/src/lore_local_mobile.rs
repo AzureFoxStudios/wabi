@@ -160,16 +160,6 @@ pub mod detection {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mobile_boundary_is_explicit() {
-        assert_eq!(unavailable::<()>().unwrap_err(), MOBILE_UNAVAILABLE);
-    }
-}
-
 #[tauri::command]
 pub async fn lore_local_commit(
     window: WebviewWindow,

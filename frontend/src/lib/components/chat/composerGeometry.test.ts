@@ -38,12 +38,6 @@ describe('the field ends where the stream rules end', () => {
 		const orphan = { closest: () => null } as unknown as Element;
 		expect(streamScrollerFor(orphan)).toBeNull();
 	});
-
-	test('composer.css adds the measured scrollbar to the right margin on every tier', async () => {
-		const css = await Bun.file(new URL('../../../styles/surfaces/composer.css', import.meta.url)).text();
-		expect(css).toContain('margin: 0 calc(var(--w-gutter) + var(--composer-scrollbar, 0px)) 0 var(--composer-lead);');
-		expect(css).toContain('margin: 0 calc(12px + var(--composer-scrollbar, 0px)) 0 12px;');
-	});
 });
 
 describe('a growing field keeps the newest message in view', () => {

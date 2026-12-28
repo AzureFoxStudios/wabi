@@ -13,7 +13,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
 import * as serverUrl from '$lib/serverUrl';
 import {
-	batchNames, dropLongerThan, interpretSignResponse, isWaiting, linkEnd, markedPlainPath, needsRenewal, realUrl, uploadNameOf, waitingUrl,
+	batchNames, dropLongerThan, interpretSignResponse, isSmallUrl, isWaiting, linkEnd, markedPlainPath, needsRenewal, photoUrl, realUrl, smallUrl, uploadNameOf, waitingUrl,
 	type LinkEntry, type LinkMode, type SignAnswer
 } from './uploadLinks';
 
@@ -252,7 +252,7 @@ export function createUploadLinks(deps: LinkDeps) {
 		const at = account(server);
 		const name = uploadNameOf(url.startsWith('/') ? url : url.slice(server.length));
 		if (!at || !name || at.mode !== 'signed') return false;
-		return linkEnd(url) === null || !url.endsWith(at.links.get(name)?.path ?? '\n');
+		return linkEnd(url) === null || !photoUrl(url).endsWith(at.links.get(name)?.path ?? '\n');
 	}
 
 	/** Renew what is in use and due, and forget what ran out. */
@@ -318,6 +318,7 @@ export function serverOf(url: string): string | null {
  */
 export function signUploadUrl(address: string): string {
 	const url = realUrl(address);
+	if (isSmallUrl(url)) return smallUrl(signUploadUrl(photoUrl(url)));
 	const server = serverOf(url);
 	if (!server) return url;
 	const path = plainUploadPart(url, server);
@@ -339,6 +340,7 @@ export function shownUrl(url: string | null | undefined): string | undefined {
 /** As `signUploadUrl`, but it waits for a link. For code that loads the bytes itself. */
 export async function signedUploadUrl(address: string): Promise<string> {
 	const url = realUrl(address);
+	if (isSmallUrl(url)) return smallUrl(await signedUploadUrl(photoUrl(url)));
 	const server = serverOf(url);
 	return server ? `${server}${await uploadLinks.requestSigned(server, plainUploadPart(url, server))}` : url;
 }
@@ -346,6 +348,10 @@ export async function signedUploadUrl(address: string): Promise<string> {
 /** The address to try after `url` did not load, or null. It can be the same one. */
 export async function replacementUrl(address: string): Promise<string | null> {
 	if (isWaiting(address)) return signedUploadUrl(address);
+	if (isSmallUrl(address)) {
+		const next = await replacementUrl(photoUrl(address));
+		return next === null ? null : smallUrl(next);
+	}
 	const url = address;
 	const server = serverOf(url);
 	const next = server ? await uploadLinks.resignAfterError(server, url) : null;

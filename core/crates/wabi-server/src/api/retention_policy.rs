@@ -17,6 +17,10 @@ struct RetentionOverrides {
     /// Old files have no epochs; their one current label applies from time 0.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     epochs: HashMap<String, Vec<RetentionEpoch>>,
+    /// Breakout room -> the voice room it was opened from, whose time it takes on
+    /// until somebody gives it a time of its own. No other room is ever in here.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    follows: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -165,7 +169,34 @@ pub fn remove(data_dir: &str, channel_id: &str) -> anyhow::Result<()> {
     let mut data = read_unlocked(data_dir)?;
     data.channels.remove(channel_id);
     data.epochs.remove(channel_id);
+    data.follows.retain(|room, above| room != channel_id && above != channel_id);
     write_unlocked(data_dir, &data)
+}
+
+/// These breakout rooms take on the time of `above` from now on, also after a restart.
+pub fn follow(data_dir: &str, above: &str, rooms: &[String]) -> anyhow::Result<()> {
+    let _guard = lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut data = read_unlocked(data_dir)?;
+    data.follows.extend(rooms.iter().map(|room| (room.clone(), above.to_owned())));
+    write_unlocked(data_dir, &data)
+}
+
+/// These rooms have a time of their own now. Nothing is written when none followed.
+pub fn stop_following(data_dir: &str, rooms: &[&str]) -> anyhow::Result<()> {
+    let _guard = lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut data = read_unlocked(data_dir)?;
+    let before = data.follows.len();
+    data.follows.retain(|room, _| !rooms.contains(&room.as_str()));
+    if data.follows.len() == before { return Ok(()); }
+    write_unlocked(data_dir, &data)
+}
+
+pub fn followers(data_dir: &str, above: &str) -> anyhow::Result<Vec<String>> {
+    let _guard = lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut rooms: Vec<String> = read_unlocked(data_dir)?.follows.into_iter()
+        .filter_map(|(room, its)| (its == above).then_some(room)).collect();
+    rooms.sort();
+    Ok(rooms)
 }
 
 pub fn label(data_dir: &str, channel_id: &str) -> anyhow::Result<Option<String>> {
@@ -405,6 +436,21 @@ mod tests {
         assert_eq!(timed_ms("1250ms"), Some(1_250));
         assert_eq!(timed_ms("live"), None);
     }
+    #[test]
+    fn breakout_rooms_are_still_known_after_a_reload_and_forgotten_with_either_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let rooms = ["one", "two", "three"].map(String::from);
+        follow(root, "stage", &rooms).unwrap();
+        assert_eq!(followers(root, "stage").unwrap(), ["one", "three", "two"]);
+        assert!(followers(root, "elsewhere").unwrap().is_empty());
+        stop_following(root, &["one", "never listed"]).unwrap();
+        remove(root, "two").unwrap();
+        assert_eq!(followers(root, "stage").unwrap(), ["three"]);
+        remove(root, "stage").unwrap();
+        assert!(followers(root, "stage").unwrap().is_empty());
+    }
+
     #[test]
     fn exact_milliseconds_use_microseconds_without_thousandfold_extension() {
         let day = 86_400_000_000;

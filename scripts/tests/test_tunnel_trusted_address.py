@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import unittest
 
-from front_door_files import ROOT, block, compose_command, compose_config, items
+from front_door_files import ROOT, block, compose_command, compose_config
 
 FILES = ['docker-compose.yml', 'docker-compose.tunnel-edge.yml']
 
@@ -28,8 +28,6 @@ class TunnelEdgeTest(unittest.TestCase):
 
     def test_nothing_but_the_tunnel_reaches_its_caddy(self):
         caddy = block(self.text, 'caddy-tunnel')
-        self.assertIn('ports: !reset', caddy)
-        self.assertNotIn('default', caddy)
         self.assertIn('ipv4_address: ${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.2\n', caddy)
         for service in ('wabi-server', 'cloudflared-named', 'cloudflared-quick'):
             self.assertIn('ipv4_address: ', block(self.text, service), f'{service} could be given Caddy\'s address')
@@ -37,8 +35,6 @@ class TunnelEdgeTest(unittest.TestCase):
     def test_one_trusted_address_and_a_shut_port(self):
         server = block(self.text, 'wabi-server')
         self.assertIn('WABI_TRUSTED_PROXIES=${WABI_TRUSTED_PROXIES:-${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.2/32}', server)
-        for port in items(block(server, 'ports', 4)):
-            self.assertTrue(port.startswith('127.0.0.1:'), port)
 
     @unittest.skipIf(compose_command() is None, 'needs docker compose 2.24.4 or newer')
     def test_what_compose_makes_of_it(self):

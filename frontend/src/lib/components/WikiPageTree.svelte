@@ -11,7 +11,7 @@
 	 * Enter or Space open the page, and typing a letter jumps to the next title that starts with it.
 	 */
 	import type { WikiPage } from '$lib/wikiStore';
-	import { buildWikiTree, sortWikiPages, type WikiTreeNode } from '$lib/wikiHelpers';
+	import { buildWikiTree, searchWikiPages, sortWikiPages, wikiHighlights, type WikiTreeNode } from '$lib/wikiHelpers';
 	import { _ } from '$lib/i18n';
 	import Icon from './ui/Icon.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
@@ -33,7 +33,6 @@
 	export let idPrefix = 'wiki';
 
 	let collapsed = new Set<string>();
-	let previousSearch = '';
 	let focusId: string | null = null;
 	let treeEl: HTMLUListElement | null = null;
 	let typeahead = '';
@@ -42,33 +41,16 @@
 	$: visiblePages = sortWikiPages(pages);
 	$: tree = buildWikiTree(visiblePages);
 	$: normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-	$: matchingIds = new Set(
-		visiblePages
-			.filter((page) => `${page.title}\n${page.body}`.toLocaleLowerCase().includes(normalizedQuery))
-			.map((page) => page.pageId)
-	);
-	$: visibleTree = normalizedQuery ? filterTree(tree) : tree;
-	$: if (normalizedQuery && normalizedQuery !== previousSearch) {
-		previousSearch = normalizedQuery;
-		for (const page of visiblePages) {
-			if (matchingIds.has(page.pageId)) expandAncestors(page.pageId);
-		}
-	}
-	$: if (!normalizedQuery) previousSearch = '';
+	$: results = searchWikiPages(visiblePages, normalizedQuery);
+	$: byId = new Map(visiblePages.map(page => [page.pageId, page]));
 	$: if (activePageId) expandAncestors(activePageId);
 	// The one tab stop: the focused row if it is still shown, else the open page, else the first row.
-	$: shownIds = flatten(visibleTree, collapsed);
+	$: shownIds = flatten(tree, collapsed);
 	$: tabStop = focusId && shownIds.includes(focusId) ? focusId : activePageId && shownIds.includes(activePageId) ? activePageId : (shownIds[0] ?? null);
 	$: headingId = `${idPrefix}-pages-heading`;
 
 	function flatten(nodes: WikiTreeNode[], closed: Set<string>): string[] {
 		return nodes.flatMap((node) => [node.page.pageId, ...(closed.has(node.page.pageId) ? [] : flatten(node.children, closed))]);
-	}
-
-	function filterTree(nodes: WikiTreeNode[]): WikiTreeNode[] {
-		return nodes
-			.map((node) => ({ ...node, children: filterTree(node.children) }))
-			.filter((node) => matchingIds.has(node.page.pageId) || node.children.length > 0);
 	}
 
 	function expandAncestors(pageId: string) {
@@ -109,7 +91,7 @@
 		const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="treeitem"]');
 		const pageId = item?.dataset.pageId;
 		if (!pageId) return;
-		const node = nodeById(visibleTree, pageId);
+		const node = nodeById(tree, pageId);
 		if (!node) return;
 		const index = shownIds.indexOf(pageId);
 		const parent = node.children.length > 0;
@@ -170,6 +152,10 @@
 		onSearch?.('');
 	}
 </script>
+
+{#snippet highlighted(text: string)}
+	{#each wikiHighlights(text, normalizedQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+{/snippet}
 
 {#snippet renderNode(node: WikiTreeNode, level: number)}
 	{@const pageId = node.page.pageId}
@@ -239,12 +225,16 @@
 		<label class="w-field w-field--chrome wiki-tree-search">
 			<Icon name="search" size={16} />
 			<input
-				type="search"
+				type="search" maxlength="200"
 				placeholder={$_('wiki.search_pages')}
 				aria-label={$_('wiki.search_pages')}
 				bind:value={searchQuery}
-				on:input={() => onSearch?.(searchQuery)}
+				on:input={(event) => onSearch?.(event.currentTarget.value)}
 				on:keydown={(event) => {
+					if (event.key === 'Enter' && results.length && !event.isComposing) {
+						event.preventDefault();
+						onSelect(results[0].page);
+					}
 					if (event.key === 'Escape' && searchQuery) {
 						event.preventDefault();
 						event.stopPropagation();
@@ -256,19 +246,33 @@
 	{/if}
 	{#if loading && visiblePages.length === 0}
 		<Skeleton variant="row" rows={4} label="Loading pages" class="wiki-tree-skeleton" />
-	{:else if visibleTree.length === 0}
+	{:else if normalizedQuery && results.length}
+		<p class="wiki-results-meta" role="status">{$_('wiki.match_count', { values: { count: results.length } })}</p>
+		<ul class="wiki-results">
+			{#each results as result (result.page.pageId)}
+				{@const parent = byId.get(result.page.parentPageId)}
+				<li>
+					<button type="button" aria-current={activePageId === result.page.pageId ? 'page' : undefined} on:click={() => onSelect(result.page)}>
+						{#if parent}<span class="wiki-result-parent">{parent.title}</span>{/if}
+						<span class="wiki-result-title">{@render highlighted(result.page.title)}</span>
+						{#if result.excerpt}<span class="wiki-result-excerpt">{@render highlighted(result.excerpt)}</span>{/if}
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{:else if normalizedQuery || tree.length === 0}
 		<!-- A wiki with no pages, or one that failed to load, is said once, by the reading pane
 		     (its EmptyState or Notice); the tree only answers its own search. -->
 		{#if normalizedQuery || emptyStateLabel}
 			<div class="wiki-tree-empty">
-				<p role="status">{emptyStateLabel ?? `No pages match “${searchQuery.trim()}”.`}</p>
+				<p role="status">{emptyStateLabel ?? $_('wiki.no_matches', { values: { query: searchQuery.trim() } })}</p>
 				{#if normalizedQuery && !emptyStateLabel}<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={clearSearch}>{$_('wiki.clear_search')}</button>{/if}
 			</div>
 		{/if}
 	{:else}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<ul class="wiki-tree-list" role="tree" aria-labelledby={headingId} bind:this={treeEl} on:keydown={handleTreeKey}>
-			{#each visibleTree as node (node.page.pageId)}
+			{#each tree as node (node.page.pageId)}
 				{@render renderNode(node, 1)}
 			{/each}
 		</ul>

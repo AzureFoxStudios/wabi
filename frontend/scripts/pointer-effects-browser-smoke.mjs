@@ -45,20 +45,24 @@ try {
 		await picker.click();
 		await page.getByRole('menuitemradio', { name: patterns.find(pattern => pattern.id === id).name, exact: true }).click();
 	};
+	const toggle = page.getByRole('switch', { name: 'Pointer effects', exact: true });
+	const more = page.getByRole('button', { name: 'Fine-tune the pointer', exact: true });
 	check(!(await stats()).enabled, 'pointer effects stay off until the person turns them on');
 	check(await picker.count() === 0, 'nothing to tune is shown while effects are off');
-	await page.getByRole('switch', { name: 'Enable pointer effects' }).click();
+	await toggle.click();
 	await picker.click();
 	check(await page.getByRole('menu').innerText().then(text => ['Basics', 'Little Worlds', 'Connected Worlds'].every(name => text.toLowerCase().includes(name.toLowerCase()))), 'settings keep all three families separate');
 	await page.keyboard.press('Escape');
+	check(await page.getByLabel('Idle delay', { exact: true }).count() === 0, 'the finer controls wait behind their fold');
+	await more.click();
 	for (const [key, label] of [['intensity', 'Glow strength'], ['textureOpacity', 'Pattern strength'], ['radius', 'Radius'], ['patternScale', 'Pattern size'], ['idleDelayMs', 'Idle delay'], ['fadeMs', 'Fade duration'], ['trailMs', 'Trail duration'], ['trailStrength', 'Trail strength']]) {
 		const before = (await stats()).settings[key];
 		await page.getByLabel(label, { exact: true }).focus(); await page.keyboard.press('ArrowRight');
 		check((await stats()).settings[key] > before, `${label} updates saved preferences through its real keyboard control`);
 	}
-	await page.getByRole('switch', { name: 'Enable pointer effects' }).click();
+	await toggle.click();
 	check(!(await stats()).enabled, 'the settings switch disables the production host');
-	await page.getByRole('switch', { name: 'Enable pointer effects' }).click();
+	await toggle.click();
 	check((await stats()).enabled, 'the settings switch enables the production host');
 	await pick('maze');
 	for (const [key, label] of [['fieldDensity', 'Field density'], ['settleSpeed', 'Settle speed'], ['mazeCurve', 'Maze curve'], ['response', 'Pointer response']]) {
@@ -154,10 +158,9 @@ try {
 	await page.getByRole('button', { name: 'Use local-wake', exact: true }).click(); await page.waitForTimeout(80); await move(); data = await stats();
 	check(data.canvases.some(canvas => canvas.count > 20), 'imported shader renders through the production host', data);
 	await apply({ enabled: false });
-	await page.getByLabel('Import pointer image', { exact: true }).setInputFiles({ name: 'disabled-art.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#22aaff"/></svg>') });
-	await page.getByRole('button', { name: 'Use disabled-art', exact: true }).waitFor(); await move(); data = await stats();
-	check(!data.settings.enabled && data.settings.pattern === 'local' && !alive(data), 'importing while disabled selects the library item without turning effects on', data);
+	check(await page.getByLabel('Import pointer image', { exact: true }).count() === 0, 'nothing can be imported while effects are off');
 	await apply({ enabled: true });
+	check(await page.getByRole('button', { name: 'Use local-wake', exact: true }).count() === 1, 'imported effects are still listed after switching off and on');
 
 	await apply({ pattern: 'triangles' });
 	const [red, blue] = await page.evaluate(async () => [await window.__pointerSmoke.import('slow-red', '#ff0000'), await window.__pointerSmoke.import('fast-blue', '#0000ff')]);

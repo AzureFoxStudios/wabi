@@ -56,8 +56,11 @@ CI runs `python3 scripts/check-runtime-files.py` against tracked pathnames. It r
 `channel_access.rs` is shared by REST content and Socket.IO channel helpers.
 Channel existence and persisted `channel_members` determine access; DM-like
 ID strings cannot create membership. Both `Dm` and `GroupDm` have no server
-owner/admin override. Ordinary channels retain the existing admin override;
-there is no persisted ordinary-channel private/min-role policy today.
+owner/admin override. Ordinary channels retain the existing admin override.
+An ordinary channel can ask for a lowest staff rank or for one listed role
+(`server_center.json`; [ROLES.md](architecture/ROLES.md)). A room that a
+community set-up has not opened yet is closed to everybody
+([COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md)).
 
 - Authenticated channel discovery lists ordinary channels and only the caller's
   conversations. Discovery does not grant content access. Self-join is available
@@ -458,6 +461,9 @@ until each has a new key or they say "I know". The handover notes which key each
 its hash), so a clock that was wrong hides none. A note from before that is still read by its time. Bots that are switched off, members' own AIs and connected AI apps are not in it:
 nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
 
+An invitation can be for a group and carry one listed role, which opens rooms and gives no power over the
+server. Everybody who holds the link gets that role. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md#coming-in).
+
 **The password proof from the desktop app (in `main` since 24 December 2026).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
 every change that asks for the password again failed there. It is listed now. Which pages may
@@ -785,7 +791,9 @@ In `main` since 24 December 2026, it also has a line when a bot is made (`create
 every change of who pays (`sponsor_set`, `sponsor_shared` and their opposites), and for every
 write of an AI to a forum, wiki or card, with its own key, through an AI invite or as a step of an Assistant request:
 `forum_thread_created`, `forum_post_created`, `forum_post_edited`, `forum_post_deleted`, `forum_solution_marked`,
-`wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`.
+`wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`, `decision_suggested`,
+`review_asked`, `review_renewed`, `review_commented`, `review_withdrawn`,
+`handover_offered`, `handover_answered`, `automation_suggested`, `automation_changed`, `form_filled_in`.
 Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an Assistant request. No text is stored, and no title.
 `write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
 most five lines an hour for each bot, then a count. A forum vote is in it (`forum_post_voted`), without its direction. Refused votes and refusals for other reasons are not in it. A line
@@ -884,6 +892,23 @@ since 24 December, live since 26 December).
   Handlers that only remove something keep `require_participation`. A bot ranks 0
   there. `tests/announcement_write_sites_contract.rs` lists every call; it does
   not see a writer that uses `require_access` alone.
+- One exception (28 December 2026, on the branch `feature/ai-announcements`, not live): an AI
+  that the owner or an admin picked for the channel writes chat posts there.
+  `channel_access::require_bot_poster` is the only check that reads the list, and only
+  the chat post and the pictures of such a post ask it; the test above fails when another write does.
+  - A pick is stored with the SHA-256 fingerprint of the AI's key, so a new key or switching
+    the AI off ends it without a write. A list that cannot be read refuses. An older
+    version ignores the list and drops it at its next save.
+  - The list is changed with a person's sign-in and admin rank, asked again under the
+    membership writer. A bot key is no sign-in there. A change sends what to add and
+    what to remove, so an old screen does not bring a lost pick back.
+  - Over an AI connection the member behind the AI is asked for staff rank too, at every call.
+    Without that, one Allow would let any member write announcements through the shared account.
+  - A member's own AI is refused when it is picked and again when it posts.
+  - A picture belongs to the AI account and the member who prepared it. Another member of the
+    same connection, or another AI, cannot use it in a post. Everything but the text is
+    asked before the files move. A post that is then refused for its text leaves the files
+    stored without a message, like a member's upload that was never sent.
 - Deleting a community channel is the owner's alone unless `channel_deletion`
   says `adminsMayDelete: true`. The owner is asked about before the file is read.
   The delete reads the setting while it holds the membership writer, and the save
@@ -1647,6 +1672,7 @@ keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
 - **A copy is shown only after the server has said, for that very request, that the file may still be opened and is
   unchanged** (304). A file that was closed, whose link ran out, or that asks for a sign-in the request does not have is
   refused as before, and the refusal deletes the copy. Without a connection no copy is shown.
+- The small copy of a photo is kept beside it by the same rules, and both are deleted together.
 - Copies are also deleted when the message is deleted while the app is open, when a channel is cleared, at a sign-out
   in that browser, and with every update of the app.
 - **What this does not do:** a photo that is removed while the app is closed keeps its copy on the device until the app
@@ -1658,6 +1684,40 @@ keeps files of at most 16 MB, 128 MB in all, in the browser's storage.
 - Files from before the server recorded their digest are never kept (`no-store`). Nor are parts of a film.
 - The desktop app talks to its server without this worker. There the web view's own cache has followed the server's
   `private, no-cache` since the digests came: it asks each time too, but the app cannot delete from it.
+
+**The small copy of a photo** (built on the branch `claude/photo-previews`, 27 December 2026, not in `main` yet; code:
+`small_copies.rs`, `frontend/src/lib/components/chat/smallCopy.ts`; tests: `small_copy_contract`). The app that sends a photo of
+more than 150 KB also makes a copy of at most 960 pixels a side, and the message list shows that one until somebody opens the photo.
+
+- **It has no address of its own.** It is asked for under the photo's address with `size=small` behind it, so the sign-in, a
+  signed link and the closing (410) of the photo decide about it. It lies in `uploads/.small/` and is erased wherever the
+  photo's bytes are erased. A server that is stopped between the two erases it at its next start. Where a photo stays, as after
+  its message ran out, the copy stays too.
+- Only the account that uploaded the photo can add it, once, while the photo is open and it may still upload into the room.
+- **The sender's app makes it**, so a changed app can send a copy that shows something else than the photo. The full photo is
+  one tap away, and it is what a report and a download use.
+- **In an encrypted room the copy is encrypted too**, and its width, height and key travel inside the message. Whoever runs the
+  server still learns two things that it did not learn before, when it saw only a file, its length and who loaded it:
+  - which files are photos of more than 150 KB, because only those get a copy;
+  - how many bytes the copy has, which says a little about how much detail the picture has.
+
+  **It does not learn who opens a photo in full** (chosen by the owner on 28 December 2026; code: `message/quietPhotos.ts`, tests
+  beside it and in `photo-loading-browser-smoke.mjs`). The app loads every photo whose copy it shows, opened or not, and opening
+  one sends no request and changes no order. A photo opened before it is there waits for its turn. One that did not load is tried
+  again by itself after 5 seconds, 30 seconds and 2 minutes; until then opening it shows the copy. This costs as much data as
+  before there were copies, also where a device is set to save data: leaving photos out there would show again who opens them.
+  What can still be seen, as before there were copies: who had a photo near their screen, and when; who saves, shares or copies
+  a photo from its menu, which asks for the file again; and who presses "show more files" under a message with many. Somebody
+  who leaves the room at once may load only the copies, which tells that they did not open the photos.
+
+  "Whoever runs the server" can be anybody: Wabi is a program that everyone can host. The owner chose on 28 December 2026 to keep
+  copies in encrypted rooms on condition that the app says so. It does in two places: above the message field once such a photo is
+  chosen in an encrypted chat (`chat.compose.photo_preview_notice`), and in the panel behind the privacy label
+  (`privacy.popover.experimental_encryption`). Whoever changes what a copy tells has to change these words too.
+- **In every other room** the server can read the photos anyway. There the photo itself is loaded only when somebody opens it, so
+  whoever runs the server can tell who opens one, and when.
+- An older server ignores the folder and shows the photos themselves. While one runs, erasing a photo leaves its copy on the
+  disk, where nothing opens it, until a server with this code starts again.
 
 **A deleted room closes its files too** (in `main` since 24 December 2026, built 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless

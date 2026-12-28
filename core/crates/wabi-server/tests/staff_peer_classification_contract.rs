@@ -71,6 +71,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/forum.rs", "delete_post", "can_moderate(", Peer("CommunityContent")),
     ("api/forum.rs", "mark_solution", "can_moderate(", Strict),
     ("api/forum.rs", "update_post", "can_moderate(", Strict),
+    ("api/forum_extras.rs", "read", "can_moderate(", Strict),
+    ("api/forum_extras.rs", "take_off", "can_moderate(", Strict),
     ("api/gallery.rs", "delete_feedback", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/gallery.rs", "delete_work", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/gallery.rs", "edit_work", "require_author_or_moderator(", Strict),
@@ -101,6 +103,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/payments/handlers.rs", "create_user_block", "may_act_on(", Strict),
     ("api/payments/intents.rs", "confirm_intent", "may_act_on(", Strict),
     ("api/payments/intents.rs", "reject_intent", "may_act_on(", Strict),
+    ("api/profile_page.rs", "remove_page", ".outranks(", Strict),
     ("api/project_runs.rs", "control", ".outranks(", Strict),
     // Sending a request on to another bot (question 32): strict, no peer switch.
     ("api/project_runs.rs", "control", "may_move_run(", Strict),

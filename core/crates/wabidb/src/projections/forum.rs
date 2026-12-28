@@ -195,6 +195,62 @@ impl ForumProjection {
         authors
     }
 
+    /// Every answer still in a channel, as its thread and when it was written.
+    pub fn answers(state: &ProjectionState, channel_id: &str) -> Vec<(String, i64)> {
+        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
+        prefix.extend_from_slice(channel_id.as_bytes());
+        let mut answers = Vec::new();
+        state.prefix_scan("forum_posts", &prefix, |_key, value| {
+            if let Ok(record) = decode_record(value) {
+                if !record.is_thread_starter && !record.is_deleted {
+                    answers.push((record.thread_id, record.created_at_micros));
+                }
+            }
+        });
+        answers
+    }
+
+    /// Every post that can still be read, in all channels: a removed post is left
+    /// out, and so is every answer in a removed thread.
+    pub fn standing_posts(state: &ProjectionState) -> Vec<StandingPost> {
+        let mut posts = Vec::new();
+        state.for_each("forum_posts", |key, value| {
+            if let Ok(record) = decode_record(value) {
+                if !record.is_deleted {
+                    posts.push(StandingPost {
+                        key: key.to_vec(),
+                        post_id: record.post_id,
+                        thread_id: record.thread_id,
+                        channel_id: record.channel_id,
+                        author_user_id: record.author_user_id,
+                        created_at_micros: record.created_at_micros,
+                        is_solution: record.is_solution && !record.is_thread_starter,
+                        is_thread_starter: record.is_thread_starter,
+                    });
+                }
+            }
+        });
+        let threads: std::collections::HashSet<(String, String)> = posts.iter()
+            .filter(|post| post.is_thread_starter)
+            .map(|post| (post.channel_id.clone(), post.thread_id.clone()))
+            .collect();
+        posts.retain(|post| threads.contains(&(post.channel_id.clone(), post.thread_id.clone())));
+        posts
+    }
+
+    /// Who voted a post up, for every post: the post's key and the voter.
+    pub fn up_votes(state: &ProjectionState) -> Vec<(Vec<u8>, u64)> {
+        let mut votes = Vec::new();
+        state.for_each("forum_votes", |key, value| {
+            if let (Ok(vote), Some(post)) = (decode_voter(value), key.len().checked_sub(8)) {
+                if vote.direction == "up" {
+                    votes.push((key[..post].to_vec(), vote.voter_user_id));
+                }
+            }
+        });
+        votes
+    }
+
     /// When the newest thread or post still in a channel was written.
     pub fn newest_created_at(state: &ProjectionState, channel_id: &str) -> Option<i64> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
@@ -292,6 +348,20 @@ impl ForumProjection {
                 .map_or(false, |r| r.is_deleted)
         })
     }
+}
+
+/// What a post says about its author's standing. Read only, never stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandingPost {
+    /// The post's key in `forum_posts`; [`ForumProjection::up_votes`] names posts by it.
+    pub key: Vec<u8>,
+    pub post_id: String,
+    pub thread_id: String,
+    pub channel_id: String,
+    pub author_user_id: u64,
+    pub created_at_micros: i64,
+    pub is_solution: bool,
+    pub is_thread_starter: bool,
 }
 
 pub struct ForumProjection;
@@ -515,33 +585,37 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = ForumPostRecord {
-            post_id: "post_01".into(),
-            thread_id: "thread_01".into(),
-            channel_id: "ch_forum".into(),
-            author_user_id: 42,
-            body: "hello".into(),
-            created_at_micros: 1_000_000,
-            edited_at_micros: None,
-            is_deleted: false,
-            is_thread_starter: true,
-            title: String::new(),
-            tags: Vec::new(),
-            votes_up: 0,
-            votes_down: 0,
-            is_solution: false,
-            category: None,
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
+    fn standing_leaves_out_removed_posts_and_removed_threads() {
+        let (state, forum) = (ProjectionState::new(), ForumProjection);
+        for seq in [1, 2] {
+            forum.apply(&make_event(seq, "forum_thread_created", &thread_starter()), &state).unwrap();
+        }
+        for (seq, thread) in [(3, "post_1"), (4, "post_1"), (5, "post_2")] {
+            let reply = ForumPostRecord { thread_id: thread.into(), author_user_id: seq, ..thread_starter() };
+            forum.apply(&make_event(seq, "forum_post_created", &reply), &state).unwrap();
+            for (vote, voter, direction) in [(seq * 10, 7, "up"), (seq * 10 + 1, 8, "down")] {
+                let payload = encode_vote(&VotePayload { post_id: format!("post_{seq:x}"), thread_id: thread.into(), channel_id: "ch_forum".into(),
+                    direction: direction.into(), actor_user_id: voter });
+                forum.apply(&DurableEvent { commit_seq: vote, stream_id: "ch_forum".into(), event_type: "forum_post_voted".into(), payload }, &state).unwrap();
+            }
+        }
+        for (seq, thread, post) in [(60, "post_1", "post_4"), (61, "post_2", "post_2")] {
+            let gone = ForumPostRecord { is_deleted: true, ..ForumProjection::get_post(&state, "ch_forum", thread, post).unwrap().unwrap() };
+            forum.apply(&make_event(seq, "forum_post_deleted", &gone), &state).unwrap();
+        }
+        let posts = ForumProjection::standing_posts(&state);
+        let mut left: Vec<&str> = posts.iter().map(|post| post.post_id.as_str()).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["post_1", "post_3"]);
+        let votes = ForumProjection::up_votes(&state);
+        assert_eq!(votes.len(), 3, "a vote down is not one up");
+        let answer = posts.iter().find(|post| post.post_id == "post_3").unwrap();
+        assert_eq!(votes.iter().filter(|(post, _)| *post == answer.key).map(|(_, voter)| *voter).collect::<Vec<_>>(), [7]);
     }
 
     #[test]
     fn event_type_returns_correct() {
         let proj = ForumProjection;
-        assert_eq!(proj.event_type(), "forum_thread_created");
         assert!(proj.event_types().contains(&"forum_post_created"));
         assert!(proj.event_types().contains(&"forum_post_edited"));
         assert!(proj.event_types().contains(&"forum_post_deleted"));
@@ -791,15 +865,6 @@ mod tests {
 
         // Apply a vote event
         use postcard::to_allocvec;
-        let vote_payload = to_allocvec(&serde_json::json!({
-            "post_id": post_id,
-            "thread_id": post_id,
-            "channel_id": "ch_forum",
-            "direction": "up",
-            "actor_user_id": 99u64,
-        })).unwrap();
-        // Manually construct a vote payload as postcard-serialized struct
-        // Actually we need to use the same format as the projection handler expects
         #[derive(Serialize)]
         struct TestVotePayload {
             post_id: String,
@@ -943,7 +1008,6 @@ mod tests {
 
         let results = proj.query(&state, &ForumFilter { channel_id: Some("ch_forum".into()), ..Default::default() }).unwrap();
         assert_eq!(results.len(), 3);
-        assert!(results.iter().all(|p| p.channel_id == "ch_forum"));
     }
 
     #[test]

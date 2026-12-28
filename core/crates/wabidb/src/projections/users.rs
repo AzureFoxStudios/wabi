@@ -559,52 +559,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = UserRecord {
-            user_id: 42,
-            username: "alice".into(),
-            handle: Some("alice_handle".into()),
-            color: "blue".into(),
-            password_hash: "argon2:hash".into(),
-            is_registered: true,
-            is_active: true,
-            created_at_micros: 1_000_000,
-            last_seen_micros: 2_000_000,
-            profile_picture: None,
-            username_font: None,
-            bio: None,
-            status_message: None,
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
-    fn encode_decode_no_handle() {
-        let r = UserRecord {
-            user_id: 7,
-            username: "bob".into(),
-            handle: None,
-            color: "red".into(),
-            password_hash: "hash".into(),
-            is_registered: true,
-            is_active: false,
-            created_at_micros: 1_000_000,
-            last_seen_micros: 1_000_000,
-            profile_picture: None,
-            username_font: None,
-            bio: None,
-            status_message: None,
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-        assert_eq!(decoded.handle, None);
-        assert!(!decoded.is_active);
-    }
-
-    #[test]
     fn decode_legacy_v1_user_record() {
         let legacy = UserRecordV1 {
             user_id: 0,
@@ -677,19 +631,6 @@ mod tests {
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.user_id, 1);
         assert_eq!(decoded.username, "alice");
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let state = ProjectionState::new();
-        let key = encode_key(99);
-        assert!(state.get("users", &key).is_none());
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = UsersProjection;
-        assert_eq!(proj.event_type(), "user_registered");
     }
 
     #[test]

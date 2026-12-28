@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { watchStickerSound } from '$lib/stickers/preferences';
 	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
@@ -1567,7 +1568,7 @@
 	}
 
 	$: {
-		const emojiCatalog = Array.isArray($emojis) ? $emojis : [];
+		const emojiCatalog = Array.isArray($emojis) ? $emojis.filter(entry => entry.type !== 'sticker') : [];
 		const nextEmojiById = new Map<string, Emoji>();
 		for (const emoji of emojiCatalog) {
 			nextEmojiById.set(emoji.id, emoji);
@@ -1865,6 +1866,7 @@
 	// Mobile long-press message actions
 	let mobileActionsMessageId: string | null = null;
 
+	onMount(watchStickerSound);
 	onMount(() => {
 		void loadPlaceRegistry();
 		scheduleWickTick();

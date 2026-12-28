@@ -14,7 +14,6 @@
 		setUnicodeEmojiConversionEnabled, setUnicodeEmojiDefaultSourceEnabled,
 		setUnicodeEmojiOpenmojiSourceEnabled, unicodeEmojiSettingsStore
 	} from '$lib/unicodeEmojis';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import { confirmAction } from '$lib/confirm';
 	import AddonRow from './AddonRow.svelte';
 	import Switch from '../../ui/Switch.svelte';
@@ -22,7 +21,6 @@
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.chat;
 
 	let spellCheckEnabled = true;
 	let charCounterEnabled = true;
@@ -132,7 +130,6 @@
 		label={$_('addon_chat.spellcheck_label')}
 		description={$_('addon_chat.spellcheck_desc')}
 		enabled={spellCheckEnabled}
-		badge={SECTION}
 		onToggle={toggleSpellCheckAddon}
 	/>
 {/if}
@@ -143,7 +140,6 @@
 		label={$_('addon_chat.counter_label')}
 		description={$_('addon_chat.counter_desc')}
 		enabled={charCounterEnabled}
-		badge={SECTION}
 		onToggle={toggleCharCounterAddon}
 	/>
 {/if}
@@ -154,7 +150,6 @@
 		label={$_('addon_chat.split_label')}
 		description={$_('addon_chat.split_desc')}
 		enabled={splitLargeMessagesEnabled}
-		badge={SECTION}
 		onToggle={toggleSplitLargeMessagesAddon}
 	>
 		{#snippet preferences()}
@@ -186,7 +181,6 @@
 		label={$_('addon_chat.capitalize_label')}
 		description={$_('addon_chat.capitalize_desc')}
 		enabled={writeUpperCaseEnabled}
-		badge={SECTION}
 		onToggle={toggleWriteUpperCaseAddon}
 	/>
 {/if}
@@ -197,7 +191,6 @@
 		label={$_('addon_chat.clickable_label')}
 		description={$_('addon_chat.clickable_desc')}
 		enabled={clickableMentionsEnabled}
-		badge={SECTION}
 		onToggle={toggleClickableMentionsAddon}
 	/>
 {/if}
@@ -208,7 +201,6 @@
 		label={$_('addon_chat.timestamps_label')}
 		description={$_('addon_chat.timestamps_desc')}
 		enabled={timestampDisplayMode !== 'compact'}
-		badge={SECTION}
 		onToggle={() => updateTimestampDisplayMode(timestampDisplayMode === 'compact' ? 'complete' : 'compact')}
 	>
 		{#snippet preferences()}
@@ -226,7 +218,6 @@
 		label={$_('addon_chat.tools_label')}
 		description={$_('addon_chat.tools_desc')}
 		enabled={messageUtilitiesEnabled}
-		badge={SECTION}
 		onToggle={toggleMessageUtilitiesAddon}
 	/>
 {/if}
@@ -237,7 +228,6 @@
 		label={$_('context_menu.quick_mention')}
 		description={$_('addon_chat.quick_mention_desc')}
 		enabled={quickMentionEnabled}
-		badge={SECTION}
 		onToggle={toggleQuickMentionAddon}
 	/>
 {/if}
@@ -248,7 +238,6 @@
 		label={$_('addon_chat.pins_label')}
 		description={$_('addon_chat.pins_desc')}
 		enabled={personalPinsEnabled}
-		badge={SECTION}
 		onToggle={togglePersonalPinsAddon}
 	>
 		{#snippet preferences()}
@@ -272,7 +261,6 @@
 		label={$_('addon_chat.shortcodes_label')}
 		description={$_('addon_chat.shortcodes_desc')}
 		enabled={unicodeEmojisEnabled}
-		badge={SECTION}
 		onToggle={toggleUnicodeEmojisAddon}
 	>
 		{#snippet preferences()}

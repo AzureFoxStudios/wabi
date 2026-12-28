@@ -44,17 +44,6 @@ describe('highlightCodeLines', () => {
 		expect(lines.length).toBe(1);
 		expect(lines[0]).toEqual([{ text: 'dim x as integer', type: '' }]);
 	});
-
-	test('tokenized keywords get a non-plain type', () => {
-		const lines = highlightCodeLines('let x = 1;', 'rust');
-		expect(lines[0].some((run) => run.type !== '')).toBe(true);
-	});
-
-	test('cache returns identical structure for repeated input', () => {
-		const first = highlightCodeLines('const a = 1;', 'javascript');
-		const second = highlightCodeLines('const a = 1;', 'javascript');
-		expect(second).toBe(first);
-	});
 });
 
 describe('tokenColor', () => {

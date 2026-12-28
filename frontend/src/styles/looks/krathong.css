@@ -1,0 +1,34 @@
+/* Loy Krathong: a lantern-lit river. Paints: 1 candle gold, 2 lotus, 3 leaf, 4 dark leaf, 5 flame, 6 night. */
+:root[data-char='krathong'],
+.w-wears[data-char='krathong'] {
+	--w-serif: 'Fahkwang', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-6) url('./art/krathong.webp') center bottom / cover no-repeat;
+	--k-head-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-6) 70%, transparent), transparent);
+	--k-side-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-6) 62%, transparent), transparent 34%);
+	--k-row: linear-gradient(90deg, var(--k-4), color-mix(in srgb, var(--k-4) 52%, transparent));
+	--k-row-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-1) 52%, transparent);
+	--k-key: color-mix(in srgb, var(--k-1) 9%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 62%, var(--w-text)), var(--k-1) 55%, color-mix(in srgb, var(--k-1) 76%, var(--k-5)));
+	--k-main-text: var(--k-6);
+	--k-chip: var(--k-6);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 58%, transparent), 0 0 16px color-mix(in srgb, var(--k-5) 30%, transparent);
+	--k-title-shadow: 0 0 18px color-mix(in srgb, var(--k-5) 62%, transparent);
+	/* folded banana leaf and lotus petals, as they go round a krathong */
+	--k-trim: url('./art/petals.svg') 0 0 / 24px 15px repeat-x;
+	--k-trim-size: 15px;
+	--k-avatar-edge: 0 0 0 1.5px var(--k-1), 0 0 14px color-mix(in srgb, var(--k-5) 48%, transparent);
+	--k-field: color-mix(in srgb, var(--k-6) 88%, var(--k-5));
+}
+:root[data-char='krathong'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 25%, transparent);
+}
+:root[data-char='krathong'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 72%, var(--w-line-strong));
+	background: var(--k-field);
+	box-shadow: 0 0 26px color-mix(in srgb, var(--k-5) 24%, transparent);
+}
+:root[data-char='krathong'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 34px color-mix(in srgb, var(--k-5) 42%, transparent);
+}

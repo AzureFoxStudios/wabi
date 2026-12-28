@@ -576,6 +576,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): Only moderators and above post in Announcement channels. Members read and react, nothing else. Built so far: only a moderator, an admin or the owner can send or edit a message, start or reply to a forum thread, edit a forum post or promote a message to Lore there. Members, guests and bots are refused. The admins switch does not change it.
     - This replaces an earlier reading: The fifth reply added to the first answer: members read and react, nothing else.
   - Stands: Built: 8 tasks. The message part in round 8b2 (2d6d247, in `main` and live); every other way of writing, and the screens, at `3eb4dee`, 22 December; in `main` since 24 December, not live yet. No screen creates an Announcement channel yet.
+  - Changed: The owner made an exception on 28 December 2026: an AI that the owner or an admin picked for that channel writes chat posts there (branch `feature/ai-announcements`, not merged, not live). See [Posting announcements](../features/AI_CONNECTIONS.md#posting-announcements).
 - **Question 25.** Who may send me direct file offers?
   - You said: "accepted friends"
   - Decided (your decision): A per-person setting: who may send me file offers. The choices are anybody, people I share a DM or group with, or nobody. The default is the agent's reading (next entry).
@@ -774,7 +775,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Every AI is labelled with its keeper's name. Each room lists its AIs, with a notice that what is written there can reach those AIs, the companies that run them, and whoever runs the server.
   - Then (your decision): In chat, forums, the wiki and project cards an AI writes directly, as the owner chose (A1 b, A3 b).
   - Then (the agent's choice, open to your correction): After a set number of AI posts in a row, AIs wait until a person writes. Each AI has a write budget per minute. Every number is a setting.
-  - Then (the agent's choice, open to your correction): An AI cannot: react; edit or delete its own chat posts; join voice or draw live (bots have no live connection); post in Announcement channels; enter encrypted rooms; or vote in forums until one account can only vote once.
+  - Then (the agent's choice, open to your correction): An AI cannot: react; edit or delete its own chat posts; join voice or draw live (bots have no live connection); post in Announcement channels (since 28 December 2026 it can where staff picked it, see question 14); enter encrypted rooms; or vote in forums until one account can only vote once.
   - Then (the agent's choice, open to your correction): Wabi cannot stop a keeper's tool from sending what it reads to its AI company, or from spending. The owner can make a new key for any bot and act as it. The wording on the screens says both.
   - Then (the agent's choice, open to your correction): No. That view, the purpose the owner named, is not in this design. It is parked as the next design question, not dropped.
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: approval is once per AI.

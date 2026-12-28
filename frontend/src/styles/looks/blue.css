@@ -1,0 +1,44 @@
+/* Midnight Blue: the sonar room. Paints: 1 cyan, 2 sea blue, 3 deep water, 4 pale trace, 5 abyss. */
+:root[data-char='blue'],
+.w-wears[data-char='blue'] {
+	--w-serif: 'Chakra Petch', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-5) url('./art/blue.webp') center / cover no-repeat;
+	/* four corner marks around whatever is locked on */
+	--k-corners:
+		linear-gradient(var(--k-1), var(--k-1)) 0 0 / 9px 2px, linear-gradient(var(--k-1), var(--k-1)) 0 0 / 2px 9px,
+		linear-gradient(var(--k-1), var(--k-1)) 100% 0 / 9px 2px, linear-gradient(var(--k-1), var(--k-1)) 100% 0 / 2px 9px,
+		linear-gradient(var(--k-1), var(--k-1)) 0 100% / 9px 2px, linear-gradient(var(--k-1), var(--k-1)) 0 100% / 2px 9px,
+		linear-gradient(var(--k-1), var(--k-1)) 100% 100% / 9px 2px, linear-gradient(var(--k-1), var(--k-1)) 100% 100% / 2px 9px;
+	--k-row: var(--k-corners), linear-gradient(90deg, color-mix(in srgb, var(--k-1) 24%, transparent), color-mix(in srgb, var(--k-1) 6%, transparent));
+	--k-key: color-mix(in srgb, var(--k-1) 8%, transparent);
+	--k-main: var(--k-1);
+	--k-main-text: var(--k-5);
+	--k-chip: var(--k-corners), var(--k-5);
+	--k-title-shadow: 0 0 16px color-mix(in srgb, var(--k-1) 46%, transparent);
+	--k-avatar-edge: 0 0 0 1px var(--k-5), 0 0 0 2px color-mix(in srgb, var(--k-1) 72%, transparent);
+	--k-row-mark: var(--k-4);
+	--k-field: var(--k-corners), color-mix(in srgb, var(--k-5) 90%, var(--k-3));
+}
+:root[data-char='blue'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 22%, transparent);
+}
+:root[data-char='blue'] .channel-sidebar :is(.channel-item.active, .messages-hub-btn.active),
+:root[data-char='blue'] .messages-pane .stream-day__label {
+	background-repeat: no-repeat;
+}
+:root[data-char='blue'] :is(.stage-a__title, .stream-start__title, .channel-sidebar .server-name, .w-panel__name) {
+	letter-spacing: 0.03em;
+}
+:root[data-char='blue'] .messages-pane .stream-day__label {
+	padding: 4px 16px;
+}
+:root[data-char='blue'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 42%, var(--w-line-strong));
+	background: var(--k-field);
+	background-repeat: no-repeat;
+}
+:root[data-char='blue'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 24px color-mix(in srgb, var(--k-1) 24%, transparent);
+}

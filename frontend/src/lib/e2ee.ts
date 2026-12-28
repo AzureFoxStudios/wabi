@@ -752,7 +752,7 @@ export async function getE2eeSecuritySummary(channelId: string): Promise<{ statu
 }
 
 function sensitiveOptions(options: Record<string, unknown>): Record<string, unknown> {
-	const allowed = ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'isSpoiler', 'entities'];
+	const allowed = ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities'];
 	const out: Record<string, unknown> = {};
 	for (const key of allowed) if (options[key] !== undefined) out[key] = options[key];
 	return out;
@@ -822,7 +822,7 @@ function parseEnvelope(content: string): E2eeMessageEnvelope | null {
 
 function safeDecryptedOptions(options: Record<string, unknown>): Partial<Message> {
 	const out: Record<string, unknown> = {};
-	for (const key of ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'isSpoiler', 'entities']) {
+	for (const key of ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities']) {
 		if (options[key] !== undefined) out[key] = options[key];
 	}
 	return out as Partial<Message>;

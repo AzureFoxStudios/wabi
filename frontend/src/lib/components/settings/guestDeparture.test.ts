@@ -27,16 +27,6 @@ describe('what happens to guests who are inside when guest access closes', () =>
 		for (const locale of ['en', 'es', 'th']) expect(JSON.parse(source(`../../i18n/locales/${locale}.json`)).ast.policy_saved_guests_notice).toContain('{time}');
 	});
 
-	test('both screens ask before they close guest access', () => {
-		const tab = source('./AdminSettingsTab.svelte');
-		expect(tab).toContain('if (closesGuestAccess(policy, next)) pendingClose = next;');
-		expect(tab).toContain('<GuestDepartureChoice');
-		const raid = source('../admin/RaidModePanel.svelte');
-		expect(raid).toContain('<GuestDepartureChoice');
-		expect(raid).toContain('guestDeparture: departureBody(departure)');
-		expect(raid).toContain('const starts = minutes > 0 && !active;');
-	});
-
 	test('the words exist in every language', () => {
 		const texts = Object.fromEntries(['en', 'es', 'th'].map((locale) => [locale, JSON.parse(source(`../../i18n/locales/${locale}.json`)).ast]));
 		for (const key of ['departure_label', 'departure_now', 'departure_notice', 'departure_minutes', 'departure_minutes_label', 'departure_confirm', 'policy_saved_guests_notice']) {

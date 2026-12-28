@@ -407,6 +407,10 @@
 }
 
 /* ---------- folders: 28px disclosure rows with a kicker-style name ---------- */
+/* A folder inside a folder stands 12px further in, like the rooms of a folder. */
+:root .channel-sidebar:not(.compact) .mixed-root-item {
+	padding-left: calc(var(--folder-depth, 0) * 12px);
+}
 :root .channel-sidebar .category-row {
 	margin: 6px 8px 0;
 	border-radius: var(--radius-md);
@@ -919,9 +923,8 @@
 	border-color: var(--w-line-strong);
 	background: var(--w-raise);
 }
-:root .create-channel-dialog .create-kind.unavailable {
-	cursor: not-allowed;
-	opacity: 0.55;
+:root .create-channel-dialog .create-files {
+	margin-top: 10px;
 }
 :root .create-channel-dialog .create-kind-glyph {
 	display: grid;

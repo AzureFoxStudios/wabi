@@ -52,7 +52,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/albums.rs", "publish_gallery_image", Contribution, "adds or changes something others in the room see"),
     ("api/albums.rs", "reorder_items", Contribution, "changes the order others in the room see"),
     ("api/albums.rs", "set_item_spoiler", Contribution, "covers or uncovers a picture for everybody in the room"),
-    ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_announcement_poster follows in the same fn"),
+    ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_bot_poster follows in the same fn"),
     ("api/channels.rs", "set_channel_retention", PrivateChatOnly, "called only for a DM or group; community rooms need an admin"),
     ("api/conversation_bots.rs", "change", PrivateChatOnly, "refuses anything but a DM or group right after"),
     ("api/conversation_bots.rs", "require_contribution_write", ContributionHelper, "its callers are listed here"),
@@ -61,6 +61,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/forum.rs", "delete_post", Removal, "the author or higher staff deletes a post"),
     ("api/forum.rs", "mark_solution", Contribution, "adds or changes something others in the room see"),
     ("api/forum.rs", "vote_post", Contribution, "adds or changes something others in the room see"),
+    ("api/forum_extras.rs", "give", Contribution, "adds or changes something others in the room see"),
     ("api/gallery.rs", "add_feedback", Contribution, "adds or changes something others in the room see"),
     ("api/gallery.rs", "delete_feedback", Removal, "the author or higher staff deletes feedback"),
     ("api/gallery.rs", "delete_work", Removal, "the author or higher staff deletes a work"),
@@ -92,17 +93,25 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/lore.rs", "snapshot", Contribution, "adds or changes something others in the room see"),
     ("api/lore.rs", "unlock_file", Removal, "lets go of a lock; nothing in the repository changes"),
     ("api/lore.rs", "update_repo", Contribution, "adds or changes something others in the room see"),
-    ("api/member_ai_rooms.rs", "room_refusal", CheckedAfter, "puts an AI in the member list and publishes nothing; what the AI writes then meets require_contribution or require_announcement_poster"),
+    ("api/member_ai_rooms.rs", "room_refusal", CheckedAfter, "puts an AI in the member list and publishes nothing; what the AI writes then meets require_contribution or require_bot_poster"),
     ("api/project_runs.rs", "admission", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "create", KindNeverAnnouncement, "require_project comes first"),
     ("bot_sponsor.rs", "requester_is_out", KindNeverAnnouncement, "asked for a run of a Project, whose handler has checked that it is one"),
+    ("api/project_decisions.rs", "create_decision", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_decisions.rs", "review_decision", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_workroom.rs", "check_in", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_workroom.rs", "write", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_rules.rs", "write", KindNeverAnnouncement, "require_project comes first"),
+    ("project_rules.rs", "may_run", KindNeverAnnouncement, "a rule belongs to a Project"),
+    ("api/project_reviews.rs", "write", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "worker_seen_since", KindNeverAnnouncement, "a worker is registered only in a Project"),
     ("api/project_runs.rs", "workers", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "claim_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "create_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "update_task", KindNeverAnnouncement, "require_project comes first"),
-    ("api/upload.rs", "finalize_upload", Contribution, "adds or changes something others in the room see"),
-    ("api/upload.rs", "start_upload", Contribution, "adds or changes something others in the room see"),
+    ("api/upload.rs", "add_small_copy", Contribution, "adds or changes something others in the room see"),
+    ("api/upload.rs", "require_upload_room", Contribution, "adds or changes something others in the room see"),
+    ("api/upload.rs", "require_upload_room", CheckedAfter, "a picture for an AI's chat post; require_bot_poster follows in the same fn"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "upload_whiteboard_font", Contribution, "adds or changes something others in the room see"),
@@ -254,13 +263,31 @@ fn written_sites_match_the_table() {
     }
 }
 
-/// The rows whose Announcement step comes later really have one.
+/// The list of AIs that post announcements opens their own chat post and its pictures.
+/// A third place that asks it is a decision for the owner.
 #[test]
-fn checked_after_means_checked() {
+fn only_a_chat_post_and_its_pictures_ask_for_picked_ais() {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    for file in ["api/bots.rs", "socketio/group_members_messages.rs"] {
-        let text = std::fs::read_to_string(root.join(file)).unwrap();
-        let asked = text.find("require_participation(").unwrap();
-        assert!(text[asked..].contains("require_announcement_poster("), "{file}");
+    let mut asked = vec![];
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (name, line) in text.lines().scan("", |name, line| {
+                if let Some(found) = fn_name(line) { *name = found; }
+                Some((*name, line))
+            }) {
+                if !line.trim_start().starts_with("//") && !line.contains("fn ") && (line.contains("require_bot_poster(") || line.contains("posts_announcements(")) {
+                    asked.push(name.to_owned());
+                }
+            }
+        }
     }
+    asked.sort();
+    assert_eq!(asked, ["authorize_bot_post", "require_bot_poster", "require_upload_room"]);
 }

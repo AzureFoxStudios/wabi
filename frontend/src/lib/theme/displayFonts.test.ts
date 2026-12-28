@@ -13,6 +13,7 @@ describe('community display font', () => {
 	});
 	test('a theme with its own character wins over the community font', () => {
 		expect(communityDisplayFont('classic', 'pixel')).toBeNull();
+		expect(communityDisplayFont('classic', 'krathong')).toBeNull();
 		expect(communityDisplayFont('classic', 'soft')).toContain('Georgia');
 	});
 });

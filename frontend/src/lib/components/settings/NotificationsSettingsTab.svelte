@@ -4,12 +4,12 @@
 	import { backgroundPushView } from '$lib/pwa/pushSwitch';
 	import { onDestroy, onMount } from 'svelte';
 	import { isTauriRuntime } from '$lib/tauri-platform';
-	import { areBackgroundFollowAlertsEnabled } from '$lib/notificationSettings';
+	import { areBackgroundFollowAlertsEnabled, areNotificationsEnabled } from '$lib/notificationSettings';
+	import { switchNotifications } from '$lib/notificationSwitch';
 	import {
 		getDefaultCustomSynthRingtonePreset,
 		playCallRingtone,
 		playNotificationSound,
-		requestNotificationPermission,
 		sanitizeCustomSynthRingtonePreset,
 		stopCallRingtone,
 		type CustomSynthRingtonePreset,
@@ -27,14 +27,12 @@
 		unsubscribeWebPush,
 		getPushPreferences,
 		setPushPreferences,
-		getPushChannelPrefs,
-		setPushChannelPrefs,
 		setPushOptOut,
 		type PushPreferences
 	} from '$lib/pwa/pushClient';
 	import { channels } from '$lib/channelStore';
-	import { buildPushChannelRows } from '$lib/pwa/pushChannels';
-	import { ensureChannelMembership } from '$lib/api/channelAccess';
+	import { groupPushChannels } from '$lib/pwa/pushChannels';
+	import { loadPushChannelChoice, pushChannelChoice, switchPushChannels } from '$lib/pwa/pushChannelChoice';
 	import Switch from '../ui/Switch.svelte';
 	import Select from '../ui/Select.svelte';
 	import Icon from '../ui/Icon.svelte';
@@ -92,7 +90,6 @@
 	let pushPermission: NotificationPermission | 'unsupported' = 'default';
 	/** Alerts reach this device while the app is closed: the browser and the server both say so. */
 	let pushSubscribed = false;
-	let pushHeldByBrowser = false;
 	let pushServerDropped = false;
 	let pushUnchecked = false;
 	let pushBusy = false;
@@ -100,11 +97,16 @@
 	// Per-channel message push: opt-in, so every channel row starts off until
 	// the account switched it on server-side. DMs are not in this list; they
 	// follow the account-level switch.
-	let pushChannelsEnabled: string[] = [];
-	// A failed read must not render as "all off" — that would let one save
-	// silently drop choices the server still holds.
-	let pushChannelsError = false;
-	$: pushChannelRows = buildPushChannelRows($channels);
+	// A failed read must not render as "all off".
+	$: pushChannelsOn = $pushChannelChoice.on;
+	$: pushChannelsReady = $pushChannelChoice.state === 'ready';
+	$: pushChannelsError = $pushChannelChoice.state === 'failed';
+	let channelQuery = '';
+	$: allPushRows = groupPushChannels($channels).flatMap((group) => group.rows);
+	$: pushChannelGroups = groupPushChannels($channels, channelQuery).map((group) => ({
+		...group,
+		on: group.rows.filter((row) => pushChannelsOn.has(row.id)).length
+	}));
 
 	onMount(() => {
 		notificationsEnabled = localStorage.getItem('notificationsEnabled') !== 'false';
@@ -136,14 +138,11 @@
 		const state = await getPushSubscriptionState();
 		const view = backgroundPushView({ ...state, browserSubscribed: state.subscribed && state.permission === 'granted' });
 		pushPermission = state.permission;
-		pushHeldByBrowser = state.subscribed;
 		pushSubscribed = view.on;
 		pushServerDropped = view.serverDropped;
 		pushUnchecked = view.unchecked;
 		pushPreferences = await getPushPreferences();
-		const enabled = await getPushChannelPrefs();
-		pushChannelsError = enabled === null;
-		if (enabled) pushChannelsEnabled = enabled;
+		await loadPushChannelChoice();
 	}
 
 	onDestroy(() => {
@@ -461,48 +460,13 @@
 		pushBusy = true;
 		pushStatus = '';
 		try {
-			if (desktopNotificationsOn()) {
-				notificationsEnabled = false;
-				localStorage.setItem('notificationsEnabled', 'false');
-				// Master switch: opting out also drops background push so the
-				// server stops delivering to this device.
-				let told = true;
-				if (!isTauriRuntime()) {
-					setPushOptOut(true);
-					if (pushHeldByBrowser) told = await unsubscribeWebPush();
-				}
-				await refreshPushState();
-				pushStatus = told ? $_('notif.off_device') : $_('notif.off_unconfirmed', { values: { brand: brandName } });
-				return;
-			}
-			if (!isTauriRuntime() && !('Notification' in window)) {
-				pushStatus = $_('notif.no_browser_support');
-				return;
-			}
 			// Click = user gesture, so the one-time permission prompt is allowed.
-			const permission = await requestNotificationPermission();
-			if (permission !== 'granted') {
-				// Leave the stored intent untouched: a blocked prompt must not
-				// silently rewrite an earlier choice.
-				pushStatus =
-					permission === 'denied'
-						? $_('notif.blocked')
-						: $_('notif.not_allowed');
-				return;
-			}
-			notificationsEnabled = true;
-			localStorage.setItem('notificationsEnabled', 'true');
-			if (isTauriRuntime()) {
+			const { changed, message } = await switchNotifications(!desktopNotificationsOn());
+			if (changed) {
+				notificationsEnabled = areNotificationsEnabled();
 				await refreshPushState();
-				pushStatus = $_('notif.on_device');
-				return;
 			}
-			setPushOptOut(false);
-			const sub = await subscribeWebPush();
-			await refreshPushState();
-			pushStatus = sub.ok
-				? $_('notif.on_device')
-				: $_('notif.on_while_open', { values: { brand: brandName, reason: pushFailureMessage('reason' in sub ? sub.reason : 'failed') } });
+			pushStatus = message;
 		} finally {
 			pushBusy = false;
 		}
@@ -566,32 +530,15 @@
 		}
 	}
 
-	async function togglePushChannel(channelId: string): Promise<void> {
+	/** One channel, or every channel of a folder: what is on turns off only when all of it is on. */
+	async function togglePushChannels(ids: string[], on: boolean): Promise<void> {
 		if (pushBusy) return;
 		pushBusy = true;
 		try {
-			const enabling = !pushChannelsEnabled.includes(channelId);
-			if (enabling) {
-				// Delivery reaches channel members, and opening a channel joins
-				// it — turning push on joins too, so a switched-on channel can
-				// never be a silent dead toggle. A channel you cannot join
-				// fails honestly here and nothing is saved.
-				try {
-					await ensureChannelMembership(channelId);
-				} catch {
-					pushStatus = $_('notif.join_failed');
-					return;
-				}
-			}
-			const next = enabling
-				? [...pushChannelsEnabled, channelId]
-				: pushChannelsEnabled.filter((id) => id !== channelId);
-			if (await setPushChannelPrefs(next)) {
-				pushChannelsEnabled = next;
-				pushStatus = '';
-			} else {
-				pushStatus = $_('notif.channel_not_saved');
-			}
+			const result = await switchPushChannels(ids, on);
+			if (result.saved === false) pushStatus = $_('notif.channel_not_saved');
+			else if (result.closed.length === 0) pushStatus = '';
+			else pushStatus = ids.length === 1 ? $_('notif.join_failed') : $_('notif.joined_not_all', { values: { count: result.closed.length } });
 		} finally {
 			pushBusy = false;
 		}
@@ -664,7 +611,7 @@
 	{#if !isTauriRuntime() && pushSubscribed}
 		<button type="button" class="w-disclosure" aria-expanded={channelsOpen} aria-controls="notif-push-channels" on:click={() => (channelsOpen = !channelsOpen)}>
 			<Icon name="chevRight" />{$_('notif.channels_alert')}
-			{#if !pushChannelsError}<span class="w-count notif-count">{$_('notif.channels_count', { values: { on: pushChannelsEnabled.length, total: pushChannelRows.length } })}</span>{/if}
+			{#if pushChannelsReady}<span class="w-count notif-count">{$_('notif.channels_count', { values: { on: allPushRows.filter((row) => pushChannelsOn.has(row.id)).length, total: allPushRows.length } })}</span>{/if}
 		</button>
 		{#if channelsOpen}
 			<div class="w-disclosure__body" id="notif-push-channels">
@@ -672,17 +619,37 @@
 					<p class="notif-note is-error" role="alert"><Icon name="alert" size={14} />{$_('notif.channels_error')}</p>
 				{:else}
 					<p class="notif-note">{$_('notif.channels_intro')}</p>
-					<ul class="notif-channels" aria-label={$_('notif.channels_alert')}>
-						{#each pushChannelRows as row (row.id)}
-							<li class="notif-channel">
-								<Icon name={channelGlyph(row.type) ?? 'hash'} size={16} />
-								<span class="notif-channel__name" id={`notif-push-${row.id}`}>{row.label}</span>
-								<button type="button" class="w-switch" role="switch" aria-labelledby={`notif-push-${row.id}`} aria-checked={pushChannelsEnabled.includes(row.id)} disabled={pushBusy} on:click={() => togglePushChannel(row.id)}></button>
-							</li>
+					{#if allPushRows.length > 0}
+						<label class="w-field w-field--chrome notif-find">
+							<Icon name="search" size={16} />
+							<input type="search" bind:value={channelQuery} placeholder={$_('notif.channel_search')} aria-label={$_('notif.channel_search')} />
+						</label>
+					{/if}
+					<div class="notif-channels" role="group" aria-label={$_('notif.channels_alert')} aria-busy={pushBusy || !pushChannelsReady}>
+						{#each pushChannelGroups as group (group.id)}
+							<div class="notif-folder" role="group" aria-labelledby={`notif-folder-${group.id ?? 'none'}`}>
+								<div class="notif-channel notif-folder__head">
+									{#if group.id}<Icon name="folder" size={16} />{:else}<span></span>{/if}
+									<span class="notif-channel__name notif-folder__name" id={`notif-folder-${group.id ?? 'none'}`}>{group.id ? group.label : $_('notif.no_folder')}</span>
+									{#if group.id && group.whole}
+										<span class="w-count">{$_('notif.channels_count', { values: { on: group.on, total: group.rows.length } })}</span>
+										<button type="button" class="w-switch" role="switch" aria-label={$_('notif.folder_switch', { values: { name: group.label } })} aria-checked={group.on === group.rows.length} disabled={pushBusy || !pushChannelsReady} on:click={() => togglePushChannels(group.rows.map((row) => row.id), group.on < group.rows.length)}></button>
+									{/if}
+								</div>
+								<ul>
+									{#each group.rows as row (row.id)}
+										<li class="notif-channel">
+											<Icon name={channelGlyph(row.type) ?? 'hash'} size={16} />
+											<span class="notif-channel__name" id={`notif-push-${row.id}`}>{row.label}</span>
+											<button type="button" class="w-switch" role="switch" aria-labelledby={`notif-push-${row.id}`} aria-checked={pushChannelsOn.has(row.id)} disabled={pushBusy || !pushChannelsReady} on:click={() => togglePushChannels([row.id], !pushChannelsOn.has(row.id))}></button>
+										</li>
+									{/each}
+								</ul>
+							</div>
 						{:else}
-							<li class="notif-note">{$_('notif.no_channels')}</li>
+							<p class="notif-note" role="status">{$_(allPushRows.length ? 'notif.channel_no_match' : 'notif.no_channels')}</p>
 						{/each}
-					</ul>
+					</div>
 				{/if}
 			</div>
 		{/if}
@@ -858,13 +825,32 @@
 	.notif-range {
 		width: 180px;
 	}
+	.notif-find {
+		margin-top: 10px;
+	}
 	.notif-channels {
-		display: grid;
-		max-height: 18rem;
+		max-height: 24rem;
 		margin: 8px 0 0;
-		padding: 0;
 		overflow-y: auto;
+	}
+	.notif-folder > ul {
+		margin: 0;
+		padding: 0;
 		list-style: none;
+	}
+	.notif-folder + .notif-folder {
+		margin-top: 12px;
+	}
+	/* The folder a channel is in stays in view while its channels scroll past. */
+	.notif-channel.notif-folder__head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		grid-template-columns: 16px minmax(0, 1fr) auto auto;
+		background: var(--w-bg);
+	}
+	.notif-channel__name.notif-folder__name {
+		font: var(--w-t-label);
 	}
 	.notif-channel {
 		display: grid;

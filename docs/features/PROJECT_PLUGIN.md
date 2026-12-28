@@ -1,7 +1,7 @@
 # Wabi Project plugin — personal development candidate
 
-> To connect Codex, Claude or ChatGPT, use the invite in the Project's Assistant view:
-> [Connecting an AI to a Project](AI_CONNECTIONS.md). This page is about the separate helper.
+> To connect Codex, Claude or ChatGPT, connect it to the server:
+> [AI connections](AI_CONNECTIONS.md). This page is about the separate helper.
 
 The plugin connects an assistant directly to a shared Wabi Project’s cards and
 wiki. It reuses the permission-checked Project API rather than asking Codex to
@@ -29,6 +29,21 @@ unless its operator starts it with
 [`--whole-server`](#one-connection-for-a-whole-server-off-unless-you-add-it).
 The profile reports a named configured bot service and tools-only access. It
 does not claim a running harness, verified repository, computer or model.
+
+The wiki tools give an assistant what a person sees in the app:
+
+- `list_wiki` with `query` searches the titles and texts of one room. All words must occur; the best
+  match comes first, with a passage and its `offset` for `read_wiki`.
+- `read_wiki` with `view: "sources"` lists the web links of a page with label, section and line. The
+  server never opens a link, so a listed source is not a checked one.
+- `read_wiki` with `view: "history"` gives the creator and the edits, newest first, each with its
+  editor, time and `revisionId`. A `revisionId` reads the text from **before** that edit and has no
+  edit token, so an old text cannot be saved over the page by mistake.
+- `create_wiki` and `update_wiki` take `parentPageId`; an empty one moves a page to the top level. A
+  page cannot be moved under itself or one of its own subpages.
+
+These reads use `GET /api/wiki/{channelId}/explore`, behind the same room check as the pages. A
+connector that is newer than its server gets an error for them; plain listing and reading still work.
 
 Reads are bounded; human effort estimates are excluded. Card writes require
 the observed revision, wiki writes the source edit token. Existing fields are

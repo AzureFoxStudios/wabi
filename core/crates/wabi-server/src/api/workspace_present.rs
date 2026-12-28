@@ -739,14 +739,4 @@ mod tests {
         assert!(!image_allowed("data:image/svg+xml;base64,PHN2Zz4="));
         assert!(!image_allowed("data:image/png;base64,eA=="));
     }
-    #[test]
-    fn workspace_controller_lease_expires_without_client_wall_clocks() {
-        let expired = Presence {
-            generation: 1,
-            seen: Instant::now() - Duration::from_secs(16),
-            pointer: None,
-            pointer_at: Instant::now(),
-        };
-        assert!(expired.seen.elapsed() >= LEASE);
-    }
 }

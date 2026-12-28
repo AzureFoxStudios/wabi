@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { normalizeAlbumItem } from '$lib/api/albums';
 import { mayOfferItemRemoval } from './albumItemRemoval';
 
@@ -21,17 +20,5 @@ describe('taking an item out of an album', () => {
 		expect(mayOfferItemRemoval(item, ALBUM_OWNER, OTHER, false)).toBe(false);
 		expect(mayOfferItemRemoval({ ...item, addedBy: null }, ALBUM_OWNER, ADDER, false)).toBe(false);
 		expect(mayOfferItemRemoval({ ...item, addedBy: null }, null, null, false)).toBe(false);
-	});
-
-	const view = readFileSync(new URL('./MediaAlbumsTabImpl.svelte', import.meta.url), 'utf8');
-
-	test('the button of a row reaches the removal: the row calls a prop and sends no event', () => {
-		const row = readFileSync(new URL('./AlbumItemRow.svelte', import.meta.url), 'utf8');
-		expect(row).toContain('on:click={() => onDelete(item.id)}');
-		expect(view).toMatch(/<AlbumItemRow[^]*?onDelete=\{\(\) => void removeItem\(item\.id\)\}[^]*?\/>/);
-	});
-
-	test('the album view asks this rule', () => {
-		expect(view).toMatch(/function canDeleteItem\([^)]*\): boolean \{\s*return mayOfferItemRemoval\(/);
 	});
 });

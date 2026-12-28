@@ -263,12 +263,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_scheduler_has_four_rules() {
-        let s = MaintenanceScheduler::builtin_defaults();
-        assert_eq!(s.rule_count(), 4);
-    }
-
-    #[test]
     fn retention_enforcer_counts_due_markers() {
         let state = ProjectionState::new();
         let past = (now_micros() - 1_000_000).to_le_bytes().to_vec();

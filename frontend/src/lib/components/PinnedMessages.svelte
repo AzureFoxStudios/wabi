@@ -5,6 +5,7 @@
 	import Icon from './ui/Icon.svelte';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { _ } from '$lib/i18n';
+	import { tablesAsText } from '$lib/messageTables';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
 	export let pinnedMessages: Message[];
@@ -36,7 +37,7 @@
 			{#each pinnedMessages as message (message.id)}
 				<li>
 					<span class="who" style={inkOf(message.user)}>{message.user}</span>
-					<span class="text">{#if isE2eeEnvelopeText(message.text)}<span class="sr-only">{$_('messages.opening_encrypted')}</span>{:else}{message.text.substring(0, 100)}{message.text.length > 100 ? '…' : ''}{/if}</span>
+					<span class="text">{#if isE2eeEnvelopeText(message.text)}<span class="sr-only">{$_('messages.opening_encrypted')}</span>{:else}{@const words = tablesAsText(message.text)}{words.substring(0, 100)}{words.length > 100 ? '…' : ''}{/if}</span>
 					<time datetime={new Date(message.timestamp).toISOString()}>{formatTime(message.timestamp)}</time>
 					{#if $canPinIn(channelId, message)}
 						<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')} aria-label={$_('pinned.actions.unpin_title')}><Icon name="x" size={14} /></button>

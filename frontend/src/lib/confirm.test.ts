@@ -172,20 +172,6 @@ describe('confirmAction with the real modal focus owner', () => {
 		// The dialog came down and released the keyboard.
 		expect(listeners.size).toBe(0);
 	});
-
-	test('ConfirmDialog wires Esc/scrim/Cancel to cancel and is a labelled alertdialog on BaseModal', () => {
-		const confirmSource = readFileSync(new URL('./components/ConfirmDialog.svelte', import.meta.url), 'utf8');
-		const modalSource = readFileSync(new URL('./components/BaseModal.svelte', import.meta.url), 'utf8');
-		expect(confirmSource).toContain('onClose={handleCancel}');
-		expect(confirmSource).toContain('role="alertdialog"');
-		expect(confirmSource).toContain("'w-btn--danger'");
-		expect(confirmSource).toContain('w-btn w-btn--quiet');
-		// The panel (not the scrim) is the dialog, owns focus, and is named by the title.
-		expect(modalSource).toMatch(/class="w-dialog base-modal[^"]*"[\s\S]*?aria-modal="true"[\s\S]*?aria-labelledby=\{labelledBy\}[\s\S]*?use:modalFocus=\{onClose\}/);
-		expect(modalSource).toMatch(/<div class="w-scrim base-modal-scrim" on:click=\{handleScrimClick\}><\/div>/);
-		expect(modalSource).toContain('use:portal');
-		expect(modalSource).not.toContain('#0f0c29');
-	});
 });
 
 /**

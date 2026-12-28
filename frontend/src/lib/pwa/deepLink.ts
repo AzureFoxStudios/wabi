@@ -1,7 +1,7 @@
 /**
  * Deep-link targets from push notifications / notification clicks.
  */
-import { loreLineRange } from '$lib/forumReferences';
+import { loreLineRange, wikiNavigation } from '$lib/forumReferences';
 import { channels } from '$lib/channelStore';
 import { get } from 'svelte/store';
 import { getServerUrl } from '$lib/serverUrl';
@@ -16,6 +16,7 @@ import { toast } from '$lib/toast';
 import { _ } from '$lib/i18n';
 
 export type WabiNavTarget =
+	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
 	| { kind: 'channel'; channelId: string; messageId?: string }
 	| { kind: 'dm'; channelId: string }
@@ -27,6 +28,7 @@ export function parseWabiNavFromSearch(search: string): WabiNavTarget | null {
 	const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
 	const kind = q.get('wabiNav');
 	if (!kind) return null;
+	if (kind === 'wiki_page') return wikiNavigation(q);
 	if (kind === 'lore_file') { const channelId = q.get('channelId'), filePath = q.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind, channelId, filePath, ...loreLineRange(q.get('lines'))} : null; }
 	if (kind === 'channel') {
 		const channelId = q.get('channelId') || q.get('id');
@@ -76,7 +78,7 @@ export function parseWabiNavFromData(data: Record<string, unknown> | null | unde
 
 export function applyWabiNavTarget(target: WabiNavTarget): void {
 	if (!browser) return;
-	if (target.kind === 'lore_file') {
+	if (target.kind === 'lore_file' || target.kind === 'wiki_page') {
   // A copied link may arrive before the authenticated channel snapshot.
   const server = getServerUrl();
   let complete = false;
@@ -84,9 +86,10 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
   stop = channels.subscribe(list => {
    if (complete) return;
    if (getServerUrl() !== server) { complete = true; queueMicrotask(() => stop()); return; }
-   if (!list.some(channel => channel.id === target.channelId && channel.type === 'lore')) return;
+   if (!list.some(channel => channel.id === target.channelId && (target.kind === 'wiki_page'
+     ? ['wiki', 'planning', 'lore'].includes(channel.type ?? '') : channel.type === 'lore'))) return;
    complete = true;
-   queueMicrotask(() => { stop(); void navigateToRef(target).catch(() => {}); });
+   queueMicrotask(() => { stop(); if (getServerUrl() === server) void navigateToRef(target).catch(() => {}); });
   });
   return;
  }
@@ -164,7 +167,7 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	if (!target) return null;
 	try {
 		const url = new URL(window.location.href);
-		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path'].forEach((k) =>
+		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId'].forEach((k) =>
 			url.searchParams.delete(k)
 		);
 		window.history.replaceState({}, '', url.pathname + url.search + url.hash);

@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { placeRegistry } from './placeStore';
 import type { PlaceRecord, PlacePoiRecord } from './placeRegistry';
+import { matchingPlaces } from './placeMatches';
 import { normalizeKey } from './placeNormalization';
 
 function getPlaceSearchTerms(place: PlaceRecord): string[] {
@@ -26,17 +27,11 @@ export function getPlaceById(placeId: string): PlaceRecord | undefined {
 }
 
 export function searchPlaces(query: string, limit = 8): PlaceRecord[] {
-	const normalizedQuery = normalizeKey(query);
-	if (!normalizedQuery) {
-		return get(placeRegistry)
-			.slice()
-			.sort((a, b) => a.name.localeCompare(b.name))
-			.slice(0, limit);
-	}
-	return get(placeRegistry)
-		.filter((place) => getPlaceSearchTerms(place).some((term) => term.startsWith(normalizedQuery) || term.includes(normalizedQuery)))
-		.sort((a, b) => a.name.localeCompare(b.name))
-		.slice(0, limit);
+	const places = [...get(placeRegistry)].sort((a, b) => a.name.localeCompare(b.name));
+	const term = query.trim().replace(/^@+/, '');
+	const results = matchingPlaces(places, term, limit, false);
+	const slug = normalizeKey(term);
+	return results.length || !slug || slug === term ? results : matchingPlaces(places, slug, limit, false);
 }
 
 export function buildPlaceDisplayText(place: Pick<PlaceRecord, 'slug'>): string {

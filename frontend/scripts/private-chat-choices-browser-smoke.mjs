@@ -206,6 +206,7 @@ try {
 	const open = async (page) => {
 		await page.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:open-settings')));
 		await page.locator('#settings-tab-privacy').click();
+		await page.locator('#settings-parttab-files').click();
 	};
 	for (const [account, phone, language] of [[anna, false, 'en'], [ben, true, 'es'], [ben, true, 'th']]) {
 		const page = await openApp(account, phone, language);

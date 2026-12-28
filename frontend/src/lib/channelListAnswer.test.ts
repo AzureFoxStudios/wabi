@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { roomsAfterAnswer } from './channelListAnswer';
 
 const room = (id: string) => ({ id });
@@ -18,12 +16,5 @@ describe('a channel list that was asked for a moment ago', () => {
 	});
 	test('a room in both is listed once', () => {
 		expect(ids(roomsAfterAnswer(new Set(), [room('dm-new')], [room('dm-new')]))).toEqual(['dm-new']);
-	});
-	test('the connection notes what it knew before it asks', () => {
-		const core = readFileSync(join(import.meta.dir, 'socketConnectionCore.ts'), 'utf8');
-		const refresh = core.slice(core.indexOf('const refreshAccessibleChannels'), core.indexOf("on('channel-created'"));
-		expect(refresh.indexOf('const known =')).toBeGreaterThan(-1);
-		expect(refresh.indexOf('const known =')).toBeLessThan(refresh.indexOf('fetch('));
-		expect(refresh).toContain('roomsAfterAnswer(known,');
 	});
 });

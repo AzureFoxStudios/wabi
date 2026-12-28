@@ -83,6 +83,18 @@
 	inset: 0;
 	border-radius: inherit;
 }
+/* A book has a second key, for the Reader, above that area. */
+.file-attachment:has(> .file-read) {
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.file-attachment .file-read {
+	position: relative;
+	z-index: 1;
+	color: var(--w-mute);
+}
+.file-attachment .file-read:hover {
+	color: var(--w-text);
+}
 .file-attachment:hover .file-download {
 	background: var(--w-raise);
 	color: var(--w-text);

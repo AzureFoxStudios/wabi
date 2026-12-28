@@ -46,9 +46,9 @@ export const people: User[] = names.map((username, i) => ({
   highestRole: i === 0 ? "admin" : "member",
   isRegistered: true,
   bio: [
-    "Making room for good ideas.",
-    "Designer, cyclist, enthusiastic note taker.",
-    "Collecting stories and little discoveries.",
+    "Usually on in the evening.",
+    "Design, bikes, co-op games.",
+    "Zines, comics, bad puns.",
   ][i % 3],
   profilePicture: `data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="30" fill="${colors[i]}"/><text x="48" y="61" text-anchor="middle" font-family="Arial,sans-serif" font-size="34" font-weight="600" fill="#263833">${username
@@ -318,3 +318,186 @@ export function forumPosts(now: number) {
     ],
   };
 }
+
+const page = (look: string, frame: string, pronouns: string, more: object) => ({
+  v: 1,
+  rev: `showcase-${look}`,
+  look,
+  frame,
+  pronouns,
+  ...more,
+});
+/** Profile pages of the demo community, as the server sends them. */
+export const profilePages: Record<number, ReturnType<typeof page>> = {
+  9102: page("nganwat", "polaroid", "he/him", {
+    headline: "Designer. Mostly here for co-op",
+    stickers: ["🏮", "🚲", "🍜", "🎡"],
+    scatter: 7,
+    blocks: [
+      {
+        type: "about",
+        side: false,
+        text: "Hey, I'm Theo. I do design work and draw maps on the side.\n\nInto bikes, noodles and co-op games. Usually on after 8.",
+      },
+      {
+        type: "games",
+        side: false,
+      },
+      {
+        type: "now",
+        side: true,
+        rows: [
+          { doing: "making", text: "Map of the night market" },
+          { doing: "listening", text: "Khruangbin" },
+          { doing: "learning", text: "Thai" },
+        ],
+      },
+      {
+        type: "play",
+        side: true,
+        styles: ["relaxed", "coop", "newcomers", "short"],
+        text: "Support main. Bad aim.",
+      },
+      {
+        type: "hello",
+        side: true,
+        styles: ["message_first", "slow"],
+        text: "Bikes, maps, food",
+      },
+      {
+        type: "top",
+        side: false,
+        title: "Top 8 noodles",
+        items: [
+          "Boat noodles",
+          "Khao soi",
+          "Pad see ew",
+          "Yen ta fo",
+          "Cold sesame noodles",
+          "Shin Ramyun",
+          "Tonkotsu ramen",
+          "Pad thai",
+        ],
+      },
+    ],
+  }),
+  9103: page("riso", "tape", "she/her", {
+    headline: "I make zines",
+    stickers: ["⭐", "✏️", "🌶️"],
+    scatter: 3,
+    blocks: [
+      {
+        type: "quote",
+        side: false,
+        text: "Done is better than perfect.",
+        by: "the print shop wall",
+      },
+      {
+        type: "about",
+        side: false,
+        text: "Zines, stickers and comics. I run the Wednesday zine night, come by.",
+      },
+      {
+        type: "links",
+        side: true,
+        links: [
+          { label: "Zine shelf", url: "https://example.org/zines" },
+          { label: "", url: "https://example.com" },
+        ],
+      },
+      {
+        type: "top",
+        side: true,
+        title: "Top 4 comics",
+        items: ["Akira", "Yotsuba&!", "Saga", "Blacksad"],
+      },
+    ],
+  }),
+  9104: page("joker", "stamp", "", {
+    headline: "One more round",
+    stickers: ["🕹️", "👾", "🍒", "💥"],
+    scatter: 11,
+    blocks: [
+      { type: "games", side: false },
+      {
+        type: "play",
+        side: true,
+        styles: ["competitive", "learning", "voice"],
+      },
+      {
+        type: "now",
+        side: true,
+        rows: [{ doing: "playing", text: "Pixel Dojo ranked" }],
+      },
+    ],
+  }),
+  9105: page("krathong", "petals", "they/them", {
+    headline: "Lofi and long walks",
+    stickers: ["🪷", "🕯️", "🌙"],
+    scatter: 2,
+    blocks: [
+      {
+        type: "about",
+        side: false,
+        text: "I make lofi and record field sounds. Send me your playlists.",
+      },
+      { type: "hello", side: true, styles: ["anytime", "topics"] },
+    ],
+  }),
+};
+for (const person of people) {
+  const mine = profilePages[person.dbUserId ?? 0];
+  person.profilePage = mine
+    ? {
+        rev: mine.rev,
+        look: mine.look,
+        frame: mine.frame as "none",
+        pronouns: mine.pronouns,
+      }
+    : null;
+}
+
+const game = (n: number, title: string, more: object = {}) => ({
+  key: `local:00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+  title,
+  platform: "",
+  tags: [],
+  note: "",
+  rotation: false,
+  favorite: false,
+  invitations: false,
+  visibility: "server",
+  ...more,
+});
+/** Game boards, already cut down to what each person shares. */
+export const gameBoards: Record<number, ReturnType<typeof game>[]> = {
+  9101: [
+    game(1, "Harbor Lights", { favorite: true, invitations: true }),
+    game(2, "Tiny Rail"),
+    game(3, "Moss & Mortar", { visibility: "private" }),
+  ],
+  9102: [
+    game(11, "Harbor Lights", {
+      favorite: true,
+      invitations: true,
+      platform: "PC",
+      tags: ["co-op", "cozy"],
+      note: "Need 2 more, any level.",
+    }),
+    game(12, "Tiny Rail", { rotation: true }),
+    game(13, "Moss & Mortar", { invitations: true }),
+    game(14, "Paper Kingdoms"),
+    game(15, "Late Shift Diner", { favorite: true }),
+    game(16, "Orbit Post Office"),
+    game(17, "Snail Mail Royale", { invitations: true }),
+    game(18, "The Long Bridge"),
+    game(19, "Kiln"),
+  ],
+  9104: [
+    game(21, "Pixel Dojo", { favorite: true, invitations: true }),
+    game(22, "Tiny Rail", { invitations: true }),
+    game(23, "Neon Alley 88"),
+    game(24, "Cherry Combo", { rotation: true }),
+    game(25, "Ghost Token"),
+  ],
+};

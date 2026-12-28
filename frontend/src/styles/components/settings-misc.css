@@ -102,6 +102,10 @@
 .w-addons > .w-addon:last-child .w-addon__head {
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
+/* In a fold the fold's own rule closes the list. */
+.settings-fold .w-addon:last-child:not(.expanded) > .w-addon__head {
+	border-bottom: 0;
+}
 .w-empty.addons-empty {
 	padding: 24px 0 8px;
 }

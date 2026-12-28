@@ -422,6 +422,8 @@ async fn wait_manager<F: Fn(&wabi_tailcat::StatusSnapshot) -> bool>(
     );
 }
 
+// GOOD TEST. Caught: private access started its listener twice when it was switched on. Fixed in
+//   6161d48aa.
 /// Owner's answer 13 (agent's choice): a key whose owner's account could not
 /// be read while the listener started is left off, and the server checks
 /// again after a bounded delay. The listener restarts only when the allow

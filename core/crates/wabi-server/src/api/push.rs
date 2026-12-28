@@ -59,6 +59,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/channels",
             axum::routing::get(get_push_channels).put(put_push_channels),
         )
+        .route("/channels/change", axum::routing::post(post_push_channels_change))
         .route("/test", axum::routing::post(test_push))
         .with_state(state)
 }
@@ -318,6 +319,55 @@ async fn get_push_channels(
     }))
 }
 
+/// Membership is not checked here: delivery always re-checks that the account
+/// is a member of the channel, so a stray id can never wake anybody else's
+/// devices.
+fn channel_ids(raw: Vec<String>) -> Result<BTreeSet<String>> {
+    if raw.len() > MAX_PUSH_CHANNELS {
+        return Err(AppError::BadRequest("too many channels".into()));
+    }
+    raw.iter()
+        .map(|id| match id.trim() {
+            id if id.is_empty() || id.len() > MAX_CHANNEL_ID_LEN => Err(AppError::BadRequest("invalid channel id".into())),
+            id => Ok(id.to_string()),
+        })
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushChannelsChangeBody {
+    #[serde(default)]
+    on: Vec<String>,
+    #[serde(default)]
+    off: Vec<String>,
+}
+
+/// Switch these channels and leave every other one as it is.
+async fn post_push_channels_change(
+    auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PushChannelsChangeBody>,
+) -> Result<Json<PushChannelsResponse>> {
+    if auth.is_bot || auth.is_guest {
+        return Err(AppError::Forbidden("Push notifications need a registered account".into()));
+    }
+    let enabled = change_channels(&state, auth.user_id, &channel_ids(body.on)?, &channel_ids(body.off)?).await?;
+    Ok(Json(PushChannelsResponse { enabled: enabled.into_iter().collect() }))
+}
+
+/// What is on for this account afterwards.
+pub(super) async fn change_channels(
+    state: &AppState, user_id: i64, on: &BTreeSet<String>, off: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    state
+        .push_store
+        .change_push_channels(user_id, on, off, MAX_PUSH_CHANNELS)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .ok_or_else(|| AppError::BadRequest("too many channels".into()))
+}
+
 async fn put_push_channels(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
@@ -326,21 +376,9 @@ async fn put_push_channels(
     if auth.is_bot || auth.is_guest {
         return Err(AppError::Forbidden("Push notifications need a registered account".into()));
     }
-    if body.enabled.len() > MAX_PUSH_CHANNELS {
-        return Err(AppError::BadRequest("too many channels".into()));
-    }
-    // The client replaces its whole list (the settings screen owns the UI),
-    // so validate every entry before anything is persisted. Membership is not
-    // checked here: delivery always re-checks that the account is a member of
-    // the channel, so a stray id can never wake anybody else's devices.
-    let mut enabled = BTreeSet::new();
-    for raw in body.enabled {
-        let channel_id = raw.trim();
-        if channel_id.is_empty() || channel_id.len() > MAX_CHANNEL_ID_LEN {
-            return Err(AppError::BadRequest("invalid channel id".into()));
-        }
-        enabled.insert(channel_id.to_string());
-    }
+    // The client replaces its whole list, so validate every entry before
+    // anything is persisted.
+    let enabled = channel_ids(body.enabled)?;
     state
         .push_store
         .set_push_channels(auth.user_id, enabled.clone())

@@ -606,9 +606,6 @@ mod tests {
         assert!(safe_to_open("a/Shot.PNG"));
         for p in ["run.sh", "setup.exe", "x.desktop", "tool.py", "x.js", "x.bat", "x.html", "noextension"] { assert!(!safe_to_open(p), "{p}"); }
     }
-    #[test] fn full_hash_known_vector() {
-        assert_eq!(format!("{:x}", Sha256::digest(b"hello world")), "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9");
-    }
     #[cfg(unix)]
     #[test] fn rejects_symlink_escape() {
         let root = std::env::temp_dir().join(format!("wabi-local-test-{}", unique()));

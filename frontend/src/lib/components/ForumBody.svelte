@@ -146,8 +146,8 @@
  .object-card strong { font: var(--w-t-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
  .object-card span span { color: var(--w-mute); font: var(--w-t-small); }
  .object-card img { flex: none; width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-inner); }
- .forum-rich-body :global(.emote) { display: inline-block; width: auto; height: 1.5em; max-width: 128px; max-height: 128px; margin: 0 0.1em; vertical-align: middle; }
- .forum-rich-body :global(.emoji-inline) { display: inline-block; width: auto; height: 1.2em; margin: 0 0.05em; vertical-align: -0.2em; }
+ .forum-rich-body :global(.emote),
+ .forum-rich-body :global(.emoji-inline) { display: inline-block; width: auto; height: 1.25em; max-width: 2.5em; object-fit: contain; margin: 0 0.05em; vertical-align: -0.22em; }
  .forum-ref-status { display: block; margin-top: 8px; color: var(--w-faint); font: var(--w-t-small); }
  .forum-ref-status:empty { display: none; }
 </style>

@@ -59,6 +59,27 @@ async fn fixture(root: &Path) -> (u64, String) {
     )
 }
 
+/// The real one, once the lock is free. The inspection before it has let go of it, but a program
+/// that another test starts at this moment holds a copy of every open file until it runs.
+async fn inspect_when_free(
+    root: &Path,
+    seq: u64,
+    prefix: &str,
+    limits: &InspectionLimits,
+) -> Result<OfflineInspection> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match inspect_frozen(root, &KEY, seq, prefix, limits.clone()).await {
+            Err(error)
+                if error.to_string().contains("engine is running") && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await
+            }
+            answer => return answer,
+        }
+    }
+}
+
 #[tokio::test]
 async fn full_replay_matches_saved_view_without_any_data_write_or_guard_change() {
     let temp = tempfile::tempdir().unwrap();
@@ -77,7 +98,7 @@ async fn full_replay_matches_saved_view_without_any_data_write_or_guard_change()
     let limits = InspectionLimits::default();
     let before = inventory(temp.path(), &limits, Instant::now() + limits.timeout).unwrap();
     let lock_text = fs::read(temp.path().join(".lock")).unwrap();
-    let inspected = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone())
+    let inspected = inspect_when_free(temp.path(), seq, &prefix, &limits)
         .await
         .unwrap();
     assert!(inspected.receipt.full_history_replayed);
@@ -347,7 +368,7 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
     let before = inventory(temp.path(), &limits, Instant::now() + limits.timeout).unwrap();
     assert!(before.contains_key(Path::new("projections/read-model.sqlite3")));
 
-    let inspected = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone())
+    let inspected = inspect_when_free(temp.path(), seq, &prefix, &limits)
         .await
         .unwrap();
     assert!(inspected.receipt.persisted_projection_matches);
@@ -377,7 +398,7 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
             .unwrap();
         assert_eq!(updated, 1);
     }
-    let refused = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone()).await;
+    let refused = inspect_when_free(temp.path(), seq, &prefix, &limits).await;
     assert!(
         matches!(&refused, Err(error) if error.to_string().contains("differs from persisted projection")),
         "{:?}",
@@ -394,7 +415,7 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
             .unwrap();
         assert_eq!(updated, 1);
     }
-    let refused = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone()).await;
+    let refused = inspect_when_free(temp.path(), seq, &prefix, &limits).await;
     assert!(
         matches!(&refused, Err(error) if error.to_string().contains("differs from persisted projection")),
         "lookup columns are not compared: {:?}",
@@ -405,13 +426,13 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
     // engine would rebuild them from the log, which is what replay just did.
     // Inspection still passes on the snapshot's indexes, and says so.
     fs::write(&model, &original).unwrap();
-    assert!(inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone())
+    assert!(inspect_when_free(temp.path(), seq, &prefix, &limits)
         .await
         .unwrap()
         .receipt
         .read_model_compared);
     fs::remove_file(&model).unwrap();
-    let inspected = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone())
+    let inspected = inspect_when_free(temp.path(), seq, &prefix, &limits)
         .await
         .unwrap();
     assert!(inspected.receipt.persisted_projection_matches);
@@ -426,7 +447,7 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
         .unwrap()
         .execute("UPDATE read_model_meta SET generation = generation + 1", [])
         .unwrap();
-    let receipt = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone())
+    let receipt = inspect_when_free(temp.path(), seq, &prefix, &limits)
         .await
         .unwrap()
         .receipt;
@@ -440,7 +461,7 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
         .unwrap()
         .execute("UPDATE applied_commit_seq SET seq = seq + 1", [])
         .unwrap();
-    assert!(inspect_frozen(temp.path(), &KEY, seq, &prefix, limits.clone()).await.is_err());
+    assert!(inspect_when_free(temp.path(), seq, &prefix, &limits).await.is_err());
 
     // A changed message whose change is still in the write-ahead log, as a
     // copy of a running engine's files has it. The engine would recover the
@@ -457,7 +478,7 @@ async fn read_model_rows_are_compared_and_a_changed_message_is_refused() {
     std::mem::forget(conn);
     let wal = temp.path().join("projections/read-model.sqlite3-wal");
     assert!(fs::metadata(&wal).unwrap().len() > 0);
-    let refused = inspect_frozen(temp.path(), &KEY, seq, &prefix, limits).await;
+    let refused = inspect_when_free(temp.path(), seq, &prefix, &limits).await;
     assert!(
         matches!(&refused, Err(error) if error.to_string().contains("cannot verify the projection read model")),
         "{:?}",

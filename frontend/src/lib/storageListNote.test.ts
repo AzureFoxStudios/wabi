@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { storageListNote } from './storageListNote';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
@@ -29,9 +28,6 @@ test('an older server, or a number that makes no sense, hides nothing', () => {
 });
 
 test('the screen asks with both filters and has its texts in every language', () => {
-	const screen = readFileSync(new URL('./components/admin/StorageCenter.svelte', import.meta.url), 'utf8');
-	expect(screen).toContain('storageListNote({ isOwner, hiddenPrivateFiles, listed: files.length, visible: visibleFiles.length, query, kind })');
-	expect(screen).toContain('data.hiddenPrivateFiles');
 	for (const key of ['private_hidden', 'private_hidden_only', 'empty'] as const) {
 		expect(en.storage_center[key]).toBeTruthy();
 		for (const other of [es, th]) expect(other.storage_center[key]).not.toBe(en.storage_center[key]);

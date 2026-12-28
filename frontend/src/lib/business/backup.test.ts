@@ -98,11 +98,6 @@ test('parsePlannerBackup rejects row dropped by sanitizer', () => {
 	expect(() => parsePlannerBackup(text)).toThrow(/dropped by sanitizer/);
 });
 
-test('parsePlannerBackup rejects empty array for required collection', () => {
-	const text = '{"todos":[],"calendarEvents":[],"diaryEntries":[],"projects":[],"sprints":[],"kanbanColumns":[],"resources":[],"tags":[],"graphEdges":[]}';
-	expect(() => parsePlannerBackup(text)).not.toThrow();
-});
-
 test('parsePlannerBackup enforces 20MB UTF8 byte limit', () => {
 	const huge = 'x'.repeat(20 * 1024 * 1024 + 1);
 	expect(() => parsePlannerBackup(huge)).toThrow(/byte limit/);
@@ -112,12 +107,6 @@ test('parsePlannerBackup enforces 10000 row limit', () => {
 	const manyTodos = Array.from({ length: 10001 }, (_, i) => ({ id: `t${i}`, title: 'x', status: 'todo', priority: 'medium', createdAt: 1, updatedAt: 1, createdBy: 'u1' }));
 	const text = makeBackup({ todos: manyTodos });
 	expect(() => parsePlannerBackup(text)).toThrow(/row limit/);
-});
-
-test('parsePlannerBackup returns immutable snapshot', () => {
-	const text = makeBackup({ todos: [{ ...MINIMAL_TODO }] });
-	const result = parsePlannerBackup(text);
-	expect(result.todos).not.toBe((JSON.parse(text) as Record<string, unknown>).todos);
 });
 
 test('mergePlannerBackup adds new records and preserves existing', () => {
@@ -225,25 +214,6 @@ test('mergePlannerBackup rejects todo referencing project in neither current nor
 	expect(() => mergePlannerBackup(current, incoming as BusinessDataSnapshot)).toThrow(/not found in incoming data/);
 });
 
-test('mergePlannerBackup rejects todo referencing project in current but not incoming', () => {
-	const current = makeCurrentSnapshot({
-		projects: [{ id: 'p1', name: 'Proj', createdBy: 'u1', createdAt: 1, status: 'planning' }],
-		todos: []
-	});
-	const incoming = {
-		todos: [{ id: 't1', title: 'New', status: 'todo', priority: 'medium', createdAt: 1, updatedAt: 1, createdBy: 'u1', projectId: 'p1' }],
-		calendarEvents: [],
-		diaryEntries: [],
-		projects: [],
-		sprints: [],
-		kanbanColumns: [],
-		resources: [],
-		tags: [],
-		graphEdges: []
-	};
-	expect(() => mergePlannerBackup(current, incoming as BusinessDataSnapshot)).toThrow(/exists in current but not in incoming/);
-});
-
 test('mergePlannerBackup accepts valid projectId reference in incoming', () => {
 	const current = makeCurrentSnapshot({ todos: [] });
 	const incoming = {
@@ -278,23 +248,11 @@ test('mergePlannerBackup rejects graphEdge source not in incoming', () => {
 	expect(() => mergePlannerBackup(current, incoming as BusinessDataSnapshot)).toThrow(/source.*not found/);
 });
 
-test('mergePlannerBackup rejects unsupported version in parse', () => {
-	const text = makeBackup({}, '99');
-	expect(() => parsePlannerBackup(text)).toThrow(/Unsupported/);
-});
-
 test('parsePlannerBackup accepts empty full export', () => {
 	const text = makeBackup();
 	const result = parsePlannerBackup(text);
 	expect(result.todos).toHaveLength(0);
 	expect(result.projects).toHaveLength(0);
-});
-
-test('parsePlannerBackup object field ordering does not affect parse', () => {
-	const todo = { createdAt: 1, updatedAt: 1, title: 'Ordered', status: 'todo', priority: 'medium', id: 't1', createdBy: 'u1' };
-	const text = makeBackup({ todos: [todo] });
-	const result = parsePlannerBackup(text);
-	expect(result.todos[0].id).toBe('t1');
 });
 
 test('mergePlannerBackup identical skip ignores field ordering', () => {

@@ -49,7 +49,8 @@ impl RoomChangeKind {
             | "gallery_work_deleted"
             | "gallery_feedback_added"
             | "gallery_feedback_deleted" => Self::Gallery,
-            "project_task_created" | "project_task_updated" => Self::Tasks,
+            // Agreeing on something can also settle the question on a card.
+            "project_task_created" | "project_task_updated" | "project_decision_saved" | "project_review_saved" | "project_handover_saved" | "project_rule_saved" => Self::Tasks,
             _ => return None,
         })
     }
@@ -68,6 +69,11 @@ impl WdbAdapter {
         let (sender, receiver) = mpsc::unbounded_channel();
         *self.room_changes.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sender);
         receiver
+    }
+
+    /// For what a forum keeps outside the database: its labels and awards.
+    pub fn note_forum_change(&self, room_id: &str) {
+        self.note_room_change("forum_thread_meta_updated", Some(room_id));
     }
 
     /// Called after the commit. It cannot wait and cannot fail the write.

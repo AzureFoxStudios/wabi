@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: after a change of account, an open window took over the next account's
+//   sign-in. Fixed in b9e3d2b61.
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 

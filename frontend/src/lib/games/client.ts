@@ -1,3 +1,8 @@
+import { get } from 'svelte/store';
+import { authSessionGeneration, getAuthToken } from '$lib/authSession';
+import { currentUser } from '$lib/presenceIdentity';
+import { getServerUrl } from '$lib/serverUrl';
+
 /** Requests never retry mutations and never deliver into a retired account/view. */
 export interface GameContext { server: string; userId: string; generation: number; token: string | null }
 /** Only the callable HTTP interface is required; Bun's optional fetch.preconnect is not. */
@@ -25,7 +30,7 @@ export function createGameClient(context: () => GameContext, fetcher: GameFetch 
         if (!active()) throw new Error('Session changed. Response discarded.');
         const payload = await response.json() as Record<string, unknown>;
         if (!active()) throw new Error('Session changed. Response discarded.');
-        if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error.slice(0,400) : `Request failed (${response.status})`);
+        if (!response.ok) throw Object.assign(new Error(typeof payload.error === 'string' ? payload.error.slice(0,400) : `Request failed (${response.status})`), { status: response.status });
         return payload as T;
       } catch (error) {
         if (!active()) throw new Error('Session changed. Response discarded.');
@@ -38,3 +43,9 @@ export function createGameClient(context: () => GameContext, fetcher: GameFetch 
     dispose() {disposed=true;for (const c of controllers) c.abort();controllers.clear();}
   };
 }
+export type GameClient = ReturnType<typeof createGameClient>;
+/** For the account that is signed in now. */
+export const ownGameClient = (): GameClient => createGameClient(() => ({
+  server: getServerUrl(), userId: String(get(currentUser)?.dbUserId || ''),
+  generation: authSessionGeneration(getServerUrl()), token: getAuthToken(getServerUrl())
+}));

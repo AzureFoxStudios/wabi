@@ -1534,6 +1534,8 @@ fn a_fake_program_runs_at_once_while_other_threads_start_processes() {
     assert!(failures.is_empty(), "{} of 300 runs failed: {failures:?}", failures.len());
 }
 
+// GOOD TEST. Caught: a new test wrote a program in the way that fails by chance with "Text file
+//   busy". Fixed in 2a44d955b.
 /// The race above can come back through any test that writes a script with `std::fs::write`
 /// and then runs it, and it shows only now and then. So no test file in this crate may write a
 /// shebang script that way; each must go through `fake_program::install_program`.

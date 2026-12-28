@@ -272,6 +272,8 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
     }
     let mut removed = false;
     for name in going {
+        // First: the next round passes over a file that is gone already.
+        state.small_copies.remove(&name).await?;
         match tokio::fs::remove_file(folder.join(&name)).await {
             Ok(()) => removed = true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

@@ -4,8 +4,10 @@
  * An operator picks one of these for their community's titles (room names, server name, headings). It is a
  * curated list, not free text: every face is self-hosted or a system stack, because the desktop CSP forbids
  * remote fonts. The value is stored as a plain string (`displayFont`) in the server's JSON branding metadata.
- * A theme with its own typographic character (Joker's pixel type) keeps its own face — the theme wins.
+ * A theme with its own typographic character (Joker's pixel type, every look) keeps its own face — the theme wins.
  */
+
+import { BASE_SERIF, isLook, LOOKS } from './looks';
 
 export interface DisplayFont {
 	id: string;
@@ -40,5 +42,5 @@ export function displayFontStack(id: string | null | undefined): string | null {
 
 /** A community font applies unless the active theme has its own typographic character. */
 export function communityDisplayFont(id: string | null | undefined, character: string | undefined): string | null {
-	return character === 'pixel' ? null : displayFontStack(id);
+	return isLook(character) && LOOKS[character].serif !== BASE_SERIF ? null : displayFontStack(id);
 }

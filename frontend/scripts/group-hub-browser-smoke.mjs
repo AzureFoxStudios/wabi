@@ -57,11 +57,24 @@ try {
   }
   await page.locator('#show-message-hub').click();
   const hub = page.getByRole('complementary', { name: 'Messages hub' });
+  await hub.getByRole('button', { name: 'New message', exact: true }).first().click();
+  const picker = hub.locator('.people-picker'), search = picker.locator('input[type=search]');
+  await search.fill('Third');
+  await search.press('ArrowDown');
+  await picker.locator('.people button:focus').filter({ hasText: 'Third offline' }).waitFor();
+  await page.keyboard.press('Escape');
+  await picker.locator('input:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
   await hub.getByRole('button', { name: 'More ways to start a conversation', exact: true }).click();
   await page.getByRole('menuitem', { name: 'New group', exact: true }).click();
   await page.getByRole('dialog', { name: 'New group' }).waitFor();
   await page.getByRole('textbox', { name: 'Group name required', exact: true }).fill('Main view group');
-  await page.getByRole('button', { name: 'Add Third offline', exact: true }).click();
+  const memberSearch = page.locator('.cg-search input');
+  await memberSearch.fill('Third');
+  await memberSearch.press('ArrowDown');
+  await page.locator('.cg-list button:focus').filter({ hasText: 'Third offline' }).waitFor();
+  await page.keyboard.press('Enter');
   await page.evaluate(() => window.__group.clearSent());
   await page.getByRole('status').filter({ hasText: '2 people, you included' }).waitFor();
   await page.getByRole('button', { name: 'Create group', exact: true }).click();
@@ -151,7 +164,7 @@ try {
   await page.screenshot({ path: '/tmp/wabi-group-hub-mobile.png', fullPage: true });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ status: 'passed', group: channel.id,
-    checks: ['center New group action', 'server-confirmed modal', 'center selection',
+    checks: ['directory filter, arrow keys and two-stage Escape', 'keyboard group selection', 'center New group action', 'server-confirmed modal', 'center selection',
       'older group history cursor', 'center Add/Remove member actions', '390px group action'] }));
 } finally {
   await browser?.close();

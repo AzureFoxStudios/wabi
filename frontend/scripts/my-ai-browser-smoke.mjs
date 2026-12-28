@@ -95,10 +95,15 @@ try {
 	const page = await open(hana);
 	const settings = await openSettings(page, 'My AI', { timeout: 90_000 });
 	const mine = page.locator('.my-ai');
-	await mine.getByRole('heading', { name: 'Ask for an AI' }).waitFor({ timeout: 60_000 });
+	await mine.getByRole('heading', { name: 'Connect my AI' }).waitFor({ timeout: 60_000 });
 	for (const text of ['You pay for it.', 'The server and its owner can read what your AI reads and writes here', 'It carries your name.', 'never in a human space']) assert.ok((await mine.innerText()).includes(text), text);
 	await everywhere(page, '1-empty');
+	assert.equal(await mine.getByLabel('Its name').inputValue(), 'hana_fixture-claude', 'a name that says whose it is');
+	await mine.getByRole('button', { name: 'ChatGPT' }).click();
+	assert.equal(await mine.getByLabel('Its name').inputValue(), 'hana_fixture-chatgpt');
+	assert.equal(await mine.getByRole('button', { name: 'Connect my computer' }).count(), 0, 'only with an approved AI');
 	await mine.getByLabel('Its name').focus();
+	await page.keyboard.press('ControlOrMeta+a');
 	await page.keyboard.type('garden_owner');
 	await page.keyboard.press('Tab');
 	await page.keyboard.type('It keeps my seed list tidy.');
@@ -150,7 +155,7 @@ try {
 	await ownerPage.keyboard.press('Enter');
 	await panel.getByText('wren_fixture is approved.').waitFor();
 	await check();
-	const card = mine.locator('.ai');
+	const card = mine.locator('.ai').first();
 	await card.getByText('Not paused').waitFor();
 	await card.getByText('No AI app is connected yet').waitFor();
 	ok('a refusal is shown and the member can ask again; then the owner approves on their own page');
@@ -284,6 +289,27 @@ try {
 	await card.getByText('No AI app is connected yet').waitFor();
 	ok('the member signs the app out, and it can do nothing any more');
 
+	// ── Their own computer, without asking again ────────────────────────────
+	await mine.getByRole('button', { name: 'Connect my computer' }).click();
+	const computer = mine.locator('.ai').nth(1);
+	await computer.getByText('hana_fixture-computer', { exact: true }).waitFor();
+	const command = await computer.locator('.address input').inputValue();
+	assert.match(command, /^node -e "[^"$`]+" http:\/\/127\.0\.0\.1:\d+\/mcp\/\S+$/);
+	assert.equal(await computer.getByRole('switch').count(), 0, 'nobody calls a computer');
+	await mine.getByText('Nothing reported yet.').waitFor();
+	const program = new AiAppClient(command.split(' ').at(-1));
+	const { returnUrl } = await done(api(`/ai-connections/${program.url.split('/').pop()}/allow`, { token: hana.token, headers: { 'X-Stepup-Token': await api.stepup(hana.token) }, body: Object.fromEntries(new URL(await program.start()).searchParams) }), 'the program signs in');
+	await program.finish(returnUrl);
+	await program.tool('sync_computer', { report: { computerId: 'c', projects: [], sessions: [], updates: [], limits: [{ provider: 'claudeAgent', checkedAtMillis: Date.now(), windows: [{ id: 'seven_day', windowMinutes: 10080, usedPercent: 38, resetsAtMillis: Date.now() + 3e8 }] }] } });
+	await check();
+	await computer.getByText(/^Program on my computer: connected since /).waitFor();
+	await mine.getByText('62% left').waitFor({ timeout: 40_000 });
+	await everywhere(page, '6-computer');
+	await panel.getByRole('button', { name: 'Check again' }).click();
+	await panel.getByText('their computer, which you are not asked about again').waitFor();
+	await app.picture(ownerPage, '6-owner-computer');
+	ok('the member connects their computer without a second approval, and sees what is left of their AI');
+
 	// ── Nothing of it stays in the browser ──────────────────────────────────
 	const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]));
 	assert.ok(!kept.includes(client.url) && !kept.includes(app.password) && !kept.includes(client.tokens.access_token));
@@ -293,7 +319,7 @@ try {
 		await page.route('**/api/bot/member-ai/mine', reply);
 		await check();
 		await mine.getByText(text).waitFor();
-		assert.equal(await card.count() + await mine.getByRole('button', { name: 'Send the request' }).count(), 0, 'nothing is claimed about the AI');
+		assert.equal(await mine.locator('.ai').count() + await mine.getByRole('button', { name: 'Send the request' }).count(), 0, 'nothing is claimed about the AI');
 		await page.unroute('**/api/bot/member-ai/mine');
 	};
 	await answersWith((route) => route.abort(), 'Your AIs could not be loaded');

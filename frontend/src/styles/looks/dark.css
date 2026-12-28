@@ -1,0 +1,36 @@
+/* Midnight Violet: a page of a star atlas under glass. Paints: 1 violet light, 2 violet, 3 starlight, 4 indigo, 5 night. */
+:root[data-char='dark'],
+.w-wears[data-char='dark'] {
+	--w-serif: 'Wabi Ellipsis', 'Shippori Mincho', 'Hiragino Mincho ProN', 'Yu Mincho', Georgia, serif;
+
+	--k-scene: var(--k-5) url('./art/dark.webp') center / cover no-repeat;
+	--k-side-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 11%, transparent), transparent 26%);
+	--k-head-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 9%, transparent), transparent);
+	--k-row: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 30%, transparent), color-mix(in srgb, var(--k-2) 34%, transparent));
+	--k-row-edge: inset 0 1px 0 color-mix(in srgb, var(--k-3) 30%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--k-1) 30%, transparent), 0 6px 18px color-mix(in srgb, var(--k-5) 50%, transparent);
+	--k-key: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 16%, transparent), color-mix(in srgb, var(--k-1) 7%, transparent));
+	--k-key-edge: inset 0 1px 0 color-mix(in srgb, var(--k-3) 18%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-2) 86%, var(--k-3)), var(--k-2));
+	--k-main-text: var(--k-3);
+	--k-chip: var(--w-raise);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 46%, transparent), 0 4px 16px color-mix(in srgb, var(--k-5) 50%, transparent);
+	--k-title-shadow: 0 0 22px color-mix(in srgb, var(--k-1) 56%, transparent);
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3px color-mix(in srgb, var(--k-1) 70%, transparent);
+	/* the graduated edge of the chart: a mark for every minute, a long one for every five */
+	--k-trim:
+		repeating-linear-gradient(90deg, color-mix(in srgb, var(--k-1) 72%, transparent) 0 1px, transparent 1px 60px) 0 0 / 100% 9px no-repeat,
+		repeating-linear-gradient(90deg, color-mix(in srgb, var(--k-1) 46%, transparent) 0 1px, transparent 1px 12px) 0 0 / 100% 5px no-repeat;
+	--k-trim-size: 9px;
+	--k-row-mark: var(--k-3);
+}
+:root[data-char='dark'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 20%, transparent);
+}
+:root[data-char='dark'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 46%, var(--w-line-strong));
+	box-shadow: inset 0 1px 0 color-mix(in srgb, var(--k-3) 12%, transparent), 0 10px 30px color-mix(in srgb, var(--k-5) 56%, transparent);
+}
+:root[data-char='dark'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 28px color-mix(in srgb, var(--k-1) 28%, transparent);
+}

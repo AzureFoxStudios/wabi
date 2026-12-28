@@ -428,6 +428,9 @@
 	max-height: calc(24px * 14 * var(--w-fs));
 	overflow: hidden;
 }
+.messages-pane .message .message-text.is-clamped:has(.md-table) {
+	max-height: calc(24px * 28 * var(--w-fs));
+}
 .messages-pane .message .message-more {
 	margin: 4px 0 0 -10px;
 	color: var(--w-mute);

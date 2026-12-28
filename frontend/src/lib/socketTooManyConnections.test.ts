@@ -54,3 +54,13 @@ test('a refused opening is tried again until it is let in', async () => {
 	}
 	expect({ refused, opened, live }).toEqual({ refused: 2, opened: 1, live: true });
 }, 15_000);
+
+test('a server that says nothing for too long is looked for again, without a reload', async () => {
+	const manager = socketManager as unknown as { heartbeat: { onHeartbeatTimeout: () => void }; socketInstance: { connected: boolean } | null; getState: () => string };
+	const before = manager.socketInstance;
+	manager.heartbeat.onHeartbeatTimeout();
+	expect(manager.getState()).toBe('reconnecting');
+	const until = Date.now() + 12_000;
+	while (!(manager.socketInstance !== before && manager.socketInstance?.connected) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+	expect({ opened, state: manager.getState() }).toEqual({ opened: 2, state: 'connected' });
+}, 15_000);

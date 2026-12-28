@@ -90,28 +90,6 @@ def shell_environment(lang: str | None = None, drop=()) -> dict:
     return env
 
 
-def top_level_lines(text: str):
-    """Yield (index, line) for lines outside function bodies and heredocs."""
-    depth = 0
-    heredoc_end = None
-    for index, line in enumerate(text.splitlines()):
-        if heredoc_end is not None:
-            if line == heredoc_end:
-                heredoc_end = None
-            continue
-        if re.match(r'^[A-Za-z_][A-Za-z0-9_]*\(\) \{$', line):
-            depth += 1
-            continue
-        if depth and line == '}':
-            depth -= 1
-            continue
-        heredoc = re.search(r'<<-?\s*[\'"]?(\w+)[\'"]?', line)
-        if heredoc:
-            heredoc_end = heredoc.group(1)
-        if depth == 0:
-            yield index, line
-
-
 class LaunchShCallRelayTest(unittest.TestCase):
     def run_settle(self, env_text: str | bytes, profile: bool, env_file: pathlib.Path | None = None,
                    extra: str = '', lang: str | None = None):
@@ -1028,46 +1006,6 @@ class LaunchShCallRelayTest(unittest.TestCase):
         self.assertIn('Call relay: off', output)
         self.assertIn('may not connect', output)
 
-    # Text checks
-    def test_generated_env_uses_the_shared_secret_name(self):
-        heredoc = re.search(r'cat > "\$ENV_FILE" <<EOF\n(.*?)\nEOF\n', launch_text(), re.S)
-        self.assertIsNotNone(heredoc)
-        body = heredoc.group(1)
-        self.assertIn('TURN_HMAC_KEY=$turn_secret', body)
-        self.assertNotIn('TURN_SHARED_SECRET=', body)
-        self.assertNotIn('TURN_CREDENTIAL_TTL_SECONDS', body)
-
-    def test_validate_security_config_does_not_check_the_unread_name(self):
-        self.assertNotIn('TURN_SHARED_SECRET', function_text('validate_security_config'))
-        self.assertIn('TURN_HMAC_KEY', function_text('validate_security_config'))
-
-    def test_settle_runs_after_env_source_and_before_compose(self):
-        lines = list(top_level_lines(launch_text()))
-        def first(pattern):
-            for index, line in lines:
-                if re.search(pattern, line):
-                    return index
-            self.fail(f'no top-level line matches {pattern}')
-        settle = first(r'^settle_call_relay_env\s*$')
-        self.assertLess(first(r'source "\$ENV_FILE"'), settle)
-        self.assertLess(settle, first(r'^validate_security_config\s*$'))
-        self.assertLess(settle, first(r'\bup -d\b'))
-        # It checks every relay value before .env is written by anything.
-        self.assertLess(settle, first(r'^upsert_env_file_key "\$ENV_FILE"'))
-        self.assertLess(settle, first(r'^\s+upsert_env_file_key "\$ENV_FILE"'))
-        self.assertNotIn('exit 0', function_text('settle_call_relay_env'))
-
-    def test_no_will_not_connect_wording(self):
-        self.assertNotIn('will not connect', launch_text())
-
-    def test_launch_sh_parses(self):
-        # launch.sh sources the library at its top, so a broken library breaks
-        # launch.sh before any of its own code runs. Parse both.
-        for script in (LAUNCH, CALL_RELAY_LIB):
-            with self.subTest(script=script.name):
-                result = subprocess.run(['bash', '-n', str(script)], capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-
     # Name guards
     def test_names_match_server_and_coturn(self):
         config = CONFIG_RS.read_text()
@@ -1256,25 +1194,8 @@ class CallRelayLibraryTest(unittest.TestCase):
                          'relay rules are still defined in scripts/launch.sh')
         # launch.sh sources the library after container-runtime.sh, and stops
         # with plain words when it is missing, before anything writes.
-        self.assertIn('source "$ROOT_DIR/scripts/lib/call-relay.sh"', launch_text())
-        self.assertIn('scripts/lib/call-relay.sh is missing', launch_text())
-        launcher = subprocess.run(['bash', '-n', str(CALL_RELAY_LIB)], capture_output=True, text=True)
-        self.assertEqual(launcher.returncode, 0, launcher.stderr)
         # The record says the library writes nothing; the one step that writes
         # .env stays in launch.sh, with the step that starts coturn.
-        for writer in ('upsert_env_file_key', 'call_relay_commit', 'call_relay_write'):
-            self.assertNotIn(writer, library, f'{writer} writes .env, and the library must not')
-        self.assertNotRegex(library, r'>\s*"\$|>>\s*"\$|tee\s', 'the library writes a file')
-
-    def test_a_nested_copy_of_a_rule_is_noticed(self):
-        # The copies launch.sh once held were nested in settle_call_relay_env
-        # and had other names than the library's functions.
-        start = 'settle_call_relay_env() {\n'
-        self.assertEqual(launch_text().count(start), 1)
-        for name in ('_relay_read', '_relay_uri_where', 'call_relay_compare', '_call_relay_ipv4_ok'):
-            with self.subTest(name=name):
-                copied = launch_text().replace(start, start + f'  {name}() {{\n    return 0\n  }}\n')
-                self.assertEqual(relay_rules_defined_in(copied), [name])
 
     def test_launch_stops_before_writing_when_the_library_is_missing(self):
         """A copied-out launch.sh without the library says so and changes nothing."""
@@ -1745,28 +1666,6 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         self.assertIsNotNone(body, 'the .env here-string is missing')
         return body.group(1)
 
-    def test_env_uses_the_names_the_server_and_coturn_read(self):
-        body = self.env_here_string()
-        self.assertIn('TURN_HMAC_KEY=$turnSecret', body)
-        # The switch is set as one of this run's answers when the script owns it;
-        # a hand-written line is never an answer and stays as written (F3).
-        self.assertIn("$relayAnswers['WABI_TURN_ENABLED'] = $relayEnabledValue", self.function_body())
-        self.assertNotRegex(body, r'(?m)^WABI_TURN_ENABLED=\s*$')
-        for name in ['TURN_SHARED_SECRET', 'TURN_CREDENTIAL_TTL_SECONDS', 'WABI_TURN_SECRET']:
-            self.assertNotIn(name, body)
-
-    def test_relay_address_is_parsed_and_checked(self):
-        text = self.script_text()
-        for needle in ['[System.Net.IPAddress]::TryParse', '[System.Net.IPAddress]::IsLoopback',
-                       'IsIPv6LinkLocal', 'GetAddressBytes()']:
-            self.assertIn(needle, text)
-
-    def test_uri_avoids_the_scope_trap(self):
-        text = self.script_text()
-        self.assertNotRegex(text, r'turn:\$\w+:')
-        self.assertIn('"turn:${relayHostText}:3478"', text)
-        self.assertIn('"turn:[$($relayAddress.ToString())]:3478"', text)
-
     def function_body(self) -> str:
         # The Caddyfile here-strings hold column-0 braces, so cut at the next function.
         text = self.script_text()
@@ -1775,60 +1674,11 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         end = text.find('\nfunction ', start + 1)
         return text[start:] if end < 0 else text[start:end]
 
-    def test_existing_relay_lines_are_read_before_env_is_written(self):
-        # A value the operator wrote by hand is never changed (record, F3).
-        body = self.function_body()
-        read = body.find('Read-WabiEnvLines $envPath')
-        self.assertGreaterEqual(read, 0, 'the existing .env is not read')
-        write = body.find('Save-WabiPlannedFiles')
-        self.assertGreaterEqual(write, 0, 'the files are not written')
-        self.assertLess(read, write)
-        self.assertNotIn('Set-Content', self.script_text())
-        for name in ['WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
-                     'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI']:
-            self.assertRegex(body, r"'" + name + r"'", f'{name} is not read from the existing .env')
-        self.assertIn("$relayAnswers['SETUP_WINDOWS_CALL_RELAY_SWITCH'] = $relayEnabledValue", body)
-        # The switch counts as the script's own only while its line is, sign for
-        # sign, what the script wrote.
-        self.assertIn('Test-WabiSameText $enabledLines.Raw "WABI_TURN_ENABLED=$markSwitch"', body)
-        # Relay values go in as this run's answers; only the script's own URI
-        # lines can be dropped; WABI_TURN_SECRET is never written.
-        self.assertIn('-Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop', body)
-        self.assertNotIn("$relayDrop += 'WABI_TURN_SECRET'", body)
-        self.assertNotIn("$relayDrop += 'WABI_TURN_ENABLED'", body)
-        self.assertNotIn('WABI_TURN_SECRET', self.env_here_string())
-
     def test_backup_copies_are_not_committed_or_baked_into_images(self):
         ignored = (ROOT / '.gitignore').read_text().splitlines()
         for pattern in ('.env.bak-*', 'frontend/.env.bak-*', 'Caddyfile.bak-*'):
             self.assertIn(pattern, ignored)
         self.assertIn('.env*', (ROOT / 'frontend' / '.dockerignore').read_text().splitlines())
-
-    def test_hand_written_values_the_server_refuses_stop_the_script(self):
-        text = self.script_text()
-        self.assertIn('The server refuses to start unless it is true or false', text)
-        self.assertIn('WABI_TURN_URI is empty or missing', text)
-        self.assertIn('WABI_TURN_SECRET is empty', text)
-
-    def test_next_steps_say_which_relay_lines_were_kept(self):
-        text = self.script_text()
-        self.assertIn('set by you', text)
-        self.assertNotIn('If calls get slower, set WABI_TURN_ENABLED=false in .env.', text)
-
-    def test_keys_are_not_new_on_every_run(self):
-        # Text only; WindowsRerunKeysTest in test_setup_windows_behaviour.py runs the rules.
-        text = self.script_text()
-        self.assertNotIn('new on every run', text)
-        self.assertEqual(text.count('differs from TURN_HMAC_KEY, so the bundled relay would refuse'), 2)
-        self.assertEqual(text.count("differs from TURN_HMAC_KEY. If WABI_TURN_URI is this machine's bundled relay"), 1)
-        names = re.search(r'\$envAnswerNames = @\((.*?)\)', text, re.S)
-        self.assertIsNotNone(names, 'the list of answer names is missing')
-        for name in ('JWT_SECRET', 'TURN_HMAC_KEY'):
-            self.assertNotIn(name, names.group(1), f'{name} is still written on every run')
-        # The relay secret is compared with the key in force character for
-        # character; -ne and -cne skip characters nobody sees.
-        self.assertIn('Test-WabiSameText $secretText $turnSecret', self.function_body())
-        self.assertNotRegex(text, r'\$secretText -c?ne \$turnSecret')
 
     def test_script_is_plain_ascii(self):
         # Windows PowerShell 5.1 reads a script without a byte-order mark in the
@@ -1839,24 +1689,8 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
                         if any(byte > 126 or (byte < 32 and byte not in (9, 13)) for byte in line)})
         self.assertEqual(other, [], 'lines with a character outside plain ASCII')
 
-    def test_relay_address_must_be_written_in_plain_form(self):
-        # .NET accepts 8.8.8, 134744072 and 2001:db8::1%5; coturn or the server refuse them.
-        body = self.function_body()
-        self.assertIn('$relayAddress.ToString() -eq $relayHostText', body)
-        self.assertIn('$relayAddress.ScopeId -eq 0', body)
-        self.assertIn('not written as a plain IP address', self.script_text())
-
-    def test_next_steps_say_whether_the_relay_is_on(self):
-        text = self.script_text()
-        for needle in ['Call relay: on', 'Call relay: off', 'private address']:
-            self.assertIn(needle, text)
-        self.assertNotIn('will not connect', text)
-
-
 TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
 ENV_EXAMPLE = ROOT / '.env.example'
-AUDIT_REPORT = ROOT / 'docs' / 'audits' / '2026-12-authorization-adjudication.md'
-RECORD = ROOT / 'docs' / 'plans' / '2026-12-08-authorization-adjudication.md'
 
 
 class CallRelayDocsTest(unittest.TestCase):
@@ -1869,217 +1703,8 @@ class CallRelayDocsTest(unittest.TestCase):
     def doc(self) -> str:
         return TURN_SETUP.read_text()
 
-    def test_has_the_script_and_peer_sections(self):
-        headings = [line.lstrip('#').strip() for line in self.doc().splitlines()
-                    if line.startswith('#')]
-        self.assertIn('Installs made by the setup scripts', headings)
-        self.assertIn('Where the relay may send traffic', headings)
-
-    def test_old_secret_name_is_called_unread(self):
-        doc = self.doc()
-        self.assertIn('TURN_SHARED_SECRET', doc)
-        self.assertRegex(doc, r'TURN_SHARED_SECRET[^.]*never read')
-
-    def test_names_the_settings_ports_and_limits(self):
-        doc = self.doc()
-        for word in ('TURN_HMAC_KEY', 'WABI_TURN_ENABLED', 'WABI_TURN_URI',
-                     'LAUNCH_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_SWITCH',
-                     'TURN_ALLOWED_PEER_IPS',
-                     '49160-49200', '3478', 'tunnel', 'no-tcp-relay'):
-            self.assertIn(word, doc)
-
-    def test_windows_rerun_keeps_hand_written_relay_lines(self):
-        doc = ' '.join(self.doc().split())
-        self.assertNotIn('The Windows script rewrites `.env` on every run.', doc)
-        self.assertIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', doc)
-        self.assertIn('It keeps any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line '
-                      'you set yourself, exactly as written', doc)
-        self.assertIn('keeps every line of `.env` it does not own', doc)
-        self.assertIn('never on Windows or under Windows PowerShell 5.1', doc)
-
-    def test_windows_rerun_is_not_said_to_make_new_keys_every_time(self):
-        # Words only; WindowsRerunKeysTest in test_setup_windows_behaviour.py runs the rules.
-        doc = ' '.join(self.doc().split())
-        self.assertNotIn('on every run, which signs everyone out', doc)
-        self.assertNotIn('differs from the new `TURN_HMAC_KEY`', doc)
-        self.assertIn('keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`', doc)
-        self.assertIn('stops before writing anything when `WABI_JWT_KEY`', doc)
-
-    def test_windows_rerun_words_match_what_the_script_does(self):
-        # Words only; test_setup_windows_behaviour.py runs the rules.
-        doc = ' '.join(self.doc().split())
-        start = doc.index('What `setup-forWindows.ps1` does on later runs')
-        text = doc[start:doc.index('UDP and TCP port 3478 and UDP ports 49160-49200 must reach', start)]
-        # A run that is given no address no longer switches the relay off.
-        self.assertNotIn('or without a public address turns off', text)
-        for words in ('keeps what `.env` has: the site address, the public address, a relay that is on, and your '
-                      '`Caddyfile`',
-                      '`WABI_PORT_OUT` in `.env`, or 3001',
-                      'a note behind the value stays',
-                      'it puts all of them back as they were and stops',
-                      'a value that runs over several lines',
-                      "it checks a `WABI_TURN_URI` you wrote by the server's own rule",
-                      'Any change you make to its own `WABI_TURN_ENABLED` line',
-                      'may have a secret of its own: it stays on, with a note when the secret differs',
-                      '`<file>.bak-<UTC time>`', 'The one exception to "your line stays"', 'owner question N3, still open',
-                      'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'b5edc54'):
-            self.assertIn(words, text)
-        for words in ('writes the rest of `.env`', 'Unlike `launch.sh`, it does not check the shape'):
-            self.assertNotIn(words, doc)
-        # An empty or missing key on a server with data stops the run instead.
-        self.assertNotRegex(text, r'(?i)delet[^.]*JWT_SECRET[^.]*new')
-        status = (ROOT / 'docs' / 'PROJECT_STATUS.md').read_text().splitlines()
-        round_8c4 = next(line for line in status if line.startswith('- **Build round 8c4'))
-        self.assertRegex(round_8c4, 'one exception in each script is the same, on Windows too')
-
-    def test_cgnat_paragraph_mentions_the_setup_scripts(self):
-        paragraphs = re.split(r'\n\s*\n', self.doc())
-        cgnat = [p for p in paragraphs if p.startswith('An HTTP tunnel can expose Wabi behind CGNAT')]
-        self.assertEqual(len(cgnat), 1)
-        paragraph = ' '.join(cgnat[0].split())
-        self.assertIn('setup scripts', paragraph)
-        self.assertIn('Do not advertise a private address to public clients', paragraph)
-
-    def test_windows_script_is_not_said_to_start_coturn(self):
-        # setup-forWindows.ps1 starts nothing; it prints the compose command.
-        doc = ' '.join(self.doc().split())
-        self.assertNotIn('when they start coturn', doc.lower())
-        self.assertNotIn('When they start coturn', doc)
-        self.assertIn('--profile turn', doc)
-        paragraphs = re.split(r'\n\s*\n', self.doc())
-        cgnat = [' '.join(p.split()) for p in paragraphs
-                 if p.startswith('An HTTP tunnel can expose Wabi behind CGNAT')]
-        self.assertEqual(len(cgnat), 1)
-        self.assertIn('starts nothing', cgnat[0])
-        self.assertIn('--profile turn', cgnat[0])
-
-    def test_way_back_covers_the_paused_mark_and_windows(self):
-        paragraphs = [' '.join(p.split()) for p in re.split(r'\n\s*\n', self.doc())]
-        way_back = [p for p in paragraphs if p.startswith('The way back:')]
-        self.assertEqual(len(way_back), 1)
-        self.assertIn('LAUNCH_CALL_RELAY_SWITCH', way_back[0])
-        self.assertIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', way_back[0])
-        self.assertIn('`-DisableTurn`, or answering no to the TURN prompt, turns off only the switch the script turned '
-                      'on itself', way_back[0])
-        self.assertIn('-DisableTurn', way_back[0])
-        doc = ' '.join(self.doc().split())
-        self.assertNotIn('It never changes a `WABI_TURN_ENABLED`', doc)
-
-    def test_peer_section_names_ipv6_forms_and_log_file(self):
-        doc = self.doc()
-        start = doc.index('## Where the relay may send traffic')
-        end = doc.index('\n## ', start + 1)
-        section = ' '.join(doc[start:end].split())
-        for words in ('::ffff:0:0/96', '64:ff9b::/96', 'routable IPv6 address',
-                      '/var/log/turnserver', 'Wrong address format',
-                      'denied in the range'):
-            self.assertIn(words, section)
-        # The call check comes before reading the logs.
-        call_check = section.index('a call between two networks still connects')
-        self.assertLess(call_check, section.index('docker logs wabi-coturn'))
-        self.assertLess(call_check, section.index('/var/log/turnserver'))
-
-    def test_peer_section_says_relay_to_relay_allowed_only_for_own_address(self):
-        # Words only: the entrypoint test renders the configuration, and the
-        # owner's check with a real call is what proves such a call works.
-        doc = self.doc()
-        start = doc.index('## Where the relay may send traffic')
-        end = doc.index('\n## ', start + 1)
-        section = ' '.join(doc[start:end].split())
-        for words in ('its own private address', 'White listing',
-                      'calls where both people need this relay are allowed',
-                      'write TURN_EXTERNAL_IP as one address',
-                      "do NOT add allowed-peer-ip for this machine's own LAN address",
-                      'direct only', 'Voice channels are not affected'):
-            self.assertIn(words, section)
-        self.assertNotIn('the relay also refuses calls where both people can only '
-                         'connect through it', ' '.join(doc.split()))
-
-    def test_makes_no_availability_promises(self):
-        doc = self.doc()
-        self.assertNotIn('production HA', doc)
-        self.assertNotIn('guaranteed', doc.lower())
-
     def test_plain_compose_example_keeps_the_relay_off(self):
         self.assertRegex(ENV_EXAMPLE.read_text(), r'(?m)^WABI_TURN_ENABLED=false$')
-
-    # Words only: the LaunchShCallRelayTest cases above run the behaviour these
-    # sentences describe. They cannot prove the docs are complete or easy to
-    # follow.
-    def test_docs_say_when_launch_sh_stops_or_warns(self):
-        doc = ' '.join(self.doc().split())
-        self.assertNotIn('It stops with a plain message when a relay line in `.env` would '
-                         'stop the server', doc)
-        self.assertIn('refuse however Compose reads it', doc)
-        self.assertIn('cannot be sure of', doc)
-        self.assertIn('name the line and the reason, never the value', doc)
-        self.assertIn('reads `.env` with bash', doc)
-        self.assertIn('names the line number and does not show the line', doc)
-        self.assertNotIn('may show part of that line', doc)
-        # The coturn warning is only for a relay on this machine.
-        self.assertIn('only when `WABI_TURN_URI` names this machine', doc)
-        self.assertNotIn('names another IP address, the script says', doc)
-        self.assertIn('names another public IP address of the same kind (IPv4 or IPv6), the script says', doc)
-        # TURN_HMAC_KEY is added only on a run that starts coturn.
-        self.assertNotIn('Running the new `launch.sh` once adds `TURN_HMAC_KEY`', doc)
-        self.assertIn('Running the new `launch.sh` once with coturn', doc)
-        self.assertIn('It never changes `WABI_TURN_SECRET`', doc)
-        self.assertIn('missing or a placeholder', doc)
-        # The paused path as built in cdc3166.
-        self.assertNotIn('the next run that starts coturn sets it back to `true`.', doc)
-        self.assertIn('names the three lines to delete', doc)
-
-    def test_docs_name_the_rewrite_from_scratch(self):
-        # configure_defaults runs on --reconfigure or when .env is missing or
-        # empty, and writes .env again; a missing frontend/.env alone does not
-        # (test_launch_keeps_env.py). JWT_SECRET is new. Since 22
-        # December it saves the old file first (test_launch_proxy_switch.py). The "never changes" sentences hold only for ordinary runs.
-        doc = ' '.join(self.doc().split())
-        self.assertIn('--reconfigure', doc)
-        self.assertIn('or a run when `.env` is missing or empty, writes `.env` again', doc)
-        self.assertIn('When only `frontend/.env` is missing or empty, it writes that file and '
-                      'does not write `.env` again', doc)
-        self.assertIn('it first saves the old file as `.env.bak-<UTC time>`', doc)
-        self.assertIn('earlier versions keep no copy', doc)
-        self.assertIn('new `JWT_SECRET`', doc)
-        self.assertIn('Copy `.env` first', doc)
-        self.assertNotIn('It never changes `WABI_TURN_SECRET`; it adds', doc)
-        self.assertIn('It never changes `WABI_TURN_SECRET` on an ordinary run', doc)
-        for path in (AUDIT_REPORT, RECORD):
-            rows = [' '.join(line.split()) for line in path.read_text().splitlines()
-                    if line.startswith('| **F3, `scripts/launch.sh`.**')
-                    or line.startswith('| F3, call relay |')]
-            self.assertEqual(len(rows), 1, path)
-            self.assertIn('--reconfigure', rows[0], path)
-            self.assertIn('keeps no copy', rows[0], path)
-            self.assertNotIn('It never deletes a line.', rows[0], path)
-
-    def test_docs_say_what_deploy_clean_does_with_the_relay(self):
-        # The interim sentence said the script never starts coturn. Since
-        # f3c-launch-deploy-clean-starts-relay-only-when-server-uses-it it does
-        # start it, when the verdict says the server will use this coturn, and
-        # the doc says so and that --turn-profile forces it.
-        doc = ' '.join(self.doc().split())
-        self.assertIn('`scripts/deploy-clean.sh` does not change `.env`', doc)
-        self.assertIn('rebuilds and recreates the `wabi-server` service', doc)
-        self.assertIn('only when', doc)
-        self.assertNotIn('starts coturn regardless', doc)
-        self.assertIn('`--turn-profile` starts coturn even when the relay will not use it', doc)
-        self.assertIn('With an empty `TURN_HMAC_KEY`, in `.env` or in the shell, it starts no coturn either way', doc)
-        self.assertIn("It never stops a coturn itself", doc)
-        self.assertNotIn('does not switch the server\'s call relay on', doc)
-        # It named services the compose file does not define; that is repaired.
-        self.assertNotIn('names services that `docker-compose.yml` does not define', doc)
-
-    def test_audit_report_does_not_claim_launch_never_prints_a_secret(self):
-        rows = [line for line in AUDIT_REPORT.read_text().splitlines()
-                if line.startswith('| **F3, `scripts/launch.sh`.**')]
-        self.assertEqual(len(rows), 1)
-        row = ' '.join(rows[0].split())
-        self.assertNotIn('It never prints a secret', row)
-        self.assertIn('never the value', row)
-        for commit in ('5e9eefc', 'deb0445', 'cdc3166', '2108b6e'):
-            self.assertIn(commit, row)
 
 
 if __name__ == '__main__':

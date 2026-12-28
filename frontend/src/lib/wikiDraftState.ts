@@ -6,6 +6,9 @@ import { groupMembership } from './groupAccess';
 export type WikiDraft = {
 	selectedPageId: string | null;
 	editMode: boolean;
+	editBase?: number;
+	editParentId?: string;
+	editSavedParentId?: string;
 	editTitle: string;
 	editBody: string;
 	editSavedTitle: string;

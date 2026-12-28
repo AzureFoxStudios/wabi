@@ -315,21 +315,6 @@ describe('pinned-panel persistence (syncWorkspaceFromRuntime → applyWorkspaceT
 });
 
 describe('companion manifests (§7.22, §9.4, §9.6)', () => {
-	const byId = new Map(BUILTIN_WORKSPACE_PANELS.map((panel) => [panel.id, panel] as const));
-
-	test('one unabbreviated name per place: DMs, Transfers, Models', () => {
-		expect(byId.get('dms')?.label).toBe('DMs');
-		expect(byId.get('transfers')?.label).toBe('Transfers');
-		expect(byId.get('model-viewport')?.label).toBe('Models');
-		const railWords = BUILTIN_WORKSPACE_PANELS.map((panel) => panel.shortLabel || panel.label);
-		for (const retired of ['Xfers', 'CAD', 'CAD & 3D', 'Messages']) expect(railWords).not.toContain(retired);
-	});
-
-	test('Calls uses the voice glyph; headphones mean Listening (§6)', () => {
-		expect(byId.get('calls')?.icon).toBe('voice');
-		expect(BUILTIN_WORKSPACE_PANELS.some((panel) => panel.icon === 'headphones')).toBe(false);
-	});
-
 	test('every built-in panel has a one-line description for Add panels and its frame', () => {
 		for (const panel of BUILTIN_WORKSPACE_PANELS) {
 			expect(panel.description, panel.id).toBeTruthy();

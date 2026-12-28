@@ -6,6 +6,7 @@
 	import WorkspaceHost from '$lib/workspaces/WorkspaceHost.svelte';
 	import { fly } from 'svelte/transition';
 	import GamesHost from '$lib/games/GamesHost.svelte';
+	import OwnPageHost from '$lib/components/profile/OwnPageHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
 	import { openOwnerSetup } from '$lib/adminNavigationState';
 	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
@@ -75,6 +76,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { savedServerRailItems } from '$lib/savedServers';
 	import { desktopServerRailPinned } from '$lib/serverNavigationPreference';
 	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { startGameScreenshots } from '$lib/gameScreenshotPipe';
 	import { toggleScratchpad } from '$lib/scratchpadPanel';
 	import InstallAppBanner from '$lib/components/pwa/InstallAppBanner.svelte';
 	import {
@@ -588,6 +590,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	onMount(() => {
 		const openDesktopSettings = (event: Event) => {
+			// Tells whoever asked that Settings opens here (settingsCommandRun.ts).
+			event.preventDefault();
 			openSettings();
 			const tab = (event as CustomEvent<{ tab?: typeof requestedSettingsTab }>).detail?.tab;
 			// Settings itself drops names it does not know (resolveSettingsRequest).
@@ -614,6 +618,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startMessageLinks);
 	onMount(startAskedPlaces);
 	onMount(startOldBotKeysNotice);
+	onMount(startGameScreenshots);
 	// Floating panels come back where they were left, each account with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
 	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
@@ -1931,6 +1936,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 <InstallAppBanner />
 
 <GamesHost />
+<OwnPageHost />
 
 <style>
 	/* A lazily loaded surface (Phase 4 boot optimization) while its chunk arrives: the kit load

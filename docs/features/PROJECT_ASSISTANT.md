@@ -2,6 +2,8 @@
 
 This is the second and third slice of the shared Project workspace. It includes optional registered-computer recovery for bounded card/wiki work. It is not yet a Tim release or a general coding-agent sandbox; native chat and repository recovery remain unimplemented.
 
+> The page **Assistant** of a Project is gone: the app stopped showing it on 26 December 2026 and its code was removed on 28 December. What this document says about that page is history. The server's side (requests, runs, workers, who pays for a bot) is still there, with every saved run, but no screen of the app sends a request or marks who pays for a bot. To let an AI work in Projects, connect it to the server: [AI connections](AI_CONNECTIONS.md).
+
 ## Human experience
 
 Open a Project and choose **Assistant**. Choose an admitted bot and either **Reply only** or **Work on cards and wiki**. Each submitted request explicitly confirms the model-provider handoff. Prompts, replies, and checkpoints are shared, server-readable, durable Project content. Reply-only sends the submitted prompt; it does not automatically include the board, wiki, ordinary Discussion, DMs, personal My Planner, or past conversations. **Continue this conversation** puts the prior question/reply into the visible prompt for editing before submission.

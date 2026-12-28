@@ -288,7 +288,7 @@ async fn the_role_of_a_new_room_is_checked_like_a_later_change() {
     let w = world().await;
     for (more, status) in [
         (json!({"min_role": "owner"}), 400), (json!({"min_role": 7}), 422),
-        (json!({"min_role": "moderator", "channel_type": "category"}), 400), (json!({"min_role": "admin", "channel_type": "reception"}), 400),
+        (json!({"min_role": "admin", "channel_type": "reception"}), 400),
         (json!({"ai_space": "human", "channel_type": "category"}), 400), (json!({"ai_space": "nobody"}), 422),
         (json!({"min_role": ""}), 200), (json!({"min_role": null, "ai_space": null}), 200), (json!({"min_role": "member"}), 200),
     ] {
@@ -298,6 +298,10 @@ async fn the_role_of_a_new_room_is_checked_like_a_later_change() {
     for who in [w.moderator, w.hana] {
         assert_eq!(new_room(&w, who, "a room", json!({"min_role": "moderator"})).await.0, 401);
     }
+    // A folder can be closed too: then its name is not told either.
+    assert_eq!(new_room(&w, w.admin, "staff-folder", json!({"min_role": "moderator", "channel_type": "category"})).await.0, 200);
+    assert!(listed(&w, &w.person(w.moderator)).await.contains("staff-folder"));
+    assert!(!listed(&w, &w.person(w.hana)).await.contains("staff-folder"));
     // The later change finds and lifts it.
     let (_, made) = new_room(&w, w.admin, "later-open", json!({"min_role": "moderator"})).await;
     let path = format!("/server-center/channel-gates/{}", made["id"].as_str().unwrap());
@@ -522,15 +526,23 @@ async fn event_about(client: &mut socket_client::Client, name: &str, room: &str,
 #[tokio::test(flavor = "multi_thread")]
 async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
     use wabidb::domain::ChannelKind::*;
+    const PARTS: usize = 8;
     let times = [3, 50, 300, 1000].map(std::time::Duration::from_millis);
     let w = std::sync::Arc::new(world().await);
     let open = chat_room(&w, "open", &[w.owner, w.milo]).await;
     w.open_to_guests().await;
     let mut people = vec![];
-    for part in 0..4 {
-        people.push(("member", part, w.person(w.milo)));
+    // Each connection asks a part, from an account of its own: the server slows down an account
+    // that sends many events, and waiting for that took most of this test.
+    for part in 0..PARTS {
+        let member = w.state.wdb.create_user(&format!("member{part}"), None, "x").await.unwrap();
+        w.join(&open, member).await;
+        let moderator = w.state.wdb.create_user(&format!("moderator{part}"), None, "x").await.unwrap();
+        let given = json!({"userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": w.owner});
+        w.state.wdb.ingest_event("rbac", "assign_role", &given).await.unwrap();
+        people.push(("member", part, w.person(member)));
         people.push(("guest", part, w.as_guest(w.guest(&format!("visitor{part}"), &open).await)));
-        people.push(("moderator", part, w.person(w.moderator)));
+        people.push(("moderator", part, w.person(moderator)));
     }
     let mut rooms = vec![];
     for kind in [Text, Voice, Whiteboard, Wiki, Forum, Gallery, Lore, Planning] {
@@ -550,7 +562,7 @@ async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
             let (names, rooms) = (names.clone(), rooms.clone());
             asking.push(tokio::spawn(async move {
                 let mut told = vec![];
-                for name in names.iter().skip(part).step_by(4) {
+                for name in names.iter().skip(part).step_by(PARTS) {
                     let missing = event_about(&mut client, name, "ch_fe", times[0]).await;
                     for room in rooms.iter() {
                         let mut same = false;
@@ -974,5 +986,21 @@ async fn a_blocked_address_is_blocked_in_both_spellings() {
         let mut request = axum::http::Request::builder().uri("/api/channels").header("authorization", w.person(w.milo)).body(axum::body::Body::empty()).unwrap();
         request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::new(seen.parse().unwrap(), 5000)));
         assert_eq!(tower::ServiceExt::oneshot(app.clone(), request).await.unwrap().status(), answer, "{seen}");
+    }
+}
+
+/// It was thrown away without a word: the form offered it and the room came without.
+#[tokio::test]
+async fn a_new_room_keeps_its_description() {
+    let w = world().await;
+    let (status, made) = new_room(&w, w.admin, "garden", json!({"description": "  What grows where  "})).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["description"], "What grows where");
+    let (_, list) = w.call(Method::GET, "/channels", &w.person(w.milo), Value::Null).await;
+    let room = list["channels"].as_array().unwrap().iter().find(|room| room["id"] == made["id"]).unwrap();
+    assert_eq!((&room["description"], &room["position"]), (&made["description"], &made["position"]));
+
+    for empty in [json!({}), json!({"description": null}), json!({"description": "  "})] {
+        assert_eq!(new_room(&w, w.admin, "plain", empty).await.1["description"], Value::Null);
     }
 }

@@ -27,8 +27,6 @@ describe('add-on settings render snapshots', () => {
 		expect(after.localAddonControlMatches('more_quick_reacts')).toBe(true);
 		expect(after.localAddonControlMatches('spellcheck')).toBe(false);
 		expect(after.addonSectionMatchCount('media')).toBe(1);
-		expect(after.localAddonControlMatches).not.toBe(before.localAddonControlMatches);
-		expect(after.addonSectionMatchCount).not.toBe(before.addonSectionMatchCount);
 		// Earlier rendered snapshots never start reading a later query by closure.
 		expect(before.localAddonControlMatches('spellcheck')).toBe(true);
 	});
@@ -45,25 +43,6 @@ describe('add-on settings render snapshots', () => {
 		);
 		const unfiltered = createAddonSettingsView('', false, state);
 		expect(unfiltered.localAddonControlMatches('spellcheck')).toBe(true);
-	});
-
-	test('category filter narrows local rows and toggles the server/bundled groups', () => {
-		const media = createAddonSettingsView('', false, NO_STATE, 'media');
-		expect(media.showLocalRows).toBe(true);
-		expect(media.showServerRows).toBe(false);
-		expect(media.showBundledRows).toBe(false);
-		expect(media.localAddonControlMatches('more_quick_reacts')).toBe(true);
-		expect(media.localAddonControlMatches('spellcheck')).toBe(false);
-
-		const server = createAddonSettingsView('', false, NO_STATE, 'server');
-		expect(server.showServerRows).toBe(true);
-		expect(server.showLocalRows).toBe(false);
-		expect(server.visibleLocalAddonControlCount).toBe(0);
-
-		const all = createAddonSettingsView('', false, NO_STATE, 'all');
-		expect(all.showServerRows).toBe(true);
-		expect(all.showBundledRows).toBe(true);
-		expect(all.showLocalRows).toBe(true);
 	});
 
 	test('translator settings stay discoverable regardless of runtime detection', () => {

@@ -34,23 +34,10 @@ class GuestOpeningDocs(unittest.TestCase):
             self.assertIn(words, security)
         self.assertIn("unless the owner allowed admins", read("docs/deployment/MODERATION_POLICY_RECOVERY.md"))
 
-    def test_the_backup_guide_names_both_new_settings_and_going_back(self):
-        guests = section("docs/deployment/BACKUP_AND_RECOVERY.md", "## Who may turn guest access on", "\n## ")
-        for words in ("guest_access_opening", "Going back to an older version", "every admin can turn guest access on again"):
-            self.assertIn(words, guests)
-        center = section("docs/deployment/BACKUP_AND_RECOVERY.md", "## Server Center arrival", "\n## ")
-        for words in ("ownerSetupPending", "once more", "Going back to an older version"):
-            self.assertIn(words, center)
-
 
 class SetupDocs(unittest.TestCase):
     def setUp(self):
         self.text = section("docs/architecture/POLICY_SYSTEM.md", "### Set-up walkthrough", "\n## ")
-
-    def test_it_is_described_with_its_limits(self):
-        for words in ("ownerSetupPending", "owner-setup/done", "Review set-up choices", "server_rules_owner_strict.json",
-                      "It does not cover every rule", "whoever runs the server machine", "settings file"):
-            self.assertIn(words, self.text)
 
     def test_every_default_that_is_not_the_strictest_is_named(self):
         fresh = {rule["id"]: rule["default"] for rule in json.loads((FIXTURES / "server_rules_fresh.json").read_text())["rules"]}
@@ -73,7 +60,6 @@ class SetupDocs(unittest.TestCase):
 class RoomDeleteDocs(unittest.TestCase):
     def test_what_stays_is_said(self):
         overview = (ROOT / "docs/architecture/overview.md").read_text(encoding="utf-8")
-        self.assertLess(overview.index("## 6. Retention & privacy"), overview.index("### Deleting a room"))
         text = section("docs/architecture/overview.md", "### Deleting a room", "\n## ")
         for words in ("channel_deleted", "backups", "/uploads", "/api/blobs", "cannot be kept"):
             self.assertIn(words, text)

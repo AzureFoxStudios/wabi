@@ -1,4 +1,6 @@
-import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
+import { writingCompletion } from '$lib/editor/writingCompletion';
+import { matchRank, ranked } from '$lib/suggestions/matching';
 import { Transaction, type Extension } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { parseNoteLinks } from './links';
@@ -20,19 +22,22 @@ export function noteCompletionRange(text: string, position: number): NoteComplet
 	return { from: opening + 2, to: boundary + (closed ? 2 : 0), alias: pipe < 0 ? '' : rest.slice(pipe) };
 }
 export function noteCompletionSource(getNotes: () => readonly LinkableNote[]) {
-	return (context: CompletionContext): CompletionResult | null => {
+	return (context: Pick<CompletionContext, 'state' | 'pos'>): CompletionResult | null => {
 		const range = noteCompletionRange(context.state.doc.toString(), context.pos);
 		if (!range) return null;
+		const typed = context.state.sliceDoc(range.from, context.pos).toLocaleLowerCase();
+		const candidates = getNotes().filter(note => note.trashedAt === null);
+		const matches = ranked(candidates, note => matchRank(typed, [note.title.toLocaleLowerCase()]), 12);
 		return {
 			from: range.from,
-			options: getNotes().filter(note => note.trashedAt === null).map(note => ({
+			options: matches.map(note => ({
 				label: note.title,
 				type: 'text',
 				detail: 'Local note',
 				apply(view: EditorView) {
 					// Recalculate at acceptance because the user may have typed more.
 					const current = noteCompletionRange(view.state.doc.toString(), view.state.selection.main.head);
-					if (!current) return;
+					if (!current || !getNotes().some(candidate => candidate.trashedAt === null && candidate.title === note.title)) return;
 					const insert = `${note.title}${current.alias}]]`;
 					view.dispatch({ changes: { from: current.from, to: current.to, insert }, selection: { anchor: current.from + insert.length }, annotations: Transaction.userEvent.of('input.complete') });
 				}
@@ -41,5 +46,20 @@ export function noteCompletionSource(getNotes: () => readonly LinkableNote[]) {
 	};
 }
 export function noteCompletionExtension(getNotes: () => readonly LinkableNote[]): Extension {
-	return autocompletion({ override: [noteCompletionSource(getNotes)], activateOnTyping: true, defaultKeymap: true });
+	const source = noteCompletionSource(getNotes);
+	return writingCompletion.of(view => {
+		const { state } = view;
+		const pos = state.selection.main.head;
+		const result = source({ state, pos });
+		if (!result) return null;
+		const titles = new Map(result.options.map(option => [option.label, option]));
+		return {
+			kind: 'value',
+			start: result.from - state.doc.lineAt(pos).from,
+			items: [...titles.values()].map(option => ({
+				key: option.label, label: option.label, insert: option.label,
+				apply: () => { if (typeof option.apply === 'function') option.apply(view, option, result.from, pos); }
+			}))
+		};
+	});
 }
