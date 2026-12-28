@@ -236,7 +236,7 @@ A **look** gives a theme a material: its own title face, corners, selected row, 
 
 ### 5.3 Status marks
 
-Status is a 6–7px dot or a 12–14px glyph *plus a word*. Never a colored frame, stripe or left bar. Away = `--w-warn` dot; offline = hollow ring (`--w-faint` 1.5px); busy = `--w-danger` dot.
+Status is a 6–7px dot or a 12–14px glyph *plus a word*. Never a colored frame, stripe or left bar. One exception, asked for by the owner: while the app is offline there is a 4px `--w-danger` line across the top of the window and the corner badge turns solid red and says "Offline". A lost connection gets 4 seconds to come back first (`effects/connectionBadgeStatus.ts`). It covers no text and takes no clicks. Away = `--w-warn` dot; offline = hollow ring (`--w-faint` 1.5px); busy = `--w-danger` dot.
 
 ### 5.4 Required `roles.ts` changes (land first)
 

@@ -26,3 +26,20 @@ export function badgeStatus(socketState: ConnectionState, browserOnline: boolean
 			return 'idle';
 	}
 }
+
+/** How long a lost connection may take to come back before the badge gets loud. */
+export const HICCUP_MS = 4000;
+
+/**
+ * Whether the badge is loud: the red line across the top and the red label.
+ *
+ * No network and "server unreachable" are loud at once. A lost connection that is
+ * being picked up again is only loud when it takes longer than a hiccup, and stays
+ * loud until it is back, so the retries do not make it flicker. A first connection
+ * was never online, so it is not a loss.
+ */
+export function badgeIsLoud(status: BadgeStatus, wasLoud: boolean, wasOnline: boolean, lostForMs: number): boolean {
+	if (status === 'online' || status === 'idle') return false;
+	if (status === 'offline' || status === 'unreachable') return true;
+	return wasLoud || (wasOnline && lostForMs >= HICCUP_MS);
+}
