@@ -26,7 +26,7 @@ pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// A record that is only in `snapshot.json`, such as an album item, needs no
 /// bump: a rebuild does not touch its rows, and would refuse a directory whose
 /// log is incomplete for nothing (`docs/architecture/STORAGE_FORMAT.md` §4.1).
-pub const READ_MODEL_GENERATION: i64 = 5;
+pub const READ_MODEL_GENERATION: i64 = 6;
 
 /// The largest commit number any file may name. Anything above is damage or
 /// tampering, not a count of commits: a value near `u64::MAX` would stop the
@@ -55,7 +55,8 @@ pub(crate) const PROJECTIONS: [&str; 3] = [MESSAGES, CHANNELS, CHANNEL_MEMBERS];
 /// range scan lists one channel exactly as the old in-memory index did. The
 /// channel is part of the key because legacy rooms may share a message id.
 ///
-/// `message_versions`: one row per message event (create, edit, delete).
+/// `message_versions`: the current version of each message in time
+/// order. An edit or a delete replaces the row, so old text is not kept.
 /// `key` is the length-prefixed channel id, the creation time and the commit
 /// sequence (both big-endian), then the length-prefixed message id: a channel
 /// in time order, with later events of the same message sorting after earlier
