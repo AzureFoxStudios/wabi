@@ -5,7 +5,9 @@
 	import { channels, currentUser, type Channel } from '$lib/socket';
 	import { createChannel, deleteChannel, updateChannelSettings, type CreateableChannelType } from '$lib/channelStore';
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
-	import { hasChannelGate } from '../sidebar/channelSettingsModel';
+	import { accessWords, hasChannelGate, OPEN_TO_ALL, roomAccess } from '../sidebar/channelSettingsModel';
+	import { listedRoles, refreshRoleHolders } from '$lib/serverRoles';
+	import RoleAccessPicker from '../sidebar/RoleAccessPicker.svelte';
 	import { channelNoun, deleteConfirmCopy, roomsBelow } from '../sidebar/channelSidebarHelpers';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
@@ -16,14 +18,15 @@
 
 	let { customChannels, onOpenChannel }: { customChannels?: AdminChannelEntry[]; onOpenChannel?: (channelId: string) => boolean } = $props();
 
-	let minRoles: Record<string, string> = $state({});
+	/** The server's answer: the lowest rank and the roles that open each room. */
+	let gates: { minRoles?: Record<string, string>; roleIds?: Record<string, string[]> } = $state.raw({});
 	/** Read-only here: a room's own settings are the one place that changes it. */
 	let aiSpaces: ServerAiSpaces = $state({ state: 'unknown' });
 	let loading = $state(true);
-	let busy = $state('');
 	let error = $state('');
 	let saved = $state('');
 	let editing = $state<Channel | null>(null);
+	let editingAccess = $state(false);
 	let confirmDelete = $state<Channel | null>(null);
 	let deleting = $state(false);
 	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_));
@@ -31,7 +34,7 @@
 	// New channel
 	let newName = $state('');
 	let newType = $state<CreateableChannelType>('text');
-	let newRole = $state('');
+	let newAccess = $state.raw(OPEN_TO_ALL);
 	let creating = $state(false);
 	let ais = $state.raw<string[]>([]), letAiIn = $state(false);
 	/** A Project keeps versioned files when the Lore add-on is on, unless unticked here. */
@@ -47,6 +50,7 @@
 		})
 	);
 
+	const whoOpens = (channelId: string) => accessWords(roomAccess(gates, channelId), $listedRoles, $_);
 	function retentionLabel(channel: Channel): string {
 		const value = (channel as { autoDeleteAfter?: string | null }).autoDeleteAfter;
 		if (value === null) return $_('channel_access.retention_forever');
@@ -67,9 +71,13 @@
 	}
 	async function refresh(server = $activeServerUrl) {
 		loading = true; error = '';
-		try { const data = await request('/channel-gates', {}, server); if (server === $activeServerUrl) minRoles = data.minRoles ?? {}; }
+		try { const data = await request('/channel-gates', {}, server); if (server === $activeServerUrl) gates = data; }
 		catch (cause) { if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('channel_access.load_failed'); }
 		finally { if (server === $activeServerUrl) loading = false; }
+	}
+	/** Quietly, after a change: the list stays as it is until the answer is there. */
+	async function refreshGates(server = $activeServerUrl) {
+		try { const data = await request('/channel-gates', {}, server); if (server === $activeServerUrl) gates = data; } catch { /* the next look at this page asks again */ }
 	}
 	let aiTicket = 0;
 	async function refreshAiSpaces(server = $activeServerUrl) {
@@ -84,28 +92,17 @@
 		const room = aiSpaces.state === 'ready' ? aiSpaces.rooms[channelId] : undefined;
 		return room ? spaceWord($_, room.effective) : '—';
 	}
-	async function setRole(channelId: string, role: string) {
-		const server = $activeServerUrl;
-		busy = channelId; error = ''; saved = '';
-		try {
-			await request(`/channel-gates/${encodeURIComponent(channelId)}`, { method: 'PUT', body: JSON.stringify({ minRole: role || null }) }, server);
-			if (server !== $activeServerUrl) return;
-			minRoles = { ...minRoles, [channelId]: role };
-			saved = $_('channel_access.saved');
-		} catch (cause) { if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('channel_access.save_failed'); }
-		finally { if (server === $activeServerUrl) busy = ''; }
-	}
+	function edit(channel: Channel, access = false) { editingAccess = access; editing = channel; }
 	async function submitCreate() {
 		const name = newName.trim();
 		if (!name || creating) return;
 		creating = true; error = ''; saved = '';
 		const type = newType === 'planning' && loreAvailable && withFiles ? 'lore' : newType;
-		let role = hasChannelGate(type) ? newRole : '';
 		try {
-			const id = await createChannel(name, undefined, type, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(type) ? { refused: (why) => (error = why) } : undefined, hasChannelGate(type) ? { minRole: role, ignored: () => { role = ''; error = $_('cch.access_ignored'); } } : undefined);
+			const id = await createChannel(name, undefined, type, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(type) ? { refused: (why) => (error = why) } : undefined, hasChannelGate(type) ? { ...newAccess, ignored: () => { error = $_('cch.access_ignored'); } } : undefined);
 			if (!id) throw new Error($_('channel_access.no_create'));
-			minRoles = { ...minRoles, [id]: role };
-			newName = ''; letAiIn = false; newRole = ''; withFiles = true;
+			void refreshGates();
+			newName = ''; letAiIn = false; newAccess = OPEN_TO_ALL; withFiles = true;
 			saved = $_('channel_access.created', { values: { name } });
 		} catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.create_failed'); }
 		finally { creating = false; }
@@ -120,11 +117,12 @@
 	function saveSettings(event: CustomEvent<{ channelId: string; updates: Parameters<typeof updateChannelSettings>[1] }>) {
 		updateChannelSettings(event.detail.channelId, event.detail.updates);
 		editing = null;
+		void refreshGates();
 		saved = $_('channel_access.settings_saved');
 	}
 	function requestDelete(event: CustomEvent<{ channel: Channel }>) { editing = null; confirmDelete = event.detail.channel; }
 
-	$effect(() => { const server = $activeServerUrl; minRoles = {}; loading = true; busy = ''; saved = ''; void refresh(server); });
+	$effect(() => { const server = $activeServerUrl; gates = {}; loading = true; saved = ''; void refreshRoleHolders(); void refresh(server); });
 	$effect(() => {
 		const server = $activeServerUrl; let current = true;
 		ais = []; letAiIn = false; loreAvailable = false;
@@ -159,11 +157,9 @@
 			</label>
 			{#if newType === 'announcement'}<p class="cc-kind-hint">{$_('cch.hint_announcement')}</p>{/if}
 			{#if hasChannelGate(newType)}
-				<label class="cc-field cc-type"><span>{$_('channel_access.col_who')}</span>
-					<select class="w-field" bind:value={newRole} aria-label={$_('channel_access.col_who')}>
-						<option value="">{$_('channel_access.role_all')}</option><option value="member">{$_('channel_access.role_member')}</option><option value="moderator">{$_('channel_access.role_mod')}</option><option value="admin">{$_('channel_access.role_admin')}</option>
-					</select>
-				</label>
+				<div class="cc-field cc-who"><span>{$_('channel_access.col_who')}</span>
+					<RoleAccessPicker access={newAccess} label={$_('channel_access.col_who')} onchange={(next) => (newAccess = next)} />
+				</div>
 			{/if}
 			{#if newType === 'planning' && loreAvailable}<label class="w-choice cc-files"><input class="w-check" type="checkbox" bind:checked={withFiles} /><span>{$_('cch.with_files')}</span></label>{/if}
 			{#if ais.length && aiCanUse(newType)}<label class="w-choice"><input class="w-check" type="checkbox" bind:checked={letAiIn} /><span>{$_('cch.ai', { values: { names: ais.map((name) => `@${name}`).join(', ') } })}</span></label>{/if}
@@ -187,13 +183,11 @@
 					<span class="w-mono cc-ret" role="cell">{retentionLabel(channel)}</span>
 					<span class="cc-ai" role="cell">{aiWord(channel.id)}</span>
 					<span role="cell">
-						<select class="w-field" aria-label={$_('channel_access.min_role_label', { values: { name: channel.name } })} value={minRoles[channel.id] ?? ''} onchange={(event) => void setRole(channel.id, event.currentTarget.value)} disabled={busy === channel.id || !isStaff}>
-							<option value="">{$_('channel_access.role_all')}</option><option value="member">{$_('channel_access.role_member')}</option><option value="moderator">{$_('channel_access.role_mod')}</option><option value="admin">{$_('channel_access.role_admin')}</option>
-						</select>
+						{#if isStaff}<button type="button" class="cc-access" aria-label={$_('channel_access.change_who', { values: { name: channel.name, who: whoOpens(channel.id) } })} onclick={() => edit(channel, true)}>{whoOpens(channel.id)}</button>{:else}{whoOpens(channel.id)}{/if}
 					</span>
 					<span class="cc-actions" role="cell">
 						{#if onOpenChannel}<button type="button" class="w-btn w-btn--quiet" onclick={() => onOpenChannel?.(channel.id)}>{$_('channel_access.open')}</button>{/if}
-						{#if isStaff}<button type="button" class="w-btn" onclick={() => (editing = channel)}>{$_('channel_access.edit')}</button>{/if}
+						{#if isStaff}<button type="button" class="w-btn" onclick={() => edit(channel)}>{$_('channel_access.edit')}</button>{/if}
 					</span>
 				</div>
 			{/each}
@@ -202,7 +196,7 @@
 </section>
 
 {#if editing}
-	<ChannelSettingsModal channel={editing} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
+	<ChannelSettingsModal channel={editing} startTab={editingAccess ? 'permissions' : 'general'} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
 {/if}
 
 {#if deleteCopy}
@@ -229,6 +223,10 @@
 	.cc-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding-bottom: 20px; }
 	.cc-field { display: grid; gap: 4px; flex: 1 1 200px; font: 600 calc(11.5px * var(--w-fs, 1)) var(--w-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--w-faint); }
 	.cc-field.cc-type { flex: 0 1 180px; }
+	.cc-field.cc-who { flex: 1 1 260px; text-transform: none; letter-spacing: 0; }
+	.cc-who > span { text-transform: uppercase; letter-spacing: 0.08em; }
+	.cc-access { padding: 6px 0; border: 0; background: none; color: var(--w-text); font: 400 calc(13px * var(--w-fs, 1)) var(--w-sans); text-align: left; text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; cursor: pointer; }
+	.cc-access:hover { text-decoration-color: currentColor; }
 	.cc-empty { color: var(--w-mute); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
 	.cc-table { overflow-x: auto; }
 	.cc-row { display: grid; grid-template-columns: minmax(160px, 2fr) 90px 110px 110px minmax(180px, 1.4fr) 130px; gap: 12px; align-items: center; padding: 10px 0; border-top: var(--w-bw, 1px) solid var(--w-line); min-width: 840px; }

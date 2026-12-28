@@ -28,9 +28,13 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import RoleAccessPicker from './RoleAccessPicker.svelte';
 	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveProblem, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
 	import {
-		gateOptions,
+		OPEN_TO_ALL,
+		roomAccess,
+		sameAccess,
+		type RoomAccess,
 		canManageChannel,
 		channelDraftDirty,
 		channelSettingsNote,
@@ -84,7 +88,6 @@
 	const uid = `cs-${Math.random().toString(36).slice(2, 8)}`;
 	const formId = `${uid}-form`;
 	$: RETENTION_OPTIONS = retentionOptions($_);
-	$: GATE_OPTIONS = gateOptions($_);
 
 	// ---------------------------------------------------------------- who may do what
 	$: isStaff = canManageChannel($currentUser?.highestRole);
@@ -109,7 +112,9 @@
 	$: persistTab = canTogglePersistMessages ? persistToggleTab(channelKind) : null;
 
 	// ---------------------------------------------------------------- tabs
-	let activeTab: ChannelSettingsTab = 'general';
+	/** The section it opens on. */
+	export let startTab: ChannelSettingsTab = 'general';
+	let activeTab: ChannelSettingsTab = startTab;
 	$: if (!tabs.some((tab) => tab.id === activeTab)) activeTab = 'general';
 	const tabButtons: Record<string, HTMLButtonElement | null> = {};
 
@@ -123,6 +128,7 @@
 
 	/** At 640px and under the tablist is a row (see the style block); say so to assistive tech. */
 	let tabsHorizontal = false;
+	onMount(() => selectTab(startTab));
 	onMount(() => {
 		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 		const query = window.matchMedia('(max-width: 640px)');
@@ -244,8 +250,10 @@
 
 	// ---------------------------------------------------------------- who can open (channel gate)
 	let gateStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
-	let gateBase: string | null = null;
-	let tempGate = '';
+	let gateBase: RoomAccess | null = null;
+	let tempGate = OPEN_TO_ALL;
+	/** Older servers keep a rank with a room, but take no roles here. */
+	let gateTakesRoles = false;
 	let gateServer = '';
 	$: gateApplies = hasChannelGate(channelKind);
 
@@ -269,8 +277,8 @@
 		try {
 			const data = await gateRequest('/channel-gates', {}, server);
 			if (gateServer !== server) return;
-			const roles = (data.minRoles ?? {}) as Record<string, string>;
-			gateBase = roles[channel.id] ?? '';
+			gateTakesRoles = data.roleIds !== undefined;
+			gateBase = roomAccess(data, channel.id);
 			tempGate = gateBase;
 			gateStatus = 'ready';
 		} catch (error) {
@@ -680,7 +688,7 @@
 		const opening = aiReady !== null && effectiveChoice(tempAi, aiReady.follows) === 'ai';
 		const steps = await planSave(
 			{
-				gate: gateStatus === 'ready' && gateBase !== null && tempGate !== gateBase,
+				gate: gateStatus === 'ready' && gateBase !== null && !sameAccess(tempGate, gateBase),
 				mark: aiEditable && aiBase !== null && tempAi !== aiBase,
 				warning: aiWarning
 			},
@@ -696,7 +704,7 @@
 			try {
 				await gateRequest(
 					`/channel-gates/${encodeURIComponent(channel.id)}`,
-					{ method: 'PUT', body: JSON.stringify({ minRole: tempGate || null }) },
+					{ method: 'PUT', body: JSON.stringify({ minRole: tempGate.minRole || null, ...(gateTakesRoles ? { roleIds: tempGate.roleIds } : {}) }) },
 					gateServer || $activeServerUrl
 				);
 				gateBase = tempGate;
@@ -1099,15 +1107,18 @@
 							</div>
 							{#if isStaff}
 								<div class="w-srow__control">
-									{#if gateStatus === 'ready'}
-										<Select ariaLabel="{$_('channel_access.col_who')} {placeName}" options={GATE_OPTIONS} bind:value={tempGate} align="end" />
-									{:else if gateStatus === 'loading' || gateStatus === 'idle'}
+									{#if gateStatus === 'loading' || gateStatus === 'idle'}
 										<span class="w-skel cs-skel" aria-hidden="true"></span>
 										<span class="w-sr-only" role="status">{$_('chset.checking_gate')}</span>
 									{/if}
 								</div>
 							{/if}
 						</div>
+						{#if isStaff && gateStatus === 'ready'}
+							<div class="cs-roles">
+								<RoleAccessPicker access={tempGate} withRoles={gateTakesRoles} label="{$_('channel_access.col_who')} {placeName}" onchange={(next) => (tempGate = next)} />
+							</div>
+						{/if}
 						{#if isStaff && gateStatus === 'error'}
 							<Notice class="cs-notice" title={$_('chset.gate_check_title')} text={$_('chset.gate_check_text')} onretry={() => void loadGate()} retryLabel={$_('volunteer_boost.check_again')} />
 						{/if}
@@ -1279,6 +1290,15 @@
 </BaseModal>
 
 <style>
+	/* One row with the words above it. */
+	.w-srow:has(+ .cs-roles) {
+		border-bottom: 0;
+		min-height: 0;
+	}
+	.cs-roles {
+		padding-bottom: 14px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
 	.cs-spoiler {
 		display: flex;
 		flex-direction: column;

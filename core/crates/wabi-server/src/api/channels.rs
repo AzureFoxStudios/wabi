@@ -52,6 +52,7 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
         asset_storage: c.asset_storage || matches!(c.channel_kind, wabidb::domain::ChannelKind::Lore),
         ai_refused: None,
         min_role: None,
+        role_ids: Vec::new(),
         ai_space: None,
         joined: None,
     }
@@ -102,6 +103,8 @@ struct ChannelResponse {
     /// tell a server that took them from an older one that passed over them.
     #[serde(skip_serializing_if = "Option::is_none")]
     min_role: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    role_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ai_space: Option<SpaceMode>,
     /// Voice rooms in the room list only: whether the account asking has joined it, so
@@ -181,6 +184,9 @@ struct CreateChannelRequest {
     /// The lowest role that may open the room, from its first moment on. None: everybody.
     #[serde(default)]
     min_role: Option<String>,
+    /// The listed roles that open the room, from its first moment on; one of them is enough.
+    #[serde(default)]
+    role_ids: Vec<String>,
     /// Its own mark as a human or an AI space, from its first moment on.
     #[serde(default)]
     ai_space: Option<SpaceMode>,
@@ -454,7 +460,7 @@ async fn create_channel(
     if min_role.is_some_and(|role| !super::server_center::GATE_ROLES.contains(&role)) {
         return Err(AppError::BadRequest("Choose no gate, member, moderator, or admin".into()));
     }
-    if min_role.is_some() && !super::server_center::can_be_gated(channel_kind) {
+    if (min_role.is_some() || !req.role_ids.is_empty()) && !super::server_center::can_be_gated(channel_kind) {
         return Err(AppError::BadRequest("Choose an ordinary room; conversations, Welcome, and category folders use separate access rules".into()));
     }
     if req.ai_space.is_some() {
@@ -483,12 +489,12 @@ async fn create_channel(
                 return Err(AppError::BadRequest("The room or folder to put this in does not exist".into()));
             }
         }
-        let (making, actor, min_role) = (state.clone(), auth.user_id, min_role.map(str::to_owned));
+        let (making, actor, min_role, role_ids) = (state.clone(), auth.user_id, min_role.map(str::to_owned), req.role_ids.clone());
         // In a task of its own: when the caller hangs up in the middle, the room
         // must not stay without its role.
         state.instance_operations.spawn(async move {
             let _membership = membership;
-            super::server_center::make_room(&making, actor, min_role.as_deref(), req.ai_space, |wdb| async move {
+            super::server_center::make_room(&making, actor, min_role.as_deref(), &role_ids, req.ai_space, |wdb| async move {
                 wdb.create_channel_with_parent(&name_stored, channel_kind, actor as u64, req.force_spoiler, parent_stored.as_deref()).await
             }).await
         }).await.map_err(|_| AppError::Internal("The room could not be made".into()))??
@@ -570,6 +576,7 @@ async fn create_channel(
         asset_storage,
         ai_refused,
         min_role: min_role.map(str::to_owned),
+        role_ids: req.role_ids,
         ai_space: req.ai_space,
         joined: None,
     }))

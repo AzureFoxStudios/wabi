@@ -4366,7 +4366,7 @@
     "save_failed": "No se pudieron guardar los roles.",
     "summary_title": "La lista de roles",
     "summary_hint": "Una sola lista para todo el servidor. Una persona puede tener varios roles.",
-    "description": "Propietario, Administrador y Moderador son fijos y se asignan en Personas. Añade tus propios roles abajo, decide si los miembros pueden elegir cada uno por sí mismos en Bienvenida y elige qué salas requieren un rol.",
+    "description": "Propietario, Administrador y Moderador son fijos y se asignan en Personas. Añade tus propios roles abajo y decide si los miembros pueden elegir cada uno por sí mismos en Bienvenida.",
     "loading": "Cargando roles…",
     "role_name": "Nombre del rol",
     "role_name_ph": "p. ej. Creadores",
@@ -4376,17 +4376,12 @@
     "new_role": "rol nuevo",
     "remove_btn": "Quitar",
     "add_role": "Añadir rol",
-    "rooms_heading": "Salas que requieren un rol",
-    "room_role_label": "Rol necesario para {name}",
-    "no_role_required": "No se necesita rol",
-    "unnamed": "Rol sin nombre",
     "saving": "Guardando…",
     "save_roles": "Guardar roles",
     "reload": "Recargar",
     "staff_rank_note": "Rango del equipo. Se asigna en Personas; nunca se elige por cuenta propia.",
     "self_pick": "Los miembros pueden elegir este rol por sí mismos en Bienvenida",
-    "rooms_note": "Solo quienes tienen el rol pueden ver y usar la sala. Los moderadores, los administradores y el propietario siempre pueden abrirla. Para una sala que los moderadores no deban ver, pon su rango mínimo en Administrador en Canales.",
-    "voice_room": "Sala de voz"
+    "rooms_note": "Qué canales abre un rol se elige en el canal: Administración › Canales, en «Quién puede abrir»."
   },
   "compression": {
     "na": "n/d",
@@ -5730,8 +5725,6 @@
     "sign_in_again": "Vuelve a iniciar sesión para gestionar los canales.",
     "request_failed": "La solicitud falló ({status}).",
     "load_failed": "No se pudo cargar el acceso a los canales.",
-    "saved": "Acceso guardado. Los miembros que ya no cumplen los requisitos han sido eliminados de la sala.",
-    "save_failed": "No se pudo guardar el acceso al canal.",
     "no_create": "El servidor no ha creado el canal.",
     "created": "Canal #{name} creado.",
     "create_failed": "No se pudo crear el canal.",
@@ -5756,18 +5749,14 @@
     "col_kind": "Tipo",
     "col_messages": "Mensajes",
     "col_who": "Quién puede abrir",
-    "min_role_label": "Rol mínimo para {name}",
-    "role_all": "Todas las cuentas con sesión iniciada",
-    "role_member": "Miembros registrados",
-    "role_mod": "Moderadores y administradores",
-    "role_admin": "Administradores y propietario",
     "open": "Abrir",
     "edit": "Editar",
     "cancel": "Cancelar",
     "deleting": "Eliminando…",
     "delete_channel": "Eliminar canal",
     "admins_delete": "Los administradores pueden eliminar canales",
-    "admins_delete_hint": "Desactivado: solo el propietario elimina canales. Activado: cualquier administrador puede hacerlo. Al eliminar una carpeta también se eliminan sus canales, salvo que se conserven."
+    "admins_delete_hint": "Desactivado: solo el propietario elimina canales. Activado: cualquier administrador puede hacerlo. Al eliminar una carpeta también se eliminan sus canales, salvo que se conserven.",
+    "change_who": "Quién puede abrir {name}: {who}. Cambiar"
   },
   "upf": {
     "size_small": "Pequeño",
@@ -8362,7 +8351,7 @@
     "delete_noun": "Eliminar {noun}",
     "history_cleared": "Historial borrado para todos.",
     "clear_failed_title": "No se pudo borrar el historial",
-    "gate_staff_hint": "Los miembros por debajo de este nivel no ven el canal ni sus mensajes.",
+    "gate_staff_hint": "Nadie más ve el canal ni sus mensajes.",
     "gate_member_hint": "Solo los administradores y el propietario pueden ver o cambiar quién puede abrir un canal.",
     "checking_gate": "Comprobando quién puede abrir este canal…",
     "gate_check_title": "No se pudo comprobar quién puede abrir este canal",
@@ -10620,5 +10609,14 @@
     "none": "Aún no hay datos. Los envía el puente de T3 de tu ordenador.",
     "away": "Tu ordenador no está conectado ahora. Estos son los últimos datos que envió.",
     "unread": "No se pudo cargar."
+  },
+  "role_pick": {
+    "find": "Escribe el nombre de un rol",
+    "remove": "Quitar {name}",
+    "none": "No hay ningún rol «{query}»",
+    "already": "entra igualmente",
+    "staff_too": "Los moderadores, los administradores y el propietario siempre entran.",
+    "no_roles": "Aún no hay roles propios. Créalos en Administración › Roles.",
+    "unknown": "Rol eliminado"
   }
 }

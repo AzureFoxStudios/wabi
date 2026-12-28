@@ -4,7 +4,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	FOREVER_VALUE,
-	gateOptions,
+	accessChoices,
+	accessWords,
+	dropAccess,
+	OPEN_TO_ALL,
+	pickAccess,
+	pickedAccess,
+	roomAccess,
+	sameAccess,
 	canManageChannel,
 	channelDraftDirty,
 	channelSettingsNote,
@@ -44,7 +51,7 @@ const base: ChannelDraftBaseline = {
 	voiceEntryMode: 'open',
 	voiceListenOnlySpeakers: 'admins',
 	renderWindow: 250,
-	gate: '',
+	gate: OPEN_TO_ALL,
 	aiSpace: '',
 	afkAnnounce: true
 };
@@ -90,7 +97,7 @@ describe('channel settings words', () => {
 	});
 
 	test('the gate matches the server roles and skips conversations and folders', () => {
-		expect(gateOptions(tr).map((option) => option.value)).toEqual(['', 'member', 'moderator', 'admin']);
+		expect(accessChoices(OPEN_TO_ALL, [], '', tr).map((choice) => choice.id)).toEqual(['member', 'moderator', 'admin']);
 		expect(hasChannelGate('text')).toBe(true);
 		expect(hasChannelGate('voice')).toBe(true);
 		for (const kind of ['dm', 'group', 'category', 'reception']) expect(hasChannelGate(kind)).toBe(false);
@@ -110,7 +117,7 @@ describe('channel settings words', () => {
 	});
 
 	test('who manages a room reads the same everywhere', () => {
-		expect(gateOptions(tr).at(-1)?.label).toBe(tr('chset_model.managers_label'));
+		expect(accessChoices(OPEN_TO_ALL, [], '', tr).at(-1)?.label).toBe(tr('chset_model.managers_label'));
 		expect(tr('chset_model.managers_only_hint')).toBe('Only admins and the owner can change it.');
 		expect(modalSource).not.toMatch(/[Oo]wners and admins/);
 		expect(modalSource).toContain("{$_('chset_model.managers_label')}");
@@ -152,8 +159,8 @@ describe('channel settings save rules', () => {
 
 	test('an unloaded gate never counts as a change', () => {
 		expect(channelDraftDirty(draft({ gate: null }), base)).toBe(false);
-		expect(channelDraftDirty(draft({ gate: 'admin' }), { ...base, gate: null })).toBe(false);
-		expect(channelDraftDirty(draft({ gate: 'admin' }), base)).toBe(true);
+		expect(channelDraftDirty(draft({ gate: { minRole: 'admin', roleIds: [] } }), { ...base, gate: null })).toBe(false);
+		expect(channelDraftDirty(draft({ gate: { minRole: 'admin', roleIds: [] } }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ aiSpace: null }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ aiSpace: 'human' }), { ...base, aiSpace: null })).toBe(false);
 		expect(channelDraftDirty(draft({ aiSpace: 'human' }), base)).toBe(true);
@@ -289,5 +296,46 @@ describe('listen-only speaker choices', () => {
 		expect(build).toContain('if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings))');
 		expect(build).toContain('next.listenOnlySpeakers = tempSpeakers');
 		expect(build).toContain('next.entryMode = tempEntryMode');
+	});
+});
+
+describe('who can open a room', () => {
+	const roles = [{ id: 'community-a', name: 'Bakers' }, { id: 'community-b', name: 'Painters' }];
+	const ids = (choices: { id: string }[]) => choices.map((choice) => choice.id);
+	const both = { minRole: '', roleIds: ['community-a', 'community-b'] };
+
+	test('typing finds a role, whatever its capitals; a picked one leaves the list', () => {
+		expect(ids(accessChoices(OPEN_TO_ALL, roles, ' bak', tr))).toEqual(['community-a']);
+		expect(ids(accessChoices(OPEN_TO_ALL, roles, 'zz', tr))).toEqual([]);
+		expect(ids(accessChoices(pickAccess(OPEN_TO_ALL, 'community-a'), roles, '', tr))).toEqual(['community-b', 'member', 'moderator', 'admin']);
+	});
+
+	test('roles add up; a rank stands alone', () => {
+		expect(pickAccess(pickAccess(OPEN_TO_ALL, 'community-a'), 'community-b')).toEqual(both);
+		expect(pickAccess(both, 'community-a')).toEqual(both);
+		expect(pickAccess(both, 'member')).toEqual({ minRole: 'member', roleIds: [] });
+		expect(pickAccess({ minRole: 'admin', roleIds: [] }, 'community-a')).toEqual({ minRole: '', roleIds: ['community-a'] });
+	});
+
+	test('staff get in beside any role, so they are shown and not picked', () => {
+		const already = accessChoices(both, roles, '', tr).filter((choice) => choice.already);
+		expect(ids(already)).toEqual(['moderator', 'admin']);
+		expect(accessChoices(OPEN_TO_ALL, roles, '', tr).some((choice) => choice.already)).toBe(false);
+	});
+
+	test('taking off the last one opens the room to everybody', () => {
+		expect(dropAccess(both, 'community-a')).toEqual({ minRole: '', roleIds: ['community-b'] });
+		expect(dropAccess({ minRole: '', roleIds: ['community-b'] }, 'community-b')).toEqual(OPEN_TO_ALL);
+		expect(dropAccess({ minRole: 'admin', roleIds: [] }, 'admin')).toEqual(OPEN_TO_ALL);
+	});
+
+	test('it reads the server answer, with and without roles', () => {
+		const answer = { minRoles: { r1: 'member', r2: 'admin' }, roleIds: { r1: ['community-b', 'community-a'] } };
+		expect(sameAccess(roomAccess(answer, 'r1'), both)).toBe(true);
+		expect(roomAccess(answer, 'r2')).toEqual({ minRole: 'admin', roleIds: [] });
+		expect(roomAccess({ minRoles: {} }, 'r1')).toEqual(OPEN_TO_ALL);
+		expect(accessWords(both, roles, tr)).toBe('Bakers, Painters');
+		expect(accessWords(OPEN_TO_ALL, roles, tr)).toBe(tr('chset_model.gate_all'));
+		expect(pickedAccess({ minRole: '', roleIds: ['community-gone'] }, roles, tr)[0].label).toBe('Deleted role');
 	});
 });

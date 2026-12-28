@@ -17,7 +17,8 @@
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
-	import { gateOptions, hasChannelGate } from './channelSettingsModel';
+	import { hasChannelGate, OPEN_TO_ALL, type RoomAccess } from './channelSettingsModel';
+	import RoleAccessPicker from './RoleAccessPicker.svelte';
 
 	export let showCreateInput: boolean;
 	export let newChannelName: string;
@@ -28,9 +29,9 @@
 	export let aiNames: string[] = [];
 	export let aiAccess = false;
 	export let onAiAccessChange: (value: boolean) => void = () => {};
-	/** Lowest role that may open the room; '' is everybody. */
-	export let minRole = '';
-	export let onMinRoleChange: (value: string) => void = () => {};
+	/** Who may open the room; nobody picked is everybody. */
+	export let access: RoomAccess = OPEN_TO_ALL;
+	export let onAccessChange: (value: RoomAccess) => void = () => {};
 	/** Its own AI mark, for the owner; '' follows the server. */
 	export let aiSpace: 'human' | 'ai' | '' = '';
 	export let canMarkAi = false;
@@ -212,7 +213,7 @@
 		{#if hasChannelGate(newChannelType)}
 			<div class="create-gap">
 				<span class="w-label">{$_('channel_access.col_who')}</span>
-				<Select options={gateOptions($_)} value={minRole} ariaLabel={$_('channel_access.col_who')} onchange={onMinRoleChange} />
+				<RoleAccessPicker {access} label={$_('channel_access.col_who')} onchange={onAccessChange} />
 			</div>
 			{#if canMarkAi}
 				<div class="create-gap">

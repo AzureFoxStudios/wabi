@@ -38,6 +38,7 @@ export async function createChannelApi(
 			...(parent ? { parent_id: parent } : {}),
 			...(aiAccess ? { ai_access: true } : {}),
 			...(access?.minRole ? { min_role: access.minRole } : {}),
+			...(access?.roleIds?.length ? { role_ids: access.roleIds } : {}),
 			...(access?.aiSpace ? { ai_space: access.aiSpace } : {})
 		})
 	});

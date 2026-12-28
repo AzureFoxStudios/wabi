@@ -35,6 +35,15 @@ test('other kinds are not asked about files', () => {
 	expect(files(html('text', true))).toBeUndefined();
 });
 
+test('a picked rank stands above the search and says how to take it off', () => {
+	const shown = html('text', true, { access: { minRole: 'admin', roleIds: [] } });
+	expect(shown).toContain('aria-label="Remove Admins and owner"');
+	expect(shown).toContain('role="combobox"');
+	expect(html('text', true)).toContain('All signed-in accounts');
+	// Welcome and folders have rules of their own.
+	expect(html('reception', true)).not.toContain('role-pick');
+});
+
 test('a spoiler channel hides its own switch; the box is still there', () => {
 	expect(html('text', true, { forceSpoiler: true })).toMatch(/spoiler-switch--on[\s\S]*?<input[^>]*checked/);
 	expect(html('text', true)).not.toContain('spoiler-switch--on');

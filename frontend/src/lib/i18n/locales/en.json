@@ -4366,7 +4366,7 @@
     "save_failed": "Could not save roles.",
     "summary_title": "The role list",
     "summary_hint": "One list for the whole server. A person can hold several roles.",
-    "description": "Owner, Admin and Moderator are fixed and given in People. Add your own roles below, decide whether members may pick each one themselves in Welcome, and choose which rooms need a role.",
+    "description": "Owner, Admin and Moderator are fixed and given in People. Add your own roles below, and decide whether members may pick each one themselves in Welcome.",
     "loading": "Loading roles…",
     "role_name": "Role name",
     "role_name_ph": "e.g. Makers",
@@ -4376,17 +4376,12 @@
     "new_role": "new role",
     "remove_btn": "Remove",
     "add_role": "Add role",
-    "rooms_heading": "Rooms that need a role",
-    "room_role_label": "Role needed for {name}",
-    "no_role_required": "No role needed",
-    "unnamed": "Unnamed role",
     "saving": "Saving…",
     "save_roles": "Save roles",
     "reload": "Reload",
     "staff_rank_note": "Staff rank. Given in People, never self-picked.",
     "self_pick": "Members can pick this role themselves in Welcome",
-    "rooms_note": "Only people holding the role can see and use the room. Moderators, admins and the owner can always open it. For a room moderators must not see, set its minimum rank to Admin in Channels instead.",
-    "voice_room": "Voice room"
+    "rooms_note": "Which channels a role opens is set on the channel: Admin › Channels, under “Who can open”."
   },
   "compression": {
     "na": "n/a",
@@ -5730,8 +5725,6 @@
     "sign_in_again": "Sign in again to manage channels.",
     "request_failed": "Request failed ({status}).",
     "load_failed": "Could not load channel access.",
-    "saved": "Access saved. Members who no longer qualify have been removed from the room.",
-    "save_failed": "Could not save channel access.",
     "no_create": "The server did not create the channel.",
     "created": "Created #{name}.",
     "create_failed": "Could not create the channel.",
@@ -5756,18 +5749,14 @@
     "col_kind": "Kind",
     "col_messages": "Messages",
     "col_who": "Who can open",
-    "min_role_label": "Minimum role for {name}",
-    "role_all": "All signed-in accounts",
-    "role_member": "Registered members",
-    "role_mod": "Moderators and admins",
-    "role_admin": "Admins and owner",
     "open": "Open",
     "edit": "Edit",
     "cancel": "Cancel",
     "deleting": "Deleting…",
     "delete_channel": "Delete channel",
     "admins_delete": "Admins may delete channels",
-    "admins_delete_hint": "Off: only the owner deletes channels. On: every admin can. Deleting a folder also deletes the channels in it, unless they are kept."
+    "admins_delete_hint": "Off: only the owner deletes channels. On: every admin can. Deleting a folder also deletes the channels in it, unless they are kept.",
+    "change_who": "Who can open {name}: {who}. Change"
   },
   "upf": {
     "size_small": "Small",
@@ -8362,7 +8351,7 @@
     "delete_noun": "Delete {noun}",
     "history_cleared": "History cleared for everyone.",
     "clear_failed_title": "Couldn't clear the history",
-    "gate_staff_hint": "Members below this level do not see the channel or its messages.",
+    "gate_staff_hint": "Nobody else sees the channel or its messages.",
     "gate_member_hint": "Only admins and the owner can see or change who can open a channel.",
     "checking_gate": "Checking who can open this channel…",
     "gate_check_title": "Couldn't check who can open this channel",
@@ -10620,5 +10609,14 @@
     "none": "Nothing reported yet. The T3 bridge on your computer reports it.",
     "away": "Your computer is not connected now. These are the last numbers it sent.",
     "unread": "This could not be loaded."
+  },
+  "role_pick": {
+    "find": "Type a role name",
+    "remove": "Remove {name}",
+    "none": "No role called “{query}”",
+    "already": "gets in anyway",
+    "staff_too": "Moderators, admins and the owner always get in.",
+    "no_roles": "No roles of your own yet. Make them in Admin › Roles.",
+    "unknown": "Deleted role"
   }
 }

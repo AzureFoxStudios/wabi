@@ -93,7 +93,7 @@
 	import { getServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
-	import { hasChannelGate } from '$lib/components/sidebar/channelSettingsModel';
+	import { OPEN_TO_ALL, hasChannelGate } from '$lib/components/sidebar/channelSettingsModel';
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
@@ -121,7 +121,7 @@
 	let newChannelType: CreateableChannelType = 'text';
 	let newChannelForceSpoiler = false;
 	let newChannelAi = false;
-	let newChannelMinRole = '';
+	let newChannelAccess = OPEN_TO_ALL;
 	let newChannelAiSpace: 'human' | 'ai' | '' = '';
 	/** AIs connected to the whole server, asked anew each time the owner opens the dialog. */
 	let connectedAis: string[] = [];
@@ -972,13 +972,13 @@
 				undefined,
 				parentId,
 				newChannelAi && aiCanUse(createdType) ? { refused: (why) => showToast(why, 'error') } : undefined,
-				hasChannelGate(createdType) ? { minRole: newChannelMinRole, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
+				hasChannelGate(createdType) ? { ...newChannelAccess, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
 			);
 			newChannelName = '';
 			newChannelDescription = '';
 			newChannelType = 'text';
 			newChannelForceSpoiler = false;
-			newChannelMinRole = ''; newChannelAiSpace = '';
+			newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
@@ -996,7 +996,7 @@
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
-		newChannelMinRole = ''; newChannelAiSpace = '';
+		newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 		createChannelError = '';
 		createFolderChoice = 'none';
 		createNewFolderName = '';
@@ -1412,8 +1412,8 @@
 		aiNames={connectedAis}
 		aiAccess={newChannelAi}
 		onAiAccessChange={(v) => (newChannelAi = v)}
-		minRole={newChannelMinRole}
-		onMinRoleChange={(v) => (newChannelMinRole = v)}
+		access={newChannelAccess}
+		onAccessChange={(v) => (newChannelAccess = v)}
 		aiSpace={newChannelAiSpace}
 		canMarkAi={ownerIsCreating}
 		onAiSpaceChange={(v) => (newChannelAiSpace = v)}
