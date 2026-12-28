@@ -43,6 +43,7 @@ try {
         export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};
         export const serverMembers=writable(accounts.map(a=>({dbUserId:a.id,username:a.name})));
         export const currentUser=writable({dbUserId:account.id,username:account.name});
+        export const users=writable([]);
         export const currentChannel=writable('');export const channels=writable([]);export const switchChannel=id=>currentChannel.set(id);`);
     await writeFile(f('tabs.js'),`import {writable,derived} from 'svelte/store';
         export const active=writable('addon:workspace-'+(new URLSearchParams(location.search).get('tool')||'documents'));
