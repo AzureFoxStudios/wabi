@@ -351,30 +351,19 @@
 			glimpseChannelId = null;
 		};
 		document.addEventListener('pointerdown', onPtr); document.addEventListener('keydown', onKey); document.addEventListener('scroll', onScroll, true);
-		// A6: gate Asset Storage create option on server lore capability.
-		// Negative results are NOT cached (see addonInventory) so a flaky
-		// first probe re-runs; the create form renders the Project chip in a
-		// disabled state instead of hiding it, and never force-resets a
-		// selection.
-		void hasAddonCapability('lore').then((ok) => {
-	loreAvailable = ok;
-		});
-		// Allow the LoreWorkspace "New Project Channel" button to open this form
-		// pre-selected for the lore type. Always open the form; the Project chip
-		// renders only when the lore capability resolves true (and the type
-		// falls back to text if lore turns out unavailable).
+		// Whether a new Project can keep files. A negative answer is not cached
+		// (see addonInventory), so a flaky first probe runs again.
+		refreshLoreCapability();
+		// The empty states of the Project page open this form on a Project.
 		const onCreateChannelRequest = (e: Event) => {
 			const type = (e as CustomEvent).detail?.type as CreateableChannelType | undefined;
 			if (!type || type === 'text' || type === 'category') return;
-			newChannelType = type;
+			newChannelType = type === 'planning' && loreAvailable ? 'lore' : type;
 			createChannelError = '';
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = true;
-			// Same re-probe as openCreateForm: a flaky mount-time capability probe
-			// must not leave Project files disabled when the dialog is opened from
-			// the LoreWorkspace "New Project Channel" button. The dialog focuses
-			// its name field itself.
+			// Same re-probe as openCreateForm. The dialog focuses its name field itself.
 			void refreshLoreCapability();
 		};
 		window.addEventListener('wabi:create-channel', onCreateChannelRequest);
@@ -1183,7 +1172,7 @@
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
-		// would otherwise leave the Project files option stuck as unavailable.
+		// would otherwise leave a Project's files stuck as unavailable.
 		void refreshLoreCapability();
 	}
 

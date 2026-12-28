@@ -1,0 +1,36 @@
+/** One kind called Project. Whether it keeps files is a checkbox, not a second kind. */
+import { expect, test } from 'bun:test';
+import { registerSvelteServerPlugin } from '../../../../test/svelteServerPlugin';
+
+registerSvelteServerPlugin();
+(await import('$lib/i18n')).initI18n();
+const { render } = await import('svelte/server');
+const { default: Form } = await import('./CreateChannelForm.svelte');
+const nothing = () => {};
+const html = (newChannelType: string, loreAvailable: boolean): string => render(Form as never, { props: {
+	showCreateInput: true, canCreate: true, newChannelName: '', newChannelDescription: '', newChannelType, loreAvailable,
+	onNameChange: nothing, onDescriptionChange: nothing, onTypeChange: nothing, onSubmit: nothing
+} } as never).body;
+const radios = (shown: string) => shown.match(/<input[^>]*name="create-channel-kind"[^>]*>/g) ?? [];
+const files = (shown: string) => /create-files[\s\S]*?(<input[^>]*>)/.exec(shown)?.[1];
+
+test('a project with files and one without are the same kind', () => {
+	for (const type of ['lore', 'planning']) {
+		const shown = html(type, true);
+		expect(radios(shown).filter((radio) => radio.includes('checked')).map((radio) => /value="(\w+)"/.exec(radio)?.[1])).toEqual(['planning']);
+		expect(shown).not.toContain('value="lore"');
+		expect(files(shown)?.includes('checked')).toBe(type === 'lore');
+	}
+});
+
+test('without the Lore add-on the files say why they cannot be had', () => {
+	const shown = html('planning', false);
+	expect(files(shown)).toContain('disabled');
+	expect(shown).toContain('Needs the Lore add-on');
+	// Asked for with files before the server answered: it can still be unticked.
+	expect(files(html('lore', false))).not.toContain('disabled');
+});
+
+test('other kinds are not asked about files', () => {
+	expect(files(html('text', true))).toBeUndefined();
+});

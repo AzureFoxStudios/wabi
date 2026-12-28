@@ -12,6 +12,7 @@
 	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
 	import { watchAiSpaces } from '$lib/aiSpaceEvents';
 	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
+	import { hasAddonCapability } from '$lib/addonInventory';
 
 	let { customChannels, onOpenChannel }: { customChannels?: AdminChannelEntry[]; onOpenChannel?: (channelId: string) => boolean } = $props();
 
@@ -33,6 +34,8 @@
 	let newRole = $state('');
 	let creating = $state(false);
 	let ais = $state.raw<string[]>([]), letAiIn = $state(false);
+	/** A Project keeps versioned files when the Lore add-on is on, unless unticked here. */
+	let loreAvailable = $state(false), withFiles = $state(true);
 
 	const TYPES: CreateableChannelType[] = ['text', 'announcement', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'planning'];
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
@@ -96,12 +99,13 @@
 		const name = newName.trim();
 		if (!name || creating) return;
 		creating = true; error = ''; saved = '';
-		let role = hasChannelGate(newType) ? newRole : '';
+		const type = newType === 'planning' && loreAvailable && withFiles ? 'lore' : newType;
+		let role = hasChannelGate(type) ? newRole : '';
 		try {
-			const id = await createChannel(name, undefined, newType, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(newType) ? { refused: (why) => (error = why) } : undefined, hasChannelGate(newType) ? { minRole: role, ignored: () => { role = ''; error = $_('cch.access_ignored'); } } : undefined);
+			const id = await createChannel(name, undefined, type, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(type) ? { refused: (why) => (error = why) } : undefined, hasChannelGate(type) ? { minRole: role, ignored: () => { role = ''; error = $_('cch.access_ignored'); } } : undefined);
 			if (!id) throw new Error($_('channel_access.no_create'));
 			minRoles = { ...minRoles, [id]: role };
-			newName = ''; letAiIn = false; newRole = '';
+			newName = ''; letAiIn = false; newRole = ''; withFiles = true;
 			saved = $_('channel_access.created', { values: { name } });
 		} catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.create_failed'); }
 		finally { creating = false; }
@@ -123,7 +127,8 @@
 	$effect(() => { const server = $activeServerUrl; minRoles = {}; loading = true; busy = ''; saved = ''; void refresh(server); });
 	$effect(() => {
 		const server = $activeServerUrl; let current = true;
-		ais = []; letAiIn = false;
+		ais = []; letAiIn = false; loreAvailable = false;
+		void hasAddonCapability('lore').then((on) => { if (current) loreAvailable = on; });
 		if (isOwner) void connectedServerAis(getServerUrl(), getAuthToken(server)).then((names) => { if (current) ais = names; });
 		return () => { current = false; };
 	});
@@ -160,6 +165,7 @@
 					</select>
 				</label>
 			{/if}
+			{#if newType === 'planning' && loreAvailable}<label class="w-choice cc-files"><input class="w-check" type="checkbox" bind:checked={withFiles} /><span>{$_('cch.with_files')}</span></label>{/if}
 			{#if ais.length && aiCanUse(newType)}<label class="w-choice"><input class="w-check" type="checkbox" bind:checked={letAiIn} /><span>{$_('cch.ai', { values: { names: ais.map((name) => `@${name}`).join(', ') } })}</span></label>{/if}
 			<button type="submit" class="w-btn w-btn--primary" disabled={!newName.trim() || creating}>{creating ? $_('channel_access.creating') : $_('channel_access.create')}</button>
 		</form>

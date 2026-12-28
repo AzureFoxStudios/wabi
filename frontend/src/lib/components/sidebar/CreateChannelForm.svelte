@@ -2,8 +2,8 @@
 	New channel / New folder dialog (spec §7.13, §8.9; critique settings#12), opened from the
 	CHANNELS and VOICE menus, a folder's context menu and the `wabi:create-channel` event.
 	- One kind radio list: each kind has its own glyph (text channels alone get the typeset '#')
-	  and a one-line hint. Project files stays listed when the Lore add-on is off, disabled with the
-	  reason, so the option is never silently missing.
+	  and a one-line hint. A Project is one kind: whether it keeps versioned files (the Lore add-on)
+	  is a checkbox under the list, on when the server has it and off with the reason when not.
 	- The name field carries the kind's prefix ('#' for text channels); one primary action,
 	  "Create channel" (or "Create folder"); quiet Cancel.
 	The parent (ChannelSidebar) owns every value; this component only renders and reports.
@@ -37,7 +37,7 @@
 	export let onAiSpaceChange: (value: 'human' | 'ai' | '') => void = () => {};
 	export let createError = '';
 	export let creatingChannel = false;
-	/** A6: Asset Storage option only when lore addon is enabled on this server. */
+	/** A Project can keep files only when the Lore add-on is on. */
 	export let loreAvailable = false;
 	/** Existing category folders for the folder picker. */
 	export let categories: { id: string; name: string }[] = [];
@@ -76,18 +76,17 @@
 		{ id: 'wiki', label: 'cch.kind_wiki', hint: 'cch.hint_wiki', icon: 'book', prefix: null, placeholder: 'cch.ph_wiki' },
 		{ id: 'gallery', label: 'cch.kind_gallery', hint: 'cch.hint_gallery', icon: 'image', prefix: null, placeholder: 'cch.ph_gallery' },
 		{ id: 'planning', label: 'cch.kind_project', hint: 'cch.hint_project', icon: 'columns', prefix: null, placeholder: 'cch.ph_project' },
-		{ id: 'lore', label: 'cch.kind_files', hint: 'cch.hint_files', icon: 'box', prefix: null, placeholder: 'cch.ph_files' },
 		// One glyph per kind (§6): '#' is Text's alone, so the arrival page has its own.
 		{ id: 'reception', label: 'cch.kind_welcome', hint: 'cch.hint_welcome', icon: 'home', prefix: null, placeholder: 'cch.ph_welcome' },
 		{ id: 'category', label: 'cch.folder', hint: 'cch.hint_folder', icon: 'folder', prefix: null, placeholder: 'cch.ph_folder' }
 	];
-	const LORE_UNAVAILABLE_HINT = 'cch.lore_needed';
+	/** On the wire a project with files is `lore` and one without is `planning`; both open the same page. */
+	const kindOf = (type: CreateableChannelType): CreateableChannelType => (type === 'lore' ? 'planning' : type);
 
-	$: selectedKind = KINDS.find((kind) => kind.id === newChannelType) ?? KINDS[0];
+	$: shownKind = kindOf(newChannelType);
+	$: selectedKind = KINDS.find((kind) => kind.id === shownKind) ?? KINDS[0];
 	$: isFolderType = newChannelType === 'category';
-	// Project files is selectable only when the lore addon capability resolved true.
-	// The option stays VISIBLE when unavailable (disabled + reason) so the kind isn't
-	// silently missing — a flaky first capability probe no longer hides it.
+	// Asked for with files while the add-on is off, or not answered yet: wait for the answer or an untick.
 	$: loreDisabled = newChannelType === 'lore' && !loreAvailable;
 	$: open = showCreateInput && canCreate;
 	$: title = isFolderType ? $_('sidebar.new_folder') : $_('sidebar.new_channel');
@@ -104,8 +103,6 @@
 		void tick().then(() => inputEl?.focus());
 	}
 
-	// If lore is unavailable, keep the selection (don't silently reset) —
-	// the option renders disabled and the submit button is gated instead.
 	$: if (isFolderType && folderChoice !== 'none') {
 		onFolderChoiceChange('none');
 	}
@@ -156,23 +153,21 @@
 			<legend class="w-label">{$_('cch.kind')}</legend>
 			<div class="create-kind-list">
 				{#each KINDS as kind (kind.id)}
-					{@const unavailable = kind.id === 'lore' && !loreAvailable}
-					<label class="create-kind" class:selected={newChannelType === kind.id} class:unavailable>
+					<label class="create-kind" class:selected={shownKind === kind.id}>
 						<input
 							class="w-radio"
 							type="radio"
 							name="create-channel-kind"
 							value={kind.id}
-							checked={newChannelType === kind.id}
-							disabled={unavailable}
-							on:change={() => { if (!unavailable) onTypeChange(kind.id); }}
+							checked={shownKind === kind.id}
+							on:change={() => onTypeChange(kind.id === 'planning' && loreAvailable ? 'lore' : kind.id)}
 						/>
 						<span class="create-kind-glyph" aria-hidden="true">
 							{#if kind.icon}<Icon name={kind.icon} size={18} />{:else}<span class="create-kind-hash">#</span>{/if}
 						</span>
 						<span class="create-kind-text">
 							<span class="create-kind-name">{$_(kind.label)}</span>
-							<span class="create-kind-hint">{$_(unavailable ? LORE_UNAVAILABLE_HINT : kind.hint)}</span>
+							<span class="create-kind-hint">{$_(kind.hint)}</span>
 						</span>
 					</label>
 				{/each}
@@ -180,6 +175,19 @@
 			<!-- In full: the card has room for a few words only, and this kind changes who may write. -->
 			{#if newChannelType === 'announcement'}<p class="w-field-hint create-hint create-kind-means">{$_('cch.hint_announcement')}</p>{/if}
 		</fieldset>
+
+		{#if shownKind === 'planning'}
+			<label class="w-choice create-files">
+				<input
+					class="w-check"
+					type="checkbox"
+					checked={newChannelType === 'lore'}
+					disabled={!loreAvailable && newChannelType !== 'lore'}
+					on:change={(e) => onTypeChange((e.currentTarget as HTMLInputElement).checked ? 'lore' : 'planning')}
+				/>
+				<span>{$_('cch.with_files')}{#if !loreAvailable}<span class="create-optional">{$_('cch.lore_needed')}</span>{/if}</span>
+			</label>
+		{/if}
 
 		{#if !isFolderType}
 			<div class="create-gap">
