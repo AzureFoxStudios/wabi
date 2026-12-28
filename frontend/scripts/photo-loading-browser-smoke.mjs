@@ -80,8 +80,10 @@ window.ready = true;
 const files = new Map(); // name -> what was asked for it
 const refused = new Set();
 let sent = 0, free = 0;
-/** While this waits, no file is answered. */
-let answers = Promise.resolve();
+/** While this waits, no file is answered; while `whole` waits, no file but small copies. */
+let answers = Promise.resolve(), whole = Promise.resolve();
+/** Files the server fails at for now, small copies aside. */
+const failing = new Set();
 const reset = () => { files.clear(); sent = 0; };
 /** Like app_router.rs: refusals, then 304, then the bytes; all files share one line. */
 async function upload(request, response) {
@@ -90,6 +92,8 @@ async function upload(request, response) {
 	const bytes = copied ? small : photo, asked = copied ? `${name} small` : name;
 	files.set(asked, [...(files.get(asked) ?? []), request.method]);
 	await answers;
+	if (!copied) await whole;
+	if (!copied && failing.has(name)) return response.writeHead(500).end();
 	if (refused.has(name)) return response.writeHead(410).end('File has been revoked');
 	const etag = `"${copied ? 'small' : 'sha256'}-${name}"`;
 	const headers = { 'content-type': 'image/png', 'cache-control': 'private, no-cache', etag, vary: 'origin' };
@@ -277,18 +281,46 @@ try {
 	await settled();
 	assert.ok(!(await kept()).some((path) => path.startsWith('/uploads/copied0.png')), 'the copy of a removed photo is deleted');
 
-	// Encrypted, the same: the photo is loaded and decrypted when it is opened, once.
+	// Encrypted: the copy first, then the photo behind it, opened or not. Opening one asks the server for nothing.
 	await visit();
-	await enter('sealedcopied');
+	let deliver;
+	whole = new Promise((resolve) => { deliver = resolve; });
+	failing.add('sealedcopied1.png');
+	numbers.sealedCopied = { ms: await enter('sealedcopied') };
 	await settled();
-	assert.ok([...files.keys()].every((name) => name.endsWith(' small')), `a full encrypted photo was loaded: ${[...files.keys()]}`);
-	const copies = await page.evaluate(() => window.decrypted);
-	for (let turn = 0; turn < 2; turn += 1) {
-		await page.locator('.inline-image').first().click();
+	const asked = () => [...files.keys()].map((name) => `${name} ${files.get(name).length}`);
+	const wholes = () => [...files.keys()].filter((name) => !name.endsWith(' small'));
+	const order = [...files.keys()];
+	assert.equal(wholes().length, 2, `two photos at a time: ${order}`);
+	assert.ok(order.slice(0, -2).every((name) => name.endsWith(' small')), `copies come first: ${order}`);
+	// Opened before it is there, and while it still waits in line: it does not jump the line.
+	const early = await page.evaluate((loading) => [...document.querySelectorAll('.row')].findIndex((row, index) => index !== 1 && row.querySelector('.inline-image') && !loading.includes('sealedcopied' + index + '.png')), wholes());
+	assert.ok(early >= 0);
+	const before = asked();
+	await page.locator('.inline-image').nth(early).click();
+	await page.waitForTimeout(500);
+	assert.deepEqual(asked(), before, 'an early tap asks for nothing');
+	assert.equal(await page.evaluate(() => window.opened.length), 0);
+	deliver();
+	await page.waitForFunction(() => window.opened.length === 1);
+	const openedSize = () => page.evaluate(async () => (await fetch(window.opened.pop())).blob().then(({ size }) => size));
+	assert.equal(await openedSize(), photo.length, 'it opens the photo itself once that is there');
+	await settled();
+	const copiesAsked = [...files.keys()].filter((name) => name.endsWith(' small')).map((name) => name.replace(' small', ''));
+	assert.deepEqual(wholes().sort(), copiesAsked.sort(), 'every photo whose copy is shown is loaded');
+	numbers.sealedCopied.sent = sent;
+	const decrypted = await page.evaluate(() => window.decrypted), quiet = asked();
+	for (const [index, size] of [[0, photo.length], [0, photo.length], [1, small.length]]) {
+		await page.locator('.inline-image').nth(index).click();
 		await page.waitForFunction(() => window.opened.length === 1);
-		assert.equal(await page.evaluate(async () => (await fetch(window.opened.pop())).blob().then(({ size }) => size)), photo.length, 'a tap opens the photo itself');
+		assert.equal(await openedSize(), size, index ? 'one that did not load opens as its copy' : 'a tap opens the photo itself');
 	}
-	assert.equal(await page.evaluate(() => window.decrypted), copies + 1);
+	await page.waitForTimeout(300);
+	assert.deepEqual(asked().filter((name) => !name.startsWith('sealedcopied1.png')), quiet.filter((name) => !name.startsWith('sealedcopied1.png')), 'opening photos asks for nothing');
+	assert.equal(await page.evaluate(() => window.decrypted), decrypted);
+	// The one that failed comes by itself, not because it was opened.
+	failing.clear();
+	await page.waitForFunction((count) => window.decrypted === count, decrypted + 1, { timeout: 40_000 });
 
 	// What the sender's app makes of a photo.
 	numbers.made = await page.evaluate(() => window.copy('image/jpeg'));
@@ -298,7 +330,7 @@ try {
 
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify(numbers));
-	console.log('PASS photos: near the screen only, small copies first, no bytes twice, removed ones gone, encrypted ones decrypted once');
+	console.log('PASS photos: near the screen only, small copies first, no bytes twice, removed ones gone, encrypted ones decrypted once and opened without asking');
 } finally {
 	await browser?.close();
 	await vite?.close();

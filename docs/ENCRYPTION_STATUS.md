@@ -26,7 +26,7 @@ The label is about who has checked it and what an operator who cheats could do. 
 
 | Who | Result |
 |---|---|
-| An operator running the honest server, reading the database, uploads or backups | Cannot read message text or file contents of an encrypted conversation. Can see who talks to whom, when, and message sizes. With small copies of photos (on the branch `claude/photo-previews`, not in `main` yet) also which files are photos of more than 150 KB, how many bytes each copy has, and who opens a photo in full and when; the app says so ([details](SECURITY-MODEL.md#who-can-open-an-uploaded-file)). |
+| An operator running the honest server, reading the database, uploads or backups | Cannot read message text or file contents of an encrypted conversation. Can see who talks to whom, when, and message sizes. With small copies of photos (on the branch `claude/photo-previews`, not in `main` yet) also which files are photos of more than 150 KB, and how many bytes each copy has; the app says so ([details](SECURITY-MODEL.md#who-can-open-an-uploaded-file)). |
 | Someone on the network, with TLS set up | Sees timing and sizes only. |
 | An operator who changes the server to read a conversation | **Not protected.** They can add their own device (reason 2) or, in the browser, deliver a changed app (reason 3). |
 | A removed member | Keeps what they already received. Gets no keys for later messages from an honest server. |

@@ -92,7 +92,7 @@ test('the composer says what previews tell the server for exactly the files that
 	const composer = readFileSync(new URL('./ChatComposer.svelte', import.meta.url), 'utf8');
 	expect(composer).toContain("privacyStateFor(privacyInput) === 'experimental-encryption' && selectedFiles.some(mayGetSmallCopy)");
 	const { photo_preview_notice: words } = JSON.parse(readFileSync(new URL('../../i18n/locales/en.json', import.meta.url), 'utf8')).chat.compose;
-	expect(words).toContain('which of these files are photos, and who opens a photo in full and when');
+	expect(words).toContain('can tell which of these files are photos.');
 	expect(words).toContain('not independently verified');
 	expect(words).not.toMatch(/end-to-end|secure|private|cannot|can't/i);
 });

@@ -319,7 +319,7 @@
       }
     },
     "compose": {
-      "photo_preview_notice": "Quien administra este servidor puede saber cuáles de estos archivos son fotos, y quién abre una foto completa y cuándo. Las imágenes llevan cifrado experimental, sin verificación independiente.",
+      "photo_preview_notice": "Quien administra este servidor puede saber cuáles de estos archivos son fotos. Las imágenes llevan cifrado experimental, sin verificación independiente.",
       "commands": "Comandos",
       "editing": "Editando mensaje",
       "escape_to_cancel": "Presiona Escape para cancelar",
@@ -890,7 +890,7 @@
       "server_readable_conversation": "El operador del servidor puede leer los mensajes de esta conversación.",
       "server_readable_by_choice": "Elegiste enviar sin cifrado en esta conversación. El operador del servidor puede leer los mensajes enviados así.",
       "encryption_pending": "Los mensajes esperan a los dispositivos de todos. Puedes elegir enviarlos legibles por el servidor.",
-      "experimental_encryption": "Los mensajes nuevos reciben cifrado experimental en el dispositivo de quien los envía antes de llegar al servidor. El operador del servidor aún puede ver quién está en esta conversación y cuándo se envían los mensajes. La mayoría de las fotos llevan una vista previa pequeña con el mismo cifrado. Por ella, el operador puede saber qué archivos son fotos, cuánto pesa cada vista previa, y quién abre una foto completa y cuándo. Los mensajes anteriores conservan la protección con la que se enviaron.",
+      "experimental_encryption": "Los mensajes nuevos reciben cifrado experimental en el dispositivo de quien los envía antes de llegar al servidor. El operador del servidor aún puede ver quién está en esta conversación y cuándo se envían los mensajes. La mayoría de las fotos llevan una vista previa pequeña con el mismo cifrado. Por ella, el operador puede saber qué archivos son fotos y cuánto pesa cada vista previa. Los mensajes anteriores conservan la protección con la que se enviaron.",
       "checking": "Preguntando al servidor quién puede leer los mensajes aquí."
     },
     "facts": {

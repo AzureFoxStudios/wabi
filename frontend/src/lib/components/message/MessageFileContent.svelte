@@ -88,7 +88,7 @@
 		return photo.smallCopy ? smallUrl(url) : url;
 	}
 
-	/** An encrypted photo with a small copy is loaded only now. */
+	/** An encrypted photo with a small copy may still be on its way. */
 	async function enlargeSealed(photo: () => Promise<string | null>): Promise<void> {
 		const url = await photo();
 		if (url) onEnlargeImage(url);

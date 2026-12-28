@@ -375,7 +375,7 @@ const BODY: Record<PrivacyState, string> = {
 		'You chose to send without encryption in this conversation. The server operator can read messages sent this way.',
 	'encryption-pending': "Messages wait for everyone's devices. You can choose to send server-readable instead.",
 	'experimental-encryption':
-		"New messages get experimental encryption on the sender's device before they reach the server. The server operator can still see who is in this conversation and when messages are sent. Most photos get a small preview with the same encryption. From it, the operator can tell which files are photos, how large each preview is, and who opens a photo in full and when. Earlier messages keep the protection they were sent with.",
+		"New messages get experimental encryption on the sender's device before they reach the server. The server operator can still see who is in this conversation and when messages are sent. Most photos get a small preview with the same encryption. From it, the operator can tell which files are photos and how large each preview is. Earlier messages keep the protection they were sent with.",
 	// Neutral on purpose: while checking, the caller may not know yet whether this is a DM.
 	checking: 'Asking the server who can read messages here.'
 };

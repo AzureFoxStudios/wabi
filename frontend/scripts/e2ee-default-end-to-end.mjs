@@ -199,7 +199,7 @@ try {
 		buffer: Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64'), Buffer.alloc(200 * 1024)])
 	});
 	// Before it is sent, the app says what a small copy tells whoever runs the server.
-	await charliePage.locator('.dm-conversation [data-photo-preview-notice]').getByText('can tell which of these files are photos, and who opens a photo in full and when').waitFor();
+	await charliePage.locator('.dm-conversation [data-photo-preview-notice]').getByText('can tell which of these files are photos').waitFor();
 	await charliePage.locator('.dm-conversation .composer__send').click();
 	// The app decrypts it in memory, so what is drawn is a blob: address.
 	const shownPicture = (page) => page.waitForFunction(() => [...document.querySelectorAll('.dm-conversation img')]
@@ -207,21 +207,28 @@ try {
 	const asked = [];
 	alicePage.on('request', (request) => { if (request.url().startsWith(`${origin}/uploads/`)) asked.push(request.url()); });
 	for (const page of [charliePage, alicePage]) await shownPicture(page);
+	const wholes = () => asked.filter((url) => !url.endsWith('size=small'));
+	const photoFollows = async () => { for (let tries = 0; !wholes().length; tries++) { assert.ok(tries < 200, `the photo follows its copy: ${asked}`); await alicePage.waitForTimeout(50); } };
+	await photoFollows();
+	asked.length = 0;
 	await alicePage.reload({ waitUntil: 'domcontentloaded' });
 	await waitForAppShell(alicePage);
 	await openDmConversation(alicePage, dm.channelId);
 	await shownPicture(alicePage);
-	assert.ok(asked.length > 0 && asked.every((url) => url.endsWith('size=small')), `the list asks only for the small copy: ${asked}`);
-	const picturePath = new URL(asked.at(-1)).pathname;
-	// What the notice says of opening it in full: only then is the photo itself asked for.
-	const whole = alicePage.waitForRequest((request) => new URL(request.url()).pathname === picturePath && !request.url().endsWith('size=small'));
+	// The small copy comes first and the photo behind it, before anybody opens it.
+	assert.ok(asked[0]?.endsWith('size=small'), `the small copy comes first: ${asked}`);
+	await photoFollows();
+	const picturePath = new URL(asked[0]).pathname;
+	assert.equal(new URL(wholes()[0]).pathname, picturePath);
+	await alicePage.waitForTimeout(500);
+	// Opening it asks the server for nothing, so the server cannot tell that it was opened.
+	const before = asked.length;
 	await alicePage.locator('.dm-conversation .inline-image').last().click();
-	await whole;
-	// It opens once the photo is there and decrypted; an Escape before that would close nothing.
 	const viewer = alicePage.locator('.viewer[role="dialog"]');
 	await viewer.locator('img').first().waitFor();
 	await alicePage.keyboard.press('Escape');
 	await viewer.waitFor({ state: 'detached' });
+	assert.equal(asked.length, before, `opening a photo asked for ${asked.slice(before)}`);
 	const pictureRow = (await api(`/api/messages/${dm.channelId}`, 'GET', null, charlie.accessToken)).messages.at(-1);
 	assert.equal((await fetch(`${origin}${picturePath}`)).status, 401, 'a stranger with the plain address is refused');
 	const signed = await api('/api/upload/links', 'POST', { names: [picturePath.split('/').pop()] }, alice.accessToken);

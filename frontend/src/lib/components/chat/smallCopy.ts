@@ -5,8 +5,9 @@
  * It is a help and never a condition: when a copy cannot be made or saved, the message goes without
  * one and shows the photo itself. In an encrypted chat the copy is encrypted like the photo, and its
  * size and key travel inside the message. What the server can still tell there: that the file has a
- * copy, so that it is a photo; how many bytes the copy has; and, as the list loads only copies, who
- * asks for the photo itself and when. The app says so (`photo_preview_notice`, and the privacy popover).
+ * copy, so that it is a photo, and how many bytes the copy has. The app says so
+ * (`photo_preview_notice`, and the privacy popover). Who opens a photo it cannot tell there, because
+ * the photo is loaded behind its copy whether somebody opens it or not (`message/quietPhotos.ts`).
  */
 import { getAuthToken } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
