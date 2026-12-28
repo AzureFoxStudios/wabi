@@ -210,6 +210,19 @@ impl ForumProjection {
         newest
     }
 
+    /// Visits every post and answer still in a channel, in one pass.
+    pub fn each_live(state: &ProjectionState, channel_id: &str, mut visit: impl FnMut(ForumPostRecord)) {
+        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
+        prefix.extend_from_slice(channel_id.as_bytes());
+        state.prefix_scan("forum_posts", &prefix, |_key, value| {
+            if let Ok(record) = decode_record(value) {
+                if !record.is_deleted {
+                    visit(record);
+                }
+            }
+        });
+    }
+
     /// Whether there is any post whose votes could be counted another way. A
     /// saved score of 0 says nothing: an older build let an edit that was
     /// written beside a vote put the score back.

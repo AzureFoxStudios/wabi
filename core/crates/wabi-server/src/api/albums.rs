@@ -52,7 +52,7 @@ fn item_json(item: &wabidb::domain::AlbumItem) -> Value {
 /// items stored before that was recorded carry none. `uploaded_by` uploaded its file, from the
 /// upload record; items whose file has no record (older data, or an address from elsewhere)
 /// carry none. The short previews of an album name nobody.
-async fn item_json_with_people(state: &AppState, item: &wabidb::domain::AlbumItem) -> Value {
+pub(super) async fn item_json_with_people(state: &AppState, item: &wabidb::domain::AlbumItem) -> Value {
     let mut value = item_json(item);
     if let Some(adder) = item.added_by_user_id {
         value["added_by"] = json!(adder);

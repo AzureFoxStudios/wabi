@@ -2076,6 +2076,13 @@
   },
   {
    "method": "GET",
+   "path": "/projects/{channel_id}/news",
+   "handler": "news",
+   "source": "core/crates/wabi-server/src/api/project_news.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/projects/{channel_id}/runs",
    "handler": "list",
    "source": "core/crates/wabi-server/src/api/project_runs.rs",

@@ -20,6 +20,7 @@ use crate::state::AppState;
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .merge(super::project_runs::routes())
+        .merge(super::project_news::routes())
         .route(
             "/{channel_id}/tasks",
             axum::routing::get(list_tasks).post(create_task),
