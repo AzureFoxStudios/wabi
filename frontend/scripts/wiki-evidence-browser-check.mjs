@@ -104,7 +104,7 @@ export async function checkWikiEvidence({ page, backend, account, scratch, origi
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await wiki.getByRole('button', {name: 'Page actions'}).click();
 	await page.getByRole('menuitem', {name: 'New subpage'}).click();
-	assert.equal(await wiki.locator('.wiki-parent-select select').inputValue(), article.pageId);
+	assert.equal(await wiki.getByRole('button', {name: 'Parent page: ' + article.title, exact: true}).count(), 1);
 	await wiki.getByRole('button', {name: 'Insert', exact: true}).click();
 	await page.getByRole('menuitem', {name: 'Add source'}).click();
 	await wiki.getByLabel('Source URL').fill('javascript:alert(1)');
@@ -118,12 +118,14 @@ export async function checkWikiEvidence({ page, backend, account, scratch, origi
 	await wiki.locator('.wiki-sources a').filter({hasText:'WAI'}).waitFor();
 	await page.goto(origin + '/?wabiNav=wiki_page&channelId=' + room.id + '&pageId=' + article.pageId, { waitUntil: 'networkidle' });
 	await wiki.locator('.wiki-article-title').filter({ hasText: article.title }).waitFor();
-	await wiki.locator('.wiki-backlink').filter({ hasText: 'Further reading' }).waitFor();
+	// A page of its own stands under Subpages at the end of the page.
+	await wiki.locator('.wiki-end-row').filter({ hasText: 'Further reading' }).waitFor();
 	await wiki.getByRole('button', {name: 'Edit page'}).click();
-	const move = wiki.locator('.wiki-parent-select select');
-	assert.equal(await move.locator('option').filter({hasText: 'Further reading'}).count(), 0);
-	await move.selectOption(writing.pageId);
+	await wiki.getByRole('button', {name: 'Parent page: ' + guide.title, exact: true}).click();
+	const parents = page.getByRole('menu', {name: 'Parent page'});
+	assert.equal(await parents.getByRole('menuitemradio', {name: 'Further reading'}).count(), 0, 'a page is not offered a page of its own');
+	await parents.getByRole('menuitemradio', {name: writing.title}).click();
 	await wiki.getByRole('button', {name: 'Save', exact: true}).click();
 	await wiki.locator('.wiki-crumb').filter({hasText: 'Content style'}).waitFor();
-	await wiki.locator('.wiki-backlink').filter({hasText: 'Further reading'}).waitFor();
+	await wiki.locator('.wiki-end-row').filter({hasText: 'Further reading'}).waitFor();
 }

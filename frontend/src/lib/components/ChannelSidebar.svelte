@@ -108,7 +108,6 @@
 		toggleChannelFollow
 	} from '$lib/following';
 	import { loadPushChannelChoice, pushChannelChoice, switchPushChannels, type PushChannelChoice } from '$lib/pwa/pushChannelChoice';
-	import { alertsReachThisDevice } from '$lib/pwa/pushReach';
 	import { setWhiteboardSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { activeServerSettings, toggleServerMutedChannelId } from '$lib/serverSettings';
@@ -1073,7 +1072,8 @@
 			if (result.closed.length > 0) showToast(ids.length === 1 ? $_('notif.join_failed') : $_('notif.joined_not_all', { values: { count: result.closed.length } }), 'warning');
 			if (result.closed.length === ids.length) return;
 			const said = $_(on ? 'notif.room_on' : 'notif.room_off', { values: { name: ch.name } });
-			const reach = on ? await alertsReachThisDevice() : 'yes';
+			// Asked for only now, like the push client in it: pushChannelChoice.ts says why.
+			const reach = on ? await import('$lib/pwa/pushReach').then((push) => push.alertsReachThisDevice()).catch(() => 'yes' as const) : 'yes';
 			if (reach === 'yes') showToast(said, 'info');
 			else showToast(`${said} ${$_(reach === 'app' ? 'notif.not_this_app' : 'notif.not_this_device')}`, 'warning', 10_000);
 		} finally {

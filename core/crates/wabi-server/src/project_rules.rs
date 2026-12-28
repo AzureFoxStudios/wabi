@@ -6,6 +6,7 @@
 use crate::{
     adapter::project_rules::{Cause, MADE_BY_RULE},
     channel_access,
+    error::{AppError, Result},
     state::AppState,
 };
 use std::{
@@ -16,7 +17,7 @@ use std::{
 use wabidb::projections::{
     project_decisions::ProjectDecisionRecord,
     project_reviews::{ProjectReviewRecord, VerdictKind},
-    project_rules::{ProjectRuleRecord, RuleTrigger},
+    project_rules::{ProjectRuleRecord, RuleOutcome, RuleTrigger},
     project_tasks::ProjectTaskRecord,
 };
 
@@ -58,7 +59,7 @@ pub async fn look(state: &Arc<AppState>, now: i64) {
     }
 }
 
-async fn look_at(state: &Arc<AppState>, room: &str, rules: Vec<ProjectRuleRecord>, now: i64) -> crate::error::Result<()> {
+async fn look_at(state: &Arc<AppState>, room: &str, rules: Vec<ProjectRuleRecord>, now: i64) -> Result<()> {
     let facts = Facts { history: state.wdb.project_task_history(room)?, reviews: state.wdb.list_project_reviews(room)?, decisions: state.wdb.list_project_decisions(room)? };
     for rule in rules {
         for cause in causes(&rule, &facts, now) {
@@ -66,10 +67,11 @@ async fn look_at(state: &Arc<AppState>, room: &str, rules: Vec<ProjectRuleRecord
                 continue;
             }
             let _membership = state.membership_gate.read().await;
-            let may_write = may_run(state, &rule).await;
+            let may_write = may_run(state, &rule).await?;
             let assignee = still_there(state, &rule).await;
             match state.wdb.run_project_rule(&rule, cause, may_write, assignee).await {
-                Ok(_) if may_write => {}
+                Ok(Some(done)) if done.runs.first().is_some_and(|run| run.outcome == RuleOutcome::Made) => {}
+                // Dealt with, changed, enough for today, or off.
                 Ok(_) => break,
                 Err(error) => {
                     tracing::warn!(?error, "[project-rules] a card could not be made");
@@ -82,9 +84,17 @@ async fn look_at(state: &Arc<AppState>, room: &str, rules: Vec<ProjectRuleRecord
 }
 
 /// A rule does what the person who turned it on could do here now, and no more.
-pub async fn may_run(state: &AppState, rule: &ProjectRuleRecord) -> bool {
-    let Some(person) = rule.turned_on_by_user_id else { return false };
-    channel_access::require_participation(state, person as i64, &rule.channel_id).await.is_ok()
+/// An error is not a no: the rule stays on and is tried again.
+pub async fn may_run(state: &AppState, rule: &ProjectRuleRecord) -> Result<bool> {
+    let Some(person) = rule.turned_on_by_user_id else { return Ok(false) };
+    if crate::member_ai_wake::switched_off_or_banned(state, person).await? {
+        return Ok(false);
+    }
+    match channel_access::require_participation(state, person as i64, &rule.channel_id).await {
+        Ok(_) => Ok(true),
+        Err(AppError::Forbidden(_) | AppError::NotFound(_) | AppError::Restricted { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whom the card goes to, if they are still in the Project.

@@ -117,6 +117,7 @@ try {
 	if (!picturesOnly) {
 		page = await open('Mina', desktop);
 		const words = async (title) => (await face(page, title).innerText()).replace(/\s+/g, ' ');
+		await face(page, 'Print the new price list').getByText('Mina').first().waitFor(); // the names come after the cards
 		const list = await words('Print the new price list');
 		for (const said of ['Blocked Waiting for the final soup prices', 'Overdue', 'Urgent', 'Mina']) assert(list.includes(said), `${said}: ${list}`);
 		const sign = await words('Paint the sign for the stall');

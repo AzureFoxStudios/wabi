@@ -329,6 +329,16 @@
 		});
 	}
 
+	/** Puts a quote under what is already written and leaves the caret after it. */
+	export async function quote(words: string): Promise<void> {
+		if (isSubmitting) return;
+		const kept = bodyValue.trimEnd();
+		bodyValue = `${kept ? `${kept}\n\n` : ''}${words}\n\n`;
+		await expand();
+		textarea?.setSelectionRange(bodyValue.length, bodyValue.length);
+		if (textarea) textarea.scrollTop = textarea.scrollHeight;
+	}
+
 	/** Leaving the thread or the form: asks before a non-empty draft is dropped. */
 	export async function confirmDiscard(): Promise<boolean> {
 		if (isSubmitting) return false;

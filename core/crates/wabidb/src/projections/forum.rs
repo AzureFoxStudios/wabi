@@ -5,6 +5,7 @@ use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, ForumFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ForumPostRecord {
@@ -182,6 +183,34 @@ impl ForumProjection {
         Ok(results)
     }
 
+    /// What a list of threads says about the answers to each one, by thread id.
+    /// Read from the posts, never saved. Threads without a reply are left out.
+    /// `shown` says of a post's time whether this reader may see it: a reply
+    /// that is hidden from them must not show up as a number either.
+    pub fn replies_by_thread(
+        state: &ProjectionState,
+        channel_id: &str,
+        shown: impl Fn(i64) -> bool,
+    ) -> HashMap<String, ThreadReplies> {
+        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
+        prefix.extend_from_slice(channel_id.as_bytes());
+        let mut threads: HashMap<String, ThreadReplies> = HashMap::new();
+        state.prefix_scan("forum_posts", &prefix, |_key, value| {
+            let Ok(post) = decode_record(value) else { return };
+            if post.is_deleted || post.is_thread_starter || !shown(post.created_at_micros) {
+                return;
+            }
+            let replies = threads.entry(post.thread_id).or_default();
+            replies.count += 1;
+            replies.has_solution |= post.is_solution;
+            if replies.count == 1 || post.created_at_micros >= replies.last_at_micros {
+                replies.last_at_micros = post.created_at_micros;
+                replies.last_user_id = post.author_user_id;
+            }
+        });
+        threads
+    }
+
     /// Every post of a channel, also removed ones: who wrote it, when, and whether it began a thread.
     pub fn authors(state: &ProjectionState, channel_id: &str) -> Vec<(u64, i64, bool)> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
@@ -193,21 +222,6 @@ impl ForumProjection {
             }
         });
         authors
-    }
-
-    /// Every answer still in a channel, as its thread and when it was written.
-    pub fn answers(state: &ProjectionState, channel_id: &str) -> Vec<(String, i64)> {
-        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
-        prefix.extend_from_slice(channel_id.as_bytes());
-        let mut answers = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                if !record.is_thread_starter && !record.is_deleted {
-                    answers.push((record.thread_id, record.created_at_micros));
-                }
-            }
-        });
-        answers
     }
 
     /// Every post that can still be read, in all channels: a removed post is left
@@ -264,6 +278,19 @@ impl ForumProjection {
             }
         });
         newest
+    }
+
+    /// Visits every post and answer still in a channel, in one pass.
+    pub fn each_live(state: &ProjectionState, channel_id: &str, mut visit: impl FnMut(ForumPostRecord)) {
+        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
+        prefix.extend_from_slice(channel_id.as_bytes());
+        state.prefix_scan("forum_posts", &prefix, |_key, value| {
+            if let Ok(record) = decode_record(value) {
+                if !record.is_deleted {
+                    visit(record);
+                }
+            }
+        });
     }
 
     /// Whether there is any post whose votes could be counted another way. A
@@ -335,6 +362,16 @@ impl ForumProjection {
                 .map_or(false, |r| r.is_deleted)
         })
     }
+}
+
+/// The replies to one thread, see [`ForumProjection::replies_by_thread`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadReplies {
+    pub count: u64,
+    pub last_at_micros: i64,
+    pub last_user_id: u64,
+    /// One of the replies is marked as the solution.
+    pub has_solution: bool,
 }
 
 /// What a post says about its author's standing. Read only, never stored.
@@ -777,6 +814,43 @@ mod tests {
         let with_deleted = ForumProjection::list_threads(&state, "ch_forum", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|t| t.is_deleted));
+    }
+
+    #[test]
+    fn replies_are_counted_per_thread_without_removed_and_hidden_ones() {
+        let state = ProjectionState::new();
+        let save = |channel: &str, thread: &str, post: &str, author: u64, at: i64, deleted: bool, solution: bool| {
+            let record = ForumPostRecord {
+                post_id: post.into(),
+                thread_id: thread.into(),
+                channel_id: channel.into(),
+                author_user_id: author,
+                created_at_micros: at,
+                is_deleted: deleted,
+                is_solution: solution,
+                is_thread_starter: thread == post,
+                ..thread_starter()
+            };
+            state.insert("forum_posts", encode_key(channel, thread, post), encode_record(&record), 1);
+        };
+        save("ch_forum", "t1", "t1", 1, 10, false, false);
+        // Saved out of order: the newest one counts, not the last one read.
+        save("ch_forum", "t1", "a", 2, 40, false, false);
+        save("ch_forum", "t1", "b", 3, 30, false, true);
+        save("ch_forum", "t1", "c", 4, 50, true, false);
+        save("ch_forum", "t2", "t2", 1, 20, false, false);
+        save("ch_other", "t1", "d", 5, 60, false, false);
+
+        let all = ForumProjection::replies_by_thread(&state, "ch_forum", |_| true);
+        assert_eq!(all.len(), 1, "a thread without replies has no row, and another room does not count");
+        assert_eq!(all["t1"], ThreadReplies { count: 2, last_at_micros: 40, last_user_id: 2, has_solution: true });
+
+        let later = ForumProjection::replies_by_thread(&state, "ch_forum", |at| at >= 35);
+        assert_eq!(
+            later["t1"],
+            ThreadReplies { count: 1, last_at_micros: 40, last_user_id: 2, has_solution: false },
+            "a hidden solution is not given away",
+        );
     }
 
     #[test]

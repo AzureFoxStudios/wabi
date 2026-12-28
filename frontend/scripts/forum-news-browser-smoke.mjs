@@ -7,9 +7,9 @@ import { startApp } from './signed-in-page.mjs';
 const app = await startApp(chromium);
 const { api } = app;
 
-/** A window wide enough for the list beside the thread, which notes every post that slid in. */
+/** A window wide enough for the list beside the thread, with both side panels open, which notes every post that slid in. */
 async function device() {
-	const context = await app.device({ viewport: { width: 1600, height: 900 } });
+	const context = await app.device({ viewport: { width: 2000, height: 1000 } });
 	await context.addInitScript(() => {
 		window.slidIn = [];
 		document.addEventListener('animationstart', (event) => { if (event.animationName === 'forum-arrive') window.slidIn.push(event.target.textContent); });
@@ -40,7 +40,7 @@ try {
 	await page.locator('nav.channel-sidebar').getByText('sabi-forum', { exact: true }).first().click();
 	const row = (title) => page.locator('.forum-post-row').filter({ hasText: title });
 	await row('How should bills look?').getByText('2 replies', { exact: true }).waitFor();
-	await row('A quiet one').getByText('0 replies', { exact: true }).waitFor();
+	await row('A quiet one').getByText('No replies', { exact: true }).waitFor();
 	await row('How should bills look?').locator('.forum-post-row-open').click();
 	await page.locator('.forum-reply').nth(1).waitFor();
 	const slidIn = () => page.evaluate(() => window.slidIn);

@@ -2,7 +2,6 @@ use axum::extract::{Path, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
@@ -109,19 +108,21 @@ pub(super) async fn list_threads(
     let cutoff = hidden_before(&state, &auth, &channel_id).await?;
     let mut threads = state.wdb.list_forum_threads(&channel_id).await?;
     threads.retain(|thread| !crate::ai_spaces::is_hidden(cutoff, thread.created_at_micros));
+    let replies = ForumProjection::replies_by_thread(&state.wdb.engine().projection_state(), &channel_id, |at| {
+        !crate::ai_spaces::is_hidden(cutoff, at)
+    });
     if auth.is_guest {
-        crate::socketio::name_authors_for_guest(&state, auth.user_id, threads.iter().map(|thread| thread.author_user_id as i64)).await;
+        let last = threads.iter().filter_map(|thread| replies.get(&thread.thread_id)).map(|replies| replies.last_user_id as i64);
+        let authors = threads.iter().map(|thread| thread.author_user_id as i64).chain(last);
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, authors).await;
     }
     let mut threads = forum_votes::views(&state, &auth, &channel_id, threads).await?;
-    // As many as `list_posts` shows this reader, so the list never promises a hidden answer.
-    let mut answers: HashMap<String, u64> = HashMap::new();
-    for (thread, at) in ForumProjection::answers(&state.wdb.engine().projection_state(), &channel_id) {
-        if !crate::ai_spaces::is_hidden(cutoff, at) {
-            *answers.entry(thread).or_default() += 1;
-        }
-    }
     for thread in &mut threads {
-        thread["reply_count"] = json!(thread["thread_id"].as_str().and_then(|id| answers.get(id)).copied().unwrap_or(0));
+        let replies = thread["thread_id"].as_str().and_then(|id| replies.get(id)).cloned().unwrap_or_default();
+        thread["reply_count"] = json!(replies.count);
+        thread["last_reply_at_micros"] = json!((replies.count > 0).then_some(replies.last_at_micros));
+        thread["last_reply_user_id"] = json!((replies.count > 0).then_some(replies.last_user_id));
+        thread["has_solution"] = json!(replies.has_solution);
     }
     Ok(Json(json!({ "threads": threads })))
 }

@@ -169,7 +169,11 @@ jobs:
               detected={kind for kind in ('sheets','present') if any(f'/workspaces/{kind}/' in m for m in modules)}
               assert detected==expected, (name,detected,expected)
               if 'present' not in expected:
-                  assert not any('/pdfjs-dist/' in m or '/pptxgenjs/' in m for m in modules),name
+                  assert not any('/pptxgenjs/' in m for m in modules),name
+              # The Reader opens PDF files in every build. Its library stays in files that load only then.
+              pdf={chunk['file'] for chunk in data['chunks'] if any('/pdfjs-dist/' in m for m in chunk['modules'])}
+              assert pdf and not any(chunk['entry'] for chunk in data['chunks'] if chunk['file'] in pdf),name
+              assert not any(pdf & set(chunk['imports']) for chunk in data['chunks'] if chunk['file'] not in pdf),name
               if 'sheets' not in expected:
                   assert not any('/xlsx/' in m for m in modules),name
               print(f'{name}: authoring module boundary verified: {sorted(detected)}')

@@ -21,6 +21,7 @@ use crate::state::AppState;
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .merge(super::project_runs::routes())
+        .merge(super::project_news::routes())
         .merge(super::project_decisions::routes())
         .merge(super::project_reviews::routes())
         .merge(super::project_workroom::routes())

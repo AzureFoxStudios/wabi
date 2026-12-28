@@ -67,6 +67,12 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 			const container = options.container();
 			if (!container || options.following()) return () => {};
 			const seen = inView(container);
+			if (!seen.length) {
+				// Between two messages lies more than fits on the screen: the one above it stays where it is.
+				const edge = container.getBoundingClientRect().top;
+				const above = rowsIn(container).findLast((row) => row.getBoundingClientRect().bottom <= edge);
+				if (above) seen.push({ id: idOf(above), top: above.getBoundingClientRect().top - edge });
+			}
 			// The browser's own anchoring would move the rows a second time.
 			container.style.overflowAnchor = 'none';
 			const put = () => {
@@ -154,6 +160,8 @@ export function createHistoryReader(options: HistoryViewOptions) {
 			if (up && target.scrollTop < near && get(channelHasMoreHistory)[key]) loadOlderHistory(key);
 			else if (down && target.scrollHeight - target.scrollTop - target.clientHeight < near && get(channelHasNewerHistory)[key]) loadNewerHistory(key);
 		},
+		/** Something among the rows is about to change its place. Call what this returns when it has. */
+		hold: view.hold,
 		stop(): void {
 			leave();
 			leave = () => {};

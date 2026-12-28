@@ -39,7 +39,7 @@
    surfaces/headings.css sizes every h1 in center stage at 28px / 1.15 at (0,3,1) and sets serif
    h1/h2 at (0,4,1). These restate the wiki's sizes one slot later: the page title reads
    wiki.css's --wiki-title-fs / -lh (34/40; 28/34 on phones and in a narrow pane; 24/30 in the
-   panel), so the title and the Edit title field never disagree; the overview title is 30/38;
+   panel), so the title and the Edit title field never disagree; the contents title is 30/38 (24/30 in the panel);
    a Markdown # inside a page reads at the prose H2 size, 22/30. Everything else in the wiki
    lives in styles/components/wiki.css. */
 :root .wiki-channel .wiki-article h1.wiki-article-title {
@@ -49,6 +49,9 @@
 :root .wiki-channel .wiki-start h1.wiki-start-title {
 	font: 600 calc(30px * var(--w-fs, 1)) / calc(38px * var(--w-fs, 1)) var(--w-serif);
 	letter-spacing: 0.005em;
+}
+:root .wiki-channel.in-panel .wiki-start h1.wiki-start-title {
+	font: 600 calc(24px * var(--w-fs, 1)) / calc(30px * var(--w-fs, 1)) var(--w-serif);
 }
 :root .wiki-channel .wiki-prose h1 {
 	font-size: calc(22px * var(--w-fs, 1));

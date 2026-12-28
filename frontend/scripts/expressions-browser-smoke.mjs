@@ -163,9 +163,10 @@ try {
 	const received = peer.locator('.chat-container .markdown-content').filter({ hasText: 'Look 😂' }).last();
 	await received.waitFor();
 	assert.equal(await received.locator('img').count(), 2);
+	// The still picture first: it takes the place of the moving one, also in the middle of a decode.
+	await peer.waitForFunction(() => document.querySelectorAll('.chat-container img.emoji-inline[src^="data:image/png"]').length === 2);
 	await received.locator('img').first().evaluate(image => image.decode());
 	assert(await received.locator('img').first().evaluate(image => image.height <= parseFloat(getComputedStyle(image.parentElement).fontSize) * 1.5));
-	await peer.waitForFunction(() => document.querySelectorAll('.chat-container img.emoji-inline[src^="data:image/png"]').length === 2);
 	await peer.emulateMedia({ reducedMotion: 'no-preference' });
 	await peer.waitForFunction(() => document.querySelectorAll('.chat-container img.emoji-inline[src*="/uploads/"]').length === 2);
 	await peer.emulateMedia({ reducedMotion: 'reduce' });

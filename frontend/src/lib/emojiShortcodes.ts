@@ -44,11 +44,13 @@ for (const entry of EMOJI_TONE_GROUPS.trim().split(' ')) {
 	const name = raw.replace(/!$/, '');
 	const base = namesById.get(plainId(template.replaceAll('*', ''))) ?? [];
 	for (const [i, first] of tones.entries()) {
-		const variant = template.replace('*', toneId(i));
-		if (variant.includes('*')) {
+		// Cut at the places where a skin tone goes: one, or two for a pair of people.
+		const [start, middle, end] = template.split('*');
+		const variant = start + toneId(i) + middle;
+		if (end !== undefined) {
 			for (const [j, second] of tones.entries()) {
 				if (i === j && raw.endsWith('!')) continue;
-				register(variant.replace('*', toneId(j)), [
+				register(variant + toneId(j) + end, [
 					name + '_tone' + (i + 1) + '_tone' + (j + 1),
 					name + '_' + first + '_skin_tone_' + second + '_skin_tone'
 				]);

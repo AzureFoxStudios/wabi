@@ -5,7 +5,7 @@
 	import { parseMessage } from '$lib/markdown';
 	import { emojis } from '$lib/emoji-store';
 	import { isSticker, largeEmotes } from '$lib/emoteSize';
-	import { bundledSticker } from '$lib/stickers/catalog';
+	import { bundledSticker, namesPicture } from '$lib/stickers/catalog';
 	import { _, currentLocale } from '$lib/i18n';
 	import { translatorLanguageName } from './translatorLanguageName';
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
@@ -133,9 +133,9 @@
 		: false;
 
 	// An edit changes the words and not the type: after one, the words are what the message says.
-	$: sentAsEmote = message.type === 'emoji' && Boolean(message.emojiUrl)
-		&& (!messageText?.trim() || messageText.trim() === `:${message.emojiName}:`);
-	$: sticker = sentAsEmote && (Boolean(bundledSticker(message.emojiName, message.emojiUrl)) || isSticker(message.emojiName ?? '', $emojis));
+	$: named = namesPicture(messageText ?? '', message.emojiName ?? '');
+	$: sentAsEmote = message.type === 'emoji' && Boolean(message.emojiUrl) && (!messageText?.trim() || named !== null);
+	$: sticker = sentAsEmote && (named === 'sticker' || Boolean(bundledSticker(message.emojiName, message.emojiUrl)) || isSticker(message.emojiName ?? '', $emojis));
 
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 

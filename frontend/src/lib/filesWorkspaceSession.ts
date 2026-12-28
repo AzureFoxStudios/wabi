@@ -492,6 +492,8 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		spacesLoaded.set(false);
 		spacesError.set(null);
 		spacesWarning.set(null);
+		// Said together with the spaces error; it must not come up again once the spaces are back.
+		if (!currentFilesKey) filesError.set(null);
 		const found: Record<number, SpaceRepo> = {};
 		const failures: string[] = [];
 		async function lookup(ref: LoreChannelRef) {

@@ -5,14 +5,41 @@
  */
 import type { ForumPost } from './forumStore';
 
-export type ForumSort = 'newest' | 'top' | 'oldest';
+export type ForumSort = 'active' | 'newest' | 'top' | 'oldest';
 
-/** The sort select's options, in menu order. "Newest" is the default. */
-export const FORUM_SORT_OPTIONS: { value: ForumSort; label: string }[] = [
-	{ value: 'newest', label: 'Newest' },
-	{ value: 'top', label: 'Most votes' },
-	{ value: 'oldest', label: 'Oldest' }
-];
+/** The sort select's options, in menu order; the words are `forum.sort_<value>`. The first is the default. */
+export const FORUM_SORTS: readonly ForumSort[] = ['active', 'newest', 'top', 'oldest'];
+
+/** "Latest activity" needs reply counts in the list. An older server has none, so it is not offered there. */
+export function forumSorts(threads: readonly Pick<ForumPost, 'reply_count'>[]): readonly ForumSort[] {
+	return !threads.length || threads.some((thread) => thread.reply_count !== undefined) ? FORUM_SORTS : FORUM_SORTS.slice(1);
+}
+
+/** When something last happened in a thread: its newest reply, else the thread itself. In microseconds. */
+export function forumActivity(thread: Pick<ForumPost, 'created_at_micros' | 'last_reply_at_micros'>): number {
+	return Math.max(thread.created_at_micros, thread.last_reply_at_micros ?? 0);
+}
+
+/**
+ * Somebody else answered after this reader last had the thread open on this device. A thread never
+ * opened here is not "new replies"; the reader's own thread counts as read when it was written.
+ */
+export function forumHasNewReplies(
+	thread: Pick<ForumPost, 'author_user_id' | 'created_at_micros' | 'last_reply_at_micros' | 'last_reply_user_id'>,
+	readUpTo: number | undefined,
+	me: number | undefined
+): boolean {
+	if (thread.last_reply_at_micros === undefined || (me !== undefined && thread.last_reply_user_id === me)) return false;
+	const seen = readUpTo ?? (me !== undefined && thread.author_user_id === me ? thread.created_at_micros : undefined);
+	return seen !== undefined && thread.last_reply_at_micros > seen;
+}
+
+/** Words of a post as a Markdown quote that says whose they are, for the start of a reply. */
+export function forumQuote(name: string, words: string): string {
+	const lines = words.trim().split('\n').map((line) => line.trimEnd());
+	const who = name.replace(/[\\`*_[\]<>~|]/g, '\\$&');
+	return [`**${who}:** ${lines[0]}`, ...lines.slice(1)].map((line) => `> ${line}`.trimEnd()).join('\n');
+}
 
 /** Microseconds (or milliseconds from older records) to epoch milliseconds. */
 export function forumMillis(micros: number): number {
@@ -43,6 +70,7 @@ export function sortForumThreads(threads: readonly ForumPost[], sort: ForumSort)
 	const created = (post: ForumPost) => forumMillis(post.created_at_micros);
 	indexed.sort((a, b) => {
 		let order = 0;
+		if (sort === 'active') order = forumMillis(forumActivity(b.thread)) - forumMillis(forumActivity(a.thread));
 		if (sort === 'top') order = forumScore(b.thread) - forumScore(a.thread);
 		if (sort === 'oldest') order = created(a.thread) - created(b.thread);
 		if (order === 0 && sort !== 'oldest') order = created(b.thread) - created(a.thread);

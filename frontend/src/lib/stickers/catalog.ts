@@ -77,6 +77,13 @@ export function stickerToken(item: Emoji): string {
 	return ':' + prefix + item.name + ':';
 }
 
+/** How the words of a message name its picture: `:name:`, or as a sticker, `:sticker/name:`. Anything else is said in words. */
+export function namesPicture(text: string, name: string): 'emote' | 'sticker' | null {
+	const words = text.trim();
+	if (words === `:${name}:`) return 'emote';
+	return words === `:sticker/${name}:` || words === `:sticker/custom/${name}:` ? 'sticker' : null;
+}
+
 export function stickerPoster(item: Emoji) {
 	return bundledSticker(item.name, item.url)?.poster ?? item.url;
 }

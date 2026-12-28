@@ -112,8 +112,9 @@
 	<button type="button" class:active={on} aria-current={on ? 'page' : undefined} onclick={() => openView(id)}>{label}</button>
 {/snippet}
 
-{#snippet settingsButton()}
-	<Tooltip text={$_('pw.settings')} placement="bottom">
+<!-- In the row above the views its name goes beside it, or it would lie over the last one. -->
+{#snippet settingsButton(placement: 'left' | 'bottom')}
+	<Tooltip text={$_('pw.settings')} {placement}>
 		<button type="button" class="w-ibtn" aria-label={$_('pw.settings')} onclick={() => window.dispatchEvent(new CustomEvent('wabi:channel-settings', { detail: { channelId: selected.id } }))}><Icon name="gear" /></button>
 	</Tooltip>
 {/snippet}
@@ -143,7 +144,7 @@
 						{:else}<span class="project-name__text">{selected.name}</span>{/if}
 					</h2>
 					{#if topic}<p class="project-topic" title={topic}>{topic}</p>{/if}
-					<div class="project-tools">{@render settingsButton()}{@render barToggle()}</div>
+					<div class="project-tools">{@render settingsButton('left')}{@render barToggle()}</div>
 				</div>
 			{/if}
 			<div class="project-nav-row">
@@ -156,7 +157,7 @@
 				{#if !ownMast}
 					<div class="project-tools">
 						{#if projects.length > 1}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
-						{@render settingsButton()}
+						{@render settingsButton('bottom')}
 						{@render barToggle()}
 					</div>
 				{/if}

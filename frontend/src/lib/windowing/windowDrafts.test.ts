@@ -26,6 +26,17 @@ test('nothing typed is nothing to ask about', () => {
 	expect([hasUnsent(), draftsToMove(false)]).toEqual([false, null]);
 });
 
+test('a wiki page that was only filed somewhere else, and not saved, would be missed', () => {
+	const editing = { selectedPageId: 'p1', editMode: true, editParentId: 'p2', editSavedParentId: 'p2' };
+	at(wikiDrafts, page(editing));
+	expect(hasUnsent()).toBe(false);
+	at(wikiDrafts, page({ ...editing, editParentId: '' }));
+	expect(hasUnsent()).toBe(true);
+	// A draft from before pages could be moved knows of no place, which is no change.
+	at(wikiDrafts, page({ ...editing, editParentId: undefined, editSavedParentId: undefined }));
+	expect(hasUnsent()).toBe(false);
+});
+
 test('a message goes behind the one that is there, with its mentions, reply and files', () => {
 	const place = (start: number) => ({ type: 'place', start, end: start + 4, label: 'Kiln' });
 	at(composerDrafts, message({ text: 'At Kiln now', entities: [place(3)], reply: { id: 'm2' }, files: [file] }));

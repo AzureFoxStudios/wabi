@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (454 declarations; 407 under `api/`)
+## HTTP routes (455 declarations; 408 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -167,15 +167,15 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/field.rs:247` | API | `/field` | `/sessions/{session_id}/end` | POST | `end_session` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/file_offers.rs:148` | API | `/file-offers` | `/me` | GET/PUT | `read, change` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/following.rs:24` | API | `/following` | `/poll` | POST | `poll` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/forum.rs:70` | API | `/forum` | `/{channel_id}/threads` | GET/POST | `list_threads, create_thread` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/forum.rs:74` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts` | GET/POST | `list_posts, create_post` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/forum.rs:78` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}` | PUT/DELETE | `update_post, delete_post` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:82` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/vote` | POST | `vote_post` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:86` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | POST | `mark_solution` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:90` | API | `/forum` | `/{channel_id}/extras` | GET | `super::forum_extras::read` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/forum.rs:91` | API | `/forum` | `/{channel_id}/labels` | PUT | `super::forum_extras::set_labels` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:92` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/award` | POST | `super::forum_extras::give` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:96` | API | `/forum` | `/{channel_id}/awards/{award_id}` | DELETE | `super::forum_extras::take_off` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:69` | API | `/forum` | `/{channel_id}/threads` | GET/POST | `list_threads, create_thread` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/forum.rs:73` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts` | GET/POST | `list_posts, create_post` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/forum.rs:77` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}` | PUT/DELETE | `update_post, delete_post` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:81` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/vote` | POST | `vote_post` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:85` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | POST | `mark_solution` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:89` | API | `/forum` | `/{channel_id}/extras` | GET | `super::forum_extras::read` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/forum.rs:90` | API | `/forum` | `/{channel_id}/labels` | PUT | `super::forum_extras::set_labels` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:91` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/award` | POST | `super::forum_extras::give` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:95` | API | `/forum` | `/{channel_id}/awards/{award_id}` | DELETE | `super::forum_extras::take_off` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/friends.rs:24` | API | `/friends` | `/` | GET | `list` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/friends.rs:25` | API | `/friends` | `/requests` | POST | `request` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/friends.rs:26` | API | `/friends` | `/requests/{id}/accept` | POST | `accept` | AuthUser bearer, membership gate, gate |
@@ -297,6 +297,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/project_briefing.rs:42` | API | `(nested)` | `/{channel_id}/briefing` | GET | `briefing` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_decisions.rs:28` | API | `(nested)` | `/{channel_id}/decisions` | GET/POST | `list_decisions, create_decision` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_decisions.rs:29` | API | `(nested)` | `/{channel_id}/decisions/{decision_id}/review` | POST | `review_decision` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/project_news.rs:36` | API | `(nested)` | `/{channel_id}/news` | GET | `news` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_reviews.rs:33` | API | `(nested)` | `/{channel_id}/reviews` | GET/POST | `list_reviews, ask_review` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_reviews.rs:34` | API | `(nested)` | `/{channel_id}/reviews/{review_id}` | PUT | `renew_review` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/project_reviews.rs:35` | API | `(nested)` | `/{channel_id}/reviews/{review_id}/verdicts` | POST | `judge_review` | AuthUser bearer |
@@ -312,11 +313,11 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/project_runs.rs:43` | API | `(nested)` | `/{channel_id}/runs/{run_id}/claim` | POST | `claim` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/project_runs.rs:47` | API | `(nested)` | `/{channel_id}/runs/{run_id}/step` | POST | `step` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/project_search.rs:43` | API | `(nested)` | `/{channel_id}/search` | GET | `search` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/project_tasks.rs:30` | API | `/projects` | `/{channel_id}/tasks` | GET/POST | `list_tasks, create_task` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/project_tasks.rs:34` | API | `/projects` | `/{channel_id}/tasks/{task_id}/claim` | POST | `claim_task` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/project_tasks.rs:38` | API | `/projects` | `/{channel_id}/tasks/{task_id}` | GET/PUT | `get_task, update_task` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/project_tasks.rs:42` | API | `/projects` | `/{channel_id}/history` | GET | `history` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/project_tasks.rs:43` | API | `/projects` | `/{channel_id}/members` | GET | `list_members` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_tasks.rs:31` | API | `/projects` | `/{channel_id}/tasks` | GET/POST | `list_tasks, create_task` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_tasks.rs:35` | API | `/projects` | `/{channel_id}/tasks/{task_id}/claim` | POST | `claim_task` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/project_tasks.rs:39` | API | `/projects` | `/{channel_id}/tasks/{task_id}` | GET/PUT | `get_task, update_task` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_tasks.rs:43` | API | `/projects` | `/{channel_id}/history` | GET | `history` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/project_tasks.rs:44` | API | `/projects` | `/{channel_id}/members` | GET | `list_members` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_workroom.rs:41` | API | `(nested)` | `/{channel_id}/workroom` | GET | `workroom` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/project_workroom.rs:42` | API | `(nested)` | `/{channel_id}/workroom/me` | POST/DELETE | `check_in, check_out` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/project_workroom.rs:43` | API | `(nested)` | `/{channel_id}/handovers` | POST | `offer` | AuthUser bearer |

@@ -122,7 +122,7 @@
 								{#each tile.threads as thread (thread.post_id)}
 									<li><button type="button" on:click={() => onOpen(thread)}>
 										<span class="forum-tile-thread">{thread.title}</span>
-										{#if thread.reply_count !== undefined}<span class="forum-label-count"><Icon name="reply" size={12} />{thread.reply_count} {$_(thread.reply_count === 1 ? 'forum_channel.reply_singular' : 'forum_channel.reply_plural')}</span>{/if}
+										{#if thread.reply_count !== undefined}<span class="forum-label-count"><Icon name="reply" size={12} />{$_('forum.replies', { values: { count: thread.reply_count } })}</span>{/if}
 									</button></li>
 								{/each}
 							</ul>

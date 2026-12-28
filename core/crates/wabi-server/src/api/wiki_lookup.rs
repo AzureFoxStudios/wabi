@@ -106,7 +106,12 @@ fn search(pages: Vec<WikiPage>, query: &str, offset: usize, limit: usize) -> Res
         .take(limit)
         .map(|(_, page, start)| {
             let mut item = info(&page);
-            item["excerpt"] = json!(page.body.chars().skip(start).take(260).collect::<String>());
+            // Covered before it is cut, or half a mark would show the rest.
+            item["excerpt"] = json!(super::project_news::cover_spoilers(&page.body)
+                .chars()
+                .skip(start)
+                .take(260)
+                .collect::<String>());
             item["offset"] = json!(page
                 .body
                 .chars()
@@ -321,4 +326,21 @@ pub(super) async fn lookup(
         return Err(invalid());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_passage_never_shows_what_a_spoiler_hides() {
+        let page = WikiPage {
+            page_id: "p".into(), channel_id: "c".into(), title: "Ending".into(), body: "é ||the butler|| did it.".into(), author_user_id: 1,
+            created_at_micros: 0, updated_at_micros: 0, is_deleted: false, parent_page_id: String::new(), slug: String::new(), order_index: 0,
+        };
+        for query in ["did it", "butler"] {
+            let found = search(vec![page.clone()], query, 0, 5).unwrap();
+            assert_eq!(found["items"][0]["excerpt"], "é •••••••••••••• did it.");
+        }
+    }
 }

@@ -253,6 +253,15 @@ try {
 			await pause(600);
 		}
 		await phone.screenshot({ path: `${out}/phone-${shade}.png` });
+		if (!theme) {
+			// The first tap brings a covered card out, the second opens that one and not its neighbour.
+			const under = phone.locator('.stream-cards .card').filter({ hasText: 'Frame 7' });
+			await under.tap({ position: { x: 8, y: 30 } });
+			assert.ok(await under.evaluate(node => node.closest('li').classList.contains('front')), 'a tap brings a card out');
+			await under.tap();
+			await phone.locator('#card-title').waitFor();
+			assert.equal(await phone.locator('#card-title').inputValue(), 'Frame 7');
+		}
 		await phone.context().close();
 	}
 

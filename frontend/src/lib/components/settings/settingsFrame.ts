@@ -334,6 +334,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'appearance', part: 'effects', label: 'Old monitor', keywords: ['crt', 'scanlines', 'distortion'] },
 	{ tab: 'appearance', part: 'effects', label: 'Pointer effects', keywords: ['cursor', 'mouse', 'trail', 'feelers'] },
 	{ tab: 'appearance', part: 'effects', label: 'Upload animation', keywords: ['loading', 'progress', 'black and white', 'uploading'] },
+	{ tab: 'appearance', part: 'effects', label: 'How new posts, pages and pictures come in', keywords: ['animation', 'project', 'discussion', 'forum', 'wiki', 'gallery', 'write', 'drop', 'flip', 'sound'] },
 	{ tab: 'accessibility', label: 'Text size', keywords: ['interface scale', 'zoom', 'larger'] },
 	{ tab: 'accessibility', label: 'Color assist', keywords: ['colour assist', 'saturation', 'contrast', 'filters'] },
 	{ tab: 'accessibility', label: 'Reduce motion', keywords: ['animation', 'vestibular'] },

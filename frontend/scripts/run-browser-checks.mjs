@@ -21,7 +21,8 @@ import { partOf } from './browser-check-part.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
 const project = fileURLToPath(new URL('../../', import.meta.url));
-const TIMEOUT_MS = 6 * 60_000;
+// The longest, opened-place, takes about 5 minutes on GitHub's machines and more on a slow day.
+const TIMEOUT_MS = 10 * 60_000;
 // Now and then Chromium loses a question a script asked the page, and Playwright then says this instead
 // of an answer. It tells nothing about the app, so that script runs again, at most twice, and the output
 // says so. Every other failure counts at once. In December 2026 this came in 3 of 10 runs of all scripts,

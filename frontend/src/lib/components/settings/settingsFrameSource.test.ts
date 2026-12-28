@@ -56,7 +56,7 @@ describe('Search settings', () => {
 		profile: ['./ProfileSettingsTab.svelte'],
 		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte'],
 		notifications: ['./NotificationsSettingsTab.svelte'],
-		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte', '../../effects/CRTSettings.svelte', '../../uploadArrival/UploadArrivalSettings.svelte'],
+		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte', '../../effects/CRTSettings.svelte', '../../uploadArrival/UploadArrivalSettings.svelte', '../../projectNews/NewsSettings.svelte'],
 		chat: ['./ChatSettingsTab.svelte'],
 		layout: ['./LayoutSettingsTab.svelte'],
 		desktop: ['./DesktopSettingsTab.svelte'],

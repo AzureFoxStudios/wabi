@@ -8,6 +8,7 @@
 	import MouseFeelerSettings from '$lib/effects/MouseFeelerSettings.svelte';
 	import { applyFeelerSettings, DEFAULT_FEELER_SETTINGS } from '$lib/effects/mouseFeelerConfig';
 	import ChatBackdropSettings from './ChatBackdropSettings.svelte';
+	import NewsSettings from '$lib/projectNews/NewsSettings.svelte';
 	import UploadArrivalSettings from '$lib/uploadArrival/UploadArrivalSettings.svelte';
 	import SettingsPart from './SettingsPart.svelte';
 	import { pageSearch, takePageSearch } from './settingsParts';
@@ -518,5 +519,9 @@
 		<CRTSettings />
 		<MouseFeelerSettings />
 		<UploadArrivalSettings />
+	</section>
+	<section class="settings-block" aria-labelledby="appearance-news-title">
+		<h3 class="settings-block__title" id="appearance-news-title">{$t('project_news.set_title')}</h3>
+		<NewsSettings />
 	</section>
 </SettingsPart>

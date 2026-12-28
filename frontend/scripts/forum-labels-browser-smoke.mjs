@@ -7,8 +7,8 @@ import { startApp } from './signed-in-page.mjs';
 const app = await startApp(chromium);
 const { api } = app;
 
-/** A window wide enough for the list beside the thread. */
-const device = () => app.device({ viewport: { width: 1600, height: 900 } });
+/** A window wide enough for the list beside the thread, with both side panels open. */
+const device = () => app.device({ viewport: { width: 2000, height: 1000 } });
 
 try {
 	const owner = await api.register('owner_fixture');

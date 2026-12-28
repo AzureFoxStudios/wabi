@@ -64,6 +64,10 @@ for (const [name, limit] of Object.entries(LIMITS)) {
 	if (files.length > limit.files || kB > limit.kB) problems.push(`${name}: ${files.length} files and ${kB.toFixed(0)} kB are over the limit of ${limit.files} files and ${limit.kB} kB.`);
 }
 if (!door.size || !app.size || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
+// Signing in asks for the push client by itself, once. A browser never asks again for a file of a page
+// that it lost that way, so if the app needed the same file, it would stay shut (first-visit-browser-smoke.mjs).
+const push = withImports(holding(/\/src\/lib\/pwa\/pushClient\.ts$/));
+if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/lib/pwa/pushClient.ts is one of the app\'s own files (or gone): import it only where it is used.');
 if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door.has(file))) problems.push('The sign-in page loads the app behind it.');
 
 // Every text the sign-in page can name has to be in the part of the language file it comes with.
