@@ -9,7 +9,7 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-	import { aiListNews } from '$lib/aiListNews';
+	import { listReader, onAiListNews } from '$lib/aiListNews';
 	import { askAndDecide } from '$lib/ownerAiDecision';
 	import { groupRequests, loadOwnerAiRequests, ownerAiRow, type OwnerAiAction, type OwnerAiList, type OwnerAiRow } from '$lib/ownerAiRequests';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -46,29 +46,31 @@
 		return { server, here: () => before === realm && generation === authSessionGeneration(server) };
 	}
 
-	async function load(): Promise<void> {
+	/** `quiet`: nobody asked, so a failure leaves the list as it is. */
+	async function read(quiet: boolean): Promise<void> {
 		if (!isOwner) return;
 		const ticket = ++epoch, work = scope();
-		reading = true;
+		reading = !quiet;
 		await ensureFreshAccessToken(work.server).catch(() => undefined);
 		const token = getAuthToken(work.server);
 		const found: OwnerAiList = token ? await loadOwnerAiRequests({ server: work.server, token }) : { view: 'error' };
-		if (ticket !== epoch || !work.here()) return;
+		if (ticket !== epoch || !work.here() || (quiet && found.view === 'error')) return;
 		list = found;
 		reading = false;
 		if (found.view === 'ready') known = groupRequests(found.requests.map((request) => ownerAiRow(request, me))).kept;
 		else if (found.view !== 'unreadable') known = [];
 	}
+	const { now: load, hear } = listReader(read);
 	function clear(): void { epoch += 1; list = null; known = []; reading = false; saving = false; note = null; reasons = {}; }
 	/** The button keeps the focus, and the answer is also said when nothing changed. */
 	async function checkAgain(): Promise<void> {
 		if (reading || saving) return;
 		note = null;
-		aiListNews.update((count) => count + 1);
 		await load();
 		if (list?.view === 'ready') note = { text: $_('member_ai.checked'), error: false };
 	}
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
+	onMount(() => onAiListNews(() => void hear()));
 	onMount(() => onAuthSessionCleared(clear));
 	onDestroy(clear);
 
@@ -86,7 +88,6 @@
 		if (!work.here()) return;
 		saving = false;
 		note = said;
-		aiListNews.update((count) => count + 1);
 		await tick();
 		// The button that was pressed may be gone: keep the focus where the news is.
 		news?.focus();

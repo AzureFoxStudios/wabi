@@ -258,7 +258,8 @@ phone, and the Spanish and Thai words by a native reader. See [Posting announcem
 AI agent after the owner could not see which AIs were connected. Server Center > AI starts with a table: one row for each
 AI, **+** connects one, **…** opens its settings, **−** disconnects it. For each channel the owner chooses Off, Read only,
 Can post or Posts on its own; Read only is new. An AI can be renamed and keeps answering to its first name. An AI that is connected
-again under its old name is the same account. The table replaces three lists on that page. No stored format changed: an older version
+again under its old name is the same account. The server tells the owner's open window when an AI comes, goes, is used or is
+changed, so the table never waits for a reload. The table replaces three lists on that page. No stored format changed: an older version
 opens the data. A room that was set to Read only stays so there, as a mute that only the newer version can lift.
 Tried on a disposable server with a small scripted AI client in Chromium on Linux, at desktop and phone width. Not tried: a real AI
 app, a real phone, and the Spanish and Thai words by a native reader. See [Which AIs are there](features/AI_CONNECTIONS.md#which-ais-are-there).

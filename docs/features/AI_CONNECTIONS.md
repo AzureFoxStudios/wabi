@@ -44,15 +44,17 @@ these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 - A row says the name, what the AI is (whole server, one Project, a member's own, a program with its own key), how many
   channels it has and how many of them it can only read, who is signed in with which app, and when it was last used. "Nobody
-  is signed in" means that the invite was not used yet, or that everybody signed out. The table reads itself again every
-  15 seconds. After a restart of the server "last used" can be up to an hour
+  is signed in" means that the invite was not used yet, or that everybody signed out. The server tells the owner's open
+  window when something changed (`ai-list-changed`, `core/crates/wabi-server/src/ai_news.rs`), so the table and the list of
+  members who ask are always as it is now. After a restart of the server "last used" can be up to an hour
   too early, and for a program with a key it is unknown until it calls again.
 - **+ Connect an AI** adds one. **…** opens its settings: its name, what it may do in each channel, who is signed in, and the
   invite. A member's own AI is paused there too.
 - **−** disconnects it. Every app is signed out at once, its key stops working and it leaves its channels, private chats
   excepted: those keep it as a switched-off account. What it wrote stays. To
   bring it back, connect an AI with the same name: it is the same account again, in no channel. A member's own AI is retired
-  instead, and that is for good. One that was switched off in another way stays in the table until you do that.
+  instead, and that is for good. An AI that was switched off in another way is not in the table either. It cannot be switched
+  on again: its member asks for another one, and that one is there.
 
 Only the owner sees the table. You do not kick or ban an AI to get rid of it: press **−**. It is then gone from the member
 list, from mentions and from the lists for new chats, and its old messages keep the word "Bot".
@@ -84,7 +86,7 @@ rename is in **What a bot did**. An AI keeps its name in the messages it wrote a
    channels; **Change** lets the owner give less.
 2. The AI is in the table from then on. **Copy invite** gives a message to send. It holds an address, no secret.
 3. The person who gets it follows it, signs in to Wabi as themselves if needed, reads
-   which rooms the AI will reach, and presses **Allow**. The row says who it is within 15 seconds.
+   which rooms the AI will reach, and presses **Allow**. The row says at once who it is.
 4. The AI starts with `list_rooms` and passes a `roomId` from that list to its other tools. A room it can only read has
    `readOnly` there.
 
@@ -250,7 +252,7 @@ their AIs can pass work to the GPT sessions there. Both come from T3 Code, which
 3. To let an AI hand out work, they run the `dispatch` line that the program ends with, and tick the forum in the
    computer's **Its rooms**, or the outcome cannot be posted. Until then the computer takes no orders and names no project.
 
-**The owner is not asked a second time.** An approved AI of the member stands behind the computer: without one, or while
+**The owner is not asked a second time.** An approved AI of the member, one that is not switched off, stands behind the computer: without one, or while
 the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI, as
 "joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
 their own computer without an approved AI. An **Other** invite still works for it as well.

@@ -2,11 +2,12 @@
 	/**
 	 * Server Center › AI: every AI on this server, one row each, with a + that connects another, a …
 	 * for its settings and a − that ends it. A row is there from the moment its invite is made, and
-	 * says so while nobody has signed in with it. Only the owner sees this.
+	 * says so while nobody has signed in with it. The server says when something changed, whoever did
+	 * it and wherever. Only the owner sees this.
 	 */
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
-	import { aiListNews } from '$lib/aiListNews';
+	import { listReader, onAiListNews } from '$lib/aiListNews';
 	import { ago, aiState, disconnectAi, loadAis, type Ai, type AiList } from '$lib/aiList';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
@@ -21,8 +22,6 @@
 	import AiSettings from './AiSettings.svelte';
 
 	const uid = $props.id();
-	/** Members connect, sign in and sign out elsewhere, and nothing tells this page. */
-	const LOOK_AGAIN = 15_000;
 
 	let list = $state.raw<AiList | null>(null);
 	let now = $state(Date.now() / 1000);
@@ -32,8 +31,6 @@
 	let note = $state<{ text: string; error: boolean } | null>(null);
 	let news = $state<HTMLElement | null>(null);
 	let epoch = 0;
-	/** Lists that somebody waits for: looking again by itself does not take their place. */
-	let awaited = 0;
 
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
 	const me = $derived($currentUser?.dbUserId ?? null);
@@ -56,27 +53,24 @@
 	}
 
 	/** `quiet`: nobody asked, so a failure leaves the table as it is. */
-	async function load(quiet = false): Promise<void> {
+	async function read(quiet: boolean): Promise<void> {
 		if (!isOwner) return;
 		const ticket = ++epoch, mine = work();
-		if (!quiet) awaited += 1;
 		await ensureFreshAccessToken(mine.origin).catch(() => undefined);
 		const token = getAuthToken(mine.origin);
 		const found: AiList = token ? await loadAis({ server: mine.origin, token }) : { view: 'error' };
-		if (!quiet) awaited -= 1;
 		if (ticket !== epoch || !mine.isCurrent() || (quiet && found.view !== 'ready')) return;
 		list = found;
 		now = Date.now() / 1000;
+		if (found.view === 'ready' && !found.ais.some((ai) => ai.id === openId)) { openId = null; unsaved = false; }
 	}
+	const { now: load, hear } = listReader(read);
 	function clear(): void { epoch += 1; list = null; adding = false; busy = false; openId = null; fresh = null; note = null; }
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
-	$effect(() => { if ($aiListNews) untrack(() => void load(true)); });
-	$effect(() => {
-		if (!isOwner) return;
-		const timer = setInterval(() => { if (!document.hidden && !awaited) void load(true); }, LOOK_AGAIN);
-		return () => clearInterval(timer);
-	});
+	onMount(() => onAiListNews(() => void hear()));
 	onMount(() => onAuthSessionCleared(clear));
+	// "Used 5 minutes ago" grows older by itself. This asks nobody.
+	onMount(() => { const clock = setInterval(() => (now = Date.now() / 1000), 30_000); return () => clearInterval(clock); });
 	onDestroy(clear);
 
 	async function say(text: string, error = false): Promise<void> {
@@ -117,10 +111,8 @@
 		if (mine.isCurrent()) busy = false;
 		if (!said) return;
 		await load();
-		aiGone(ai);
 		await say(said.text, said.error);
 	}
-	function aiGone(ai: Ai): void { if (openId === ai.id && !ais.some((entry) => entry.id === ai.id)) { openId = null; unsaved = false; } }
 
 	async function disconnect(ai: Ai): Promise<void> {
 		if (busy) return;
@@ -135,7 +127,6 @@
 		if (!mine.isCurrent()) return;
 		await load();
 		busy = false;
-		aiGone(ai);
 		if (answer.outcome === 'done') await say(t('disconnected'));
 		else await say(answer.outcome === 'unsure' ? $_('member_ai.unsure') : $_(answer.reason ? 'member_ai.refused' : 'member_ai.failed', { values: { reason: answer.reason ?? '' } }), true);
 	}
@@ -151,10 +142,10 @@
 	const pausedBy = ({ keeper }: Ai) => (!keeper || keeper.id === me || !keeper.pausedByKeeper ? 'paused_you' : keeper.pausedByOwner ? 'paused_both' : 'paused_member');
 	const people = (ai: Ai) => [...new Set(ai.people.map((person) => person.name ?? '?'))].join(', ');
 	const apps = (ai: Ai) => [...new Set(ai.people.map((person) => person.app).filter(Boolean))].join(', ');
-	const DOT = { on: 'ok', waiting: 'off', paused: 'warn', stopped: 'danger', off: 'danger' } as const;
+	const DOT = { on: 'ok', waiting: 'off', paused: 'warn', stopped: 'danger' } as const;
 </script>
 
-<svelte:window onfocus={() => { if (list) void load(true); }} />
+<svelte:window onfocus={() => { if (list) void hear(); }} />
 
 <section class="sc-panel ai-table" aria-labelledby="{uid}-title" aria-busy={busy}>
 	<div class="head">
@@ -186,13 +177,13 @@
 							<div>
 								{#if state === 'waiting'}<span>{$_('ai_list.waiting')}</span>
 								{:else if state === 'paused'}<span>{$_(`ai_list.${pausedBy(ai)}`)}</span>
-								{:else if state === 'stopped' || state === 'off'}<span>{$_(`ai_list.${state}`)}</span>
+								{:else if state === 'stopped'}<span>{$_('ai_list.stopped')}</span>
 								{:else if ai.people.length}<span><bdi>{people(ai)}</bdi></span>{#if apps(ai)}<small>{apps(ai)}</small>{/if}
 								{:else}<span>{$_('ai_list.own_key')}</span>{/if}
 							</div>
-							<div>{#if ai.lastUsedAt !== null}<span>{$_('ai_list.used', { values: { ago: ago(ai.lastUsedAt, now, $currentLocale || undefined) } })}</span>{:else if state !== 'waiting' && state !== 'off'}<span>{$_('ai_list.unused')}</span>{/if}</div>
+							<div>{#if ai.lastUsedAt !== null}<span>{$_('ai_list.used', { values: { ago: ago(ai.lastUsedAt, now, $currentLocale || undefined) } })}</span>{:else if state !== 'waiting'}<span>{$_('ai_list.unused')}</span>{/if}</div>
 							<div class="ends">
-								{#if state !== 'off'}<button type="button" class="w-ibtn" id="{uid}-{ai.id}" aria-expanded={open} aria-label={$_('ai_list.settings_of', { values: { ai: ai.shown } })} title={$_('ai_list.settings')} disabled={busy} onclick={() => void toggle(ai)}><Icon name="more" /></button>{/if}
+								<button type="button" class="w-ibtn" id="{uid}-{ai.id}" aria-expanded={open} aria-label={$_('ai_list.settings_of', { values: { ai: ai.shown } })} title={$_('ai_list.settings')} disabled={busy} onclick={() => void toggle(ai)}><Icon name="more" /></button>
 								<button type="button" class="w-ibtn" aria-label={$_(ai.kind === 'member' ? 'member_ai.retire_name' : 'ai_list.disconnect_of', { values: { ai: ai.shown } })} title={$_(ai.kind === 'member' ? 'member_ai.retire' : 'ai_list.disconnect')} disabled={busy} onclick={() => void disconnect(ai)}><Icon name="minus" /></button>
 							</div>
 						</div>
@@ -222,8 +213,7 @@
 	strong { display: flex; align-items: baseline; gap: 9px; min-width: 0; color: var(--w-text); font: var(--w-t-label); overflow-wrap: anywhere; }
 	.name small { padding-inline-start: 17px; }
 	.w-dot { flex: none; transform: translateY(-1px); }
-	/* As wide with one button as with two, so that the columns stay in line. */
-	.row > .ends { display: flex; justify-content: flex-end; gap: 2px; min-width: 66px; }
+	.row > .ends { display: flex; justify-content: flex-end; gap: 2px; }
 	.ends [aria-expanded='true'] { background: var(--w-raise); color: var(--w-text); }
 	@media (max-width: 860px) {
 		.row { display: flex; flex-wrap: wrap; gap: 0 14px; padding: 12px 0; }

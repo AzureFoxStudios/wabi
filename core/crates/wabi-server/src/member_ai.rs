@@ -117,15 +117,21 @@ pub enum ComputerPlace {
     NeedsApproval,
 }
 
+/// Approved, and not one of those whose key is off. Such an AI is in no table of the owner's any
+/// more, so nothing may rest on it.
+fn stands(request: &Request, off: &HashSet<u64>) -> bool {
+    request.status == Status::Approved && request.bot_user_id.is_some_and(|bot| !off.contains(&bot))
+}
+
 /// One computer each. An approval of the owner stands behind it: an AI that the member keeps
-/// and the owner did not pause, approved after any earlier computer was retired.
-fn computer_place(requests: &[Request], member: u64, is_owner: bool) -> ComputerPlace {
+/// and the owner did not pause or switch off, approved after any earlier computer was retired.
+fn computer_place(requests: &[Request], member: u64, is_owner: bool, off: &HashSet<u64>) -> ComputerPlace {
     let own = || requests.iter().filter(move |request| request.member_user_id == member);
     if let Some(bot) = own().find(|request| request.is_computer() && request.status == Status::Approved).and_then(|request| request.bot_user_id) {
         return ComputerPlace::Has(bot);
     }
     let ended = own().filter(|request| request.is_computer()).filter_map(|request| request.retired_at).max().unwrap_or(0);
-    let approved = own().any(|request| !request.is_computer() && request.status == Status::Approved && !request.paused_by_owner && request.decided_at.unwrap_or(0) > ended);
+    let approved = own().any(|request| !request.is_computer() && stands(request, off) && !request.paused_by_owner && request.decided_at.unwrap_or(0) > ended);
     if is_owner || approved { ComputerPlace::MayAdd } else { ComputerPlace::NeedsApproval }
 }
 
@@ -278,7 +284,9 @@ impl MemberAis {
         if damaged && !self.damaged.load(Ordering::Acquire) {
             tracing::error!(file = FILE, "cannot be read any more; the AIs of members are refused until it is repaired");
         }
-        self.damaged.store(damaged, Ordering::Release);
+        if self.damaged.swap(damaged, Ordering::AcqRel) != damaged || *seen != now {
+            crate::ai_news::changed();
+        }
         *seen = now;
         if !damaged {
             self.save_held();
@@ -306,6 +314,7 @@ impl MemberAis {
     /// The owner pauses an AI while the file cannot be read.
     pub fn hold(&self, bot: u64) {
         locked(&self.held).insert(bot);
+        crate::ai_news::changed();
     }
 
     /// This account was made a moment ago, so a line that names it comes from another
@@ -353,13 +362,15 @@ impl MemberAis {
         if self.damaged.load(Ordering::Acquire) {
             return Err(SidecarError::Unreadable("it was damaged or taken away".into()));
         }
-        self.store.update(|requests| {
+        let saved = self.store.update(|requests| {
             let mut next = requests.0.clone();
             let answer = change(&mut next);
             // Never write what could not be read again.
             *requests = Requests::try_from(Stored { requests: next }).map_err(SidecarError::NotSaved)?;
             Ok(answer)
-        })?
+        });
+        crate::ai_news::changed();
+        saved?
     }
 
     pub fn ask(&self, member: u64, username: &str, note: &str) -> Changed<String> {
@@ -388,14 +399,15 @@ impl MemberAis {
         })
     }
 
-    pub fn computer_place(&self, member: u64, is_owner: bool) -> std::result::Result<ComputerPlace, Unknown> {
-        Ok(computer_place(&self.all()?, member, is_owner))
+    /// `off`: the bots whose key is switched off, here and below.
+    pub fn computer_place(&self, member: u64, is_owner: bool, off: &HashSet<u64>) -> std::result::Result<ComputerPlace, Unknown> {
+        Ok(computer_place(&self.all()?, member, is_owner, off))
     }
 
     /// The account of the member's computer, made a moment ago. The rule is asked once more here.
-    pub fn add_computer(&self, member: u64, username: &str, bot: u64, is_owner: bool) -> Changed<()> {
+    pub fn add_computer(&self, member: u64, username: &str, bot: u64, is_owner: bool, off: &HashSet<u64>) -> Changed<()> {
         self.change(|requests| {
-            if computer_place(requests, member, is_owner) != ComputerPlace::MayAdd {
+            if computer_place(requests, member, is_owner, off) != ComputerPlace::MayAdd {
                 return Err(Refused::Decided);
             }
             requests.push(Request {
@@ -419,11 +431,11 @@ impl MemberAis {
     }
 
     /// The computer that has no approval behind it any more, when the owner retires `bot`.
-    pub fn computer_ending_with(&self, bot: u64) -> Option<u64> {
+    pub fn computer_ending_with(&self, bot: u64, off: &HashSet<u64>) -> Option<u64> {
         let requests = self.all().ok()?;
         let member = requests.iter().find(|request| request.bot_user_id == Some(bot) && !request.is_computer())?.member_user_id;
         let kept = |computer: bool| requests.iter().find(|request| {
-            request.member_user_id == member && request.is_computer() == computer && request.status == Status::Approved && request.bot_user_id != Some(bot)
+            request.member_user_id == member && request.is_computer() == computer && stands(request, off) && request.bot_user_id != Some(bot)
         });
         if kept(false).is_some() { None } else { kept(true)?.bot_user_id }
     }

@@ -5769,7 +5769,7 @@
     "done_resume": "Quitaste tu pausa de {ai}.",
     "done_retire": "{ai} está retirada y fuera de todos los canales de la comunidad.",
     "pause_unsaved": "{ai} está en pausa, pero la pausa no se pudo guardar porque bot_requests.json no se puede leer. Si el servidor se reinicia antes de repararlo, vuelve a pausarla.",
-    "retire_unsaved": "{ai} está desactivada y fuera de todas las salas de la comunidad, pero aún no figura como retirada, porque bot_requests.json no se puede leer. Retírala otra vez después de repararlo.",
+    "retire_unsaved": "{ai} está desactivada y fuera de todas las salas de la comunidad. Su miembro la ve como desactivada, no como retirada, porque bot_requests.json no se puede leer.",
     "refused": "No se cambió nada. El servidor dice: {reason}",
     "failed": "El servidor lo rechazó. Mira la lista antes de volver a intentarlo.",
     "not_sent": "No se pudo comprobar tu contraseña. No se cambió nada.",
@@ -9510,7 +9510,6 @@
     "paused_member": "En pausa por su miembro",
     "paused_both": "En pausa por ti y por su miembro",
     "stopped": "Detenida: su persona está vetada o ya no está",
-    "off": "Desactivada. Pulsa − para terminar.",
     "own_key": "Clave propia",
     "used": "Usada {ago}",
     "unused": "Sin usar desde el último reinicio",
@@ -9718,8 +9717,7 @@
     "invite_other": "Conecta tu aplicación de IA a nuestro servidor de Wabi. En sus ajustes de MCP, añade un servidor con esta dirección:",
     "not_added": "La invitación está lista, pero estos canales no se guardaron:",
     "rooms_not_sent": "La invitación está lista, pero sus canales no se guardaron. Elígelos abajo.",
-    "human_left_out": "Los espacios humanos quedaron fuera. Ninguna IA puede entrar ahí.",
-    "shared": "Todos los que usan una invitación así escriben con el mismo nombre, y nadie ve de quién es la IA. Para una IA con nombre propio, cada persona va a Ajustes › Mi IA."
+    "human_left_out": "Los espacios humanos quedaron fuera. Ninguna IA puede entrar ahí."
   },
   "guest_closing": {
     "title": "Este servidor deja de admitir invitados. Tu sesión se cerrará a las {time}.",

@@ -149,7 +149,7 @@ try {
 	await mine.getByLabel('Its name').fill('wren_fixture');
 	await mine.getByRole('button', { name: 'Send the request' }).click();
 	await mine.getByRole('heading', { name: 'Waiting for the owner' }).waitFor();
-	await panel.getByRole('button', { name: 'Check again' }).click();
+	// It is on the owner's page by itself.
 	await panel.getByRole('button', { name: 'Approve wren_fixture' }).click();
 	await question.locator('input[type="password"]').fill(app.password);
 	await ownerPage.keyboard.press('Enter');
@@ -305,7 +305,6 @@ try {
 	await computer.getByText(/^Program on my computer: connected since /).waitFor();
 	await mine.getByText('62% left').waitFor({ timeout: 40_000 });
 	await everywhere(page, '6-computer');
-	await panel.getByRole('button', { name: 'Check again' }).click();
 	// The owner's table has it at once, as a computer and not as one more AI.
 	const table = ownerPage.locator('.ai-table');
 	await table.getByText('hana_fixture’s computer', { exact: true }).waitFor();

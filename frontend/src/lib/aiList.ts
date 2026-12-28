@@ -19,8 +19,6 @@ export type Ai = {
 	kind: AiKind;
 	/** The account of a member's own computer: it passes work on and is no AI. */
 	computer: boolean;
-	/** A member's AI that is off for good and not retired yet. Others that are off are not listed. */
-	switchedOff: boolean;
 	project: { id: string; name: string } | null;
 	keeper: AiKeeper | null;
 	/** One for `server` and `project`; a member's own AI can have several. */
@@ -50,7 +48,7 @@ export function readAis(body: unknown): Ai[] | null {
 		if (typeof row.botUserId !== 'number' || !text(row.name) || !KINDS.includes(String(row.kind))) return null;
 		const keeper = fields(row.keeper), project = fields(row.project);
 		ais.push({
-			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind, computer: row.computer === true, switchedOff: row.switchedOff === true,
+			id: row.botUserId, name: String(row.name), shown: revealHidden(String(row.name)), firstName: text(row.firstName), kind: row.kind as AiKind, computer: row.computer === true,
 			project: text(project.id) ? { id: String(project.id), name: text(project.name) ?? String(project.id) } : null,
 			keeper: typeof keeper.id === 'number' ? {
 				id: keeper.id, name: text(keeper.name) && revealHidden(String(keeper.name)),
@@ -65,10 +63,9 @@ export function readAis(body: unknown): Ai[] | null {
 	return ais.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 }
 
-export type AiState = 'on' | 'waiting' | 'paused' | 'stopped' | 'off';
+export type AiState = 'on' | 'waiting' | 'paused' | 'stopped';
 /** `waiting`: it has an address, and no app is signed in with it. */
 export function aiState(ai: Ai): AiState {
-	if (ai.switchedOff) return 'off';
 	if (ai.keeper && !ai.keeper.inGoodStanding) return 'stopped';
 	if (ai.keeper?.pausedByKeeper || ai.keeper?.pausedByOwner) return 'paused';
 	return ai.kind !== 'key' && !ai.people.length ? 'waiting' : 'on';
@@ -97,7 +94,7 @@ const headers = (place: Place) => ({ Authorization: `Bearer ${place.token}`, 'Co
 
 export async function loadAis(place: Place): Promise<AiList> {
 	try {
-		const response = await (place.fetch ?? fetch)(`${place.server}/api/bot/ais`, { headers: headers(place) });
+		const response = await (place.fetch ?? fetch)(`${place.server}/api/bot/ais`, { headers: headers(place), signal: AbortSignal.timeout(30_000) });
 		const body = await response.json().catch(() => null);
 		if (response.ok) {
 			const ais = readAis(body);

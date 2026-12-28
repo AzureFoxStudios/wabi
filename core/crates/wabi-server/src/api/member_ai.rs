@@ -393,7 +393,7 @@ async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which):
         };
         // The member's computer was let in on the word for their AIs. It ends with the last
         // of them, and first: if it cannot, the owner can try again.
-        let computer = if known { state.member_ais.computer_ending_with(bot) } else { None };
+        let computer = if known { state.member_ais.computer_ending_with(bot, &state.bot_registry.switched_off_now()) } else { None };
         let mut rooms = Vec::new();
         if let Some(computer) = computer {
             rooms.extend(end(&state, computer, true).await?.into_iter().map(|room| (computer, room)));

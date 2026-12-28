@@ -56,7 +56,6 @@ describe('how an AI stands', () => {
 		expect(theirs({ pausedByOwner: true }, [])).toBe('paused');
 		expect(theirs({ pausedByKeeper: true })).toBe('paused');
 		expect(theirs({ pausedByOwner: true, inGoodStanding: false })).toBe('stopped');
-		expect(aiState(one({ kind: 'member', keeper: { ...keeper, pausedByOwner: true, inGoodStanding: false }, people: [], switchedOff: true }))).toBe('off');
 	});
 
 	test('"used" is told in the words of the app’s language, and never in the future', () => {

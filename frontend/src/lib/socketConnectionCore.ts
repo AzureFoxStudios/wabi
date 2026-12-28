@@ -3,6 +3,7 @@
  * SocketManager class: Socket connection lifecycle and state management
  */
 
+import { aiListChanged } from './aiListNews';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { landingRoom } from './channelTypes';
@@ -798,6 +799,7 @@ export class SocketManager {
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
+			aiListChanged();
 			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
 			const nextChannels = offered.filter(channel => channel.type !== 'group' || (realm && groupMembership.apply(channel, realm)));
 			if (realm) {
@@ -1542,6 +1544,8 @@ export class SocketManager {
 			users.update((current) => current.map(named));
 			serverMembers.update((current) => current.map(named));
 		});
+		// To the owner: the table of AIs in Server Center reads differently now.
+		on('ai-list-changed', aiListChanged);
 
 		// To guests: who they started or stopped sharing a room with, and bare names. To everybody: an AI that was connected.
 		on('members-visible', (payload: unknown) => {

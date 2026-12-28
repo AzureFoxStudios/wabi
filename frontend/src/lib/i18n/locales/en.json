@@ -5769,7 +5769,7 @@
     "done_resume": "Your pause of {ai} is lifted.",
     "done_retire": "{ai} is retired and out of every community channel.",
     "pause_unsaved": "{ai} is paused, but the pause could not be saved because bot_requests.json cannot be read. If the server restarts before the repair, pause it again.",
-    "retire_unsaved": "{ai} is switched off and out of every community room, but not marked as retired yet, because bot_requests.json cannot be read. Retire it again after the repair.",
+    "retire_unsaved": "{ai} is switched off and out of every community room. Its member sees it as switched off, not as retired, because bot_requests.json cannot be read.",
     "refused": "Nothing was changed. The server says: {reason}",
     "failed": "The server refused. Look at the list before you try again.",
     "not_sent": "Your password could not be checked. Nothing was changed.",
@@ -9510,7 +9510,6 @@
     "paused_member": "Paused by its member",
     "paused_both": "Paused by you and by its member",
     "stopped": "Stopped: its person is banned or gone",
-    "off": "Switched off. Press − to finish.",
     "own_key": "Own key",
     "used": "Used {ago}",
     "unused": "Not used since the last restart",
@@ -9718,8 +9717,7 @@
     "invite_other": "Connect your AI app to our Wabi server. In its MCP settings, add a server with this address:",
     "not_added": "The invite is ready, but these channels were not saved:",
     "rooms_not_sent": "The invite is ready, but its channels were not saved. Choose them below.",
-    "human_left_out": "Human spaces were left out. No AI may enter those.",
-    "shared": "Everyone who uses such an invite writes under one and the same name, and nobody sees whose AI it is. For an AI with a name of its own, each person goes to Settings › My AI instead."
+    "human_left_out": "Human spaces were left out. No AI may enter those."
   },
   "guest_closing": {
     "title": "This server is closing to guests. You will be signed out at {time}.",

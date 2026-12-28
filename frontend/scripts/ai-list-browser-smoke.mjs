@@ -86,9 +86,15 @@ async function choose(name, right) {
 	await table.getByRole('button', { name: new RegExp(`^${name}: `) }).click();
 	await page.getByRole('menuitemradio', { name: right }).click();
 }
-/** It does so by itself every 15 seconds. */
+/** A member asks for an AI elsewhere: the server says that something changed, and the table reads itself again. */
 async function tableReadAgain() {
-	await page.waitForResponse((response) => response.url().endsWith('/bot/ais'), { timeout: 20_000 });
+	const read = page.waitForResponse((response) => response.url().endsWith('/bot/ais'), { timeout: 5_000 });
+	const { requestId } = await api('/api/bot/member-ai/request', member.accessToken, { username: 'passer-by' });
+	await read;
+	// The list of who asks is on the same page and heard it too.
+	await page.getByRole('button', { name: 'Approve passer-by' }).waitFor({ timeout: 5_000 });
+	await api('/api/bot/member-ai/withdraw', member.accessToken, { requestId });
+	await page.getByRole('button', { name: 'Approve passer-by' }).waitFor({ state: 'detached', timeout: 5_000 });
 	await page.waitForTimeout(300);
 }
 const answered = async (press, words) => { await press(); await question.waitFor(); if (words) await question.getByText(words).first().waitFor(); };
@@ -145,7 +151,7 @@ try {
 	// ---- It turns by itself ----------------------------------------------------------------------
 	const claude = await connect(url, 'neighbour');
 	assert((await claude.tool('list_rooms')).items.length >= 7);
-	await row('claude').getByText('neighbour').first().waitFor({ timeout: 25_000 });
+	await row('claude').getByText('neighbour').first().waitFor({ timeout: 5_000 });
 	await row('claude').getByText('Used this minute').waitFor();
 	assert.equal(await row('claude').getByText('Nobody is signed in').count(), 0);
 	ok('the row turns to connected by itself, with who signed in and when it was used');

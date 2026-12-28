@@ -596,6 +596,7 @@ impl AiConnections {
                 used.retain(|u| sessions.iter().any(|s| s.connection_id == u.connection_id && s.refresh_hash == u.refresh_hash));
                 persist(&path, &candidate, &healthy)?;
                 *guard = candidate;
+                crate::ai_news::changed();
                 Ok(result)
             })
             .await

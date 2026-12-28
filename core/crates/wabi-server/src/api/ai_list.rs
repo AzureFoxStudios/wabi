@@ -1,10 +1,12 @@
 //! The server's AIs as the owner sees them, in one table (Server Center › AI), and what
 //! the owner changes there: what an AI may do in a room, its name, and that it is gone.
 //!
-//! - GET  /api/bot/ais             every AI that is not disconnected
+//! - GET  /api/bot/ais             every AI that is not disconnected or switched off
 //! - POST /api/bot/ais/rights      {botUserId, channelId, rights}, see `Rights`
 //! - POST /api/bot/ais/name        {botUserId, name}
 //! - POST /api/bot/ais/disconnect  {botUserId}; a member's AI is retired instead
+//!
+//! `ai_news.rs` tells the owner's window when the first one reads differently.
 //!
 //! Nothing here is stored in a place of its own. That an AI may only read in a room is a
 //! mute, the record that already stops every write path and that an older server knows.
@@ -105,6 +107,7 @@ pub(super) async fn give_rights(state: &Arc<AppState>, actor: i64, bot: u64, cha
     let muted = can_be_read_only(channel.channel_kind) && state.wdb.is_user_muted(room, bot).await?;
     if rights == Rights::Read && !announcements && !muted {
         state.wdb.mute_user(room, actor as u64, bot, i64::MAX).await?;
+        crate::ai_news::changed();
     }
     let unprompted = |allow| async move {
         state.bot_policy.set_unprompted(bot, room, allow).await.map_err(|error| AppError::Internal(format!("bot post policy: {error}")))
@@ -115,6 +118,7 @@ pub(super) async fn give_rights(state: &Arc<AppState>, actor: i64, bot: u64, cha
     }
     if muted && rights > Rights::Read {
         state.wdb.unmute_user(room, actor as u64, bot).await?;
+        crate::ai_news::changed();
     }
     if !is_member(state, bot as i64, room).await? {
         state.wdb.add_channel_member(room, bot, MemberRole::Member).await?;
@@ -208,10 +212,9 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
     let off = state.bot_registry.switched_off_now();
     let mut ais = vec![];
     for bot in state.bot_registry.ids() {
-        let off = off.contains(&bot);
-        // One that is off is gone. Only a member's that was not retired stays, or the owner
-        // could never finish that.
-        if off && !matches!(state.member_ais.of(bot), Ok(Some(ai)) if !ai.retired) {
+        // One that is off is gone, also a member's: it works no more, and its member asks for
+        // another one.
+        if off.contains(&bot) {
             continue;
         }
         let Some(user) = state.wdb.get_user(bot).await? else { continue };
@@ -222,9 +225,7 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
         let key = state.bot_registry.fingerprint(bot).await;
         let own: Vec<_> = connections.remove(&bot).unwrap_or_default().into_iter()
             .filter(|(connection, _)| Some(&connection.bot_key) == key.as_ref()).collect();
-        let mut row = row(&state, &user, own).await?;
-        row["switchedOff"] = json!(off);
-        ais.push(row);
+        ais.push(row(&state, &user, own).await?);
     }
     Ok(Json(json!({ "ais": ais })))
 }

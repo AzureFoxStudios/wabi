@@ -71,7 +71,8 @@ pub(super) async fn computer(State(state): State<Arc<AppState>>, auth: AuthUser,
         let _deciding = state.member_ais.deciding.lock().await;
         state.member_ais.refresh();
         let (member, is_owner) = (actor as u64, state.is_owner(actor).await);
-        match state.member_ais.computer_place(member, is_owner).map_err(|_| unreadable())? {
+        let off = state.bot_registry.switched_off_now();
+        match state.member_ais.computer_place(member, is_owner, &off).map_err(|_| unreadable())? {
             ComputerPlace::Has(bot) => return Ok((bot, false)),
             ComputerPlace::NeedsApproval => return Err(AppError::Forbidden(NEEDS_APPROVAL.into())),
             ComputerPlace::MayAdd => {}
@@ -82,7 +83,7 @@ pub(super) async fn computer(State(state): State<Arc<AppState>>, auth: AuthUser,
         state.member_ais.forget_reused(bot);
         // The key is dropped here, unseen.
         super::bots::first_key(&state, bot).await?;
-        let saved = state.member_ais.add_computer(member, &name, bot, is_owner);
+        let saved = state.member_ais.add_computer(member, &name, bot, is_owner, &off);
         if !matches!(saved, Ok(Ok(()))) {
             if let Err(error) = state.bot_registry.disable(bot).await {
                 tracing::error!(%error, bot, "the account of a computer that was not saved could not be switched off");

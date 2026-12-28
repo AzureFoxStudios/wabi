@@ -78,7 +78,6 @@
 		<summary>{picked === null ? $_('ai_list.all_rooms', { values: { count: offered.length } }) : $_('ai_list.some_rooms', { values: { count: wanted.length, all: offered.length } })} <span>{$_('ai_list.change')}</span></summary>
 		<BotRoomList rooms={offered} {choices} onchoose={(next) => (picked = next)} label={$_('ai_list.rooms')} isNew disabled={busy} />
 	</details>
-	<p>{$_('server_ai.shared')}</p>
 	<p>{$_('ai_list.limits')}</p>
 	<label class="field"><span>{$_('pai.password')}</span><input class="w-field" type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
 	{#if error}<p class="problem" role="alert">{error}</p>{/if}

@@ -32,6 +32,8 @@ pub(crate) fn current() -> u64 {
 /// Call it once the change can be read, or while readers still wait for it.
 pub(crate) fn changed() {
     REVISION.fetch_add(1, Ordering::SeqCst);
+    // Accounts, bot keys, bans and who is in which room are in the table of AIs too.
+    crate::ai_news::changed();
 }
 
 /// Changes that are being stored: somebody may read them a moment before
