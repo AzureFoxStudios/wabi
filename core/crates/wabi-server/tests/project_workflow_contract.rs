@@ -6,6 +6,7 @@ mod guardrail_world;
 use axum::http::Method;
 use guardrail_world::{world, World};
 use serde_json::{json, Value};
+use wabidb::engine::wabi_store::WabiStore;
 
 async fn card(w: &World, who: &str, title: &str, more: Value) -> String {
     let mut body = json!({"operationId": uuid::Uuid::new_v4(), "title": title, "status": "todo", "priority": "medium"});
@@ -427,9 +428,68 @@ async fn what_people_wrote_while_the_room_was_theirs_alone_stays_hidden_from_an_
     let (all, listed) = (briefing(&w, &bot.key, 0).await, decisions(&w, &bot.key).await);
     let (_, reviews) = w.call(Method::GET, &format!("/projects/{}/reviews", w.project), &bot.key, Value::Null).await;
     let seen = format!("{all}{}{reviews}{}", json!(listed), workroom(&w, &bot.key).await);
+    assert_eq!(find(&w, &bot.key, "q=before").await["total"], 0);
+    assert!(find(&w, &hana, "q=before").await["total"].as_u64().unwrap() >= 4);
     assert_eq!(say(&w, &bot.key, &plan, "comment", "Hello").await.0, 404);
     assert_eq!(answer(&w, &bot.key, &gift, "accept").await.0, 404);
     assert!(seen.contains("AFTER") && !seen.contains("BEFORE"), "{seen}");
     assert_eq!(decisions(&w, &hana).await.len(), 2);
     assert_eq!(briefing(&w, &hana, 0).await["threads"]["total"], 1);
+}
+
+async fn find(w: &World, who: &str, query: &str) -> Value {
+    let (status, all) = w.call(Method::GET, &format!("/projects/{}/search?{query}", w.project), who, Value::Null).await;
+    assert_eq!(status, 200, "{all}");
+    all
+}
+
+#[tokio::test]
+async fn a_search_finds_every_kind_and_nothing_of_a_closed_room() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let sheds = |room: &str| {
+        let (w, room, who) = (&w, room.to_owned(), &hana);
+        async move {
+            let task = json!({"operationId": uuid::Uuid::new_v4(), "title": "Paint the shed", "notes": "Two coats of Teal", "status": "todo", "priority": "medium"});
+            assert_eq!(w.call(Method::POST, &format!("/projects/{room}/tasks"), who, task).await.0, 200);
+            let made = json!({"operationId": uuid::Uuid::new_v4(), "question": "Colour of the shed?", "answer": "Teal", "approve": true});
+            assert_eq!(w.call(Method::POST, &format!("/projects/{room}/decisions"), who, made).await.0, 200);
+            assert_eq!(w.call(Method::POST, &format!("/wiki/{room}/pages"), who, json!({"title": "Paints", "body": "Teal for the shed, white inside"})).await.0, 200);
+            assert_eq!(w.call(Method::POST, &format!("/forum/{room}/threads"), who, json!({"title": "Shed", "body": "I like teal"})).await.0, 200);
+            for text in ["The teal shed looks good", "wabi-e2ee-v1:teal shed"] {
+                w.state.wdb.send_message(&room, w.hana, text, false, &[]).await.unwrap();
+            }
+        }
+    };
+    sheds(&w.project).await;
+    sheds(&w.other).await;
+    ask_review(&w, &hana, json!({"title": "Shed in teal"})).await;
+
+    let all = find(&w, &hana, "q=TEAL%20shed").await;
+    let kinds = |all: &Value| {
+        let mut kinds: Vec<_> = all["items"].as_array().unwrap().iter().map(|hit| hit["kind"].as_str().unwrap().to_owned()).collect();
+        kinds.sort();
+        kinds
+    };
+    assert_eq!(kinds(&all), ["card", "decision", "message", "page", "post", "review"], "{all}");
+    assert_eq!((&all["olderMessagesNotRead"], &all["roomsSearched"]), (&json!(false), &json!(1)));
+    let decision = all["items"].as_array().unwrap().iter().find(|hit| hit["kind"] == "decision").unwrap();
+    assert_eq!((&decision["state"], &decision["snippet"]), (&json!("approved"), &json!("Teal")));
+    assert_eq!(kinds(&find(&w, &hana, "q=teal&kind=page").await), ["page"]);
+    assert_eq!(find(&w, &hana, "q=teal%20submarine").await["total"], 0);
+    assert_eq!(find(&w, &hana, "q=teal&untilMicros=5").await["total"], 0);
+    assert_eq!(find(&w, &bot.key, "q=teal%20shed").await["total"], all["total"]);
+
+    // Everywhere is where this person is, and an AI does not get it.
+    assert_eq!(find(&w, &hana, "q=teal%20shed&everywhere=true").await["roomsSearched"], 2);
+    let for_milo = find(&w, &milo, "q=teal%20shed&everywhere=true").await;
+    assert!(!for_milo.to_string().contains(&w.other), "{for_milo}");
+    let path = |room: &str, query: &str| format!("/projects/{room}/search?{query}");
+    assert_eq!(w.call(Method::GET, &path(&w.project, "q=teal&everywhere=true"), &bot.key, Value::Null).await.0, 403);
+    assert_ne!(w.call(Method::GET, &path(&w.other, "q=teal"), &milo, Value::Null).await.0, 200);
+    assert_ne!(w.call(Method::GET, &path(&w.other, "q=teal"), &bot.key, Value::Null).await.0, 200);
+    for bad in ["q=", "q=a", "q=teal&kind=secret"] {
+        assert_eq!(w.call(Method::GET, &path(&w.project, bad), &hana, Value::Null).await.0, 400, "{bad}");
+    }
 }
