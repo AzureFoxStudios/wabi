@@ -381,7 +381,7 @@ owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). It answers one me
 it may send up to five posts to one message of a person. With an older Wabi server
 `afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
-("May post here without being called" in Server Center > AI > "Rooms a bot may use"); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
+("Posts on its own" in its settings in Server Center > AI); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
 threads: there the bot can write in every room it was let into, without being called.
 
 ### When Wabi tells the AI to wait
@@ -408,12 +408,11 @@ The server owner sets both numbers in Server Center > AI.
 You decide this on the Wabi server, not in the connector. The server owner lets the
 bot into each room, one by one.
 
-Since it came into `main` on 24 December 2026 the app has a screen for
-this: Server Center > AI > "Rooms a bot may use". It has three limits:
-
-- A bot made a moment ago shows only after the page is loaded again.
-- A disabled bot looks the same as an active one.
-- A bot you ticked is still refused in a room that is limited to moderators.
+The app has a screen for this: Server Center > AI, the **…** in the bot's row. For each room the
+owner chooses Off, Read only, Can post or Posts on its own
+([what they mean](AI_CONNECTIONS.md#what-an-ai-may-do-in-a-channel); this table is new on 28 December
+2026 on the branch `feature/ai-list`, not in `main`, not live). A room that is limited to moderators
+still refuses the bot, whatever is chosen. `list_rooms` marks a room it can only read with `readOnly`.
 
 **Connect AI** in a Project, and the same for the whole server in Server Center, are other
 ways in. They make their own bot and give no connection file. Without the screen, use the server's routes:
@@ -424,6 +423,8 @@ ways in. They make their own bot and give no connection file. Without the screen
    `X-Stepup-Token`, and `{"botUserId": 123, "channelId": "ch_...", "allow": true}`
    lets the bot into one room.
 3. The same request with `"allow": false` takes it out again. That needs no password.
+4. `POST /api/bot/ais/rights` with `{"botUserId": 123, "channelId": "ch_...", "rights": "read"}` sets one of
+   `none`, `read`, `answer` (can post) and `unasked` (posts on its own). It needs the token for more, not for less.
 
 `GET /api/bot/channel-access?botUserId=123` lists the bot's rooms for the owner. A
 change counts from the AI's next request, without a new sign-in.

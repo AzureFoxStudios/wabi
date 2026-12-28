@@ -498,8 +498,8 @@ answer one that is still under 15 minutes old once more.
 So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
 The owner can allow unprompted posts (e.g. scheduled summaries, a news feed) per bot and
-granted channel, with the switch "May post here without being called" in Server Center › AI › "Rooms a bot may use"
-(since 25 December 2026, live since 26 December) or with `POST /api/bot/unprompted`. It asks for no password, only the owner has it, and it does not exist for DMs and groups. Such a post needs no
+granted channel, with "Posts on its own" in the bot's row in Server Center › AI, which asks for their password
+(`POST /api/bot/ais/rights`), or with `POST /api/bot/unprompted`, which asks for none. Only the owner has either, and it does not exist for DMs and groups. Such a post needs no
 `replyTo`; if it has one, it must still name a message of that channel that is
 not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
@@ -753,7 +753,9 @@ switch and not part of it.
 works only while that member keeps access to the Project; or it is for the whole server
 (live since 22 December 2026, in `main` since 24 December). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
-may the member write there now. The AI gets the overlap. Any other room, private chats and
+may the member write there now. The AI gets the overlap. In a room the owner set to "Read only" for the AI, every write is refused,
+whoever is signed in (28 December 2026, branch `feature/ai-list`, not live): it is a mute of the bot's account, checked on
+the same path as a person's, and a restart keeps it (`tests/ai_list_contract.rs`). Any other room, private chats and
 human spaces included, answers like one that does not exist.
 
 The one exception to that is the private chat of the AI with the member it works for
@@ -1212,7 +1214,7 @@ foreign, plain, revoked or older step-up answers 401 and changes nothing.
 The step-up is checked under the same revocation reader as the owner, so a
 sign-out either lands first and refuses or waits for that one operation.
 Removing a grant (`allow: false`), `/api/bot/disable`, `/api/bot/unprompted`
-and the read routes need no step-up. The web client's AI connection screen
+and the read routes need no step-up. `POST /api/bot/ais/rights` needs one for more rights than the AI has in that room. The web client's AI connection screen
 asks for the owner's password beside the consent box, mints a step-up just
 before create and sends it on create and project-access only (not on revoke);
 a refused password creates nothing. It renews the sign-in before it asks for
@@ -1220,9 +1222,9 @@ the step-up, and only a 401 from `/api/auth/stepup` on a fresh sign-in is
 shown as a wrong password; any other 401 asks the owner to sign in again. If
 project-access is refused after create, the new bot is disabled again.
 Checked against fixture HTTP in a headful browser smoke, not against a real
-server. Server Center > AI > "Rooms a bot may use" asks once per save, and
-only when a room is being added: one step-up serves every `allow: true` request
-of that save (`frontend/src/lib/botRoomAccess.ts`), removals go first and carry
+server. The settings of an AI in Server Center > AI ask once per save, and
+only when it is given more somewhere: one step-up serves every such request
+of that save (`frontend/src/lib/botRoomAccess.ts`), what is taken away goes first and carries
 none, and the screen then shows what the server lists, not what was sent.
 
 > Note: other live socketio destructive actions (channel delete / ban via
@@ -1447,6 +1449,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| GET | `/api/bot/ais` | owner; everybody else 403 | every AI that is not disconnected: whose, who is signed in, how many rooms. No key, no room names, private chats not counted |
+| POST | `/api/bot/ais/rights` | owner; **step-up** (minted within 120 s) only for more than it has | `none`, `read`, `answer` or `unasked` in one community room; DMs and groups refused, a member's AI is never picked for an Announcement channel |
+| POST | `/api/bot/ais/name`, `/api/bot/ais/disconnect` | owner | no step-up; a name that belongs to somebody, or to a disconnected AI, is refused; a member's own AI is retired instead of disconnected |
 | GET/POST | `/api/bot/keys-after-handover`, `/api/bot/keys-after-handover/known` | owner | bots whose key a former owner may still have; "I know" ends the notice and changes no key |
 | POST | `/api/bot/sponsor`, `/api/bot/sponsors/reset` | owner | who pays for a bot, and starting again after a damaged file; no step-up |
 | POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
