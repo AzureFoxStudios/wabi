@@ -502,9 +502,17 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 
 ### 7.27 Task card and lane
 - **Lane:** no fill, no outline, no full-height rules. Head 44px: drawn status glyph 14px (dashed ring Idea; ring To do; half-filled ring In progress in `--w-accent`; check in circle Done in `--w-ok`), name `--w-t-label` 13px `--w-mute`, mono count, an always-visible 28px quiet `+` (`aria-label="Add task to To do"`), ⋯; a hairline under the head. Lanes hug their cards; the lane ends with a quiet 32px "Add task" row.
-- **Card:** `--w-lift`, hairline, `--radius-md`, `--w-shadow-1`, padding 12 14, gap 6. Title `--w-t-label`; description `--w-t-small` `--w-mute` 2-line clamp; meta row (`--w-t-mono` `--w-faint`): due (calendar glyph + "Wed 23"; overdue `--w-danger` "Overdue · Mon 21"), priority mark + word only for High/Urgent (`--w-warn` / `--w-danger` dot), checklist "5/8" + 64×2 progress bar (`--w-accent` on `--w-line`), assignee avatar 20 last. No left stripes, no per-card project chip unless the board spans several projects, no "2d".
-- **Done card:** transparent fill, dashed `--w-line` edge, title `--w-mute` 400 with the done date ("Done · Sat 19").
+- **Card:** `--w-lift`, hairline, `--radius-md`, `--w-shadow-1`, padding 12 14, gap 8. Read from the top, in this order:
+  1. Title `--w-t-label` at 15px.
+  2. What stands in the way, one line each: a dot, the word in `--w-text` 500, the reason in `--w-t-small` `--w-mute`, at most three lines. "Blocked" has a `--w-danger` dot, "Needs a decision" a `--w-accent` dot and the day an answer is needed by. `lib/business/cardFace.ts` makes the list; another kind of obstacle is one more entry in it.
+  3. Description `--w-t-small` `--w-mute`, 2-line clamp.
+  4. Meta row (`--w-t-mono` `--w-mute`, glyphs `--w-faint`): due (calendar glyph + "Wed 23"; overdue `--w-danger` "Overdue · Mon 21"), priority dot + word only for High/Urgent (`--w-warn` / `--w-danger` dot, word `--w-text`), checklist 64×2 bar + "5/8" (`--w-accent` on `--w-line-strong`, `--w-ok` when every step is done), estimate (clock glyph + "2h"). In My Planner the assignee avatar 20 comes last.
+  5. On the shared board, a foot under a hairline: avatar 20 and the person's name in `--w-t-caption` ("Unassigned" in `--w-faint`), and a quiet Claim button at the end.
+
+  No left stripes, no per-card project chip unless the board spans several projects, no "2d".
+- **Done card:** transparent fill, dashed `--w-line` edge, title `--w-mute` 400 with the done date ("Done · Sat 19"), one line of description, no obstacles and no checklist.
 - **Keyboard:** cards are `tabindex=0` in a roving grid; Enter opens; `M` opens "Move task…" (menu: columns as `menuitemradio`, plus Due date…, Assignee…, Priority…); `[` / `]` move one column; drag lifts the card (`--w-shadow`, `--w-line-strong`, −1.2° rotation) over a dashed drop slot. Keys are active only while a card has focus.
+- **The opened card** (`ProjectCardDialog.svelte`, dialog lg): one work package, not a list of fields. "Edit card" is a kicker, with who changed it last at the end of that row. The title is the heading, in `--w-t-title`, and is written in place. Under it: one strip between two hairlines with Status, Priority, Assignee and Due date; then what stands in the way, with the same marks as on the card; then the work (description, checklist, notes) beside linked cards and the estimate, with a hairline between them; the handoff last. An empty part is a quiet button ("Mark as blocked", "Ask for a decision", "Link a card") until somebody needs it. Under 560px of width the strip is two by two and everything stands in one column.
 
 ---
 

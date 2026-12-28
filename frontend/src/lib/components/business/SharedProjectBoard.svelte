@@ -7,6 +7,8 @@
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import type { KanbanColumn, Todo, TodoStatus } from '$lib/business/types';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
+	import { cardFace } from '$lib/business/cardFace';
+	import { ensurePlannerDirectory, plannerUserById } from '$lib/business/plannerUsers';
 	import type { BurnRevision } from '$lib/business/projectBurndown';
 	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -157,6 +159,7 @@
 	let live: RoomWatch | undefined;
 	onMount(() => {
 		void load();
+		ensurePlannerDirectory(); // the people's own colours and pictures
 		// Not while a card is open or being saved: the look waits until that is done.
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || modalOpen, look: () => load(true) });
 		const stopAuth = onAuthSessionCleared((origin) => {
@@ -294,6 +297,13 @@
 		const member = roster.find(item => item.id === id);
 		return member ? `${member.name}${member.isBot ? $_('spb.bot_suffix') : ''}` : $_('project_schedule.member_id', { values: { id } });
 	}
+	function faceOf(id: string, cards = tasks) {
+		const task = cards.find(item => item.taskId === id);
+		return task ? cardFace(task, {
+			blocked: $_('spb.card_blocked'), decision: $_('spb.card_decision'),
+			answerBy: (date) => $_('project_map.answer_by', { values: { date } })
+		}, document.documentElement.lang || undefined) : null;
+	}
 	function readOverview(): boolean {
 		// On a phone the overview fills the screen before the first card, so there it opens on request.
 		const roomy = typeof window === 'undefined' || window.innerWidth >= 760;
@@ -339,14 +349,17 @@
 		<div class="board-lanes">
 			<KanbanBoardColumns layout="grid" columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
-				formatEstimateHours={(minutes) => minutes == null ? '' : $_('spb.estimate', { values: { hours: minutes / 60 } })}
+				formatEstimateHours={(minutes) => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } })}
+				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks)}
+				getAssigneeColor={(id) => (id && $plannerUserById.get(id)?.color) || ''}
+				getAssigneeAvatarUrl={(id) => (id ? $plannerUserById.get(id)?.profile_picture : undefined)}
 				{getAssigneeName} {claimTask} isReadOnly={saving}
 				canClaim={(todo) => currentUserId != null && (!todo.assignedTo || Number(todo.assignedTo)===currentUserId && todo.status!=='in_progress') && ['ideas','todo','in_progress'].includes(todo.status)}
 				getClaimLabel={(todo) => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task')}
 				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: getAssigneeName(task.assigneeUserId) } }) : ''; }}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
-				moveTodo={(todo, status) => void moveTask(todo.id, status)} />
+				moveTodo={(todo, status) => moveTask(todo.id, status)} />
 		</div>
 	{/if}
 </section>
