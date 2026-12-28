@@ -1,0 +1,136 @@
+<!--
+	Search in this project, or in every room the person is in. Each hit says what it is, where it stands
+	and when, and opens there. It looks for letters, not for meaning, and says when old chat was not read.
+-->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { _ } from '$lib/i18n';
+	import { openChannel } from '$lib/channelNavigation';
+	import { mediaUrl } from '$lib/mediaUrl';
+	import { openMessage } from '$lib/messageLinks';
+	import { navigateToRef } from '$lib/navigateToRef';
+	import { openUploadAndTell } from '$lib/openUpload';
+	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
+	import { findIn, HIT_KINDS, longEnough, marked, SEARCH_SPANS, searchPath, type Found, type Hit, type SearchSpan } from '$lib/business/projectSearch';
+	import { isPicture } from '$lib/business/projectReviews';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import type { IconName } from '$lib/components/ui/icons';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import Select from '$lib/components/ui/Select.svelte';
+
+	let { channelId, onOpenCard, onOpenDecisions, onOpenReviews }: {
+		channelId: string; onOpenCard: (taskId: string) => void; onOpenDecisions: () => void; onOpenReviews: () => void;
+	} = $props();
+	let query = $state('');
+	let kind = $state('');
+	let span = $state<string>('any');
+	let everywhere = $state(false);
+	let loading = $state(false);
+	let error = $state('');
+	let found = $state<Found | null>(null);
+	/** What the results belong to: the field may say something else by now. */
+	let searched = $state('');
+	let names = $state<Record<number, string>>({});
+	let epoch = 0;
+	let field: HTMLInputElement;
+
+	const ICONS: Record<Hit['kind'], IconName> = { card: 'columns', decision: 'checkCircle', review: 'eye', page: 'book', post: 'forum', message: 'chat', file: 'file' };
+	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+	function standing(hit: Hit): string {
+		if (!hit.state || hit.state === 'message') return '';
+		if (hit.state === 'spoiler') return $_('pflow.se_spoiler');
+		if (hit.kind === 'decision') return $_(`pflow.state_${hit.state}`);
+		if (hit.kind === 'review') return $_(`pflow.rv_state_${hit.state}`);
+		return $_(`project_map.${hit.state === 'todo' ? 'to_do' : hit.state}`);
+	}
+	const facts = (hit: Hit) => [$_(`pflow.se_kind_${hit.kind}`), standing(hit), everywhere ? hit.roomName : '', hit.authorUserId == null ? '' : names[hit.authorUserId] ?? '', day(hit.atMicros)].filter(Boolean).join(' · ');
+
+	async function search(): Promise<void> {
+		const mine = ++epoch;
+		if (!longEnough(query)) { found = null; error = ''; loading = false; return; }
+		const words = query;
+		loading = true;
+		error = '';
+		try {
+			const next = await findIn(channelId, searchPath(words, kind, span as SearchSpan, everywhere, Date.now()));
+			if (mine !== epoch) return;
+			found = next;
+			searched = words;
+		} catch (cause) {
+			if (mine !== epoch) return;
+			found = null;
+			const refused = cause instanceof WorkflowError && [401, 403].includes(cause.status);
+			error = refused ? $_('project_schedule.access_removed') : $_('pflow.se_failed');
+		} finally { if (mine === epoch) loading = false; }
+	}
+	onMount(() => {
+		field.focus();
+		void fetchMembers(channelId).then((members) => { names = Object.fromEntries(members.map((member) => [member.id, member.name])); }).catch(() => {});
+		return () => { epoch++; };
+	});
+	function open(hit: Hit): void {
+		const here = hit.roomId === channelId;
+		if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
+		else if (hit.kind === 'file') { if (hit.link) void openUploadAndTell(mediaUrl(hit.link), { name: hit.title }); }
+		else if (hit.kind === 'page') void navigateToRef({ kind: 'wiki_page', channelId: hit.roomId, pageId: hit.id });
+		else if (hit.kind === 'post') void navigateToRef({ kind: 'forum_post', channelId: hit.roomId, postId: hit.id });
+		else if (!here) openChannel(hit.roomId);
+		else if (hit.kind === 'card') onOpenCard(hit.id);
+		else if (hit.kind === 'decision') onOpenDecisions();
+		else onOpenReviews();
+	}
+</script>
+
+{#snippet words(text: string)}{#each marked(text, searched) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{/snippet}
+
+<section class="search" aria-label={$_('pflow.search')}>
+	<LoadLine active={loading} label={$_('pflow.se_looking')} class="search-load" />
+	<form role="search" onsubmit={(event) => { event.preventDefault(); void search(); }}>
+		<div class="w-field words"><Icon name="search" size={16} /><input type="search" bind:this={field} bind:value={query} maxlength="200" aria-label={$_('pflow.se_words')} placeholder={$_('pflow.se_words')} /></div>
+		<button type="submit" class="w-btn w-btn--primary" disabled={!longEnough(query)}>{$_('pflow.search')}</button>
+		<Select label={$_('pflow.se_what')} heading={$_('pflow.se_what')} options={[{ value: '', label: $_('pflow.se_all') }, ...HIT_KINDS.map((value) => ({ value, label: $_(`pflow.se_kind_${value}`) }))]} bind:value={kind} onchange={() => void search()} />
+		<Select label={$_('pflow.se_when')} heading={$_('pflow.se_when')} options={SEARCH_SPANS.map((value) => ({ value, label: $_(`pflow.se_span_${value}`) }))} bind:value={span} onchange={() => void search()} />
+		<label class="all"><input type="checkbox" bind:checked={everywhere} onchange={() => void search()} />{$_('pflow.se_everywhere')}</label>
+	</form>
+	{#if error}<Notice title={error} onretry={() => void search()} retryLabel={$_('common.retry')} />
+	{:else if found}
+		<p class="meta" role="status">{found.total > found.items.length ? $_('pflow.se_first', { values: { n: found.items.length, total: found.total } }) : $_('pflow.se_found', { values: { n: found.total } })}{#if found.olderMessagesNotRead}{' '}{$_('pflow.se_older')}{/if}</p>
+		{#if !found.total}<p class="meta">{$_('pflow.se_nothing')}</p>{/if}
+		<ul>
+			{#each found.items as hit (`${hit.kind}/${hit.roomId}/${hit.id}/${hit.title}`)}
+				<li>
+					<button type="button" onclick={() => open(hit)}>
+						{#if hit.link && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}
+						<span class="body">
+							{#if hit.title}<span class="title">{@render words(hit.title)}</span>{/if}
+							{#if hit.snippet}<span class="snippet">{@render words(hit.snippet)}</span>{/if}
+							<span class="meta">{facts(hit)}</span>
+						</span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{:else}<p class="meta">{$_('pflow.se_hint')}</p>{/if}
+</section>
+
+<style>
+	.search { position: relative; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 14px var(--w-gutter) 40px; color: var(--w-text); }
+	.search > :global(.search-load) { position: absolute; inset: 0 0 auto; }
+	form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 52rem; padding-bottom: 12px; }
+	.words { flex: 1 1 16rem; gap: 8px; min-width: 0; color: var(--w-faint); }
+	.words input { flex: 1; min-width: 0; }
+	.all { display: flex; align-items: center; gap: 8px; min-height: 32px; font: var(--w-t-ui); cursor: pointer; }
+	p { margin: 0 0 8px; }
+	.meta { color: var(--w-mute); font: var(--w-t-small); }
+	ul { max-width: 52rem; margin: 0; padding: 0; list-style: none; }
+	li button { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; width: 100%; padding: 10px 0; border: 0; border-bottom: var(--w-bw) solid var(--w-line); background: none; color: var(--w-text); text-align: start; cursor: pointer; }
+	li button > :global(svg) { justify-self: center; margin-top: 2px; color: var(--w-mute); }
+	li button:hover .title { text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; }
+	li button:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+	img { width: 40px; height: 40px; border-radius: var(--radius-sm); background: var(--w-sink); object-fit: cover; }
+	.body { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+	.title { font: var(--w-t-ui); font-weight: 500; }
+	.snippet { font: var(--w-t-small); }
+	mark { background: var(--w-accent-soft); color: inherit; border-radius: 2px; }
+</style>

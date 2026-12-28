@@ -487,5 +487,57 @@
       "destructiveHint": true,
       "openWorldHint": true
     }
+  },
+  {
+    "name": "search",
+    "description": "Find what was written in this Project by its words: cards, decisions, reviews, wiki pages and, where this connection reaches them, forum posts, chat messages and file names. Every word has to occur; it matches letters, not meaning, so try other words if nothing comes. state on a decision says whether it holds: only approved does. olderMessagesNotRead means that older chat was not looked at, so nothing found is no proof that it was never said.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "card",
+            "decision",
+            "review",
+            "page",
+            "post",
+            "message",
+            "file"
+          ]
+        },
+        "sinceMicros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "untilMicros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
   }
 ]

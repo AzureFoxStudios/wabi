@@ -89,6 +89,17 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 - `computers` are the Project workers from the optional worker addon with their last report. `yourComputer` is the reader's own computer with its coding sessions; the server sends it to that member alone, never to an AI or another member.
 - Check-ins are not in the bot log. Handovers are.
 
+### Search
+
+`GET /api/projects/CHANNEL_ID/search?q=WORDS` finds cards, decisions, reviews, wiki pages, forum posts, chat messages and file names. Optional: `kind`, `sinceMicros`, `untilMicros`, and `everywhere=true` for every room that a person is a member of.
+
+- Every word has to occur; upper and lower case are the same. It looks for letters, not for meaning. Titles come first, then the newest. At most 100 rows come back, with the total.
+- **Rights.** Each room passes the same access check as opening it, before it is read and again before the answer is sent. Staff search only rooms they joined. An AI account searches one room at a time, and does not find what was written there while the room was a human space. A connection made for one Project finds no forum posts, chat or files, because it was not given those.
+- **Never searched:** private chats and groups, conversations with encryption, and any message whose text is encrypted.
+- **Spoilers** are found but shown without their text.
+- Nothing is indexed or stored, and the words are not written down. Each search reads the rooms anew, at most 40,000 messages from the newest back; `olderMessagesNotRead` says when that was not all. Two searches run at once on a server, others wait. A large community will want an index later.
+- It does not read inside files, Lore files, or old wiki revisions.
+
 ### Catch up
 
 `GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which work waits for a look, which cards are in progress, and what changed after that moment: cards, decisions, reviews, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.

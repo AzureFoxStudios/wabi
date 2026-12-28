@@ -58,6 +58,7 @@ pub mod privacy;
 mod project_briefing;
 mod project_decisions;
 mod project_reviews;
+mod project_search;
 mod project_workroom;
 pub mod project_tasks;
 pub mod project_runs;

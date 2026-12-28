@@ -2181,6 +2181,13 @@
   },
   {
    "method": "GET",
+   "path": "/projects/{channel_id}/search",
+   "handler": "search",
+   "source": "core/crates/wabi-server/src/api/project_search.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/projects/{channel_id}/tasks",
    "handler": "list_tasks",
    "source": "core/crates/wabi-server/src/api/project_tasks.rs",
