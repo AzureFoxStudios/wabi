@@ -177,7 +177,7 @@ async fn cannot_write(state: &AppState, account: u64, room: &str) -> Result<bool
     }
 }
 
-async fn switched_off_or_banned(state: &AppState, person: u64) -> Result<bool> {
+pub(crate) async fn switched_off_or_banned(state: &AppState, person: u64) -> Result<bool> {
     let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     Ok(!state.wdb.get_user(person).await?.is_some_and(|row| row.is_active) || bans.is_user_banned(person as i64).await.is_some())
 }

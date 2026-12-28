@@ -202,7 +202,7 @@ pub(super) async fn fill_in(State(state): State<Arc<AppState>>, auth: AuthUser, 
             details: lines.iter().map(|(label, answer)| format!("**{label}**\n{answer}")).collect::<Vec<_>>().join("\n\n"),
             by_user_id: Some(auth.user_id as u64),
         };
-        let may_run = crate::project_rules::may_run(&state, &rule).await;
+        let may_run = crate::project_rules::may_run(&state, &rule).await?;
         let assignee = crate::project_rules::still_there(&state, &rule).await;
         let saved = state.wdb.run_project_rule(&rule, cause, may_run, assignee).await.map_err(write_error)?.ok_or_else(|| write_error(RuleWriteError::Changed("This form changed; reload to see it")))?;
         use wabidb::projections::project_rules::RuleOutcome;

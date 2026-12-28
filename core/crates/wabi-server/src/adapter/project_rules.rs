@@ -16,7 +16,7 @@ const MOST_RULES: usize = 50;
 /// One rule makes at most this many cards in a day; a form, filled in by people, more.
 pub const MOST_A_DAY: usize = 20;
 pub const MOST_FORMS_A_DAY: usize = 100;
-const KEPT_RUNS: usize = 250;
+const KEPT_RUNS: usize = 50;
 const DAY_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 
 #[derive(Debug, Clone)]
@@ -143,13 +143,20 @@ impl WdbAdapter {
             rule.revision += 1;
         } else if today >= most {
             run.outcome = RuleOutcome::TooMany;
+            // The rest of what waits is let go, or it would be looked at again and again.
+            rule.since_micros = now;
         } else {
             let made = made_card(&rule, &cause, actor, assignee, now);
             run.task_id = Some(made.task_id.clone());
             card = Some(made);
         }
         rule.runs.insert(0, run);
-        rule.runs.truncate(KEPT_RUNS);
+        // A cause is looked for up to a day back, so the runs of the last day all stay.
+        let mut others = 0;
+        rule.runs.retain(|run| {
+            others += 1;
+            others <= KEPT_RUNS || (run.outcome == RuleOutcome::Made && now - run.at_micros < 2 * DAY_MICROS)
+        });
         self.save_rule("run_project_rule", actor, SavedRule { rule, card }).await.map(Some)
     }
 
