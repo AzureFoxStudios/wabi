@@ -78,7 +78,7 @@ export function detectMessageKind(
 	emojis: Emoji[]
 ): { type: 'text' } | { type: 'emoji'; emojiUrl?: string; emojiName?: string } {
 	const trimmed = text.trim();
-	const emojiMatch = trimmed.match(/^:(\w+):$/);
+	const emojiMatch = trimmed.match(/^:([a-zA-Z0-9_+-]+):$/);
 	if (emojiMatch) {
 		const name = emojiMatch[1];
 		// A standard name is text, also when a sticker is called the same. An emoji goes before a sticker.

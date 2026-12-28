@@ -279,6 +279,33 @@
 .messages-pane .message .markdown-content > * + * {
 	margin-top: 6px;
 }
+/* A message of nothing but emotes (lib/emoteSize.ts counts them): one is large, and each further
+   one makes them all smaller, down to the size they have between words. The number is the text
+   size, which is what a standard emoji goes by; an uploaded one is 1.2 times as high. */
+.messages-pane .message [data-emotes='1'] { --emote: 52px; }
+.messages-pane .message [data-emotes='2'] { --emote: 45px; }
+.messages-pane .message [data-emotes='3'] { --emote: 39px; }
+.messages-pane .message [data-emotes='4'] { --emote: 34px; }
+.messages-pane .message [data-emotes='5'] { --emote: 29px; }
+.messages-pane .message [data-emotes='6'] { --emote: 25px; }
+.messages-pane .message [data-emotes='7'] { --emote: 21px; }
+.messages-pane .message [data-emotes='8'] { --emote: 18px; }
+.messages-pane .message .markdown-content[data-emotes] {
+	font-size: calc(var(--emote) * var(--w-fs));
+	line-height: 1.3;
+}
+/* One uploaded emote, sent as a picture of its own: as high as one written as text. */
+.messages-pane .message .emoji-large {
+	display: block;
+	width: auto;
+	max-width: 100%;
+	height: calc(1.2 * var(--emote) * var(--w-fs));
+	object-fit: contain;
+}
+/* A sticker is always alone, and larger than an emote. */
+.messages-pane .message .emoji-large.is-sticker {
+	--emote: 80px;
+}
 .messages-pane .message.is-sending .message-content {
 	color: var(--w-mute);
 }

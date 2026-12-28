@@ -24,7 +24,11 @@ class TestsSideBySideTest(unittest.TestCase):
 
     def test_the_rust_tests_do_not_wait_for_the_script_tests(self):
         self.assertEqual(self.where("unittest discover -s scripts/tests -p 'test_*.py'"), ['ci.yml/scripts'])
-        self.assertIn('ci.yml/test', self.where('cargo test --locked --workspace'))
+        self.assertEqual(self.where('cargo nextest run --locked --workspace'), ['ci.yml/test'])
+
+    def test_the_examples_in_the_documentation_run_too(self):
+        # nextest does not run them, `cargo test` did.
+        self.assertIn('ci.yml/test', self.where('cargo test --locked --workspace --doc'))
 
     def test_the_frontend_tests_and_the_type_check_run_once(self):
         for command in ('bun test --isolate src/lib', 'bun run check'):
@@ -32,9 +36,12 @@ class TestsSideBySideTest(unittest.TestCase):
                 self.assertEqual(self.where(command), ['build.yml/frontend-checks'])
 
     def test_the_rust_job_compiles_the_workspace_once(self):
-        # `cargo test` compiles all that `cargo check` does, and leaves target/debug/wabi-server
+        # Building the tests compiles all that `cargo check` does, and leaves target/debug/wabi-server
         # behind for the smoke checks. Another selection of packages would compile it again.
-        self.assertEqual(re.findall(r'\bcargo \w+', every_push()['ci.yml/test']), ['cargo test'])
+        commands = re.findall(r'\bcargo (?:nextest run|\w+)[^\n]*', every_push()['ci.yml/test'])
+        self.assertEqual(len(commands), 2, commands)
+        for command in commands:
+            self.assertIn(' --locked --workspace', command)
 
 
 if __name__ == '__main__':
