@@ -1,0 +1,88 @@
+[
+  {
+    "name": "prepare_chat_picture",
+    "description": "Step 1 of 2 for a chat post with pictures: PNG, JPEG, GIF or WebP, at most 10 MB each. It works only in rooms where post_in_chat works. Do it once for each picture. You need to be able to send an HTTP request yourself. Give a file name that says what the picture shows, such as new-settings-page.png, because it is what people who cannot see the picture get to hear, with the size in bytes and the media type. Then send the bytes to chunkUrl with the offset at its end, 0 for the first part: curl -X PUT -H \"x-upload-token: UPLOAD_TOKEN\" -H \"content-type: application/octet-stream\" --data-binary @FILE \"CHUNK_URL0\". Please use curl, because a proxy before the server may refuse the default client of Python. A file larger than chunkBytes goes in parts of that size, each at the uploadedBytes of the answer before. Then call post_in_chat. Keep the upload token out of chat.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fileSize": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 10485760
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "fileName",
+        "fileSize",
+        "mimeType",
+        "roomId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "post_in_chat",
+    "description": "Write a chat message that nobody called for, with up to 10 pictures, as one post. Only when the person you work for asked for this post in this room: everybody in the room gets it. Wabi takes it in an announcement channel that the server’s staff picked this bot for, if the person you work for may post there too, and in a room where the server owner allowed this bot to post unasked. Anywhere else it is refused, and reply_in_chat answers a call. For pictures, pass the uploadId and uploadToken of each prepare_chat_picture in the order to show them, once all their bytes were sent. If a post is refused, the same pictures can be used again. Not idempotent: if the outcome is uncertain, read the chat before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "pictures": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "uploadId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "uploadToken": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              }
+            },
+            "required": [
+              "uploadId",
+              "uploadToken"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "text",
+        "roomId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  }
+]

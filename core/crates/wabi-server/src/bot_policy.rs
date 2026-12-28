@@ -57,6 +57,8 @@ pub struct AuditEvent {
     pub bot_user_id: u64,
     /// `post`, `post_refused`, `channel_granted`, `channel_revoked`,
     /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`,
+    /// `announcements_allowed`, `announcements_removed` (staff's list of an
+    /// Announcement channel),
     /// `ai_space_closed`, `ai_space_opened`,
     /// `workspace_write`, `workspace_write_refused` (a DM's or group's switch),
     /// `ai_allowed` (a member let an AI app use this bot's connection),

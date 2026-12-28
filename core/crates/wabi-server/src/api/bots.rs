@@ -25,6 +25,8 @@
 //! channel that @-mentions the bot; see `crate::bot_policy`. A registered
 //! member can write that message anywhere, another bot only in a room marked as
 //! an AI space and within the owner's limits; see `crate::bot_conversation`.
+//! No call is needed where the owner allowed unprompted posts, nor in an
+//! Announcement channel this AI was picked for (`server_center`).
 //!
 //! A bot token is one credential per bot, but it reaches only the channels the
 //! owner granted: bots cannot join channels themselves and never count as
@@ -46,6 +48,7 @@ use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
 use crate::state::{AiTalkPolicy, AppState};
 use wabidb::engine::wabi_store::WabiStore;
+use wabidb::projections::messages::FileAttachmentRecord;
 
 /// The canonical username for the Hermes service bot.
 /// Auto-registered on startup so cron / deliveries can emit as this bot.
@@ -460,6 +463,8 @@ pub(super) async fn take_out(state: &Arc<AppState>, bot: u64, channel_id: &str) 
     }
     state.bot_policy.set_unprompted(bot, channel_id, false).await
         .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
+    super::server_center::forget_announcement_ai(state, bot, channel_id).await
+        .map_err(|error| AppError::Internal(format!("announcement AI list: {error}")))?;
     Ok(member)
 }
 
@@ -735,6 +740,19 @@ pub(super) async fn may_answer(
     }
 }
 
+/// The checks of a post that nobody called for, before its text is known, and the AI's
+/// key held as after them. A picture for such a post gets no further than the post
+/// would. Call it under the membership gate.
+pub(super) async fn admit_unasked(
+    state: &AppState,
+    auth: &AuthUser,
+    channel_id: &str,
+    member: Member,
+) -> Result<crate::auth_extractor::CurrentAuthorizationGuard> {
+    let question = Answer { channel_id, reply_to: None, text: None };
+    Ok(authorize_bot_post(state, auth, question, Some(member)).await?.credential)
+}
+
 /// The private chat of an AI with the member whose sign-in it works with
 /// (`ai_private_chat`). Never true for a bot that posts with its own key.
 fn in_own_chat(bot: u64, channel_id: &str, member: Option<Member>) -> bool {
@@ -787,7 +805,12 @@ async fn store_bot_post(
     // that is itself waiting for retention.
     // Reuse the same WDB write path as REST /api/messages.
     let answer = Answer { channel_id: &req.channel_id, reply_to: req.reply_to.as_deref(), text: Some(&req.content) };
-    let Admitted { credential, retention: retention_guard, place, flag } = match authorize_bot_post(&state, &auth, answer, member).await {
+    let admitted = async {
+        // Before the post's own locks, because it moves files.
+        let pictures = finish_pictures(&state, &auth, answer, member, &req.pictures).await?;
+        Ok::<_, AppError>((authorize_bot_post(&state, &auth, answer, member).await?, pictures))
+    };
+    let (Admitted { credential, retention: retention_guard, place, flag }, (held_pictures, files)) = match admitted.await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
@@ -820,7 +843,7 @@ async fn store_bot_post(
 
     let message_id = state
         .wdb
-        .send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[])
+        .send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &files)
         .await?;
     // Before the lock goes, so that the next post sees this one counted.
     if let Some(place) = place {
@@ -828,6 +851,8 @@ async fn store_bot_post(
     }
     drop(retention_guard);
     drop(credential);
+    // Now they belong to this message; until here a post that failed could try again.
+    held_pictures.forget(&state).await;
     drop(membership);
 
     let posted = by_member(
@@ -836,7 +861,7 @@ async fn store_bot_post(
             .message(&message_id)
             .reply_to(req.reply_to.as_deref()),
     );
-    let message_view = json!({
+    let mut message_view = json!({
         "id": message_id.clone(),
         "user": sender_username,
         "userId": format!("user-{}", sender_id),
@@ -847,6 +872,11 @@ async fn store_bot_post(
         "type": req.message_type.clone().unwrap_or_else(|| "text".into()),
         "isBot": true,
     });
+    if !files.is_empty() {
+        message_view["type"] = json!("file");
+        let views = files.iter().map(|file| crate::message_content::file_view(&file.file_url, &file.file_name, file.file_size)).collect();
+        crate::message_content::show_files(&mut message_view, views);
+    }
 
     // As for a person's private message: every device of the member hears it,
     // also with the chat closed, and their phone is woken with the AI's name and
@@ -907,6 +937,26 @@ async fn store_bot_post(
         username: sender_username,
         is_bot: true,
     }))
+}
+
+/// The pictures of a post, moved to where the room's files are. The post is asked about
+/// first, all but its text. Hold what comes back until the message is stored: another
+/// post with the same pictures waits for it, and then finds none.
+///
+/// The AI's key is not held here: a post that has its pictures still waits for the key,
+/// so one that waits for pictures must not have it.
+async fn finish_pictures(
+    state: &AppState,
+    auth: &AuthUser,
+    answer: Answer<'_>,
+    member: Option<Member>,
+    wanted: &[super::upload::CompleteUploadRequest],
+) -> Result<(super::upload::HeldPictures, Vec<FileAttachmentRecord>)> {
+    let Some(member) = member.filter(|_| !wanted.is_empty()) else { return Ok(Default::default()) };
+    drop(authorize_bot_post(state, auth, Answer { text: None, ..answer }, Some(member)).await?);
+    let held = super::upload::hold_pictures(state, auth, member.id, answer.channel_id, wanted).await?;
+    let files = held.finish(state, auth).await?;
+    Ok((held, files))
 }
 
 /// The report a flagging word filter opens for a stored bot post. Call it with
@@ -1112,11 +1162,15 @@ async fn authorize_bot_post<'a>(
         other => other,
     };
     let channel = crate::channel_access::require_participation(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
-    // Answer 14: bots hold no staff rank, so they never post in an
-    // Announcement channel.
-    crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
+    // Answer 14: bots hold no staff rank, so in an Announcement channel only an AI
+    // picked for it posts. The member it posts for needs a rank of their own (above).
+    crate::channel_access::require_bot_poster(state, auth, &channel).await?;
     if let (None, Some(text)) = (person, answer.text) {
         flag = apply_bot_word_filters(state, &channel, auth, text).await?;
+    }
+    // Nobody calls the AI there, so no call limits how often it posts.
+    if answer.text.is_some() && channel.channel_kind == wabidb::domain::ChannelKind::Announcement {
+        crate::bot_surface_limits::admit_write(state, auth, channel_id).await?;
     }
     // Read before the retention lock: these may read files and many messages.
     let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
@@ -1244,7 +1298,9 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
 /// A bot may post only in reply to a recent message, in the same channel, that
 /// @-mentions the bot, unless the owner allowed unprompted posts for this bot in
 /// this channel. Text the bot read in one channel therefore cannot make it post
-/// anywhere it was not called. With the exception a post needs no call, but a
+/// anywhere it was not called. An Announcement channel has the exception for every AI
+/// that may post there at all: `authorize_bot_post` has asked whether it was picked.
+/// With the exception a post needs no call, but a
 /// message it names must still be one of this channel. A DM or group never takes
 /// the exception, even one stored before the route refused it there. The one
 /// private chat that takes posts without a call is that of an AI with the member
@@ -1270,8 +1326,9 @@ async fn require_trigger<'a>(
     invited: Option<u64>,
 ) -> Result<Call<'a>> {
     let channel_id = channel.channel_id.as_str();
-    let unprompted = !crate::channel_access::is_conversation(channel.channel_kind)
-        && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await;
+    let unprompted = channel.channel_kind == wabidb::domain::ChannelKind::Announcement
+        || (!crate::channel_access::is_conversation(channel.channel_kind)
+            && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await);
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));
     let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) else {
         if unprompted {
@@ -1386,6 +1443,9 @@ pub(super) struct BotSendMessageRequest {
     /// that @-mentions the bot.
     #[serde(default, alias = "replyTo")]
     reply_to: Option<String>,
+    /// Prepared with `ai_chat_post`. No request body can name any.
+    #[serde(skip)]
+    pub(super) pictures: Vec<super::upload::CompleteUploadRequest>,
 }
 
 #[derive(Debug, Serialize)]

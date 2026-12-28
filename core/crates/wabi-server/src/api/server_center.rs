@@ -187,6 +187,9 @@ struct ServerCenterData {
     /// Apart, so that an older version reads the file and asks for the first role only:
     /// fewer people get in, never more.
     #[serde(default)] channel_extra_roles: HashMap<String, Vec<String>>,
+    /// Announcement channel → the AIs the owner or an admin lets post in it. An older
+    /// version ignores the list and drops it at its next save: fewer post, never more.
+    #[serde(default)] announcement_ais: HashMap<String, Vec<AnnouncementAi>>,
     #[serde(default)] member_community_roles: HashMap<i64, Vec<String>>,
     #[serde(default)] welcome_pending: std::collections::HashSet<i64>,
     /// The owner of this new server has not finished or skipped the first-time
@@ -202,6 +205,12 @@ struct ServerCenterData {
     /// sent the reports.
     #[serde(default)] report_files: HashMap<String, Vec<String>>,
 }
+
+/// An AI that may post in an Announcement channel, and the fingerprint of the key it was
+/// picked with. With a new key, or switched off, it is not on the list any more.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct AnnouncementAi { bot_user_id: u64, key: String }
 
 /// What staff did to a member outside a report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -391,6 +400,11 @@ fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
         data.channel_community_roles.contains_key(channel) && !more.is_empty()
             && data.room_roles(channel).all(|role| role_ids.contains(role.as_str()) && seen.insert(role.as_str()))
     }), "Invalid channel role list in Server Center data");
+    anyhow::ensure!(data.announcement_ais.iter().all(|(channel, ais)| {
+        let mut seen = std::collections::HashSet::new();
+        !channel.is_empty() && ais.len() <= MAX_ANNOUNCEMENT_AIS
+            && ais.iter().all(|ai| ai.bot_user_id > 0 && ai.key.len() == 64 && seen.insert(ai.bot_user_id))
+    }), "Invalid announcement AI list in Server Center data");
     anyhow::ensure!(data.member_community_roles.iter().all(|(user, roles)|
         *user > 0 && roles.len() <= 16 && roles.iter().all(|role| role_ids.contains(role.as_str()))),
         "Invalid member community roles in Server Center data");
@@ -509,6 +523,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/bans", get(list_account_bans))
         .route("/channel-gates", get(list_channel_gates))
         .route("/channel-gates/{channel_id}", put(set_channel_gate))
+        .route("/announcement-ais/{channel_id}", get(get_announcement_ais).put(put_announcement_ais))
         .route("/ai-spaces", get(list_ai_spaces))
         .route("/ai-spaces/{channel_id}", get(get_ai_space).put(put_ai_space))
         .route("/ai-spaces-changes", get(list_ai_space_changes))
@@ -914,6 +929,159 @@ async fn set_channel_gate(
             &json!({ "channelId": channel_id })).await;
     }
     Json(json!({ "channelId": channel_id, "minRole": role, "roleIds": role_ids })).into_response()
+}
+
+// ─── AIs that post in an Announcement channel ───────────────────────────────
+//
+// The owner's exception of 28 December 2026 to answer 14. It lets a picked AI write chat
+// posts in that one channel and nothing else; `channel_access::require_bot_poster` is the
+// only place that asks.
+
+const MAX_ANNOUNCEMENT_AIS: usize = 32;
+
+/// Whether this AI, with the key it is using now, was picked for this channel. An error
+/// when the list cannot be read: then nobody is on it.
+pub(crate) async fn posts_announcements(state: &AppState, bot: u64, key: &str, channel_id: &str) -> anyhow::Result<bool> {
+    as_it_is_now(state, |data| data.announcement_ais.get(channel_id)
+        .is_some_and(|ais| ais.iter().any(|ai| ai.bot_user_id == bot && ai.key == key))).await
+}
+
+/// An AI that is taken out of the channel is off its list too, so that letting it in
+/// again does not bring the permission back. Call it under the membership writer.
+pub(crate) async fn forget_announcement_ai(state: &AppState, bot: u64, channel_id: &str) -> anyhow::Result<()> {
+    let mut guard = state.server_center.write().await;
+    let Some(before) = guard.data.announcement_ais.get(channel_id).filter(|ais| ais.iter().any(|ai| ai.bot_user_id == bot)).cloned() else { return Ok(()) };
+    let left = before.iter().filter(|ai| ai.bot_user_id != bot).cloned().collect();
+    set_announcement_ais(&mut guard.data, channel_id, left);
+    if let Err(error) = guard.persist() {
+        set_announcement_ais(&mut guard.data, channel_id, before);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// The lists of channels that were deleted. One that stays lets nobody post: its channel
+/// is gone. So a failed save is only noted.
+pub(crate) async fn forget_announcement_channels(state: &AppState, channel_ids: &[String]) {
+    let mut guard = state.server_center.write().await;
+    let before = guard.data.announcement_ais.clone();
+    guard.data.announcement_ais.retain(|channel, _| !channel_ids.contains(channel));
+    if guard.data.announcement_ais == before { return; }
+    if let Err(error) = guard.persist() {
+        guard.data.announcement_ais = before;
+        tracing::warn!(%error, "the announcement AI list of a deleted channel could not be removed");
+    }
+}
+
+fn set_announcement_ais(data: &mut ServerCenterData, channel_id: &str, ais: Vec<AnnouncementAi>) {
+    if ais.is_empty() { data.announcement_ais.remove(channel_id); } else { data.announcement_ais.insert(channel_id.to_owned(), ais); }
+}
+
+async fn require_announcement_channel(state: &AppState, channel_id: &str) -> Result<(), Response> {
+    match state.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Announcement => Ok(()),
+        // A DM id gets one answer, whether there is one or not.
+        Ok(None) if !channel_id.starts_with("dm-") => Err(json_error(StatusCode::NOT_FOUND, "Channel not found")),
+        Ok(_) => Err(json_error(StatusCode::BAD_REQUEST, "Only an announcement channel has this list")),
+        Err(error) => { tracing::error!(%error, "announcement AI room lookup failed"); Err(json_error(StatusCode::SERVICE_UNAVAILABLE, "The channel could not be read")) }
+    }
+}
+
+/// The server's own AIs that are in this channel, with the fingerprint of their key. No
+/// member's AI: its keeper could write there through it. None that is switched off.
+async fn announcement_candidates(state: &AppState, channel_id: &str) -> anyhow::Result<Vec<(u64, String, String)>> {
+    let mut ais = Vec::new();
+    for (bot, name) in room_bots(state, channel_id).await? {
+        if !matches!(state.member_ais.of(bot), Ok(None)) { continue; }
+        if let Some(key) = state.bot_registry.fingerprint(bot).await { ais.push((bot, name, key)); }
+    }
+    ais.sort_by_key(|(id, name, _)| (name.to_lowercase(), *id));
+    Ok(ais)
+}
+
+fn announcement_ais_json(channel_id: &str, candidates: &[(u64, String, String)], listed: &[AnnouncementAi]) -> Value {
+    let rows: Vec<Value> = candidates.iter().map(|(id, name, key)| json!({
+        "id": id, "name": name, "allowed": listed.iter().any(|ai| ai.bot_user_id == *id && ai.key == *key),
+    })).collect();
+    json!({ "channelId": channel_id, "ais": rows })
+}
+
+/// GET /announcement-ais/{channel_id}: which AIs can be picked for this channel and
+/// which are, for the owner and admins.
+async fn get_announcement_ais(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(channel_id): Path<String>) -> Response {
+    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    state.member_ais.refresh();
+    if let Err(resp) = require_announcement_channel(&state, &channel_id).await { return resp; }
+    let read = async {
+        let candidates = announcement_candidates(&state, &channel_id).await?;
+        let listed = as_it_is_now(&state, |data| data.announcement_ais.get(&channel_id).cloned().unwrap_or_default()).await?;
+        anyhow::Ok(announcement_ais_json(&channel_id, &candidates, &listed))
+    };
+    match read.await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(error) => { tracing::error!(%error, "announcement AI list could not be read"); json_error(StatusCode::SERVICE_UNAVAILABLE, "The list could not be read") }
+    }
+}
+
+/// What changes, not the whole list: a screen that was opened before an AI lost its place
+/// does not give it back.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AnnouncementAisInput {
+    #[serde(default)] add: Vec<u64>,
+    #[serde(default)] remove: Vec<u64>,
+}
+
+/// PUT /announcement-ais/{channel_id}, for the owner and admins. An AI's key is no sign-in
+/// here, so no AI sets this for itself or for another one.
+async fn put_announcement_ais(
+    State(state): State<Arc<AppState>>, headers: HeaderMap,
+    Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(channel_id): Path<String>, Json(input): Json<AnnouncementAisInput>,
+) -> Response {
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
+    if input.add.len() + input.remove.len() > 2 * MAX_ANNOUNCEMENT_AIS || input.add.iter().any(|id| input.remove.contains(id)) {
+        return json_error(StatusCode::BAD_REQUEST, "Send each AI once");
+    }
+    state.member_ais.refresh();
+    // A post holds the reader from its check to its commit, so none lands after this.
+    let membership = state.membership_gate.write().await;
+    if !state.is_admin(actor).await { return json_error(StatusCode::FORBIDDEN, "Only the owner and admins can choose who posts here"); }
+    if let Err(resp) = require_announcement_channel(&state, &channel_id).await { return resp; }
+    let candidates = match announcement_candidates(&state, &channel_id).await {
+        Ok(candidates) => candidates,
+        Err(error) => { tracing::error!(%error, "announcement AI candidates could not be read"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The AIs of this channel could not be read"); }
+    };
+    let mut events = Vec::new();
+    let listed = {
+        let mut guard = store.write().await;
+        let before = guard.data.announcement_ais.get(&channel_id).cloned().unwrap_or_default();
+        let mut next = before.clone();
+        next.retain(|ai| !input.remove.contains(&ai.bot_user_id));
+        for id in &input.add {
+            let Some((_, _, key)) = candidates.iter().find(|(bot, _, _)| bot == id) else {
+                return json_error(StatusCode::BAD_REQUEST, "Pick one of the server's own AIs that is in this channel and switched on");
+            };
+            next.retain(|ai| ai.bot_user_id != *id);
+            next.push(AnnouncementAi { bot_user_id: *id, key: key.clone() });
+        }
+        if next.len() > MAX_ANNOUNCEMENT_AIS { return json_error(StatusCode::BAD_REQUEST, "Too many AIs in this list"); }
+        if next != before {
+            set_announcement_ais(&mut guard.data, &channel_id, next.clone());
+            if let Err(error) = guard.persist() {
+                set_announcement_ais(&mut guard.data, &channel_id, before);
+                tracing::error!(%error, "announcement AI list could not be saved");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "The list could not be saved");
+            }
+            events.extend(next.iter().filter(|ai| !before.contains(ai)).map(|ai| (ai.bot_user_id, "announcements_allowed")));
+            events.extend(before.iter().filter(|ai| !next.iter().any(|kept| kept.bot_user_id == ai.bot_user_id)).map(|ai| (ai.bot_user_id, "announcements_removed")));
+        }
+        next
+    };
+    drop(membership);
+    for (bot, event) in events {
+        state.bot_policy.record(crate::bot_policy::AuditEvent::new(bot, event).channel(&channel_id).actor(actor)).await;
+    }
+    Json(announcement_ais_json(&channel_id, &candidates, &listed)).into_response()
 }
 
 // ─── Human spaces and AI spaces (`crate::ai_spaces`) ────────────────────────
