@@ -15,6 +15,7 @@
  import ForumLorePreview from './ForumLorePreview.svelte';
  import { channels } from '$lib/channelStore';
  import { createGalleryWorkspace } from '$lib/galleryStore';
+ import { galleryRef } from '$lib/galleryRef';
  import { createWikiWorkspace } from '$lib/wikiStore';
  import { createForumWorkspace } from '$lib/forumStore';
  import { registerObjectRef, slugify } from '$lib/objectRefRegistry';
@@ -41,7 +42,7 @@
     const workspace=createGalleryWorkspace();
     return {dispose:workspace.dispose,load:async()=>{
      await workspace.loadGallery(channel.id);
-     return get(workspace.galleryItemsStore).map(item=>({kind:'gallery_work' as const,id:item.id,slug:slugify(item.attachmentName),title:item.attachmentName,channelId:channel.id,thumbUrl:item.attachmentUrl}));
+     return get(workspace.galleryItemsStore).map(item=>galleryRef(item,channel.id));
     }};
    }}];
    if(channel.type==='forum')return [{id:channel.id,prefix:'f' as const,create:()=>{

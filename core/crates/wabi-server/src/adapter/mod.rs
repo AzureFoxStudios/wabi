@@ -34,6 +34,7 @@ use wabidb::projections::query::QueryableProjection;
 use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 
 pub(crate) mod friends;
+pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
@@ -2433,42 +2434,7 @@ impl WabiStore for WdbAdapter {
         mime: Option<&str>,
         user_id: u64,
     ) -> Result<String> {
-        let name = &crate::upload_uses::plain_upload_text(name);
-        let caption = caption.map(crate::upload_uses::plain_upload_text);
-        let caption = caption.as_deref();
-        use wabidb::projections::album_items::{self, encode_record, AlbumItemRecord};
-        let _writing = self.album_item_write.lock().await;
-        let room_id = self.album_parent_room_id(album_id, "add_item")?;
-        let others = album_items::AlbumItemsProjection::list_items(self.engine.projection_state(), album_id, false)?;
-        let now = now_micros();
-        let record = AlbumItemRecord {
-            item_id: String::new(),
-            album_id: album_id.to_string(),
-            url: url.to_string(),
-            name: name.to_string(),
-            size,
-            mime: mime.map(String::from),
-            caption: caption.map(String::from),
-            sort_order: album_order::place_for_new(&others),
-            created_at_micros: now,
-            is_deleted: false,
-            added_by_user_id: Some(user_id),
-        };
-        let payload = encode_record(&record);
-        let seq = self
-            .run_room(
-                &room_id,
-                user_id,
-                "add_item",
-                format!("album_items:{}", album_id),
-                "album_item_added",
-                6,
-                payload,
-                true,
-                None,
-            )
-            .await?;
-        Ok(format!("item_{:x}", seq))
+        self.add_album_item(album_id, album_items::NewItem { url, name, caption, size, mime, spoiler: false }, user_id).await
     }
 
     async fn delete_item(&self, album_id: &str, item_id: &str, user_id: u64) -> Result<()> {

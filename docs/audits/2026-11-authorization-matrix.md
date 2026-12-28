@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (438 declarations; 391 under `api/`)
+## HTTP routes (439 declarations; 392 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -70,12 +70,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/ai_connect.rs:59` | API | `/ai-connections` | `/{id}/review` | POST | `review` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/ai_connect.rs:60` | API | `/ai-connections` | `/{id}/allow` | POST | `allow` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/ai_connect.rs:61` | API | `/ai-connections` | `/{id}/remove` | POST | `remove` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/albums.rs:116` | API | `/albums` | `/` | GET/POST | `list_albums, create_album` | AuthUser bearer, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/albums.rs:117` | API | `/albums` | `/{id}` | GET/DELETE | `get_album, delete_album` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/albums.rs:118` | API | `/albums` | `/{id}/items` | GET/POST | `list_items, add_item` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/albums.rs:119` | API | `/albums` | `/{id}/items/reorder` | PUT | `reorder_items` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/albums.rs:120` | API | `/albums` | `/{id}/items/{item_id}` | DELETE | `delete_item` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/albums.rs:121` | API | `/albums` | `/{id}/featured` | PUT | `set_featured` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/albums.rs:118` | API | `/albums` | `/` | GET/POST | `list_albums, create_album` | AuthUser bearer, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/albums.rs:119` | API | `/albums` | `/{id}` | GET/DELETE | `get_album, delete_album` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/albums.rs:120` | API | `/albums` | `/{id}/items` | GET/POST | `list_items, add_item` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/albums.rs:121` | API | `/albums` | `/{id}/items/reorder` | PUT | `reorder_items` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/albums.rs:122` | API | `/albums` | `/{id}/items/{item_id}` | DELETE | `delete_item` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/albums.rs:123` | API | `/albums` | `/{id}/items/{item_id}/spoiler` | PUT | `set_item_spoiler` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/albums.rs:124` | API | `/albums` | `/{id}/featured` | PUT | `set_featured` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/auth.rs:111` | API | `/auth` | `/register` | POST | `handle_register` | AuthUser (body), owner |
 | `core/crates/wabi-server/src/api/auth.rs:112` | API | `/auth` | `/login` | POST | `handle_login` | AuthUser (body), authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:113` | API | `/auth` | `/guest` | POST | `handle_guest` | AuthUser (body) |

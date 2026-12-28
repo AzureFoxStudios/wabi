@@ -549,6 +549,8 @@ pub struct AlbumItem {
     pub is_deleted: bool,
     /// Who added the item; `None` for one stored before this was recorded.
     pub added_by_user_id: Option<u64>,
+    /// Shown covered until somebody clicks it.
+    pub is_spoiler: bool,
 }
 
 impl From<crate::projections::album_items::AlbumItemRecord> for AlbumItem {
@@ -565,6 +567,7 @@ impl From<crate::projections::album_items::AlbumItemRecord> for AlbumItem {
             created_at_micros: r.created_at_micros,
             is_deleted: r.is_deleted,
             added_by_user_id: r.added_by_user_id,
+            is_spoiler: r.is_spoiler,
         }
     }
 }

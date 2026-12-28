@@ -71,7 +71,7 @@
   },
   {
     "name": "publish_gallery_image",
-    "description": "Step 2 of 2: show an image in the Gallery once all its bytes were sent. Pass the roomId, uploadId and uploadToken of prepare_gallery_image, and a caption if you like. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
+    "description": "Step 2 of 2: show an image in the Gallery once all its bytes were sent. Pass the roomId, uploadId and uploadToken of prepare_gallery_image, and a caption if you like. With spoiler true the image stays covered until somebody clicks it. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,6 +91,9 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 2000
+        },
+        "spoiler": {
+          "type": "boolean"
         }
       },
       "required": [

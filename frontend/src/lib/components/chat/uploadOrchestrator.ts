@@ -158,7 +158,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					attachmentName: f.fileName,
 					attachmentSize: f.fileSize,
 					attachmentMime: f.mimeType,
-					caption: messageInput || null
+					caption: messageInput || null,
+					...(markAsSpoiler ? { spoiler: true } : {})
 				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
 		} else {
@@ -175,7 +176,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					attachmentName: f.fileName,
 					attachmentSize: f.fileSize,
 					attachmentMime: f.mimeType,
-					caption: messageInput || null
+					caption: messageInput || null,
+					...(markAsSpoiler ? { spoiler: true } : {})
 				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
 			createdAlbumName = album.name;

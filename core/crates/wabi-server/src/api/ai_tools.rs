@@ -540,7 +540,9 @@ fn validate(tool: &Value, args: &Value) -> std::result::Result<(), String> {
         if rule.is_null() {
             return Err(format!("Unsupported argument: {key}"));
         }
-        let valid = if rule["type"] == "array" {
+        let valid = if rule["type"] == "boolean" {
+            value.is_boolean()
+        } else if rule["type"] == "array" {
             value.as_array().is_some_and(|all| {
                 rule["maxItems"].as_u64().is_none_or(|max| all.len() as u64 <= max) && all.iter().all(|one| fits(&rule["items"], key, one))
             })

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
+	import SpoilerCover from '../ui/SpoilerCover.svelte';
 	import { isImageAlbumItem, isVideoAlbumItem, resolveAlbumAssetUrl, formatTimestamp } from './mediaAlbumHelpers';
 	import type { MediaAlbum, MediaAlbumItem } from '$lib/api';
 
@@ -9,6 +10,7 @@
 	export let isUploadingAlbumFile = false;
 	export let lastUploadedAlbumId: number | null = null;
 	export let previewItems: MediaAlbumItem[] = [];
+	export let covered: (item: MediaAlbumItem) => boolean = () => false;
 	export let canDeleteAlbumFor: (album: MediaAlbum | null) => boolean = () => false;
 
 	export let onActivate: (album: MediaAlbum) => void = () => {};
@@ -55,6 +57,7 @@
 					aria-label={$_('ac.open_preview', { values: { name: album.name, index: previewIndex + 1 } })}
 					on:click|stopPropagation={() => onPreviewActivate(album, previewIndex)}
 				>
+					<SpoilerCover on={covered(previewItem)} small>
 					{#if isVideoAlbumItem(previewItem)}
 						<video muted playsinline preload="metadata">
 							<source
@@ -70,6 +73,7 @@
 							decoding="async"
 						/>
 					{/if}
+					</SpoilerCover>
 				</button>
 			{/each}
 		{:else}
