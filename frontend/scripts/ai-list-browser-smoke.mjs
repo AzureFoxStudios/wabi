@@ -86,6 +86,11 @@ async function choose(name, right) {
 	await table.getByRole('button', { name: new RegExp(`^${name}: `) }).click();
 	await page.getByRole('menuitemradio', { name: right }).click();
 }
+/** It does so by itself every 15 seconds. */
+async function tableReadAgain() {
+	await page.waitForResponse((response) => response.url().endsWith('/bot/ais'), { timeout: 20_000 });
+	await page.waitForTimeout(300);
+}
 const answered = async (press, words) => { await press(); await question.waitFor(); if (words) await question.getByText(words).first().waitFor(); };
 
 try {
@@ -109,7 +114,16 @@ try {
 	await form.locator('summary').click();
 	await form.getByRole('button', { name: /^All/ }).waitFor();
 	await shot('2-connect');
-	await form.locator('summary').click();
+	// The table reads itself again below a form that is half filled in: everything typed and chosen stays.
+	await form.getByLabel('Name').fill('scribe');
+	await form.getByLabel('Your Wabi password').fill('half typ');
+	await choose('#porch', 'Read only');
+	await tableReadAgain();
+	assert.deepEqual([await form.getByLabel('Name').inputValue(), await form.getByLabel('Your Wabi password').inputValue()], ['scribe', 'half typ']);
+	await form.getByRole('button', { name: /^#porch: Read only/ }).waitFor();
+	await form.getByRole('button', { name: 'Cancel' }).click();
+	await add.click();
+	assert.deepEqual([await form.getByLabel('Name').inputValue(), await form.getByLabel('Your Wabi password').inputValue()], ['claude', ''], 'a cancelled form keeps nothing');
 	await form.getByLabel('Your Wabi password').fill('not it');
 	await form.getByRole('button', { name: 'Create invite' }).click();
 	await form.getByRole('alert').filter({ hasText: 'was not accepted' }).waitFor();
@@ -145,8 +159,7 @@ try {
 	let asked = 0;
 	const count = (request) => { if (request.url().includes('/bot/channel-access')) asked += 1; };
 	page.on('request', count);
-	await page.waitForResponse((response) => response.url().endsWith('/bot/ais'), { timeout: 20_000 });
-	await page.waitForTimeout(300);
+	await tableReadAgain();
 	page.off('request', count);
 	assert.equal(asked, 0, 'the open settings were loaded again');
 	await shot('4-channels');
