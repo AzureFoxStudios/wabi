@@ -286,15 +286,6 @@ export function extractWikiHeadings(markdown: string): WikiHeading[] {
 	return headings;
 }
 
-/** Prefer article text in snippets. Keep the raw passage for a hit inside a link destination. */
-function snippetText(body: string): string {
-	return body.replace(/^\s{0,3}#{1,6}\s+/gm, '')
-		.replace(/\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/g, (_, title, label) => label || title)
-		.replace(/!?\[([^\]\n]*)\]\([^\s)]*\)/g, '$1')
-		.replace(/\*\*([^*\n]+)\*\*/g, '$1')
-		.replace(/\s+/g, ' ').trim();
-}
-
 /** All terms must occur, possibly in different parts of the article. Prefer the
  * full phrase in a title, then all terms in the title, then a passage in the text. */
 export function searchWikiPages(pages: WikiPage[], query: string, excerptRadius = 52): WikiSearchResult[] {
@@ -310,23 +301,30 @@ export function searchWikiPages(pages: WikiPage[], query: string, excerptRadius 
 		const rank = title === phrase ? 0 : title.startsWith(phrase) ? 1 : title.includes(phrase) ? 2
 			: terms.every((term) => title.includes(term)) ? 3 : body.includes(phrase) ? 4 : 5;
 		const needle = body.includes(phrase) ? phrase : terms.find((term) => !title.includes(term)) ?? terms.find((term) => body.includes(term));
-		const clean = snippetText(page.body);
-		const cleanPos = needle ? clean.toLowerCase().indexOf(needle) : 0;
-		const passage = cleanPos < 0 ? page.body : clean;
-		const pos = cleanPos < 0 ? body.indexOf(needle!) : cleanPos;
+		// The words as the page shows them. A hit in a link's address is in the Markdown only. A hit under
+		// a spoiler is in neither, and the page then shows its first words.
+		let passage = plainWords(page.body);
+		let pos = needle ? passage.toLowerCase().indexOf(needle) : 0;
+		if (pos < 0) {
+			const source = page.body.replace(/\|\|.+?\|\|/g, '•••');
+			pos = source.toLowerCase().indexOf(needle!);
+			if (pos >= 0) passage = source;
+		}
+		const length = pos < 0 ? 0 : needle?.length ?? 0;
+		pos = Math.max(0, pos);
 		let start = Math.max(0, pos - excerptRadius);
-		let end = Math.min(passage.length, pos + (needle?.length ?? 0) + excerptRadius);
+		let end = Math.min(passage.length, pos + length + excerptRadius);
 		if (start > 0) {
 			const word = passage.indexOf(' ', start);
 			if (word >= start && word < pos) start = word + 1;
 		}
 		if (end < passage.length) {
 			const word = passage.lastIndexOf(' ', end);
-			if (word > pos + (needle?.length ?? 0)) end = word;
+			if (word > pos + length) end = word;
 		}
 		const excerpt = (start ? '…' : '') + passage.slice(start, end).replace(/\s/g, ' ') + (end < passage.length ? '…' : '');
 		const matchStart = pos - start + (start ? 1 : 0);
-		hits.push({ page, rank, excerpt, matchStart, matchEnd: matchStart + (needle?.length ?? 0) });
+		hits.push({ page, rank, excerpt, matchStart, matchEnd: matchStart + length });
 	}
 	return hits.sort((a, b) => a.rank - b.rank || b.page.updatedAtMicros - a.page.updatedAtMicros || comparePages(a.page, b.page));
 }

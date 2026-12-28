@@ -356,6 +356,18 @@ describe('wiki research', () => {
 		const [result] = searchWikiPages([page({ body: '## Animals\nSee [stray cats](https://example.org/) and [[Dogs]].' })], 'cats');
 		expect(result.excerpt).toBe('Animals See stray cats and Dogs.');
 	});
+	test('search shows a table as words and never what a spoiler hides', () => {
+		const body = '| Change | Paper |\n|---|---|\n| Fewer sheets | Credit note |\n\nThe butler ||did it with the candlestick||.';
+		const excerpt = (query: string) => searchWikiPages([page({ title: 'Bills', body })], query)[0].excerpt;
+		expect(excerpt('credit')).toBe('Change Paper Fewer sheets Credit note The butler •••.');
+		// The page is found, and the result does not say why.
+		expect(excerpt('candlestick')).toBe('Change Paper Fewer sheets Credit note The butler…');
+		expect(excerpt('butler')).toContain('butler •••');
+	});
+	test('search shows the address when that is where the word is', () => {
+		const [result] = searchWikiPages([page({ title: 'Bills', body: 'Ask [them](https://example.org/invoice).' })], 'invoice');
+		expect(result.excerpt.slice(result.matchStart, result.matchEnd)).toBe('invoice');
+	});
 	test('keeps cyclic and orphaned imports reachable exactly once', () => {
 		const tree = buildWikiTree([
 			page({ pageId: 'a', parentPageId: 'b' }), page({ pageId: 'b', parentPageId: 'a' }),

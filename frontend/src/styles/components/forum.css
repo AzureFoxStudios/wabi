@@ -558,10 +558,10 @@
 .forum-post-row-awards {
 	display: inline-flex;
 	align-items: baseline;
-	gap: 4px;
 }
 .forum-post-row-awards :where(svg) {
 	align-self: center;
+	margin-right: 4px;
 }
 
 /* ---------- labels: switches above the list, tags on threads, tiles in Browse topics ---------- */
@@ -866,6 +866,8 @@ button.forum-tile-open:hover {
 .forum-channel .forum-award-form .w-field {
 	flex: 1 1 240px;
 	min-width: 0;
+	/* Opening the form scrolls it clear of the jump buttons, with its own buttons on a second row. */
+	scroll-margin-bottom: 124px;
 }
 @container forum (max-width: 35.99em) {
 	.forum-browse {
@@ -1140,7 +1142,7 @@ button.forum-tile-open:hover {
 .forum-channel .forum-mark-solution :where(svg) {
 	color: var(--w-ok);
 }
-.forum-channel .forum-quote {
+.forum-channel :is(.forum-quote, .forum-give-award) {
 	color: var(--w-mute);
 }
 
@@ -1232,12 +1234,12 @@ button.forum-tile-open:hover {
 }
 /* Reply tools other than the score wait for the pointer or focus (always shown on touch). */
 @media (hover: hover) and (pointer: fine) {
-	.forum-channel .forum-reply :is(.forum-quote, .forum-mark-solution, .forum-more) {
+	.forum-channel .forum-reply :is(.forum-quote, .forum-mark-solution, .forum-give-award, .forum-more) {
 		opacity: 0;
 		transition: opacity var(--w-dur-1) var(--w-ease), background-color var(--w-dur-1) var(--w-ease), color var(--w-dur-1) var(--w-ease);
 	}
-	.forum-channel .forum-reply:hover :is(.forum-quote, .forum-mark-solution, .forum-more),
-	.forum-channel .forum-reply:focus-within :is(.forum-quote, .forum-mark-solution, .forum-more),
+	.forum-channel .forum-reply:hover :is(.forum-quote, .forum-mark-solution, .forum-give-award, .forum-more),
+	.forum-channel .forum-reply:focus-within :is(.forum-quote, .forum-mark-solution, .forum-give-award, .forum-more),
 	.forum-channel .forum-reply .forum-more[aria-expanded='true'] {
 		opacity: 1;
 	}
@@ -1632,7 +1634,7 @@ button.forum-tile-open:hover {
 		width: 44px;
 		height: 44px;
 	}
-	.forum-channel :is(.forum-quote, .forum-mark-solution) {
+	.forum-channel :is(.forum-quote, .forum-mark-solution, .forum-give-award) {
 		height: 44px;
 	}
 	.forum-post-row-open {
@@ -1642,6 +1644,13 @@ button.forum-tile-open:hover {
 
 /* Phones and the companion panel: the resting dock is a slimmer bar. */
 @container forum (max-width: 519.98px) {
+	/* The note under the form ends above the jump buttons. */
+	.forum-award-form {
+		padding-bottom: 28px;
+	}
+	.forum-channel .forum-award-form .w-field {
+		scroll-margin-bottom: 170px;
+	}
 	.forum-keys-hint {
 		display: none;
 	}
