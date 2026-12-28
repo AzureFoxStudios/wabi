@@ -78,6 +78,7 @@ try {
 	await hana.locator('.search input[type=search]:focus').waitFor();
 	await hana.keyboard.press('Escape');
 	await hana.locator('.project-tabs button.active').filter({ hasText: 'Catch up' }).waitFor();
+	await hana.locator('.search-project:focus').waitFor();
 	await trigger.click();
 	const place = hana.locator('.search');
 	await place.getByLabel('What are you looking for?').fill('sage GREEN');

@@ -22,7 +22,7 @@
     import { fetchPluginInventory } from '$lib/addonInventory';
     import { getServerUrl } from '$lib/serverUrl';
     import { pendingNav } from '$lib/pendingNav';
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -37,6 +37,12 @@
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
 	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	let searchTrigger = $state<HTMLButtonElement>();
+	async function closeSearch() {
+		searchRoom = null;
+		await tick();
+		searchTrigger?.focus({ preventScroll: true });
+	}
 	let searchRoom = $state<string | null>(null);
 	let searchFilters = $state({ query: '', kind: '', span: 'any', everywhere: false });
 	$effect(() => {
@@ -169,7 +175,7 @@
 					{@render group($_('pflow.tools'), tools)}
 					{@render group($_('pflow.resources'), resources)}
 				</nav>
-				<button class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
+				<button bind:this={searchTrigger} class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
 					<Icon name="search" size={16} /><span>{$_('pflow.search')}</span>
 				</button>
 				{#if !ownMast}
@@ -182,7 +188,7 @@
 			</div>
 		</div>
 		{#if searchRoom === selected.id}
-			<BaseModal isOpen size="lg" title={$_('pflow.search_project')} closeLabel={$_('common.close')} initialFocus="input[type=search]" onClose={() => searchRoom = null}>
+			<BaseModal isOpen size="lg" title={$_('pflow.search_project')} closeLabel={$_('common.close')} initialFocus="input[type=search]" onClose={closeSearch}>
 				<ProjectSearch channelId={selected.id} bind:filters={searchFilters} onNavigate={() => searchRoom = null} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 			</BaseModal>
 		{/if}
