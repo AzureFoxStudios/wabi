@@ -35,6 +35,7 @@ export interface CardLine {
 }
 export type CardNews = 'created' | 'finished' | 'started' | 'set_aside' | 'archived' | 'reopened' | 'moved_back'
 	| 'assigned' | 'let_go' | 'blocked' | 'unblocked' | 'asks' | 'answered' | 'order_changed' | 'edited';
+export type HandoverState = 'offered' | 'accepted' | 'declined' | 'taken_back';
 export interface ReviewLine {
 	reviewId: string; title: string; kind: string; state: string; round: number; askedByUserId: number; askedByAi: boolean;
 	taskId: string | null; updatedAtMicros: number; revision: number;
