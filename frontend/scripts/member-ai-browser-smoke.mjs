@@ -39,7 +39,7 @@ async function everywhere(page, part, name) {
 				text: node.innerText
 			}));
 			assert.deepEqual(seen.out, [], `${name} at ${size.width}px in ${language}`);
-			assert.doesNotMatch(seen.text, /\b(member_ai|room_ai|ai_space)\.[a-z_]+|\{\w+\}/, `${name} in ${language}`);
+			assert.doesNotMatch(seen.text, /\b(member_ai|room_ai|ai_space|ai_list|bot_rooms)\.[a-z_]+|\{\w+\}/, `${name} in ${language}`);
 			await app.picture(page, `${name}-${size.width}-${language}`);
 		}
 	}
@@ -102,7 +102,7 @@ try {
 	ok('the owner sees who asks, and a name that looks like another one is pointed out');
 
 	const dialog = ownerPage.getByRole('alertdialog');
-	const press = async (name) => { await panel.getByRole('button', { name, exact: true }).focus(); await ownerPage.keyboard.press('Enter'); await dialog.waitFor(); };
+	const press = async (name, where = panel) => { await where.getByRole('button', { name, exact: true }).focus(); await ownerPage.keyboard.press('Enter'); await dialog.waitFor(); };
 	await press('Approve wren_fixture');
 	assert.match(await dialog.innerText(), /Approve wren_fixture for hana_fixture\?/);
 	await ownerPage.keyboard.type('not the password');
@@ -133,13 +133,17 @@ try {
 	await panel.getByText('No member is waiting for an answer.').waitFor();
 	ok('approving asks for the password, again when it is wrong, and works with the keyboard alone');
 
-	await panel.getByRole('button', { name: 'Choose the rooms of wren_fixture' }).click();
-	await ownerPage.locator('.bot-rooms[open]').getByText('#beans').first().waitFor();
+	const table = ownerPage.locator('.ai-table');
+	const row = (name) => table.locator('li', { has: ownerPage.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+	await row('wren_fixture').getByText('hana_fixture’s own AI').waitFor();
+	await row(LONG).waitFor();
 	const requests = (await done(api('/bot/member-ai/requests', { token: owner.token, method: 'GET' }), 'list')).requests;
 	const bot = requests[0].botUserId, long = requests[2].botUserId;
-	assert.equal(await ownerPage.locator('.bot-rooms select').inputValue(), String(bot));
-	await everywhere(ownerPage, panel, '3-approved');
-	ok('its rooms open in the one place where rooms of bots are chosen');
+	await table.getByRole('button', { name: 'Settings of wren_fixture' }).click();
+	await table.locator('.settings').getByText('#beans').first().waitFor();
+	await table.getByText('It works only in channels hana_fixture is in too.').waitFor();
+	await everywhere(ownerPage, table, '3-approved');
+	ok('it is in the table of AIs at once, and what it may do where is chosen there');
 
 	// ── The AI says something ───────────────────────────────────────────────
 	await done(api('/bot/channel-access', { token: owner.token, headers: { 'X-Stepup-Token': await api.stepup(owner.token) }, body: { botUserId: bot, channelId: room, allow: true } }), 'into the room');
@@ -248,23 +252,25 @@ try {
 	await ownerPage.reload();
 	await ownerPage.locator('.main-content').waitFor({ timeout: 60_000 });
 	if (!(await panel.isVisible())) await (await openAdmin(ownerPage)).filter({ hasText: /^\s*AI\b/ }).first().click();
-	await panel.getByRole('button', { name: 'Pause wren_fixture', exact: true }).click();
-	await panel.getByText('wren_fixture is paused.').waitFor();
+	await table.getByRole('button', { name: 'Settings of wren_fixture' }).click();
+	await table.getByRole('button', { name: 'Pause', exact: true }).click();
+	await table.getByText('wren_fixture is paused.').waitFor();
+	await row('wren_fixture').getByText('Paused by you', { exact: true }).waitFor();
 	await done(api('/bot/member-ai/pause', { token: hana.token, body: { botUserId: bot, paused: true } }), 'its keeper pauses too');
 	await done(api('/bot/disable', { token: owner.token, body: { botUserId: long } }), 'switched off elsewhere');
+	await ownerPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await row('wren_fixture').getByText('Paused by you and by its member').waitFor();
+	await row(LONG).waitFor({ state: 'detached' });
 	await panel.getByRole('button', { name: 'Check again' }).focus();
 	await ownerPage.keyboard.press('Enter');
-	await panel.getByText('Paused by you and by its keeper').waitFor();
 	await panel.getByText('The list is up to date.').waitFor();
 	assert.equal(await panel.getByRole('button', { name: 'Check again' }).evaluate((node) => node === document.activeElement), true, 'the button keeps the focus');
-	await panel.getByText('it cannot be switched on again').waitFor();
-	assert.equal(await panel.getByRole('button', { name: `Pause ${LONG}` }).count(), 0);
-	await press('Resume wren_fixture');
+	await press('Resume…', table);
 	assert.match(await dialog.innerText(), /stays paused until they resume it/);
 	await ownerPage.keyboard.type(app.password);
 	await ownerPage.keyboard.press('Enter');
-	await panel.getByText('Paused by its keeper').waitFor();
-	await press('Retire wren_fixture');
+	await row('wren_fixture').getByText('Paused by its member').waitFor();
+	await press('Retire wren_fixture', table);
 	assert.match(await dialog.innerText(), /This cannot be undone/);
 	assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).evaluate((node) => node === document.activeElement), true);
 	await app.picture(ownerPage, '9-retire-1440');
@@ -272,8 +278,9 @@ try {
 	await app.picture(ownerPage, '9-retire-390');
 	await ownerPage.setViewportSize(WIDE);
 	await dialog.getByRole('button', { name: 'Retire for good' }).click();
-	await panel.getByText('wren_fixture is retired and out of every community room.').waitFor();
-	assert.equal(await panel.getByRole('button', { name: 'Pause wren_fixture', exact: true }).count(), 0);
+	await table.getByText('wren_fixture is retired and out of every community channel.').waitFor();
+	assert.equal(await row('wren_fixture').count(), 0);
+	await panel.getByRole('button', { name: 'Check again' }).click();
 	await panel.getByText('Denied and retired (2)').click();
 	await everywhere(ownerPage, panel, '10-over');
 	ok('the owner’s pause and the keeper’s are kept apart, and retiring says first that it is for good');

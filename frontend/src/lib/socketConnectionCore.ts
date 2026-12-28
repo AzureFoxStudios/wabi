@@ -3,7 +3,7 @@
  * SocketManager class: Socket connection lifecycle and state management
  */
 
-import { hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
+import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { landingRoom } from './channelTypes';
 import { selfInRoster } from './selfInRoster';
@@ -1519,12 +1519,20 @@ export class SocketManager {
 			));
 		});
 
-		// A guest's account ends with their visit; nobody stays behind in the lists.
+		// A guest's account ends with their visit, an AI's when it is disconnected; nobody stays behind in the lists.
 		on('user-deleted', (payload: { dbUserId?: number }) => {
 			if (!payload?.dbUserId) return;
-			const stays = (user: User) => user.dbUserId !== payload.dbUserId;
-			users.update((current) => current.filter(stays));
-			serverMembers.update((current) => current.filter(stays));
+			const { dbUserId } = payload;
+			users.update((current) => current.filter((user) => user.dbUserId !== dbUserId));
+			serverMembers.update((current) => endMember(current, dbUserId));
+		});
+		// The owner gave an AI another name.
+		on('user-renamed', (payload: { dbUserId?: number; username?: string }) => {
+			const { dbUserId, username } = payload ?? {};
+			if (!dbUserId || !username) return;
+			const named = (user: User) => (user.dbUserId === dbUserId ? { ...user, username } : user);
+			users.update((current) => current.map(named));
+			serverMembers.update((current) => current.map(named));
 		});
 
 		// Sent to guests only: who they started or stopped sharing a room with, and bare names.

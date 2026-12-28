@@ -57,10 +57,9 @@
 	import RecoveryCodesPanel from './admin/RecoveryCodesPanel.svelte';
 	import BotLogPanel from './admin/BotLogPanel.svelte';
 	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
-	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
 	import AiLimitsPanel from './admin/AiLimitsPanel.svelte';
-	import ServerAiPanel from './admin/ServerAiPanel.svelte';
+	import AiTable from './admin/AiTable.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import MemberAiRequestsPanel from './admin/MemberAiRequestsPanel.svelte';
 	import MemberAiPlacementRow from './admin/MemberAiPlacementRow.svelte';
@@ -948,15 +947,14 @@
 {:else if section === 'ai'}
 	{#if canManageRoles}
 		<BotKeysAfterHandover />
-		<AiLimitsPanel />
-		<ServerAiPanel />
-		<BotsPausedRow />
+		<AiTable />
 		<MemberAiRequestsPanel />
+		<BotsPausedRow />
+		<AiLimitsPanel />
 		<MemberAiPlacementRow />
 		<AiSpacesServerRow />
 		<AiTalkRow />
 		<BotSurfaceLimitsRow />
-		<BotRoomsPanel />
 		<BotLogPanel />
 	{/if}
 {:else if section === 'gates'}

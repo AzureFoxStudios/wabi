@@ -96,11 +96,11 @@ describe('what waits', () => {
 describe('the switch is where the owner looks, and its words are true', () => {
 	const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 
-	test('it is mounted once, above the rooms a bot may use', () => {
+	test('it is mounted once, under the table of AIs', () => {
 		const admin = read('components/AdminWorkspace.svelte');
 		expect(admin.split('<BotsPausedRow').length).toBe(2);
 		const ai = admin.slice(admin.indexOf("{:else if section === 'ai'}"), admin.indexOf("{:else if section === 'gates'}"));
-		expect(ai).toMatch(/<ServerAiPanel \/>[\s\S]*<BotsPausedRow \/>[\s\S]*<BotRoomsPanel \/>/);
+		expect(ai).toMatch(/<AiTable \/>[\s\S]*<BotsPausedRow \/>/);
 	});
 
 	test('only the resume asks for the password, and only the owner counts', () => {

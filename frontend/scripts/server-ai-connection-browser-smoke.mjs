@@ -59,7 +59,10 @@ try {
 	};
 	const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 	const page = await open({ width: 1200, height: 950 });
-	const panel = page.locator('.server-ai'), admin = page.locator('.admin-center-stage');
+	const panel = page.locator('.ai-table'), admin = page.locator('.admin-center-stage');
+	const row = panel.locator('li', { has: page.locator('strong', { hasText: /^codex$/ }) });
+	const right = (name) => panel.getByRole('button', { name: new RegExp(`^#${name}: `) });
+	const openSettings = () => row.getByRole('button', { name: 'Settings of codex' }).click();
 	const openChannels = async () => {
 		await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
 		const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
@@ -76,11 +79,13 @@ try {
 		await page.keyboard.press('Enter');
 		await waitForAppShell(page);
 		await openChannels();
-		await panel.getByText(/^All \d+ rooms/).waitFor();
+		await panel.getByText('No AI is connected.').waitFor();
 		await page.screenshot({ path: `${shots}/1-empty.png` });
-		await panel.locator('.which summary').click();
-		for (const name of ['Garden club', 'Kitchen table', 'Recipes', 'Cellar', 'Diary']) assert.equal(await panel.getByLabel(`#${name}`, { exact: true }).isChecked(), true, name);
-		await panel.locator('.which summary').click();
+		await panel.getByRole('button', { name: 'Connect an AI' }).click();
+		await panel.getByRole('button', { name: 'Codex', exact: true }).click();
+		await panel.locator('summary').click();
+		for (const name of ['Garden club', 'Kitchen table', 'Recipes', 'Cellar', 'Diary']) assert.match(await right(name).getAttribute('aria-label'), /Can post/, name);
+		await panel.locator('summary').click();
 		await panel.getByLabel('Your Wabi password').fill('not it');
 		await panel.getByRole('button', { name: 'Create invite' }).click();
 		await panel.getByRole('alert').filter({ hasText: 'was not accepted' }).waitFor();
@@ -88,8 +93,9 @@ try {
 		await panel.screenshot({ path: `${shots}/2-rooms.png` });
 		await panel.getByRole('button', { name: 'Create invite' }).click();
 		await panel.getByText('Human spaces were left out.').waitFor();
-		await panel.getByText(/Rooms you ticked: .*#Cellar.*#Garden club.*#Kitchen table.*#Recipes/).waitFor();
-		assert.doesNotMatch(await panel.innerText(), /#Diary/);
+		await row.getByText('Nobody signed in yet').waitFor();
+		for (const name of ['Garden club', 'Kitchen table', 'Recipes', 'Cellar']) await panel.getByRole('button', { name: `#${name}: Can post` }).waitFor();
+		await panel.getByRole('button', { name: '#Diary: Off' }).waitFor();
 		await panel.getByRole('button', { name: 'Copy invite' }).click();
 		await panel.getByRole('button', { name: 'Copied' }).waitFor();
 		await panel.screenshot({ path: `${shots}/3-invite.png` });
@@ -203,20 +209,18 @@ try {
 		ok('Codex itself signs in; its member gets only the rooms they are in, without signing in again');
 	}
 
-	// The owner changes the rooms from here, in the screen every bot has.
+	// The owner changes what it may do where, in its row.
 	try {
 		await page.reload();
 		await openChannels();
-		await panel.getByText(`Connected by: helper`).waitFor();
-		await panel.getByRole('button', { name: 'Choose its rooms' }).click();
-		const rooms = page.locator('.bot-rooms');
-		await rooms.getByRole('checkbox', { name: '#Kitchen table', exact: true }).uncheck();
-		assert.equal(await rooms.locator('select').evaluate((select) => select.selectedOptions[0].textContent), 'codex');
+		await row.getByText('helper').first().waitFor();
+		await openSettings();
+		await right('Kitchen table').click();
+		await page.getByRole('menuitemradio', { name: 'Off' }).click();
 		await page.screenshot({ path: `${shots}/6-change-rooms.png` });
-		await rooms.getByRole('button', { name: 'Save', exact: true }).click();
-		await rooms.getByText('Saved.').waitFor();
-		await panel.getByText(/Rooms you ticked: .*#Cellar.*#Garden club.*#Recipes/).waitFor();
-		assert.doesNotMatch(await panel.innerText(), /#Kitchen table/);
+		await panel.getByRole('button', { name: 'Save 1 change' }).click();
+		await panel.getByText('Saved.', { exact: true }).waitFor();
+		await panel.getByRole('button', { name: '#Kitchen table: Off' }).waitFor();
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
 	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);
 	ok('a room the owner takes away is closed at the next call');
@@ -235,7 +239,8 @@ try {
 		await form.getByRole('button', { name: 'Create channel' }).click();
 		await form.waitFor({ state: 'detached' });
 		await openChannels();
-		await panel.getByText(/Rooms you ticked: .*#greenhouse/).waitFor();
+		await openSettings();
+		await panel.getByRole('button', { name: '#greenhouse: Can post' }).waitFor();
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-new-channel.png` }); throw error; }
 	const greenhouse = (await api('/api/channels', member.accessToken)).channels.find((entry) => entry.name === 'greenhouse');
 	await api(`/api/channels/${greenhouse.id}/join`, member.accessToken, {});
@@ -246,16 +251,17 @@ try {
 	await panel.scrollIntoViewIfNeeded();
 	assert.equal(await fits(page), true);
 	await panel.screenshot({ path: `${shots}/7-phone.png` });
-	await panel.getByRole('button', { name: 'Claude', exact: true }).click();
-	await panel.getByText(/^All \d+ rooms/).waitFor();
-	await panel.screenshot({ path: `${shots}/8-phone-empty.png` });
+	await openSettings();
+	await panel.getByRole('button', { name: 'Connect an AI' }).click();
+	await panel.getByText(/^Every channel \(\d+\)/).waitFor();
+	await panel.screenshot({ path: `${shots}/8-phone-form.png` });
 	assert.equal(await fits(page), true);
-	await panel.getByRole('button', { name: 'Codex', exact: true }).click();
-	await panel.getByRole('button', { name: 'Remove', exact: true }).click();
-	await panel.getByRole('button', { name: 'Remove @codex for everyone' }).click();
-	await panel.getByRole('button', { name: 'Create invite' }).waitFor();
+	await panel.getByRole('button', { name: 'Cancel' }).click();
+	await row.getByRole('button', { name: 'Disconnect codex' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+	await panel.getByText('codex is disconnected.').waitFor();
 	assert.equal((await client.rpc('ping')).status, 404);
-	ok('removing it ends access');
+	ok('disconnecting it ends access');
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify({ passed: passed.length, shots }));
 } finally {

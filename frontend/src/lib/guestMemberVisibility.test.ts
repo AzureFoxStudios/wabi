@@ -2,11 +2,26 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { User } from './socket-types';
-import { hideMembers, listedMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
+import { endMember, hideMembers, listedMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 
 const person = (dbUserId: number, status: string, extra: Partial<User> = {}) =>
 	({ id: `user-${dbUserId}`, dbUserId, username: `u${dbUserId}`, color: '#123456', status, ...extra }) as User;
 const source = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
+
+describe('an account that ended', () => {
+	const ai = { id: 'user-5', dbUserId: 5, username: 'claude', color: '', status: 'active', isBot: true } as User;
+	const guest = { id: 'user-6', dbUserId: 6, username: 'visitor', color: '', status: 'active' } as User;
+
+	test('leaves an AI as a name, so that its messages keep their mark, and nothing of a guest', () => {
+		const after = endMember(endMember([ai, guest], 5), 6);
+		expect(after).toEqual([{ ...ai, status: 'offline', nameOnly: true }]);
+		expect(listedMembers(after)).toEqual([]);
+	});
+	test('says of an old author that it is a bot, also to a guest', () => {
+		const [named] = nameMembers([], { people: [{ dbUserId: 5, username: 'claude', isBot: true }] });
+		expect(named).toMatchObject({ nameOnly: true, isBot: true });
+	});
+});
 
 describe('people a guest starts or stops sharing a room with', () => {
 	test('new people are added and known ones are renewed, never doubled', () => {

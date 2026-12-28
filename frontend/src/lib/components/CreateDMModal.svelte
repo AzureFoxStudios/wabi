@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, createDM, channels, joinChannel } from '$lib/socket';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import type { Channel, User } from '$lib/socket';
 	import { layoutStore } from '$lib/layoutStore';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
@@ -44,7 +45,7 @@
 
 	$: filteredUsers = buildDmDirectoryUsers({
 		onlineUsers: $users,
-		serverMembers: $serverMembers,
+		serverMembers: listedMembers($serverMembers),
 		currentUser: $currentUser,
 		searchQuery
 	});

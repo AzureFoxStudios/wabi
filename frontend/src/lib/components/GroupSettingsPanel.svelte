@@ -3,6 +3,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, kickGroupMember, addGroupMember, leaveGroup } from '$lib/socket';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
 	import { inkFor } from '$lib/theme/identity';
 	import GroupAvatar from './GroupAvatar.svelte';
@@ -48,7 +49,7 @@
 			  color: 'var(--text-muted)', status: 'offline' };
 	}));
 	let addableUsers = $derived(buildDmDirectoryUsers({
-		onlineUsers: $users, serverMembers: $serverMembers, currentUser: $currentUser, searchQuery: addSearchQuery
+		onlineUsers: $users, serverMembers: listedMembers($serverMembers), currentUser: $currentUser, searchQuery: addSearchQuery
 	}).filter(user => /^user-[1-9][0-9]*$/.test(getDmDirectoryKey(user)) &&
 		!channel.members?.includes(getDmDirectoryKey(user))));
 

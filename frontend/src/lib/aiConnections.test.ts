@@ -68,23 +68,23 @@ describe('connecting an AI to the whole server', () => {
 					granted.push(body.channelId);
 					return Response.json({});
 				}
-				return Response.json({ botUserId: 7, channels: granted.map((channelId) => ({ channelId, name: channelId, kind: 'Text' })), privateChatCount: 0 });
+				return Response.json({ botUserId: 7, channels: granted.map((channelId) => ({ channelId, name: channelId, kind: 'Text', rights: 'answer' })), privateChatCount: 0 });
 			}
 		};
 		return { deps, sent, proofs: () => proofs };
 	}
-	const ask = (rooms: string[], isCurrent = () => true) => ({ origin: 'https://wabi.example', app: 'codex' as const, password: 'hunter2', rooms, isCurrent });
+	const ask = (rooms: string[], isCurrent = () => true) => ({ origin: 'https://wabi.example', app: 'codex' as const, password: 'hunter2', rooms: rooms.map((id) => ({ id, from: 'none' as const, to: 'answer' as const })), isCurrent });
 
-	test('one password makes the invite and saves the ticked rooms where every bot has them', async () => {
+	test('one password makes the invite and saves the chosen rooms', async () => {
 		const { deps, sent, proofs } = server({ closed: ['ch_3'] });
 		const made = await createServerAiConnection(ask(['ch_1', 'ch_3']), deps, text);
 		expect(made.connection.url).toBe('https://wabi.example/mcp/a1');
 		expect(proofs()).toBe(1);
 		expect(sent[0]).toBe('POST /api/ai-connections/server {"app":"codex","origin":"https://wabi.example"}');
-		expect(sent[1]).toBe('POST /api/bot/channel-access {"botUserId":7,"channelId":"ch_1","allow":true}');
+		expect(sent[1]).toBe('POST /api/bot/ais/rights {"botUserId":7,"channelId":"ch_1","rights":"answer"}');
 		if (made.rooms?.kind !== 'done') throw new Error('not saved');
 		expect([...made.rooms.access.rooms.keys()]).toEqual(['ch_1']);
-		expect(made.rooms.failed).toEqual([{ id: 'ch_3', wanted: true, reason: 'humanSpace' }]);
+		expect(made.rooms.failed).toEqual([{ id: 'ch_3', wanted: 'answer', reason: 'humanSpace' }]);
 		expect(sent.join()).not.toContain('hunter2');
 	});
 	test('a name of its own is sent only when there is one', async () => {
@@ -92,7 +92,7 @@ describe('connecting an AI to the whole server', () => {
 		await createServerAiConnection({ ...ask([]), name: 'rosie' }, deps, text);
 		expect(sent[0]).toBe('POST /api/ai-connections/server {"app":"codex","origin":"https://wabi.example","name":"rosie"}');
 	});
-	test('no ticked room sends nothing about rooms, and neither does an owner who has gone elsewhere', async () => {
+	test('no chosen room sends nothing about rooms, and neither does an owner who has gone elsewhere', async () => {
 		for (const input of [ask([]), ask(['ch_1'], () => false)]) {
 			const { deps, sent } = server();
 			expect((await createServerAiConnection(input, deps, text)).rooms).toBeNull();
@@ -119,12 +119,14 @@ describe('connecting an AI to the whole server', () => {
 		expect(serverSetupLine('chatgpt', 'https://wabi.example/mcp/a1')).toBe('https://wabi.example/mcp/a1');
 	});
 	test('the texts say the limits, and use the same values in every language', () => {
-		const all = Object.values(en.server_ai).join(' ');
-		for (const part of ['never reaches other private chats, groups or human spaces', 'only the rooms they can open themselves', 'privately message that person, and nobody else', 'you choose there whether AI can use it']) expect(all).toContain(part);
+		const all = Object.values(en.ai_list).join(' ');
+		for (const part of ['never reaches other private chats, groups or human spaces', 'only the channels they can open themselves', 'privately message that person, and nobody else', 'you choose there whether AI can use it']) expect(all).toContain(part);
 		const values = (texts: Record<string, string>) => Object.fromEntries(Object.entries(texts).map(([key, value]) => [key, [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()]));
 		for (const locale of [es, th]) {
 			expect(values(locale.server_ai)).toEqual(values(en.server_ai));
 			expect(values(locale.connect_ai)).toEqual(values(en.connect_ai));
+			expect(values(locale.ai_list)).toEqual(values(en.ai_list));
+			expect(values(locale.bot_rooms)).toEqual(values(en.bot_rooms));
 		}
 	});
 });
