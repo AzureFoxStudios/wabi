@@ -1,7 +1,6 @@
 /**
- * A drawn cover for a game. Steam's own pictures would come from Steam's servers, which would then see
- * every visitor of every profile. So a cover is made here from the game's key: the same game has the same
- * cover for everybody, and looking at it asks nobody anything.
+ * A drawn cover, for a game that Steam does not have, or whose picture this server does not have (`art.ts`).
+ * It is made from the game's key: the same game has the same cover for everybody.
  */
 const PATTERNS = [
 	'repeating-linear-gradient(135deg, rgb(255 255 255 / 0.1) 0 6px, transparent 6px 18px)',

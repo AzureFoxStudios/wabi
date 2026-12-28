@@ -3,10 +3,7 @@
   import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
   import { onMount, untrack } from 'svelte';
-  import { get } from 'svelte/store';
   import { channels, currentUser } from '$lib/socket';
-  import { getAuthToken, authSessionGeneration } from '$lib/authSession';
-  import { getServerUrl } from '$lib/serverUrl';
   import BaseModal from '$lib/components/BaseModal.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -15,9 +12,16 @@
   import Select from '$lib/components/ui/Select.svelte';
   import Switch from '$lib/components/ui/Switch.svelte';
   import { manualGame } from './manualGame';
-  import { createGameClient } from './client';
+  import { ownGameClient } from './client';
+  import { COVER_INK } from './cover';
+  import GameCover from './GameCover.svelte';
+  import GameFind from './GameFind.svelte';
+  import { newLocalGameKey } from './localGameKey';
+  import { playedFor } from './playTime';
+  import { steamLibrary } from './steamLibrary.svelte';
+  import { awaitSteam } from './steamReturn';
   import { board, selections, privateSelection, safeAuthorizeUrl, steamAppId, steamLaunchUrl, steamStoreUrl,
-    type GameBoard, type GameSelection, type GamePublicBoard, type SteamCapabilities, type LibraryGame, type LinkFlow, type Member } from './model';
+    type GameBoard, type GameSelection, type GamePublicBoard, type LibraryGame, type LinkFlow, type Member } from './model';
   import type { GamesRequest } from './navigation';
   let { request, onclose }: { request: GamesRequest; onclose: () => void } = $props();
   const own = $derived(!request.profileId || request.profileId === request.owner);
@@ -27,9 +31,8 @@
   let showLink = $state(false);
   let publicLink = $state<string|null>(null);
   let busy = $state(false), loading = $state(true), error = $state(''), notice = $state('');
-  let capabilities = $state<SteamCapabilities|null>(null);
   let flow = $state<LinkFlow|null>(null), receipt = $state('');
-  let library = $state<LibraryGame[]>([]), search = $state('');
+  let search = $state('');
   let newTitle = $state(''), newId = $state('');
   let channel = $state(untrack(()=>request.channelId));
   let members = $state<Member[]>([]), chosen = $state<string[]>(untrack(()=>[request.owner]));
@@ -37,19 +40,22 @@
   let openKey = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true, memberVersion=0;
-  const client = createGameClient(() => ({ server:getServerUrl(),userId:String(get(currentUser)?.dbUserId||''),
-    generation:authSessionGeneration(getServerUrl()),token:getAuthToken(getServerUrl()) }));
+  const client = ownGameClient();
+  const capabilities = $derived(steamLibrary.can), library = $derived(steamLibrary.games);
   const dirty = $derived(!!saved && (JSON.stringify(draft)!==JSON.stringify(saved.entries) || showLink!==saved.showSteamLink));
   const filtered = $derived(library.filter(g=>g.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).slice(0,100));
-  const titleSuggestions = $derived(newTitle.trim().length >= 2 ? library.filter(game=>game.title.toLocaleLowerCase().includes(newTitle.trim().toLocaleLowerCase())).slice(0,12) : []);
+  const taken = $derived(new Set(draft.map(game=>game.key)));
   const sharedCount = $derived(draft.filter(g=>g.visibility==='server').length);
   function fail(e: unknown) { if(alive && client.active()) error=e instanceof Error?e.message:$_('games_ws.could_not_complete'); }
   function apply(next: GameBoard) {saved=next;draft=structuredClone($state.snapshot(next.entries));showLink=next.showSteamLink;}
   async function reload() {
     if(busy || (dirty && !(await confirmAction({ ...splitQuestion($_('games_ws.confirm_discard_reload')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true })))) return;
-    loading=true;error='';notice='';library=[];
+    loading=true;error='';notice='';
     try {
-      if(own) apply(board(await client.request('/games/me')));
+      if(own) {
+        const [loaded]=await Promise.all([client.request('/games/me').then(board),steamLibrary.ask(client)]);
+        apply(loaded);void steamLibrary.load(client,loaded.steamId);
+      }
       else {
         const value=await client.request<GamePublicBoard>(`/games/profile/${encodeURIComponent(request.profileId||'')}`);
         draft=selections(value.entries).filter(e=>e.visibility==='server');
@@ -59,11 +65,10 @@
   }
   onMount(() => {
     void reload();
-    if(own) void client.request<SteamCapabilities>('/steam/capabilities').then(v=>{capabilities=v;}).catch(fail);
     if(channel && own) void loadMembers();
     const hide=()=>{matches=null;};
     document.addEventListener('visibilitychange',hide);
-    return ()=>{alive=false;client.dispose();flow=null;receipt='';library=[];clearTimeout(timer);document.removeEventListener('visibilitychange',hide);};
+    return ()=>{alive=false;client.dispose();flow=null;receipt='';clearTimeout(timer);document.removeEventListener('visibilitychange',hide);};
   });
   async function close() {if(!dirty || (await confirmAction({ ...splitQuestion($_('games_ws.confirm_discard')), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true }))) onclose();}
   async function act(work:()=>Promise<void>) {
@@ -71,9 +76,9 @@
     try {await work();} catch(e) {fail(e);} finally {if(alive) busy=false;}
   }
   function add(game: LibraryGame) {
-    if(draft.some(e=>e.key===game.key)) {notice=$_('games_ws.already_on_board');return;}
+    if(taken.has(game.key)) {notice=$_('games_ws.already_on_board');return;}
     if(draft.length>=64) {error=$_('games_ws.max_games');return;}
-    try {draft=[...draft,privateSelection(game)];notice=$_('games_ws.added_private');} catch(e) {fail(e);}
+    try {draft=[privateSelection({key:game.key||newLocalGameKey(),title:game.title}),...draft];notice=$_('games_ws.added_private');} catch(e) {fail(e);}
   }
   function addManual() {
     try {
@@ -89,24 +94,23 @@
   }
   async function startLink() {
     if(!saved || dirty) {error=$_('games_ws.save_or_discard');return;}
+    // Opened by the click itself; a browser blocks one that opens later. The link below stays for when it did not.
+    const tab=canLaunchSteam()?window.open('','_blank'):null;if(tab) tab.opener=null;
     await act(async()=>{const next=await client.request<LinkFlow>('/steam/link/start','POST',{revision:saved!.revision});
-      safeAuthorizeUrl(next.authorizeUrl);flow=next;receipt='';});
+      const url=safeAuthorizeUrl(next.authorizeUrl);flow=next;receipt='';tab?.location.replace(url);});
+    if(!flow) tab?.close();
   }
+  $effect(()=>{const ticket=flow?.ticket;if(!ticket) return;return awaitSteam(ticket,async(code)=>{receipt=code;await finishLink();return !flow;});});
   async function finishLink() {
     if(!flow) return;
-    await act(async()=>{apply(board(await client.request('/steam/link/complete','POST',{ticket:flow!.ticket,proof:flow!.proof,receipt:receipt.trim()})));
-      flow=null;receipt='';notice=$_('games_ws.steam_connected_notice');});
+    await act(async()=>{const next=board(await client.request('/steam/link/complete','POST',{ticket:flow!.ticket,proof:flow!.proof,receipt:receipt.trim()}));
+      const edits=JSON.stringify(draft)===JSON.stringify(saved!.entries)?null:$state.snapshot(draft);
+      apply(next);if(edits) draft=edits;
+      flow=null;receipt='';notice=$_('games_ws.steam_connected_notice');void steamLibrary.load(client,next.steamId);});
   }
   async function disconnect() {
     if(!saved || dirty || !(await confirmAction({ ...splitQuestion($_('games_ws.confirm_disconnect')), confirm: $_('ask.disconnect'), cancel: $_('common.cancel'), danger: true }))) return;
-    await act(async()=>{apply(board(await client.request('/steam/unlink','POST',{revision:saved!.revision})));flow=null;library=[];notice=$_('games_ws.steam_disconnected');});
-  }
-  async function loadLibrary() {
-    await act(async()=>{const result=await client.request<{availability:string;games:LibraryGame[];reason?:string}>('/steam/library','POST');
-      if(result.availability!=='available') {library=[];notice=result.reason||$_('games_ws.library_unavailable');return;}
-      if(!Array.isArray(result.games) || result.games.length>20000) throw new Error($_('games_ws.invalid_library'));
-      library=result.games.filter(g=>typeof g?.title==='string' && !!steamAppId(g.key));
-      notice=library.length?$_('games_ws.library_available', { values: { count: library.length } }):$_('games_ws.library_empty');});
+    await act(async()=>{apply(board(await client.request('/steam/unlink','POST',{revision:saved!.revision})));flow=null;steamLibrary.forgetGames();notice=$_('games_ws.steam_disconnected');});
   }
   async function loadMembers() {
     const version=++memberVersion;matches=null;members=[];chosen=[request.owner];
@@ -149,13 +153,14 @@
     {:else if own && !saved}<Notice title={$_('games_ws.board_load_failed')} onretry={reload} retryLabel={$_('games_ws.retry')} />
     {:else if tab==='board' || !own}
       {#if own}
-        <form class="add" onsubmit={(e)=>{e.preventDefault();addManual();}}>
-          <label class="entry"><span class="w-label">{$_('games_ws.game_title')}</span><input class="w-field" required maxlength="120" bind:value={newTitle} placeholder={$_('games_ws.add_any_game')} list="available-game-titles" disabled={busy} /></label>
-          <label class="entry"><span class="w-label">{$_('games_ws.game_identifier')} <span class="faint">{$_('games_ws.optional')}</span></span><input class="w-field" bind:value={newId} placeholder={$_('games_ws.paste_link')} disabled={busy} /></label>
-          <button class="w-btn" type="submit" disabled={busy || draft.length>=64}><Icon name="plus" />{$_('games_ws.add_game')}</button>
-          <p class="note">{$_('games_ws.manual_hint')}</p>
-        </form>
-        <datalist id="available-game-titles">{#each titleSuggestions as game (game.key)}<option value={game.title}></option>{/each}</datalist>
+        <GameFind {client} {library} {taken} store={capabilities?.search===true} disabled={busy || draft.length>=64} label={$_('games_ws.add_game')} placeholder={$_(capabilities?.search?'gpick.find_hint':'gpick.type_hint')} onpick={add} />
+        <details class="code"><summary>{$_('games_ws.by_code')}</summary>
+          <form class="add" onsubmit={(e)=>{e.preventDefault();addManual();}}>
+            <label class="entry"><span class="w-label">{$_('games_ws.game_title')}</span><input class="w-field" required maxlength="120" bind:value={newTitle} disabled={busy} /></label>
+            <label class="entry"><span class="w-label">{$_('games_ws.game_identifier')}</span><input class="w-field" required bind:value={newId} placeholder={$_('games_ws.paste_link')} disabled={busy} /></label>
+            <button class="w-btn" type="submit" disabled={busy || draft.length>=64}><Icon name="plus" />{$_('games_ws.add_game')}</button>
+          </form>
+        </details>
       {/if}
       <header class="rule">
         <h3>{own?$_('games_ws.your_games'):$_('games_ws.game_board')}{#if draft.length}<span class="w-count">{draft.length}</span>{/if}</h3>
@@ -164,19 +169,19 @@
         {#if own}<button type="button" class="w-ibtn w-ibtn--sm" onclick={reload} disabled={busy} aria-label={$_('games_ws.reload')} title={$_('games_ws.reload')}><Icon name="refresh" /></button>{/if}
       </header>
       {#if draft.length===0}
-        <EmptyState as="h4" icon="gamepad" title={own?$_('games_ws.start_with_game'):$_('games_ws.no_shared_games')} text={own?$_('games_ws.empty_own_hint'):$_('games_ws.empty_other_hint')} />
+        <EmptyState as="h4" icon="gamepad" title={own?$_('games_ws.start_with_game'):$_('games_ws.no_shared_games')} text={own?$_('games_ws.empty_own_hint'):undefined} />
       {/if}
-      <div class="list">
+      <div class="list" style={COVER_INK}>
         {#each draft as game (game.key)}
           {@const open = openKey===game.key}
           <article class="game">
             <div class="row">
-              <span class="stamp" aria-hidden="true">{game.title.slice(0,1).toUpperCase()}</span>
+              <span class="cover" aria-hidden="true"><GameCover key={game.key} title={game.title} /></span>
               <div class="what"><h4>{game.title}</h4><p>{about(game)}</p></div>
               <div class="marks">
                 {#if game.rotation}<span class="w-tag">{$_('games_ws.in_rotation')}</span>{/if}
                 {#if game.favorite}<span class="fav" role="img" title={$_('games_ws.favorite')} aria-label={$_('games_ws.favorite')}><Icon name="star" size={14} /></span>{/if}
-                {#if own}<span class="seen"><Icon name={game.visibility==='private'?'lock':'users'} size={14} />{game.visibility==='private'?$_('games_ws.only_me'):$_('games_ws.server_members')}</span>
+                {#if own}<button type="button" class="seen seen--key" title={$_('games_ws.who_can_see')} aria-label="{$_('games_ws.who_can_see')} {game.visibility==='private'?$_('games_ws.only_me'):$_('games_ws.server_members')}" disabled={busy} onclick={()=>{game.visibility=game.visibility==='private'?'server':'private';}}><Icon name={game.visibility==='private'?'lock':'users'} size={14} />{game.visibility==='private'?$_('games_ws.only_me'):$_('games_ws.server_members')}</button>
                 {:else if game.invitations}<span class="w-tag"><span class="w-dot w-dot--ok"></span>{$_('games_ws.open_invitations')}</span>{/if}
               </div>
               {#if own}<button type="button" class="w-ibtn w-ibtn--sm turn" aria-expanded={open} aria-label={$_('games_ws.edit_game', { values: { title: game.title } })} title={$_('games_ws.edit_game', { values: { title: game.title } })} onclick={()=>(openKey=open?'':game.key)}><Icon name="chevDown" /></button>{/if}
@@ -188,7 +193,7 @@
                   <label class="entry"><span class="w-label">{$_('games_ws.platform_edition')}</span><input class="w-field" maxlength="40" bind:value={game.platform} placeholder={$_('games_ws.platform_ph')} /></label>
                   <label class="entry"><span class="w-label">{$_('games_ws.play_prefs')}</span><input class="w-field" value={game.tags.join(', ')} onchange={(e)=>setTags(game,e.currentTarget.value)} placeholder={$_('games_ws.play_prefs_ph')} /></label>
                 </div>
-                <label class="entry"><span class="w-label">{$_('games_ws.note')}</span><textarea class="w-field" rows="2" maxlength="300" bind:value={game.note} placeholder={$_('games_ws.note_ph')}></textarea></label>
+                <label class="entry"><span class="w-label">{$_('games_ws.note')}</span><textarea class="w-field" rows="2" maxlength="300" bind:value={game.note} placeholder={$_('gpick.note_hint')}></textarea></label>
                 <div class="w-srows">
                   <div class="w-srow"><span class="w-srow__text"><span class="w-srow__label">{$_('games_ws.who_can_see')}</span></span><Select ariaLabel={$_('games_ws.who_can_see')} options={audience} value={game.visibility} onchange={(value)=>{game.visibility=value as GameSelection['visibility'];}} /></div>
                   <div class="w-srow"><span class="w-srow__text"><span class="w-srow__label">{$_('games_ws.open_invitations')}</span>{#if game.invitations && game.visibility==='private'}<span class="w-srow__hint">{$_('games_ws.private_no_match')}</span>{/if}</span><Switch checked={game.invitations} label={$_('games_ws.open_invitations')} onchange={(on)=>{game.invitations=on;}} /></div>
@@ -217,8 +222,10 @@
             <div class="w-srow"><span class="w-srow__text"><span class="w-srow__label"><span class="w-dot w-dot--ok"></span> {$_('games_ws.steam_connected')}</span><span class="w-srow__hint w-mono">{saved.steamId}</span></span><button type="button" class="w-btn w-btn--sm" onclick={disconnect} disabled={busy || dirty}>{$_('games_ws.disconnect')}</button></div>
             <div class="w-srow"><span class="w-srow__text"><span class="w-srow__label">{$_('games_ws.show_profile')}</span></span><Switch checked={showLink} disabled={busy} label={$_('games_ws.show_profile')} onchange={(on)=>{showLink=on;}} /></div>
           </div>
-          <button type="button" class="w-btn w-btn--primary go" disabled={busy || !capabilities?.library} onclick={loadLibrary}>{$_('games_ws.load_library')}</button>
-          {#if !capabilities?.library}<p class="note">{$_('games_ws.library_needs_addon')}</p>{/if}
+          {#if !capabilities?.library}<p class="note">{$_('games_ws.library_needs_addon')}</p>
+          {:else if steamLibrary.state==='loading'}<p class="note" role="status">{$_('gpick.library_loading')}</p>
+          {:else if steamLibrary.state==='hidden'}<p class="note">{$_('gpick.library_hidden')}</p><button type="button" class="w-btn go" onclick={()=>steamLibrary.load(client,saved!.steamId)}>{$_('games_ws.retry')}</button>
+          {:else if steamLibrary.state==='failed'}<p class="note">{$_('gpick.library_failed')}</p><button type="button" class="w-btn go" onclick={()=>steamLibrary.load(client,saved!.steamId)}>{$_('games_ws.retry')}</button>{/if}
         {:else}
           <button type="button" class="steam" onclick={startLink} disabled={busy || !capabilities?.linking || dirty}><img src="/steam-sign-in.png" alt={$_('games_ws.steam_sign_in_alt')} width="180" height="35" /></button>
           {#if !capabilities?.linking}<p class="note">{$_('games_ws.steam_not_ready')}</p>
@@ -236,7 +243,7 @@
       {#if library.length}
         <div class="part">
           <div class="w-field"><Icon name="search" /><input type="search" bind:value={search} aria-label={$_('games_ws.search_label')} placeholder={$_('games_ws.search_ph')} /></div>
-          <div class="list">{#each filtered as game (game.key)}{@const has=draft.some(e=>e.key===game.key)}<div class="pick"><span>{game.title}</span>{#if has}<span class="seen"><Icon name="check" size={14} />{$_('games_ws.on_board')}</span>{:else}<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={busy || draft.length>=64} onclick={()=>add(game)}>{$_('games_ws.add_privately')}</button>{/if}</div>{/each}</div>
+          <div class="list">{#each filtered as game (game.key)}{@const has=taken.has(game.key)}{@const hours=playedFor(game.minutes,$_)}<div class="pick"><span>{game.title}{#if hours}<small>{hours}</small>{/if}</span>{#if has}<span class="seen"><Icon name="check" size={14} />{$_('games_ws.on_board')}</span>{:else}<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={busy || draft.length>=64} onclick={()=>add(game)}>{$_('games_ws.add_privately')}</button>{/if}</div>{/each}</div>
           <p class="note">{$_('games_ws.library_limit')}</p>
         </div>
       {/if}
@@ -324,23 +331,29 @@
   .note {
     max-width: 68ch;
   }
-  .faint {
-    color: var(--w-faint);
-  }
   .entry {
     display: grid;
     align-content: start;
     gap: 6px;
     min-width: 0;
   }
+  .code summary {
+    width: fit-content;
+    color: var(--w-mute);
+    font: var(--w-t-caption);
+    cursor: pointer;
+  }
+  .code summary:hover {
+    color: var(--w-text);
+  }
+  .code .add {
+    margin-top: 12px;
+  }
   .add {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
     align-items: end;
     gap: 12px;
-  }
-  .add .note {
-    grid-column: 1 / -1;
   }
   .rule {
     display: flex;
@@ -366,16 +379,13 @@
     gap: 12px;
     min-height: 56px;
   }
-  .stamp {
-    display: grid;
+  .cover {
+    position: relative;
     flex: none;
-    place-items: center;
     width: 32px;
-    height: 32px;
+    height: 48px;
+    overflow: hidden;
     border-radius: var(--radius-sm);
-    background: var(--w-raise);
-    color: var(--w-mute);
-    font: var(--w-t-subhead);
   }
   .what {
     flex: 1;
@@ -396,6 +406,23 @@
   .marks {
     flex: none;
     gap: 12px;
+  }
+  .seen--key {
+    min-height: 32px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    cursor: pointer;
+  }
+  .seen--key:hover {
+    background: var(--w-raise);
+    color: var(--w-text);
+  }
+  .pick small {
+    margin-left: 8px;
+    color: var(--w-mute);
+    font: var(--w-t-caption);
   }
   .fav {
     display: inline-flex;
