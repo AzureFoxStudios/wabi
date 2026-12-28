@@ -325,9 +325,9 @@ describe('companion manifests (§7.22, §9.4, §9.6)', () => {
 
 	test('the panels that draw their own row B, and the ones that open in center stage', () => {
 		const own = BUILTIN_WORKSPACE_PANELS.filter((panel) => panel.ownsToolbar).map((panel) => panel.id).sort();
-		expect(own).toEqual(['dms', 'forum', 'notes', 'users', 'wiki']);
+		expect(own).toEqual(['activity', 'dms', 'forum', 'notes', 'users', 'wiki']);
 		const stage = BUILTIN_WORKSPACE_PANELS.filter((panel) => panel.opensInStage).map((panel) => panel.id).sort();
-		expect(stage).toEqual(['dms', 'forum', 'notes', 'wiki']);
+		expect(stage).toEqual(['activity', 'dms', 'forum', 'notes', 'wiki']);
 	});
 
 	test('panel glyph names resolve to the registry or the panel vocabulary', () => {

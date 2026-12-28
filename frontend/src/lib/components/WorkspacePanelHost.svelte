@@ -11,6 +11,7 @@
 	import { hostPanel } from '$lib/windowing/panelLeave';
 	import { arrivedPanel, loadPanel, panelLoaders, panelProps } from '$lib/panelLoaders';
 	import { channels, currentChannel } from '$lib/socket';
+	import { openChannel } from '$lib/channelNavigation';
 	import { channelIdOfPanel } from '$lib/channelDockPanels';
 	import {
 		choosePanelChannel,
@@ -163,6 +164,12 @@
 			{/if}
 		</div>
 	{/if}
+{:else if panel.component === 'activity' && view}
+	<!-- What it opens goes to the stage; this panel stays (openChannel closes it only on a phone). -->
+	<svelte:component this={view} surface="companion"
+		on:openDm={(event) => openChannel(event.detail.channelId)}
+		on:openChannel={(event) => openChannel(event.detail.channelId)}
+		on:settings={() => window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'settings', section: 'notifications' } }))} />
 {:else if panel.component in panelLoaders}
 	{#if view}
 		<svelte:component this={view} {...panelProps(panel.component)} />

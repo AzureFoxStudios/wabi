@@ -48,7 +48,7 @@
 	let selected = $derived(projects.find(channel => channel.id === $currentChannel)
 		?? projects.find(channel => channel.id === remembered) ?? projects[0]);
 	/** A link to something in this project opens the tab that shows it; the tab then opens the thing itself. */
-	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery' };
+	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery', project_card: 'plan' };
 	$effect(() => {
 		const link = $pendingNav;
 		const view = link && linkedView[link.kind];
