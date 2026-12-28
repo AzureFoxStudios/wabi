@@ -211,6 +211,8 @@ await call(kai, 'POST', `/forum/${room}/threads/${frame}/posts/${answer}/solutio
 		// Somebody who reads further up is not moved.
 		for (let n = 1; n <= 26; n++) await send(n % 2 ? kai : ana, `Row ${n}, hung and level.`);
 		await talk.locator('.message').filter({ hasText: 'Row 26,' }).waitFor();
+		// Not while the list still goes down to that last row: the wheel would do nothing.
+		for (let was = NaN, is = 0; was !== is; was = is, is = await topOf(talk, 'Row 26,')) await pause(300);
 		await talk.mouse.move(580, 440);
 		await talk.mouse.wheel(0, -500); await pause(900);
 		const middle = await talk.locator('.message').evaluateAll(list => list.find(node => node.getBoundingClientRect().top > 160).textContent.match(/Row \d+,/)?.[0]);
