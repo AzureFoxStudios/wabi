@@ -30,6 +30,7 @@ pub mod message_lookup;
 pub mod noop;
 pub mod owner;
 pub mod payments;
+pub mod project_decisions;
 pub mod project_tasks;
 pub mod project_runs;
 pub mod query;

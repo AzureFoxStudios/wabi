@@ -15,6 +15,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import CardWaits from './CardWaits.svelte';
 
 	interface Props {
 		/** The card being edited (its newest revision), or null for a new one. */
@@ -134,6 +135,8 @@
 			<label class="w-label" for="card-blocked">{$_('spb.blocked')}</label>
 			<input id="card-blocked" class="w-field" maxlength="300" bind:value={draft.blockedReason} placeholder={$_('spb.blocked_ph')} />
 		</div>
+
+		<CardWaits taskId={card?.taskId} {cards} bind:waits={draft.waitsOnTaskIds} {stateName} />
 
 		<section class="part">
 			<div class="w-srow decision">

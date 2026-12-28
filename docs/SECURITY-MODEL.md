@@ -785,7 +785,7 @@ In `main` since 24 December 2026, it also has a line when a bot is made (`create
 every change of who pays (`sponsor_set`, `sponsor_shared` and their opposites), and for every
 write of an AI to a forum, wiki or card, with its own key, through an AI invite or as a step of an Assistant request:
 `forum_thread_created`, `forum_post_created`, `forum_post_edited`, `forum_post_deleted`, `forum_solution_marked`,
-`wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`.
+`wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`, `decision_suggested`.
 Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an Assistant request. No text is stored, and no title.
 `write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
 most five lines an hour for each bot, then a count. A forum vote is in it (`forum_post_voted`), without its direction. Refused votes and refusals for other reasons are not in it. A line

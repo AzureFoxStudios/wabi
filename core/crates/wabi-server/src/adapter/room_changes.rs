@@ -49,7 +49,8 @@ impl RoomChangeKind {
             | "gallery_work_deleted"
             | "gallery_feedback_added"
             | "gallery_feedback_deleted" => Self::Gallery,
-            "project_task_created" | "project_task_updated" => Self::Tasks,
+            // Agreeing on something can also settle the question on a card.
+            "project_task_created" | "project_task_updated" | "project_decision_saved" => Self::Tasks,
             _ => return None,
         })
     }

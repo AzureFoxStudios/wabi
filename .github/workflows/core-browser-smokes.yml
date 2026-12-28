@@ -286,6 +286,19 @@ jobs:
       - name: Unpack the app and the Authority
         run: tar -xf browser-check-build.tar.zst
 
+      # Checks that take pictures put them in WABI_E2E_SHOTS, so a person can look at the change.
       - name: Browser checks
         working-directory: frontend
-        run: node scripts/run-browser-checks.mjs --jobs 2 --part ${{ matrix.part }}/${{ strategy.job-total }}
+        env:
+          WABI_E2E_SHOTS: ${{ runner.temp }}/browser-check-pictures
+        run: |
+          mkdir -p "$WABI_E2E_SHOTS"
+          node scripts/run-browser-checks.mjs --jobs 2 --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: browser-check-pictures-${{ matrix.part }}
+          path: ${{ runner.temp }}/browser-check-pictures
+          if-no-files-found: ignore
+          retention-days: 7

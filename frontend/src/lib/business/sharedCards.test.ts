@@ -16,7 +16,7 @@ const card: ProjectCard = {
 	taskId: 'task_1', channelId: 'ch_1', title: 'Fire the second kiln', description: 'Cone 6',
 	status: 'in_progress', priority: 'high', dueDateMillis: noon('2026-12-24'), assigneeUserId: 7,
 	createdByUserId: 1, updatedByUserId: 7, notes: 'Shelf C is cracked',
-	checklist: [{ id: 'a', title: 'Load', done: true }], relatedTaskIds: ['task_2'], humanEstimateMinutes: 90,
+	checklist: [{ id: 'a', title: 'Load', done: true }], relatedTaskIds: ['task_2'], waitsOnTaskIds: ['task_3'], humanEstimateMinutes: 90,
 	createdAtMicros: 1, updatedAtMicros: 2, revision: 3, isArchived: false,
 	blockedReason: 'Waiting on cones', decision: { question: 'Slow cool?', fallback: 'Yes', deadlineMillis: noon('2026-12-23') }
 };
@@ -24,14 +24,14 @@ const card: ProjectCard = {
 describe('shared card drafts', () => {
 	test('opening and saving a card unchanged sends back exactly what it held', () => {
 		const fields = cardFields(cardDraft(card));
-		const { title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, humanEstimateMinutes, blockedReason, decision } = card;
-		expect(fields).toEqual({ title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, humanEstimateMinutes, blockedReason: blockedReason ?? null, decision: decision ?? null });
+		const { title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, waitsOnTaskIds, humanEstimateMinutes, blockedReason, decision } = card;
+		expect(fields).toEqual({ title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, waitsOnTaskIds: waitsOnTaskIds!, humanEstimateMinutes, blockedReason: blockedReason ?? null, decision: decision ?? null });
 	});
 
 	test('a new card starts empty in the lane it was added from', () => {
 		expect(cardFields(cardDraft(null, 'ideas'))).toEqual({
 			title: '', description: '', status: 'ideas', priority: 'medium', dueDateMillis: null, assigneeUserId: null,
-			notes: '', checklist: [], relatedTaskIds: [], humanEstimateMinutes: null, blockedReason: null, decision: null
+			notes: '', checklist: [], relatedTaskIds: [], waitsOnTaskIds: [], humanEstimateMinutes: null, blockedReason: null, decision: null
 		});
 	});
 

@@ -26,6 +26,42 @@ Human estimates are omitted from every bot card response and refused on bot writ
 
 The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a native conversation and bounded card/wiki worker. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
 
+## What waits for what, what was agreed, and Catch up
+
+**Maturity:** candidate on a branch since 28 December 2026. Not in `main`, not on any server.
+
+### Cards that wait for others
+
+A card can name cards of the same Project that have to be finished first (`waitsOnTaskIds`, at most 100). This is not the same as `relatedTaskIds`, which only points at something worth reading. The server refuses a card that waits for itself, for a card of another Project, or in a circle; it checks that while it holds the card write lock.
+
+- A card counts as finished for this purpose when it is Done, set aside or archived. A card that no longer exists holds nobody up.
+- Every card the server sends also has `stillWaitingOn` (those that are still open) and `waitedForBy` (the open cards that wait for it). They are worked out on each read, not stored.
+- A person may start a waiting card early. An AI account may not, by claiming it or by moving it to In progress, and is told which cards are still open. It may add a card to wait for, not take one off.
+- A save that leaves `waitsOnTaskIds` out keeps it. A server from before this field drops it from a card that it saves again; the card's earlier versions keep it.
+
+### Decisions
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| List decisions, latest change first | `GET /api/projects/CHANNEL_ID/decisions` | none |
+| Suggest one, or write down an agreed one | `POST /api/projects/CHANNEL_ID/decisions` | `operationId` UUID, `question`, `answer`, optional `reason`, `source`, `taskId`, `replacesDecisionId`, `approve`, `answersCard` |
+| Agree with a suggestion or decline it | `POST /api/projects/CHANNEL_ID/decisions/DECISION_ID/review` | `expectedRevision`, `approve`, optional `note` |
+
+A decision is `suggested`, `approved`, `declined` or `replaced`. Only `approved` holds. Any member who may write in the Project can suggest one, an AI account too. Agreeing and declining need a signed-in person: the server refuses an AI account and a guest. That proves which account pressed the button, not who sat at the keyboard, and it does not ask for a rank: every member who may write in the Project can agree.
+
+An agreed decision is never edited. A newer one names it in `replacesDecisionId`, and when a person agrees with that one the older becomes `replaced`. Both stay in the list. When a decision names a card and repeats the card's open question word for word, agreeing also takes the question off the card. The decision, the one it replaces and the card are saved in one event, so a crash cannot leave half of it. `answersCard` refuses the save (409) if the question on the card has changed in the meantime.
+
+### Catch up
+
+`GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which cards are in progress, and what changed after that moment: cards, decisions, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.
+
+- It is put together from this one Project's stored records when somebody asks. No AI writes it, nothing of it is stored, and it holds nothing from another room. It passes the same access check as the board.
+- A card is listed once, with what is different between its version before that moment and now. Edits that undo each other are not listed.
+- "In progress" is what a card says. It does not show that somebody is working on it now.
+- It does not cover the Discussion or the Gallery.
+- Human estimates are not in it, and that one changed is not mentioned.
+- The page keeps on this device, for each account and Project, when you last looked. The server is not told.
+
 ## Open pages update by themselves
 
 An open Board, Wiki, Forum or Gallery shows what somebody else wrote without a reload, in a Project's tabs and in a room of its own. The Schedule tab still reads the cards when it is opened.

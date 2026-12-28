@@ -1730,6 +1730,7 @@ fn build_type_registry(
     use crate::projections::noop::NoopProjection;
     use crate::projections::owner::OwnerProjection;
     use crate::projections::payments::PaymentsProjection;
+    use crate::projections::project_decisions::ProjectDecisionProjection;
     use crate::projections::project_tasks::ProjectTaskProjection;
     use crate::projections::project_runs::{ProjectRunProjection, ProjectWorkerProjection};
     use crate::projections::reactions::ReactionsProjection;
@@ -1894,6 +1895,12 @@ fn build_type_registry(
             handler: Arc::new(ProjectTaskProjection),
             index_name: "project_tasks",
             record_type_name: "wabidb::projections::project_tasks::ProjectTaskRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["project_decision_saved"],
+            handler: Arc::new(ProjectDecisionProjection),
+            index_name: "project_decisions",
+            record_type_name: "wabidb::projections::project_decisions::ProjectDecisionRecord",
         },
         ProjectionRegistration {
             event_types: &[

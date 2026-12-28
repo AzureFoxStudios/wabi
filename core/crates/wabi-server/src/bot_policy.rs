@@ -71,7 +71,7 @@ pub struct AuditEvent {
     /// `forum_thread_created`, `forum_post_created`, `forum_post_edited`,
     /// `forum_post_deleted`, `forum_solution_marked`, `forum_post_voted`, `wiki_page_created`,
     /// `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`,
-    /// `card_claimed`, and `write_refused` for what a limit stopped.
+    /// `card_claimed`, `decision_suggested`, and `write_refused` for what a limit stopped.
     pub event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
