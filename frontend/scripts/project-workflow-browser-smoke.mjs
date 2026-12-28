@@ -56,7 +56,7 @@ async function open(name, viewport = { width: 1280, height: 860 }) {
 	await tabs.waitFor();
 	return tab;
 }
-const view = (tab, name) => tab.locator('.project-tabs').getByRole('button', { name, exact: true }).click();
+import { view } from './project-view.mjs';
 const part = (tab, name) => tab.locator('.briefing section').filter({ has: tab.getByRole('heading', { name, exact: true }) }).last();
 const fits = async (tab, what) => {
 	const wide = await tab.locator(what).evaluate((node) => node.scrollWidth - node.clientWidth);

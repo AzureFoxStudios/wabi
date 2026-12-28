@@ -56,7 +56,7 @@ async function open(name, viewport = { width: 1280, height: 860 }) {
 	await tabs.waitFor();
 	return tab;
 }
-const view = (tab, name) => tab.locator('.project-tabs').getByRole('button', { name, exact: true }).click();
+import { view } from './project-view.mjs';
 const fits = async (tab, what) => {
 	const wide = await tab.locator(what).evaluate((node) => node.scrollWidth - node.clientWidth);
 	assert(wide <= 1, `${what} is ${wide}px wider than its place`);
