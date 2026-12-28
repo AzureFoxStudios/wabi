@@ -171,6 +171,8 @@ pub struct AppState {
     pub ai_connections: crate::ai_connections::AiConnections,
     /// What members' own computers report, and what their AIs ask of them.
     pub ai_dispatch: crate::ai_dispatch::AiDispatch,
+    /// Who says they are at work in which Project. Never guessed, never stored.
+    pub project_presence: crate::project_presence::ProjectPresence,
     pub member_ai_use: crate::member_ai_use::MemberAiUse,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
@@ -946,6 +948,7 @@ impl AppState {
             bot_conversations: Default::default(),
             ai_connections,
             ai_dispatch: Default::default(),
+            project_presence: Default::default(),
             member_ai_use: Default::default(),
             upload_registry,
             live_encrypted_files: Default::default(),

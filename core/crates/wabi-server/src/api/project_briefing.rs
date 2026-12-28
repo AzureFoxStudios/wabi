@@ -86,7 +86,7 @@ fn rank(priority: &str) -> u8 {
     }
 }
 
-fn line(task: &ProjectTaskRecord) -> Value {
+pub(super) fn line(task: &ProjectTaskRecord) -> Value {
     json!({
         "taskId": task.task_id, "title": task.title, "status": task.status, "priority": task.priority, "revision": task.revision,
         "assigneeUserId": task.assignee_user_id, "dueDateMillis": task.due_date_millis, "updatedAtMicros": task.updated_at_micros,

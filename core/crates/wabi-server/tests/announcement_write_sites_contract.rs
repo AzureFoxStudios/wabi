@@ -97,6 +97,8 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("bot_sponsor.rs", "requester_is_out", KindNeverAnnouncement, "asked for a run of a Project, whose handler has checked that it is one"),
     ("api/project_decisions.rs", "create_decision", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_decisions.rs", "review_decision", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_workroom.rs", "check_in", KindNeverAnnouncement, "require_project comes first"),
+    ("api/project_workroom.rs", "write", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_reviews.rs", "write", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "worker_seen_since", KindNeverAnnouncement, "a worker is registered only in a Project"),
     ("api/project_runs.rs", "workers", KindNeverAnnouncement, "require_project comes first"),

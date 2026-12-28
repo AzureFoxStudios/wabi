@@ -1,4 +1,5 @@
-//! What blocks what, what was agreed, what waits for a look, and the catch-up of a Project.
+//! What blocks what, what was agreed, what waits for a look, who is at work, and the
+//! catch-up of a Project.
 #[path = "fixtures/guardrail_world.rs"]
 mod guardrail_world;
 
@@ -192,7 +193,7 @@ async fn a_catch_up_tells_what_moved_and_nothing_of_another_room() {
 
     // Who cannot open the Project gets nothing of it.
     let milo = w.person(w.milo);
-    for path in ["briefing", "decisions", "reviews"] {
+    for path in ["briefing", "decisions", "reviews", "workroom"] {
         assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.other), &milo, Value::Null).await.0, 200);
         assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.other), &bot.key, Value::Null).await.0, 200);
     }
@@ -304,4 +305,99 @@ async fn a_review_points_at_something_that_can_be_opened_safely() {
     say(&w, &hana, &code, "approve", "").await;
     let all = briefing(&w, &hana, 0).await;
     assert_eq!((&all["reviews"]["total"], &all["reviewed"]["items"][0]["reviewId"]), (&json!(1), &code["reviewId"]));
+}
+
+async fn workroom(w: &World, who: &str) -> Value {
+    let (status, all) = w.call(Method::GET, &format!("/projects/{}/workroom", w.project), who, Value::Null).await;
+    assert_eq!(status, 200, "{all}");
+    all
+}
+async fn check_in(w: &World, who: &str, body: Value) -> (u16, Value) {
+    w.call(Method::POST, &format!("/projects/{}/workroom/me", w.project), who, body).await
+}
+async fn offer(w: &World, who: &str, task: &str, more: Value) -> (u16, Value) {
+    let mut body = json!({"operationId": uuid::Uuid::new_v4(), "taskId": task, "done": "Half of it", "left": "The other half"});
+    for (key, value) in more.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    w.call(Method::POST, &format!("/projects/{}/handovers", w.project), who, body).await
+}
+async fn answer(w: &World, who: &str, row: &Value, answer: &str) -> (u16, Value) {
+    let path = format!("/projects/{}/handovers/{}/answer", w.project, row["handoverId"].as_str().unwrap());
+    w.call(Method::POST, &path, who, json!({"expectedRevision": row["revision"], "answer": answer})).await
+}
+
+#[tokio::test]
+async fn the_workroom_tells_what_was_said_from_what_is_not_known() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let dig = card(&w, &hana, "Dig", json!({})).await;
+    assert_eq!(claim(&w, &bot.key, &dig).await.0, 200);
+    // A claimed card is no sign of somebody at work.
+    let room = workroom(&w, &hana).await;
+    assert_eq!((&room["people"], &room["silent"][0]["taskId"]), (&json!([]), &json!(dig)));
+
+    let (status, said) = check_in(&w, &bot.key, json!({"state": "working", "taskId": dig, "note": "Second row"})).await;
+    assert_eq!((status, &said["byAi"]), (200, &json!(true)), "{said}");
+    assert_eq!(check_in(&w, &milo, json!({"state": "free", "freeFor": 2})).await.0, 200);
+    for bad in [json!({"state": "sleeping"}), json!({"state": "working", "taskId": "task_none"}), json!({"state": "free", "freeFor": 51}), json!({"state": "working", "note": "x".repeat(301)})] {
+        assert!([400, 422].contains(&check_in(&w, &hana, bad.clone()).await.0), "{bad}");
+    }
+    let room = workroom(&w, &hana).await;
+    assert_eq!((room["people"].as_array().unwrap().len(), &room["silent"], room.get("yourComputer")), (2, &json!([]), None));
+    let ai = room["people"].as_array().unwrap().iter().find(|row| row["byAi"] == true).unwrap();
+    assert_eq!((&ai["taskTitle"], &ai["fresh"], &ai["note"]), (&json!("Dig"), &json!(true), &json!("Second row")));
+
+    // Who stops is gone, and who leaves the Project too.
+    let me = format!("/projects/{}/workroom/me", w.project);
+    assert_eq!(w.call(Method::DELETE, &me, &milo, Value::Null).await.0, 200);
+    assert_eq!(workroom(&w, &hana).await["people"].as_array().unwrap().len(), 1);
+    let other = format!("/projects/{}/workroom", w.other);
+    assert_ne!(w.call(Method::GET, &other, &milo, Value::Null).await.0, 200);
+    assert_ne!(w.call(Method::POST, &format!("{other}/me"), &milo, json!({"state": "free"})).await.0, 200);
+    // A restart knows of nobody at work, and says so of the card.
+    let w = w.restart().await;
+    let room = workroom(&w, &w.person(w.hana)).await;
+    assert_eq!((&room["people"], &room["silent"][0]["taskId"]), (&json!([]), &json!(dig)));
+}
+
+#[tokio::test]
+async fn a_card_changes_hands_only_when_somebody_takes_it() {
+    let w = world().await;
+    let (from, to) = (w.bot("from", &[&w.project]).await, w.bot("to", &[&w.project]).await);
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let dig = card(&w, &hana, "Dig", json!({})).await;
+    let plant = card(&w, &hana, "Plant", json!({"waitsOnTaskIds": [dig]})).await;
+    assert_eq!(offer(&w, &from.key, &dig, json!({})).await.0, 403, "it does not hold it");
+    claim(&w, &from.key, &dig).await;
+    assert_eq!(offer(&w, &from.key, &dig, json!({"left": " "})).await.0, 400);
+    assert_eq!(offer(&w, &from.key, &dig, json!({"toUserId": 999_999})).await.0, 400);
+    let operation = json!({"operationId": uuid::Uuid::new_v4(), "toUserId": to.id});
+    let (status, offered) = offer(&w, &from.key, &dig, operation.clone()).await;
+    assert_eq!((status, &offered["state"]), (200, &json!("offered")), "{offered}");
+    assert_eq!(offer(&w, &from.key, &dig, operation).await.1, offered, "the same request again");
+    assert_eq!(offer(&w, &from.key, &dig, json!({})).await.0, 409, "one offer at a time");
+    assert_eq!(read(&w, &hana, &dig).await["assigneeUserId"], json!(from.id), "offered is not taken");
+    assert_eq!(workroom(&w, &hana).await["offers"][0]["taskTitle"], "Dig");
+
+    assert_eq!(answer(&w, &milo, &offered, "accept").await.0, 403, "offered to somebody else");
+    assert_eq!(answer(&w, &to.key, &offered, "take_back").await.0, 403);
+    let (status, taken) = answer(&w, &to.key, &offered, "accept").await;
+    assert_eq!((status, &taken["state"], &taken["answeredByUserId"]), (200, &json!("accepted"), &json!(to.id)), "{taken}");
+    assert_eq!(read(&w, &hana, &dig).await["assigneeUserId"], json!(to.id));
+    assert_eq!(answer(&w, &to.key, &offered, "accept").await.0, 409);
+    let room = workroom(&w, &hana).await;
+    assert_eq!((&room["offers"], &room["answered"][0]["state"]), (&json!([]), &json!("accepted")));
+
+    // An offer dies with a card that moved on, and is no way round the order of the cards.
+    let (_, stale) = offer(&w, &to.key, &dig, json!({})).await;
+    assert_eq!(change(&w, &hana, &dig, json!({"assigneeUserId": w.milo})).await.0, 200);
+    assert_eq!(workroom(&w, &hana).await["offers"], json!([]));
+    assert_eq!(answer(&w, &hana, &stale, "accept").await.0, 409);
+    let (_, early) = offer(&w, &hana, &plant, json!({})).await;
+    assert_eq!(answer(&w, &to.key, &early, "accept").await.0, 403);
+    assert_eq!(answer(&w, &milo, &early, "accept").await.0, 200);
+    let w = w.restart().await;
+    assert_eq!(read(&w, &w.person(w.hana), &plant).await["assigneeUserId"], json!(w.milo));
 }

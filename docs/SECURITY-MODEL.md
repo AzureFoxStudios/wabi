@@ -786,7 +786,8 @@ every change of who pays (`sponsor_set`, `sponsor_shared` and their opposites), 
 write of an AI to a forum, wiki or card, with its own key, through an AI invite or as a step of an Assistant request:
 `forum_thread_created`, `forum_post_created`, `forum_post_edited`, `forum_post_deleted`, `forum_solution_marked`,
 `wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`, `decision_suggested`,
-`review_asked`, `review_renewed`, `review_commented`, `review_withdrawn`.
+`review_asked`, `review_renewed`, `review_commented`, `review_withdrawn`,
+`handover_offered`, `handover_answered`.
 Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an Assistant request. No text is stored, and no title.
 `write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
 most five lines an hour for each bot, then a count. A forum vote is in it (`forum_post_voted`), without its direction. Refused votes and refusals for other reasons are not in it. A line

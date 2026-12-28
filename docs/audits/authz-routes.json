@@ -2082,6 +2082,20 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/projects/{channel_id}/handovers",
+   "handler": "offer",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/handovers/{handover_id}/answer",
+   "handler": "answer",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/projects/{channel_id}/history",
    "handler": "history",
@@ -2226,6 +2240,27 @@
    "path": "/projects/{channel_id}/workers/{worker_id}/heartbeat",
    "handler": "worker_heartbeat",
    "source": "core/crates/wabi-server/src/api/project_runs.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/workroom",
+   "handler": "workroom",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/projects/{channel_id}/workroom/me",
+   "handler": "check_out",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/workroom/me",
+   "handler": "check_in",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
    "gate": null
   },
   {

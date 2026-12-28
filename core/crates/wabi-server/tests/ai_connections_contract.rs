@@ -299,7 +299,7 @@ async fn a_member_presses_allow_and_the_app_works_as_the_bot() {
     let access = tokens["access_token"].as_str().unwrap();
     let (_, hello) = w.rpc(&id, access, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
     assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.1["result"]["tools"].as_array().unwrap().len(), 18);
+    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.1["result"]["tools"].as_array().unwrap().len(), 22);
 
     let card = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
     let (task, bot) = (card["taskId"].as_str().unwrap(), card["createdByUserId"].as_u64());
@@ -503,6 +503,10 @@ fn every_tool(card: &Value, page: &Value) -> Vec<(&'static str, Value)> {
         ("list_reviews", json!({})),
         ("ask_for_review", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Bed plan", "kind": "artwork"})),
         ("comment_on_review", json!({"reviewId": "review_none", "expectedRevision": 1, "verdict": "comment", "note": "Good"})),
+        ("workroom", json!({})),
+        ("check_in", json!({"state": "working", "taskId": card["taskId"], "note": "Sowing"})),
+        ("hand_over", json!({"operationId": uuid::Uuid::new_v4().to_string(), "taskId": card["taskId"], "left": "Water it"})),
+        ("answer_handover", json!({"handoverId": "handover_none", "expectedRevision": 1, "answer": "accept"})),
         ("wait_on_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"], "waitsOnTaskId": card["taskId"]})),
     ]
 }
@@ -755,6 +759,7 @@ struct Rooms {
     card: Value,
     page: Value,
     review: Value,
+    offer: Value,
     thread: Value,
     called: String,
 }
@@ -773,9 +778,13 @@ async fn rooms() -> Rooms {
     let card = w.tool(&id, &access, "create_card", json!({"roomId": here, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
     let page = w.tool(&id, &access, "create_wiki", json!({"roomId": here, "title": "Secret beans", "body": "Sow in May"})).await;
     let review = w.tool(&id, &access, "ask_for_review", json!({"roomId": here, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Bean plan", "kind": "document"})).await;
+    let owner = token(&w.state, w.owner, false, false);
+    let (_, spare) = w.json(Method::POST, &format!("/api/projects/{here}/tasks"), &owner, json!({"operationId": uuid::Uuid::new_v4(), "title": "Weed", "status": "todo", "priority": "low"})).await;
+    let (status, offer) = w.json(Method::POST, &format!("/api/projects/{here}/handovers"), &owner, json!({"operationId": uuid::Uuid::new_v4(), "taskId": spare["taskId"], "left": "All of it"})).await;
+    assert_eq!(status, StatusCode::OK, "{offer}");
     let thread = w.tool(&id, &access, "create_thread", json!({"roomId": forum, "title": "Bean soup", "body": "Soak overnight"})).await;
     let called = w.say(&chat, w.member, "@codex what is for dinner?").await;
-    Rooms { w, id, bot, access, refresh, client, chat, forum, card, page, review, thread, called }
+    Rooms { w, id, bot, access, refresh, client, chat, forum, card, page, review, offer, thread, called }
 }
 
 impl Rooms {
@@ -786,6 +795,9 @@ impl Rooms {
             args["roomId"] = json!(self.w.project);
             if *name == "comment_on_review" {
                 args["reviewId"] = self.review["reviewId"].clone();
+            }
+            if *name == "answer_handover" {
+                args["handoverId"] = self.offer["handoverId"].clone();
             }
         }
         calls.extend([
@@ -804,7 +816,7 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 36);
+        assert_eq!(tools.len(), 40);
         for tool in tools {
             // The Gallery tools have their own tests, at `gallery`.
             assert!(["list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
@@ -861,7 +873,7 @@ async fn a_whole_server_connection_is_a_separate_choice_of_the_owner() {
     let (_, tokens) = w.sign_in(&project).await;
     assert_eq!(tokens["scope"], "project:read project:write");
     let listed = w.rpc(&project, tokens["access_token"].as_str().unwrap(), "tools/list", json!({})).await.1;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 18);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 22);
     let again = wabi_server::ai_connections::AiConnections::load(w._dir.path(), Default::default()).unwrap();
     for connection in [&project, &id] {
         assert_eq!(again.connection(connection).await.unwrap().reach, w.state.ai_connections.connection(connection).await.unwrap().reach);
@@ -1078,8 +1090,8 @@ async fn a_whole_server_ai_writes_only_where_its_member_may_write_now() {
     let list = w.state.get_blacklist().await.unwrap();
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
     let writes: Vec<_> = r.covered().await.into_iter()
-        .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || ["project_brief", "may_i_answer", "catch_up", "next_cards"].contains(name))).collect();
-    assert_eq!(writes.len(), 12);
+        .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || ["project_brief", "may_i_answer", "catch_up", "next_cards", "workroom"].contains(name))).collect();
+    assert_eq!(writes.len(), 15);
     let all = [&w.project, &r.chat, &r.forum];
 
     for room in all {

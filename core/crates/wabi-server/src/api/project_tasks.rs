@@ -23,6 +23,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .merge(super::project_runs::routes())
         .merge(super::project_decisions::routes())
         .merge(super::project_reviews::routes())
+        .merge(super::project_workroom::routes())
         .merge(super::project_briefing::routes())
         .route(
             "/{channel_id}/tasks",
@@ -240,7 +241,7 @@ pub(super) const ORDER_OF_PEOPLE: &str = "An AI account can add a card to wait f
 const WAITS_FIRST: &str = "This card waits for others that are not finished. An AI account cannot start it before they are. Still open:";
 
 /// An AI does not begin what waits for other work. People can: they may know better.
-fn require_unblocked_for_bot(state: &AppState, task: &ProjectTaskRecord) -> Result<()> {
+pub(super) fn require_unblocked_for_bot(state: &AppState, task: &ProjectTaskRecord) -> Result<()> {
     if task.waits_on_task_ids.is_empty() {
         return Ok(());
     }

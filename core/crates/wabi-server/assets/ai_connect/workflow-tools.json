@@ -344,5 +344,148 @@
       "destructiveHint": true,
       "openWorldHint": true
     }
+  },
+  {
+    "name": "workroom",
+    "description": "Who says they are at work in this Project now, on which card, who has time (freeFor), and which cards are offered for taking over. people with fresh false were not heard for ten minutes and may have stopped. silent are cards marked In progress whose holder has said nothing lately: that is unknown, not stopped. computers are Project workers and when they last reported.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "check_in",
+    "description": "Say what you are doing in this Project, so that others do not start the same. It holds for ten minutes, then say it again; say stopped when you finish. Say working only while you really are. needs_person means you cannot go on without a person, waiting that you wait for something else, free that you could take more (freeFor: how many cards). It does not claim a card.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "working",
+            "needs_person",
+            "waiting",
+            "free",
+            "stopped"
+          ]
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "freeFor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "hand_over",
+    "description": "Offer a card you hold to somebody else, or to whoever wants it when toUserId is left out. Write what is done and what is left, so that they need not read it all again. The card stays yours until someone accepts. Reuse the same operationId UUID if reconciling an uncertain request.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "toUserId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "done": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "left": {
+          "type": "string",
+          "maxLength": 2000,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "operationId",
+        "taskId",
+        "left"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "answer_handover",
+    "description": "Accept a card that workroom lists under offers, decline one offered to you, or take your own offer back. Accepting makes the card yours. No automatic retry on conflict.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handoverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "answer": {
+          "type": "string",
+          "enum": [
+            "accept",
+            "decline",
+            "take_back"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "handoverId",
+        "expectedRevision",
+        "answer"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
   }
 ]
