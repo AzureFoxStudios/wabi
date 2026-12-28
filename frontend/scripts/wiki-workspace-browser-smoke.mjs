@@ -227,7 +227,7 @@ try {
     assert.equal(creates, 1, 'one create request despite double click');
     const revisionResponse = page.waitForResponse(response => response.url().endsWith('/revisions') && response.request().method() === 'GET');
     await page.getByRole('button', { name: 'Page actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Revision history', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'History', exact: true }).click();
     const revisions = await (await revisionResponse).json();
     assert.ok(revisions.revisions.length > 0, 'saved page has revisions');
     await page.locator('.wiki-drawer-item').first().waitFor();

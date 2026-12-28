@@ -66,8 +66,8 @@ export function buildWikiTree(pages: WikiPage[]): WikiTreeNode[] {
 }
 
 /**
- * A kept version holds the text from before an edit, with the account and the time of that edit. So
- * its name is who replaced the text, not who wrote it. `say` gives the words of a text key.
+ * A kept version holds the text from before an edit, with the account and the time of that edit. The
+ * history lists the edits, so the name is who made that edit, never who wrote the kept text. `say` gives the words of a text key.
  */
 export function wikiRevisionCaption(
 	revision: { editorUserId: number; createdAtMicros: number },

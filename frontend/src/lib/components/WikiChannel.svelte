@@ -1190,7 +1190,7 @@
 											{$_('wiki.created_by')} <span class="wiki-meta-name">{authorName}{displayAuthor?.isBot ? ' · ' + $_('wiki.bot') : ''}</span>
 										</span>
 										{#if !viewRevision}
-											<span class="wiki-byline-update">{$_('wiki.updated')} <time class="wiki-meta-time" datetime={wikiDate(selectedPage.updatedAtMicros)?.toISOString()} title={wikiTimestamp(selectedPage.updatedAtMicros)}>{displayTime}</time>{#if latestName}{' '}{$_('wiki.edited_by', {values: {name: latestName}})}{latestUser?.isBot ? ' · ' + $_('wiki.bot') : ''}{/if}</span>
+											<span class="wiki-byline-update">{$_('wiki.updated')} <time class="wiki-meta-time" datetime={wikiDate(selectedPage.updatedAtMicros)?.toISOString()} title={wikiTimestamp(selectedPage.updatedAtMicros)}>{displayTime}</time>{#if latestName}{' ' + $_('wiki.edited_by', {values: {name: latestName}})}{latestUser?.isBot ? ' · ' + $_('wiki.bot') : ''}{/if}</span>
 										{/if}
 									</div>
 									<div class="wiki-evidence-tools">

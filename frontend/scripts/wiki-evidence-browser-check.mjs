@@ -81,7 +81,7 @@ export async function checkWikiEvidence({ page, backend, account, scratch, origi
 	await capture('sources');
 	await wiki.locator('.wiki-return button').first().click();
 	assert.ok(await wiki.locator('.wiki-prose a').first().evaluate(el => document.activeElement === el));
-	const history = wiki.getByRole('button', { name: /Revision history/ });
+	const history = wiki.getByRole('button', { name: /^History/ });
 	await history.click();
 	await wiki.locator('.wiki-drawer-item').first().click();
 	await wiki.locator('.wiki-changes ins').filter({ hasText: 'Footbridge closed' }).waitFor();

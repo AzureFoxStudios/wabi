@@ -1065,7 +1065,8 @@ button.wiki-crumb:hover {
 }
 .wiki-article .wiki-ref {
 	display: inline;
-	padding: 0 2px;
+	margin-inline-start: 2px;
+	padding: 0;
 	border: 0;
 	background: transparent;
 	color: var(--w-accent);

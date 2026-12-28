@@ -259,14 +259,14 @@ try {
 	await openTab(wikiPage, 'Wiki');
 	await wikiPage.getByText('Beans are a kind of tree.').first().waitFor();
 	await wikiPage.getByRole('button', { name: 'Edited once' }).click();
-	await wikiPage.getByText('Replaced by club-bot').first().waitFor();
+	await wikiPage.getByText('Edited by club-bot').first().waitFor();
 	await wikiPage.screenshot({ path: `${shots}/8-wiki-revisions.png` });
 	await wikiPage.setViewportSize({ width: 390, height: 844 });
 	await wikiPage.waitForTimeout(600); // the channel list slides away
 	assert.equal(await fits(wikiPage), true);
 	await wikiPage.screenshot({ path: `${shots}/8-wiki-revisions-phone.png` });
 	await wikiPage.setViewportSize({ width: 1200, height: 950 });
-	await wikiPage.getByText('Replaced by club-bot').first().click();
+	await wikiPage.getByText('Edited by club-bot').first().click();
 	await wikiPage.getByRole('button', { name: /Restore/ }).first().click();
 	const sure = wikiPage.getByRole('dialog').getByRole('button', { name: /Restore/ });
 	if (await sure.isVisible().catch(() => false)) await sure.click();
