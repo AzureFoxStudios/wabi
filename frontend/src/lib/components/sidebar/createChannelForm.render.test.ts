@@ -7,9 +7,9 @@ registerSvelteServerPlugin();
 const { render } = await import('svelte/server');
 const { default: Form } = await import('./CreateChannelForm.svelte');
 const nothing = () => {};
-const html = (newChannelType: string, loreAvailable: boolean): string => render(Form as never, { props: {
+const html = (newChannelType: string, loreAvailable: boolean, more: object = {}): string => render(Form as never, { props: {
 	showCreateInput: true, canCreate: true, newChannelName: '', newChannelDescription: '', newChannelType, loreAvailable,
-	onNameChange: nothing, onDescriptionChange: nothing, onTypeChange: nothing, onSubmit: nothing
+	onNameChange: nothing, onDescriptionChange: nothing, onTypeChange: nothing, onSubmit: nothing, ...more
 } } as never).body;
 const radios = (shown: string) => shown.match(/<input[^>]*name="create-channel-kind"[^>]*>/g) ?? [];
 const files = (shown: string) => /create-files[\s\S]*?(<input[^>]*>)/.exec(shown)?.[1];
@@ -33,4 +33,9 @@ test('without the Lore add-on the files say why they cannot be had', () => {
 
 test('other kinds are not asked about files', () => {
 	expect(files(html('text', true))).toBeUndefined();
+});
+
+test('a spoiler channel hides its own switch; the box is still there', () => {
+	expect(html('text', true, { forceSpoiler: true })).toMatch(/spoiler-switch--on[\s\S]*?<input[^>]*checked/);
+	expect(html('text', true)).not.toContain('spoiler-switch--on');
 });

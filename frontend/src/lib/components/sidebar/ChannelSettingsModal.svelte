@@ -956,11 +956,14 @@
 					{#if isChatLikeChannel && !isConversation}
 						<div class="w-srow">
 							<div class="w-srow__text">
-								<p class="w-srow__label" id="{uid}-spoiler-label">{$_('chset.spoiler_label')}</p>
-								<p class="w-srow__hint" id="{uid}-spoiler-hint">{$_('chset.spoiler_hint')}</p>
+								<!-- On: the words are a spoiler themselves, and a click on them turns it off again. -->
+								<label class="cs-spoiler" class:spoiler-switch={isStaff} class:spoiler-switch--on={isStaff && tempForceSpoiler} for="{uid}-spoiler">
+									<span class="w-srow__label" id="{uid}-spoiler-label">{$_('chset.spoiler_label')}</span>
+									<span class="w-srow__hint" id="{uid}-spoiler-hint">{$_('chset.spoiler_hint')}</span>
+								</label>
 							</div>
 							<div class="w-srow__control">
-								<Switch labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={tempForceSpoiler} disabled={!isStaff} />
+								<Switch id="{uid}-spoiler" labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={tempForceSpoiler} disabled={!isStaff} />
 							</div>
 						</div>
 					{/if}
@@ -1276,6 +1279,11 @@
 </BaseModal>
 
 <style>
+	.cs-spoiler {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
 	/* Nav on the left, the panel scrolls beside it; the nav stays at the top while it does. */
 	.cs-layout {
 		display: grid;

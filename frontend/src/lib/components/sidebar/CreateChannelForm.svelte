@@ -222,7 +222,7 @@
 			{/if}
 		{/if}
 
-		<label class="w-choice create-gap create-spoiler">
+		<label class="w-choice create-gap create-spoiler spoiler-switch" class:spoiler-switch--on={forceSpoiler}>
 			<input
 				class="w-check"
 				type="checkbox"
