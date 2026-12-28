@@ -141,3 +141,22 @@ test('a wiki that failed to open recovers by itself', async () => {
 	expect([get(w.wikiErrorStore), bodies(w)]).toEqual([null, ['Clay']]);
 	w.dispose();
 });
+
+test('missing history is distinct from a first version and can be retried without hiding the page', async () => {
+	const view = await open();
+	respond = () => json({}, 503);
+	await view.loadRevisions('wiki', 'soil');
+	expect(get(view.historyStatus)).toBe('failed');
+	expect(get(view.wikiErrorStore)).toBeNull();
+	expect(bodies(view)).toEqual(['Clay']);
+	respond = () => json({revisions: [
+		{pageId: 'soil', revisionId: 'b', createdAtMicros: 2},
+		{pageId: 'other', revisionId: 'private', createdAtMicros: 3},
+		{pageId: 'soil', revisionId: 'a', createdAtMicros: 1}
+	]});
+	await view.loadRevisions('wiki', 'soil');
+	expect(get(view.historyStatus)).toBe('ready');
+	expect(get(view.wikiRevisionsStore).map(row => row.revisionId)).toEqual(['a', 'b']);
+	view.dispose();
+	expect(get(view.historyStatus)).toBe('idle');
+});

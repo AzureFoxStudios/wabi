@@ -431,11 +431,25 @@ impl Connector {
                 }
                 self.request("PUT", &card, Some(fields), cancel).await
             }
+            "list_wiki" | "read_wiki" if args.get("query").is_some() || args.get("view").is_some() || args.get("revisionId").is_some() => {
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(args.as_object().unwrap().iter().map(|(key, value)| {
+                        (key, value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+                    })).finish();
+                let path = format!("/wiki/{channel}/explore?{query}");
+                let answer = self.request("GET", &path, None, cancel).await?;
+                if name == "list_wiki" || args.get("view").is_some() {
+                    rows_of(&answer["items"])?;
+                } else if !answer["body"].is_string() || answer["revisionId"] != args["revisionId"] {
+                    return Err(INVALID.into());
+                }
+                Ok(answer)
+            }
             "list_wiki" => {
                 let r = self.request("GET", &wiki, None, cancel).await?;
                 Ok(slice(
                     rows_of(&r["pages"])?.iter()
-                        .map(page_summary)
+                        .map(page_details)
                         .collect(),
                     &args,
                 ))
@@ -444,7 +458,7 @@ impl Connector {
                 let r = self.request("GET", &page, None, cancel).await?;
                 let body = r["body"].as_str().ok_or(INVALID)?;
                 let offset = args["offset"].as_u64().unwrap_or(0) as usize;
-                let mut out = page_summary(&r);
+                let mut out = page_details(&r);
                 out["body"] = json!(excerpt(body, offset, 24000));
                 out["offset"] = json!(offset);
                 out["totalCharacters"] = json!(utf16_len(body));
@@ -459,7 +473,7 @@ impl Connector {
                 &self.request("POST", &wiki, Some(args), cancel).await?,
             )),
             "update_wiki" => {
-                if !["title", "body"].iter().any(|k| args.get(k).is_some()) {
+                if !["title", "body", "parentPageId"].iter().any(|k| args.get(k).is_some()) {
                     return Err("Choose at least one wiki field to update.".into());
                 }
                 let r = self.request("GET", &page, None, cancel).await?;
@@ -477,6 +491,9 @@ impl Connector {
                     if let Some(v) = r.get(snake).or_else(|| r.get(camel)) {
                         body[out] = v.clone()
                     }
+                }
+                if let Some(parent) = args.get("parentPageId") {
+                    body["parentPageId"] = parent.clone();
                 }
                 Ok(page_summary(
                     &self.request("PUT", &page, Some(body), cancel).await?,
@@ -717,6 +734,15 @@ fn alias(v: &Value, s: &str, c: &str) -> Value {
         .cloned()
         .unwrap_or(Value::Null)
 }
+fn page_details(v: &Value) -> Value {
+    let mut out = page_summary(v);
+    for (snake, camel) in [("parent_page_id", "parentPageId"), ("author_user_id", "authorUserId"), ("created_at_micros", "createdAtMicros")] {
+        if let Some(value) = v.get(snake).or_else(|| v.get(camel)) {
+            out[camel] = value.clone();
+        }
+    }
+    out
+}
 fn page_summary(v: &Value) -> Value {
     json!({"pageId":alias(v,"page_id","pageId"),"title":v["title"],"updatedAtMicros":alias(v,"updated_at_micros","updatedAtMicros")})
 }
@@ -798,7 +824,7 @@ pub fn validate_args(def: &Value, args: &Value) -> Result<()> {
                         if k == "operationId" {
                             v.len() == 36 && uuid::Uuid::parse_str(v).is_ok()
                         } else {
-                            valid_id(v)
+                            (k == "parentPageId" && v.is_empty() && s["minLength"] == 0) || valid_id(v)
                         }
                     })
             })

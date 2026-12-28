@@ -54,3 +54,50 @@ async fn an_ai_does_not_delete_a_page_a_person_wrote_on() {
     assert_eq!(w.call(Method::GET, &at, &milo, json!({})).await.0, 200);
     assert_eq!(w.call(Method::DELETE, &gone(&own), &bot.key, json!({})).await.0, 200, "its own page it may");
 }
+
+#[tokio::test]
+async fn wiki_research_stays_in_the_room_and_skips_code_images_and_deleted_text() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let person = w.person(w.hana);
+    let base = format!("/wiki/{}", w.project);
+    let body = "## Water\n[Sample](https://example.org/report) and [again](https://example.org/report)\n\nhttps://example.net/guide\n\n\x60https://example.org/code\x60\n\n![img](https://example.org/image)\n\n[unsafe](javascript:bad)\n\n[credentials](https://a:b@example.net/)";
+    let (status, page) = w.call(Method::POST, &format!("{base}/pages"), &person, json!({"title":"Canal", "body":body})).await;
+    assert_eq!(status, 200, "{page}");
+    let id = page["pageId"].as_str().unwrap();
+    let sources = format!("{base}/explore?pageId={id}&view=sources");
+    let (status, found) = w.call(Method::GET, &sources, &bot.key, json!({})).await;
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["total"], 2, "{found}");
+    assert_eq!(found["items"][0]["section"], "Water");
+    assert_eq!(found["items"][0]["line"], 2);
+    assert_eq!(found["items"][1]["host"], "example.net");
+    let search = format!("{base}/explore?query=water");
+    assert_eq!(w.call(Method::GET, &search, &bot.key, json!({})).await.1["total"], 1);
+    assert_eq!(w.call(Method::GET, &format!("{base}/explore?query=%20"), &bot.key, json!({})).await.0, 400);
+    assert_ne!(w.call(Method::GET, &format!("/wiki/{}/explore?query=water", w.other), &bot.key, json!({})).await.0, 200);
+    assert_eq!(w.call(Method::DELETE, &format!("{base}/pages/{id}?expectedUpdatedAtMicros={}", page["updatedAtMicros"]), &person, json!({})).await.0, 200);
+    assert_eq!(w.call(Method::GET, &sources, &bot.key, json!({})).await.0, 404);
+    assert_eq!(w.call(Method::GET, &search, &bot.key, json!({})).await.1["total"], 0);
+}
+
+#[tokio::test]
+async fn moving_a_branch_checks_ancestry_and_preserves_the_page() {
+    let w = world().await;
+    let person = w.person(w.hana);
+    let pages = format!("/wiki/{}/pages", w.project);
+    let root = w.call(Method::POST, &pages, &person, json!({"title":"Area","body":"Notes"})).await.1;
+    let child = w.call(Method::POST, &pages, &person, json!({"title":"Map","body":"Path","parentPageId":root["pageId"]})).await.1;
+    let at = |p: &Value| format!("{pages}/{}", p["pageId"].as_str().unwrap());
+    let edit = |p: &Value, parent: &Value| json!({
+        "title":p["title"], "body":p["body"], "expectedUpdatedAtMicros":p["updatedAtMicros"], "parentPageId":parent
+    });
+    assert_eq!(w.call(Method::PUT, &at(&root), &person, edit(&root, &child["pageId"])).await.0, 400);
+    assert_eq!(w.call(Method::PUT, &at(&root), &person, edit(&root, &root["pageId"])).await.0, 400);
+    assert_eq!(w.call(Method::PUT, &at(&root), &person, edit(&root, &json!("missing"))).await.0, 404);
+    let (status, moved) = w.call(Method::PUT, &at(&child), &person, edit(&child, &json!(""))).await;
+    assert_eq!(status, 200, "{moved}");
+    assert_eq!(moved["parentPageId"], "");
+    assert_eq!(moved["body"], "Path");
+    assert_eq!(w.call(Method::PUT, &at(&child), &person, edit(&child, &root["pageId"])).await.0, 409);
+}

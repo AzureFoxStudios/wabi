@@ -39,7 +39,6 @@ const NO_ROOMS: &str = "No room is open to this connection yet. The server owner
 /// The same for a member's own AI, whose keeper chooses.
 const NO_ROOMS_YET: &str = "No room is open to this connection yet. The person you work for chooses its rooms in Wabi, among those they are in themselves. Please tell them, and wait until they say it is ready.";
 const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const PAGE: usize = 24_000;
 /// How much of one chat message or post an answer holds.
 const LONG_TEXT: usize = 4_000;
 
@@ -337,22 +336,17 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value
             }
             project_tasks::update_task(State(state), bot, this("taskId"), body(card)?).await?.0
         }
-        "list_wiki" => slice(pages(&state, &bot, channel).await?.iter().map(page_line).collect(), &args),
-        "read_wiki" => {
-            let page = page(&state, &bot, channel, &id("pageId")).await?;
-            let text = page["body"].as_str().unwrap_or("");
-            let (offset, total) = (args["offset"].as_u64().unwrap_or(0) as usize, text.encode_utf16().count());
-            let end = offset.saturating_add(PAGE);
-            let mut out = page_line(&page);
-            out["body"] = json!(excerpt(text, offset, PAGE));
-            out["offset"] = json!(offset);
-            out["totalCharacters"] = json!(total);
-            out["nextOffset"] = if end < total { json!(end) } else { Value::Null };
-            out
+        "list_wiki" if args.get("query").is_none() => {
+            let rows = pages(&state, &bot, channel).await?;
+            slice(rows.iter().map(|page| pick(page, &["pageId", "title", "parentPageId", "authorUserId", "createdAtMicros", "updatedAtMicros"])).collect(), &args)
+        }
+        "list_wiki" | "read_wiki" => {
+            let _membership = room_reader(&state, &bot, channel).await?;
+            super::wiki_lookup::lookup(&state, bot.user_id, channel, super::wiki_lookup::arguments(&args)?).await?
         }
         "create_wiki" => page_line(&wiki::create_page(State(state), bot, here(), body(args.clone())?).await?.0),
         "update_wiki" => {
-            if !["title", "body"].iter().any(|key| args.get(key).is_some()) {
+            if !["title", "body", "parentPageId"].iter().any(|key| args.get(key).is_some()) {
                 return Err(AppError::BadRequest("Choose at least one wiki field to update.".into()));
             }
             let current = page(&state, &bot, channel, &id("pageId")).await?;
@@ -360,6 +354,7 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value
                 "expectedUpdatedAtMicros": args["expectedUpdatedAtMicros"],
                 "title": args.get("title").unwrap_or(&current["title"]),
                 "body": args.get("body").unwrap_or(&current["body"]),
+                "parentPageId": args.get("parentPageId"),
             });
             page_line(&wiki::update_page(State(state), bot, this("pageId"), body(edit)?).await?.0)
         }

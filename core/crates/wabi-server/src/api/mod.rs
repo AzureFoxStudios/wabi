@@ -73,6 +73,7 @@ pub mod upload_links;
 pub mod user;
 pub mod whiteboard;
 pub mod wiki;
+mod wiki_lookup;
 
 pub mod games;
 pub mod invites;

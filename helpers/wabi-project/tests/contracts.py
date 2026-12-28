@@ -84,6 +84,14 @@ class ConnectorTests(unittest.TestCase):
   m,_=self.fixture(lambda *a:(200,{'page_id':'page_one','title':'T','body':'hidden','updated_at_micros':9}));self.assertEqual(m.call('create_wiki',{'title':'T','body':'B'}),{'pageId':'page_one','title':'T','updatedAtMicros':9})
  def test_11_camelcase_wiki(self):
   page={'pageId':'page_one','title':'old','body':'keep','parentPageId':'parent','slug':'s','orderIndex':2,'updatedAtMicros':123};m,mock=self.fixture(lambda *a:(200,page));self.assertEqual(m.call('read_wiki',{'pageId':'page_one'})['updatedAtMicros'],123);m.call('update_wiki',{'pageId':'page_one','expectedUpdatedAtMicros':123,'title':'new'});self.assertEqual(mock.calls[-1][2]['parentPageId'],'parent')
+ def test_wiki_queries_and_evidence(self):
+  m,mock=self.fixture(lambda *a:(200,{'items':[]}))
+  self.assertEqual(m.call('list_wiki',{'query':'alt & text'})['items'],[])
+  self.assertTrue(mock.calls[0][1].endswith('/explore?query=alt+%26+text'))
+  m.call('read_wiki',{'view':'sources','revisionId':'rev_1','pageId':'page_1'})
+  self.assertEqual(set(mock.calls[-1][1].split('?')[1].split('&')),{'view=sources','revisionId=rev_1','pageId=page_1'})
+  m.call('read_wiki',{'view':'invalid','pageId':'page_1'})
+  self.assertEqual(len(mock.calls),2)
 class GatewayFixture:
  def __init__(self,fn=None,auth_path='',registered=None,listen='127.0.0.1',issuer=None,callbacks=None,loopback=(),flags=(),channel='project_one'):
   self.mock=Mock(fn or (lambda *a:(200,{'tasks':[],'pages':[]})));self.temp=tempfile.TemporaryDirectory();self.dir=pathlib.Path(self.temp.name);self.dir.chmod(0o700)
@@ -516,9 +524,9 @@ class WholeServerTests(unittest.TestCase):
   result=json.loads(f.rpc(token,'tools/call',{'name':name,'arguments':args or {}})[2])['result'];text=result['content'][0]['text'];return text if result.get('isError') else json.loads(text)
  # Pins: these pass on the helper as it was before the option existed, and after.
  def test_68_pin_without_the_option_the_connector_keeps_every_byte(self):
-  self.assertEqual(sha(asset('tools.json')),'d8de2ee4a556faf07e848cf08c7f21c6c1be7d7614600c04b6f8935ef8410b75');self.assertEqual(sha(asset('instructions.txt')),'80aab38f751ce2fd2fc80b952d93a3a939aa62ccc391fa2ef5b96aa6a560672a')
+  self.assertEqual(sha(asset('tools.json')),'0b112d682bc1d908d0db07df89491c244b2a4be4b4af4b08195a343d60e1260f');self.assertEqual(sha(asset('instructions.txt')),'80aab38f751ce2fd2fc80b952d93a3a939aa62ccc391fa2ef5b96aa6a560672a')
   m,mock=self.connector(flags=())
-  for method,want in [('tools/list','504caeb6fd1f1048eaae9705a2059e708c7811555ad829fa009d44c98312b5c2'),('initialize','f468ce01a0b71e124d660516d5f95c8ca3fc5d416c98bae970bc14e34b011209')]:self.assertEqual(sha(m.rpc(method,{})),want,method)
+  for method,want in [('tools/list','7fc6c3779c09ddc99c9f3d2c3830a16c10fa168ae13ce3b4485ad32fe0a91a8f'),('initialize','f468ce01a0b71e124d660516d5f95c8ca3fc5d416c98bae970bc14e34b011209')]:self.assertEqual(sha(m.rpc(method,{})),want,method)
   for name,args,paths in CARD_TOOLS:
    self.assertNotIn('Unsupported',m.call(name,args));self.assertEqual(sorted(used(mock)),sorted(p.replace('ROOM','project_one') for p in paths),name)
    self.assertEqual(m.call(name,{**args,'roomId':'project_two'}),'Unsupported argument: roomId')
@@ -543,7 +551,7 @@ class WholeServerTests(unittest.TestCase):
   for method,params in [('initialize',{}),('ping',{}),('tools/list',{}),*[('tools/call',{'name':n,'arguments':a}) for n,a in [('connection_profile',{}),('list_cards',{'roomId':'project_two'}),('list_rooms',{}),('list_wiki',{}),('claim_card',{'taskId':'task_one','expectedRevision':3})]]]:add(f.rpc(token,method,params)[2])
   return seen
  def test_69_pin_without_the_option_everything_a_client_is_told_keeps_every_byte(self):
-  f=self.gateway();self.assertEqual(sha(self.face(f)),'f60d3832b6e09c7b66f4cd8fc8f2143c28ee8155febcfac716b3f74f46e997da');self.assertEqual(f.stop(),f'Wabi Project plugin listening on 127.0.0.1:{f.port}. Connect {f.resource}\n')
+  f=self.gateway();self.assertEqual(sha(self.face(f)),'ecd44d1d321e00695ffe5ed8c71a1c106e2f0532012a5080c0e7677908614017');self.assertEqual(f.stop(),f'Wabi Project plugin listening on 127.0.0.1:{f.port}. Connect {f.resource}\n')
  # New behaviour: each of these fails on the helper as it was before the option existed.
  def test_70_the_tools_are_the_ten_with_a_room_and_eight_more(self):
   m,mock=self.connector();tools=m.rpc('tools/list',{})['result']['tools'];self.assertEqual(tools,whole_tools());self.assertEqual([t['name'] for t in tools],['list_rooms',*dict.fromkeys(t[0] for t in CARD_TOOLS+ROOM_TOOLS)])

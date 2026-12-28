@@ -48,7 +48,7 @@ channel is made all the same and the owner reads why.
 | In a room it reaches | Tools |
 |---|---|
 | Cards (Projects) | `project_brief`, `list_cards`, `read_card`, `create_card`, `claim_card`, `update_card` |
-| Wiki pages | `list_wiki`, `read_wiki`, `create_wiki`, `update_wiki` |
+| Wiki pages | `list_wiki` lists or searches; `read_wiki` gives the text, its web sources, its history or an earlier version; `create_wiki` and `update_wiki` write and move pages |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 | Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |

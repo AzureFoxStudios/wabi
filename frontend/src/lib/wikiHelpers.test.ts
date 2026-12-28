@@ -12,9 +12,13 @@ import {
 	getWikiCitation,
 	insertWikiMarkdown,
 	searchWikiPages,
+	wikiHighlights,
+	wikiDate,
+	wikiParentChoices,
 	slugifyWikiTitle,
 } from './wikiHelpers';
 import type { WikiPage } from './wikiStore';
+import { afterWikiEdit, sourceMarkdown, wikiChanges, wikiSourceUrl } from './wikiEvidence';
 import {
 	buildWikiOutline,
 	currentSectionIndex,
@@ -74,8 +78,8 @@ describe('wiki helpers', () => {
 	test('creates readable slugs and stable citations', () => {
 		expect(slugifyWikiTitle('  Café & Design  ')).toBe('cafe-design');
 		const citation = getWikiCitation('https://wabi.example/', 'wiki channel', page({ slug: 'home', updatedAtMicros: 1_700_000_000_000 }));
-		expect(citation.url).toBe('https://wabi.example/wiki/wiki%20channel/home');
-		expect(formatWikiCitationMarkdown(citation)).toContain('https://wabi.example/wiki/wiki%20channel/home');
+		expect(citation.url).toBe('https://wabi.example/?wabiNav=wiki_page&channelId=wiki+channel&pageId=page-1');
+		expect(formatWikiCitationMarkdown(citation)).toContain('https://wabi.example/?wabiNav=wiki_page&channelId=wiki+channel&pageId=page-1');
 	});
 
 	test('extracts duplicate-safe headings', () => {
@@ -243,21 +247,80 @@ describe('deleting a wiki page', () => {
 	});
 });
 
-describe('kept versions say who replaced them', () => {
+describe('history rows name the edit, not the author of the text before it', () => {
 	const texts = Object.fromEntries(['en', 'es', 'th'].map((locale) => [locale, JSON.parse(readFileSync(join(import.meta.dir, `i18n/locales/${locale}.json`), 'utf8')).wiki]));
 	const say = (locale: string) => (key: string, { values }: { values: Record<string, string | number> }) =>
 		String(texts[locale][key.replace('wiki.', '')]).replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 	const caption = (locale: string, editorUserId: number) =>
 		wikiRevisionCaption({ editorUserId, createdAtMicros: 7 }, (id) => (id === 9 ? 'helper-bot' : undefined), (micros) => `T${micros}`, say(locale));
 
-	test('the name is the editor that came after, and the time is when it ended', () => {
-		expect(caption('en', 9)).toEqual({ who: 'Replaced by helper-bot', when: 'Until T7', banner: 'Viewing the version that was replaced on T7' });
-		expect(caption('en', 8).who).toBe('Replaced by User #8');
+	test('the name and the time belong to the edit, and the kept text is the one before it', () => {
+		expect(caption('en', 9)).toEqual({ who: 'Edited by helper-bot', when: 'Edited T7', banner: 'Before the edit on T7' });
+		expect(caption('en', 8).who).toBe('Edited by User #8');
 		for (const locale of ['es', 'th']) {
 			const { who, when, banner } = caption(locale, 9);
 			expect(who).toContain('helper-bot');
 			for (const text of [when, banner]) expect(text).toContain('T7');
-			expect(who).not.toContain('Replaced');
+			expect(who).not.toContain('Edited by');
 		}
+	});
+});
+
+describe('wiki research', () => {
+	test('moving a page offers unambiguous paths outside its branch', () => {
+		const tree = buildWikiTree([
+			page({pageId:'a',title:'Team'}), page({pageId:'b',title:'Reports',parentPageId:'a'}),
+			page({pageId:'c',title:'Meetings',parentPageId:'a'}), page({pageId:'d',title:'Reports',parentPageId:'c'})
+		]);
+		expect(wikiParentChoices(tree,'c')).toEqual([{pageId:'a',label:'Team'},{pageId:'b',label:'Team › Reports'}]);
+	});
+	test('a passage shows the link label without Markdown punctuation or its destination', () => {
+		const [result] = searchWikiPages([page({ body: '## Animals\nSee [stray cats](https://example.org/) and [[Dogs]].' })], 'cats');
+		expect(result.excerpt).toBe('Animals See stray cats and Dogs.');
+	});
+	test('keeps cyclic and orphaned imports reachable exactly once', () => {
+		const tree = buildWikiTree([
+			page({ pageId: 'a', parentPageId: 'b' }), page({ pageId: 'b', parentPageId: 'a' }),
+			page({ pageId: 'c', parentPageId: 'absent' }), page({ pageId: 'd', parentPageId: 'd' })
+		]);
+		expect(tree).toHaveLength(3);
+		expect(tree.flatMap(node => [node.page.pageId, ...node.children.map(n => n.page.pageId)]).sort()).toEqual(['a','b','c','d']);
+	});
+	test('ranks a title before a mention and finds words split between the title and body', () => {
+		const results = searchWikiPages([
+			page({ title: 'Overview', body: 'Read about paper planes.' }),
+			page({ title: 'Planes', body: 'Fold the paper.' }),
+			page({ title: 'Paper planes', body: 'Examples.' }),
+			page({ title: 'Paper planes', isDeleted: true })
+		], '  paper  PLANES  ');
+		expect(results.map(r => r.page.title)).toEqual(['Paper planes','Overview','Planes']);
+		expect(results[2].excerpt).toContain('paper');
+		expect(wikiHighlights('x [.*] X', '[.*]')).toEqual([
+			{ text: 'x ', hit: false }, { text: '[.*]', hit: true }, { text: ' X', hit: false }
+		]);
+	});
+	test('handles both stored microseconds and millisecond input without losing dates', () => {
+		expect(wikiDate(1_700_000_000_000_000)).toEqual(wikiDate(1_700_000_000_000));
+		expect(wikiDate(0)).toBeNull();
+	});
+	test('never makes source links from credentials, invalid or executable addresses', () => {
+		for (const value of ['https://name:password@example.com', 'javascript:alert(1)', '//site', 'https://e.test/a b', 'file:///a']) {
+			expect(wikiSourceUrl(value)).toBeNull();
+		}
+		expect(sourceMarkdown('Link [1]', 'https://e.test/(a)')).toBe('[Link \\[1\\]](https://e.test/%28a%29)');
+		expect(sourceMarkdown('', 'https://e.test')).toBe('[e.test](https://e.test/)');
+	});
+	test('compares the correct pair of versions even when a page is restored later', () => {
+		const rows = ['A','B'].map((body, i) => ({...page({body}), revisionId: String(i), summary: '', editorUserId: i + 2}));
+		const current = page({body:'A'});
+		expect(afterWikiEdit(rows[0], rows, current)).toBe(rows[1]);
+		expect(afterWikiEdit(rows[1], rows, current)).toBe(current);
+		expect(wikiChanges('a\nb\nc\nd','a\nB\nc\ne').changes).toEqual([
+			{kind:'removed', line:2, text:'b'}, {kind:'added', line:2, text:'B'},
+			{kind:'removed', line:4, text:'d'}, {kind:'added', line:4, text:'e'}
+		]);
+		const huge = wikiChanges('x\n'.repeat(2000), 'y\n'.repeat(2000));
+		expect(huge.limited).toBe(true);
+		expect(huge.changes.length).toBeLessThanOrEqual(200);
 	});
 });

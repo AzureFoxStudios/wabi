@@ -559,7 +559,7 @@ async function face(f, scope) {
 // Pin: this passes on the gateway as it was before the option existed, and after.
 test('pin: without the option everything a client is told keeps every byte', async t => {
   const seen = await face(await fixture(t, server().fetcher), projectScope);
-  assert.equal(createHash('sha256').update(JSON.stringify(seen)).digest('hex'), '5cb13767420d5aaf74d9d6eb6648c6aaf1415bb02057829d5131ddb0cad8667c');
+  assert.equal(createHash('sha256').update(JSON.stringify(seen)).digest('hex'), 'bf3a70c196a098172f2b7a63234032161c6277386183b278abae5c743f6d7ff8');
 });
 
 // New behaviour: each of these fails on the gateway as it was before the option existed.
