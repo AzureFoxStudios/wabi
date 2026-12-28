@@ -7,7 +7,7 @@ export function loreTextExcerpt(content: string): string {
  return content.split('\n').slice(0,12).join('\n').slice(0,1600);
 }
 
-/** Plain summary text excludes image destinations and Markdown formatting. */
+/** Plain summary text excludes image destinations, Markdown formatting and what a spoiler hides (the marks `markdown.ts` reads). */
 export function wikiCardExcerpt(body: string): string {
- return stripHtmlTags(body.replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')).replace(/[#*`>]/g,'').replace(/\s+/g,' ').trim().slice(0,180);
+ return stripHtmlTags(body.replace(/\|\|.+?\|\|/g,'•••').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')).replace(/[#*`>]/g,'').replace(/\s+/g,' ').trim().slice(0,180);
 }
