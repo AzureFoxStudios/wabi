@@ -118,7 +118,8 @@ export async function checkWikiEvidence({ page, backend, account, scratch, origi
 	await wiki.locator('.wiki-sources a').filter({hasText:'WAI'}).waitFor();
 	await page.goto(origin + '/?wabiNav=wiki_page&channelId=' + room.id + '&pageId=' + article.pageId, { waitUntil: 'networkidle' });
 	await wiki.locator('.wiki-article-title').filter({ hasText: article.title }).waitFor();
-	await wiki.locator('.wiki-backlink').filter({ hasText: 'Further reading' }).waitFor();
+	// A page of its own stands under Subpages at the end of the page.
+	await wiki.locator('.wiki-end-row').filter({ hasText: 'Further reading' }).waitFor();
 	await wiki.getByRole('button', {name: 'Edit page'}).click();
 	await wiki.getByRole('button', {name: 'Parent page: ' + guide.title, exact: true}).click();
 	const parents = page.getByRole('menu', {name: 'Parent page'});
@@ -126,5 +127,5 @@ export async function checkWikiEvidence({ page, backend, account, scratch, origi
 	await parents.getByRole('menuitemradio', {name: writing.title}).click();
 	await wiki.getByRole('button', {name: 'Save', exact: true}).click();
 	await wiki.locator('.wiki-crumb').filter({hasText: 'Content style'}).waitFor();
-	await wiki.locator('.wiki-backlink').filter({hasText: 'Further reading'}).waitFor();
+	await wiki.locator('.wiki-end-row').filter({hasText: 'Further reading'}).waitFor();
 }
