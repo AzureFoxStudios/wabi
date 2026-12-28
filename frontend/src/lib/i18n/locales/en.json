@@ -7385,6 +7385,16 @@
     "save_failed": "The background could not be saved to your account"
   },
   "spb": {
+    "card_blocked": "Blocked",
+    "card_decision": "Needs a decision",
+    "steps_done": "{done} of {total} steps done",
+    "last_change": "Changed by {name}, {date}",
+    "mark_blocked": "Mark as blocked",
+    "clear_block": "No longer blocked",
+    "ask_decision": "Ask for a decision",
+    "drop_decision": "Take back the question",
+    "link_card": "Link a card",
+    "someone_missing": "Someone missing?",
     "assignee_hint": "Listed are the people who have opened this Project.",
     "load_failed_status": "Could not load the shared board ({status}).",
     "load_failed": "Could not load the shared board.",

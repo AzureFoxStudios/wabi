@@ -7385,6 +7385,16 @@
     "save_failed": "No se pudo guardar el fondo en tu cuenta"
   },
   "spb": {
+    "card_blocked": "Bloqueada",
+    "card_decision": "Necesita una decisión",
+    "steps_done": "{done} de {total} pasos hechos",
+    "last_change": "Cambiada por {name}, {date}",
+    "mark_blocked": "Marcar como bloqueada",
+    "clear_block": "Ya no está bloqueada",
+    "ask_decision": "Pedir una decisión",
+    "drop_decision": "Retirar la pregunta",
+    "link_card": "Enlazar una tarjeta",
+    "someone_missing": "¿Falta alguien?",
     "assignee_hint": "Aparecen las personas que han abierto este Proyecto.",
     "load_failed_status": "No se pudo cargar el tablero compartido ({status}).",
     "load_failed": "No se pudo cargar el tablero compartido.",

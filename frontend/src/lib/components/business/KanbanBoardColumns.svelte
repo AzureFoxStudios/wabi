@@ -11,9 +11,11 @@
 	 *   count, an always-visible quiet "+" and ⋯, a hairline under it. Lanes hug their cards and
 	 *   end with a quiet "Add task" row; while a card is dragged every lane stretches into a drop
 	 *   target and shows a dashed slot where the card will land.
-	 * - Card: on --w-lift with a hairline; title, a two-line description, one mono meta row (due
-	 *   words, a High/Urgent mark, the project only when the board spans several, estimate,
-	 *   sign-offs, assignee last). Done cards are quiet and dashed and show when they were done.
+	 * - Card: on --w-lift with a hairline; title, what stands in its way (`getFace`: a mark, a word
+	 *   and the reason), a two-line description, one mono meta row (due words, a High/Urgent mark,
+	 *   the project only when the board spans several, checklist, estimate, sign-offs). The assignee
+	 *   comes last in that row, or by name on the card's foot with `peopleFoot` (the shared board).
+	 *   Done cards are quiet and dashed and show when they were done.
 	 * - Keyboard (only while a card has focus): the cards are one roving tab stop; arrows move
 	 *   between cards, Enter opens, M opens "Move task…", [ and ] move one lane.
 	 */
@@ -38,6 +40,7 @@
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import { parseAssigneeId } from '$lib/business/plannerUsers';
 	import LoreRefChips from './LoreRefChips.svelte';
+	import type { CardFace } from '$lib/business/cardFace';
 	import { _ } from '$lib/i18n';
 
 	type TaskField = 'title' | 'due' | 'assignee' | 'priority';
@@ -61,6 +64,12 @@
 	export let isReadOnly = false;
 	/** Show each card's project (a dot and its name): only when the board spans several. */
 	export let showProjects = false;
+	/** What a card says besides its own fields: signals under the title and checklist progress. */
+	export let getFace: (todo: Todo) => CardFace | null = () => null;
+	/** Name the person on a foot row, with Claim beside it, where the work is shared out. */
+	export let peopleFoot = false;
+	/** What the estimate is, in full; the card itself shows only the hours. */
+	export let estimateTitle = 'Time estimate';
 	export let formatEstimateHours: (minutes: number | undefined) => string;
 	export let getAssigneeName: (userId: number | undefined) => string;
 	export let getAssigneeColor: (userId: number | undefined) => string = () => '';
@@ -293,7 +302,13 @@
 					{@const signed = (todo.signatures?.length ?? 0) > 0 || Boolean(todo.signedBy)}
 					{@const showMark = Boolean(mark) && !closed}
 					<!-- No empty meta row: a done card without a completion date says nothing more. -->
-					{@const hasMeta = Boolean(dueText || showMark || projectName || todo.estimatedMinutes || signed || working || aid)}
+					{@const face = getFace(todo)}
+					{@const signals = face?.signals ?? []}
+					{@const steps = face?.steps ?? null}
+					{@const claimable = canClaim(todo)}
+					{@const hasFoot = peopleFoot && (Boolean(aid) || !closed)}
+					{@const hasMeta = Boolean(dueText || showMark || projectName || steps || todo.estimatedMinutes || signed || (!peopleFoot && (working || aid)))}
+					{@const describedBy = [signals.length && 'signals', hasMeta && 'meta', hasFoot && 'foot'].filter(Boolean).map((part) => `${uid}-${part}-${todo.id}`).join(' ')}
 					<li class="kanban-card-item">
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions: the whole card is a pointer convenience; its title button is the keyboard path -->
 						<div
@@ -311,17 +326,27 @@
 									class="card-open"
 									id={cardId(todo.id)}
 									tabindex={todo.id === tabStopId ? 0 : -1}
-									aria-describedby={hasMeta ? `${uid}-meta-${todo.id}` : undefined}
+									aria-describedby={describedBy || undefined}
 									aria-keyshortcuts={moveTodo && !isReadOnly ? 'Enter M [ ]' : 'Enter'}
 									on:focus={() => (currentId = todo.id)}
 									on:click={() => handleCardClick(todo)}
 									on:keydown={(e) => handleCardKeydown(e, todo)}
 								>{todo.title}</button>
 							</h4>
+							{#if signals.length}
+								<div class="card-signals" id="{uid}-signals-{todo.id}">
+									{#each signals as signal (signal.id)}
+										<p class="card-signal" title={signal.text}>
+											<span class="w-dot w-dot--{signal.tone}" aria-hidden="true"></span>
+											<span class="card-signal__text"><b>{signal.word}</b> {signal.text}{#if signal.when}{' '}<span class="card-signal__when">{signal.when}</span>{/if}</span>
+										</p>
+									{/each}
+								</div>
+							{/if}
 							{#if todo.description}
 								<p class="card-description">{todo.description}</p>
 							{/if}
-							{#if canClaim(todo)}<button class="w-btn w-btn--sm claim-card" type="button" on:click={() => claimTask(todo)} disabled={isReadOnly}>{getClaimLabel(todo)}</button>{/if}
+							{#if claimable && !hasFoot}<button class="w-btn w-btn--sm claim-card" type="button" on:click={() => claimTask(todo)} disabled={isReadOnly}>{getClaimLabel(todo)}</button>{/if}
 							<LoreRefChips refs={todo.loreRefs ?? []} />
 							{#if hasMeta}
 							<div class="card-meta" id="{uid}-meta-{todo.id}">
@@ -331,15 +356,21 @@
 									</span>
 								{/if}
 								{#if showMark && mark}
-									<span class="card-mark"><span class="w-dot w-dot--{mark.tone}" aria-hidden="true"></span>{mark.word}</span>
+									<span class="card-mark card-mark--{mark.tone}"><span class="w-dot w-dot--{mark.tone}" aria-hidden="true"></span>{mark.word}</span>
 								{/if}
 								{#if projectName}
 									<span class="card-project">
 										<span class="card-project__dot" style="--project-dot: {getProjectColor(todo.projectId) || 'var(--w-faint)'}" aria-hidden="true"></span>{projectName}
 									</span>
 								{/if}
+								{#if steps}
+									{@const said = $_('spb.steps_done', { values: steps })}
+									<span class="card-steps" class:is-complete={steps.done === steps.total} title={said}>
+										<span class="sr-only">{said}</span><span class="card-steps__bar" aria-hidden="true"><span style:width="{(steps.done / steps.total) * 100}%"></span></span><span aria-hidden="true">{steps.done}/{steps.total}</span>
+									</span>
+								{/if}
 								{#if todo.estimatedMinutes}
-									<span class="card-estimate" title="Time estimate">{formatEstimateHours(todo.estimatedMinutes)}</span>
+									<span class="card-estimate" title={estimateTitle}><Icon name="clock" size={14} />{formatEstimateHours(todo.estimatedMinutes)}</span>
 								{/if}
 								{#if signed}
 									<span
@@ -351,8 +382,8 @@
 										<Icon name="pencil" size={14} /><span class="sr-only">Sign-offs: </span>{todo.signatures?.length ?? 1}
 									</span>
 								{/if}
-								{#if working}<span class="card-working">{working}</span>{/if}
-								{#if aid}
+								{#if working && !peopleFoot}<span class="card-working">{working}</span>{/if}
+								{#if aid && !peopleFoot}
 									<span class="card-assignee" title={getAssigneeName(aid)}>
 										<PlannerAvatar
 											name={getAssigneeName(aid)}
@@ -364,6 +395,18 @@
 									</span>
 								{/if}
 							</div>
+							{/if}
+							{#if hasFoot}
+								<div class="card-foot" id="{uid}-foot-{todo.id}">
+									<span class="card-person" class:card-person--none={!aid}>
+										<span class="sr-only">{$_('kanban_task.assignee')}: </span>
+										{#if aid}
+											<PlannerAvatar name={getAssigneeName(aid)} color={getAssigneeColor(aid) || undefined} src={shownUrl(getAssigneeAvatarUrl(aid))} size="sm" />
+											<span class="card-person__name">{working || getAssigneeName(aid)}</span>
+										{:else}{$_('kan.opt_unassigned')}{/if}
+									</span>
+									{#if claimable}<button class="w-btn w-btn--quiet w-btn--sm claim-card" type="button" on:click={() => claimTask(todo)} disabled={isReadOnly}>{getClaimLabel(todo)}</button>{/if}
+								</div>
 							{/if}
 						</div>
 					</li>
