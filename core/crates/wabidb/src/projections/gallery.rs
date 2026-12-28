@@ -190,6 +190,19 @@ pub fn encode_feedback_key(channel_id: &str, work_id: &str, feedback_id: &str) -
 }
 
 impl GalleryFeedbackProjection {
+    /// Visits every comment still in a channel's gallery, in one pass.
+    pub fn each_live(state: &ProjectionState, channel_id: &str, mut visit: impl FnMut(GalleryFeedbackRecord)) {
+        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
+        prefix.extend_from_slice(channel_id.as_bytes());
+        state.prefix_scan("gallery_feedback", &prefix, |_key, value| {
+            if let Ok(record) = decode_feedback_record(value) {
+                if !record.is_deleted {
+                    visit(record);
+                }
+            }
+        });
+    }
+
     /// List feedback for a specific work. When `include_deleted` is false (the
     /// common case), soft-deleted records are filtered out.
     pub fn list_feedback_for_work(state: &ProjectionState, channel_id: &str, work_id: &str, include_deleted: bool) -> Result<Vec<GalleryFeedbackRecord>> {

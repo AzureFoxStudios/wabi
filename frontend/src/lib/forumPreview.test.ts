@@ -13,5 +13,6 @@ test('file excerpts bound lines and characters without interpreting reference or
 
 test('Wiki cards omit image markup and destinations while retaining linked titles',()=>{
  expect(wikiCardExcerpt('# Guide\n A **wetland**. ![Screenshot](https://example.com/image.png) [Read more](https://example.com)')).toBe('Guide A wetland. Read more');
+ expect(wikiCardExcerpt('It was ||the **butler**||, a || b')).toBe('It was •••, a || b');
  expect(wikiCardExcerpt('x'.repeat(200))).toHaveLength(180);
 });

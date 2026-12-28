@@ -604,6 +604,7 @@ This candidate also contains the production-finish entry-page, mobile-panel and 
 
 - Text channels, direct messages, group conversations, replies, typing/presence, guest access, roles, and owner/admin controls.
 - Pictures and clips in a gallery or an album can each be covered as a spoiler, while uploading or later, by whoever may delete them. The cover hides the name, the caption and the comments too, until somebody clicks it. It is a cover, not a lock: the file itself is open to everybody who may see the room. An AI can mark what it publishes. (Tried in Chromium and Firefox on a computer and at phone width, not on a real phone.)
+- New forum posts, wiki pages and gallery pictures stand between the messages of a Project's Discussion and move when they are answered, voted on, edited or commented on. How they come in (written, dropped or flipped) and the sound are chosen under Settings, Appearance. On a branch, not merged or live. See [Project workspace](features/PROJECT_WORKSPACE.md#posts-pages-and-pictures-in-the-conversation). (Tried in Chromium on a computer and at phone width, not on a real phone.)
 - Voice, video, and screen sharing with the existing Wabi call stack and optional TURN/SFU deployment support.
 - Multi-server client/server switching while keeping each server an independent trust boundary.
 - Custom server branding and a substantial theme/customization system.

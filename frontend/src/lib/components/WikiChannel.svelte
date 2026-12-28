@@ -272,7 +272,8 @@
 		if (hit && selectedPageId !== hit.pageId) void tick().then(() => { if (mounted && previewPageId === hit.pageId) selectPage(hit); });
 	}
 
-	// C2: deep-link handoff after pages load — peek first, take only on hit
+	// C2: deep-link handoff after pages load — peek first, take only on hit. A link opens on the stage:
+	// in the wiki's own room or in a project's Wiki tab, not in a panel beside it.
 	$: if ((draftSurface === 'center' || draftSurface === 'project') && effectiveChannel && loadedChannelId === effectiveChannel && allPages.length > 0) {
 		const pending = $pendingNav;
 		if (

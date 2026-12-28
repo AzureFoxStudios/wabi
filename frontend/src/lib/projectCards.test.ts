@@ -13,7 +13,7 @@ mock.module('./authSession', () => ({
 }));
 mock.module('./serverUrl', () => ({ getServerUrl: () => server }));
 mock.module('./api/channelAccess', () => ({ fetchChannel: async (id: string, url: string) => { joined.push(id); return respond(url); } }));
-const { cardChanges, cardsToShow, followCardArrivals, followProjectCards, frontCard, lingering, placeCards, workerOf } = await import('./projectCards');
+const { cardChanges, cardTime, cardsToShow, followCardArrivals, followProjectCards, frontCard, lingering, placeInTime, workerOf } = await import('./projectCards');
 const { ROOM_CHANGED } = await import('./roomChanges');
 type Card = Parameters<typeof workerOf>[0];
 
@@ -40,20 +40,20 @@ const looked = () => new Promise((done) => setTimeout(done, 330));
 
 test('a card stands before the first message written after it, or at the end', () => {
 	const cards = [card('a', 5), card('b', 15), card('c', 15), card('d', 40)];
-	expect(placeCards(cards, [10, 20, 30]).map(ids)).toEqual([['a'], ['b', 'c'], [], ['d']]);
-	expect(placeCards(cards, []).map(ids)).toEqual([['a', 'b', 'c', 'd']]);
-	expect(placeCards([], [10]).map(ids)).toEqual([[], []]);
+	expect(placeInTime(cards, cardTime, [10, 20, 30]).map(ids)).toEqual([['a'], ['b', 'c'], [], ['d']]);
+	expect(placeInTime(cards, cardTime, []).map(ids)).toEqual([['a', 'b', 'c', 'd']]);
+	expect(placeInTime([], cardTime, [10]).map(ids)).toEqual([[], []]);
 });
 
 test('cards older than the loaded messages wait until those are loaded', () => {
-	expect(placeCards([card('a', 5), card('b', 15)], [10, 20], true).map(ids)).toEqual([[], ['b'], []]);
-	expect(placeCards([card('a', 5)], [], true).map(ids)).toEqual([['a']]);
+	expect(placeInTime([card('a', 5), card('b', 15)], cardTime, [10, 20], true).map(ids)).toEqual([[], ['b'], []]);
+	expect(placeInTime([card('a', 5)], cardTime, [], true).map(ids)).toEqual([['a']]);
 });
 
 test('cards newer than the loaded messages wait too, while the reader is far back', () => {
 	const cards = [card('a', 5), card('b', 15), card('c', 25)];
-	expect(placeCards(cards, [10, 20], true, true).map(ids)).toEqual([[], ['b'], []]);
-	expect(placeCards(cards, [10, 20], true, false).map(ids)).toEqual([[], ['b'], ['c']]);
+	expect(placeInTime(cards, cardTime, [10, 20], true, true).map(ids)).toEqual([[], ['b'], []]);
+	expect(placeInTime(cards, cardTime, [10, 20], true, false).map(ids)).toEqual([[], ['b'], ['c']]);
 });
 
 test('Activity keeps what it collected while it moves, and lets go when it stays closed', async () => {
