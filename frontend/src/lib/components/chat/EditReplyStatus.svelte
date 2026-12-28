@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { tablesAsText } from '$lib/messageTables';
 	import type { Message } from '$lib/socket';
 
 	export let editingMessage: Message | null = null;
 	export let replyingTo: Message | null = null;
 	export let onCancelEdit: () => void;
 	export let onCancelReply: () => void;
+	$: words = tablesAsText(replyingTo?.text ?? '');
 </script>
 
 {#if editingMessage}
@@ -23,7 +25,7 @@
 			<span class="reply-label">{$_('chat.compose.replying_to', { values: { user: replyingTo.user } })}</span>
 			<span class="reply-preview">
 				{#if replyingTo.text}
-					{replyingTo.text.substring(0, 50)}{replyingTo.text.length > 50 ? '…' : ''}
+					{words.substring(0, 50)}{words.length > 50 ? '…' : ''}
 				{:else if replyingTo.type === 'gif'}
 					GIF
 				{:else if replyingTo.type === 'emoji'}

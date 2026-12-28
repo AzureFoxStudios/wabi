@@ -18,6 +18,7 @@
 	import Segmented from './ui/Segmented.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	import TextSuggestions from './TextSuggestions.svelte';
+	import { pasteTable } from '$lib/tablePaste';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
 	/** New-thread form (title, category, body) instead of the reply dock. */
@@ -433,6 +434,7 @@
 					aria-label={showTitle ? $_('forum_composer.post') : replyTo ? $_('forum_composer.reply_to_aria', { values: { name: replyTo } }) : $_('messages.actions.reply')}
 					aria-keyshortcuts="Control+Enter"
 					on:keydown={handleKeydown}
+					on:paste={pasteTable}
 					on:input={() => { autosize(); suggestions?.update(); }}
 					on:blur={() => suggestions?.close()}
 				></textarea>

@@ -98,6 +98,7 @@
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
+	import { tablesAsText } from '$lib/messageTables';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { activeServerSettings, activeServerSpoilAll, activeServerUnspoilAll, toggleServerMutedChannelId } from '$lib/serverSettings';
 	import {
@@ -442,7 +443,7 @@
 	const pinnedLabel = $derived($_('stage.pinned'));
 
 	function excerpt(text: string | undefined): string {
-		const flat = (text || '').replace(/\s+/g, ' ').trim();
+		const flat = tablesAsText(text || '').replace(/\s+/g, ' ').trim();
 		return flat.length > 140 ? `${flat.slice(0, 140)}…` : flat;
 	}
 

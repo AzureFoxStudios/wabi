@@ -10533,6 +10533,10 @@
     "away": "Your computer is not connected now. These are the last numbers it sent.",
     "unread": "This could not be loaded."
   },
+  "table_paste": {
+    "done": "Pasted as a table.",
+    "plain": "Use plain text"
+  },
   "role_pick": {
     "find": "Type a role name",
     "remove": "Remove {name}",

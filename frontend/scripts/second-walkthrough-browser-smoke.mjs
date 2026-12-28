@@ -54,7 +54,7 @@ try {
 	await box(page).fill('| who | when |\n| --- | --- |\n| Lin | May |');
 	await box(page).press('Enter');
 	await row(page, 'Lin').waitFor();
-	assert.match(await row(page, 'Lin').innerText(), /\| who \| when \|/, 'a table keeps its cells apart');
+	assert.deepEqual(await row(page, 'Lin').locator('th, td').allInnerTexts(), ['who', 'when', 'Lin', 'May'], 'a table keeps its cells apart');
 
 	// ---- Six files are six files -------------------------------------------------------------------
 	const files = Array.from({ length: 6 }, (_, index) => ({ name: `list-${index + 1}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`list ${index + 1}`) }));
