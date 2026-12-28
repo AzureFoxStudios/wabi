@@ -90,17 +90,19 @@ try {
 		await question.getByText('Its files (1) stop opening', { exact: false }).waitFor();
 		await question.getByText('If the server’s owner turned that on, they can also be erased from the server’s disk', { exact: false }).waitFor();
 		if (shot) await picture(shot);
-		// The app hides the message at once. Its files are closed when the server says it is gone.
+		// The app takes the row away at once; the server closes the files and then says so. Wait for that word.
 		await page.evaluate(async () => {
 			const { socket } = await import('/src/lib/socket.ts');
 			let connection; socket.subscribe((value) => { connection = value; })();
-			window.serverDeleted = false;
-			connection.once('message-deleted', () => { window.serverDeleted = true; });
+			window.serverDeleted = new Promise((resolve) => connection.once('message-deleted', resolve));
 		});
 		await question.getByRole('button', { name: 'Delete message' }).click();
 		await question.waitFor({ state: 'hidden' });
+		await page.evaluate(() => Promise.race([
+			window.serverDeleted,
+			new Promise((_, reject) => setTimeout(() => reject(new Error('the server never said the message is deleted')), 15_000))
+		]));
 		await page.locator('.message', { hasText: text }).first().waitFor({ state: 'detached' });
-		await page.waitForFunction(() => window.serverDeleted);
 	};
 	const row = (fileName) => page.locator('.storage-center article').filter({ hasText: fileName });
 	const state = async (fileName) => {
