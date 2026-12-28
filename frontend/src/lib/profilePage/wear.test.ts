@@ -67,4 +67,14 @@ test('no part of a profile page renders markup or asks another server for a pict
 		expect(source, name).not.toContain('{@html');
 		expect(source, name).not.toMatch(/<img\b|<iframe\b|steamstatic|akamai/);
 	}
+	// Covers and achievements are the pictures that a page may show besides uploads: from this server, and nowhere else.
+	for (const name of ['GameCover.svelte', 'AchievementMark.svelte']) {
+		const source = readFileSync(new URL(`../games/${name}`, import.meta.url), 'utf8');
+		expect(source, name).toMatch(/import \{ \w+Picture \} from '(\.|\$lib\/games)\/art'/);
+		expect(source, name).not.toMatch(/https?:|\{@html|steamstatic|akamai/);
+	}
+	const art = readFileSync(new URL('../games/art.ts', import.meta.url), 'utf8');
+	expect(art.match(/fetch\(/g)).toHaveLength(1);
+	expect(art).toContain("fetch(`${server.replace(/\\/+$/, '')}/api/games/${path}`");
+	expect(art).not.toMatch(/https?:/);
 });

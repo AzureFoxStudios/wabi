@@ -476,8 +476,16 @@ on the processor. A computer that cannot keep up gets less of it, and Settings s
 
 Profiles open as a page of their own: any theme, a picture frame, stickers and up to twelve blocks (about, top 8,
 favorite games, pictures, links and more). Games come from the person's own game board, with what both of you have and
-a Join button that types a message into the direct chat. No playtime and no "playing now" is shown, and Steam is not
-asked when somebody looks. Staff can take a page down. See [profile pages](features/PROFILE_DESIGNS.md#profile-pages).
+a Join button that types a message into the direct chat. Nobody else's playtime and no "playing now" is shown, and
+Steam is not asked when somebody looks. Staff can take a page down. See [profile pages](features/PROFILE_DESIGNS.md#profile-pages).
+
+**Not in `main` and not live yet**, on branch `feature/profile-games`: games are picked on the page while it is edited,
+and in the Games window, by typing a name. The server looks it up in Steam's store and keeps the cover. With Steam
+connected the editor suggests what its owner plays the most, and a Badges block shows this server's badges and the
+achievements they picked. Valve does not document the store methods, so the search can stop working without notice; a
+game can still be added by its name. Checked in Chromium against a real server and Steam's real store, and with Steam
+switched off and out of reach. Not checked with a real Steam account: signing in (only with a stand-in for Steam), a
+library with play time, and saving an achievement.
 
 Checked in Chromium on Linux with demo content; the old monitor also in Firefox 162 and in WebKitGTK, the engine of
 the Linux desktop app, but not in the app itself. Profile pages were also run with

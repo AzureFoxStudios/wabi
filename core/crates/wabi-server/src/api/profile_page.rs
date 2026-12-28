@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use wabidb::engine::wabi_store::WabiStore;
 
+use super::achievements::{Achievement, Prover};
 use crate::{
     auth_extractor::AuthUser,
     error::{AppError, Result},
@@ -36,6 +37,7 @@ const MAX_STICKERS: usize = 8;
 const MAX_LIST: usize = 8;
 const MAX_ROWS: usize = 6;
 const MAX_PICTURES: usize = 6;
+const MAX_ACHIEVEMENTS: usize = 12;
 
 /// What somebody may say about how they play, and about how they like to be greeted. Words the app
 /// translates; nothing here is enforced.
@@ -71,6 +73,7 @@ enum BlockKind {
     Hello,
     Play,
     Games,
+    Badges,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +135,9 @@ struct Block {
     pictures: Vec<Picture>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     styles: Vec<String>,
+    /// Of the block `badges`. The badges that the server gave somebody stand there too; they are not stored here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    achievements: Vec<Achievement>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -234,6 +240,12 @@ impl Block {
         at_most(self.items.len(), only(&[Top], MAX_LIST), "things in this block")?;
         at_most(self.links.len(), only(&[Links], MAX_LIST), "links in this block")?;
         at_most(self.pictures.len(), only(&[Pictures], MAX_PICTURES), "pictures in this block")?;
+        at_most(self.achievements.len(), only(&[Badges], MAX_ACHIEVEMENTS), "achievements in this block")?;
+        for (at, one) in self.achievements.iter().enumerate() {
+            if !one.is_well_formed() || self.achievements[..at].iter().any(|other| (other.app, &other.id) == (one.app, &one.id)) {
+                return Err("profile page: an achievement in this block is not one from Steam".into());
+            }
+        }
         for row in &mut self.rows {
             needed(&mut row.text, "a line", 80)?;
         }
@@ -280,7 +292,7 @@ impl ProfilePage {
         for block in &mut self.blocks {
             block.check()?;
         }
-        for kind in [BlockKind::Hello, BlockKind::Play, BlockKind::Games] {
+        for kind in [BlockKind::Hello, BlockKind::Play, BlockKind::Games, BlockKind::Badges] {
             at_most(self.blocks.iter().filter(|block| block.kind == kind).count(), 1, "block of this kind")?;
         }
         if serde_json::to_vec(&self).map_or(true, |page| page.len() > MAX_BYTES) {
@@ -294,6 +306,10 @@ impl ProfilePage {
         let page: Self = serde_json::from_value(media.get("page")?.clone()).ok()?;
         page.checked().ok()
     }
+
+    fn achievements(&self) -> impl Iterator<Item = &Achievement> {
+        self.blocks.iter().flat_map(|block| &block.achievements)
+    }
 }
 
 fn stored_rev(media: &Map<String, Value>) -> &str {
@@ -301,8 +317,9 @@ fn stored_rev(media: &Map<String, Value>) -> &str {
 }
 
 /// Put a new page into `media`, or take it out with `null`. The page names the version it was made from,
-/// so a second tab cannot silently undo the first.
-pub(crate) fn replace(media: &mut Map<String, Value>, wanted: &Value) -> Checked<()> {
+/// so a second tab cannot silently undo the first. An achievement stays when it was on the page already;
+/// a new one needs the proof that Steam said this account has it.
+pub(crate) fn replace(media: &mut Map<String, Value>, wanted: &Value, prover: &Prover) -> Checked<()> {
     if wanted.is_null() {
         media.remove("page");
         return Ok(());
@@ -316,6 +333,14 @@ pub(crate) fn replace(media: &mut Map<String, Value>, wanted: &Value) -> Checked
         return Err(CHANGED_ELSEWHERE.into());
     }
     let mut page = page.checked()?;
+    let before = ProfilePage::stored(media);
+    for one in page.blocks.iter_mut().flat_map(|block| &mut block.achievements) {
+        let proven = prover.proves(one);
+        one.proof.clear();
+        if !proven && !before.iter().flat_map(ProfilePage::achievements).any(|kept| kept == one) {
+            return Err(format!("profile page: Steam did not confirm the achievement {}; pick it again", one.name));
+        }
+    }
     page.rev = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
     media.insert("page".into(), serde_json::to_value(page).map_err(|error| error.to_string())?);
     Ok(())
@@ -343,6 +368,12 @@ async fn media_of(state: &AppState, user_id: u64) -> Result<Option<(Value, Map<S
     let Ok(root) = serde_json::from_str::<Value>(&record.layout_json) else { return Ok(None) };
     let media = root.get("profile_media").and_then(Value::as_object).cloned().unwrap_or_default();
     Ok(Some((root, media)))
+}
+
+/// Whether this account's own page shows this achievement picture.
+pub(super) async fn shows_icon(state: &AppState, user_id: u64, app: u32, file: &str) -> Result<bool> {
+    let page = media_of(state, user_id).await?.and_then(|(_, media)| ProfilePage::stored(&media));
+    Ok(page.is_some_and(|page| page.achievements().any(|one| one.app == app && one.icon == file)))
 }
 
 /// `GET /api/user/profile/{id}/page`: `{"page": {...}}`, or null for somebody without one. Of the account's
@@ -386,6 +417,7 @@ pub(super) async fn remove_page(
 
 #[cfg(test)]
 mod tests {
+    use super::super::achievements::proven;
     use super::*;
 
     fn page(blocks: Value) -> Value {
@@ -394,7 +426,34 @@ mod tests {
 
     fn save(wanted: Value) -> Checked<Map<String, Value>> {
         let mut media = Map::new();
-        replace(&mut media, &wanted).map(|()| media)
+        put(&mut media, &wanted).map(|()| media)
+    }
+
+    fn put(media: &mut Map<String, Value>, wanted: &Value) -> Checked<()> {
+        replace(media, wanted, &Prover { secret: "secret", user_id: 7 })
+    }
+
+    #[test]
+    fn an_achievement_needs_its_proof_once() {
+        let badges = |one: &Achievement| json!([{ "type": "badges", "achievements": [one] }]);
+        let one = proven("secret", 7, "Ante Up!");
+        let mut media = save(page(badges(&one))).unwrap();
+        assert!(!media["page"].to_string().contains("proof"));
+        let mut kept = one.clone();
+        kept.proof.clear();
+        let mut again = page(badges(&kept));
+        again["rev"] = json!(stored_rev(&media));
+        put(&mut media, &again).expect("it was on the page already");
+
+        let mut better = kept.clone();
+        better.rare = Some(1);
+        for refused in [better, kept, proven("secret", 8, "Ante Up!"), proven("other", 7, "Ante Up!")] {
+            assert!(save(page(badges(&refused))).is_err(), "{refused:?}");
+        }
+        assert!(save(page(json!([{ "type": "badges", "achievements": [one, one] }]))).is_err(), "twice");
+        assert!(save(page(json!([{ "type": "about", "text": "a", "achievements": [one] }]))).is_err());
+        assert!(save(page(json!([{ "type": "badges" }, { "type": "badges" }]))).is_err());
+        save(page(json!([{ "type": "badges" }]))).expect("only the badges of the server");
     }
 
     #[test]
@@ -474,13 +533,13 @@ mod tests {
     fn a_second_tab_cannot_undo_the_first() {
         let mut media = save(page(json!([]))).unwrap();
         let rev = stored_rev(&media).to_owned();
-        assert!(replace(&mut media, &page(json!([]))).is_err(), "made from nothing");
+        assert!(put(&mut media, &page(json!([]))).is_err(), "made from nothing");
         let mut next = page(json!([]));
         next["rev"] = json!(rev);
-        replace(&mut media, &next).unwrap();
+        put(&mut media, &next).unwrap();
         assert_ne!(stored_rev(&media), rev);
-        assert!(replace(&mut media, &next).is_err(), "made from the first one");
-        replace(&mut media, &Value::Null).unwrap();
+        assert!(put(&mut media, &next).is_err(), "made from the first one");
+        put(&mut media, &Value::Null).unwrap();
         assert_eq!(hint(&media), Value::Null);
     }
 

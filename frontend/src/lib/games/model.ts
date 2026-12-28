@@ -5,8 +5,13 @@ export interface GameSelection {
 }
 export interface GameBoard { revision: string; entries: GameSelection[]; steamId: string | null; showSteamLink: boolean }
 export interface GamePublicBoard { entries: GameSelection[]; steamProfileUrl: string | null }
-export interface SteamCapabilities { enabled: boolean; linking: boolean; library: boolean; liveActivity: false; sessionJoining: false }
-export interface LibraryGame { key: string; title: string }
+export interface SteamCapabilities {
+  enabled: boolean; linking: boolean; library: boolean; liveActivity: false; sessionJoining: false;
+  /** Not sent by a server from before 2027: then it cannot do it. */
+  search?: boolean; achievements?: boolean; badgesBlock?: boolean;
+}
+/** `minutes`: play time, for the owner of the library only. It is never saved or sent on. */
+export interface LibraryGame { key: string; title: string; minutes?: number }
 export interface LinkFlow { ticket: string; proof: string; authorizeUrl: string; expiresIn: number }
 export interface Member { id: string; name: string }
 export function steamAppId(key: string): string | null {
@@ -45,7 +50,11 @@ export function board(value: unknown): GameBoard {
 }
 export function privateSelection(game: LibraryGame): GameSelection {
   if (!validKey(game.key) || !text(game.title,120,true)) throw new Error('Invalid game');
-  return {key:game.key,title:game.title,platform:'',tags:[],note:'',rotation:true,favorite:false,invitations:false,visibility:'private'};
+  return {key:game.key,title:game.title,platform:'',tags:[],note:'',rotation:false,favorite:false,invitations:false,visibility:'private'};
+}
+/** Picked for the profile, so others see it. */
+export function sharedSelection(game: LibraryGame): GameSelection {
+  return {...privateSelection(game),visibility:'server'};
 }
 export function safeAuthorizeUrl(raw: string): string {
   const u=new URL(raw);

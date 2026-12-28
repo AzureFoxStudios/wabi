@@ -82,8 +82,8 @@ A member can turn the full profile into a page of their own. It has:
   Without a look the profile wears what the visitor wears.
 - **A frame** around the portrait (ring, Polaroid, tape, stamp, petals), a tagline, pronouns, and up
   to eight emoji as stickers.
-- **Up to twelve blocks** in a wide and a narrow column: About me, Lately, Top 8, Favorite games, How I play, Pictures,
-  Links, Quote, Hit me up. Each takes a title of its own. On a phone and in the side panel they stand in one column,
+- **Up to twelve blocks** in a wide and a narrow column: About me, Lately, Top 8, Favorite games, Badges, How I play,
+  Pictures, Links, Quote, Hit me up. Each takes a title of its own. On a phone and in the side panel they stand in one column,
   in the order their owner chose. How I play and Hit me up start empty, with a box to write in. The suggestions under
   it are faint until somebody picks one, and only picked ones show on the page.
 
@@ -92,6 +92,7 @@ is published before **Save page**. The small card wears the look, frame and pron
 
 **What a page cannot do.** It is a closed list of ids, short text, links and pictures. There is no HTML, CSS or script,
 no music that starts by itself, and no picture from another server, because whoever serves a picture learns who looked.
+Game covers and achievement pictures come from this Wabi server.
 A link shows its real host next to its label. Text sits on cards whose contrast `looks.test.ts` checks for every look.
 
 **What a page never says.** Lately is typed by hand; Wabi does not fill it in from what somebody does. There is no
@@ -99,14 +100,38 @@ A link shows its real host next to its label. Text sits on cards whose contrast 
 
 ### Games and Steam on a page
 
-The Favorite games block shows the entries that somebody marked for server members on their game board. A linked Steam account
-only helps to pick games from the library; nothing from Steam appears by itself. No play time, no "playing now", no
-achievements and no friends list are asked for, stored or shown. The Steam profile link appears when its owner switched
-it on. Covers are drawn from the game's key, so looking at a shelf asks Steam nothing.
+**Picking games.** The Favorite games block is filled right where it stands while the page is edited: type a name, click
+the game, move it, write a note, take it off. The games are the ones that somebody marked for server members on their
+game board, and they stand in the board's order. **Save page** saves the board first and then the page. When the board
+was changed somewhere else in the meantime, the picks are laid over the newer one, and a private game stays private.
+
+**Finding a game.** The Wabi server looks the name up in Steam's store. That needs no Steam account and no key. Steam
+sees the server's address and the words, not who typed them. A game that Steam does not have can be added by its name
+and gets a drawn cover. Games that Steam lists as adult for sexual content are not offered. The switch is **Game search
+and covers** under Settings › Add-ons, on by default; `WABI_GAME_SEARCH_ENABLED=0` turns it off on the server machine.
+
+**Covers.** The server fetches a cover once, keeps it in `<data>/game-art` (256 MB at most, oldest out first;
+the folder can be deleted at any time) and sends it from there. It fetches one only for somebody who was just offered that game or has it on their
+own board or page. Everybody else gets the kept one, or a drawn one. So opening a profile never asks Steam anything.
+
+**With Steam connected** (the Steam add-on, a key on the server and a linked account), the editor suggests the games
+that the person plays the most and shows them the hours. Only they get that list. Hours are not saved and not sent to
+anybody else.
+
+**Badges.** This block shows the badges that this server's staff gave the person, and up to twelve Steam achievements
+that they picked themselves. The server asks Steam whether the person has unlocked an achievement and signs the answer
+for that account, so the page takes no achievement that somebody made up. A picked one stays until its owner removes it.
+The server does not check it again. Steam's own profile badges are not in it: Steam sends them without names or pictures.
+
+Never stored or shown: friends, what somebody is playing now, when they last played. The Steam profile link appears
+when its owner switched it on.
 
 "You both have 3 games" is worked out in the visitor's browser from their own board and is shown to nobody else. Games
-marked as open to invitations say LFG and have a **Join** button: it opens the direct chat with "Harbor Lights? I'm in."
-typed in, and the visitor sends it or not. The block works without Steam, with games typed in by hand.
+marked **Others can join** say LFG and have a **Join** button: it opens the direct chat with "Harbor Lights? I'm in."
+typed in, and the visitor sends it or not.
+
+A server from before this work does not know the Badges block. If one is put back, it keeps a page that has the block
+and does not show it.
 
 ### Where it is kept, and who can take it down
 

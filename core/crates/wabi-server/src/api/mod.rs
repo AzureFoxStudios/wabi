@@ -85,6 +85,8 @@ pub mod whiteboard;
 pub mod wiki;
 mod wiki_lookup;
 
+pub mod achievements;
+pub mod game_art;
 pub mod games;
 pub mod invites;
 

@@ -171,6 +171,7 @@ in `blockedByCodes`:
 | `office_tools` | `off` | `workspace settings` | `office_tools` | the owner and admins | `settings:admin` |
 | `volunteer_boosting` | `off` | `volunteer_boosters.json` | `is_on` | the owner and admins | `admin:infrastructure` |
 | `addon_steam` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
+| `addon_game_search` | `on` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
 | `addon_project_workers` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
 | `addon_game_sync` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
 | `addon_tailcat` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |

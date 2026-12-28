@@ -5,6 +5,8 @@
  * It is a closed list of ids, short text, links and uploaded pictures. A page never brings CSS or HTML, so
  * the worst it can do to a visitor is bad taste, and "Show plainly" takes care of that.
  */
+import { MAX_ACHIEVEMENTS, readAchievements, writeAchievement, type PageAchievement } from './achievements';
+
 export const PAGE_LIMITS = {
 	headline: 80, pronouns: 24, stickers: 8, blocks: 12, title: 40, about: 1500, short: 280, by: 60,
 	rows: 6, items: 8, links: 8, pictures: 6, line: 80, label: 40, alt: 160, url: 500, bytes: 16 * 1024
@@ -12,14 +14,14 @@ export const PAGE_LIMITS = {
 
 export const FRAMES = ['none', 'ring', 'polaroid', 'tape', 'stamp', 'petals'] as const;
 export type PageFrame = (typeof FRAMES)[number];
-export const BLOCK_TYPES = ['about', 'now', 'top', 'games', 'play', 'pictures', 'links', 'quote', 'hello'] as const;
+export const BLOCK_TYPES = ['about', 'now', 'top', 'games', 'play', 'pictures', 'links', 'quote', 'hello', 'badges'] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
 export const DOINGS = ['playing', 'listening', 'watching', 'reading', 'making', 'learning'] as const;
 export type Doing = (typeof DOINGS)[number];
 export const PLAY_WORDS = ['relaxed', 'competitive', 'coop', 'newcomers', 'learning', 'voice', 'text', 'short', 'long', 'crossplay'] as const;
 export const HELLO_WORDS = ['anytime', 'message_first', 'ask_first', 'slow', 'shy', 'topics'] as const;
 /** A page has at most one of these. */
-export const SINGLE_BLOCKS: readonly BlockType[] = ['games', 'play', 'hello'];
+export const SINGLE_BLOCKS: readonly BlockType[] = ['games', 'play', 'hello', 'badges'];
 /** What stands in the narrow column until somebody moves it. */
 const NARROW: readonly BlockType[] = ['now', 'links', 'play', 'hello', 'quote'];
 
@@ -37,6 +39,7 @@ export interface PageBlock {
 	links: PageLink[];
 	pictures: PagePicture[];
 	styles: string[];
+	achievements: PageAchievement[];
 }
 export interface ProfilePage {
 	rev: string;
@@ -58,7 +61,7 @@ const words = (value: unknown, max: number): string => (typeof value === 'string
 const one = <T extends string>(value: unknown, known: readonly T[], otherwise: T): T => (known.includes(value as T) ? value as T : otherwise);
 
 export function newBlock(type: BlockType): PageBlock {
-	return { type, side: NARROW.includes(type), title: '', text: '', by: '', rows: [], items: [], links: [], pictures: [], styles: [] };
+	return { type, side: NARROW.includes(type), title: '', text: '', by: '', rows: [], items: [], links: [], pictures: [], styles: [], achievements: [] };
 }
 
 export function newPage(): ProfilePage {
@@ -96,7 +99,8 @@ function readBlock(value: unknown): PageBlock | null {
 			.map((link) => ({ label: words(link.label, PAGE_LIMITS.label), url: link.url as string })),
 		pictures: list(raw.pictures, PAGE_LIMITS.pictures).map(record).filter((picture) => typeof picture.url === 'string' && isPagePicture(picture.url))
 			.map((picture) => ({ url: picture.url as string, alt: words(picture.alt, PAGE_LIMITS.alt) })),
-		styles: [...new Set(list(raw.styles, known.length).filter((style): style is string => known.includes(style as string)))]
+		styles: [...new Set(list(raw.styles, known.length).filter((style): style is string => known.includes(style as string)))],
+		achievements: type === 'badges' ? readAchievements(raw.achievements, MAX_ACHIEVEMENTS) : []
 	};
 }
 
@@ -126,9 +130,9 @@ const EMOJI = /^(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F\u20E3|\p{Extended_Pic
 /** One whole emoji, which is all a sticker can be. */
 export const isSticker = (text: string): boolean => EMOJI.test(text);
 
-/** Whether a visitor would see anything of this block. Games come from the game board instead. */
+/** Whether there is anything in this block. Games come from the game board, badges from the server. */
 export function hasContent(block: PageBlock): boolean {
-	return block.type === 'games' || Boolean(block.text.trim()) || block.styles.length > 0 || block.pictures.length > 0
+	return block.type === 'games' || block.type === 'badges' || Boolean(block.text.trim()) || block.styles.length > 0 || block.pictures.length > 0
 		|| block.rows.some((row) => row.text.trim()) || block.items.some((item) => item.trim()) || block.links.some((link) => link.url.trim());
 }
 
@@ -145,6 +149,7 @@ export function writePage(page: ProfilePage): Record<string, unknown> {
 		put('links', block.links.filter((link) => link.url.trim()).map((link) => ({ label: link.label.trim(), url: link.url.trim() })));
 		put('pictures', block.pictures.map((picture) => ({ url: picture.url, alt: picture.alt.trim() })));
 		put('styles', [...block.styles]);
+		put('achievements', block.achievements.map(writeAchievement));
 		return wire;
 	});
 	return {

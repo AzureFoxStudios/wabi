@@ -1,4 +1,7 @@
-<!-- The fields of one block while its owner edits the page. ProfilePage draws the frame and the tools around it. -->
+<!--
+	The fields of one block while its owner edits the page. ProfilePage draws the frame and the tools around
+	it, and has GamePicks and BadgesEdit for the two blocks that need more than their own words.
+-->
 <script lang="ts">
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
@@ -97,8 +100,6 @@
 		<Icon name="image" size={14} />{sending ? $_('ppage.uploading') : $_('ppage.pictures_add')}
 	</button>
 	{#if refused}<p class="w-field-error" role="alert"><Icon name="alert" size={14} />{refused}</p>{/if}
-{:else if block.type === 'games'}
-	<p class="pp-quiet">{$_('ppage.games_block_hint')}</p>
 {:else}
 	<!-- Their own words first. The suggestions stay faint until one is picked. -->
 	<label class="pp-field">

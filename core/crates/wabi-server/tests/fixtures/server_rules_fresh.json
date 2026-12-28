@@ -759,6 +759,20 @@
       "youMayChange": true
     },
     {
+      "default": "on",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_game_search",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
       "default": "off",
       "group": "features",
       "home": "settings:addons",

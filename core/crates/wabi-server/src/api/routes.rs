@@ -101,7 +101,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .nest("/places", places::routes(state.clone()))
         // Emoji / sticker upload routes
         .nest("/emoji", emoji::routes(state.clone()))
-        // Steam addon routes (opt-in; 404 when STEAM_API_KEY is unset)
+        // Steam account, library and achievements (opt-in; 404 while the add-on is off)
         .nest("/steam", steam::routes(state.clone()));
 
     let router = router

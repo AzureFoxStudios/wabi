@@ -3,15 +3,21 @@
 	somebody put on their page. UserPopoutImpl owns the window around it and hands in the parts that the small
 	card shows as well: portrait, name lines, actions, facts and what only the visitor sees.
 
-	The owner edits in place. The draft lives here until it is saved; nothing is published while typing.
+	The owner edits in place. The draft lives here until it is saved; nothing is published while typing. The
+	games have a draft of their own (games/picks.ts), because the game board keeps them; one button saves both.
 -->
 <script lang="ts">
-	import { onMount, tick, untrack, type Snippet } from 'svelte';
+	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
 	import { confirmAction } from '$lib/confirm';
+	import { ownGameClient } from '$lib/games/client';
+	import { board } from '$lib/games/model';
+	import { gamesDialog } from '$lib/games/navigation';
+	import { loadPicks, picksChanged, rebase, savePicks, type PicksDraft } from '$lib/games/picks';
+	import { steamLibrary } from '$lib/games/steamLibrary.svelte';
 	import { _ } from '$lib/i18n';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { profileDecorationsVisible, profileMotionAllowed } from '$lib/profileAppearance';
@@ -24,6 +30,9 @@
 	import { wornTheme } from '$lib/profilePage/wear';
 	import type { User } from '$lib/socket-types';
 	import { themePreviewAttributes, themePreviewStyle } from '$lib/theme/themePicker';
+	import BadgesBlock from './BadgesBlock.svelte';
+	import BadgesEdit from './BadgesEdit.svelte';
+	import GamePicks from './GamePicks.svelte';
 	import GameShelf from './GameShelf.svelte';
 	import ProfileBlock from './ProfileBlock.svelte';
 	import ProfileBlockEdit from './ProfileBlockEdit.svelte';
@@ -46,18 +55,22 @@
 		look?: string;
 		dirty?: boolean;
 		editing?: boolean;
-		portrait: Snippet; who: Snippet<[string]>; actions: Snippet; facts: Snippet; personal: Snippet;
+		portrait: Snippet; who: Snippet<[string]>; actions: Snippet; /** False: the badges have a block of their own. */ facts: Snippet<[boolean]>; personal: Snippet;
 		onask?: (game: string) => void;
 	} = $props();
 
 	const ICONS: Record<BlockType, IconName> = {
-		about: 'user', now: 'pulse', top: 'listOrdered', games: 'gamepad', play: 'users', pictures: 'image', links: 'link', quote: 'quote', hello: 'chat'
+		about: 'user', now: 'pulse', top: 'listOrdered', games: 'gamepad', play: 'users', pictures: 'image', links: 'link', quote: 'quote', hello: 'chat', badges: 'star'
 	};
 	let saved = $state.raw<ProfilePage | null>(null);
 	let draft = $state<ProfilePage>(newPage());
 	let status = $state<'loading' | 'ready' | 'failed'>('loading');
 	let preview = $state(false), busy = $state(false);
-	let failure = $state<'' | 'conflict' | 'offline' | 'old' | 'other'>('');
+	let failure = $state<'' | 'conflict' | 'offline' | 'old' | 'other' | 'games' | 'proof'>('');
+	/** The games went through and the rest did not. */
+	let gamesSaved = $state(false);
+	/** Null while the board loads; `picksFailed` when it did not. */
+	let picks = $state<PicksDraft | null>(null), picksFailed = $state(false);
 	let problem = $state<PageProblem | null>(null);
 	let emptyShelf = $state(false);
 	let width = $state(0), scrolled = $state(false);
@@ -74,11 +87,15 @@
 	const stickers = $derived(dressed && page ? placeStickers(page.stickers, page.scatter) : []);
 	const banner = $derived(dressed ? user.bannerUrl : '');
 	const wide = $derived(width >= 700);
-	const changed = $derived(editing && !samePage(draft, saved ?? newPage()));
-	const shown = $derived((page?.blocks ?? []).map((block, index) => ({ block, index })).filter(({ block }) => tools || (hasContent(block) && !(block.type === 'games' && emptyShelf && !own))));
+	const pageChanged = $derived(editing && !samePage(draft, saved ?? newPage()));
+	const gamesChanged = $derived(editing && picks !== null && picksChanged(picks));
+	const changed = $derived(pageChanged || gamesChanged);
+	const badges = $derived(user.badges ?? []);
+	const shown = $derived((page?.blocks ?? []).map((block, index) => ({ block, index })).filter(({ block }) => tools || (hasContent(block) && !(block.type === 'games' && emptyShelf && !own) && !(block.type === 'badges' && !badges.length && !block.achievements.length))));
 	const main = $derived(wide ? shown.filter(({ block }) => !block.side) : shown);
 	const side = $derived(wide ? shown.filter(({ block }) => block.side) : []);
-	const addable = $derived(BLOCK_TYPES.filter((type) => !SINGLE_BLOCKS.includes(type) || !draft.blocks.some((block) => block.type === type)));
+	const badgesInBlock = $derived(shown.some(({ block }) => block.type === 'badges'));
+	const addable = $derived(BLOCK_TYPES.filter((type) => (type !== 'badges' || steamLibrary.can?.badgesBlock === true) && (!SINGLE_BLOCKS.includes(type) || !draft.blocks.some((block) => block.type === type))));
 
 	$effect(() => { look = theme?.id ?? ''; });
 	$effect(() => { dirty = changed; });
@@ -105,13 +122,55 @@
 		untrack(() => { if (!busy) void load(); });
 	});
 
+	const games = ownGameClient();
+	onDestroy(() => games.dispose());
+	async function readPicks() {
+		picksFailed = false;
+		try {
+			const [loaded] = await Promise.all([loadPicks(games), steamLibrary.ask(games)]);
+			if (!editing) return;
+			picks = loaded;
+			void steamLibrary.load(games, loaded.base.steamId);
+		} catch (error) {
+			if (editing) picksFailed = true;
+			console.warn('[Profile] the games did not load:', error);
+		}
+	}
+	/** The Games window was open over the page: a Steam account may be connected now, or a game be gone. */
+	async function readBoardAgain() {
+		if (!picks) return readPicks();
+		try {
+			const now = board(await games.request('/games/me'));
+			if (!editing || !picks) return;
+			picks = rebase($state.snapshot(picks), now);
+			await steamLibrary.ask(games);
+			void steamLibrary.load(games, now.steamId);
+		} catch { /* Saving compares with the board again and says when that fails. */ }
+	}
+	onMount(() => {
+		let open = false;
+		return gamesDialog.subscribe((request) => {
+			if (open && !request && editing) void readBoardAgain();
+			open = Boolean(request);
+		});
+	});
+
 	function begin(starter?: Starter | null) {
 		draft = saved ? structuredClone(saved) : startPage(starter ?? null);
-		preview = false; failure = ''; problem = null; editing = true;
+		preview = false; failure = ''; problem = null; gamesSaved = false; picks = null; editing = true;
+		void readPicks();
 		void tick().then(() => body?.scrollTo({ top: 0 }));
 	}
 	/** "Edit page" in the action row, which the window around this owns. */
 	export function edit() { if (editable && !editing && status === 'ready') begin(null); }
+	/** From the shelf: straight to picking games. */
+	async function editGames() {
+		if (!editable || editing || status !== 'ready') return;
+		if (saved) begin(null); else { begin(null); draft.blocks = []; }
+		if (!draft.blocks.some((block) => block.type === 'games')) draft.blocks.push(newBlock('games'));
+		await tick(); await tick();
+		body?.querySelector('.pp-block[data-type="games"]')?.scrollIntoView({ block: 'start' });
+	}
 	let opened = false;
 	$effect(() => {
 		if (!startEditing || opened || status !== 'ready' || !editable) return;
@@ -131,7 +190,18 @@
 			body?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
 			return;
 		}
-		busy = true; failure = '';
+		busy = true; failure = ''; gamesSaved = false;
+		if (next && picks && picksChanged(picks)) {
+			try {
+				picks = await savePicks(games, $state.snapshot(picks));
+				gamesSaved = true;
+			} catch (error) {
+				failure = 'games'; busy = false;
+				console.warn('[Profile] the games were not saved:', error);
+				return;
+			}
+		}
+		if (next && !pageChanged) { busy = false; editing = false; return; }
 		try {
 			const kept = await saveProfilePage(next);
 			if (next && !kept) { failure = 'old'; return; }
@@ -140,7 +210,7 @@
 			body?.scrollTo({ top: 0 });
 		} catch (error) {
 			const text = error instanceof Error ? error.message : '';
-			failure = /changed somewhere else/.test(text) ? 'conflict' : /connect|confirmed/i.test(text) ? 'offline' : 'other';
+			failure = /changed somewhere else/.test(text) ? 'conflict' : /did not confirm the achievement/.test(text) ? 'proof' : /connect|confirmed/i.test(text) ? 'offline' : 'other';
 			console.warn('[Profile] the page was not saved:', error);
 		} finally { busy = false; }
 	}
@@ -188,9 +258,17 @@
 				{#if wide}<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('ppage.move_column')} title={$_('ppage.move_column')} onclick={() => (draft.blocks[index].side = !block.side)}><Icon name={block.side ? 'arrowLeft' : 'arrowRight'} size={16} /></button>{/if}
 				<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('ppage.block_remove')} title={$_('ppage.block_remove')} onclick={() => draft.blocks.splice(index, 1)}><Icon name="trash" size={16} /></button>
 			</div>
-			<ProfileBlockEdit bind:block={draft.blocks[index]} badLink={problem?.field === 'link' && problem.block === index ? problem.at : -1} />
+			{#if block.type === 'games'}
+				{#if picks}<GamePicks bind:draft={picks} client={games} />
+				{:else if picksFailed}<p class="pp-quiet">{$_('ppage.games_failed')} <button type="button" class="pp-link" onclick={readPicks}>{$_('ppage.retry')}</button></p>
+				{:else}<div class="pp-shelf" aria-busy="true">{#each { length: 4 } as _, i (i)}<span class="pp-cover pp-cover--wait"></span>{/each}</div>{/if}
+			{:else if block.type === 'badges'}
+				<BadgesEdit bind:block={draft.blocks[index]} {badges} picks={picks?.picks ?? []} client={games} linked={Boolean(picks?.base.steamId)} />
+			{:else}<ProfileBlockEdit bind:block={draft.blocks[index]} badLink={problem?.field === 'link' && problem.block === index ? problem.at : -1} />{/if}
 		{:else if block.type === 'games'}
-			{#if id}<GameShelf userId={id} {own} room={wide && !block.side ? 8 : 4} title={block.title} {onask} onempty={(empty) => (emptyShelf = empty)} />{/if}
+			{#if id}<GameShelf userId={id} {own} room={wide && !block.side ? 8 : 4} title={block.title} draft={editing ? picks?.picks ?? [] : null} {onask} onempty={(empty) => (emptyShelf = empty)} onedit={editable && !editing ? editGames : undefined} />{/if}
+		{:else if block.type === 'badges'}
+			<BadgesBlock {block} {badges} />
 		{:else}
 			<ProfileBlock {block} />
 		{/if}
@@ -262,7 +340,7 @@
 				</section>
 			{:else if id && status === 'ready' && !page}
 				<!-- Without a page, the games somebody shares on purpose still have their place. -->
-				<section class="pp-card pp-block" data-type="games" hidden={emptyShelf}><GameShelf userId={id} {own} room={wide ? 8 : 4} {onask} onempty={(empty) => (emptyShelf = empty)} /></section>
+				<section class="pp-card pp-block" data-type="games" hidden={emptyShelf}><GameShelf userId={id} {own} room={wide ? 8 : 4} {onask} onempty={(empty) => (emptyShelf = empty)} onedit={editable ? editGames : undefined} /></section>
 			{:else if status === 'loading'}
 				<section class="pp-card" aria-busy="true"><span class="pp-sr" role="status">{$_('ppage.loading')}</span><i class="w-skel" style:width="60%"></i><i class="w-skel" style:width="90%"></i><i class="w-skel" style:width="75%"></i></section>
 			{/if}
@@ -270,7 +348,7 @@
 		<div class="pp-col pp-col--side">
 			{#each side as { block, index } (block)}{@render card(block, index)}{/each}
 			{#if !tools}
-				<section class="pp-card pp-facts">{@render facts()}</section>
+				<section class="pp-card pp-facts">{@render facts(!badgesInBlock)}</section>
 				<section class="pp-card pp-personal">{@render personal()}</section>
 			{/if}
 		</div>
@@ -279,7 +357,7 @@
 	{#if editing}
 		<div class="pp-save" role="group" aria-label={$_('ppage.editing')}>
 			{#if failure}
-				<Notice title={$_('ppage.save_failed')} text={$_(`ppage.save_${failure}`)} retryLabel={failure === 'conflict' ? $_('ppage.take_newer') : undefined} onretry={failure === 'conflict' ? takeNewer : undefined} />
+				<Notice title={$_('ppage.save_failed')} text={[$_(`ppage.save_${failure}`), gamesSaved ? $_('ppage.save_games_kept') : ''].filter(Boolean).join(' ')} retryLabel={failure === 'conflict' ? $_('ppage.take_newer') : undefined} onretry={failure === 'conflict' ? takeNewer : undefined} />
 			{:else if problem?.field === 'size'}
 				<Notice title={$_('ppage.save_failed')} text={$_('ppage.too_big')} />
 			{/if}

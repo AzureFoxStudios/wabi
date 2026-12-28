@@ -81,6 +81,7 @@ pub struct AddonRuntimeFlags {
     pub steam_enabled: bool,
     pub project_workers_enabled: bool,
     pub game_sync_enabled: bool,
+    pub game_search_enabled: bool,
 }
 
 /// Build the inventory from compile-time features + runtime flags.
@@ -91,6 +92,7 @@ pub fn enabled_addons_with(runtime: AddonRuntimeFlags) -> Vec<AddonCapability> {
         steam_enabled,
         project_workers_enabled,
         game_sync_enabled,
+        game_search_enabled,
     } = runtime;
     let mut out = Vec::new();
     out.push(AddonCapability {
@@ -105,7 +107,7 @@ pub fn enabled_addons_with(runtime: AddonRuntimeFlags) -> Vec<AddonCapability> {
         id: "steam".into(),
         name: "Steam".into(),
         version: "0.1.0".into(),
-        description: "Verified account linking and private, selective game import".into(),
+        description: "Link a Steam account, pick games from it by play time, and show the achievements you choose".into(),
         enabled: steam_enabled,
         compiled: true,
         backend_runtime: "rust".into(),
@@ -119,6 +121,29 @@ pub fn enabled_addons_with(runtime: AddonRuntimeFlags) -> Vec<AddonCapability> {
                 channel_types: vec![],
                 workspace_panels: vec![],
                 settings_pages: vec!["steam".into()],
+                mobile_tabs: vec![],
+            },
+        },
+    });
+
+    out.push(AddonCapability {
+        id: "game-search".into(),
+        name: "Game search and covers".into(),
+        version: "0.1.0".into(),
+        description: "Finds games by name and shows their covers. The server asks Steam's store; no Steam account or key needed".into(),
+        enabled: game_search_enabled,
+        compiled: true,
+        backend_runtime: "rust".into(),
+        cargo_feature: None,
+        runtime_env: Some("WABI_GAME_SEARCH_ENABLED".into()),
+        runtime_switch: true,
+        permissions: vec!["network:outbound".into()],
+        frontend: FrontendInfo {
+            bundled: true,
+            contributions: FrontendContributions {
+                channel_types: vec![],
+                workspace_panels: vec![],
+                settings_pages: vec![],
                 mobile_tabs: vec![],
             },
         },
@@ -335,6 +360,7 @@ pub(crate) async fn runtime_flags(state: &AppState) -> AddonRuntimeFlags {
         game_sync_enabled: state
             .addon_enabled("game-sync", Some("WABI_GAME_SYNC_ENABLED"), false)
             .await,
+        game_search_enabled: crate::api::game_art::enabled_for(state).await,
     }
 }
 
@@ -471,6 +497,7 @@ mod tests {
             steam_enabled: false,
             project_workers_enabled: false,
             game_sync_enabled: false,
+            game_search_enabled: true,
         }
     }
 
