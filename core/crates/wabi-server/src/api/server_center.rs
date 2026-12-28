@@ -819,7 +819,6 @@ struct ChannelGateInput {
 
 /// The lowest roles a room can ask for.
 pub(super) const GATE_ROLES: [&str; 3] = ["member", "moderator", "admin"];
-const MAX_ROLE_ROOMS: usize = 128;
 const STAFF_ONLY_AND_ROLE: &str = "Remove the room's required role before making this a staff-only room";
 
 /// Which listed roles may open `room`, before they are saved.
