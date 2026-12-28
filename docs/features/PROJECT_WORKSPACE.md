@@ -26,7 +26,7 @@ Human estimates are omitted from every bot card response and refused on bot writ
 
 The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a native conversation and bounded card/wiki worker. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
 
-## What waits for what, what was agreed, what waits for a look, and Catch up
+## What waits for what, what was agreed, what waits for a look, who is at work, and Catch up
 
 **Maturity:** candidate on a branch since 28 December 2026. Not in `main`, not on any server.
 
@@ -71,6 +71,23 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 - A picture from before and one from after are laid over each other when both are files of this server. A picture elsewhere is only a link, so opening the page calls no other site.
 - `checks` are what whoever asked says they did: `passed`, `failed` or `not_run`. Wabi runs none of them and the page says whose word it is.
 - A file that a review points at counts as used only through the room it was uploaded to, as any file there.
+
+### Workroom
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| Look | `GET /api/projects/CHANNEL_ID/workroom` | none |
+| Say what you are doing | `POST /api/projects/CHANNEL_ID/workroom/me` | `state` (`working`, `needs_person`, `waiting`, `free`), optional `taskId`, `note`, `freeFor` |
+| Say that you stopped | `DELETE /api/projects/CHANNEL_ID/workroom/me` | none |
+| Offer a card | `POST /api/projects/CHANNEL_ID/handovers` | `operationId` UUID, `taskId`, `left`, optional `done`, `toUserId` |
+| Take it, say no, take it back | `POST /api/projects/CHANNEL_ID/handovers/HANDOVER_ID/answer` | `expectedRevision`, `answer` (`accept`, `decline`, `take_back`), optional `note` |
+
+- Nobody is watched. `people` holds only what a person or an AI said about themselves. A message, a claimed card or an open page never puts anyone there.
+- What an AI says holds for ten minutes, what a person says for two hours. After that `fresh` is false and the page says that they may have stopped. After a day the row is gone. It is kept in memory only, so after a restart nobody has said anything yet.
+- `silent` lists cards in progress whose holder has said nothing lately about them. That means unknown, not stopped.
+- An offered card stays with its holder until somebody accepts. Accepting and the new holder are one event. An AI can offer only a card it holds, and cannot accept one that still waits for other cards. An offer by an AI ends when the card gets another holder or is finished.
+- `computers` are the Project workers from the optional worker addon with their last report. `yourComputer` is the reader's own computer with its coding sessions; the server sends it to that member alone, never to an AI or another member.
+- Check-ins are not in the bot log. Handovers are.
 
 ### Catch up
 
