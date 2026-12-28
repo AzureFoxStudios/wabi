@@ -554,27 +554,6 @@
 .map-workspace .compact-map-search {
 	flex: 1 1 100%;
 }
-.map-workspace .compact-place-picker {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	width: 100%;
-}
-.map-workspace .compact-place-chip {
-	height: 28px;
-	padding: 0 10px;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--radius-md);
-	background: none;
-	color: var(--w-mute);
-	font: var(--w-t-label-sm);
-	cursor: pointer;
-}
-.map-workspace .compact-place-chip:hover,
-.map-workspace .compact-place-chip.active {
-	background: var(--w-raise);
-	color: var(--w-text);
-}
 .map-workspace :is(.compact-active-place, .compact-stage-summary) {
 	display: grid;
 	gap: 2px;

@@ -1,11 +1,18 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { stickerToken } from '$lib/stickers/catalog';
+	import { emoteToken } from '$lib/emojiShortcodes';
+	import StickerPlaybackFields from './StickerPlaybackFields.svelte';
+	import ValueSuggestions from '$lib/suggestions/ValueSuggestions.svelte';
+	let singleFolder: HTMLInputElement;
+	let bulkFolder: HTMLInputElement;
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { get } from 'svelte/store';
 	import { _ as t } from '$lib/i18n';
 	import { emojis, getSocket, connected } from '$lib/socket';
 	import { getWabiDB } from '$lib/wabidb';
 	import { getServerUrl } from '$lib/serverUrl';
-	import { getAuthToken } from '$lib/authSession';
+	import { authSessionGeneration, getAuthToken, getStoredDbUserId } from '$lib/authSession';
 	import type { Emoji } from '$lib/socket-types';
 	import { emojiUploadError, emojiUploadFailureMessage } from '$lib/emojiUploadErrors';
 	import { confirmAction } from '$lib/confirm';
@@ -35,6 +42,11 @@
 	let selectedEmojiFile: File | null = null;
 	let emojiPreview: string | null = null;
 	let uploadingEmoji = false;
+	let prepared: { original: File; upload: File | null } | undefined;
+	$: playbackEditor = emojiType === 'sticker' && selectedEmojiFile?.type === 'image/webp';
+	$: uploadFile = playbackEditor
+		? (prepared?.original === selectedEmojiFile ? prepared?.upload : null)
+		: selectedEmojiFile;
 
 	let bulkEmojiFileInput: HTMLInputElement;
 	let bulkEmojiArtist = '';
@@ -77,8 +89,17 @@
 		return [...groups.entries()].map(([folder, values]) => ({ folder, entries: values }));
 	}
 
+	// An upload queue and a confirmation belong to the library that was open
+	// when the files were chosen. Never continue them on a different server.
+	const server = getServerUrl();
+	const session = authSessionGeneration(server);
+	const owner = getStoredDbUserId(server);
+	const sameLibrary = () => server === getServerUrl() && session === authSessionGeneration(server)
+		&& owner === getStoredDbUserId(server);
+	const changedLibrary = () => ({ text: $t('expressions.scope_changed'), error: true });
+
 	function authHeaders(): HeadersInit {
-		const authToken = getAuthToken();
+		const authToken = getAuthToken(server);
 		return authToken ? { Authorization: `Bearer ${authToken}` } : {};
 	}
 
@@ -90,14 +111,13 @@
 		return null;
 	}
 
-	async function filePreview(file: File): Promise<string> {
-		return await new Promise<string>((resolve, reject) => {
-			const reader = new FileReader();
-			reader.onload = (event) => resolve(event.target?.result as string);
-			reader.onerror = () => reject(reader.error);
-			reader.readAsDataURL(file);
-		});
+	function releasePreviews(entries: typeof bulkEmojiFiles) {
+		for (const item of entries) URL.revokeObjectURL(item.preview);
 	}
+	onDestroy(() => {
+		if (emojiPreview) URL.revokeObjectURL(emojiPreview);
+		releasePreviews(bulkEmojiFiles);
+	});
 
 	function filenameToShortcode(filename: string): string {
 		return filename
@@ -112,7 +132,7 @@
 		return filename.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 	}
 
-	async function handleEmojiFileSelect(event: Event) {
+	function handleEmojiFileSelect(event: Event) {
 		const input = event.target as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
@@ -123,14 +143,18 @@
 			input.value = '';
 			return;
 		}
+		prepared = undefined;
 		selectedEmojiFile = file;
-		emojiPreview = await filePreview(file);
+		if (emojiPreview) URL.revokeObjectURL(emojiPreview);
+		emojiPreview = URL.createObjectURL(file);
 		if (!emojiName.trim()) emojiName = filenameToShortcode(file.name);
 		if (!emojiDisplayName.trim()) emojiDisplayName = filenameToDisplayName(file.name);
 	}
 
 	async function uploadEmoji() {
-		if (!selectedEmojiFile || !emojiName.trim()) {
+		if (uploadingEmoji) return;
+		if (!sameLibrary()) { singleNote = changedLibrary(); return; }
+		if (!uploadFile || !emojiName.trim()) {
 			singleNote = { text: $t('emoji_tab.need_shortcode'), error: true };
 			return;
 		}
@@ -139,14 +163,14 @@
 		uploadingEmoji = true;
 		try {
 			const formData = new FormData();
-			formData.append('file', selectedEmojiFile);
+			formData.append('file', uploadFile);
 			formData.append('name', emojiName.trim());
 			formData.append('displayName', emojiDisplayName.trim());
 			formData.append('artist', emojiArtist.trim());
 			formData.append('category', normalizeFolder(emojiFolder));
 			formData.append('type', emojiType);
 
-			const response = await fetch(`${getServerUrl()}/api/emoji/upload`, {
+			const response = await fetch(`${server}/api/emoji/upload`, {
 				method: 'POST',
 				headers: authHeaders(),
 				body: formData
@@ -159,6 +183,8 @@
 			emojiDisplayName = '';
 			emojiArtist = '';
 			selectedEmojiFile = null;
+			prepared = undefined;
+			if (emojiPreview) URL.revokeObjectURL(emojiPreview);
 			emojiPreview = null;
 			if (emojiFileInput) emojiFileInput.value = '';
 			singleNote = { text: $t('emoji_tab.added_single', { values: { kind: uploadedType === 'sticker' ? $t('emoji_tab.kind_sticker') : $t('emoji_tab.kind_emoji'), name: result.emoji.displayName || result.emoji.name, folder: normalizeFolder(emojiFolder) } }), error: false };
@@ -179,6 +205,7 @@
 			danger: true
 		});
 		if (!confirmed) return;
+		if (!sameLibrary()) { libraryNote = changedLibrary(); return; }
 		const sock = getSocket();
 		if (!sock) {
 			libraryNote = { text: $t('emoji_tab.not_connected', { values: { name: target.name } }), error: true };
@@ -193,7 +220,7 @@
 		sock.emit('delete-emoji', target.name);
 	}
 
-	async function handleBulkEmojiFileSelect(event: Event) {
+	function handleBulkEmojiFileSelect(event: Event) {
 		const input = event.target as HTMLInputElement;
 		const files = Array.from(input.files || []);
 		if (files.length === 0) return;
@@ -213,15 +240,17 @@
 			}
 		}
 
-		bulkEmojiFiles = await Promise.all(imageFiles.map(async (file) => ({
+		releasePreviews(bulkEmojiFiles);
+		bulkEmojiFiles = imageFiles.map(file => ({
 			file,
 			name: filenameToShortcode(file.name),
 			displayName: filenameToDisplayName(file.name),
-			preview: await filePreview(file)
-		})));
+			preview: URL.createObjectURL(file)
+		}));
 	}
 
 	async function uploadBulkEmojis() {
+		if (uploadingBulk) return;
 		if (bulkEmojiFiles.length === 0) {
 			bulkNote = { text: $t('emoji_tab.choose_some'), error: true };
 			return;
@@ -239,6 +268,12 @@
 		const failures: string[] = [];
 		try {
 			for (const item of bulkEmojiFiles) {
+				if (!sameLibrary()) {
+					bulkNote = changedLibrary();
+					releasePreviews(bulkEmojiFiles);
+					bulkEmojiFiles = [];
+					return;
+				}
 				try {
 					const formData = new FormData();
 					formData.append('file', item.file);
@@ -248,7 +283,7 @@
 					formData.append('category', normalizeFolder(bulkEmojiFolder));
 					formData.append('type', bulkEmojiType);
 
-					const response = await fetch(`${getServerUrl()}/api/emoji/upload`, {
+					const response = await fetch(`${server}/api/emoji/upload`, {
 						method: 'POST',
 						headers: authHeaders(),
 						body: formData
@@ -268,6 +303,8 @@
 				}
 			}
 
+			const keep = new Set(failedItems);
+			releasePreviews(bulkEmojiFiles.filter(item => !keep.has(item)));
 			bulkEmojiFiles = failedItems;
 			if (failCount === 0) {
 				bulkEmojiArtist = '';
@@ -289,42 +326,43 @@
 	}
 
 	function removeBulkEmoji(index: number) {
+		URL.revokeObjectURL(bulkEmojiFiles[index].preview);
 		bulkEmojiFiles = bulkEmojiFiles.filter((_, itemIndex) => itemIndex !== index);
 	}
 </script>
 
 <div class="emoji-tab">
-	<datalist id="emoji-folder-options">
-		{#each existingFolders as folder}<option value={folder}></option>{/each}
-		<option value="General"></option>
-		<option value="Reactions"></option>
-		<option value="Characters"></option>
-		<option value="Memes"></option>
-		<option value="Seasonal"></option>
-	</datalist>
+	<ValueSuggestions field={singleFolder} choices={existingFolders} label={$t('emoji_tab.folder')} minimum={0} />
+	<ValueSuggestions field={bulkFolder} choices={existingFolders} label={$t('emoji_tab.folder')} minimum={0} />
 
 	<section class="settings-block" aria-labelledby="emoji-add-title">
 		<h3 class="settings-block__title" id="emoji-add-title">{$t('emoji_tab.custom_title')}</h3>
 		<p class="settings-block__hint">{$t('emoji_tab.add_hint')}</p>
 		<input type="file" bind:this={emojiFileInput} on:change={handleEmojiFileSelect} accept="image/png,image/gif,image/jpeg,image/webp" class="hidden-file-input" tabindex="-1" aria-hidden="true" />
 		<div class="emoji-single">
-			<button type="button" class="emoji-drop" on:click={() => emojiFileInput?.click()} aria-label={emojiPreview ? $t('emoji_tab.change_image') : $t('emoji_tab.choose_image')}>
+			<button type="button" class="emoji-drop" disabled={uploadingEmoji} on:click={() => emojiFileInput?.click()} aria-label={emojiPreview ? $t('emoji_tab.change_image') : $t('emoji_tab.choose_image')}>
 				{#if emojiPreview}<img src={emojiPreview} alt="" />{:else}<Icon name="image" size={28} />{/if}
 				<span class="emoji-drop__label">{emojiPreview ? $t('emoji_tab.change_image') : $t('emoji_tab.choose_image')}</span>
 				<span class="emoji-drop__hint">{$t('emoji_tab.drop_hint')}</span>
 			</button>
 			<div class="emoji-fields">
-				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.shortcode')}</span><input class="w-field" type="text" bind:value={emojiName} placeholder="tabi_wave" maxlength="30" /></label>
-				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.name')}</span><input class="w-field" type="text" bind:value={emojiDisplayName} placeholder={$t('emoji_tab.tabi_name')} maxlength="60" /></label>
-				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.artist')}</span><input class="w-field" type="text" bind:value={emojiArtist} placeholder={$t('emoji_tab.optional_credit')} maxlength="60" /></label>
-				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.folder')}</span><input class="w-field" type="text" list="emoji-folder-options" bind:value={emojiFolder} placeholder="Reactions" maxlength="48" /></label>
-				<div class="emoji-field"><span class="w-label" id="emoji-single-type">{$t('emoji_tab.kind')}</span><Segmented labelledby="emoji-single-type" options={TYPE_OPTIONS} value={emojiType} onchange={(value) => (emojiType = value === 'sticker' ? 'sticker' : 'emoji')} /></div>
+				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.shortcode')}</span><input class="w-field" disabled={uploadingEmoji} type="text" bind:value={emojiName} placeholder="tabi_wave" maxlength="30" /></label>
+				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.name')}</span><input class="w-field" disabled={uploadingEmoji} type="text" bind:value={emojiDisplayName} placeholder={$t('emoji_tab.tabi_name')} maxlength="60" /></label>
+				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.artist')}</span><input class="w-field" disabled={uploadingEmoji} type="text" bind:value={emojiArtist} placeholder={$t('emoji_tab.optional_credit')} maxlength="60" /></label>
+				<label class="emoji-field"><span class="w-label">{$t('emoji_tab.folder')}</span><input class="w-field" disabled={uploadingEmoji} type="text" autocomplete="off" bind:this={singleFolder} bind:value={emojiFolder} placeholder="Reactions" maxlength="48" /></label>
+				<div class="emoji-field"><span class="w-label" id="emoji-single-type">{$t('emoji_tab.kind')}</span><Segmented labelledby="emoji-single-type" disabled={uploadingEmoji} options={TYPE_OPTIONS} value={emojiType} onchange={(value) => { prepared = undefined; emojiType = value === 'sticker' ? 'sticker' : 'emoji'; }} /></div>
 			</div>
 		</div>
+		{#if playbackEditor && selectedEmojiFile}
+			{#key selectedEmojiFile}
+				<StickerPlaybackFields file={selectedEmojiFile} disabled={uploadingEmoji}
+					onchange={(original, upload) => { if (selectedEmojiFile === original) prepared = { original, upload }; }} />
+			{/key}
+		{/if}
 		<div class="emoji-actions">
 			{#if singleNote}<p class="emoji-note" class:is-error={singleNote.error} role={singleNote.error ? 'alert' : 'status'}>{#if singleNote.error}<Icon name="alert" size={14} />{/if}{singleNote.text}</p>{/if}
 			<!-- One primary per view (§2.4): once several images are chosen, their Add is the primary. -->
-			<button type="button" class="w-btn" class:w-btn--primary={bulkEmojiFiles.length === 0} on:click={uploadEmoji} disabled={uploadingEmoji || !selectedEmojiFile || !emojiName.trim()} aria-busy={uploadingEmoji}>
+			<button type="button" class="w-btn" class:w-btn--primary={bulkEmojiFiles.length === 0} on:click={uploadEmoji} disabled={uploadingEmoji || !uploadFile || !emojiName.trim()} aria-busy={uploadingEmoji}>
 				{uploadingEmoji ? $t('emoji_tab.adding') : $t('emoji_tab.add_kind', { values: { kind: emojiType === 'sticker' ? $t('emoji_tab.kind_sticker') : $t('emoji_tab.kind_emoji') } })}
 			</button>
 		</div>
@@ -335,10 +373,10 @@
 		<p class="settings-block__hint">{$t('emoji_tab.bulk_hint')}</p>
 		<input type="file" bind:this={bulkEmojiFileInput} on:change={handleBulkEmojiFileSelect} accept="image/png,image/gif,image/jpeg,image/webp" multiple class="hidden-file-input" tabindex="-1" aria-hidden="true" />
 		<div class="emoji-bulk-bar">
-			<span class="emoji-bulk-bar__pick"><button type="button" class="w-btn" on:click={() => bulkEmojiFileInput?.click()}><Icon name="upload" size={16} />{$t('emoji_tab.choose_images')}</button></span>
-			<label class="emoji-field"><span class="w-label">{$t('emoji_tab.folder')}</span><input class="w-field" type="text" list="emoji-folder-options" bind:value={bulkEmojiFolder} placeholder="Reactions" maxlength="48" /></label>
-			<label class="emoji-field"><span class="w-label">{$t('emoji_tab.artist')}</span><input class="w-field" type="text" bind:value={bulkEmojiArtist} placeholder={$t('emoji_tab.optional_credit')} maxlength="60" /></label>
-			<div class="emoji-field"><span class="w-label" id="emoji-bulk-type">{$t('emoji_tab.kind')}</span><span class="emoji-field__seg"><Segmented labelledby="emoji-bulk-type" options={TYPE_OPTIONS} value={bulkEmojiType} onchange={(value) => (bulkEmojiType = value === 'sticker' ? 'sticker' : 'emoji')} /></span></div>
+			<span class="emoji-bulk-bar__pick"><button type="button" class="w-btn" disabled={uploadingBulk} on:click={() => bulkEmojiFileInput?.click()}><Icon name="upload" size={16} />{$t('emoji_tab.choose_images')}</button></span>
+			<label class="emoji-field"><span class="w-label">{$t('emoji_tab.folder')}</span><input class="w-field" disabled={uploadingBulk} type="text" autocomplete="off" bind:this={bulkFolder} bind:value={bulkEmojiFolder} placeholder="Reactions" maxlength="48" /></label>
+			<label class="emoji-field"><span class="w-label">{$t('emoji_tab.artist')}</span><input class="w-field" disabled={uploadingBulk} type="text" bind:value={bulkEmojiArtist} placeholder={$t('emoji_tab.optional_credit')} maxlength="60" /></label>
+			<div class="emoji-field"><span class="w-label" id="emoji-bulk-type">{$t('emoji_tab.kind')}</span><span class="emoji-field__seg"><Segmented labelledby="emoji-bulk-type" disabled={uploadingBulk} options={TYPE_OPTIONS} value={bulkEmojiType} onchange={(value) => (bulkEmojiType = value === 'sticker' ? 'sticker' : 'emoji')} /></span></div>
 		</div>
 
 		{#if bulkEmojiFiles.length > 0}
@@ -346,9 +384,9 @@
 				{#each bulkEmojiFiles as item, index (item.preview ?? index)}
 					<li class="emoji-sheet__item">
 						<img src={item.preview} alt="" />
-						<label class="emoji-field"><span class="w-label">{$t('emoji_tab.shortcode')}</span><input class="w-field" type="text" bind:value={item.name} placeholder="emoji_name" maxlength="30" /></label>
-						<label class="emoji-field"><span class="w-label">{$t('emoji_tab.name')}</span><input class="w-field" type="text" bind:value={item.displayName} placeholder={$t('emoji_tab.display_name')} maxlength="60" /></label>
-						<button type="button" class="w-ibtn w-ibtn--sm emoji-sheet__remove" on:click={() => removeBulkEmoji(index)} aria-label={$t('emoji_tab.leave_out', { values: { name: item.displayName || item.name } })}><Icon name="x" /></button>
+						<label class="emoji-field"><span class="w-label">{$t('emoji_tab.shortcode')}</span><input class="w-field" disabled={uploadingBulk} type="text" bind:value={item.name} placeholder="emoji_name" maxlength="30" /></label>
+						<label class="emoji-field"><span class="w-label">{$t('emoji_tab.name')}</span><input class="w-field" disabled={uploadingBulk} type="text" bind:value={item.displayName} placeholder={$t('emoji_tab.display_name')} maxlength="60" /></label>
+						<button type="button" class="w-ibtn w-ibtn--sm emoji-sheet__remove" disabled={uploadingBulk} on:click={() => removeBulkEmoji(index)} aria-label={$t('emoji_tab.leave_out', { values: { name: item.displayName || item.name } })}><Icon name="x" /></button>
 					</li>
 				{/each}
 			</ul>
@@ -393,8 +431,8 @@
 							<li class="emoji-item">
 								<img src={shownUrl(emoji.url)} alt="" class="emoji-item__img" />
 								<span class="emoji-item__text">
-									<span class="emoji-item__code">:{emoji.name}:</span>
-									<span class="emoji-item__meta">{labelFor(emoji)} · {(emoji.type || 'emoji') === 'sticker' ? 'Sticker' : 'Emoji'}{#if emoji.artist} · {$t('emoji_tab.by', { values: { artist: emoji.artist } })}{/if}</span>
+									<span class="emoji-item__code">{emoji.type === 'sticker' ? stickerToken(emoji) : emoteToken(emoji)}</span>
+									<span class="emoji-item__meta">{labelFor(emoji)} · {$t(emoji.type === 'sticker' ? 'emoji_tab.type_sticker' : 'emoji_tab.type_emoji')}{#if emoji.artist} · {$t('emoji_tab.by', { values: { artist: emoji.artist } })}{/if}</span>
 								</span>
 								<button type="button" class="w-ibtn w-ibtn--sm emoji-item__delete" on:click={() => deleteEmoji(emoji)} aria-label={$t('emoji_tab.delete_label', { values: { name: emoji.name } })}><Icon name="trash" /></button>
 							</li>

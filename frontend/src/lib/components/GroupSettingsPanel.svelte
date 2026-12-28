@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { _ } from '$lib/i18n';
 	import { confirmAction } from '$lib/confirm';
 	import { onMount } from 'svelte';
@@ -15,6 +16,8 @@
 	import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import BotWorkspaceSwitch from './BotWorkspaceSwitch.svelte';
+
+	const directoryKeys = directoryNavigation();
 
 	let { channel }: { channel: Channel } = $props();
 	let showAddMember = $state(false);
@@ -129,9 +132,9 @@
 			<div class="add">
 				<label class="w-field w-field--chrome">
 					<Icon name="search" size={16} />
-					<input type="search" placeholder={$_('group_settings.search_users')} aria-label={$_('group_settings.search_invitees')} disabled={busy} bind:value={addSearchQuery} />
+					<input use:directoryKeys.field type="search" placeholder={$_('group_settings.search_users')} aria-label={$_('group_settings.search_invitees')} disabled={busy} bind:value={addSearchQuery} />
 				</label>
-				<ul class="found">
+				<ul class="found" use:directoryKeys.list>
 					{#each addableUsers.slice(0, 10) as user (user.id)}
 						<li>
 							<button type="button" class="row add-user-item" disabled={busy} onclick={() => handleAdd(user)}>

@@ -1,3 +1,4 @@
+import { scanShortcodes } from './emojiShortcodes';
 import type { Emoji } from './socket-types';
 
 export type UnicodeEmojiSource = 'default' | 'openmoji';
@@ -14,7 +15,9 @@ export interface UnicodeEmojiConversionPreview {
 	shortcodeCollisions: number;
 }
 
-const SHORTCODE_TOKEN_PATTERN = /:([a-zA-Z0-9_+-]+):/g;
+// Catalog snapshots are replaced on refresh. A preference change selects
+// a different map, so old custom names cannot carry between servers.
+const maps = new WeakMap<Emoji[], Map<number, ReturnType<typeof buildUnicodeMap>>>();
 
 function parseCodepointSequence(sequence: string): string | null {
 	const parts = sequence
@@ -53,7 +56,7 @@ function extractCodepointSequence(emoji: Emoji): string | null {
 }
 
 function resolveEmojiSource(emoji: Emoji): UnicodeEmojiSource | null {
-	if (emoji.isCustom || emoji.source === 'custom') return null;
+	if (emoji.isCustom || emoji.source === 'custom' || emoji.type === 'sticker') return null;
 	if (emoji.source === 'openmoji' || emoji.name.startsWith('openmoji_')) {
 		return 'openmoji';
 	}
@@ -104,7 +107,12 @@ export function computeUnicodeEmojiConversion(
 	emojiCatalog: Emoji[],
 	settings: UnicodeEmojiConversionSettings
 ): UnicodeEmojiConversionPreview {
-	const { unicodeByShortcode, collisionCount } = buildUnicodeMap(emojiCatalog, settings);
+	const key = Number(settings.convertDefault) + 2 * Number(settings.convertOpenmoji);
+	let sourceMaps = maps.get(emojiCatalog);
+	if (!sourceMaps) maps.set(emojiCatalog, sourceMaps = new Map());
+	let index = sourceMaps.get(key);
+	if (!index) sourceMaps.set(key, index = buildUnicodeMap(emojiCatalog, settings));
+	const { unicodeByShortcode, collisionCount } = index;
 	if (unicodeByShortcode.size === 0) {
 		return {
 			convertedText: text,
@@ -114,21 +122,21 @@ export function computeUnicodeEmojiConversion(
 		};
 	}
 
-	let convertedTokens = 0;
 	let unknownTokens = 0;
-	const convertedText = text.replace(SHORTCODE_TOKEN_PATTERN, (match, shortcode: string) => {
+	const { edits } = scanShortcodes(text, false, shortcode => {
 		const unicode = unicodeByShortcode.get(shortcode);
-		if (!unicode) {
-			unknownTokens += 1;
-			return match;
-		}
-		convertedTokens += 1;
+		if (!unicode) unknownTokens++;
 		return unicode;
 	});
-
+	let start = 0;
+	let convertedText = '';
+	for (const edit of edits) {
+		convertedText += text.slice(start, edit.start) + edit.emoji;
+		start = edit.end;
+	}
 	return {
-		convertedText,
-		convertedTokens,
+		convertedText: convertedText + text.slice(start),
+		convertedTokens: edits.length,
 		unknownTokens,
 		shortcodeCollisions: collisionCount
 	};

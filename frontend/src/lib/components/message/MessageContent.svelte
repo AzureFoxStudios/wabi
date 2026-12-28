@@ -8,6 +8,7 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { translatorLanguageName } from './translatorLanguageName';
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
+	import StickerPlayer from './StickerPlayer.svelte';
 	import MessageFileContent from './MessageFileContent.svelte';
 	import MessageLinkEmbeds from './MessageLinkEmbeds.svelte';
 	import LongMessagePreview from './LongMessagePreview.svelte';
@@ -432,6 +433,12 @@
 			<RemoteMediaGate url={message.emojiUrl}>
 				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 			</RemoteMediaGate>
+		{:else if isWabiServerMediaUrl(message.emojiUrl)}
+			{#key JSON.stringify([message.clientMessageId || message.id, message.emojiName, message.emojiUrl, effectiveSpoiler])}
+				<StickerPlayer name={message.emojiName} address={message.emojiUrl} spoiled={effectiveSpoiler}
+					messageKey={JSON.stringify([currentChannel, message.userId, message.clientMessageId || message.id])}
+					timestamp={message.timestamp} />
+			{/key}
 		{:else}
 			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}

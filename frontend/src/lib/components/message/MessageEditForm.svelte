@@ -1,4 +1,7 @@
 <script lang="ts">
+	import TextSuggestions from '../TextSuggestions.svelte';
+	let field: HTMLTextAreaElement | undefined;
+	let suggestions: TextSuggestions | undefined;
 	import { _ } from '$lib/i18n';
 	import { pasteTable } from '$lib/tablePaste';
 
@@ -19,11 +22,14 @@
 
 	/** The key or menu that opened this has the focus, and the row may stand half under the message box. */
 	function begin(field: HTMLTextAreaElement) {
-		requestAnimationFrame(() => {
-			field.focus({ preventScroll: true });
-			field.setSelectionRange(field.value.length, field.value.length);
-			field.closest('.edit-mode')?.scrollIntoView({ block: 'nearest' });
+		// Set the initial caret once on mount. A later frame can arrive during
+		// the user's first select-all, move or replacement.
+		field.focus({ preventScroll: true });
+		field.setSelectionRange(field.value.length, field.value.length);
+		const frame = requestAnimationFrame(() => {
+			if (document.activeElement === field) field.closest('.edit-mode')?.scrollIntoView({ block: 'nearest' });
 		});
+		return { destroy: () => cancelAnimationFrame(frame) };
 	}
 
 	function commit() {
@@ -36,12 +42,16 @@
 <!-- Drawn by stream.css, with the rest of the message. -->
 <div class="edit-mode">
 	<textarea
+		bind:this={field}
 		bind:value={draft}
+		on:input={event => { if (!(event instanceof InputEvent && event.isComposing)) suggestions?.update(); }}
+		on:compositionend={() => suggestions?.update()}
 		class="edit-textarea"
 		rows="3"
 		use:begin
 		on:paste={pasteTable}
 		on:keydown={(e) => {
+			if (e.isComposing || e.keyCode === 229 || suggestions?.handleKey(e)) return;
 			if (e.key === 'Enter' && !e.shiftKey) {
 				e.preventDefault();
 				commit();
@@ -51,6 +61,7 @@
 			}
 		}}
 	></textarea>
+	<TextSuggestions {field} bind:this={suggestions} bind:value={draft} />
 	<div class="edit-actions">
 		<button type="button" class="edit-cancel" on:click={onCancel}>{$_('common.cancel')}</button>
 		<button type="button" class="edit-save" on:click={commit}>{$_('common.save')}</button>

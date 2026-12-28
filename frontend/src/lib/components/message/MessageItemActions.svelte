@@ -76,6 +76,7 @@
 </script>
 
 <script lang="ts">
+	import { catalogCharacter } from '$lib/builtInEmoji';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Message, Emoji } from '$lib/socket';
 	import { _ } from '$lib/i18n';
@@ -240,6 +241,7 @@
 	{#if quick.length > 0}
 		<div class="quick-reactions-strip">
 			{#each quick as quickEmoji (quickEmoji.id)}
+				{@const glyph = catalogCharacter(quickEmoji)}
 				<button
 					type="button"
 					class="quick-reaction-btn w-tool__quick"
@@ -247,8 +249,8 @@
 					aria-label={quickLabel(quickEmoji)}
 					on:click|stopPropagation={() => onQuickReact(message.id, quickEmoji.id)}
 				>
-					{#if broken[quickEmoji.id]}
-						<span class="quick-reaction-fallback" aria-hidden="true">{emojiText(quickEmoji)}</span>
+					{#if glyph || broken[quickEmoji.id]}
+						<span class="quick-reaction-fallback" aria-hidden="true">{glyph ?? emojiText(quickEmoji)}</span>
 					{:else}
 						<img
 							src={shownUrl(quickEmoji.url)}

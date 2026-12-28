@@ -391,7 +391,8 @@ export function searchSettings(query: string, canManageAdmin: boolean, limit = 8
 		const page = PAGES[entry.tab];
 		const label = normalize(entry.label);
 		let score = 0;
-		if (label.startsWith(needle)) score = 4;
+		if (label === needle) score = 5;
+		else if (label.startsWith(needle)) score = 4;
 		else if (label.split(' ').some((word) => word.startsWith(needle))) score = 3;
 		else if (label.includes(needle)) score = 2;
 		else if ((entry.keywords ?? []).some((keyword) => normalize(keyword).includes(needle)) || normalize(page.label).includes(needle)) score = 1;

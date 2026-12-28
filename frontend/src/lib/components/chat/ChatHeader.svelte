@@ -95,6 +95,8 @@
 </script>
 
 <script lang="ts">
+	import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
+	import { searchCompletions } from '$lib/suggestions/providers';
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
@@ -387,12 +389,35 @@
 	let searchField = $state<HTMLInputElement | null>(null);
 	let searchButton = $state<HTMLButtonElement | null>(null);
 	let searchFocused = $state(false);
+	let searchList = $state<SuggestionList>();
+	let searchRequest = $state.raw<{ room: typeof channelId; query: string; end: number }>();
+	const suggestions = $derived.by(() => {
+		if (!expanded || !searchFocused || searchRequest?.room !== channelId || searchRequest?.query !== query) return null;
+		return searchCompletions(query.slice(0, searchRequest.end), () => channelMessages.map(message => message.user));
+	});
+	function refreshSearch() {
+		const field = searchField;
+		searchList?.reset();
+		searchRequest = field && field.selectionStart !== null && field.selectionStart === field.selectionEnd
+			? { room: channelId, query: field.value, end: field.selectionStart }
+			: undefined;
+	}
+	function pickSearch(index: number) {
+		const field = searchField;
+		const row = suggestions?.items[index];
+		if (!field || !row || !suggestions || !searchRequest || field.value !== searchRequest.query ||
+			field.selectionStart !== searchRequest.end || field.selectionEnd !== searchRequest.end) return;
+		field.setRangeText(row.insert, suggestions.start, searchRequest.end, 'end');
+		setChatSearchQuery(field.value);
+		if (row.again) refreshSearch();
+		else searchRequest = undefined;
+	}
 	// With the better search page on, the drop only carries the operator help line; the count and
 	// the Search on Web / full-history actions live in the stream's results toolbar right under the
 	// bar. So the help shows only while the field is focused and empty, and never covers that
 	// toolbar once a query is typed (on phones the drop spans the bar).
 	const dropVisible = $derived(
-		expanded && (betterSearch ? searchFocused && query.trim() === '' : searchFocused || query.trim() !== '')
+		expanded && !suggestions?.items.length && (betterSearch ? searchFocused && query.trim() === '' : searchFocused || query.trim() !== '')
 	);
 
 	async function openSearch(): Promise<void> {
@@ -409,6 +434,9 @@
 	}
 
 	function onSearchKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
+		if (searchList?.handleKey(event)) return;
+		if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) searchRequest = undefined;
 		if (event.key !== 'Escape') return;
 		event.preventDefault();
 		event.stopPropagation();
@@ -661,10 +689,16 @@
 						placeholder={searchLabel}
 						aria-label={searchLabel}
 						aria-describedby={dropVisible ? dropId : undefined}
-						oninput={(event) => setChatSearchQuery(event.currentTarget.value)}
+						oninput={(event) => {
+							setChatSearchQuery(event.currentTarget.value);
+							if (!(event instanceof InputEvent && event.isComposing)) refreshSearch();
+						}}
+						oncompositionstart={() => (searchRequest = undefined)}
+						oncompositionend={refreshSearch}
+						onclick={refreshSearch}
 						onkeydown={onSearchKeydown}
 						onfocus={() => (searchFocused = true)}
-						onblur={() => (searchFocused = false)}
+						onblur={() => { searchFocused = false; searchRequest = undefined; }}
 					/>
 				</label>
 				{#if phone}
@@ -673,7 +707,10 @@
 						<Icon name="x" />
 					</button>
 				{/if}
-				{#if dropVisible}
+				{#if searchField && suggestions?.items.length}
+					<SuggestionList bind:this={searchList} field={searchField} items={suggestions.items} kind="search"
+						label={searchLabel} onpick={pickSearch} onclose={() => (searchRequest = undefined)} />
+				{:else if dropVisible}
 					<div class="stage-search__drop" id={dropId}>
 						{#if query.trim() && info && !betterSearch}
 							<p class="stage-search__count" role="status" aria-live="polite">
