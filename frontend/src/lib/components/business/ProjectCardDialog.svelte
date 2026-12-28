@@ -9,7 +9,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import type { KanbanColumn, TodoStatus } from '$lib/business/types';
 	import { laneLabel } from '$lib/business/plannerBoard';
-	import { cardDraft, cardFields, draftChanged, mergeCardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
+	import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -58,6 +58,27 @@
 	});
 	/** The form is longer than the window: what went wrong with Save is brought to the reader. */
 	const reveal = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
+	let handoff = $derived(card ? cardHandoff(card, cards, members) : '');
+	let copying = $state(false);
+	let copied = $state('');
+	let failed = $state(false);
+
+	async function copyHandoff() {
+		const text = handoff;
+		if (!text || copying) return;
+		copying = true;
+		failed = false;
+		copied = '';
+		try {
+			await navigator.clipboard.writeText(text);
+			copied = text;
+		} catch {
+			failed = true;
+		} finally {
+			copying = false;
+		}
+	}
+
 	let linkSearch = $state('');
 	let inspected = $state('');
 
@@ -215,6 +236,21 @@
 			<p class="help">{$_('spb.link_help')}</p>
 		</section>
 
+		{#if card}
+			<section class="part">
+				<details open={failed}>
+					<summary>{$_('spb.preview_handoff')}</summary>
+					<textarea class="w-field" aria-label={$_('spb.preview_handoff')} rows="8" readonly value={handoff}></textarea>
+				</details>
+				<div class="handoff">
+					<button type="button" class="w-btn" onclick={copyHandoff} disabled={copying}>
+						<Icon name="copy" size={16} />{$_('spb.copy_handoff')}
+					</button>
+					<span role="status" class="help">{failed ? $_('spb.handoff_failed') : copied === handoff ? $_('spb.handoff_copied') : $_('spb.saved_only')}</span>
+				</div>
+			</section>
+		{/if}
+
 		{#if error}
 			<div use:reveal>
 				<Notice title={error} />
@@ -252,6 +288,10 @@
 	.theirs dt { color: var(--w-mute); }
 	.theirs dd { margin: 0 0 8px; color: var(--w-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 	.decision { min-height: 0; padding: 0; border: 0; }
+
+	.handoff { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+	.handoff button, .part summary { min-height: 44px; }
+	.part summary { padding-block: 10px; cursor: pointer; }
 
 	.step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 	.step .is-done { color: var(--w-mute); }
