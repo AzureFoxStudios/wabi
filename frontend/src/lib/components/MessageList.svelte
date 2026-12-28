@@ -2210,8 +2210,13 @@
 	let olderButton: HTMLButtonElement | null = null;
 	let streamStart: HTMLElement | null = null;
 	let olderHadFocus = false;
-	beforeUpdate(() => { olderHadFocus = Boolean(olderButton) && document.activeElement === olderButton; });
-	afterUpdate(() => { if (olderHadFocus && !olderButton) streamStart?.focus({ preventScroll: true }); });
+	// More than one update can pass while the one is taken away and the other appears.
+	beforeUpdate(() => { if (olderButton?.isConnected) olderHadFocus = document.activeElement === olderButton; });
+	afterUpdate(() => {
+		if (!olderHadFocus || !streamStart || olderButton?.isConnected) return;
+		olderHadFocus = false;
+		if (document.activeElement === document.body) streamStart.focus({ preventScroll: true });
+	});
 
 	function handleLoadMore() {
 		if (!activeChannelId) return;
