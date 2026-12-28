@@ -1733,18 +1733,24 @@ mod tests {
             "node-1".into(),
         );
         tokio::pin!(sequencer);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(50), &mut sequencer)
-                .await
-                .is_err()
-        );
-        // The command is already indexed but is still waiting for capacity.
-        assert_eq!(
+        // The command gets indexed, however slow the disk is, and still waits for capacity.
+        let indexed = || {
             crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
                 .unwrap()
-                .len(),
-            1
-        );
+                .len()
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), &mut sequencer)
+                    .await
+                    .is_err()
+            );
+            if indexed() == 1 {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "the command was never indexed");
+        }
         dispatch_rx.recv().await.unwrap(); // release the filler slot
         tokio::select! {
             biased;
