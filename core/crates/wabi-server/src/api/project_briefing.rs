@@ -20,6 +20,7 @@ use wabidb::{
     engine::wabi_store::WabiStore,
     projections::{
         project_decisions::{DecisionState, ProjectDecisionRecord},
+        project_reviews::{ProjectReviewRecord, ReviewState},
         project_tasks::ProjectTaskRecord,
     },
 };
@@ -301,6 +302,22 @@ pub(super) async fn briefing(
 
     let decisions = state.wdb.list_project_decisions(&channel_id)?;
     let of = |wanted: &dyn Fn(&ProjectDecisionRecord) -> bool| part(decisions.iter().filter(|row| wanted(row)).map(|row| json!(row)).collect());
+    let reviews = state.wdb.list_project_reviews(&channel_id)?;
+    let of_reviews = |wanted: &dyn Fn(&ProjectReviewRecord) -> bool| {
+        part(
+            reviews
+                .iter()
+                .filter(|row| wanted(row))
+                .map(|row| {
+                    json!({
+                        "reviewId": row.review_id, "title": row.title, "kind": row.kind, "state": row.state, "round": row.round,
+                        "askedByUserId": row.asked_by_user_id, "askedByAi": row.asked_by_ai, "taskId": row.task_id,
+                        "updatedAtMicros": row.updated_at_micros, "revision": row.revision,
+                    })
+                })
+                .collect(),
+        )
+    };
     let mut pages: Vec<_> = state.wdb.list_wiki_pages(&channel_id).await?.into_iter().filter(|page| !page.is_deleted && page.updated_at_micros > since).collect();
     pages.sort_by_key(|page| std::cmp::Reverse(page.updated_at_micros));
     let pages = pages
@@ -314,6 +331,8 @@ pub(super) async fn briefing(
         "asOfMicros": now,
         "questions": part(questions),
         "suggestions": of(&|row| row.state == DecisionState::Suggested),
+        "reviews": of_reviews(&|row| row.state == ReviewState::Open),
+        "reviewed": of_reviews(&|row| matches!(row.state, ReviewState::Approved | ReviewState::ChangesRequested) && row.updated_at_micros > since),
         "ready": part(ready),
         "heldUp": held_up,
         "blocked": part(blocked),
@@ -352,7 +371,7 @@ fn people_in(value: &Value) -> Vec<i64> {
         Value::Object(fields) => fields
             .iter()
             .flat_map(|(key, value)| match key.as_str() {
-                "assigneeUserId" | "suggestedByUserId" | "decidedByUserId" => value.as_i64().into_iter().collect(),
+                "assigneeUserId" | "suggestedByUserId" | "decidedByUserId" | "askedByUserId" => value.as_i64().into_iter().collect(),
                 "byUserIds" => value.as_array().into_iter().flatten().filter_map(Value::as_i64).collect(),
                 _ => people_in(value),
             })

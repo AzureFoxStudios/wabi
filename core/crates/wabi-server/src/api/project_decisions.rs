@@ -29,7 +29,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/{channel_id}/decisions/{decision_id}/review", post(review_decision))
 }
 
-fn text(value: &str, name: &str, most: usize, needed: bool) -> Result<String> {
+pub(super) fn text(value: &str, name: &str, most: usize, needed: bool) -> Result<String> {
     let value = value.trim();
     if needed && value.is_empty() {
         return Err(AppError::BadRequest(format!("{name} is missing")));
@@ -41,7 +41,7 @@ fn text(value: &str, name: &str, most: usize, needed: bool) -> Result<String> {
 }
 
 /// A signed link to a file ends; what is kept names the file itself.
-fn linked(text: &str) -> String {
+pub(super) fn linked(text: &str) -> String {
     crate::upload_uses::plain_upload_text(text)
 }
 

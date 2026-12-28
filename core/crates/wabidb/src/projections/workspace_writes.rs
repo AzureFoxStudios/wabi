@@ -6,8 +6,8 @@ use crate::{
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::{
-        forum, gallery, incidents, project_decisions, project_runs, project_tasks, room_placement,
-        room_writes, wiki,
+        forum, gallery, incidents, project_decisions, project_reviews, project_runs, project_tasks,
+        room_placement, room_writes, wiki,
     },
     sequencer::types::{EventToWrite, RoomOwnerPrecondition},
 };
@@ -41,6 +41,7 @@ pub fn is_room_event(event_type: &str) -> bool {
             | "project_task_created"
             | "project_task_updated"
             | "project_decision_saved"
+            | "project_review_saved"
     )
 }
 
@@ -79,6 +80,7 @@ fn parent_room(event: &EventToWrite) -> Result<String> {
         "project_task_created" | "project_task_updated" => {
             project_tasks::decode_record(bytes)?.channel_id
         }
+        project_reviews::EVENT => project_reviews::decode_record(bytes)?.channel_id,
         project_decisions::EVENT => project_decisions::decode_event(bytes)?.decision.channel_id,
         _ => return Err(invalid("unsupported workspace room event")),
     };
@@ -222,6 +224,7 @@ pub(crate) mod tests {
             created_at_micros: 1,
             is_deleted: false,
         });
+        let review = project_reviews::encode_record(&project_reviews::tests::sample(room));
         let decision = project_decisions::encode_event(&project_decisions::tests::saved(room));
         let task = project_tasks::encode_record(&project_tasks::ProjectTaskRecord {
             notes: String::new(),
@@ -298,6 +301,7 @@ pub(crate) mod tests {
             ("project_task_created", &task),
             ("project_task_updated", &task),
             ("project_decision_saved", &decision),
+            ("project_review_saved", &review),
             ("project_run_updated", &run),
             ("project_worker_updated_v1", &worker),
         ]
@@ -391,6 +395,7 @@ pub(crate) mod tests {
             Box::new(gallery::GalleryFeedbackProjection),
             Box::new(project_tasks::ProjectTaskProjection),
             Box::new(project_decisions::ProjectDecisionProjection),
+            Box::new(project_reviews::ProjectReviewProjection),
             Box::new(project_runs::ProjectRunProjection),
             Box::new(project_runs::ProjectWorkerProjection),
         ];
@@ -406,7 +411,7 @@ pub(crate) mod tests {
             .collect();
         covered.sort();
         assert_eq!(registered, covered);
-        assert_eq!(covered.len(), 24);
+        assert_eq!(covered.len(), 25);
         assert!(covered.iter().all(|event| is_room_event(event)));
         assert!(!is_room_event("user_registered"));
     }

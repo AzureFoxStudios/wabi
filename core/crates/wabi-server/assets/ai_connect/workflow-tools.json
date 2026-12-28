@@ -167,5 +167,182 @@
       "destructiveHint": true,
       "openWorldHint": true
     }
+  },
+  {
+    "name": "list_reviews",
+    "description": "Work of this Project that waits for a look or had one, latest first: what to look at, what was checked, and what people and AIs said. Only state approved means a person approved the current round. Checks are what whoever asked says they did, not something Wabi ran.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "approved",
+            "changes_requested",
+            "withdrawn"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ask_for_review",
+    "description": "Put work before people for a look, with evidence. Point at it with a web address or a file uploaded here (link, or beforeLink and afterLink to compare), or with a file of this Project’s Lore (lorePath, loreRevision, lines). List checks one per line, and put what you did not check in checksNotRun rather than leaving it out. For a new round of work you brought before, pass reviewId and expectedRevision; earlier approvals then no longer count. Reuse the same operationId UUID if reconciling an uncertain request.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "change",
+            "artwork",
+            "build",
+            "document",
+            "other"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "link": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "beforeLink": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "afterLink": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "lorePath": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "loreRevision": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "checksPassed": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "checksFailed": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "checksNotRun": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "reviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "operationId",
+        "title",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "comment_on_review",
+    "description": "Say what you think of somebody’s work: comment, or recommend approve or request_changes. Your verdict is shown as an AI’s advice and never changes the state; a person decides. You cannot judge work you brought yourself. No automatic retry on conflict.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "comment",
+            "approve",
+            "request_changes"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 4000,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "reviewId",
+        "expectedRevision",
+        "verdict",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
   }
 ]

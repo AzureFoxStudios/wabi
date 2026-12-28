@@ -40,6 +40,7 @@ mod group_commands;
 mod message_writes;
 mod messages_page;
 pub(crate) mod project_decisions;
+pub(crate) mod project_reviews;
 pub(crate) mod project_tasks;
 pub(crate) mod project_runs;
 pub(crate) mod room_changes;

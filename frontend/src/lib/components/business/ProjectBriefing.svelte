@@ -21,7 +21,7 @@
 	import DecisionForm from './DecisionForm.svelte';
 	import DecisionRow from './DecisionRow.svelte';
 
-	let { channelId, onOpenCard, onOpenDecisions }: { channelId: string; onOpenCard: (taskId: string) => void; onOpenDecisions: () => void } = $props();
+	let { channelId, onOpenCard, onOpenDecisions, onOpenReviews }: { channelId: string; onOpenCard: (taskId: string) => void; onOpenDecisions: () => void; onOpenReviews: () => void } = $props();
 	let data = $state<Briefing | null>(null);
 	let names = $state<Record<number, string>>({});
 	let loading = $state(true);
@@ -50,7 +50,7 @@
 		{ value: 'week', label: $_('pflow.past_week') }, { value: 'month', label: $_('pflow.past_month') }
 	]);
 	const since = () => (span === 'look' && looked != null ? looked : Date.now() - SPANS[span as keyof typeof SPANS]);
-	const quietNow = $derived(!!data && !data.changes.total && !data.decided.total && !data.pages.total && !data.threads.total);
+	const quietNow = $derived(!!data && !data.changes.total && !data.decided.total && !data.reviewed.total && !data.pages.total && !data.threads.total);
 
 	async function load(quiet = false): Promise<void> {
 		const mine = ++epoch;
@@ -99,7 +99,7 @@
 		<div class="columns">
 			<div class="side">
 				<section aria-labelledby="catch-needs">
-					<h3 id="catch-needs">{#if data.questions.total + data.suggestions.total}<span class="w-dot w-dot--accent" aria-hidden="true"></span>{/if}{$_('pflow.needs_person')}</h3>
+					<h3 id="catch-needs">{#if data.questions.total + data.suggestions.total + data.reviews.total}<span class="w-dot w-dot--accent" aria-hidden="true"></span>{/if}{$_('pflow.needs_person')}</h3>
 					{#each data.questions.items as card (card.taskId)}
 						<div class="question">
 							{#if answering === card.taskId}
@@ -116,7 +116,11 @@
 						<DecisionRow {channelId} {row} {nameOf} {mayDecide} cardTitle={row.taskId ? $_('pflow.open_card') : null} {onOpenCard} onchanged={() => void load(true)} />
 					{/each}
 					{@render more(data.suggestions)}
-					{#if !data.questions.total && !data.suggestions.total}<p class="meta">{$_('pflow.nothing_needs')}</p>{/if}
+					{#each data.reviews.items as row (row.reviewId)}
+						<button type="button" class="row" onclick={onOpenReviews}><span class="name">{row.title}</span><span class="meta">{$_('pflow.rv_waits')}{' · '}{row.askedByAi ? $_('pflow.name_ai', { values: { name: nameOf(row.askedByUserId) } }) : nameOf(row.askedByUserId)}{' · '}{when(row.updatedAtMicros)}</span></button>
+					{/each}
+					{@render more(data.reviews)}
+					{#if !data.questions.total && !data.suggestions.total && !data.reviews.total}<p class="meta">{$_('pflow.nothing_needs')}</p>{/if}
 				</section>
 				<section aria-labelledby="catch-ready">
 					<h3 id="catch-ready">{$_('pflow.ready')}</h3>
@@ -146,6 +150,10 @@
 						<button type="button" class="row" onclick={() => onOpenCard(card.taskId)}><span class="name">{card.title}</span><span class="meta">{card.news.map((news) => $_(`pflow.news_${news}`)).join(', ')}{' · '}{people(card.byUserIds)}{' · '}{when(card.atMicros)}</span></button>
 					{/each}
 					{@render more(data.changes)}
+					{#each data.reviewed.items as row (row.reviewId)}
+						<button type="button" class="row" onclick={onOpenReviews}><span class="name">{row.title}</span><span class="meta">{$_(`pflow.rv_state_${row.state}`)}{' · '}{when(row.updatedAtMicros)}</span></button>
+					{/each}
+					{@render more(data.reviewed)}
 					{#each data.pages.items as page (page.pageId)}
 						<button type="button" class="row" onclick={() => setPendingNav({ kind: 'wiki_page', channelId, pageId: page.pageId })}><span class="name">{page.title}</span><span class="meta">{$_(page.isNew ? 'pflow.page_new' : 'pflow.page_changed')}{' · '}{when(page.updatedAtMicros)}</span></button>
 					{/each}

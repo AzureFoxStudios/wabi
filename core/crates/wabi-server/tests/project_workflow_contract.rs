@@ -1,4 +1,4 @@
-//! What blocks what, what was agreed, and the catch-up of a Project.
+//! What blocks what, what was agreed, what waits for a look, and the catch-up of a Project.
 #[path = "fixtures/guardrail_world.rs"]
 mod guardrail_world;
 
@@ -192,11 +192,116 @@ async fn a_catch_up_tells_what_moved_and_nothing_of_another_room() {
 
     // Who cannot open the Project gets nothing of it.
     let milo = w.person(w.milo);
-    for path in ["briefing", "decisions"] {
+    for path in ["briefing", "decisions", "reviews"] {
         assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.other), &milo, Value::Null).await.0, 200);
         assert_ne!(w.call(Method::GET, &format!("/projects/{}/{path}", w.other), &bot.key, Value::Null).await.0, 200);
     }
     let sneaky = json!({"operationId": uuid::Uuid::new_v4(), "question": "Q", "answer": "A"});
     assert_ne!(w.call(Method::POST, &format!("/projects/{}/decisions", w.other), &milo, sneaky).await.0, 200);
     let _ = plant;
+}
+
+async fn ask_review(w: &World, who: &str, more: Value) -> (u16, Value) {
+    let mut body = json!({"operationId": uuid::Uuid::new_v4(), "title": "Shed plan", "kind": "artwork", "summary": "Smaller", "items": [
+        {"label": "Old", "role": "before", "link": "/uploads/old.png"}, {"label": "New", "role": "after", "link": "https://example.org/new.png"}],
+        "checks": [{"name": "Measured", "result": "passed"}, {"name": "Rain", "result": "not_run", "note": "No rain yet"}]});
+    for (key, value) in more.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    w.call(Method::POST, &format!("/projects/{}/reviews", w.project), who, body).await
+}
+async fn say(w: &World, who: &str, row: &Value, verdict: &str, note: &str) -> (u16, Value) {
+    let path = format!("/projects/{}/reviews/{}/verdicts", w.project, row["reviewId"].as_str().unwrap());
+    w.call(Method::POST, &path, who, json!({"expectedRevision": row["revision"], "verdict": verdict, "note": note})).await
+}
+async fn again(w: &World, who: &str, row: &Value) -> (u16, Value) {
+    let path = format!("/projects/{}/reviews/{}", w.project, row["reviewId"].as_str().unwrap());
+    let body = json!({"expectedRevision": row["revision"], "title": row["title"], "kind": row["kind"], "summary": "Now with a door", "items": row["items"], "checks": []});
+    w.call(Method::PUT, &path, who, body).await
+}
+async fn withdraw(w: &World, who: &str, row: &Value) -> (u16, Value) {
+    let path = format!("/projects/{}/reviews/{}/withdraw", w.project, row["reviewId"].as_str().unwrap());
+    w.call(Method::POST, &path, who, json!({"expectedRevision": row["revision"]})).await
+}
+
+#[tokio::test]
+async fn an_ai_brings_work_and_advises_and_only_a_person_approves() {
+    let w = world().await;
+    let (maker, helper) = (w.bot("maker", &[&w.project]).await, w.bot("helper", &[&w.project]).await);
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let guest = w.as_guest(w.guest("visitor", &w.project).await);
+
+    let (status, row) = ask_review(&w, &maker.key, json!({})).await;
+    assert_eq!((status, &row["state"], &row["askedByAi"], &row["round"]), (200, &json!("open"), &json!(true), &json!(1)), "{row}");
+    assert_eq!(say(&w, &maker.key, &row, "approve", "Mine is fine").await.0, 403, "not its own work");
+    assert_eq!(say(&w, &guest, &row, "approve", "").await.0, 403);
+    assert_eq!(say(&w, &hana, &row, "request_changes", " ").await.0, 400, "say which");
+    let (status, advised) = say(&w, &helper.key, &row, "approve", "The numbers add up").await;
+    assert_eq!((status, &advised["state"], &advised["verdicts"][0]["byAi"]), (200, &json!("open"), &json!(true)), "advice changes nothing");
+    assert_eq!(say(&w, &hana, &row, "approve", "").await.0, 409, "somebody spoke in between");
+
+    let (_, asked) = say(&w, &hana, &advised, "request_changes", "It needs a door").await;
+    assert_eq!(asked["state"], "changes_requested");
+    assert_eq!(again(&w, &helper.key, &asked).await.0, 403, "not its work");
+    let (status, second) = again(&w, &maker.key, &asked).await;
+    assert_eq!((status, &second["state"], &second["round"], second["verdicts"].as_array().unwrap().len()), (200, &json!("open"), &json!(2), 2), "{second}");
+    let (_, approved) = say(&w, &milo, &second, "approve", "").await;
+    assert_eq!((&approved["state"], &approved["verdicts"][2]["round"], &approved["verdicts"][2]["userId"]), (&json!("approved"), &json!(2), &json!(w.milo)));
+    // Work that changes after the approval needs a new one.
+    let (_, third) = again(&w, &maker.key, &approved).await;
+    assert_eq!((&third["state"], &third["round"]), (&json!("open"), &json!(3)));
+
+    assert_eq!(withdraw(&w, &helper.key, &third).await.0, 403);
+    assert_eq!(withdraw(&w, &guest, &third).await.0, 403);
+    let (_, gone) = withdraw(&w, &maker.key, &third).await;
+    assert_eq!(gone["state"], "withdrawn");
+    assert_eq!(say(&w, &hana, &gone, "approve", "").await.0, 409);
+    let lines = w.log(maker.id).await;
+    for event in ["review_asked", "review_renewed", "review_withdrawn"] {
+        assert!(lines.iter().any(|line| line["event"] == event && line["targetId"] == row["reviewId"]), "{event}");
+    }
+    let w = w.restart().await;
+    let (_, all) = w.call(Method::GET, &format!("/projects/{}/reviews", w.project), &w.person(w.hana), Value::Null).await;
+    assert_eq!(all["reviews"], json!([gone]));
+}
+
+#[tokio::test]
+async fn a_review_points_at_something_that_can_be_opened_safely() {
+    let w = world().await;
+    let hana = w.person(w.hana);
+    let item = |more: Value| {
+        let mut item = json!({"label": "Plan"});
+        for (key, value) in more.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        json!({"items": [item]})
+    };
+    for bad in [
+        item(json!({})),
+        item(json!({"link": "javascript:alert(1)"})),
+        item(json!({"link": "https://example.org/a b"})),
+        item(json!({"link": "https://example.org", "lore": {"path": "a.txt"}})),
+        item(json!({"lore": {"path": "../secret"}})),
+        item(json!({"lore": {"path": "/etc/passwd"}})),
+        item(json!({"lore": {"path": "a.txt", "startLine": 9, "endLine": 3}})),
+        item(json!({"lore": {"path": "a.txt", "endLine": 3}})),
+        json!({"title": " "}),
+        json!({"taskId": "task_none"}),
+        json!({"operationId": "x"}),
+    ] {
+        assert_eq!(ask_review(&w, &hana, bad.clone()).await.0, 400, "{bad}");
+    }
+    let operation = json!({"operationId": uuid::Uuid::new_v4()});
+    let (_, first) = ask_review(&w, &hana, operation.clone()).await;
+    assert_eq!(ask_review(&w, &hana, operation.clone()).await.1, first, "the same request again");
+    let mut other = operation;
+    other["title"] = json!("Something else");
+    assert_eq!(ask_review(&w, &hana, other).await.0, 409);
+    let (status, code) = ask_review(&w, &hana, item(json!({"lore": {"path": "src/shed.rs", "revision": "abc", "startLine": 4, "endLine": 9}}))).await;
+    assert_eq!((status, &code["items"][0]["lore"]["path"]), (200, &json!("src/shed.rs")), "{code}");
+    let all = briefing(&w, &hana, 0).await;
+    assert_eq!((&all["reviews"]["total"], &all["reviewed"]["total"]), (&json!(2), &json!(0)));
+    say(&w, &hana, &code, "approve", "").await;
+    let all = briefing(&w, &hana, 0).await;
+    assert_eq!((&all["reviews"]["total"], &all["reviewed"]["items"][0]["reviewId"]), (&json!(1), &code["reviewId"]));
 }

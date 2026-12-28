@@ -57,6 +57,7 @@ pub mod push;
 pub mod privacy;
 mod project_briefing;
 mod project_decisions;
+mod project_reviews;
 pub mod project_tasks;
 pub mod project_runs;
 pub mod public;

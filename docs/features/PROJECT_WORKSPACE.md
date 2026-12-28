@@ -26,7 +26,7 @@ Human estimates are omitted from every bot card response and refused on bot writ
 
 The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a native conversation and bounded card/wiki worker. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
 
-## What waits for what, what was agreed, and Catch up
+## What waits for what, what was agreed, what waits for a look, and Catch up
 
 **Maturity:** candidate on a branch since 28 December 2026. Not in `main`, not on any server.
 
@@ -51,9 +51,30 @@ A decision is `suggested`, `approved`, `declined` or `replaced`. Only `approved`
 
 An agreed decision is never edited. A newer one names it in `replacesDecisionId`, and when a person agrees with that one the older becomes `replaced`. Both stay in the list. When a decision names a card and repeats the card's open question word for word, agreeing also takes the question off the card. The decision, the one it replaces and the card are saved in one event, so a crash cannot leave half of it. `answersCard` refuses the save (409) if the question on the card has changed in the meantime.
 
+### Reviews
+
+Work that should be looked at before it counts as finished: a change, artwork, a build, a document or something else, so it serves a drawing or an order list as well as code.
+
+| Operation | Endpoint | Body |
+| --- | --- | --- |
+| List reviews, latest change first | `GET /api/projects/CHANNEL_ID/reviews` | none |
+| Ask for one | `POST /api/projects/CHANNEL_ID/reviews` | `operationId` UUID, `title`, `kind`, optional `summary`, `items`, `checks`, `taskId` |
+| Bring it back changed (a new round) | `PUT /api/projects/CHANNEL_ID/reviews/REVIEW_ID` | `expectedRevision` and the same fields |
+| Approve, ask for changes, comment | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/verdicts` | `expectedRevision`, `verdict` (`approve`, `request_changes`, `comment`), `note` |
+| Take it back | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/withdraw` | `expectedRevision` |
+
+- A review is `open`, `approved`, `changes_requested` or `withdrawn`. Only a signed-in person's verdict changes that. An AI's verdict is stored and shown as advice, and an AI cannot judge work it brought itself. A guest can comment.
+- A person can approve work they brought themselves. The page shows both names, so it is not hidden, and a small team is not stuck.
+- **Approving does nothing else.** It does not merge, publish, finish a card or move a Lore line. It also does not lock the thing behind a link: what a web address shows can change after the approval.
+- A new round sets the state back to `open`. What was said before stays readable with its round and no longer counts.
+- An item is a web address, a file uploaded to this room, or a place in the Project's Lore: `path`, `revision`, `startLine`, `endLine`. The revision is stored and shown so that it is clear what was looked at. The link opens the file as it is now, not at that revision.
+- A picture from before and one from after are laid over each other when both are files of this server. A picture elsewhere is only a link, so opening the page calls no other site.
+- `checks` are what whoever asked says they did: `passed`, `failed` or `not_run`. Wabi runs none of them and the page says whose word it is.
+- A file that a review points at counts as used only through the room it was uploaded to, as any file there.
+
 ### Catch up
 
-`GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which cards are in progress, and what changed after that moment: cards, decisions, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.
+`GET /api/projects/CHANNEL_ID/briefing?sinceMicros=N` gives what waits for a person, which cards can start, what is stuck and on what, which work waits for a look, which cards are in progress, and what changed after that moment: cards, decisions, reviews, wiki pages and forum threads. Without `sinceMicros` it is the past day. The answer has `asOfMicros` to pass the next time.
 
 - It is put together from this one Project's stored records when somebody asks. No AI writes it, nothing of it is stored, and it holds nothing from another room. It passes the same access check as the board.
 - A card is listed once, with what is different between its version before that moment and now. Edits that undo each other are not listed.

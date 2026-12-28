@@ -35,6 +35,10 @@ export interface CardLine {
 }
 export type CardNews = 'created' | 'finished' | 'started' | 'set_aside' | 'archived' | 'reopened' | 'moved_back'
 	| 'assigned' | 'let_go' | 'blocked' | 'unblocked' | 'asks' | 'answered' | 'order_changed' | 'edited';
+export interface ReviewLine {
+	reviewId: string; title: string; kind: string; state: string; round: number; askedByUserId: number; askedByAi: boolean;
+	taskId: string | null; updatedAtMicros: number; revision: number;
+}
 export interface Part<T> { items: T[]; total: number }
 export interface Briefing {
 	sinceMicros: number;
@@ -47,6 +51,8 @@ export interface Briefing {
 	inProgress: Part<CardLine>;
 	changes: Part<{ taskId: string; title: string; status: string; assigneeUserId: number | null; news: CardNews[]; byUserIds: number[]; atMicros: number }>;
 	decided: Part<Decision>;
+	reviews: Part<ReviewLine>;
+	reviewed: Part<ReviewLine>;
 	pages: Part<{ pageId: string; title: string; isNew: boolean; updatedAtMicros: number }>;
 	threads: Part<{ threadId: string; title: string; isNew: boolean; newPosts: number; lastPostAtMicros: number }>;
 }
@@ -68,10 +74,10 @@ export class WorkflowError extends Error {
 	constructor(readonly status: number) { super(`Project request failed (${status})`); }
 }
 
-async function ask<T>(channelId: string, path: string, body?: unknown): Promise<T> {
+export async function ask<T>(channelId: string, path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
 	const token = getAuthToken();
 	const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/${path}`, {
-		method: body === undefined ? 'GET' : 'POST',
+		method,
 		headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
 		...(body === undefined ? {} : { body: JSON.stringify(body) })
 	});
