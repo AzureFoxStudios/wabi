@@ -9,11 +9,12 @@ node scripts/check.mjs unit     # only this one; several names are fine
 node scripts/check.mjs --list   # their names
 ```
 
-It ends with "6 of 6 passed" or names what failed, shows the last lines and says where the whole output is. It installs nothing, deletes nothing and never touches `data/`.
+It ends with "7 of 7 passed" or names what failed, shows the last lines and says where the whole output is. It installs nothing, deletes nothing and never touches `data/`.
 
 | Name | What it looks at | Needs |
 |---|---|---|
 | `records` | Documents, set-up scripts and records say what the code does | Python 3 |
+| `changes` | Every change to the app has a [change note](../../changes/README.md), compared with `origin/main` | Node 22, git |
 | `scripts` | The helper programs in `scripts/` | Node 22 |
 | `private` | No private addresses, no data of a running server, no unpinned programs | Python 3 |
 | `languages` | Every text is there in English, Spanish and Thai | Node |
@@ -24,7 +25,7 @@ It ends with "6 of 6 passed" or names what failed, shows the last lines and says
 | `power-loss` | The database when the power goes | Rust |
 | `browser` | The size of the first visit, then the real app in a real browser, against empty servers of its own | all of the above, Playwright's Chromium, on Linux `xvfb` |
 
-The first six are the quick ones.
+The first seven are the quick ones.
 
 **What a failure means.** Something is wrong until you know otherwise. A few tests cannot pass on some machines (no IPv6, signed in as root); `.agents/skills/wabi-run-tests/SKILL.md` lists them with the reason. The command does not hide them, so that a new failure is never mistaken for an old one.
 

@@ -1,14 +1,24 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { doorMessages, firstVisitChunks } from './scripts/first-visit-build';
 import { uiSizeCss } from './scripts/ui-size-css';
+import { NEXT, isChangeNotePath, releaseDay } from '../shared/changeNotes';
 
 const clientVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const candidateRevision = process.env.WABI_SOURCE_REVISION ?? '';
 const clientRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(candidateRevision) ? candidateRevision : null;
+
+/** The newest folder of change notes and those that wait, by name: Settings shows a dot without loading them. */
+function newestChanges(): string {
+	const top = new URL('../changes/', import.meta.url);
+	if (!existsSync(top)) return '';
+	const folders = readdirSync(top).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+	const waiting = folders.includes(NEXT) ? readdirSync(new URL(`${NEXT}/`, top)).filter((name) => isChangeNotePath(`changes/${NEXT}/${name}`)).sort() : [];
+	return [folders.filter((name) => releaseDay(name)).at(-1) ?? '', ...waiting].join(' ').trim();
+}
 
 const isTauri = process.env.TAURI_ENV_PLATFORM ? true : false;
 const browserTargets = ['edge88', 'firefox78', 'chrome87', 'safari13.1'];
@@ -106,6 +116,7 @@ export default defineConfig({
 		'__WABI_SW_VERSION__': JSON.stringify('12'),
 		'__WABI_WORKSPACE_PACKAGED__': JSON.stringify(workspacePackaged),
 		'__WABI_IS_TAURI__': JSON.stringify(isTauri),
+		'__WABI_NEWEST_CHANGES__': JSON.stringify(newestChanges()),
 		'__WABI_CLIENT_BUILD__': JSON.stringify({ version: clientVersion, sourceRevision: clientRevision })
 	},
 	plugins: [

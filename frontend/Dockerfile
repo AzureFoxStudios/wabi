@@ -20,6 +20,8 @@ COPY frontend/ ./
 # Shared types live at /shared/ so Vite resolves `../../../shared/*.js` from
 # /app/src/lib/*.ts (three levels up lands outside /app).
 COPY shared /shared
+# The change notes that Settings shows (changes/README.md).
+COPY changes /changes
 
 # Vite build-time environment variables (passed as build args from docker-compose)
 ARG VITE_TURN_SERVER

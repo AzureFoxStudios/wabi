@@ -36,6 +36,22 @@ jobs:
       - name: Fresh Compose install and restart
         run: node scripts/authority-compose-smoke.mjs --runtime docker --image wabi-candidate:ci
 
+  # A pull request that changes the app brings a change note, or a commit says why there is nothing
+  # to tell (changes/README.md). It reads every commit of the branch, so it needs the history.
+  change-note:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      - name: Change note
+        run: node scripts/changes.mjs check --base "origin/$GITHUB_BASE_REF"
+
   # The scripts, set-up programs and documents. These tests need no build, so they run beside
   # the Rust tests instead of making them wait.
   scripts:
@@ -66,7 +82,7 @@ jobs:
       # web app, so only `node scripts/check.mjs` runs it.
       - name: Tests of the Node scripts and of the service worker
         run: |
-          node --test scripts/tests/agent-inbox.test.mjs scripts/tests/agent-settled.test.mjs \
+          node --test scripts/tests/agent-inbox.test.mjs scripts/tests/agent-settled.test.mjs scripts/tests/changes.test.mjs \
             scripts/tests/desktop-host-evidence.test.mjs scripts/tests/revocable-media-sw.test.mjs \
             scripts/tests/turn-credential-lifetime-proof.test.mjs
 

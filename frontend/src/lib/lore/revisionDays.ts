@@ -1,14 +1,13 @@
-import type { LoreRevision } from './revisions';
-import { newestFirst, revisionTime } from './workspacePresentation';
+import { newestFirst, revisionTime, type RevisionLike } from './workspacePresentation';
 
-export type RevisionDay = { key: string; label: string; rows: { revision: LoreRevision; time: string }[] };
+export type RevisionDay<T> = { key: string; label: string; rows: { revision: T; time: string }[] };
 
 /**
  * Revisions as a timeline: one group a day, newest first. Servers send seconds and older ones
  * milliseconds; `revisionTime` tells them apart. A revision without a usable date is left out.
  */
-export function revisionDays(revisions: readonly LoreRevision[], now = new Date()): RevisionDay[] {
-	const days: RevisionDay[] = [];
+export function revisionDays<T extends RevisionLike>(revisions: readonly T[], now = new Date()): RevisionDay<T>[] {
+	const days: RevisionDay<T>[] = [];
 	for (const revision of newestFirst(revisions)) {
 		const at = revisionTime(revision.timestamp);
 		if (at === null) continue;
