@@ -92,6 +92,7 @@ try {
 			if (screen === 'settings') {
 				await page.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'appearance' } })));
 				await page.locator('.wabi-settings-modal').waitFor({ timeout: 15_000 });
+				await page.locator('#settings-parttab-reading').click({ timeout: 5000 }).catch(() => findings.push(`${name}: no Reading part`));
 				await page.waitForTimeout(700);
 				await check(`${name}, Settings stays on the screen`, () => outside(page, '.wabi-settings-modal'));
 				await page.locator('#interface-size').scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => findings.push(`${name}: no Interface size row`));
