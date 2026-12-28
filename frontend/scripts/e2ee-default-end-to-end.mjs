@@ -217,7 +217,11 @@ try {
 	const whole = alicePage.waitForRequest((request) => new URL(request.url()).pathname === picturePath && !request.url().endsWith('size=small'));
 	await alicePage.locator('.dm-conversation .inline-image').last().click();
 	await whole;
+	// It opens once the photo is there and decrypted; an Escape before that would close nothing.
+	const viewer = alicePage.locator('.viewer[role="dialog"]');
+	await viewer.locator('img').first().waitFor();
 	await alicePage.keyboard.press('Escape');
+	await viewer.waitFor({ state: 'detached' });
 	const pictureRow = (await api(`/api/messages/${dm.channelId}`, 'GET', null, charlie.accessToken)).messages.at(-1);
 	assert.equal((await fetch(`${origin}${picturePath}`)).status, 401, 'a stranger with the plain address is refused');
 	const signed = await api('/api/upload/links', 'POST', { names: [picturePath.split('/').pop()] }, alice.accessToken);
