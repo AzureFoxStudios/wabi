@@ -58,14 +58,14 @@ const face = (page, title) => page.locator('.board-lanes .kanban-card').filter({
 const dialog = (page) => page.getByRole('dialog').filter({ has: page.locator('#card-title') });
 const settle = (page) => page.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))); });
 async function open(name, viewport, theme = 'wabi-ink') {
+	// The account's own theme wins over the one this browser remembers.
+	await api('/api/user/theme', (name === 'Mina' ? mina : theo).accessToken, { theme_id: theme, custom_theme: null, theme_ambient: null });
 	const context = await browser.newContext({ viewport, hasTouch: viewport === phone, isMobile: viewport === phone, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
 	page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
-	await page.addInitScript((theme) => {
-		localStorage.setItem('wabi-theme', JSON.stringify({ theme_id: theme, custom_theme: null }));
-		localStorage.setItem('wabi:projectOverview', '0'); // the cards, not the overview above them
-	}, theme);
+	// The cards, not the overview above them.
+	await page.addInitScript(() => localStorage.setItem('wabi:projectOverview', '0'));
 	await page.goto(base);
 	await page.locator('input[autocomplete="username"]').first().fill(name);
 	await page.locator('input[type="password"]').first().fill(password);
@@ -80,8 +80,12 @@ async function open(name, viewport, theme = 'wabi-ink') {
 	}
 	await face(page, 'Paint the sign for the stall').waitFor();
 	// The people beside the board would cover half of the lanes.
-	const people = page.getByRole('button', { name: 'Close People', exact: true });
-	if (viewport !== phone && await people.isVisible()) await people.click();
+	if (viewport !== phone) {
+		const beside = page.locator('[data-panel-id][aria-pressed="true"]').first();
+		await beside.waitFor({ timeout: 3000 }).catch(() => {});
+		if (await beside.isVisible()) await beside.click();
+		await page.mouse.move(700, 130);
+	}
 	return page;
 }
 const fits = async (page, where) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
@@ -91,7 +95,6 @@ async function pictures(theme, look, viewport, width) {
 	const page = await open('Mina', viewport, theme);
 	assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
 	if (viewport === phone) await lane(page, 'in_progress').scrollIntoViewIfNeeded();
-	await page.mouse.move(0, 0);
 	await page.waitForTimeout(500);
 	await fits(page, `the board (${look}, ${width})`);
 	await shot(page, `card-${look}-${width}`);

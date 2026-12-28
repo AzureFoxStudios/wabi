@@ -431,6 +431,9 @@
 		.beside { padding: 20px 0 0; border-inline-start: 0; border-top: var(--w-bw) solid var(--w-line); }
 		.handoff button { justify-self: start; }
 	}
+	@media (max-width: 599px) {
+		:global(.project-card-dialog .w-dialog__note) { text-align: start; }
+	}
 	@media (pointer: coarse) {
 		.fact__date, .step__text { height: 44px; }
 	}
