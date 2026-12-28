@@ -3,21 +3,39 @@
 	The one something just happened to is open in front; a mouse, the arrow keys or a tap bring another
 	out. Pressing the front one opens it in the gallery. A covered picture stays covered here.
 -->
+<script lang="ts" module>
+	import { SvelteSet } from 'svelte/reactivity';
+	/** Pictures that just came in and had their turn. */
+	const landed = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
+	import { onDestroy, tick, untrack } from 'svelte';
+	import StreamRow from '$lib/components/message/StreamRow.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import SpoilerCover from '$lib/components/ui/SpoilerCover.svelte';
 	import { channels } from '$lib/channelStore';
 	import { guessGalleryMediaKind } from '$lib/galleryFilter';
 	import { _ } from '$lib/i18n';
+	import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { navigateToRef } from '$lib/navigateToRef';
 	import { isCovered } from '$lib/spoilers';
 	import { inkFor } from '$lib/theme/identity';
-	import type { NewsPicture } from './news';
+	import { calm } from './choice';
+	import type { Change, NewsPicture } from './news';
 	import Outline from './Outline.svelte';
+	import { gap, REST_MS, speed, WAITING_MAX } from './pace';
+	import { firstTime, movesNow } from './play';
+	import { roll } from './roll';
+	import { OUT, Scene } from './scene';
+	import { climb, settle } from './sound';
 
-	let { pictures, channelId, nameOf, colorOf }: {
+	let { pictures, at, changes, channelId, nameOf, colorOf }: {
+		/** The oldest first. */
 		pictures: NewsPicture[];
+		at: number;
+		changes: ReadonlyMap<string, Change>;
 		channelId: string;
 		nameOf: (id: number) => string;
 		colorOf: (id: number) => string | null;
@@ -28,11 +46,19 @@
 	let width = $state(0);
 	/** As many as fit; the older ones are the number in front. */
 	const room = $derived(Math.max(6, Math.floor((width - 222) / 9) + 1));
-	const shown = $derived(pictures.slice(-room));
-	const rest = $derived(pictures.length - shown.length);
+	/** Those that just came in wait for their turn. When their time is over they are simply there. */
+	const waiting = $derived($calm ? [] : pictures.filter((picture) => {
+		const change = changes.get(picture.id);
+		return change?.what.includes('new') && !landed.has(change.token);
+	}));
+	const here = $derived(waiting.length ? pictures.filter((picture) => !waiting.includes(picture)) : pictures);
+	const shown = $derived(here.slice(-room));
+	const rest = $derived(here.length - shown.length);
 
 	let picked = $state<string | null>(null);
-	const front = $derived(shown.find((picture) => picture.id === picked) ?? shown[shown.length - 1]);
+	/** The one somebody just commented on. */
+	let latest = $state<string | null>(null);
+	const front = $derived(shown.find((picture) => picture.id === picked) ?? shown.find((picture) => picture.id === latest) ?? shown[shown.length - 1]);
 	const frontAt = $derived(shown.indexOf(front));
 	const roomCovered = $derived($channels.find((channel) => channel.id === channelId)?.forceSpoiler === true);
 	const covered = (picture: NewsPicture) => $isCovered(picture.id, picture.spoiler, roomCovered);
@@ -41,6 +67,118 @@
 	const describe = (picture: NewsPicture) => [
 		titleOf(picture), ...(picture.byUserId === null ? [] : [nameOf(picture.byUserId)]), ...(picture.comments ? [comments(picture.comments)] : [])
 	].join(' · ');
+
+	/** Counts along with what lies there. */
+	const headline = $derived.by((): { who: number[]; rest: string; does: string } => {
+		const counted = here.length ? here : pictures.slice(0, 1);
+		const all = [...new Set(counted.flatMap((picture) => picture.byUserId ?? []))];
+		const n = counted.length;
+		const what = counted.some((picture) => guessGalleryMediaKind(picture.mime, picture.name) !== 'image') ? 'file' : 'picture';
+		return {
+			who: all.length > 3 ? all.slice(0, 2) : all,
+			rest: all.length > 3 ? $_('project_news.others', { values: { n: all.length - 2 } }) : all.length ? '' : $_('project_news.somebody'),
+			does: $_(`project_news.${all.length > 1 ? 'together_' : ''}added_${what}${n === 1 ? '' : 's'}`, { values: { n } })
+		};
+	});
+
+	const scenes = new Set<Scene>();
+	let gone = false;
+	async function playOn(scene: Scene, act: Promise<unknown>) {
+		scenes.add(scene);
+		await act;
+		scene.end();
+		scenes.delete(scene);
+	}
+	const itemOf = (id: string) => row?.querySelector<HTMLElement>(`[data-picture="${CSS.escape(id)}"]`) ?? null;
+	/** Its file is here, or did not come soon. */
+	async function fetched(picture: NewsPicture): Promise<void> {
+		if (guessGalleryMediaKind(picture.mime, picture.name) !== 'image') return;
+		const image = new Image();
+		const read = signedUploadUrl(mediaUrl(picture.url)).then((url) => { image.src = url; return image.decode(); }).catch(() => {});
+		await Promise.race([read, new Promise((done) => setTimeout(done, 500))]);
+	}
+
+	let run = { n: 0, last: -Infinity };
+	let landing = false;
+	/** One after the other, and faster the more there are. */
+	async function landAll() {
+		if (landing) return;
+		landing = true;
+		while (waiting.length && !gone) {
+			if (performance.now() - run.last > REST_MS) run = { n: 0, last: 0 };
+			if (run.n < 3 && movesNow()) await fetched(waiting[0]);
+			if (gone || !waiting.length) break;
+			// Without motion they are all simply there.
+			const turn = waiting.slice(0, movesNow() ? Math.max(0, waiting.length - WAITING_MAX) + 1 : undefined);
+			const next = turn[turn.length - 1];
+			const left = new Map([...row?.querySelectorAll('.held') ?? []].map((item) => [item, item.getBoundingClientRect().left]));
+			const n = run.n + turn.length - 1;
+			latest = null;
+			for (const picture of turn) landed.add(changes.get(picture.id)!.token);
+			await tick();
+			const moves = movesNow(), host = itemOf(next.id);
+			if (moves && host) {
+				const scene = new Scene(speed(n));
+				for (const [item, was] of left) {
+					const moved = was - item.getBoundingClientRect().left;
+					if (item.isConnected && Math.abs(moved) > 1) void scene.act(item, [{ transform: `translateX(${moved}px)` }, { transform: 'none' }], 130, { easing: OUT });
+				}
+				if (inView()) climb(next.id, n, moves.landsAfter * scene.pace);
+				void playOn(scene, moves.picture(scene, { host, was: null, first: true, quick: false, near: [host.closest('.stream-row')?.querySelector('.head')] }));
+			}
+			run = { n: n + 1, last: performance.now() };
+			await new Promise((done) => setTimeout(done, gap(n, waiting.length)));
+			if (!waiting.length) endRun();
+		}
+		landing = false;
+	}
+
+	/** The scale comes home when nothing follows. */
+	function endRun() {
+		clearTimeout(ending);
+		ending = setTimeout(() => { if (!waiting.length && inView()) settle(run.n); }, 900);
+	}
+	let ending: ReturnType<typeof setTimeout> | undefined;
+	/** Somebody who reads further up neither sees nor hears it. */
+	function inView(): boolean {
+		const box = row?.closest('.stream-row')?.getBoundingClientRect(), list = row?.closest('.messages-container, [role="log"]')?.getBoundingClientRect();
+		return !!box && box.bottom > (list?.top ?? 0) && box.top < (list?.bottom ?? innerHeight);
+	}
+
+	/** One comment after the other; more than a few at once only count up. */
+	let talking = Promise.resolve();
+	let queued = 0;
+	async function comment(picture: NewsPicture, change: Change) {
+		const moves = movesNow();
+		if (!moves || gone || !shown.some((one) => one.id === picture.id)) return;
+		latest = picture.id;
+		await tick();
+		const host = itemOf(picture.id);
+		if (!host) return;
+		const was = (change.before as NewsPicture | null)?.comments ?? 0, number = host.querySelector('.count .n');
+		const scene = new Scene();
+		if (was && number) roll(scene, number, String(was));
+		await playOn(scene, moves.comment(scene, { host, was: null, first: !was, quick: false, near: [] }));
+	}
+
+	$effect(() => {
+		const due = waiting.length > 0;
+		const comments = pictures.flatMap((picture) => { const change = changes.get(picture.id); return change?.what.includes('comment') ? [{ picture, change }] : []; });
+		if (!row) return;
+		untrack(() => {
+			if (due) void landAll();
+			for (const { picture, change } of comments) {
+				if (!firstTime(change.token) || queued >= 3) continue;
+				queued++;
+				talking = talking.then(() => comment(picture, change)).catch(() => {}).then(() => { queued--; });
+			}
+		});
+	});
+	onDestroy(() => {
+		gone = true;
+		clearTimeout(ending);
+		for (const scene of scenes) scene.end();
+	});
 
 	let row = $state<HTMLElement>();
 	let hovering = false;
@@ -61,12 +199,13 @@
 	}
 </script>
 
+<StreamRow kind="stream-news" {at} {...headline} {nameOf} {colorOf}>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <ul class="hand" bind:this={row} bind:clientWidth={width} onkeydown={keydown}
 	onpointerleave={() => { hovering = false; picked = null; }}
 	onfocusout={(event) => { if (!hovering && !event.currentTarget.contains(event.relatedTarget as Node | null)) picked = null; }}>
 	{#if rest}
-		{@const next = pictures[rest - 1]}
+		{@const next = here[rest - 1]}
 		<li class="rest"><button type="button" aria-label={$_(rest === 1 ? 'project_news.earlier_picture' : 'project_news.earlier_pictures', { values: { n: rest } })} onclick={() => open(next)}>+{rest}</button></li>
 	{/if}
 	{#each shown as picture, index (picture.id)}
@@ -108,9 +247,10 @@
 		</li>
 	{/each}
 </ul>
+</StreamRow>
 
 <style>
-	.hand { isolation:isolate; display:flex; min-width:0; max-width:440px; margin:14px 0 0; padding:0 2px 0 0; list-style:none; }
+	.hand { isolation:isolate; display:flex; min-width:0; height:calc(132px * var(--w-fs)); max-width:440px; margin:14px 0 0; padding:0 2px 0 0; list-style:none; }
 	li { position:relative; flex:1 1 0; min-width:0; max-width:74px; height:calc(132px * var(--w-fs)); }
 	li.front { flex:0 0 min(178px, 66%); max-width:none; }
 	.rest { flex:0 0 40px; }

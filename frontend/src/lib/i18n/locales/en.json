@@ -7427,7 +7427,18 @@
     "arrived_wiki": "1 new wiki page",
     "arrived_wikis": "{n} new wiki pages",
     "arrived_gallery": "1 new picture",
-    "arrived_gallerys": "{n} new pictures"
+    "arrived_gallerys": "{n} new pictures",
+    "set_title": "In a project's Discussion",
+    "set_style": "How new posts, pages and pictures come in",
+    "set_write": "Write",
+    "set_write_hint": "They get written and drawn in place.",
+    "set_drop": "Drop",
+    "set_drop_hint": "They drop in and land.",
+    "set_flip": "Flip",
+    "set_flip_hint": "They turn over like a card.",
+    "set_calm": "You have reduced motion on, so they just appear.",
+    "set_sound": "Sound for pictures",
+    "set_sound_hint": "One note per picture, going up. Silent during calls."
   },
   "spb": {
     "assignee_hint": "Listed are the people who have opened this Project.",

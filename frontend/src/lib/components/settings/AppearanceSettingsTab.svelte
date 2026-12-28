@@ -7,6 +7,7 @@
 	import CRTSettings from '$lib/effects/CRTSettings.svelte';
 	import MouseFeelerSettings from '$lib/effects/MouseFeelerSettings.svelte';
 	import ChatBackdropSettings from './ChatBackdropSettings.svelte';
+	import NewsSettings from '$lib/projectNews/NewsSettings.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
@@ -418,4 +419,9 @@
 			<div class="settings-disclosure__body" id="appearance-{group.id}"><svelte:component this={group.component} /></div>
 		{/if}
 	{/each}
+</section>
+
+<section class="settings-block" aria-labelledby="appearance-news-title">
+	<h3 class="settings-block__title" id="appearance-news-title">{$t('project_news.set_title')}</h3>
+	<NewsSettings />
 </section>

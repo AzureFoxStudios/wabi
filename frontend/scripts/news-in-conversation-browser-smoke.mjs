@@ -30,17 +30,27 @@ let shots = 0;
 const picture = async (page, name) => {
 	if (process.env.WABI_NEWS_SHOTS) await page.screenshot({ path: `${process.env.WABI_NEWS_SHOTS}/news-${String(++shots).padStart(2, '0')}-${name}.png` });
 };
-async function signedIn(person, options = {}) {
+const STYLES = ['write', 'drop', 'flip'];
+async function signedIn(person, { style, ...options } = {}) {
 	const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, ...options })).newPage();
 	page.setDefaultTimeout(20000);
 	page.on('pageerror', error => errors.push(error.message));
-	await page.addInitScript(({ origin, person }) => {
+	await page.addInitScript(({ origin, person, style }) => {
+		// What moved, and when: each thing under its own name.
+		window.moved = [];
+		const animate = Element.prototype.animate;
+		Element.prototype.animate = function (...args) {
+			const thing = this.closest('.stream-news .thing'), name = thing?.dataset.news ?? thing?.dataset.picture;
+			if (name) window.moved.push({ name, at: performance.now() });
+			return animate.apply(this, args);
+		};
+		if (style) localStorage.setItem('wabi.projectNews', JSON.stringify({ style }));
 		const scope = encodeURIComponent(origin);
 		sessionStorage.setItem(`wabi_auth_token:${scope}`, person.accessToken);
 		localStorage.setItem(`wabi_username:${scope}`, person.user.username);
 		localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.user.id));
 		localStorage.setItem('notificationsEnabled', 'false');
-	}, { origin, person });
+	}, { origin, person, style });
 	await page.goto(origin);
 	await waitForAppShell(page);
 	return page;
@@ -84,28 +94,62 @@ try {
 	}
 	async function hang(who, name, bytes, more = {}) {
 		const file = await upload(who, name, bytes);
-		return (await call(who, 'POST', `/albums/${album}/items`, { attachmentUrl: file.fileUrl, attachmentName: name, attachmentSize: bytes.length, attachmentMime: 'image/png', ...more })).item;
+		const { item } = (await call(who, 'POST', `/albums/${album}/items`, { attachmentUrl: file.fileUrl, attachmentName: name, attachmentSize: bytes.length, attachmentMime: 'image/png', ...more }));
+		return `album-${album}-item-${item.id}`;
 	}
 
 	await post(kai, 'Who has a van on Friday?', 'Three crates, 10 km, before noon.');
-	const talk = await signedIn(mira);
+	const filmed = process.env.WABI_NEWS_FILM;
+	const talk = await signedIn(mira, { style: filmed, ...(filmed ? { recordVideo: { dir: process.env.WABI_NEWS_SHOTS, size: { width: 1280, height: 860 } } } : {}) });
 	const paintings = await paint(talk, 6);
 	await toDiscussion(talk);
 	const news = page => page.locator('.stream-news');
 	const thing = (page, text) => page.locator('.stream-news .thing').filter({ hasText: text });
 	const say = async (page, text) => { const field = page.locator('.composer__field textarea'); await field.fill(text); await field.press('Enter'); await page.locator('.message').filter({ hasText: text }).first().waitFor(); };
+	/** Everything that moved since the last time this was asked, by name. */
+	const moves = async page => { await pause(1800); return page.evaluate(() => { const names = [...new Set(window.moved.map(one => one.name))]; window.moved = []; return names; }); };
 	await thing(talk, 'Who has a van').waitFor();
+	assert.deepEqual(await moves(talk), [], 'what was there before does not play');
 	await say(talk, 'The hall is ours until Sunday night.');
 	await say(talk, 'I start with the rails.');
+	const mark = async name => { if (filmed) console.log('film', name, await talk.evaluate(() => performance.now() / 1000)); };
+
+	await mark('post');
 	const frame = await post(kai, 'Which frame for the big print?', 'Steel is **4 kg**. Will the wall take it? ||The wall is cardboard||');
 	await thing(talk, 'Which frame').waitFor();
+	assert.deepEqual(await moves(talk), [`post:${frame}`]);
+	assert.doesNotMatch(await thing(talk, 'Which frame').textContent(), /cardboard/, 'a spoiler in a post stays one');
+	await mark('page');
 	const plan = await write(ana, 'Hanging plan', '# Hall A\n40 steel rails\n\nHall B: 22 wood frames');
+	const page = plan.page ?? plan;
 	await thing(talk, 'Hanging plan').waitFor();
-	for (const [n, name] of ['wall.png', 'rails.png', 'crates.png'].entries()) await hang(ana, name, paintings[n]);
+	assert.deepEqual(await moves(talk), [`page:${page.pageId}`]);
+	await mark('pictures');
+	const hung = [];
+	for (const [n, name] of ['wall.png', 'rails.png', 'crates.png'].entries()) hung.push(await hang(ana, name, paintings[n]));
 	await talk.locator('[data-picture]').nth(2).waitFor();
-	await pause(2500);
+	await pause(700);
+	assert.deepEqual((await moves(talk)).filter(name => hung.includes(name)).length, 3);
 	await picture(talk, 'arrived');
-	if (process.env.WABI_NEWS_STOP === '1') throw new Error('stopped here');
+	if (filmed) {
+		await mark('votes');
+		await vote(ana, frame, 'up'); await vote(mira, frame, 'up');
+		await moves(talk);
+		await mark('reply');
+		const answer = await reply(ana, frame, 'Yes, with two anchors.');
+		await moves(talk);
+		await mark('edit');
+		await edit(kai, page, '# Hall A\n44 steel rails\n\nHall B: 22 wood frames');
+		await moves(talk);
+		await mark('comment');
+		await call(kai, 'POST', `/gallery/${room}/works/${hung[1]}/feedback`, { comment: 'Move this one left.', xPercent: 30, yPercent: 40 });
+		await moves(talk);
+		await mark('solved');
+await call(kai, 'POST', `/forum/${room}/threads/${frame}/posts/${answer}/solution`, {});
+		await moves(talk);
+		await picture(talk, `film-${filmed}`);
+		await talk.context().close();
+	}
 } finally {
 	await browser.close();
 	await stop();

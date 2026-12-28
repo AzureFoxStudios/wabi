@@ -9,6 +9,7 @@ import { getStoredDbUserId, onAuthSessionCleared } from '../authSession';
 import type { CardPerson } from '../projectCards';
 import { watchRoom } from '../roomChanges';
 import { getServerUrl } from '../serverUrl';
+import { prepareMoves } from './play';
 
 export interface NewsPost {
 	threadId: string;
@@ -112,6 +113,8 @@ export function newsChanges(before: Partial<NewsLists>, after: Partial<NewsLists
 
 const LIST: Record<NewsKind, keyof NewsLists> = { forum: 'posts', wiki: 'pages', gallery: 'pictures' };
 const KINDS = Object.keys(LIST) as NewsKind[];
+/** Every Discussion on screen plays what it hears itself, also when two show one project. */
+let turn = 0;
 
 /** What is new in a project whose Discussion is on screen, kept up to date while anyone listens. */
 export function followProjectNews(channelId: string): Readable<ProjectNews> {
@@ -126,7 +129,6 @@ export function followProjectNews(channelId: string): Readable<ProjectNews> {
 		/** A server from before this summary. */
 		let absent = false;
 		let epoch = 0;
-		let turn = 0;
 		const timers = new Set<ReturnType<typeof setTimeout>>();
 
 		const show = (next: Partial<ProjectNews>) => { state = { ...state, ...next }; set(state); };
@@ -209,6 +211,7 @@ export function followProjectNews(channelId: string): Readable<ProjectNews> {
 
 		const watches = KINDS.map((kind) => watchRoom({ kind, channelId: () => channelId, busy: () => false, look: () => look(kind) }));
 		const stopAuth = onAuthSessionCleared((origin) => { if (origin === server) forget(); });
+		void prepareMoves();
 		for (const kind of KINDS) look(kind).catch(() => { /* The watcher looks again. */ });
 		return () => {
 			stopped = true;

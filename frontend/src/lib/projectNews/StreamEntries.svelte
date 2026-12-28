@@ -3,10 +3,9 @@
 	import StreamCards from '$lib/components/message/StreamCards.svelte';
 	import StreamRow from '$lib/components/message/StreamRow.svelte';
 	import { colorOf, namesIn } from '$lib/components/message/streamPeople';
-	import { guessGalleryMediaKind } from '$lib/galleryFilter';
 	import { _ } from '$lib/i18n';
 	import type { ProjectCardsState } from '$lib/projectCards';
-	import type { NewsPicture, ProjectNews } from './news';
+	import type { ProjectNews } from './news';
 	import Pictures from './Pictures.svelte';
 	import { lastDone, type StreamEntry } from './place';
 	import Written from './Written.svelte';
@@ -34,17 +33,6 @@
 		if (what === 'reply' && post.repliers.length) return { who: [post.repliers[0]], does: $_('project_news.replied') };
 		return { who: [post.authorUserId], does: $_(what === 'edit' ? 'project_news.edited_post' : 'project_news.posted') };
 	}
-	function uploaders(pictures: NewsPicture[]): { who: number[]; rest: string; does: string } {
-		const all = [...new Set(pictures.flatMap((picture) => picture.byUserId ?? []))];
-		const who = all.length > 3 ? all.slice(0, 2) : all;
-		const n = pictures.length;
-		const files = pictures.some((picture) => guessGalleryMediaKind(picture.mime, picture.name) !== 'image');
-		return {
-			who,
-			rest: all.length > 3 ? $_('project_news.others', { values: { n: all.length - 2 } }) : all.length ? '' : $_('project_news.somebody'),
-			does: $_(`project_news.${all.length > 1 ? 'together_' : ''}added_${files ? 'file' : 'picture'}${n === 1 ? '' : 's'}`, { values: { n } })
-		};
-	}
 </script>
 
 {#if hidden}
@@ -54,12 +42,10 @@
 	{#if entry.kind === 'cards'}
 		<StreamCards cards={entry.cards} state={cards} />
 	{:else if entry.kind === 'pictures'}
-		<StreamRow kind="stream-news" at={entry.at} {...uploaders(entry.pictures)} {nameOf} colorOf={$colorOf}>
-			<Pictures pictures={entry.pictures} {channelId} {nameOf} colorOf={$colorOf} />
-		</StreamRow>
+		<Pictures pictures={entry.pictures} at={entry.at} changes={news.changes} {channelId} {nameOf} colorOf={$colorOf} />
 	{:else}
 		<StreamRow kind="stream-news" at={entry.at} {...headline(entry)} {nameOf} colorOf={$colorOf}>
-			<Written {entry} {channelId} {nameOf} colorOf={$colorOf} />
+			<Written {entry} change={news.changes.get(entry.key)} {channelId} {nameOf} colorOf={$colorOf} />
 		</StreamRow>
 	{/if}
 {/each}
