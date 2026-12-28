@@ -21,7 +21,7 @@
 	import AiSettings from './AiSettings.svelte';
 
 	const uid = $props.id();
-	/** While an invite waits for somebody to use it. */
+	/** Members connect, sign in and sign out elsewhere, and nothing tells this page. */
 	const LOOK_AGAIN = 15_000;
 
 	let list = $state.raw<AiList | null>(null);
@@ -32,13 +32,14 @@
 	let note = $state<{ text: string; error: boolean } | null>(null);
 	let news = $state<HTMLElement | null>(null);
 	let epoch = 0;
+	/** Lists that somebody waits for: looking again by itself does not take their place. */
+	let awaited = 0;
 
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
 	const me = $derived($currentUser?.dbUserId ?? null);
 	/** Changes only with the server, the account or its rank, not with every profile update. */
 	const realm = $derived(JSON.stringify([$activeServerUrl, me, isOwner]));
 	const ais = $derived(list?.view === 'ready' ? list.ais : []);
-	const waiting = $derived(ais.some((ai) => aiState(ai) === 'waiting'));
 
 	const deps: BotRoomDeps = {
 		refresh: (server) => ensureFreshAccessToken(server),
@@ -58,9 +59,11 @@
 	async function load(quiet = false): Promise<void> {
 		if (!isOwner) return;
 		const ticket = ++epoch, mine = work();
+		if (!quiet) awaited += 1;
 		await ensureFreshAccessToken(mine.origin).catch(() => undefined);
 		const token = getAuthToken(mine.origin);
 		const found: AiList = token ? await loadAis({ server: mine.origin, token }) : { view: 'error' };
+		if (!quiet) awaited -= 1;
 		if (ticket !== epoch || !mine.isCurrent() || (quiet && found.view !== 'ready')) return;
 		list = found;
 		now = Date.now() / 1000;
@@ -69,8 +72,8 @@
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
 	$effect(() => { if ($aiListNews) untrack(() => void load(true)); });
 	$effect(() => {
-		if (!waiting) return;
-		const timer = setInterval(() => { if (!document.hidden) void load(true); }, LOOK_AGAIN);
+		if (!isOwner) return;
+		const timer = setInterval(() => { if (!document.hidden && !awaited) void load(true); }, LOOK_AGAIN);
 		return () => clearInterval(timer);
 	});
 	onMount(() => onAuthSessionCleared(clear));
@@ -219,7 +222,8 @@
 	strong { display: flex; align-items: baseline; gap: 9px; min-width: 0; color: var(--w-text); font: var(--w-t-label); overflow-wrap: anywhere; }
 	.name small { padding-inline-start: 17px; }
 	.w-dot { flex: none; transform: translateY(-1px); }
-	.row > .ends { display: flex; gap: 2px; }
+	/* As wide with one button as with two, so that the columns stay in line. */
+	.row > .ends { display: flex; justify-content: flex-end; gap: 2px; min-width: 66px; }
 	.ends [aria-expanded='true'] { background: var(--w-raise); color: var(--w-text); }
 	@media (max-width: 860px) {
 		.row { display: flex; flex-wrap: wrap; gap: 0 14px; padding: 12px 0; }

@@ -93,7 +93,7 @@ try {
 		await panel.screenshot({ path: `${shots}/2-rooms.png` });
 		await panel.getByRole('button', { name: 'Create invite' }).click();
 		await panel.getByText('Human spaces were left out.').waitFor();
-		await row.getByText('Nobody signed in yet').waitFor();
+		await row.getByText('Nobody is signed in').waitFor();
 		for (const name of ['Garden club', 'Kitchen table', 'Recipes', 'Cellar']) await panel.getByRole('button', { name: `#${name}: Can post` }).waitFor();
 		await panel.getByRole('button', { name: '#Diary: Off' }).waitFor();
 		await panel.getByRole('button', { name: 'Copy invite' }).click();

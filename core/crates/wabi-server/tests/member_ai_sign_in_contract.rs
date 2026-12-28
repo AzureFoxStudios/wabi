@@ -580,8 +580,8 @@ async fn a_computer_rests_on_an_approval_and_there_is_one_for_each_member() {
     assert_eq!(rows.iter().map(|row| (row["computer"].as_bool().unwrap(), row["keptByMember"].as_u64().unwrap())).collect::<Vec<_>>(), [(false, 1), (true, 1)]);
     // The owner's table tells it apart from the AI.
     let (_, table) = w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await;
-    let shown: Vec<_> = table["ais"].as_array().unwrap().iter().map(|row| (row["botUserId"].as_u64().unwrap(), row["kind"].clone(), row["computer"].as_bool().unwrap())).collect();
-    assert_eq!(shown, [(ai.id, json!("member"), false), (bot.id, json!("member"), true)]);
+    let shown: std::collections::BTreeSet<_> = table["ais"].as_array().unwrap().iter().map(|row| (row["botUserId"].as_u64().unwrap(), row["kind"].as_str().unwrap(), row["computer"].as_bool().unwrap())).collect();
+    assert_eq!(shown, [(ai.id, "member", false), (bot.id, "member", true)].into());
     // Nobody else can sign in to it.
     let web = Web::of(&w);
     let id = one["id"].as_str().unwrap();

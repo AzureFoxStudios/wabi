@@ -44,7 +44,8 @@ these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 - A row says the name, what the AI is (whole server, one Project, a member's own, a program with its own key), how many
   channels it has and how many of them it can only read, who is signed in with which app, and when it was last used. "Nobody
-  signed in yet" means that the invite was made and not used. After a restart of the server "last used" can be up to an hour
+  is signed in" means that the invite was not used yet, or that everybody signed out. The table reads itself again every
+  15 seconds. After a restart of the server "last used" can be up to an hour
   too early, and for a program with a key it is unknown until it calls again.
 - **+ Connect an AI** adds one. **…** opens its settings: its name, what it may do in each channel, who is signed in, and the
   invite. A member's own AI is paused there too.

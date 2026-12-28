@@ -66,7 +66,7 @@ export function readAis(body: unknown): Ai[] | null {
 }
 
 export type AiState = 'on' | 'waiting' | 'paused' | 'stopped' | 'off';
-/** `waiting`: it has an address, and no app is signed in with it. Such a row can change by itself. */
+/** `waiting`: it has an address, and no app is signed in with it. */
 export function aiState(ai: Ai): AiState {
 	if (ai.switchedOff) return 'off';
 	if (ai.keeper && !ai.keeper.inGoodStanding) return 'stopped';

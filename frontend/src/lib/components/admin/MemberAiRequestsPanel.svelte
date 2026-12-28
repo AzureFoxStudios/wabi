@@ -64,6 +64,7 @@
 	async function checkAgain(): Promise<void> {
 		if (reading || saving) return;
 		note = null;
+		aiListNews.update((count) => count + 1);
 		await load();
 		if (list?.view === 'ready') note = { text: $_('member_ai.checked'), error: false };
 	}

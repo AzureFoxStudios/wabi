@@ -69,7 +69,9 @@
 		if (result.kind === 'loaded') access = result.access;
 		else problem = result.reason;
 	}
-	$effect(() => { ai.id; untrack(() => void load()); });
+	/** Only another AI: the table reads its rows again while this is open, and that changes nothing here. */
+	const id = $derived(ai.id);
+	$effect(() => { id; untrack(() => void load()); });
 
 	/** The button that was pressed may be gone: keep the focus where the news is. */
 	async function say(text: string, error = false) {
@@ -158,10 +160,10 @@
 	<section>
 		<h3 class="part" id="{uid}-name">{$_('ai_list.name')}</h3>
 		<form class="line" onsubmit={rename}>
-			<input class="w-field" bind:value={name} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-labelledby="{uid}-name" aria-describedby="{uid}-called" disabled={saving} />
+			<input class="w-field" bind:value={name} maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-labelledby="{uid}-name" aria-describedby={ai.computer ? undefined : `${uid}-called`} disabled={saving} />
 			{#if renamed}<button type="submit" class="w-btn w-btn--primary" disabled={saving}>{$_('ai_list.rename')}</button>{/if}
 		</form>
-		<p id="{uid}-called">{$_('ai_list.name_hint', { values: { name: called || ai.name } })}{#if ai.firstName || renamed}{' '}{$_('ai_list.name_both', { values: { name: ai.firstName ?? ai.name } })}{/if}</p>
+		{#if !ai.computer}<p id="{uid}-called">{$_('ai_list.name_hint', { values: { name: called || ai.name } })}{#if ai.firstName || renamed}{' '}{$_('ai_list.name_both', { values: { name: ai.firstName ?? ai.name } })}{/if}</p>{/if}
 	</section>
 
 	<section>

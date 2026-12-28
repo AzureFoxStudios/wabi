@@ -260,7 +260,10 @@ try {
 	await done(api('/bot/disable', { token: owner.token, body: { botUserId: long } }), 'switched off elsewhere');
 	await ownerPage.evaluate(() => window.dispatchEvent(new Event('focus')));
 	await row('wren_fixture').getByText('Paused by you and by its member').waitFor();
-	await row(LONG).waitFor({ state: 'detached' });
+	// Off, but not retired: it stays, or nobody could finish that.
+	await row(LONG).getByText('Switched off. Press − to finish.').waitFor();
+	assert.equal(await table.getByRole('button', { name: `Settings of ${LONG}` }).count(), 0, 'there is nothing left to set');
+	await app.picture(ownerPage, '9-switched-off-1440');
 	await panel.getByRole('button', { name: 'Check again' }).focus();
 	await ownerPage.keyboard.press('Enter');
 	await panel.getByText('The list is up to date.').waitFor();
@@ -298,6 +301,11 @@ try {
 	await writeFile(file, good);
 	await panel.getByRole('button', { name: 'Check again' }).click();
 	await panel.getByText('No member is waiting for an answer.').waitFor();
+	// Repaired, and back in this window: the one that is off can be finished now.
+	await ownerPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await press(`Retire ${LONG}`, table);
+	await dialog.getByRole('button', { name: 'Retire for good' }).click();
+	await row(LONG).waitFor({ state: 'detached' });
 	const missing = (route) => route.fulfill({ status: 404, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"error":"not_found"}' });
 	await ownerPage.route('**/api/bot/member-ai/requests', missing);
 	await panel.getByRole('button', { name: 'Check again' }).click();

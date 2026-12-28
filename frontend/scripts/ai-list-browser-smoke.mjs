@@ -115,7 +115,7 @@ try {
 	await form.getByRole('alert').filter({ hasText: 'was not accepted' }).waitFor();
 	await form.getByLabel('Your Wabi password').fill(password);
 	await form.getByRole('button', { name: 'Create invite' }).click();
-	await row('claude').getByText('Nobody signed in yet').waitFor();
+	await row('claude').getByText('Nobody is signed in').waitFor();
 	await table.getByText('Human spaces were left out.').waitFor();
 	const bot = (await api('/api/bot/ais', owner.accessToken)).ais[0].botUserId;
 	// The announcement channel is read only until somebody picks it there; the human space is out.
@@ -126,14 +126,14 @@ try {
 	const url = invite.match(/https?:\/\/\S+\/mcp\/\S+/)[0];
 	assert(!invite.includes('wbt_'), 'the invite holds a key');
 	await shot('3-waiting');
-	ok('+ connects an AI with one form; its row is there at once and says that nobody signed in yet');
+	ok('+ connects an AI with one form; its row is there at once and says that nobody is signed in');
 
 	// ---- It turns by itself ----------------------------------------------------------------------
 	const claude = await connect(url, 'neighbour');
 	assert((await claude.tool('list_rooms')).items.length >= 7);
 	await row('claude').getByText('neighbour').first().waitFor({ timeout: 25_000 });
 	await row('claude').getByText('Used this minute').waitFor();
-	assert.equal(await row('claude').getByText('Nobody signed in yet').count(), 0);
+	assert.equal(await row('claude').getByText('Nobody is signed in').count(), 0);
 	ok('the row turns to connected by itself, with who signed in and when it was used');
 
 	// ---- … : what it may do where ------------------------------------------------------------------
@@ -141,6 +141,14 @@ try {
 	await choose('#kitchen', 'Off');
 	await choose('#garden-news', /^Can post/);
 	await choose('#questions', /^Posts on its own/);
+	// The table reads itself again while this is open: nothing that was chosen goes, and nothing is loaded twice.
+	let asked = 0;
+	const count = (request) => { if (request.url().includes('/bot/channel-access')) asked += 1; };
+	page.on('request', count);
+	await page.waitForResponse((response) => response.url().endsWith('/bot/ais'), { timeout: 20_000 });
+	await page.waitForTimeout(300);
+	page.off('request', count);
+	assert.equal(asked, 0, 'the open settings were loaded again');
 	await shot('4-channels');
 	const save = table.getByRole('button', { name: 'Save 4 changes' });
 	await answered(() => save.click(), 'Letting an AI do more needs your password.');
@@ -231,7 +239,7 @@ try {
 	await form.getByLabel('Name').fill('herald');
 	await form.getByLabel('Your Wabi password').fill(password);
 	await form.getByRole('button', { name: 'Create invite' }).click();
-	await row('herald').getByText('Nobody signed in yet').waitFor();
+	await row('herald').getByText('Nobody is signed in').waitFor();
 	const again = (await api('/api/bot/ais', owner.accessToken)).ais;
 	assert.deepEqual(again.map((ai) => [ai.name, ai.botUserId]), [['herald', bot]]);
 	ok('connected again under its name, it is the same account');
