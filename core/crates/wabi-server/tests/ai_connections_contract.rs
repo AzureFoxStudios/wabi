@@ -317,8 +317,23 @@ async fn a_member_presses_allow_and_the_app_works_as_the_bot() {
     let edited = w.tool(&id, access, "update_wiki", json!({"pageId": page["pageId"], "expectedUpdatedAtMicros": page["updatedAtMicros"], "body": "Clay and sand"})).await;
     assert_eq!(edited["title"], "Soil");
     assert_eq!(w.tool(&id, access, "read_wiki", json!({"pageId": page["pageId"]})).await["body"], "Clay and sand");
+    let matches = w.tool(&id, access, "list_wiki", json!({"query":"SAND soil"})).await;
+    assert_eq!(matches["items"][0]["excerpt"], "Clay and sand");
+    assert_eq!(matches["items"][0]["pageId"], page["pageId"]);
+    assert!(matches["items"][0].get("body").is_none());
+    let history = w.tool(&id, access, "read_wiki", json!({"pageId": page["pageId"], "view":"history"})).await;
+    assert_eq!(history["items"][0]["replacedByUserId"], made_by);
+    let before = w.tool(&id, access, "read_wiki", json!({"pageId":page["pageId"],"revisionId":history["items"][0]["revisionId"]})).await;
+    assert_eq!(before["body"], "Clay");
+    assert!(before.get("updatedAtMicros").is_none());
+    let links = w.tool(&id, access, "read_wiki", json!({"pageId":page["pageId"],"view":"sources"})).await;
+    assert_eq!(links["total"], 0);
     let brief = w.tool(&id, access, "project_brief", json!({})).await;
     assert_eq!((&brief["project"], &brief["wiki"]["total"]), (&json!("Garden club"), &json!(1)));
+    let child = w.tool(&id, access, "create_wiki", json!({"title":"Sand", "body":"Grit", "parentPageId":page["pageId"]})).await;
+    let moved = w.tool(&id, access, "update_wiki", json!({"pageId": child["pageId"], "expectedUpdatedAtMicros":child["updatedAtMicros"], "parentPageId":""})).await;
+    let after = w.tool(&id, access, "read_wiki", json!({"pageId":moved["pageId"]})).await;
+    assert_eq!((&after["body"], &after["parentPageId"]), (&json!("Grit"), &json!("")));
     for (name, args) in [("project_brief", json!({"x": 1})), ("read_card", json!({"taskId": "../x"})), ("nope", json!({}))] {
         assert_eq!(w.rpc(&id, access, "tools/call", json!({"name": name, "arguments": args})).await.1["result"]["isError"], true, "{name}");
     }

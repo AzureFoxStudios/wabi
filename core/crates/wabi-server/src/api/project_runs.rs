@@ -1111,26 +1111,30 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
             };
             Ok(task_json(task, true))
         }
+        "list_pages" if a.get("query").is_some() => {
+            super::wiki_lookup::lookup(state, auth.user_id, channel, super::wiki_lookup::arguments(a)?).await
+        }
         "list_pages" => Ok(
-            json!({"pages": state.wdb.list_wiki_pages(channel).await?.into_iter().filter(|p| !p.is_deleted).take(100).map(|p| json!({"pageId": p.page_id, "title": p.title, "updatedAtMicros": p.updated_at_micros})).collect::<Vec<_>>() }),
+            json!({"pages": state.wdb.list_wiki_pages(channel).await?.into_iter().filter(|p| !p.is_deleted).take(100).map(|p| json!({"pageId": p.page_id, "title": p.title, "parentPageId": p.parent_page_id, "authorUserId": p.author_user_id, "updatedAtMicros": p.updated_at_micros})).collect::<Vec<_>>() }),
         ),
         "read_page" => {
-            let mut page = state
-                .wdb
-                .get_wiki_page(channel, string(a, "pageId")?)
-                .await?
-                .filter(|p| !p.is_deleted)
-                .ok_or_else(|| AppError::NotFound("Page not found".into()))?;
-            let truncated = page.body.len() > 24000;
-            if truncated {
-                let mut end = 24000;
-                while !page.body.is_char_boundary(end) {
+            string(a, "pageId")?;
+            let mut value = super::wiki_lookup::lookup(
+                state, auth.user_id, channel, super::wiki_lookup::arguments(a)?,
+            ).await?;
+            // Worker replies are checkpointed. Keep the existing 24 KB body
+            // limit, but continue in the same UTF-16 units as the wiki tools.
+            if let Some(body) = value["body"].as_str().filter(|body| body.len() > 24_000) {
+                let mut end = 24_000;
+                while !body.is_char_boundary(end) {
                     end -= 1;
                 }
-                page.body.truncate(end);
+                let part = &body[..end];
+                let next = value["offset"].as_u64().unwrap_or(0) + part.encode_utf16().count() as u64;
+                value["body"] = json!(part);
+                value["nextOffset"] = json!(next);
             }
-            let mut value = json!(page);
-            value["truncated"] = json!(truncated);
+            value["truncated"] = json!(!value["nextOffset"].is_null() || a["offset"].as_u64().unwrap_or(0) > 0);
             Ok(value)
         }
         "create_page" | "update_page" => {
@@ -1140,9 +1144,19 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
                 return Err(AppError::BadRequest("Invalid wiki title or body".into()));
             }
             let id = if p.tool == "create_page" {
+                let parent = match a.get("parentPageId") {
+                    Some(_) => {
+                        let id = string(a, "parentPageId")?;
+                        if !state.wdb.get_wiki_page(channel, id).await?.is_some_and(|page| !page.is_deleted) {
+                            return Err(AppError::NotFound("Parent page not found".into()));
+                        }
+                        id
+                    }
+                    None => "",
+                };
                 state
                     .wdb
-                    .create_wiki_page(channel, title, body, auth.user_id as u64, "", "", 0)
+                    .create_wiki_page(channel, title, body, auth.user_id as u64, parent, "", 0)
                     .await?
             } else {
                 let id = string(a, "pageId")?;
@@ -1161,12 +1175,15 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
                         title,
                         body,
                         auth.user_id as u64,
-                        None,
+                        a.get("parentPageId").and_then(Value::as_str),
                         None,
                         None,
                     )
                     .await
                     .map_err(|e| match e {
+                        crate::adapter::wiki_checks::WikiWriteError::InvalidParent => AppError::BadRequest(
+                            "Choose a parent outside this page’s own branch.".into(),
+                        ),
                         crate::adapter::wiki_checks::WikiWriteError::Storage(e) => AppError::Wdb(e),
                         crate::adapter::wiki_checks::WikiWriteError::Conflict => conflict(),
                         _ => AppError::NotFound("Page not found".into()),

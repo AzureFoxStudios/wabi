@@ -15,6 +15,7 @@
 	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
 	import { startMessageLinks } from '$lib/messageLinks';
+	import { peekPendingNav } from '$lib/pendingNav';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
@@ -890,13 +891,18 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const server = getServerUrl();
 		const token = getAuthToken(server);
 		if (!token) return;
+		// A room may have loaded before the shell installed its navigation listener.
+		const linkedPage = peekPendingNav()?.kind === 'wiki_page';
+		if (linkedPage) {
+			activeView = 'chat';
+			selectWorkspaceView('messages');
+		}
 		const entryView = activeView;
-		// A link to a document or a presentation says where to go; Welcome waits for the next visit.
-		const openedByLink = /[?&](workspaceArtifact|workspaceSession)=/.test(location.search);
+		const openedByLink = linkedPage || /[?&](workspaceArtifact|workspaceSession)=/.test(location.search);
 		// Somebody who clicked or typed before the answer came is already doing something: do not
 		// take the screen away. The Welcome page is offered again on their next visit.
 		let busy = false;
-		const inputs = ['pointerdown', 'keydown'] as const;
+		const inputs = ['pointerdown', 'keydown', 'wabi:navigate'] as const;
 		const noticeInput = () => { busy = true; };
 		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
 		inputs.forEach(name => window.addEventListener(name, noticeInput, true));

@@ -34,7 +34,7 @@ try {
 	assert.ok(ready, 'isolated backend ready');
 	const registration = await fetch(`${backend}/api/auth/register`, {
 		method: 'POST', headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username: 'wiki_fixture', password: 'Local-mobile-fixture-9825!' })
+		body: JSON.stringify({ username: 'Lena', password: 'Local-mobile-fixture-9825!' })
 	});
 	assert.equal(registration.status, 200);
 	const account = await registration.json();
@@ -60,6 +60,12 @@ try {
 	await page.goto(origin, { waitUntil: 'networkidle' });
 
     await waitForAppShell(page);
+    if (process.argv.includes('--evidence')) {
+        const { checkWikiEvidence } = await import('./wiki-evidence-browser-check.mjs');
+        await checkWikiEvidence({ page, backend, account, scratch, origin });
+        assert.deepEqual(errors, []);
+        console.log('PASS Wiki search, attribution, sources, editing and small screens', scratch);
+    } else {
     const created = await fetch(`${backend}/api/channels`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account.accessToken}` },
         body: JSON.stringify({ name: 'wiki_journey', channel_type: 'wiki' })
@@ -298,7 +304,11 @@ try {
     }, channel.id);
     assert.deepEqual(errors, []);
     console.log(`PASS Wiki editing, independent stores/revisions, delayed responses and logout; evidence ${scratch}`);
-
+    }
+} catch (error) {
+    console.error('Browser fixture', scratch);
+    await page?.screenshot({path: scratch + '/failed.png'}).catch(() => {});
+    throw error;
 } finally {
     await browser?.close(); await vite?.close(); server.kill('SIGTERM');
     await new Promise(resolve => { if (server.exitCode !== null) resolve(); else { server.once('exit', resolve); setTimeout(resolve, 5000); } });
