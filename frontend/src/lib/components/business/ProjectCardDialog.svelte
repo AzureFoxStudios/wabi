@@ -18,6 +18,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
+	import CardWaits from './CardWaits.svelte';
 
 	interface Props {
 		/** The card being edited (its newest revision), or null for a new one. */
@@ -237,6 +238,8 @@
 				</div>
 			{/if}
 		</div>
+
+		<CardWaits taskId={card?.taskId} {cards} bind:waits={draft.waitsOnTaskIds} {stateName} />
 
 		<div class="package">
 			<div class="work">

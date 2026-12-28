@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use wabidb::domain::ChannelKind;
 use wabidb::engine::wabi_store::WabiStore;
+use wabidb::projections::project_tasks::ProjectTaskRecord;
 
 use crate::adapter::project_tasks::{
     EstimateChange, FieldChange, ProjectTaskFields, ProjectTaskWriteError,
@@ -20,6 +21,10 @@ use crate::state::AppState;
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .merge(super::project_runs::routes())
+        .merge(super::project_decisions::routes())
+        .merge(super::project_reviews::routes())
+        .merge(super::project_workroom::routes())
+        .merge(super::project_briefing::routes())
         .route(
             "/{channel_id}/tasks",
             axum::routing::get(list_tasks).post(create_task),
@@ -150,11 +155,18 @@ pub(crate) fn validate(fields: &mut ProjectTaskFields) -> Result<()> {
     {
         return Err(AppError::BadRequest("Too many linked cards".into()));
     }
+    if let Some(waits) = &mut fields.waits_on_task_ids {
+        let mut seen = std::collections::HashSet::new();
+        waits.retain(|id| seen.insert(id.clone()));
+        if waits.len() > 100 {
+            return Err(AppError::BadRequest("A card can wait for at most 100 others".into()));
+        }
+    }
     Ok(())
 }
 
 pub(crate) fn task_json(
-    task: wabidb::projections::project_tasks::ProjectTaskRecord,
+    task: ProjectTaskRecord,
     bot: bool,
 ) -> Value {
     let mut value = json!(task);
@@ -165,6 +177,13 @@ pub(crate) fn task_json(
             .remove("humanEstimateMinutes");
     }
     value
+}
+/// `task_json` with what the card waits for now and which open cards wait for it.
+fn card_json(state: &AppState, task: ProjectTaskRecord, bot: bool) -> Result<Value> {
+    let all = state.wdb.list_project_tasks(&task.channel_id)?;
+    let mut value = task_json(task.clone(), bot);
+    super::project_briefing::Links::of(&all).add_to(&mut value, &task);
+    Ok(value)
 }
 pub(crate) fn estimate_guard(auth: &AuthUser, fields: &ProjectTaskFields) -> Result<()> {
     if auth.is_bot && fields.human_estimate_minutes != EstimateChange::Keep {
@@ -218,11 +237,26 @@ pub(crate) async fn validate_assignee(
 pub(super) const DECISION_OF_PEOPLE: &str = "An AI account can raise a decision on a card but cannot change or clear one. A person does that.";
 pub(super) const CARD_OF_ANOTHER: &str = "This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.";
 pub(super) const CLOSING_OF_PEOPLE: &str = "This card is held by someone else or waits for a decision. An AI account cannot finish, scrap or archive it. A person does that.";
+pub(super) const ORDER_OF_PEOPLE: &str = "An AI account can add a card to wait for but cannot take one off. A person does that.";
+const WAITS_FIRST: &str = "This card waits for others that are not finished. An AI account cannot start it before they are. Still open:";
+
+/// An AI does not begin what waits for other work. People can: they may know better.
+pub(super) fn require_unblocked_for_bot(state: &AppState, task: &ProjectTaskRecord) -> Result<()> {
+    if task.waits_on_task_ids.is_empty() {
+        return Ok(());
+    }
+    let all = state.wdb.list_project_tasks(&task.channel_id)?;
+    let open = super::project_briefing::Links::of(&all).still_waiting_on(task).iter().take(5).map(|other| format!("{} ({})", other.task_id, other.status)).collect::<Vec<_>>();
+    if open.is_empty() {
+        return Ok(());
+    }
+    Err(AppError::Forbidden(format!("{WAITS_FIRST} {}", open.join(", "))))
+}
 
 /// People decide, and a card belongs to whoever holds it. An AI account may ask
 /// for a decision on a card that has none, and let go of a card it holds itself.
 pub(crate) fn bot_card_guard(
-    existing: &wabidb::projections::project_tasks::ProjectTaskRecord,
+    existing: &ProjectTaskRecord,
     fields: &ProjectTaskFields,
     bot: u64,
 ) -> Result<()> {
@@ -231,6 +265,11 @@ pub(crate) fn bot_card_guard(
             return Err(AppError::Forbidden(
                 DECISION_OF_PEOPLE.into(),
             ));
+        }
+    }
+    if let Some(waits) = &fields.waits_on_task_ids {
+        if existing.waits_on_task_ids.iter().any(|id| !waits.contains(id)) {
+            return Err(AppError::Forbidden(ORDER_OF_PEOPLE.into()));
         }
     }
     let of_another = existing.assignee_user_id.is_some_and(|holder| holder != bot);
@@ -260,7 +299,11 @@ pub(crate) fn require_card_left_to_people(
     if existing.revision != expected_revision {
         return Err(write_error(ProjectTaskWriteError::Conflict));
     }
-    bot_card_guard(&existing, fields, bot)
+    bot_card_guard(&existing, fields, bot)?;
+    if fields.status == "in_progress" && existing.status != "in_progress" {
+        require_unblocked_for_bot(state, &existing)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
@@ -272,6 +315,7 @@ pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
         ProjectTaskWriteError::Conflict => {
             AppError::Conflict("Task changed; reload before editing".into())
         }
+        ProjectTaskWriteError::Waits(why) => AppError::BadRequest(why.into()),
     }
 }
 
@@ -285,11 +329,16 @@ pub(super) async fn list_tasks(
     crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     require_project(&state, &channel_id).await?;
     let tasks = state.wdb.list_project_tasks(&channel_id)?;
+    let links = super::project_briefing::Links::of(&tasks);
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(&state, auth.user_id, tasks.iter().filter_map(|task| task.assignee_user_id).map(|id| id as i64)).await;
     }
     Ok(Json(
-        json!({ "tasks": tasks.into_iter().map(|v| task_json(v, auth.is_bot)).collect::<Vec<_>>() }),
+        json!({ "tasks": tasks.iter().map(|task| {
+            let mut value = task_json(task.clone(), auth.is_bot);
+            links.add_to(&mut value, task);
+            value
+        }).collect::<Vec<_>>() }),
     ))
 }
 
@@ -341,7 +390,7 @@ pub(super) async fn get_task(
         .wdb
         .get_project_task(&channel_id, &task_id)?
         .ok_or_else(|| AppError::NotFound("Task not found in this project".into()))?;
-    Ok(Json(task_json(task, auth.is_bot)))
+    Ok(Json(card_json(&state, task, auth.is_bot)?))
 }
 
 #[derive(Deserialize)]
@@ -376,7 +425,7 @@ pub(super) async fn create_task(
             .create_project_task(&channel_id, &task_id, payload.fields, auth.user_id as u64)
             .await
             .map_err(write_error)?;
-        Ok(Json(task_json(task, auth.is_bot)))
+        Ok(Json(card_json(&state, task, auth.is_bot)?))
     }).await
 }
 
@@ -418,7 +467,7 @@ pub(super) async fn update_task(
             )
             .await
             .map_err(write_error)?;
-        Ok(Json(task_json(task, auth.is_bot)))
+        Ok(Json(card_json(&state, task, auth.is_bot)?))
     }).await
 }
 
@@ -440,10 +489,8 @@ pub(super) async fn claim_task(
         crate::channel_access::require_participation(&state, auth.user_id, &channel).await?;
         require_project(&state, &channel).await?;
         admit_write(&state, &auth, &channel).await?;
-        Ok(Json(task_json(
-            claim_task_internal(&state, &auth, &channel, &id, p.expected_revision).await?,
-            auth.is_bot,
-        )))
+        let task = claim_task_internal(&state, &auth, &channel, &id, p.expected_revision).await?;
+        Ok(Json(card_json(&state, task, auth.is_bot)?))
     }).await
 }
 pub(crate) async fn claim_task_internal(
@@ -452,7 +499,7 @@ pub(crate) async fn claim_task_internal(
     channel: &str,
     id: &str,
     expected: u64,
-) -> Result<wabidb::projections::project_tasks::ProjectTaskRecord> {
+) -> Result<ProjectTaskRecord> {
     let task = state
         .wdb
         .get_project_task(channel, id)?
@@ -479,6 +526,9 @@ pub(crate) async fn claim_task_internal(
     if task.assignee_user_id == Some(auth.user_id as u64) && task.status == "in_progress" {
         return Ok(task);
     }
+    if auth.is_bot {
+        require_unblocked_for_bot(state, &task)?;
+    }
     let fields = ProjectTaskFields {
         title: task.title,
         description: task.description,
@@ -492,6 +542,7 @@ pub(crate) async fn claim_task_internal(
         human_estimate_minutes: EstimateChange::Keep,
         blocked_reason: FieldChange::Keep,
         decision: FieldChange::Keep,
+        waits_on_task_ids: None,
     };
     state
         .wdb

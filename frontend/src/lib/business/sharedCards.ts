@@ -30,6 +30,11 @@ export type ProjectCard = {
 	isArchived: boolean;
 	blockedReason?: string | null;
 	decision?: CardDecision | null;
+	/** Cards that have to be finished before this one. An older server sends none of these three. */
+	waitsOnTaskIds?: string[];
+	/** Those of them that are still open, and the open cards that wait for this one: worked out by the server. */
+	stillWaitingOn?: string[];
+	waitedForBy?: string[];
 };
 
 export type ProjectMember = { id: number; name: string; isBot: boolean };
@@ -51,6 +56,7 @@ export interface CardDraft {
 	checklist: ChecklistItem[];
 	notes: string;
 	relatedTaskIds: string[];
+	waitsOnTaskIds: string[];
 }
 
 /** The day the board names on the card. The UTC day would be the day before at UTC+13, so every save there would move the date. */
@@ -82,7 +88,8 @@ export function cardDraft(card: ProjectCard | null, status: TodoStatus = 'todo')
 		decisionDeadline: dayInput(card?.decision?.deadlineMillis),
 		checklist: (card?.checklist ?? []).map((item) => ({ ...item })),
 		notes: card?.notes ?? '',
-		relatedTaskIds: [...(card?.relatedTaskIds ?? [])]
+		relatedTaskIds: [...(card?.relatedTaskIds ?? [])],
+		waitsOnTaskIds: [...(card?.waitsOnTaskIds ?? [])]
 	};
 }
 
@@ -99,6 +106,7 @@ export function cardFields(draft: CardDraft, status: TodoStatus = draft.status, 
 		notes: draft.notes,
 		checklist: draft.checklist,
 		relatedTaskIds: draft.relatedTaskIds,
+		waitsOnTaskIds: draft.waitsOnTaskIds,
 		humanEstimateMinutes: draft.estimateHours == null ? null : Math.round(draft.estimateHours * 60),
 		blockedReason: draft.blockedReason.trim() || null,
 		decision:

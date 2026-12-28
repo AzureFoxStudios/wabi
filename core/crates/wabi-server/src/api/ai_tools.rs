@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{ai_connect::Member, ai_dispatch, ai_gallery, ai_notifications, ai_private_chat, bots, forum, messages, project_tasks, wiki};
+use super::{ai_connect::Member, ai_dispatch, ai_gallery, ai_notifications, ai_private_chat, ai_workflow, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -43,7 +43,10 @@ const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const LONG_TEXT: usize = 4_000;
 
 fn tools(reach: &Reach) -> Vec<Value> {
-    let tools: Vec<Value> = serde_json::from_str(TOOLS).expect("bundled tool list");
+    let mut tools: Vec<Value> = serde_json::from_str(TOOLS).expect("bundled tool list");
+    // Not in the helper yet.
+    let workflow: Vec<Value> = serde_json::from_str(ai_workflow::TOOLS).expect("bundled workflow tools");
+    tools.extend(workflow);
     if matches!(reach, Reach::Project(_)) {
         return tools;
     }
@@ -91,8 +94,8 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "wabi", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": match connection.reach {
-                    Reach::Project(_) => INSTRUCTIONS.to_owned(),
-                    Reach::WholeServer | Reach::OwnAi => format!("{}\n\n{PRIVATE_CHAT_INSTRUCTIONS}\n\n{}", ROOMS_INSTRUCTIONS.trim_end(), ai_dispatch::INSTRUCTIONS),
+                    Reach::Project(_) => format!("{}\n\n{}", INSTRUCTIONS.trim_end(), ai_workflow::INSTRUCTIONS),
+                    Reach::WholeServer | Reach::OwnAi => format!("{}\n\n{}\n\n{PRIVATE_CHAT_INSTRUCTIONS}\n\n{}", ROOMS_INSTRUCTIONS.trim_end(), ai_workflow::INSTRUCTIONS, ai_dispatch::INSTRUCTIONS),
                 },
             })
         }
@@ -197,7 +200,13 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
         run(state, bot, member, &tools, channel, name, args).await
     };
     if matches!(connection.reach, Reach::Project(_)) {
-        return done.map_err(words);
+        // This kind of connection was given the cards and the wiki, not the forum.
+        return done.map_err(words).map(|mut out| {
+            if name == "catch_up" {
+                out.as_object_mut().map(|parts| parts.remove("threads"));
+            }
+            out
+        });
     }
     let mut out = done.map_err(|error| match error {
         AppError::BadRequest(why) if why == project_tasks::NOT_A_PROJECT => CARD_ROOMS.into(),
@@ -286,7 +295,7 @@ async fn page(state: &Arc<AppState>, bot: &AuthUser, channel: &str, id: &str) ->
     Ok(wiki::get_page(State(state.clone()), Path((channel.into(), id.into()))).await?.0)
 }
 
-fn body<T: serde::de::DeserializeOwned>(value: Value) -> Result<Json<T>> {
+pub(super) fn body<T: serde::de::DeserializeOwned>(value: Value) -> Result<Json<T>> {
     serde_json::from_value(value).map(Json).map_err(|_| AppError::BadRequest("Invalid tool arguments".into()))
 }
 
@@ -341,6 +350,7 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value
             }
             project_tasks::update_task(State(state), bot, this("taskId"), body(card)?).await?.0
         }
+        name if ai_workflow::handles(name) => ai_workflow::call(state, bot, channel, name, &args).await?,
         "list_wiki" if args.get("query").is_none() => {
             let rows = pages(&state, &bot, channel).await?;
             slice(rows.iter().map(|page| pick(page, &["pageId", "title", "parentPageId", "authorUserId", "createdAtMicros", "updatedAtMicros"])).collect(), &args)
@@ -441,7 +451,7 @@ async fn state_channel_name(state: &AppState, channel: &str) -> Result<String> {
     Ok(state.wdb.get_channel(channel).await?.map(|c| c.name).unwrap_or_default())
 }
 
-fn pick(value: &Value, keys: &[&str]) -> Value {
+pub(super) fn pick(value: &Value, keys: &[&str]) -> Value {
     let mut out = json!({});
     for key in keys {
         if let Some(found) = value.get(key) {
@@ -461,7 +471,7 @@ fn page_line(page: &Value) -> Value {
 }
 
 /// A part of a text, counted as the tool schemas count: in UTF-16 units.
-fn excerpt(text: &str, offset: usize, length: usize) -> String {
+pub(super) fn excerpt(text: &str, offset: usize, length: usize) -> String {
     String::from_utf16_lossy(&text.encode_utf16().skip(offset).take(length).collect::<Vec<_>>())
 }
 
@@ -605,18 +615,18 @@ mod tests {
     fn only_a_connection_for_the_whole_server_has_room_tools() {
         let names = |reach| tools(&reach).iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         let project = names(Reach::Project("ch_1".into()));
-        assert_eq!(project.len(), 10);
+        assert_eq!(project.len(), 22);
         assert!(tools(&Reach::Project("ch_1".into())).iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_null()));
         let whole = names(Reach::WholeServer);
         assert_eq!(whole[0], "list_rooms");
-        assert_eq!(whole[1..11], project);
-        assert_eq!(whole[11..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "message_my_person", "read_my_private_chat",
+        assert_eq!(whole[1..23], project);
+        assert_eq!(whole[23..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "message_my_person", "read_my_private_chat",
             "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request",
             "read_my_person_notifications", "change_my_person_notifications"]);
         // Whose notifications these are follows from the sign-in.
-        assert!(tools(&Reach::WholeServer)[28..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[40..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
         // The private chat is the member's own: nothing to choose.
-        assert!(tools(&Reach::WholeServer)[21..23].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
-        assert!(tools(&Reach::WholeServer)[1..21].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        assert!(tools(&Reach::WholeServer)[33..35].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[1..33].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
     }
 }

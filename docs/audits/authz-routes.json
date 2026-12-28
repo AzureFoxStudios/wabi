@@ -2083,6 +2083,48 @@
   },
   {
    "method": "GET",
+   "path": "/projects/{channel_id}/briefing",
+   "handler": "briefing",
+   "source": "core/crates/wabi-server/src/api/project_briefing.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/decisions",
+   "handler": "list_decisions",
+   "source": "core/crates/wabi-server/src/api/project_decisions.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/decisions",
+   "handler": "create_decision",
+   "source": "core/crates/wabi-server/src/api/project_decisions.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/decisions/{decision_id}/review",
+   "handler": "review_decision",
+   "source": "core/crates/wabi-server/src/api/project_decisions.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/handovers",
+   "handler": "offer",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/handovers/{handover_id}/answer",
+   "handler": "answer",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/projects/{channel_id}/history",
    "handler": "history",
    "source": "core/crates/wabi-server/src/api/project_tasks.rs",
@@ -2093,6 +2135,41 @@
    "path": "/projects/{channel_id}/members",
    "handler": "list_members",
    "source": "core/crates/wabi-server/src/api/project_tasks.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/reviews",
+   "handler": "list_reviews",
+   "source": "core/crates/wabi-server/src/api/project_reviews.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/reviews",
+   "handler": "ask_review",
+   "source": "core/crates/wabi-server/src/api/project_reviews.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/projects/{channel_id}/reviews/{review_id}",
+   "handler": "renew_review",
+   "source": "core/crates/wabi-server/src/api/project_reviews.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/reviews/{review_id}/verdicts",
+   "handler": "judge_review",
+   "source": "core/crates/wabi-server/src/api/project_reviews.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/reviews/{review_id}/withdraw",
+   "handler": "withdraw_review",
+   "source": "core/crates/wabi-server/src/api/project_reviews.rs",
    "gate": null
   },
   {
@@ -2191,6 +2268,27 @@
    "path": "/projects/{channel_id}/workers/{worker_id}/heartbeat",
    "handler": "worker_heartbeat",
    "source": "core/crates/wabi-server/src/api/project_runs.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/projects/{channel_id}/workroom",
+   "handler": "workroom",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/projects/{channel_id}/workroom/me",
+   "handler": "check_out",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/projects/{channel_id}/workroom/me",
+   "handler": "check_in",
+   "source": "core/crates/wabi-server/src/api/project_workroom.rs",
    "gate": null
   },
   {

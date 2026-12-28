@@ -23,6 +23,9 @@
 	import ProjectMap from './ProjectMap.svelte';
 
 	export let channelId: string;
+	/** A card another page of the project asked for: it opens once the board is there. */
+	export let openTaskId: string | null = null;
+	export let onOpened: () => void = () => {};
 
 	const columns: KanbanColumn[] = [
 		{ id: 'ideas', label: $_('insights.status_ideas'), color: '#8b5cf6', visible: true },
@@ -207,6 +210,7 @@
 		modalOpen = true;
 		error = '';
 	}
+	$: if (openTaskId && shown && !modalOpen) { handleCardClick({ id: openTaskId }); onOpened(); }
 	function closeCard(): void { modalOpen = false; error = ''; }
 	async function write(task: ProjectCard | null, body: Record<string, unknown>): Promise<boolean> {
 		const owner = tracker;
