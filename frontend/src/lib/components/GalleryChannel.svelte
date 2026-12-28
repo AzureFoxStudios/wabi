@@ -2,7 +2,7 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { currentChannel, currentUser, channels, serverMembers, users } from '$lib/socket';
 	import {
@@ -214,7 +214,12 @@
 
 	$: if (preview && previewWorkId && allItems.length) {
 		const idx = allItems.findIndex(item => item.id === previewWorkId);
-		if (idx >= 0) openLightbox(idx, allItems);
+		if (idx >= 0) openOnceDrawn(idx);
+	}
+	/** Opened inside the pass that brings the works, the viewer would come up without any of them. */
+	function openOnceDrawn(index: number) {
+		const items = allItems;
+		void tick().then(() => openLightbox(index, items));
 	}
 
 	// C2: deep-link handoff after items load — peek first, take only on hit
@@ -227,7 +232,7 @@
 			const idx = allItems.findIndex((item) => item.id === pending.workId);
 			if (idx >= 0) {
 				takePendingNav('gallery_work', effectiveChannel);
-				openLightbox(idx, allItems);
+				openOnceDrawn(idx);
 			}
 		}
 	}
