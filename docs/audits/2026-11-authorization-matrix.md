@@ -167,15 +167,15 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/field.rs:247` | API | `/field` | `/sessions/{session_id}/end` | POST | `end_session` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/file_offers.rs:148` | API | `/file-offers` | `/me` | GET/PUT | `read, change` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/following.rs:24` | API | `/following` | `/poll` | POST | `poll` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/forum.rs:70` | API | `/forum` | `/{channel_id}/threads` | GET/POST | `list_threads, create_thread` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/forum.rs:74` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts` | GET/POST | `list_posts, create_post` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/forum.rs:78` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}` | PUT/DELETE | `update_post, delete_post` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:82` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/vote` | POST | `vote_post` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:86` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | POST | `mark_solution` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:90` | API | `/forum` | `/{channel_id}/extras` | GET | `super::forum_extras::read` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/forum.rs:91` | API | `/forum` | `/{channel_id}/labels` | PUT | `super::forum_extras::set_labels` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:92` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/award` | POST | `super::forum_extras::give` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:96` | API | `/forum` | `/{channel_id}/awards/{award_id}` | DELETE | `super::forum_extras::take_off` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:69` | API | `/forum` | `/{channel_id}/threads` | GET/POST | `list_threads, create_thread` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/forum.rs:73` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts` | GET/POST | `list_posts, create_post` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/forum.rs:77` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}` | PUT/DELETE | `update_post, delete_post` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:81` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/vote` | POST | `vote_post` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:85` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | POST | `mark_solution` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:89` | API | `/forum` | `/{channel_id}/extras` | GET | `super::forum_extras::read` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/forum.rs:90` | API | `/forum` | `/{channel_id}/labels` | PUT | `super::forum_extras::set_labels` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:91` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/award` | POST | `super::forum_extras::give` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:95` | API | `/forum` | `/{channel_id}/awards/{award_id}` | DELETE | `super::forum_extras::take_off` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/friends.rs:24` | API | `/friends` | `/` | GET | `list` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/friends.rs:25` | API | `/friends` | `/requests` | POST | `request` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/friends.rs:26` | API | `/friends` | `/requests/{id}/accept` | POST | `accept` | AuthUser bearer, membership gate, gate |
