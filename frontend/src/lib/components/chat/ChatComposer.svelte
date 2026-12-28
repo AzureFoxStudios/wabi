@@ -46,6 +46,7 @@ import type { MediaAlbum } from '$lib/api';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { mayGetSmallCopy } from './smallCopy';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
@@ -60,7 +61,7 @@ import type { MediaAlbum } from '$lib/api';
 	import type { MenuEntry } from '../context-menu/ContextMenu.svelte';
 	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
-	import { isPrivateConversationType, type PrivacyPolicy } from '$lib/privacy/privacyState';
+	import { isPrivateConversationType, privacyStateFor, type PrivacyPolicy } from '$lib/privacy/privacyState';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
@@ -275,6 +276,8 @@ import type { MediaAlbum } from '$lib/api';
 		roomStatusWatch?.refresh();
 	}
 	const privacyInput = $derived(composerPrivacyInput({ channelType: roomType, encryptSend, hostStatus: e2eeStatus, ownStatus, hostGaveStatus }));
+	// Previews tell the server operator something about photos in an encrypted conversation: said before they are sent.
+	const photoPreviewNotice = $derived(privacyStateFor(privacyInput) === 'experimental-encryption' && selectedFiles.some(mayGetSmallCopy));
 	// A DM or group in the channel stream: on desktop the masthead's seal chip already says how
 	// long it is kept (ChatHeader), so the colophon does not say it again.
 	const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);
@@ -942,6 +945,7 @@ import type { MediaAlbum } from '$lib/api';
 		{#if showEmojiSuggestions}<EmojiSuggestions suggestions={emojiSuggestions} selectedIndex={emojiSuggestionSelectedIndex} onApply={applyEmojiSuggestion} />{/if}
 		<EditReplyStatus {editingMessage} {replyingTo} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
 		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
+		{#if photoPreviewNotice && !isUploading}<p class="composer__notice" data-photo-preview-notice><Icon name="info" size={14} /><span>{$_('chat.compose.photo_preview_notice')}</span></p>{/if}
 		{#if isUploading}
 			<!-- The words are announced once when the upload starts; the percentage is a progressbar
 			     value assistive tech can read on demand, never a live region that speaks every tick. -->

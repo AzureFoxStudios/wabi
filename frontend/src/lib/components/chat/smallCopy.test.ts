@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 
 let encrypts = true;
 const sealing: File[] = [];
@@ -11,7 +12,7 @@ mock.module('$lib/e2ee', () => ({
 mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token' }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }));
 mock.module('$lib/fileLinks/uploadLinks', () => ({ uploadNameOf: (path: string) => path.replace('/uploads/', '') }));
-const { addSmallCopy, makeSmallCopy, moves, smallSize } = await import('./smallCopy');
+const { addSmallCopy, makeSmallCopy, mayGetSmallCopy, moves, smallSize } = await import('./smallCopy');
 
 const asked: { url: string; body: string; token: string }[] = [];
 let status = 200;
@@ -79,4 +80,19 @@ test('a moving picture is told from a still one', () => {
 	expect(moves(bytes(size, 'ftypavis'))).toBe(true);
 	expect(moves(bytes(size, 'ftypavif'))).toBe(false);
 	expect(moves(new Uint8Array([0xff, 0xd8, 0xff]))).toBe(false);
+});
+
+test('the composer says what previews tell the server for exactly the files that may get one', () => {
+	const large = 200 * 1024;
+	expect(mayGetSmallCopy({ type: 'image/jpeg', size: large })).toBe(true);
+	expect(mayGetSmallCopy({ type: 'image/PNG', size: large })).toBe(true);
+	expect(mayGetSmallCopy({ type: 'image/jpeg', size: 1024 })).toBe(false);
+	expect(mayGetSmallCopy({ type: 'image/gif', size: large })).toBe(false);
+	expect(mayGetSmallCopy({ type: 'application/pdf', size: large })).toBe(false);
+	const composer = readFileSync(new URL('./ChatComposer.svelte', import.meta.url), 'utf8');
+	expect(composer).toContain("privacyStateFor(privacyInput) === 'experimental-encryption' && selectedFiles.some(mayGetSmallCopy)");
+	const { photo_preview_notice: words } = JSON.parse(readFileSync(new URL('../../i18n/locales/en.json', import.meta.url), 'utf8')).chat.compose;
+	expect(words).toContain('which of these files are photos, and who opens a photo in full and when');
+	expect(words).toContain('not independently verified');
+	expect(words).not.toMatch(/end-to-end|secure|private|cannot|can't/i);
 });

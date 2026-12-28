@@ -1671,8 +1671,17 @@ more than 150 KB also makes a copy of at most 960 pixels a side, and the message
 - Only the account that uploaded the photo can add it, once, while the photo is open and it may still upload into the room.
 - **The sender's app makes it**, so a changed app can send a copy that shows something else than the photo. The full photo is
   one tap away, and it is what a report and a download use.
-- **In an encrypted room the copy is encrypted too**, and its size and key travel inside the message. But only photos get one, so
-  whoever runs the server can now tell which encrypted files are photos of some size. Before, it saw only a file and its length.
+- **In an encrypted room the copy is encrypted too**, and its width, height and key travel inside the message. Whoever runs the
+  server still learns three things that it did not learn before, when it saw only a file, its length and who loaded it:
+  - which files are photos of more than 150 KB, because only those get a copy;
+  - how many bytes the copy has, which says a little about how much detail the picture has;
+  - who opens a photo in full, and when. The list loads only the copy, so asking for the photo itself means that somebody opened it.
+
+  "Whoever runs the server" can be anybody: Wabi is a program that everyone can host. The owner chose on 28 December 2026 to keep
+  copies in encrypted rooms on condition that the app says so. It does in two places: above the message field once such a photo is
+  chosen in an encrypted chat (`chat.compose.photo_preview_notice`), and in the panel behind the privacy label
+  (`privacy.popover.experimental_encryption`). Whoever changes what a copy tells has to change these words too.
+- In every other room the server can read the photos anyway. There, too, it can now tell who opens one in full.
 - An older server ignores the folder and shows the photos themselves. While one runs, erasing a photo leaves its copy on the
   disk, where nothing opens it, until a server with this code starts again.
 

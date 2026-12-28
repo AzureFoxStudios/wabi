@@ -4,8 +4,9 @@
  *
  * It is a help and never a condition: when a copy cannot be made or saved, the message goes without
  * one and shows the photo itself. In an encrypted chat the copy is encrypted like the photo, and its
- * size and key travel inside the message. What the server can tell there is that the file has a copy,
- * so that it is a photo.
+ * size and key travel inside the message. What the server can still tell there: that the file has a
+ * copy, so that it is a photo; how many bytes the copy has; and, as the list loads only copies, who
+ * asks for the photo itself and when. The app says so (`photo_preview_notice`, and the privacy popover).
  */
 import { getAuthToken } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
@@ -53,9 +54,14 @@ function seeThrough(pixels: Uint8ClampedArray): boolean {
 	return false;
 }
 
+/** Whether a small copy is tried at all. Some still get none, such as a moving picture. */
+export function mayGetSmallCopy(file: { type: string; size: number }): boolean {
+	return PICTURES.includes(file.type.toLowerCase()) && file.size > WORTH_IT_BYTES;
+}
+
 /** Null when there is nothing to gain, or this browser cannot. */
 export async function makeSmallCopy(file: File): Promise<MadeCopy | null> {
-	if (!PICTURES.includes(file.type.toLowerCase()) || file.size <= WORTH_IT_BYTES || typeof createImageBitmap !== 'function') return null;
+	if (!mayGetSmallCopy(file) || typeof createImageBitmap !== 'function') return null;
 	if (moves(new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer()))) return null;
 	const picture = await createImageBitmap(file);
 	try {

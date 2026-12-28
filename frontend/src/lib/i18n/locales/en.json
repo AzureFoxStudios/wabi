@@ -319,6 +319,7 @@
       }
     },
     "compose": {
+      "photo_preview_notice": "Whoever runs this server can tell which of these files are photos, and who opens a photo in full and when. The pictures get experimental encryption, which is not independently verified.",
       "commands": "Commands",
       "editing": "Editing message",
       "escape_to_cancel": "Press Escape to cancel",
@@ -889,7 +890,7 @@
       "server_readable_conversation": "The server operator can read messages in this conversation.",
       "server_readable_by_choice": "You chose to send without encryption in this conversation. The server operator can read messages sent this way.",
       "encryption_pending": "Messages wait for everyone's devices. You can choose to send server-readable instead.",
-      "experimental_encryption": "New messages get experimental encryption on the sender's device before they reach the server. The server operator can still see who is in this conversation and when messages are sent. Earlier messages keep the protection they were sent with.",
+      "experimental_encryption": "New messages get experimental encryption on the sender's device before they reach the server. The server operator can still see who is in this conversation and when messages are sent. Most photos get a small preview with the same encryption. From it, the operator can tell which files are photos, how large each preview is, and who opens a photo in full and when. Earlier messages keep the protection they were sent with.",
       "checking": "Asking the server who can read messages here."
     },
     "facts": {
