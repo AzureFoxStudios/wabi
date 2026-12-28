@@ -445,7 +445,7 @@ class StopTests(unittest.TestCase):
 class AnyServerTests(unittest.TestCase):
  def test_67_the_connector_names_no_particular_server(self):
   # It serves any Wabi: the server, Project and bot come only from the operator's own files.
-  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/admin/ServerAiPanel.svelte',*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
+  root=pathlib.Path(__file__).resolve().parents[3];files=[*(root/'frontend/src/lib/components/admin'/name for name in ('AiConnectForm.svelte','AiTable.svelte','AiSettings.svelte')),*root.glob('scripts/*wabi-project*.mjs'),*root.glob('scripts/tests/wabi-project-*.mjs'),*(root/'helpers/wabi-project/tests').glob('*.*')]
   for folder in ('helpers/wabi-project/src','helpers/wabi-project/assets','helpers/wabi-project/service','helpers/wabi-project/scripts','integrations/wabi-project-plugin'):files+=[p for p in (root/folder).rglob('*') if p.is_file()]
   self.assertGreater(len(files),25);self.assertTrue({'wabi-project-mcp.test.mjs','wabi-project-plugin.test.mjs','contracts.py'}<={p.name for p in files})
   for p in files:
