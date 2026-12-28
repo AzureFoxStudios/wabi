@@ -17,6 +17,7 @@ import {
 	SETTINGS_PARTS,
 	SETTINGS_SEARCH_INDEX,
 	resolveSettingsRequest,
+	searchDestinations,
 	searchSettings,
 	settingsNavGroups,
 	settingsScopeNote,
@@ -300,5 +301,24 @@ describe('text size keys', () => {
 		const options = textSizeOptions(1.1200000001, APPEARANCE_TEXT_SIZES);
 		expect(options).toHaveLength(4);
 		expect(textSizeValue(1.1200000001, options)).toBe(1.12);
+	});
+});
+
+describe('translated Settings destinations', () => {
+	const translate = (key: string) => ({
+		'settings.tabs.profile': 'Perfil', 'settings.parts.look': 'Diseño',
+		'settings.tabs.admin': 'Administración', 'settings.tabs.desktop': 'Escritorio'
+	} as Record<string, string>)[key] ?? key;
+
+	test('matches the visible title and deep links to a translated part', () => {
+		expect(searchDestinations(' PERFIL ', false, {}, translate)[0]).toMatchObject({ tab: 'profile', destination: true });
+		expect(searchDestinations('diseno', false, {}, translate)[0]).toMatchObject({ tab: 'profile', part: 'look', pageLabel: 'Perfil' });
+		expect(searchDestinations(' ', true, {}, translate)).toEqual([]);
+	});
+	test('respects roles and desktop availability', () => {
+		expect(searchDestinations('admin', false, {}, translate)).toEqual([]);
+		expect(searchDestinations('admin', true, {}, translate)[0]?.tab).toBe('admin');
+		expect(searchDestinations('escritorio', true, {}, translate)).toEqual([]);
+		expect(searchDestinations('escritorio', false, { desktopApp: true }, translate)[0]?.tab).toBe('desktop');
 	});
 });

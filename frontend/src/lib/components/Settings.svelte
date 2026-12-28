@@ -249,6 +249,12 @@
 		}
 		// By name, so it lands in the right part in every language; the row itself is looked up by its words.
 		if (result.part) openPart(result.tab, result.part);
+		if (result.destination) {
+			void tick().then(() => {
+				if (!$isMobile) (result.part ? document.getElementById('settings-parttab-' + result.part) : tabButtons[result.tab])?.focus();
+			});
+			return;
+		}
 		if (result.theme) {
 			pageSearch.set({ page: result.tab, query: result.theme });
 			return;
@@ -268,14 +274,17 @@
 		if (!root) return;
 		const wanted = label.trim().toLowerCase();
 		const candidates = root.querySelectorAll<HTMLElement>(
-			'.w-srow__label, .w-disclosure, .setting-label, h3, h4, legend, .settings-section-title'
+			'label.w-label, .w-srow__label, .w-disclosure, .setting-label, h3, h4, legend, .settings-section-title'
 		);
 		const match = Array.from(candidates).find((node) => (node.textContent ?? '').trim().toLowerCase().startsWith(wanted));
-		if (!match) return;
+		if (!match) {
+			if (!$isMobile) contentEl?.focus({ preventScroll: true });
+			return;
+		}
 		// It may be in a part that is not open, or in a folded group.
 		askToReveal(match);
 		await tick();
-		const row = match.closest<HTMLElement>('.w-disclosure, .w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
+		const row = match.closest<HTMLElement>('.w-profile-field, .w-disclosure, .w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
 		const scroller = root.getBoundingClientRect();
 		const target = row.getBoundingClientRect();
 		root.scrollTop = centeredScrollTop(
@@ -295,7 +304,10 @@
 		const target = event.target as HTMLElement | null;
 		if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
 		event.preventDefault();
-		search?.focus();
+		if ($isMobile && phonePageOpen) {
+			phonePageOpen = false;
+			void tick().then(() => search?.focus());
+		} else search?.focus();
 	}
 
 	function openAdminDashboard(event?: CustomEvent<{ section?: AdminSection }>): void {
@@ -439,15 +451,13 @@
 					</button>
 				{/if}
 			</div>
-			{#if $isMobile}
-				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} {extra} onpick={openSearchResult} />
-			{/if}
+			<SettingsSearch bind:this={search} variant={$isMobile ? 'phone' : 'desk'} {canManageAdmin} {extra} onpick={openSearchResult} />
 			<div class="settings-nav__list" role="tablist" aria-orientation="vertical" aria-labelledby="settings-nav-title">
 				{#each navSections as section (section.id)}
 					{#if section.pages.length}
 						<div class="settings-nav__section" class:settings-nav__foot={section.id === 'foot'} role="presentation">
 							{#if section.label}
-								<div class="settings-nav__kicker w-kicker" id="settings-group-{section.id}">{section.label}</div>
+								<div class="settings-nav__kicker w-kicker" id="settings-group-{section.id}">{section.id === 'account' ? $t('settings.groups.account') : section.id === 'device' ? $t('settings.groups.this_device') : section.label}</div>
 							{/if}
 							{#each section.pages as page (page.id)}
 								{@const selected = activeSettingsTab === page.id}
@@ -479,22 +489,17 @@
 		</nav>
 
 		<div class="settings-main">
-			<header class="settings-head" class:settings-head--parts={SETTINGS_PARTS[activeSettingsTab]}>
+			<header class="settings-head" class:settings-head--admin={activeSettingsTab === 'admin'} class:settings-head--parts={SETTINGS_PARTS[activeSettingsTab]}>
 				{#if $isMobile}
 					<button type="button" class="w-ibtn settings-back" bind:this={backButton} on:click={backToList} aria-label={$t('settings.all_settings')}>
 						<Icon name="chevLeft" size={18} />
 					</button>
 				{/if}
-				<!-- The scope note sits beside the heading, not in it: the heading is the page name, and
-				     the note describes the page (aria-describedby on the panel). It drops to its own
-				     line, and wraps, when it does not fit beside the name. -->
+				<span class="settings-head__icon" aria-hidden="true"><Icon name={activePage.icon} size={21} /></span>
 				<div class="settings-head__title">
 					<h2 class="settings-head__name" id="settings-page-title">{pageLabel(activePage, $t)}</h2>
 					{#if scopeNote}<p class="settings-head__note" id="settings-scope-note">{scopeNote}</p>{/if}
 				</div>
-				{#if !$isMobile}
-					<SettingsSearch bind:this={search} {canManageAdmin} {extra} onpick={openSearchResult} />
-				{/if}
 				<button type="button" class="w-ibtn settings-close" on:click={closeModal} aria-label={translatedOr($t, 'common.close', 'Close')}>
 					<Icon name="x" size={18} />
 				</button>
