@@ -86,7 +86,7 @@
 	{#if !over}
 		<div class="answer">
 			<label class="w-label" for="{id}-note">{$_('pflow.rv_your_words')}</label>
-			<textarea id="{id}-note" class="w-field" rows="2" maxlength="4000" bind:value={note} aria-invalid={missing} aria-describedby={missing ? `${id}-missing` : undefined} oninput={() => { missing = false; onbusy(!!note.trim()); }}></textarea>
+			<textarea id="{id}-note" class="w-field" class:written={!!note} rows="1" maxlength="4000" bind:value={note} aria-invalid={missing} aria-describedby={missing ? `${id}-missing` : undefined} oninput={() => { missing = false; onbusy(!!note.trim()); }}></textarea>
 			{#if missing}<p id="{id}-missing" class="missing" role="alert">{$_('pflow.rv_say_what')}</p>{/if}
 			<div class="actions">
 				{#if mayJudge}
@@ -128,7 +128,8 @@
 	.past { color: var(--w-mute); }
 	.past p { color: inherit; }
 	.answer { display: flex; flex-direction: column; max-width: 40rem; margin-top: 6px; }
-	textarea.w-field { font: var(--w-t-ui); }
+	textarea.w-field { font: var(--w-t-ui); min-height: 38px; }
+	textarea.w-field.written { min-height: 76px; }
 	.missing { margin-top: 4px; color: var(--w-danger); font: var(--w-t-small); }
 	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 </style>

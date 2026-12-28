@@ -288,6 +288,6 @@
 		nav strong { font: var(--w-t-title); }
 		.question { flex-wrap: wrap; }
 		.question > :first-child { flex-basis: 100%; }
-		.row, .link, summary, .jump { min-height: 44px; }
+		.row, .link, summary, .jump, .answer, .more button { min-height: 44px; }
 	}
 </style>
