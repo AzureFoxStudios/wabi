@@ -7431,7 +7431,7 @@
     "copy_handoff": "Copiar entrega",
     "handoff_failed": "No se pudo copiar. Selecciona y copia el texto de la vista previa.",
     "handoff_copied": "Entrega guardada copiada.",
-    "saved_only": "Solo se incluyen los cambios guardados.",
+    "saved_only": "La entrega incluye la descripción y las notas guardadas. Se excluyen los cambios sin guardar. Compártela solo con quienes ya tengan permiso para ver este contenido.",
     "edit_card": "Editar tarjeta",
     "blocked": "Bloqueada porque",
     "blocked_ph": "Déjalo en blanco si nada lo impide (p. ej., esperando claves de API en vivo)",
