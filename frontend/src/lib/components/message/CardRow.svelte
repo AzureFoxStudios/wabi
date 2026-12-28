@@ -64,12 +64,18 @@
 	});
 
 	let hovering = $state(false);
+	// What a finger brought out goes back when something happens to a card; what the mouse or the keys are on stays.
+	$effect(() => {
+		void live.latest;
+		untrack(() => { if (!hovering && !row?.contains(document.activeElement)) picked = null; });
+	});
 	let wasFront = false;
 	function press(card: ProjectCard) {
 		wasFront = card === front;
 	}
 	function activate(event: MouseEvent, card: ProjectCard) {
-		// A finger on a covered card first brings it out, so its title can be read.
+		// A finger on a covered card first brings it out, so its title can be read. Lifting it ends its
+		// hover before the click comes, so nothing may move then: the click would land on the neighbour.
 		if (event.detail && !wasFront) { picked = card.taskId; return; }
 		void navigateToRef({ kind: 'project_card', channelId: card.channelId, taskId: card.taskId });
 	}
@@ -85,7 +91,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <ul class="row" class:still={$accessibilityReducedMotion} bind:this={row} onkeydown={keydown}
-	onpointerleave={() => { hovering = false; picked = null; }}
+	onpointerleave={(event) => { if (event.pointerType !== 'touch') { hovering = false; picked = null; } }}
 	onfocusout={(event) => { if (!hovering && !event.currentTarget.contains(event.relatedTarget as Node | null)) picked = null; }}>
 	{#if hidden}
 		<li class="rest"><button type="button" aria-label={$_(hidden === 1 ? 'spb.earlier_card' : 'spb.earlier_cards', { values: { n: hidden } })} onclick={() => { all = true; whole.add(cards[0].taskId); }}>+{hidden}</button></li>
