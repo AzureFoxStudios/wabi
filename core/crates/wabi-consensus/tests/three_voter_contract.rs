@@ -18,7 +18,7 @@ use std::{
 use tokio::sync::RwLock;
 use wabi_consensus::{
     model::*,
-    store::{Store, StoreLimits},
+    store::{Store, StoreError, StoreLimits},
     ConsensusTypes,
 };
 
@@ -168,12 +168,17 @@ impl Cluster {
     }
     async fn start(&mut self, id: u64) {
         wabi_consensus::trust::validate_three_voter_roster(&binding(id), &peers()).unwrap();
-        let store = Store::open(
-            &self.root.path().join(format!("node-{id}")),
-            binding(id),
-            StoreLimits::default(),
-        )
-        .unwrap();
+        let path = self.root.path().join(format!("node-{id}"));
+        // The last tasks of a node that was just stopped may hold its store for a moment.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let store = loop {
+            match Store::open(&path, binding(id), StoreLimits::default()) {
+                Err(StoreError::Ownership) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                opened => break opened.unwrap(),
+            }
+        };
         let config = openraft::Config {
             cluster_name: "wabi-consensus-contract".into(),
             heartbeat_interval: 50,

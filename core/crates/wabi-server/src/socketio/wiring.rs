@@ -37,9 +37,6 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         // Who opens a connection and does not sign in is cut off after this.
         .connect_timeout(std::time::Duration::from_secs(20))
         .build_layer();
-    // Keep a direct handle for HTTP routes that must broadcast immediately.
-    app_for_broadcast.set_socket_io(io.clone());
-    announce_room_changes(&app_for_broadcast);
 
     // Layers run outermost first: authorize_socket_connect, then the
     // middleware that installs every handler, both before the library inserts
@@ -997,6 +994,10 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         })
         .with(authorize_socket_connect),
     );
+    // A direct handle for everyone who must broadcast immediately. Only now: the sweep
+    // task already runs, and until "/" exists every use of the handle panics.
+    app_for_broadcast.set_socket_io(io);
+    announce_room_changes(&app_for_broadcast);
 
     layer
 }
