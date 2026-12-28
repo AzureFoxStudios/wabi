@@ -599,6 +599,17 @@ async fn a_form_makes_a_card_and_an_agreed_decision_or_a_free_card_sets_a_rule_o
 }
 
 #[tokio::test]
+async fn a_rule_of_somebody_who_was_banned_makes_nothing_more() {
+    let w = world().await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    assert_eq!(new_rule(&w, &hana, rule_for(json!({"kind": "card_finished"}))).await.0, 200);
+    w.state.get_blacklist().await.unwrap().add_user(w.hana as i64, "left", None).await.unwrap();
+    card(&w, &milo, "Sweep", json!({"status": "done"})).await;
+    assert!(made(&w).await.is_empty());
+    assert_eq!(json!(w.state.wdb.list_project_rules(&w.project).unwrap()[0].state), json!("off"));
+}
+
+#[tokio::test]
 async fn a_rule_stops_after_enough_cards_in_one_day() {
     let w = world().await;
     let hana = w.person(w.hana);
@@ -608,6 +619,7 @@ async fn a_rule_stops_after_enough_cards_in_one_day() {
     }
     assert_eq!(made(&w).await.len(), 20);
     let rule = &w.state.wdb.list_project_rules(&w.project).unwrap()[0];
-    assert_eq!(rule.runs.len(), 23);
+    // One note that it was enough, not one for each card that was left out.
+    assert_eq!((rule.runs.len(), json!(rule.runs[0].outcome)), (21, json!("too_many")));
     assert_eq!(made(&w).await.len(), 20);
 }
