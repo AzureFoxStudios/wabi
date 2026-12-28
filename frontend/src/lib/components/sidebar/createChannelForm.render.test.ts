@@ -41,7 +41,7 @@ test('a picked rank stands above the search and says how to take it off', () => 
 	expect(shown).toContain('role="combobox"');
 	expect(html('text', true)).toContain('All signed-in accounts');
 	// Welcome and folders have rules of their own.
-	expect(html('reception', true)).not.toContain('role-pick');
+	expect(html('reception', true)).not.toContain('pick__find');
 });
 
 test('a spoiler channel hides its own switch; the box is still there', () => {

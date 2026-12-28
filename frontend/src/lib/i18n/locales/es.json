@@ -15,7 +15,8 @@
     "search": "Buscar",
     "loading": "Cargando…",
     "unsaved_changes": "Cambios sin guardar",
-    "delete": "Eliminar"
+    "delete": "Eliminar",
+    "remove_named": "Quitar {name}"
   },
   "settings": {
     "title": "Ajustes",
@@ -10285,6 +10286,8 @@
     "did_new_key": "Recibió una clave nueva; la anterior dejó de funcionar",
     "did_unprompted": "Puede escribir en una sala sin que nadie le pregunte",
     "did_prompted": "Solo puede escribir en una sala cuando le preguntan",
+    "did_announcer": "Puede publicar anuncios en un canal",
+    "did_no_announcer": "Ya no puede publicar anuncios en un canal",
     "did_sponsor": "Se cambió la nota sobre quién lo paga"
   },
   "recovery_codes": {
@@ -10612,11 +10615,22 @@
   },
   "role_pick": {
     "find": "Escribe el nombre de un rol",
-    "remove": "Quitar {name}",
     "none": "No hay ningún rol «{query}»",
     "already": "entra igualmente",
     "staff_too": "Los moderadores, los administradores y el propietario siempre entran.",
     "no_roles": "Aún no hay roles propios. Créalos en Administración › Roles.",
     "unknown": "Rol eliminado"
+  },
+  "announce_ai": {
+    "label": "IA que puede publicar aquí",
+    "hint": "Solo las IA que elijas. Una IA publica aquí cuando tú u otra persona del equipo se lo pide, y cada mensaje suyo lleva la marca de IA.",
+    "nobody": "Ninguna IA publica aquí",
+    "find": "Escribe el nombre de una IA",
+    "none": "No hay ninguna IA «{query}» en este canal",
+    "all_picked": "Ya están elegidas todas las IA de este canal",
+    "no_ais": "No hay ninguna IA de este servidor en este canal. El propietario las deja entrar en Administración › IA. Las IA propias de los miembros no pueden publicar aquí.",
+    "load_failed": "No se pudo comprobar qué IA pueden publicar aquí",
+    "save_failed": "No se pudo cambiar qué IA pueden publicar aquí",
+    "save_failed_text": "La lista sigue como estaba. Tus otros cambios siguen aquí."
   }
 }

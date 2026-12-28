@@ -27,9 +27,11 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
+	import PickList from '$lib/components/ui/PickList.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import RoleAccessPicker from './RoleAccessPicker.svelte';
 	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveProblem, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
+	import { loadAnnouncementAis, pickedIds, samePicked, saveAnnouncementAis, type AnnouncementAi } from '$lib/announcementAis';
 	import {
 		OPEN_TO_ALL,
 		roomAccess,
@@ -123,6 +125,7 @@
 		if (id === 'permissions') {
 			ensureGateLoaded();
 			ensureAiSpaceLoaded();
+			ensurePostersLoaded();
 		}
 	}
 
@@ -331,6 +334,42 @@
 		if (isStaff && gateApplies && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
 	}
 
+	// ---------------------------------------------------------------- AIs that post announcements
+	/** 'none': an older server, which has no such list. */
+	let posterStatus: 'idle' | 'loading' | 'ready' | 'none' | 'error' = 'idle';
+	let posters: AnnouncementAi[] = [];
+	let posterBase: number[] | null = null;
+	let tempPosters: number[] = [];
+	let posterServer = '';
+	$: canPickPosters = isStaff && channelKind === 'announcement';
+
+	async function loadPosters(): Promise<void> {
+		const server = $activeServerUrl;
+		const id = channel.id;
+		posterServer = server;
+		posterStatus = 'loading';
+		try {
+			const token = getAuthToken(server);
+			if (!token) throw new Error('not signed in');
+			const answer = await loadAnnouncementAis({ server, token }, id);
+			if (posterServer !== server || channel.id !== id) return;
+			posters = answer ?? [];
+			posterBase = answer && pickedIds(answer);
+			tempPosters = posterBase ?? [];
+			posterStatus = answer ? 'ready' : 'none';
+		} catch (error) {
+			if (posterServer !== server || channel.id !== id) return;
+			console.warn('[channel-settings] announcement AI load failed', error);
+			posterStatus = 'error';
+		}
+	}
+
+	function ensurePostersLoaded(): void {
+		if (canPickPosters && (posterStatus === 'idle' || posterStatus === 'error')) void loadPosters();
+	}
+
+	const posterChoice = (ai: AnnouncementAi) => ({ id: String(ai.id), label: ai.name });
+
 	// ---------------------------------------------------------------- Lore binding (spec 2026-08-28 P1.4)
 	let loreBindingAvailable = false;
 	let loreBindingActive = false;
@@ -480,6 +519,10 @@
 		aiBase = null;
 		tempAi = '';
 		aiProblem = '';
+		posterStatus = 'idle';
+		posters = [];
+		posterBase = null;
+		tempPosters = [];
 		saveError = '';
 		clearState = 'idle';
 	}
@@ -501,6 +544,7 @@
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
 		aiSpace: aiBase,
+		announcementAis: posterBase,
 		// Nothing stores this yet (see the handoff), so the client default is the baseline.
 		afkAnnounce: true
 	} satisfies ChannelDraftBaseline;
@@ -518,6 +562,7 @@
 			renderWindow: tempLiveRenderWindow,
 			gate: gateStatus === 'ready' ? tempGate : null,
 			aiSpace: aiEditable ? tempAi : null,
+			announcementAis: posterStatus === 'ready' ? tempPosters : null,
 			afkAnnounce: liveActive ? tempAfkAnnounce : true,
 			retention: draftRetention,
 			liveFields: liveActive ? [tempLiveTtl, tempLiveCap, tempLiveGrace, tempLiveAttachMax] : []
@@ -711,6 +756,24 @@
 			} catch (error) {
 				console.warn('[channel-settings] channel gate save failed', error);
 				saveError = 'gate';
+				saving = false;
+				activeTab = 'permissions';
+				return;
+			}
+			saving = false;
+		}
+		// Before the room can become a human space, where no AI is left to change.
+		if (posterStatus === 'ready' && posterBase && !samePicked(tempPosters, posterBase)) {
+			saving = true;
+			try {
+				const token = getAuthToken(posterServer);
+				if (!token) throw new Error('not signed in');
+				posters = await saveAnnouncementAis({ server: posterServer, token }, channel.id, posterBase, tempPosters);
+				posterBase = pickedIds(posters);
+				tempPosters = posterBase;
+			} catch (error) {
+				console.warn('[channel-settings] announcement AI save failed', error);
+				saveError = 'posters';
 				saving = false;
 				activeTab = 'permissions';
 				return;
@@ -1150,6 +1213,37 @@
 							{/if}
 							{#if saveError === 'ai_space'}
 								<Notice class="cs-notice" title={$_('ai_space.label')} text={aiProblem} />
+							{/if}
+						{/if}
+						{#if canPickPosters && posterStatus !== 'none'}
+							<div class="w-srow w-srow--seal">
+								<div class="w-srow__text">
+									<p class="w-srow__label"><Icon name="megaphone" size={14} />{$_('announce_ai.label')}</p>
+									<p class="w-srow__hint">{$_(posterStatus === 'ready' && !posters.length ? 'announce_ai.no_ais' : 'announce_ai.hint')}</p>
+								</div>
+								<div class="w-srow__control">
+									{#if posterStatus === 'loading' || posterStatus === 'idle'}<span class="w-skel cs-skel" aria-hidden="true"></span>{/if}
+								</div>
+							</div>
+							{#if posterStatus === 'ready' && posters.length}
+								<div class="cs-roles">
+									<PickList
+										label={$_('announce_ai.label')}
+										picked={posters.filter((ai) => tempPosters.includes(ai.id)).map(posterChoice)}
+										find={(query) => posters.filter((ai) => !tempPosters.includes(ai.id) && ai.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(posterChoice)}
+										placeholder={$_('announce_ai.find')}
+										emptyText={$_('announce_ai.nobody')}
+										noneText={(query) => $_(query ? 'announce_ai.none' : 'announce_ai.all_picked', { values: { query } })}
+										onpick={(id) => (tempPosters = [...tempPosters, Number(id)])}
+										ondrop={(id) => (tempPosters = tempPosters.filter((held) => held !== Number(id)))}
+									/>
+								</div>
+							{/if}
+							{#if posterStatus === 'error'}
+								<Notice class="cs-notice" title={$_('announce_ai.load_failed')} onretry={() => void loadPosters()} retryLabel={$_('ai_space.retry')} />
+							{/if}
+							{#if saveError === 'posters'}
+								<Notice class="cs-notice" title={$_('announce_ai.save_failed')} text={$_('announce_ai.save_failed_text')} />
 							{/if}
 						{/if}
 					{/if}
