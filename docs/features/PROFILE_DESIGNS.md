@@ -84,7 +84,8 @@ A member can turn the full profile into a page of their own. It has:
   to eight emoji as stickers.
 - **Up to twelve blocks** in a wide and a narrow column: About me, Lately, Top 8, Favorite games, How I play, Pictures,
   Links, Quote, Hit me up. Each takes a title of its own. On a phone and in the side panel they stand in one column,
-  in the order their owner chose.
+  in the order their owner chose. How I play and Hit me up start empty, with a box to write in. The suggestions under
+  it are faint until somebody picks one, and only picked ones show on the page.
 
 Six pages to start from set a look, a frame, stickers and empty blocks. Editing is in place, with a preview, and nothing
 is published before **Save page**. The small card wears the look, frame and pronouns too, and leads to the page.

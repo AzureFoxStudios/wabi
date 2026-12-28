@@ -49,8 +49,10 @@
 		{/each}
 	</div>
 {:else if block.type === 'play' || block.type === 'hello'}
-	<ul class="pp-words" class:pp-words--lines={block.type === 'hello'}>
-		{#each block.styles as style (style)}<li>{$_(`ppage.${block.type}_${style}`)}</li>{/each}
-	</ul>
 	{#if block.text.trim()}<p class="pp-text">{block.text}</p>{/if}
+	{#if block.styles.length}
+		<ul class="pp-words" class:pp-words--lines={block.type === 'hello'}>
+			{#each block.styles as style (style)}<li>{$_(`ppage.${block.type}_${style}`)}</li>{/each}
+		</ul>
+	{/if}
 {/if}

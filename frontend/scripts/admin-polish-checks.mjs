@@ -89,6 +89,18 @@ export async function runAdminPolishChecks(page, scratch) {
     await kindRows.first().waitFor({ state: 'hidden' });
   }
   assert.equal(shown, all, 'the nine kinds together are every local add-on');
+  // Included with this server: one row each, nothing that is only listed to say it is missing, and an
+  // owner's switch that reaches the server.
+  const included = settings.locator('.addons-server .w-addon');
+  await included.first().waitFor();
+  const names = (await included.locator('.w-srow__label > span:first-child').allTextContents()).map(text => text.trim());
+  assert.equal(new Set(names).size, names.length, `each add-on is listed once: ${names.join(', ')}`);
+  assert.equal(await included.getByText('Off in this build', { exact: true }).count(), 0);
+  const steam = settings.locator('[role="switch"][aria-labelledby="addon-server-steam-label"]');
+  for (const on of ['true', 'false']) {
+    await steam.click();
+    await settings.locator(`[aria-labelledby="addon-server-steam-label"][aria-checked="${on}"]`).waitFor();
+  }
   await settings.locator('[aria-controls="addons-kind-utilities"]').click();
   await addonRow('Chat aliases').waitFor();
   const alias = settings.getByPlaceholder('/shrug', { exact: true });

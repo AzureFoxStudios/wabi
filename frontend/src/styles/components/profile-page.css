@@ -471,7 +471,7 @@ a.pp-head__link:hover {
 	background: var(--w-sig);
 	vertical-align: 1px;
 }
-.pp-words + .pp-text {
+.pp-text + .pp-words {
 	margin-top: 10px;
 }
 :is(.pp-facts, .pp-personal) > *:first-child {
@@ -790,12 +790,20 @@ a.pp-head__link:hover {
 	border-color: var(--w-accent);
 	box-shadow: 0 0 0 2px var(--w-accent);
 }
+/* A suggestion is faint until it is picked, so an empty block does not read as filled in. */
 .pp-words--pick button {
+	border-style: dashed;
+	opacity: 0.45;
 	cursor: pointer;
 }
+.pp-words--pick button:is(:hover, :focus-visible) {
+	opacity: 1;
+}
 .pp-words--pick button[aria-pressed='true'] {
+	border-style: solid;
 	background: var(--w-accent-soft);
 	box-shadow: none;
+	opacity: 1;
 }
 .pp-stuck > button:not(.w-btn),
 .pp-quick > button {
@@ -863,8 +871,8 @@ a.pp-head__link:hover {
 .pp-lines + .pp-quiet {
 	margin-top: 8px;
 }
-.pp-words--pick + .pp-field {
-	margin-top: 12px;
+.pp-field + .pp-words--pick {
+	margin-top: 10px;
 }
 .pp-add {
 	border-style: dashed;
@@ -971,6 +979,11 @@ a.pp-head__link:hover {
 	.pp-quick > button {
 		width: 44px;
 		height: 44px;
+	}
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+	.pp-words--pick button {
+		opacity: 1;
 	}
 }
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {

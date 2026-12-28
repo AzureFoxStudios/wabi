@@ -64,7 +64,6 @@
 			</li>
 		{/each}
 	</ul>
-	<p class="pp-quiet">{$_('ppage.now_promise')}</p>
 {:else if block.type === 'top'}
 	<ol class="pp-lines pp-lines--top">
 		{#each items as item, i (i)}
@@ -101,10 +100,14 @@
 {:else if block.type === 'games'}
 	<p class="pp-quiet">{$_('ppage.games_block_hint')}</p>
 {:else}
-	<div class="pp-words pp-words--pick" role="group" aria-label={$_(`ppage.type_${block.type}`)}>
+	<!-- Their own words first. The suggestions stay faint until one is picked. -->
+	<label class="pp-field">
+		{#if block.type === 'hello'}<span>{$_('ppage.hello_more')}</span>{:else}<span class="pp-sr">{$_('ppage.type_play')}</span>{/if}
+		<textarea class="w-field" rows="2" maxlength={MAX.short} bind:value={block.text} placeholder={block.type === 'hello' ? $_('ppage.hello_more_hint') : ''}></textarea>
+	</label>
+	<div class="pp-words pp-words--pick" role="group" aria-label={$_('ppage.suggestions')}>
 		{#each words as word (word)}
 			<button type="button" aria-pressed={block.styles.includes(word)} onclick={() => toggle(word)}>{$_(`ppage.${block.type}_${word}`)}</button>
 		{/each}
 	</div>
-	<label class="pp-field"><span>{$_(`ppage.${block.type}_more`)}</span><input class="w-field" type="text" maxlength={MAX.short} bind:value={block.text} placeholder={$_(`ppage.${block.type}_more_hint`)} /></label>
 {/if}
