@@ -48,7 +48,7 @@ Do NOT add a field to the `Channel` domain struct — a trailing postcard field 
 | Both send paths | `socketio/messages.rs::on_message` (registered `wiring.rs` `socket.on("message")` — the `#[allow(dead_code)]` is only a lint suppress, it IS live) AND REST `api/messages.rs::send_message` |
 | Settings | `wiring_handlers.rs` `update-channel-settings`: `autoDeleteAfter == "live"` branch clears ms map, sets label "live", drops durable retention (upsert days=0) |
 | Wire field | reuses `autoDeleteAfter`: send `"live"` / preset / `null` |
-| Contract test | `tests/live_session_room_contract.rs`: scan temp data_dir recursively, assert canary bytes ABSENT for live, PRESENT for control (proves "never written", not just "not listed") |
+| Contract test | `tests/live_session_room_contract.rs`: a message sent either way in a Live room adds no commit, and its words are in no file under the data directory; in a room that keeps messages there is a commit and the search finds the words (proves "never written", not just "not listed") |
 
 ### Frontend (shared/ import + type)
 - `MessageRetentionDuration` is a **generated protocol type** (`packages/wabi-protocol/.../generated`). Do NOT edit it to add 'live'. Add a plain `LIVE_RETENTION = 'live'` const + `isLiveRetention()` helper to `shared/messageRetention.ts` AND the `.js` twin.

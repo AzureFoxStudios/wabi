@@ -11,6 +11,8 @@ use member_ai_world::*;
 use std::{sync::Arc, time::Duration};
 use wabidb::domain::ChannelKind;
 
+// GOOD TEST. Caught: an upload that waited behind a live backup was refused with 408. Fixed in
+//   941ecb092.
 /// One change in Lore comes after the other, so what arrives together waits. It waits at the
 /// door: only two files of each person lie in the folder for temporary files.
 #[tokio::test(flavor = "multi_thread")]

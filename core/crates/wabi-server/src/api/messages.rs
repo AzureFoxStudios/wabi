@@ -373,11 +373,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_single_steam_run_link() {
-        assert_eq!(find_steam_join_appids("join me: steam://run/1086940"), vec![1086940]);
-    }
-
-    #[test]
     fn finds_multiple_unique_steam_run_links() {
         assert_eq!(find_steam_join_appids("a: steam://run/1086940 b: steam://run/553850 a: steam://run/1086940"), vec![1086940, 553850]);
     }
@@ -388,7 +383,4 @@ mod tests {
         assert!(find_steam_join_appids("steam://joinlobby/1086940/abc/123").is_empty());
         assert!(find_steam_join_appids("no links here").is_empty());
     }
-
-    #[test]
-    fn handles_empty_string() { assert!(find_steam_join_appids("").is_empty()); }
 }

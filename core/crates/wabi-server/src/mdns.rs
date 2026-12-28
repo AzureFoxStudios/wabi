@@ -136,16 +136,3 @@ pub async fn browse_wabi_helpers(
     info!("[mdns] Browse completed: {} helpers found", found.len());
     Ok(found)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn browse_with_no_local_helpers_returns_empty() {
-        // If nobody is advertising on this LAN, the sweep should return {}.
-        let result = browse_wabi_helpers(500).await;
-        assert!(result.is_ok());
-        assert!(result.unwrap().is_empty());
-    }
-}

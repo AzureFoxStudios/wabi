@@ -18,6 +18,10 @@ import { WarpEffect } from './warp';
 import { MatrixRainEffect } from './matrix';
 import { LongcatEffect } from './longcat';
 import { ShimmerEffect } from './shimmer';
+import { BubblesEffect } from './bubbles';
+import { DustEffect } from './dust';
+import { LanternsEffect } from './lanterns';
+import { FireworksEffect } from './fireworks';
 
 if (browser) {
 	for (const Effect of [
@@ -34,7 +38,11 @@ if (browser) {
 		WarpEffect,
 		MatrixRainEffect,
 		LongcatEffect,
-		ShimmerEffect
+		ShimmerEffect,
+		BubblesEffect,
+		DustEffect,
+		LanternsEffect,
+		FireworksEffect
 	]) {
 		effectsRegistry.register(new Effect());
 	}

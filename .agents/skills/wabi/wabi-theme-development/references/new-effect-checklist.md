@@ -10,6 +10,7 @@ interface EffectConfig {
   intensity: number;
   size: number;
   speed: number;
+  scenery?: boolean;       // a look's picture is behind the canvas
   [key: string]: unknown;
 }
 
@@ -37,13 +38,19 @@ interface AmbientEffect {
 
 **Half-wire = ship blocker.** Palette without register → dead ambient. Register without palette → unreachable from picker/login.
 
+**With `config.scenery` an effect only adds.** `clearRect` each frame, or fade trails with `destination-out`. Never fill the canvas: a slow translucent fill hides the look's picture within seconds, which a short screenshot does not show. Joker and Matrix are the exceptions, because their motion is the picture (`scenery.test.ts`).
+
+**Check it running.** Let it run for about ten seconds before judging a picture or measuring contrast; the first frame shows little.
+
+**It runs as long as it is on screen** (`presence.ts`): no idle timer, on purpose. Only a hidden page, a minimized window or reduced motion stops it. So it has to be calm enough to live with, and cheap.
+
 ## Templates
 
 | Style | Copy pattern from |
 |-------|-------------------|
 | 2D particles | `stars.ts`, `embers.ts`, `fireflies.ts`, `sakura.ts` |
 | 2D trails/glyphs | `matrix.ts` |
-| WebGL + CPU fallback | `warp.ts`, `balatro.ts` (Joker) + `webgl.ts` / `cpu.ts` |
+| WebGL + CPU fallback | `balatro.ts` (Joker) + `webgl.ts` / `cpu.ts` |
 
 ## Register snippet
 

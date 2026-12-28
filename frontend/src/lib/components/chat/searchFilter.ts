@@ -3,11 +3,16 @@
 import type { Message } from '$lib/socket';
 
 export function parseSearchQuery(query: string): { text: string; byUser?: string; hasTypes: string[] } {
-	const byUserMatch = query.match(/by:(\S+)/);
-	const hasMatches = query.match(/has:(\S+)/g) || [];
-	const byUser = byUserMatch ? byUserMatch[1] : undefined;
-	const hasTypes = hasMatches.map((match) => match.replace('has:', '').toLowerCase());
-	const text = query.replace(/by:\S+/g, '').replace(/has:\S+/g, '').trim().toLowerCase();
+	let byUser: string | undefined;
+	const hasTypes: string[] = [];
+	const text = query.replace(/(^|\s)(by|has):("(?:[^"\\]|\\.)*"|\S+)/gi, (_match, space: string, key: string, value: string) => {
+		if (value.startsWith('"')) {
+			try { value = JSON.parse(value); } catch { return _match; }
+		}
+		if (key.toLowerCase() === 'by') byUser ??= value;
+		else hasTypes.push(value.toLowerCase());
+		return space;
+	}).trim().toLowerCase();
 
 	return { text, byUser, hasTypes };
 }

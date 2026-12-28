@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { doorMessages, firstVisitChunks } from './scripts/first-visit-build';
+import { uiSizeCss } from './scripts/ui-size-css';
 
 const clientVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const candidateRevision = process.env.WABI_SOURCE_REVISION ?? '';
@@ -65,6 +66,7 @@ function workspaceBundleEvidence(kind: 'bundle' | 'worker'): Plugin {
 
 export default defineConfig({
 	resolve: { alias: { '@wabi/workspace-sheets': workspaceEntry('sheets'), '@wabi/workspace-present': workspaceEntry('present') } },
+	css: { postcss: { plugins: [uiSizeCss] } },
 	worker: { format: 'es', plugins: () => [workspaceBundleEvidence('worker')] },
 	// Tauri requires specific builder config
 	build: {
@@ -79,7 +81,9 @@ export default defineConfig({
 		// aborted every load and dropped every incoming audio frame
 		// (2026-09-03 no-audio incident). Never inline worklet modules; all
 		// other assets keep the default 4KB behavior (undefined = default).
-		assetsInlineLimit: (filePath: string) => (filePath.includes('worklet') ? false : undefined)
+		// The previews in the theme picker stay files too, however small: written into the stylesheet they would
+		// travel with everybody's first visit.
+		assetsInlineLimit: (filePath: string) => (filePath.includes('worklet') || /\/looks\/art\/[^/]+\.webp/.test(filePath) ? false : undefined)
 	},
 	// Bundled ahead, the address of pdf.js's worker file is lost on the development server.
 	optimizeDeps: { exclude: ['pdfjs-dist'] },

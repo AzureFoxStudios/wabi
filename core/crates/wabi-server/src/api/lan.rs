@@ -209,14 +209,3 @@ impl IntoResponse for LanRouteError {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[tokio::test]
-    async fn lan_route_compiles_with_empty_registry() {
-        use crate::nodes::NodeRegistry;
-        // Compilation check: ensure the module compiles. Full router tests require
-        // a properly wired AppState which is tested at the binary level.
-        let _registry = NodeRegistry::new_in_memory("auth-test".into());
-    }
-}

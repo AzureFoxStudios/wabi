@@ -722,7 +722,7 @@ async fn the_addon_rows_follow_the_switch_route() {
     let s = Server::start().await;
     let served = |list: &Value, id: &str| list["addons"].as_array().unwrap().iter()
         .find(|addon| addon["id"] == id).map(|addon| addon["enabled"].as_bool().unwrap());
-    for (addon, id) in [("steam", "addon_steam"), ("project-workers", "addon_project_workers"), ("game-sync", "addon_game_sync")] {
+    for (addon, id) in [("steam", "addon_steam"), ("project-workers", "addon_project_workers"), ("game-sync", "addon_game_sync"), ("game-search", "addon_game_search")] {
         for on in [true, false] {
             s.save("POST", &format!("/addons/{addon}/switch"), &s.admin, json!({"enabled": on})).await;
             assert_eq!(at(&s.rules().await, id), ("ok", &json!(if on { "on" } else { "off" })), "{addon}");

@@ -30,4 +30,6 @@ The first six are the quick ones.
 
 **What it does not run.** The container install (`docker build`), the checks of the installed desktop app (`scripts/desktop-*-smoke.mjs`, see [Build the desktop client](../deployment/BUILD-NATIVE.md)), calls between real devices, and the Windows script tests where PowerShell 7 is missing. GitHub runs the first and the last on every pull request.
 
+**A run on GitHub that says "cancelled".** A newer push to the same pull request stopped it, so look at the newest run: it holds the answer. Runs on `main`, for a tag, on the schedule or started by hand are never stopped this way.
+
 GitHub does not use this command: its jobs name each step so that they can run side by side. `scripts/tests/test_check_command.py` fails when a step of `ci.yml` is missing here.

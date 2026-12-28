@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Add-ons whose runtime state can be switched from the app.
-pub const SWITCHABLE_ADDONS: &[&str] = &["steam", "lore", "tailcat", "project-workers", "game-sync"];
+pub const SWITCHABLE_ADDONS: &[&str] = &["steam", "lore", "tailcat", "project-workers", "game-sync", "game-search"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AddonSwitches {

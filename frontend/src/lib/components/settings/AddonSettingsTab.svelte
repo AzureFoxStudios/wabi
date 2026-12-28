@@ -7,8 +7,8 @@
 	 */
 	import { onMount } from 'svelte';
 	import { _ as t } from '$lib/i18n';
-	import { ADDON_SECTION_IDS, ADDON_SECTION_LABELS, LOCAL_ADDON_CONTROL_META } from './addonSettingsRegistry';
-	import { createAddonSettingsView, type AddonCategoryFilter } from './addonSettingsView';
+	import { ADDON_SECTION_LABELS, LOCAL_ADDON_CONTROL_META, type AddonSectionId } from './addonSettingsRegistry';
+	import { createAddonSettingsView } from './addonSettingsView';
 	import { addonEnabledState } from './addonEnabledRegistry.svelte';
 	import {
 		fetchPluginInventory,
@@ -25,7 +25,8 @@
 	import { OFFICE_ADDON_ROWS, OFFICE_KICKER, PREVIEW_TITLE, RETIRED_LOCAL_ADDON_CONTROLS, officeAddonState } from './officeAddonsSetting';
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
-	import Select from '../ui/Select.svelte';
+	import SettingsFold from './SettingsFold.svelte';
+	import { pageSearch, takePageSearch } from './settingsParts';
 	import Notice from '../ui/Notice.svelte';
 	import AddonRow from './addons/AddonRow.svelte';
 	import ChatSection from './addons/ChatSection.svelte';
@@ -82,13 +83,30 @@
 	let addonSearchQuery = $state('');
 	/** "All" or only the tools that are on. */
 	let showWhich = $state<'all' | 'on'>('all');
-	let categoryFilter = $state<AddonCategoryFilter>('all');
+	$effect(() => {
+		const asked = takePageSearch($pageSearch, 'addons');
+		if (asked === null) return;
+		addonSearchQuery = asked;
+		showWhich = 'all';
+	});
 	const enabledOnly = $derived(showWhich === 'on');
-	const categoryOptions = $derived([
-		{ value: 'all', label: $t('addon.kind_all') },
-		...ADDON_SECTION_IDS.map((section) => ({ value: section, label: ADDON_SECTION_LABELS[section] })),
-		{ value: 'server', label: $t('addon.kind_server'), group: $t('settings.tabs.server') }
-	]);
+	/** The kinds, in the order people meet them; each is a fold. */
+	const LOCAL_KINDS: { id: AddonSectionId; Section: typeof ChatSection }[] = [
+		{ id: 'chat', Section: ChatSection },
+		{ id: 'spoilers', Section: SpoilersSection },
+		{ id: 'search', Section: SearchSection },
+		{ id: 'navigation', Section: NavigationSection },
+		{ id: 'identity', Section: IdentitySection },
+		{ id: 'notifications', Section: NotificationsSection },
+		{ id: 'media', Section: MediaSection },
+		{ id: 'appearance', Section: AppearanceSection },
+		{ id: 'utilities', Section: UtilitiesSection }
+	];
+	/** Counted from the rows themselves, which report in when they mount: a retired control has none. */
+	function kindCount(kind: AddonSectionId): { on: number; total: number } {
+		const rows = Object.keys(addonEnabledState).filter((id) => LOCAL_ADDON_CONTROL_META[id]?.section === kind);
+		return { on: rows.filter((id) => addonEnabledState[id]).length, total: rows.length };
+	}
 
 	// ── What this server includes (GET /api/addons) ──
 	let backendAddons = $state<DetectedAddon[]>([]);
@@ -98,14 +116,10 @@
 	let addonSwitchBusy = $state<string | null>(null);
 	let addonSwitchStatus = $state('');
 
-	const addonView = $derived(createAddonSettingsView(addonSearchQuery, enabledOnly, addonEnabledState, categoryFilter));
+	const addonView = $derived(createAddonSettingsView(addonSearchQuery, enabledOnly, addonEnabledState));
 	const localAddonControlMatches = $derived(addonView.localAddonControlMatches);
-	const visibleBackendAddons = $derived(
-		addonView.showServerRows ? backendAddons.filter((addon) => addonView.inventoryAddonMatches(addon, 'server')) : []
-	);
-	const visibleFrontendAddons = $derived(
-		addonView.showBundledRows ? frontendAddons.filter((addon) => addonView.inventoryAddonMatches(addon, 'bundled')) : []
-	);
+	const visibleBackendAddons = $derived(backendAddons.filter((addon) => addonView.inventoryAddonMatches(addon, 'server')));
+	const visibleFrontendAddons = $derived(frontendAddons.filter((addon) => addonView.inventoryAddonMatches(addon, 'bundled')));
 	// Count only rows that render: a retired control can still sit in the registry.
 	const visibleLocalCount = $derived(
 		Object.keys(LOCAL_ADDON_CONTROL_META).filter(
@@ -113,23 +127,18 @@
 		).length
 	);
 	const visibleServerCount = $derived(visibleBackendAddons.length + visibleFrontendAddons.length);
-	const filtering = $derived(Boolean(addonSearchQuery.trim()) || enabledOnly || categoryFilter !== 'all');
-	// Server rows are in scope unless the Kind filter picked a local kind. While their list loads or
-	// fails, the server section shows that state, so the empty state speaks only for the tools here
-	// (and is left out when the server list is all that is in view: a failed list is never empty).
-	const serverRowsInScope = $derived(addonView.showServerRows || addonView.showBundledRows);
-	const serverListPending = $derived(serverRowsInScope && (addonsError || addonsLoading));
-	const nothingMatches = $derived(
-		filtering && visibleLocalCount + visibleServerCount === 0 && (addonView.showLocalRows || !serverListPending)
-	);
-	const showServerSection = $derived(serverRowsInScope && (serverListPending || visibleServerCount > 0));
+	const filtering = $derived(Boolean(addonSearchQuery.trim()) || enabledOnly);
+	// While the server's list loads or fails, its section shows that state, so the empty state speaks only
+	// for the tools here.
+	const serverListPending = $derived(addonsError || addonsLoading);
+	const nothingMatches = $derived(filtering && visibleLocalCount + visibleServerCount === 0);
+	const showServerSection = $derived(serverListPending || visibleServerCount > 0);
 	/** Only owners and admins can switch a server add-on; everyone else sees its state as a fact. */
 	const canSwitchServerAddons = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 
 	function clearFilters(): void {
 		addonSearchQuery = '';
 		showWhich = 'all';
-		categoryFilter = 'all';
 	}
 
 	function serverAddonDescription(addon: DetectedAddon): string {
@@ -252,7 +261,6 @@
 			/>
 		</label>
 		<Segmented label={$t('panels.show')} options={[{ value: 'all', label: $t('emoji_picker.filters.all') }, { value: 'on', label: $t('audio_settings.on') }]} bind:value={showWhich} />
-		<Select ariaLabel={$t('addon.kind_label')} options={categoryOptions} value={categoryFilter} onchange={(value) => (categoryFilter = value as AddonCategoryFilter)} applied={categoryFilter !== 'all'} align="end" />
 	</div>
 	{#if filtering && !nothingMatches}
 		<p class="addons-toolbar__count" role="status">
@@ -270,20 +278,16 @@
 		</div>
 	{/if}
 
-	{#if addonView.showLocalRows}
-		<div class="w-srows w-addons">
-			<!-- Section instances stay mounted through empty searches so local edits survive. -->
-			<ChatSection {localAddonControlMatches} />
-			<SpoilersSection {localAddonControlMatches} />
-			<SearchSection {localAddonControlMatches} />
-			<NavigationSection {localAddonControlMatches} />
-			<IdentitySection {localAddonControlMatches} />
-			<NotificationsSection {localAddonControlMatches} />
-			<MediaSection {localAddonControlMatches} />
-			<AppearanceSection {localAddonControlMatches} />
-			<UtilitiesSection {localAddonControlMatches} />
-		</div>
-	{/if}
+	<!-- One fold per kind. The rows stay mounted, folded or left out by a search, so local edits survive. -->
+	<div class="settings-folds w-addons">
+		{#each LOCAL_KINDS as { id, Section } (id)}
+			<div hidden={filtering && !addonView.addonSectionMatchCount(id)}>
+				<SettingsFold id={`addons-kind-${id}`} label={ADDON_SECTION_LABELS[id]} state={$t('addon.kind_on', { values: kindCount(id) })} forced={filtering}>
+					<Section {localAddonControlMatches} />
+				</SettingsFold>
+			</div>
+		{/each}
+	</div>
 </section>
 
 <!-- What this server includes. -->
@@ -295,7 +299,7 @@
 			<Notice title={$t('addon.list_failed_title')} text={$t('addon.list_failed_text')} onretry={refreshAddonDetection} />
 		{:else if addonsLoading && !backendAddons.length && !frontendAddons.length}
 			<p class="addon-note" role="status">{$t('addon.checking')}</p>
-		{:else if addonView.showServerRows}
+		{:else}
 			<div class="w-srows w-addons">
 				{#each visibleBackendAddons as addon (addon.id)}
 					<AddonRow

@@ -2,6 +2,8 @@
 	import { onMount } from 'svelte';
 	import { isShowcaseMode } from '$lib/showcase/mode';
 	import { scenes, sceneFrom, type Scene } from '$lib/showcase/fixtures';
+	import { initializeAccessibilitySettings } from '$lib/accessibility';
+	import { startUiSize } from '$lib/uiSize';
 
 	let Workspace: any = null;
 	let error = '';
@@ -12,6 +14,8 @@
 
 	onMount(async () => {
 		if (!isShowcaseMode()) return;
+		initializeAccessibilitySettings();
+		startUiSize();
 		try {
 			await (await import('$lib/showcase/controller')).prepareScene(scene);
 			Workspace = (await import('$lib/components/LayoutRouter.svelte')).default;

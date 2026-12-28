@@ -6,13 +6,14 @@ import { groupMembership } from './groupAccess';
 export type WikiDraft = {
 	selectedPageId: string | null;
 	editMode: boolean;
+	editBase?: number;
+	/** The page it is filed under while editing, '' for the top level. */
+	editParentId?: string;
+	editSavedParentId?: string;
 	editTitle: string;
 	editBody: string;
 	editSavedTitle: string;
 	editSavedBody: string;
-	/** The page it is filed under while editing, '' for the top level; null in a draft that never knew. */
-	editParentId: string | null;
-	editSavedParentId: string | null;
 	showNewPage: boolean;
 	newPageTitle: string;
 	newPageBody: string;

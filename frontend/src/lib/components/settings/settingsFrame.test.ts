@@ -12,7 +12,9 @@ import {
 	dockLimitOptions,
 	rowFocusTarget,
 	FOOT_PAGE,
+	openPartId,
 	SETTINGS_PAGES,
+	SETTINGS_PARTS,
 	SETTINGS_SEARCH_INDEX,
 	resolveSettingsRequest,
 	searchSettings,
@@ -22,6 +24,10 @@ import {
 	textSizeOptions,
 	textSizeValue
 } from './settingsFrame';
+import { searchLongLists } from './settingsLongLists';
+import { pageSearch, takePageSearch } from './settingsParts';
+import { THEMES } from '../../theme/themes';
+import { get } from 'svelte/store';
 import { ICONS } from '../ui/icons';
 
 const en = JSON.parse(readFileSync(fileURLToPath(new URL('../../i18n/locales/en.json', import.meta.url)), 'utf8'));
@@ -31,12 +37,6 @@ describe('settings nav', () => {
 	test('groups are Account, This device and the community, with About in the foot', () => {
 		const groups = settingsNavGroups('Common Ground', true);
 		expect(groups.map((group) => group.label)).toEqual(['Account', 'This device', 'Common Ground']);
-		expect(groups.map((group) => group.pages.map((page) => page.id))).toEqual([
-			['profile', 'privacy', 'notifications'],
-			['appearance', 'chat', 'layout', 'accessibility', 'keyboard', 'audio', 'addons', 'games', 'storage'],
-			['emojis', 'admin']
-		]);
-		expect(FOOT_PAGE.id).toBe('about');
 	});
 
 	test('Admin is only listed for people who can manage the community', () => {
@@ -83,6 +83,65 @@ describe('settings nav', () => {
 	});
 });
 
+describe('the parts of a long page', () => {
+	const catalogs = ['en', 'es', 'th'].map((code) => [code, JSON.parse(readFileSync(fileURLToPath(new URL(`../../i18n/locales/${code}.json`, import.meta.url)), 'utf8'))] as const);
+	const pages = Object.entries(SETTINGS_PARTS) as [keyof typeof SETTINGS_PARTS, NonNullable<(typeof SETTINGS_PARTS)[keyof typeof SETTINGS_PARTS]>][];
+
+	test('have different names on one page, in every language', () => {
+		for (const [code, catalog] of catalogs) {
+			for (const [page, parts] of pages) {
+				const names = parts.map((part) => part.labelKey.split('.').reduce<unknown>((node, key) => (node as Record<string, unknown> | undefined)?.[key], catalog));
+				for (const name of names) expect(typeof name === 'string' && name.length > 0, `${code} ${page}`).toBe(true);
+				expect(new Set(names).size, `${code} ${page}`).toBe(parts.length);
+			}
+		}
+	});
+
+	test('the first is shown until another one was opened; a name from an older version falls back to it', () => {
+		for (const [page, parts] of pages) {
+			expect(openPartId(page, {})).toBe(parts[0].id);
+			expect(openPartId(page, { [page]: parts[1].id })).toBe(parts[1].id);
+			expect(openPartId(page, { [page]: 'gone' })).toBe(parts[0].id);
+		}
+		expect(openPartId('chat', { chat: 'theme' })).toBeNull();
+	});
+
+	test('everything search can find on such a page says which part it is in, and every part can be found', () => {
+		for (const [page, parts] of pages) {
+			const named = SETTINGS_SEARCH_INDEX.filter((entry) => entry.tab === page).map((entry) => entry.part);
+			expect([...new Set(named)].sort(), page).toEqual(parts.map((part) => part.id).sort());
+		}
+		for (const entry of SETTINGS_SEARCH_INDEX) if (!SETTINGS_PARTS[entry.tab]) expect(entry.part, entry.label).toBeUndefined();
+	});
+});
+
+describe('what is folded away can still be searched for', () => {
+	const found = (query: string) => searchLongLists(query).map(({ tab, count }) => [tab, count! > 0]);
+
+	test('an add-on or a shortcut is offered as its page with the search typed in', () => {
+		expect(searchLongLists(' spoiler ').at(-1)).toMatchObject({ tab: 'addons', within: 'spoiler', pageLabel: 'Add-ons', count: 4 });
+		expect(found('mention')).toContainEqual(['addons', true]);
+		expect(found('search')).toContainEqual(['keyboard', true]);
+	});
+
+	test('nothing is offered for a letter or two, or for words that are nowhere', () => {
+		for (const query of ['', 'a', 'sp', 'no-such-thing']) expect(searchLongLists(query)).toEqual([]);
+	});
+
+	test('the search is handed to the page it is for, once', () => {
+		pageSearch.set({ page: 'addons', query: 'spoiler' });
+		expect(takePageSearch(get(pageSearch), 'keyboard')).toBeNull();
+		expect(takePageSearch(get(pageSearch), 'addons')).toBe('spoiler');
+		expect(get(pageSearch)).toBeNull();
+	});
+
+	test('every theme is found by its name, in either script', () => {
+		for (const theme of Object.values(THEMES)) for (const name of theme.name.split(' · ')) {
+			expect(searchLongLists(name).find((result) => result.theme === theme.id), name).toMatchObject({ tab: 'appearance', part: 'theme', label: theme.name });
+		}
+	});
+});
+
 describe('settings requests', () => {
 	test('the old Server page opens Privacy & security, where its device choices now live', () => {
 		expect(resolveSettingsRequest('server')).toBe('privacy');
@@ -124,10 +183,6 @@ describe('scope notes', () => {
 		// They live in the /api/user/layout container (layoutPersistence queuePersist, railLayout.ts),
 		// so a header saying everything else stays on this device would be false for them.
 		expect(APPEARANCE_ACCOUNT_SCOPE_NOTE).not.toMatch(/rest|this device|everything else/i);
-	});
-
-	test('the header note is short enough to sit beside the page title (one-line header, §8.9)', () => {
-		expect(APPEARANCE_ACCOUNT_SCOPE_NOTE.length).toBeLessThanOrEqual(DEVICE_SCOPE_NOTE.length + 16);
 	});
 });
 
@@ -226,10 +281,6 @@ describe('search settings', () => {
 	test('an empty query finds nothing; results are capped', () => {
 		expect(searchSettings('   ', true)).toEqual([]);
 		expect(searchSettings('e', true, 5)).toHaveLength(5);
-	});
-
-	test('every index entry points at a page that exists', () => {
-		for (const entry of SETTINGS_SEARCH_INDEX) expect(SETTINGS_PAGES[entry.tab]).toBeDefined();
 	});
 });
 

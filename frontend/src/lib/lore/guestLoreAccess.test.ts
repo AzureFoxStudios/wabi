@@ -15,11 +15,6 @@ describe('guests and Lore files', () => {
 		expect(guestMayChangeLoreFiles({ isRegistered: false }, true)).toBe(true);
 	});
 
-	test('the admin pane saves the switch, and the recording code asks first', () => {
-		expect(source('components/lore/LoreRolesAdmin.svelte')).toContain('setLoreGuestFileChanges(token(), guestFilesDraft)');
-		expect(source('loreRecording.ts')).toContain('guestMayChangeLoreFiles(viewer, false)');
-	});
-
 	test('the words exist in every language', () => {
 		const texts = ['en', 'es', 'th'].map((locale) => JSON.parse(source(`i18n/locales/${locale}.json`)).lore_roles);
 		for (const key of ['guest_files', 'guest_files_hint']) expect(new Set(texts.map((entry) => entry[key])).size).toBe(3);

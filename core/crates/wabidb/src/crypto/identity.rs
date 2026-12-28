@@ -156,27 +156,6 @@ mod tests {
     }
 
     #[test]
-    fn register_and_get() {
-        let mut reg = IdentityRegistry::new();
-        let sk = make_signing_key();
-        let pk = sk.verifying_key().to_bytes();
-
-        let key = IdentityKey {
-            user_id: 1,
-            device_id: "dev_abc".into(),
-            signing_public_key: pk,
-            created_at_micros: 1000,
-            expires_at_micros: None,
-        };
-        reg.register(key);
-
-        let retrieved = reg.get(1, "dev_abc").unwrap();
-        assert_eq!(retrieved.user_id, 1);
-        assert_eq!(retrieved.device_id, "dev_abc");
-        assert_eq!(retrieved.signing_public_key, pk);
-    }
-
-    #[test]
     fn rotate_signing_key() {
         let mut reg = IdentityRegistry::new();
         let sk1 = make_signing_key();

@@ -531,28 +531,39 @@ async fn a_bot_taken_out_of_a_room_leaves_the_guests_list() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_tab_closed_while_joining_does_not_keep_somebody_online() {
     let s = Server::start().await;
-    for round in 0..40 {
-        let mut owner = s.connect(s.owner).await;
-        let first = s.connect(s.ann).await;
-        let second = Client::connect_without_join(&s.app, &s.token(s.ann)).await;
-        Client::transport(&s.app, Method::POST, &second.path(), format!("42{}\u{1e}41", json!(["join", "x"]))).await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        leave(first).await;
-        until(&mut owner, about("user-left", s.ann)).await;
-        leave(owner).await;
-        let later = s.connect(s.owner).await;
-        assert!(!later.init["users"].as_array().unwrap().iter().any(|user| user["dbUserId"] == json!(s.ann)), "round {round}: still listed as online");
-        leave(later).await;
-    }
+    let mut owner = s.connect(s.owner).await;
+    let first = s.connect(s.ann).await;
+    let mut second = Client::connect_without_join(&s.app, &s.token(s.ann)).await;
+    // An answer shows that the connection is ready. Before that nothing would start.
+    second.emit("get-emojis", json!(null)).await;
+    second.event("emojis-list").await;
+    // The join starts, and waits here to look its sign-in up. Meanwhile the tab closes.
+    let sign_ins = s.state.revocations.write().await;
+    second.emit("join", json!("x")).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    leave(second).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(sign_ins);
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    leave(first).await;
+    until(&mut owner, about("user-left", s.ann)).await;
+    leave(owner).await;
+    let later = s.connect(s.owner).await;
+    assert!(!later.init["users"].as_array().unwrap().iter().any(|user| user["dbUserId"] == json!(s.ann)), "still listed as online");
 }
 
+/// Each of the two sees the other one leave, and somebody has to say that nobody is left.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_tabs_closed_together_are_heard_leaving() {
     let s = Server::start().await;
-    for _ in 0..40 {
+    for _ in 0..10 {
         let mut owner = s.connect(s.owner).await;
         let (one, other) = (s.connect(s.ann).await, s.connect(s.ann).await);
+        // Both wait here, and go on in the same moment.
+        let gate = s.state.membership_gate.write().await;
         tokio::join!(leave(one), leave(other));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(gate);
         until(&mut owner, about("user-left", s.ann)).await;
         leave(owner).await;
     }

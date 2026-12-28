@@ -64,11 +64,13 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		uploadedBy: number;
 		uploadedAt: number;
 		caption: string | null;
+		spoiler?: boolean;
 	};
 	let albumsResult: AlbumRow[] | Error = [];
 	let itemsImpl: (albumId: number) => Promise<{ album: AlbumRow; items: ItemRow[] }> = async () => {
 		throw new Error('itemsImpl not configured');
 	};
+	const spoilerCalls: unknown[][] = [];
 	let addedItems: Array<{ albumId: number; payload: Record<string, unknown> }> = [];
 
 	type UploadBehavior = { status: number; body: unknown } | Error;
@@ -109,6 +111,10 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		addMediaAlbumItem: async (token: string, albumId: number, payload: Record<string, unknown>) => {
 			addedItems.push({ albumId, payload });
 			return { id: addedItems.length, albumId, ...payload, uploadedBy: 7, uploadedAt: Date.now() };
+		},
+		setMediaAlbumItemSpoiler: async (token: string, albumId: number, itemId: number, spoiler: boolean) => {
+			spoilerCalls.push([albumId, itemId, spoiler]);
+			return { id: itemId, albumId, spoiler };
 		}
 	}));
 	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
@@ -155,8 +161,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 
 	const {
 		createGalleryWorkspace,
-		GALLERY_ALBUM_LIMIT,
-		GALLERY_RECENT_COUNT
+		GALLERY_ALBUM_LIMIT
 	} = await import('./galleryStore');
 
 	function album(id: number, name = `Album ${id}`): AlbumRow {
@@ -307,6 +312,25 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			await pending;
 			expect(get(workspace.galleryItemsStore).map((i) => i.attachmentName)).toEqual(['refreshed.png']);
 			expect(get(workspace.galleryErrorStore)).toBeNull();
+			workspace.dispose();
+		});
+
+		test('one work is covered for everybody, and the others stay as they are', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1), album(2)];
+			// Items of two albums may have the same number.
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: [row(albumId, 1, `a${albumId}.png`), { ...row(albumId, 2, `b${albumId}.png`), spoiler: albumId === 2 }] });
+			await workspace.loadGallery('channel-a');
+			const covered = () => get(workspace.galleryItemsStore).filter((item) => item.spoiler).map((item) => item.attachmentName).sort();
+			expect(covered()).toEqual(['b2.png']);
+			await workspace.setSpoiler(get(workspace.galleryItemsStore).find((item) => item.attachmentName === 'a1.png')!, true);
+			expect(spoilerCalls).toEqual([[1, 1, true]]);
+			expect(covered()).toEqual(['a1.png', 'b2.png']);
+			// Somebody else uncovers one: the next look shows it.
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: [row(albumId, 1, `a${albumId}.png`)] });
+			await workspace.refresh('channel-a');
+			expect(covered()).toEqual([]);
 			workspace.dispose();
 		});
 
@@ -475,10 +499,6 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			const result = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
 			expect(result.uploaded).toBe(0);
 			expect(addedItems).toEqual([]);
-		});
-
-		test('recent-count constant keeps the filter-before-split contract stable', () => {
-			expect(GALLERY_RECENT_COUNT).toBe(6);
 		});
 	});
 }

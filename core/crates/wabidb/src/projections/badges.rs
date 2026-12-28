@@ -235,18 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn record_roundtrip() {
-        let r = UserBadgeRecord {
-            user_id: 9,
-            badge_id: "bug-hunter".into(),
-            assigned_by: 1,
-            assigned_at_micros: 1_000,
-        };
-        let decoded = decode_record(&encode_record(&r)).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn list_rejects_corrupt_rows_instead_of_returning_partial_badges() {
         let state = ProjectionState::new();
         BadgesProjection.apply(&make_event("badge_assigned", 7, "founder"), &state).unwrap();

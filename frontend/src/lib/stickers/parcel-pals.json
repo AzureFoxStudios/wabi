@@ -1,0 +1,123 @@
+{
+  "id": "parcel-pals",
+  "title": "Parcel Pals",
+  "artist": "Wabi",
+  "version": 1,
+  "items": [
+    {
+      "id": "tea",
+      "name": "pals_tea",
+      "title": "In hot water",
+      "tags": [
+        "splash",
+        "oops",
+        "tea break",
+        "surprise",
+        "coffee"
+      ],
+      "motion": "once",
+      "durationMs": 1800,
+      "sound": true
+    },
+    {
+      "id": "parcel",
+      "name": "pals_parcel",
+      "title": "Special delivery",
+      "tags": [
+        "gift",
+        "love",
+        "heart",
+        "mail",
+        "surprise"
+      ],
+      "motion": "once",
+      "durationMs": 2100,
+      "sound": true
+    },
+    {
+      "id": "airmail",
+      "name": "pals_airmail",
+      "title": "On my way",
+      "tags": [
+        "airplane",
+        "rush",
+        "zoom",
+        "running late",
+        "flying"
+      ],
+      "motion": "loop",
+      "durationMs": 2000,
+      "sound": true
+    },
+    {
+      "id": "nap",
+      "name": "pals_nap",
+      "title": "Out of office",
+      "tags": [
+        "sleep",
+        "tired",
+        "rest",
+        "good night",
+        "busy"
+      ],
+      "motion": "loop",
+      "durationMs": 2600
+    },
+    {
+      "id": "shelter",
+      "name": "pals_shelter",
+      "title": "Got you covered",
+      "tags": [
+        "rain",
+        "umbrella",
+        "comfort",
+        "hug",
+        "support"
+      ],
+      "motion": "loop",
+      "durationMs": 2400,
+      "sound": true
+    },
+    {
+      "id": "cheers",
+      "name": "pals_cheers",
+      "title": "We did it",
+      "tags": [
+        "party",
+        "pop",
+        "congratulations",
+        "happy",
+        "yes"
+      ],
+      "motion": "once",
+      "durationMs": 2000,
+      "sound": true
+    },
+    {
+      "id": "detour",
+      "name": "pals_detour",
+      "title": "Wrong turn",
+      "tags": [
+        "lost",
+        "confused",
+        "directions",
+        "map",
+        "help"
+      ],
+      "motion": "still"
+    },
+    {
+      "id": "heart",
+      "name": "pals_heart",
+      "title": "Sending love",
+      "tags": [
+        "thank you",
+        "heart",
+        "hug",
+        "together",
+        "friend"
+      ],
+      "motion": "still"
+    }
+  ]
+}

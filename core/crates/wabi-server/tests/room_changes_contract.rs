@@ -301,6 +301,11 @@ async fn a_reader_is_told_of_every_change_a_person_makes() {
     reader.changes_until(&w.gallery).await;
     let item = w.state.wdb.add_item(&album, "/uploads/beans.png", "beans.png", None, Some(9), Some("image/png"), w.member).await.unwrap();
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
+    // Covering one is a change everybody has to see; covering it again is none.
+    for _ in 0..2 {
+        assert!(w.state.wdb.set_album_item_spoiler(&album, &item, true, w.member).await.unwrap());
+    }
+    assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
     w.state.wdb.delete_item(&album, &item, w.member).await.unwrap();
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
     // Arranging an album stores several items in one go: one announcement.

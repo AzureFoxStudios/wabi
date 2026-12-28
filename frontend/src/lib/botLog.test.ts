@@ -28,7 +28,7 @@ test('more is offered while there may be more, up to what the server gives', asy
 });
 
 test('every event the server writes down has words', async () => {
-	const events = ['created', 'token_rotated', 'disabled', 'unprompted_allowed', 'unprompted_removed', 'sponsor_set', 'sponsor_cleared', 'sponsor_shared', 'sponsor_unshared', 'sponsors_reset',
+	const events = ['created', 'token_rotated', 'disabled', 'unprompted_allowed', 'unprompted_removed', 'announcements_allowed', 'announcements_removed', 'sponsor_set', 'sponsor_cleared', 'sponsor_shared', 'sponsor_unshared', 'sponsors_reset',
 		'workspace_write', 'workspace_write_refused', 'write_refused', 'post', 'post_refused', 'channel_granted', 'channel_revoked', 'ai_space_closed', 'ai_space_opened', 'ai_allowed', 'forum_post_edited', 'wiki_page_created', 'card_claimed'];
 	const answer = await loadBotLog(place(200, { entries: events.map((event) => ({ event, atMicros: 1 })) }), 7, 100);
 	if (answer.view !== 'ready') throw new Error(answer.view);

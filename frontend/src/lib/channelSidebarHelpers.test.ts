@@ -27,9 +27,4 @@ describe('callParticipantCount', () => {
 	test('empty roster is treated as unknown, never zero participants', () => {
 		expect(callParticipantCount('wabidb', 0, 0)).toBe(1);
 	});
-
-	test('a healthy p2p mesh and roster agree', () => {
-		expect(callParticipantCount('p2p', 3, 4)).toBe(4);
-		expect(callParticipantCount('sfu', 3, null)).toBe(4);
-	});
 });

@@ -35,7 +35,7 @@
 	use:modalFocus={onClose}
 >
 	{#if EmojiPickerComponent}
-		<svelte:component this={EmojiPickerComponent} on:select={onSelect} on:close={onClose} />
+		<svelte:component this={EmojiPickerComponent} reactionsOnly on:select={onSelect} on:close={onClose} />
 	{:else}
 		<div class="loading">{$_('emoji_picker.loading')}</div>
 	{/if}

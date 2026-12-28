@@ -65,6 +65,8 @@ const ROUTES: &[Line] = &[
     // Server Center.
     (Admin, "GET", "/server-center/channel-gates", ""),
     (Admin, "PUT", "/server-center/channel-gates/{channel_id}", r#"{"minRole":"mod"}"#),
+    (Admin, "GET", "/server-center/announcement-ais/{channel_id}", ""),
+    (Admin, "PUT", "/server-center/announcement-ais/{channel_id}", r#"{"add":[BOT]}"#),
     (Admin, "GET", "/server-center/privacy", ""),
     (Admin, "PUT", "/server-center/privacy", r#"{"analyticsMode":"off","defaultRetention":"24h","externalProcessing":"none","privateContentAutomation":false,"reportEvidencePreservation":"explicit_report"}"#),
     (Admin, "GET", "/server-center/safety", ""),
@@ -80,6 +82,15 @@ const ROUTES: &[Line] = &[
     (Moderator, "POST", "/server-center/members/{user_id}/timeouts/lift", "{}"),
     (Admin, "PUT", "/server-center/reaction-roles/{message_id}", r#"{"channelId":"ROOM","rules":[]}"#),
     (Owner, "POST", "/server-center/owner-setup/done", "{}"),
+    // Who has no listed role yet.
+    (Admin, "GET", "/server-center/waiting-members", ""),
+    (Admin, "PUT", "/server-center/waiting-members", r#"{"on":true}"#),
+    // Building a community from a blueprint.
+    (Owner, "GET", "/server-center/community-setup", ""),
+    (Owner, "POST", "/server-center/community-setup/preview", r#"{"blueprint":{"version":1,"name":"Shop","rooms":[{"key":"news","kind":"text","name":"News","access":{"who":"members"}}]}}"#),
+    (Owner, "POST", "/server-center/community-setup/apply", r#"{"digest":"none","blueprint":{"version":1,"name":"Shop","rooms":[{"key":"news","kind":"text","name":"News","access":{"who":"members"}}]}}"#),
+    (Owner, "POST", "/server-center/community-setup/resume", "{}"),
+    (Owner, "POST", "/server-center/community-setup/abandon", "{}"),
     (Admin, "GET", "/server-center/ai-spaces", ""),
     (Admin, "GET", "/server-center/ai-spaces-changes", ""),
     // The owner can take this from admins; ai_space_mark_contract.

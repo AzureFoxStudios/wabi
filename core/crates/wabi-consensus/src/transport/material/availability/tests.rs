@@ -586,10 +586,6 @@ async fn two_distinct_observations_bind_exact_proposal_and_grant_no_permission()
     assert_eq!(proposal.operation_id(), "ab".repeat(16));
     let wire = serde_json::to_value(&proposal).unwrap();
     assert_eq!(
-        wire["scope"],
-        "uncommitted_checkpoint_availability_proposal"
-    );
-    assert_eq!(
         wire["membershipLogId"],
         serde_json::to_value(log(1)).unwrap()
     );
@@ -617,7 +613,6 @@ async fn two_distinct_observations_bind_exact_proposal_and_grant_no_permission()
     let unchanged = fixture.control.control_state().await.unwrap();
     assert!(unchanged.operations.is_empty() && unchanged.intents.is_empty());
     assert_eq!(unchanged.last_applied, Some(log(1)));
-    assert_eq!(proposal.sha256().unwrap(), proposal.sha256().unwrap());
 }
 
 #[tokio::test]

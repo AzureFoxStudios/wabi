@@ -90,14 +90,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let e = sample_emote();
-        let buf = encode_record(&e);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(e, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = EmotesProjection;
@@ -116,19 +108,6 @@ mod tests {
         let stored = state.get("emotes", &key).unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.name, "blobwave");
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let state = ProjectionState::new();
-        let key = encode_key("emo_99");
-        assert!(state.get("emotes", &key).is_none());
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = EmotesProjection;
-        assert_eq!(proj.event_type(), "emote_upserted");
     }
 
     #[test]

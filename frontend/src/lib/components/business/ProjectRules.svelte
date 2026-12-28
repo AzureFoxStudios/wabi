@@ -1,0 +1,155 @@
+<!--
+	Automations: each reads as one sentence, says who answers for it and what it did lately. A form is
+	filled in here too. One that an AI suggested does nothing until a person turns it on.
+-->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { _, currentLocale } from '$lib/i18n';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import { currentUser } from '$lib/presenceIdentity';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
+	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
+	import type { ProjectMember } from '$lib/business/sharedCards';
+	import { changeRule, dayNames, fetchRules, fillIn, timeOf, type Rule } from '$lib/business/projectRules';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import Switch from '$lib/components/ui/Switch.svelte';
+	import RuleForm from './RuleForm.svelte';
+
+	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (taskId: string) => void } = $props();
+	const id = $props.id();
+	let rules = $state<Rule[]>([]);
+	let members = $state<ProjectMember[]>([]);
+	let loading = $state(true);
+	let error = $state('');
+	let problem = $state('');
+	let saving = $state(false);
+	/** `''` for a new one, an id for one that is changed. */
+	let editing = $state<string | null>(null);
+	let filling = $state<string | null>(null);
+	let answers = $state<string[]>([]);
+	let operationId = '';
+	let live: RoomWatch | undefined;
+
+	const mayDecide = $derived(!!$currentUser && !isGuestAccount($currentUser));
+	const nameOf = (user: number | null) => members.find((member) => member.id === user)?.name ?? (user == null ? '' : $_('project_schedule.member_id', { values: { id: user } }));
+	const when = (micros: number) => new Date(micros / 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+	function sentence(rule: Rule): string {
+		const trigger = rule.trigger;
+		const card = rule.card.title;
+		if (trigger.kind === 'schedule') {
+			const names = dayNames($currentLocale ?? undefined);
+			return $_('pflow.au_says_schedule', { values: { days: trigger.weekdays.length === 7 ? $_('pflow.au_every_day') : trigger.weekdays.map((day) => names[day]).join(', '), time: timeOf(trigger.minuteOfDay), card } });
+		}
+		if (trigger.kind === 'card_finished' && trigger.titleHas) return $_('pflow.au_says_card_finished_with', { values: { words: trigger.titleHas, card } });
+		if (trigger.kind === 'card_due') return $_('pflow.au_says_card_due', { values: { n: trigger.daysBefore, card } });
+		return $_(`pflow.au_says_${trigger.kind}`, { values: { card } });
+	}
+
+	async function load(quiet = false): Promise<void> {
+		try {
+			const [next, people] = await Promise.all([fetchRules(channelId), fetchMembers(channelId).catch(() => null)]);
+			rules = next;
+			if (people) members = people;
+			error = '';
+		} catch (cause) {
+			const refused = cause instanceof WorkflowError && [401, 403].includes(cause.status);
+			if (quiet && !refused) return;
+			rules = [];
+			error = refused ? $_('project_schedule.access_removed') : $_('pflow.load_failed');
+		} finally { loading = false; }
+	}
+	onMount(() => {
+		void load();
+		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || editing !== null || filling !== null, look: () => load(true) });
+		return () => live?.stop();
+	});
+	async function run(work: () => Promise<unknown>): Promise<void> {
+		if (saving) return;
+		saving = true;
+		problem = '';
+		try { await work(); editing = null; filling = null; }
+		catch (cause) {
+			const status = cause instanceof WorkflowError ? cause.status : 0;
+			problem = status === 409 ? $_('pflow.save_changed') : status === 403 ? $_('pflow.rv_not_allowed') : status === 429 ? $_('pflow.au_too_many') : $_('pflow.rv_save_failed');
+		} finally { saving = false; await load(true); live?.settled(); }
+	}
+	function startFilling(rule: Rule): void {
+		filling = rule.ruleId;
+		operationId = crypto.randomUUID();
+		answers = rule.trigger.kind === 'form' ? rule.trigger.questions.map(() => '') : [];
+	}
+	function close(): void { editing = null; filling = null; live?.settled(); }
+</script>
+
+<section class="rules" aria-label={$_('pflow.automations')}>
+	<LoadLine active={loading} label={$_('pflow.loading')} class="rules-load" />
+	<div class="column">
+		<header>
+			<p>{$_('pflow.au_hint')}</p>
+			{#if mayDecide && editing === null}<button type="button" class="w-btn w-btn--primary" onclick={() => (editing = '')}><Icon name="plus" size={16} />{$_('pflow.au_new')}</button>{/if}
+		</header>
+		{#if editing === ''}<RuleForm {channelId} {members} onsaved={() => { close(); void load(true); }} oncancel={close} />{/if}
+		{#if problem}<Notice title={problem} />{/if}
+		{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
+		{:else if !loading}
+			{#each rules as rule (rule.ruleId)}
+				{#if editing === rule.ruleId}<RuleForm {channelId} {members} {rule} onsaved={() => { close(); void load(true); }} oncancel={close} />
+				{:else}
+					<article class="rule" data-state={rule.state} aria-labelledby="{id}-{rule.ruleId}">
+						<div class="top"><h4 id="{id}-{rule.ruleId}">{rule.name}</h4>{#if mayDecide && rule.state !== 'suggested'}<Switch labelledby="{id}-{rule.ruleId}" checked={rule.state === 'on'} controlled disabled={saving} onchange={(on) => void run(() => changeRule(channelId, rule, on ? 'on' : 'off'))} />{:else if rule.state !== 'suggested'}<span class="meta">{$_(`pflow.au_state_${rule.state}`)}</span>{/if}</div>
+						<p>{sentence(rule)}</p>
+						<p class="meta">
+							{#if rule.state === 'suggested'}<span class="w-dot w-dot--warn" aria-hidden="true"></span> {$_('pflow.au_suggested', { values: { name: rule.madeByAi ? $_('pflow.name_ai', { values: { name: nameOf(rule.madeByUserId) } }) : nameOf(rule.madeByUserId) } })}
+							{:else if rule.turnedOnByUserId != null}{$_('pflow.au_acts_for', { values: { name: nameOf(rule.turnedOnByUserId) } })}{/if}
+							{#if rule.card.assigneeUserId != null}{' · '}{$_('pflow.au_goes_to', { values: { name: nameOf(rule.card.assigneeUserId) } })}{/if}
+						</p>
+						{#if filling === rule.ruleId && rule.trigger.kind === 'form'}
+							<form class="fill" aria-label={rule.name} onsubmit={(event) => { event.preventDefault(); void run(() => fillIn(channelId, rule, operationId, [...answers])); }}>
+								{#each rule.trigger.questions as question, index}<div><label class="w-label" for="{id}-q{index}">{question.label}{#if question.required}{' *'}{/if}</label><textarea id="{id}-q{index}" class="w-field" rows="2" maxlength="2000" required={question.required} bind:value={answers[index]}></textarea></div>{/each}
+								<div class="actions"><button type="submit" class="w-btn w-btn--primary" disabled={saving || !answers.some((answer) => answer.trim())}>{$_('pflow.au_send')}</button><button type="button" class="w-btn w-btn--quiet" onclick={close}>{$_('common.cancel')}</button></div>
+							</form>
+						{:else}
+							<div class="actions">
+								{#if rule.trigger.kind === 'form' && rule.state === 'on'}<button type="button" class="w-btn w-btn--sm w-btn--primary" onclick={() => startFilling(rule)}>{$_('pflow.au_fill')}</button>{/if}
+								{#if mayDecide}
+									{#if rule.state === 'suggested'}<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={saving} onclick={() => void run(() => changeRule(channelId, rule, 'on'))}>{$_('pflow.au_turn_on')}</button>{/if}
+									<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={saving} onclick={() => (editing = rule.ruleId)}>{$_('pflow.au_change')}</button>
+									<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={saving} aria-label={$_('pflow.rv_remove', { values: { name: rule.name } })} onclick={() => void run(() => changeRule(channelId, rule, 'deleted'))}>{$_('pflow.au_remove')}</button>
+								{/if}
+							</div>
+						{/if}
+						{#if rule.runs.length}
+							<ul aria-label={$_('pflow.au_lately')}>
+								{#each rule.runs.slice(0, 3) as did (did.cause)}<li>{when(did.atMicros)}: {#if did.taskId}<button type="button" class="link" onclick={() => onOpenCard(did.taskId!)}>{$_('pflow.au_did_made')}</button>{:else}{$_(`pflow.au_did_${did.outcome}`)}{/if}{#if did.title && rule.trigger.kind !== 'schedule'}{' · '}{did.title}{/if}{#if did.byUserId != null}{' · '}{nameOf(did.byUserId)}{/if}</li>{/each}
+							</ul>
+						{/if}
+					</article>
+				{/if}
+			{:else}{#if editing === null}<EmptyState icon="refresh" as="h3" title={$_('pflow.au_none')} text={$_('pflow.au_none_text')} />{/if}{/each}
+		{/if}
+	</div>
+</section>
+
+<style>
+	.rules { position: relative; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 0 var(--w-gutter) 40px; color: var(--w-text); }
+	.rules > :global(.rules-load) { position: absolute; inset: 0 0 auto; }
+	.column { max-width: 46rem; }
+	header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; min-height: 52px; padding: 10px 0; }
+	p, h4 { margin: 0; overflow-wrap: anywhere; }
+	header p, .meta, li { color: var(--w-mute); font: var(--w-t-small); }
+	.rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px 0; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); }
+	.rule[data-state='off'] > p { color: var(--w-mute); }
+	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+	h4 { min-width: 0; font: var(--w-t-heading); }
+	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+	.fill { display: flex; flex-direction: column; gap: 12px; padding: 8px 0; }
+	.fill > div:not(.actions) { display: flex; flex-direction: column; }
+	textarea.w-field { font: var(--w-t-ui); }
+	ul { display: grid; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
+	li { overflow-wrap: anywhere; }
+	.link { padding: 0; border: 0; background: none; color: var(--w-text); font: inherit; text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; cursor: pointer; }
+	.link:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+</style>

@@ -2,12 +2,13 @@
 	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
-	import { channels } from '$lib/socket';
 	import { normalizeListedRoles, refreshRoleHolders } from '$lib/serverRoles';
 	import { channelAccessPolicyVersion } from '$lib/channelAccessPolicyVersion';
 	import StaffPeerActionsRow from './StaffPeerActionsRow.svelte';
 
-	type CommunityRole = { id: string; name: string; description: string; selfAssignable: boolean };
+	type CommunityRole = { id: string; name: string; description: string; selfAssignable: boolean; hidden: boolean };
+	/** As the server counts them. */
+	const MAX_ROLES = 256;
 	/** The fixed staff ranks, shown at the top of the one list (read-only here). */
 	let { staffRanks = [], showStaffPeerRow = true, ondirtychange, onsaved }: {
 		staffRanks?: string[];
@@ -17,7 +18,8 @@
 		onsaved?: () => void;
 	} = $props();
 	let roles: CommunityRole[] = $state([]);
-	let channelRoles: Record<string, string> = $state({});
+	/** Older servers want the rooms sent back with the roles: null when this one keeps them itself. */
+	let channelRoles: Record<string, string> | null = $state(null);
 	let revision = $state(0);
 	let loading = $state(true);
 	let saving = $state(false);
@@ -28,7 +30,6 @@
 	/** Unsaved edits on this screen: a change made elsewhere must not replace them. */
 	let dirty = $state(false);
 	$effect(() => { ondirtychange?.(dirty); });
-	const rooms = $derived($channels.filter(channel => !['dm', 'group', 'category', 'reception'].includes(channel.type)));
 
 	async function request(path: string, init: RequestInit = {}, server = $activeServerUrl) {
 		const token = getAuthToken(server);
@@ -48,7 +49,7 @@
 			const data = await request('/community-roles', {}, server);
 			if (server !== $activeServerUrl) return;
 			roles = normalizeListedRoles(data.roles);
-			channelRoles = data.channelRoles ?? {};
+			channelRoles = data.roomRoles ? null : (data.channelRoles ?? {});
 			revision = data.revision ?? 0;
 			dirty = false;
 		} catch (cause) {
@@ -57,9 +58,9 @@
 	}
 
 	function addRole() {
-		if (roles.length >= 16) return;
+		if (roles.length >= MAX_ROLES) return;
 		const unique = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-		roles = [...roles, { id: `community-${unique}`, name: '', description: '', selfAssignable: false }];
+		roles = [...roles, { id: `community-${unique}`, name: '', description: '', selfAssignable: false, hidden: false }];
 		saved = ''; dirty = true;
 	}
 	function updateRole(id: string, field: 'name' | 'description', value: string) {
@@ -67,23 +68,28 @@
 		saved = ''; dirty = true;
 	}
 	function setSelfAssignable(id: string, value: boolean) {
-		roles = roles.map(role => role.id === id ? { ...role, selfAssignable: value } : role);
+		roles = roles.map(role => role.id === id ? { ...role, selfAssignable: value, hidden: value ? false : role.hidden } : role);
+		saved = ''; dirty = true;
+	}
+	function setHidden(id: string, value: boolean) {
+		roles = roles.map(role => role.id === id ? { ...role, hidden: value } : role);
 		saved = ''; dirty = true;
 	}
 	function removeRole(id: string) {
 		roles = roles.filter(role => role.id !== id);
-		channelRoles = Object.fromEntries(Object.entries(channelRoles).filter(([, roleId]) => roleId !== id));
+		if (channelRoles) channelRoles = Object.fromEntries(Object.entries(channelRoles).filter(([, roleId]) => roleId !== id));
 		saved = ''; dirty = true;
 	}
 	async function save() {
 		const server = $activeServerUrl;
 		saving = true; error = ''; saveFailed = false; saved = '';
 		try {
-			const currentRoomIds = new Set(rooms.map(room => room.id));
 			const data = await request('/community-roles', { method: 'PUT', body: JSON.stringify({
 				expectedRevision: revision,
 				roles: roles.map(role => ({ ...role, name: role.name.trim(), description: role.description.trim() })),
-				channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([channel, role]) => role && currentRoomIds.has(channel)))
+				// Every entry goes back, also for a room this app does not list yet: one that is left
+				// out opens to everybody. The server drops the ones of deleted rooms.
+				...(channelRoles ? { channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([, role]) => role)) } : {})
 			}) }, server);
 			if (server !== $activeServerUrl) return;
 			revision = data.revision;
@@ -98,7 +104,7 @@
 		} finally { if (server === $activeServerUrl) saving = false; }
 	}
 
-	$effect(() => { const server = $activeServerUrl; roles = []; channelRoles = {}; saved = ''; void refresh(server); });
+	$effect(() => { const server = $activeServerUrl; roles = []; channelRoles = null; saved = ''; void refresh(server); });
 	// The list changed elsewhere and nothing is being edited here: take the new revision, so the
 	// next save is not refused as stale. With unsaved edits the screen is left alone; a save then
 	// gets the server's "reload before saving" and Reload is the person's choice.
@@ -126,25 +132,13 @@
 					<label>{$_('community_roles.role_name')}<input class="w-field" maxlength="40" value={role.name} oninput={event => updateRole(role.id, 'name', event.currentTarget.value)} placeholder={$_('community_roles.role_name_ph')} /></label>
 					<label>{$_('community_roles.role_for')}<input class="w-field" maxlength="240" value={role.description} oninput={event => updateRole(role.id, 'description', event.currentTarget.value)} placeholder={$_('community_roles.role_for_ph')} /></label>
 					<label class="self-pick"><input type="checkbox" checked={role.selfAssignable} onchange={event => setSelfAssignable(role.id, event.currentTarget.checked)} /><span>{$_('community_roles.self_pick')}</span></label>
+					{#if !role.selfAssignable}<label class="self-pick hide-role"><input type="checkbox" checked={role.hidden} onchange={event => setHidden(role.id, event.currentTarget.checked)} /><span>{$_('community_roles.hidden')}</span></label>{/if}
 					<button type="button" class="w-btn w-btn--quiet" onclick={() => removeRole(role.id)} aria-label={$_('community_roles.remove', { values: { name: role.name || $_('community_roles.new_role') } })}>{$_('community_roles.remove_btn')}</button>
 				</div>
 			{/each}
-			<button type="button" class="w-btn add" onclick={addRole} disabled={roles.length >= 16}>{$_('community_roles.add_role')}</button>
+			<button type="button" class="w-btn add" onclick={addRole} disabled={roles.length >= MAX_ROLES}>{$_('community_roles.add_role')}</button>
 		</div>
-		{#if roles.length}
-			<h3>{$_('community_roles.rooms_heading')}</h3>
-			<p class="mods-note">{$_('community_roles.rooms_note')}</p>
-			<div class="room-list">
-				{#each rooms as room (room.id)}
-					<label><span>{room.type === 'voice' ? '' : '#'}{room.name}{#if room.type === 'voice'}<small>{$_('community_roles.voice_room')}</small>{/if}{#if room.description}<small>{room.description}</small>{/if}</span>
-						<select class="w-field" aria-label={$_('community_roles.room_role_label', { values: { name: room.name } })} value={channelRoles[room.id] ?? ''} onchange={event => { channelRoles = { ...channelRoles, [room.id]: event.currentTarget.value }; saved = ''; dirty = true; }}>
-							<option value="">{$_('community_roles.no_role_required')}</option>
-							{#each roles as role (role.id)}<option value={role.id}>{role.name || $_('community_roles.unnamed')}</option>{/each}
-						</select>
-					</label>
-				{/each}
-			</div>
-		{/if}
+		{#if roles.length}<p class="rooms-note">{$_('community_roles.rooms_note')}</p>{/if}
 		<!-- Beside the button: the list above it can be longer than the screen. -->
 		{#if error && saveFailed}<p class="error" role="alert">{error}</p>{/if}
 		<div class="actions"><button class="w-btn w-btn--primary save" type="button" onclick={save} disabled={saving || roles.some(role => !role.name.trim())}>{saving ? $_('community_roles.saving') : $_('community_roles.save_roles')}</button><button type="button" class="w-btn" onclick={() => refresh()} disabled={saving}>{$_('community_roles.reload')}</button>{#if saved}<span class="saved" role="status">{saved}</span>{/if}</div>
@@ -156,14 +150,10 @@
 	summary { display: grid; gap: 2px; cursor: pointer; }
 	summary strong { color: var(--w-text); font: var(--w-t-subhead); }
 	summary span, p, small { color: var(--w-mute); font: var(--w-t-small); }
-	h3 { margin: 24px 0 4px; color: var(--w-text); font: var(--w-t-subhead); }
-	.role-list, .room-list { display: grid; margin: 12px 0; }
+	.role-list { display: grid; margin: 12px 0; }
 	.role-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px 12px; align-items: end; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	label { display: grid; gap: 4px; color: var(--w-mute); font: var(--w-t-caption); }
 	.add { justify-self: start; margin-top: 4px; }
-	.room-list label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-text); font: var(--w-t-label); }
-	.room-list small { display: block; margin-top: 2px; }
-	.room-list select { flex: none; width: 200px; }
 	.saved { color: var(--w-text); font: var(--w-t-small); }
 	.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 	.error { color: var(--w-danger); }
@@ -171,13 +161,12 @@
 	.role-row--fixed strong { color: var(--w-text); font: var(--w-t-label); }
 	.role-row--fixed span { color: var(--w-mute); font: var(--w-t-small); }
 	.self-pick { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; gap: 8px; color: var(--w-text); font: var(--w-t-small); }
+	.hide-role { grid-row: 3; }
 	.self-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--w-accent); }
-	.mods-note { margin: 0 0 10px; }
+	.rooms-note { margin: 0 0 10px; }
 	@media (max-width: 650px) {
 		.role-row { grid-template-columns: minmax(0, 1fr); }
 		.role-row > .w-btn { justify-self: start; }
-		.self-pick { grid-column: auto; grid-row: auto; }
-		.room-list label { flex-direction: column; align-items: stretch; gap: 6px; }
-		.room-list select { width: 100%; }
+		.self-pick, .hide-role { grid-column: auto; grid-row: auto; }
 	}
 </style>

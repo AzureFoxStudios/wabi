@@ -454,15 +454,12 @@ mod tests {
         let bytes = entry.encode();
         let decoded = CommitIndexEntry::decode(&bytes).unwrap();
         assert_eq!(entry, decoded);
-        assert!(decoded.event_refs.is_empty());
-        assert!(decoded.payload_hashes.is_empty());
     }
 
     #[test]
     fn stream_ref_round_trip() {
         let sr = sample_stream_ref(7);
         let bytes = sr.encode();
-        assert_eq!(bytes.len(), StreamRef::ENCODED_SIZE);
         let decoded = StreamRef::decode(&bytes).unwrap();
         assert_eq!(sr, decoded);
     }

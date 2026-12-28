@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { watchStickerSound } from '$lib/stickers/preferences';
 	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
@@ -72,6 +73,10 @@
 	import { createMessageRowKeys } from '$lib/messageRowKeys';
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
+	import StreamEntries from '$lib/projectNews/StreamEntries.svelte';
+	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
+	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
+	import { placeEntries, splitAtDay } from '$lib/projectNews/place';
 	import Icon from './ui/Icon.svelte';
 	import { addMediaAlbumItem, createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 	import { retentionClockShouldTick } from '$lib/messageRetentionClock';
@@ -136,6 +141,9 @@
 	export let onReply: (message: Message) => void = () => {};
 	export let onQuickMention: (message: Message) => void = () => {};
 	export let firstUnreadMessageId: string | null = null;
+	/** Cards of the project this conversation belongs to; drawn between the messages, never as messages. */
+	export let projectCards: ProjectCardsState = NO_CARDS;
+	export let projectNews: ProjectNews = NO_NEWS;
 	const dispatch = createEventDispatcher();
 	const MESSAGE_RENDER_BATCH = 120;
 	const MESSAGE_ANIMATION_BURST_WINDOW_MS = 600;
@@ -930,6 +938,9 @@
 		contextMenuVisible = false;
 	}
 
+	/** What was covered in the conversation stays covered where it is copied to. */
+	const staysSpoiler = (message: Message): boolean => Boolean(message.isSpoiler || activeMessageChannel?.forceSpoiler);
+
 	async function handleAddToAlbum(): Promise<void> {
 		if (!contextMenuMessage) return;
 		const targetMessage = contextMenuMessage;
@@ -978,6 +989,7 @@
 				keepOnDevice: false,
 				messageId: targetMessage.id,
 				items: selectedItems,
+				spoiler: staysSpoiler(targetMessage),
 				resolveAlbum: () => resolveTargetAlbum(token, scope.scopeType, scope.scopeId),
 				addItem: async (albumId, payload) => {
 					if (!keptContent) return addMediaAlbumItem(token, albumId, payload);
@@ -991,7 +1003,8 @@
 						attachmentUrl: uploaded.fileUrl,
 						attachmentName: source.fileName,
 						attachmentSize: uploaded.fileSize,
-						attachmentMime: uploaded.mimeType ?? undefined
+						attachmentMime: uploaded.mimeType ?? undefined,
+						spoiler: payload.spoiler
 					});
 				}
 			});
@@ -1054,6 +1067,7 @@
 				galleryChannelId: gallery.id,
 				galleryName: gallery.name,
 				items: galleryTargetItems,
+				spoiler: galleryTargetMessage ? staysSpoiler(galleryTargetMessage) : false,
 				fetchAttachment: (item) => readAttachmentBlob(item, sourceChannelId)
 			});
 			if (result.uploaded > 0) {
@@ -1554,7 +1568,7 @@
 	}
 
 	$: {
-		const emojiCatalog = Array.isArray($emojis) ? $emojis : [];
+		const emojiCatalog = Array.isArray($emojis) ? $emojis.filter(entry => entry.type !== 'sticker') : [];
 		const nextEmojiById = new Map<string, Emoji>();
 		for (const emoji of emojiCatalog) {
 			nextEmojiById.set(emoji.id, emoji);
@@ -1852,6 +1866,7 @@
 	// Mobile long-press message actions
 	let mobileActionsMessageId: string | null = null;
 
+	onMount(watchStickerSound);
 	onMount(() => {
 		void loadPlaceRegistry();
 		scheduleWickTick();
@@ -2050,6 +2065,9 @@
 
 	// Day rules, the unread rule and grouping for the rows actually drawn (§7.17, streamMarks.ts).
 	// They render inside the keyed #each below; keys are untouched.
+	// Messages out of sight, earlier or later: what happened then would pile up at that end.
+	$: olderOutOfSight = visibleMessageStart > 0 || hasMoreServerHistory;
+	$: entrySlots = placeEntries(projectCards.cards, projectNews, visibleMessages.map((message) => Number(message.timestamp)), olderOutOfSight, $channelHasNewerHistory[historyKey] ?? false);
 	let streamMarks: StreamMark[] = [];
 	$: streamMarks = computeStreamMarks(visibleMessages, {
 		isRendered: (message) => {
@@ -2057,9 +2075,13 @@
 			return isRenderableMessage(message as Message) && !getFilteredIncomingMessage(message as Message).hidden;
 		},
 		firstUnreadId: firstUnreadMessageId,
+		breakBefore: (index) => entrySlots[index]?.length > 0,
 		locale: $currentLocale,
 		words: { today: $_('messages.day_today'), yesterday: $_('messages.day_yesterday') }
 	});
+
+	// Drawn after the message before them, in its block: the next message then leaves them alone.
+	$: entriesBefore = entrySlots.map((entries, index) => splitAtDay(entries, streamMarks[index]?.day?.key));
 
 	// Start of the conversation: the channel's name and description over its first message.
 	$: streamChannelName = activeMessageChannel?.name || '';
@@ -2235,7 +2257,7 @@
 <!-- Top of the stream: a quiet "Load older" (skeleton rows while it loads), or the start of the
      channel. Either one takes the free space above, so a short conversation sits on the composer. -->
 {#if historyKey}<span class="sr-only" role="status">{historyNews}</span>{/if}
-{#if visibleMessageStart > 0 || hasMoreServerHistory}
+{#if olderOutOfSight}
 	<!-- One height in every state, so that nothing moves when loading starts. -->
 	<div class="stream-older">
 		<div class="stream-older__action" role={historyFailure === 'before' ? 'alert' : undefined}>
@@ -2257,6 +2279,7 @@
 	</div>
 {/if}
 
+{#if entriesBefore[0]?.above.length}<StreamEntries entries={entriesBefore[0].above} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
 	{@const author = getUserByMessageAuthor(message)}
@@ -2278,6 +2301,8 @@
 		{@const shouldAnimateMessage = !burstAnimationSuppressed && visibleMessages.length - localIndex <= ($animationPassStore.level === 'full' ? 48 : 24)}
 		{@const quickReactionEmojis = getQuickReactionEmojis(message)}
 
+	{@const under = entriesBefore[localIndex]?.under ?? []}
+	{@const next = entriesBefore[localIndex + 1]?.above ?? []}
 	{#if !hideByFilter}
 		<!-- Day rule and unread rule: drawn inside this keyed block, never as rows of their own -->
 		{#if mark?.day}
@@ -2293,6 +2318,7 @@
 				<span class="stream-day__label">{#if mark.day.relative}<span class="stream-day__rel">{mark.day.relative}</span>{' · '}{/if}{mark.day.date}</span>
 			</div>
 		{/if}
+		{#if under.length}<StreamEntries entries={under} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 		{#if mark?.unread}
 			<div class="stream-new new-messages-divider" role="separator" aria-label={$_('messages.new_messages_label')}>
 				<span class="stream-new__kicker" aria-hidden="true">{$_('messages.new_kicker')}</span>
@@ -2390,6 +2416,7 @@
 			</div>
 		{/if}
 	{/if}
+	{#if next.length}<StreamEntries entries={next} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {/each}
 
 {#if (goesOn || historyFailure === 'after' || historyFailure === 'latest') && !onShowResult}

@@ -72,8 +72,18 @@
       "reason": "per_item"
     },
     {
+      "home": "none",
+      "id": "forum_labels",
+      "reason": "per_item"
+    },
+    {
       "home": "lore",
       "id": "lore_roles",
+      "reason": "per_item"
+    },
+    {
+      "home": "lore",
+      "id": "lore_git_backups",
       "reason": "per_item"
     },
     {
@@ -741,6 +751,20 @@
       "id": "addon_steam",
       "state": "ok",
       "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "on",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_game_search",
+      "state": "ok",
+      "value": "on",
       "values": [
         "on",
         "off"

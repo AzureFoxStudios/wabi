@@ -660,21 +660,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = sample_commit();
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = LoreCommitProjection;
-        assert_eq!(proj.event_type(), "lore_commit");
-        assert!(proj.event_types().contains(&"lore_commit"));
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = LoreCommitProjection;

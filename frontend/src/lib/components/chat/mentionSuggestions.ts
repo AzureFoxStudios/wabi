@@ -1,3 +1,4 @@
+import { matchRank, ranked } from '$lib/suggestions/matching';
 import type { User } from '$lib/socket';
 import type { MessageEntity } from '$lib/socket-types';
 import { channels } from '$lib/channelStore';
@@ -14,9 +15,13 @@ export type { MentionSuggestion } from './types';
 
 /** Keep offline members available and prefer current presence over roster snapshots. */
 export function mentionDirectory(members: User[], online: User[]): User[] {
- const directory = new Map<string, User>();
- for (const user of [...members, ...online]) directory.set(typeof user.dbUserId === 'number' && user.dbUserId > 0 ? `db:${user.dbUserId}` : `id:${user.id}`, user);
- return [...directory.values()];
+	const directory = new Map<string, User>();
+	for (const user of [...members, ...online]) {
+		if (user.nameOnly) continue;
+		const key = typeof user.dbUserId === 'number' && user.dbUserId > 0 ? 'db:' + user.dbUserId : 'id:' + user.id;
+		directory.set(key, user);
+	}
+	return [...directory.values()];
 }
 
 export interface MentionResult {
@@ -63,9 +68,7 @@ function codeSuggestions(query: string, limit: number, wants?: (path: string) =>
 
 function channelSuggestions(query: string, limit: number): MentionSuggestion[] {
 	const q = query.toLowerCase();
-	return get(channels)
-		.filter((c) => c.name.toLowerCase().includes(q))
-		.slice(0, limit)
+	return ranked(get(channels), channel => matchRank(q, [channel.name.toLowerCase()]), limit)
 		.map((c) => ({
 			key: `channel-${c.id}`,
 			label: c.name,
@@ -130,7 +133,7 @@ export function computeMentionSuggestions(
 	// Only consider the nearest trigger before the caret.
 	triggers.sort((a, b) => b.idx - a.idx);
 	const trigger = triggers[0];
-	if (!trigger || trigger.idx < 0) {
+	if (!trigger || trigger.idx < 0 || (trigger.idx > 0 && !/[\s(\[{"'>]/.test(beforeCaret[trigger.idx - 1]))) {
 		return { show: false, tokenStart: -1, suggestions: [] };
 	}
 	const after = beforeCaret.slice(trigger.idx + 1);
@@ -145,13 +148,10 @@ export function computeMentionSuggestions(
 			const suggestions = suggestSharedGames(gameQuery, sharedGames);
 			return { show: suggestions.length > 0, tokenStart: trigger.idx, suggestions };
 		}
-		const begins = (u: { username: string; handle?: string }) => u.username.toLowerCase().startsWith(query) || Boolean(u.handle?.toLowerCase().startsWith(query));
-		const suggestions: MentionSuggestion[] = users
-			.filter((u) => u.id !== currentUserId)
-			.filter((u) => (u.username.toLowerCase().includes(query) || u.handle?.toLowerCase().includes(query)))
-			// A name that begins with the letters comes before one that only has them somewhere.
-			.sort((a, b) => Number(begins(b)) - Number(begins(a)))
-			.slice(0, 8)
+		const suggestions: MentionSuggestion[] = ranked(users, user => {
+			if (user.id === currentUserId) return Infinity;
+			return matchRank(query, [user.username.toLowerCase(), user.handle?.toLowerCase() ?? '']);
+		}, 8)
 			.map((u) => ({
 				key: `user-${u.id}`,
 				label: u.username,
@@ -222,7 +222,7 @@ export function applyMentionToInput(
 	};
 	const delta = mentionText.length - (caret - tokenStart);
 	const newEntities: MessageEntity[] = entities
-		.filter((e) => e.start < tokenStart || e.start >= caret)
+		.filter((e) => e.end <= tokenStart || e.start >= caret)
 		.map((e): MessageEntity => {
 			if (e.start >= caret) {
 				return { ...e, start: e.start + delta, end: e.end + delta };

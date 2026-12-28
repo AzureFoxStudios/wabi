@@ -957,6 +957,10 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         }
     }
 
+    if settings.get("description").and_then(|v| v.as_str()).is_some_and(crate::community_setup::is_marker) {
+        let _ = socket.emit("channel-settings-error", &json!({ "channelId": channel_id, "error": "Choose another description" }));
+        return;
+    }
     let mut row = serde_json::Map::new();
     row.insert("channel_id".to_string(), json!(channel_id.clone()));
     if let Some(name) = settings.get("name").and_then(|v| v.as_str()) {

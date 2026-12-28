@@ -42,6 +42,7 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: 0
   NO_COLOR: '1'
 jobs:
   acceptance:
@@ -96,6 +97,8 @@ jobs:
         run: |
           status=0
           cargo test -p wabidb workspace --locked > /tmp/office-storage-tests.log 2>&1 || status=1
+          # Both kinds of server test from one compile, or the second waits for its own.
+          cargo test -p wabi-server --lib --test workspace_contract --locked --no-run > /tmp/office-compile.log 2>&1 || status=1
           cargo test -p wabi-server workspace --lib --locked > /tmp/office-server-unit.log 2>&1 || status=1
           timeout 600 cargo test -p wabi-server --test workspace_contract --locked -- --nocapture > /tmp/office-contract.log 2>&1 || status=1
           cargo build -p wabi-server --example workspace_test_host --locked > /tmp/office-host-build.log 2>&1 || status=1

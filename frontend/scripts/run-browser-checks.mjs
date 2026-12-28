@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Runs every browser check script in this directory that no other CI job runs, a few at a time.
 //
-//   node scripts/run-browser-checks.mjs [--jobs 2] [--list] [script name …]
+//   node scripts/run-browser-checks.mjs [--jobs 2] [--part 1/4] [--list] [script name …]
 //
 // A script belongs to the run as soon as it imports Playwright: a new one is included unless it is
 // named in EXCLUDED with a reason. Names given on the command line run even when excluded.
 // Each script gets a virtual display of its own: two browser windows on one display take the focus
 // from each other, which cancels drags and closes menus in the middle of a check. Without xvfb-run
 // the scripts use your screen, one at a time.
+// --part 2/4 runs the second quarter, so that several machines can share the work.
 // The full-app scripts start a disposable Authority from WABI_SMOKE_SERVER_BINARY (default
 // target/debug/wabi-server). WABI_SMOKE_CHROMIUM_PATH picks the browser (default: Playwright's).
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,14 +17,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { partOf } from './browser-check-part.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const TIMEOUT_MS = 6 * 60_000;
-// Very rarely Chromium loses a question a script asked the page, and Playwright then says this instead
-// of an answer. It tells nothing about the app, so that script runs once more, and the output says so.
-// Every other failure counts at once.
-const BROWSER_LOST_THE_QUESTION = /^(?:Error: )?\S+: Resulting promise was garbage collected/m;
+// Now and then Chromium loses a question a script asked the page, and Playwright then says this instead
+// of an answer. It tells nothing about the app, so that script runs again, at most twice, and the output
+// says so. Every other failure counts at once. In December 2026 this came in 3 of 10 runs of all scripts,
+// often at the same line. The cause is unknown: neither forced garbage collection nor a page that loads
+// again brings it about, only a promise that nothing can ever settle.
+const BROWSER_LOST_THE_QUESTION = /^\s*(?:Error: )?\S+: Resulting promise was garbage collected/m;
 
 // `workflow`: that workflow runs the script itself (checked below, so the entry cannot go stale).
 // Otherwise `reason` says why it is no pass/fail check of the current code.
@@ -38,6 +42,7 @@ const EXCLUDED = {
 	'dm-call-route-handshake-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'e2ee-default-end-to-end.mjs': { workflow: 'core-browser-smokes.yml' },
 	'e2ee-dm-open-speed-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
+	'interface-size-pictures.mjs': { workflow: 'interface-size.yml' },
 	'login-entry-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'privacy-labels-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'public-route-boot-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
@@ -48,9 +53,7 @@ const EXCLUDED = {
 	'pwa-production-smoke.mjs': { workflow: 'build.yml' },
 	'office-workspace-browser-smoke.mjs': { workflow: 'office-workspace-checks.yml' }, // needs its Rust test host and converter
 	'office-worker-browser.mjs': { workflow: 'office-worker-resources.yml' }, // also needs Firefox and its scale fixture
-	'ai-guardrails-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
-	'paused-ai-note-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
-	'project-ai-connection-browser-smoke.mjs': { reason: 'drives the Assistant page of a project, which the app no longer shows' },
+	'render-look-art.mjs': { reason: 'draws the art of the themes; it is not a check of the app' },
 	'showcase-screenshots.mjs': { reason: 'takes the showcase pictures; it is not a check of the app' },
 	'theme-token-dump.mjs': { reason: 'prints theme values for a person to read; it asserts nothing' },
 	'volunteer-boosters-field.mjs': { reason: 'a field trial that needs a configuration file naming a second machine' }
@@ -68,11 +71,12 @@ function refuse(message) {
 }
 
 const args = process.argv.slice(2);
-let jobs = 2, list = false;
+let jobs = 2, list = false, part = '1/1';
 const named = [];
 while (args.length) {
 	const arg = args.shift();
 	if (arg === '--jobs') jobs = Number(args.shift());
+	else if (arg === '--part') part = args.shift();
 	else if (arg === '--list') list = true;
 	else if (arg.startsWith('-')) refuse(`Unknown option ${arg}`);
 	else named.push(arg.split('/').at(-1));
@@ -90,7 +94,8 @@ for (const [name, { workflow, reason }] of Object.entries(EXCLUDED)) {
 	}
 }
 for (const name of named) if (!found.includes(name)) refuse(`No browser check script named ${name}`);
-const selected = named.length ? named : found.filter(name => !(name in EXCLUDED));
+const selected = partOf(named.length ? named : found.filter(name => !(name in EXCLUDED)), part);
+if (!selected) refuse('--part needs the number of this part and of all parts, like 2/4');
 if (list) {
 	for (const name of selected) console.log(`run   ${name}`);
 	if (!named.length) for (const [name, { workflow, reason }] of Object.entries(EXCLUDED)) console.log(`skip  ${name}: ${reason ?? `runs in ${workflow}`}`);
@@ -149,8 +154,8 @@ const started = Date.now();
 await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async (_, lane) => {
 	for (let name; (name = queue.shift());) {
 		let result = await run(name, lane);
-		if (!result.passed && BROWSER_LOST_THE_QUESTION.test(result.output)) {
-			console.log(`AGAIN ${name}: the browser lost a question after ${result.seconds}s\n${result.output.trimEnd()}\n---- end of the first run`);
+		for (let again = 0; again < 2 && !result.passed && BROWSER_LOST_THE_QUESTION.test(result.output); again++) {
+			console.log(`AGAIN ${name}: the browser lost a question after ${result.seconds}s\n${result.output.trimEnd()}\n---- end of a lost run`);
 			result = await run(name, lane);
 		}
 		console.log(`${result.passed ? 'PASS' : 'FAIL'}  ${name}  ${result.seconds}s`);

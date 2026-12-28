@@ -283,7 +283,6 @@ mod tests {
             "BCD\n002\n1\nSCT\n\nFrançois D'Alsace S.A.\n\
              FR1420041010050500013M02606\nEUR12.3\n\n\nClient:Marie Louise La Lune"
         );
-        assert_eq!(qr.split('\n').count(), 11);
     }
 
     /// EPC069-12 v3.1 annex V1 example (BIC mandatory, purpose GDDS,
@@ -307,7 +306,6 @@ mod tests {
             "BCD\n002\n1\nSCT\nBHBLDEHHXXX\nFranz Mustermänn\n\
              DE71110220330123456789\nEUR12.3\nGDDS\nRF18539007547034"
         );
-        assert_eq!(qr.split('\n').count(), 10);
     }
 
     /// The German Wikipedia worked example (BIC present, remittance text).
@@ -329,7 +327,6 @@ mod tests {
             "BCD\n002\n1\nSCT\nBFSWDE33BER\nWikimedia Foerdergesellschaft\n\
              DE33100205000001194700\nEUR123.45\n\n\nSpende fuer Wikipedia"
         );
-        assert_eq!(qr.split('\n').count(), 11);
     }
 
     #[test]

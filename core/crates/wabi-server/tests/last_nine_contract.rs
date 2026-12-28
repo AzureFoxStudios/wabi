@@ -36,18 +36,22 @@ async fn voice(w: &World, name: &str, inside: Option<&str>) -> String {
     room
 }
 
-/// After a restart nobody knows any more which rooms are breakout rooms. What is said in
-/// one is still not kept longer than the voice room allows.
+async fn breakouts(w: &World, above: &str) -> [String; 2] {
+    let app = with_sockets(w);
+    let mut admin = socket(w, &app, w.admin).await;
+    admin.emit("create-breakout-rooms", json!({"parentChannelId": above, "roomCount": 2})).await;
+    let made = admin.event("breakout-rooms-created").await;
+    [0, 1].map(|at| made["rooms"][at]["id"].as_str().unwrap().to_owned())
+}
+
+/// The server remembers which rooms are breakout rooms. After a restart they still follow
+/// the voice room both ways, and what is said in one is not kept when it is not kept there.
 #[tokio::test]
-async fn open_breakout_rooms_follow_a_shorter_time_also_after_a_restart() {
+async fn open_breakout_rooms_follow_both_ways_also_after_a_restart() {
     let w = world().await;
     let above = voice(&w, "stage", None).await;
     keep(&w, &above, "7d").await;
-    let app = with_sockets(&w);
-    let mut admin = socket(&w, &app, w.admin).await;
-    admin.emit("create-breakout-rooms", json!({"parentChannelId": above, "roomCount": 2})).await;
-    let made = admin.event("breakout-rooms-created").await;
-    let rooms: Vec<String> = made["rooms"].as_array().unwrap().iter().map(|room| room["id"].as_str().unwrap().to_owned()).collect();
+    let rooms = breakouts(&w, &above).await;
     let w = w.after_a_crash().await;
     keep(&w, &above, "live").await;
     for room in &rooms {
@@ -57,63 +61,54 @@ async fn open_breakout_rooms_follow_a_shorter_time_also_after_a_restart() {
     }
     keep(&w, &above, "30d").await;
     for room in &rooms {
-        assert_eq!(keeps(&w, room).await, "live", "longer again only when somebody says so for the room");
+        assert_eq!(keeps(&w, room).await, "30d");
     }
 }
 
-/// A voice room somebody put inside another one: it follows when the outer one keeps
-/// messages shorter than it does, and in no other case.
+/// The owner's rule of 27 December 2026: a room that somebody gave its own time always
+/// keeps that time, whatever is chosen for the voice room around it.
 #[tokio::test]
-async fn a_voice_room_inside_another_is_only_ever_made_shorter() {
+async fn a_voice_room_somebody_put_inside_another_keeps_its_own_time() {
     let w = world().await;
     let above = voice(&w, "stage", None).await;
     keep(&w, &above, "90d").await;
     let (short, long, deep) = (voice(&w, "short", Some(&above)).await, voice(&w, "long", Some(&above)).await, voice(&w, "deep", None).await);
     put_inside(&w, &deep, &long).await;
-    let beside = voice(&w, "beside", None).await;
-    for (room, label) in [(&short, "1h"), (&long, "forever"), (&deep, "30d"), (&beside, "30d")] { keep(&w, room, label).await; }
+    for (room, label) in [(&short, "1h"), (&long, "forever"), (&deep, "30d")] { keep(&w, room, label).await; }
 
     let app = with_sockets(&w);
     let mut hana = socket(&w, &app, w.hana).await;
-    keep(&w, &above, "7d").await;
-    let now = async || [keeps(&w, &short).await, keeps(&w, &long).await, keeps(&w, &deep).await, keeps(&w, &beside).await];
-    assert_eq!(now().await, ["1h", "7d", "7d", "30d"]);
+    for label in ["7d", "forever", "30d", "live"] {
+        keep(&w, &above, label).await;
+        assert_eq!([keeps(&w, &short).await, keeps(&w, &long).await, keeps(&w, &deep).await], ["1h", "forever", "30d"], "after {label} above");
+    }
     hana.settle().await;
-    let mut told: Vec<&str> = hana.events.iter().filter(|event| event[0] == "channel-updated").map(|event| event[1]["channelId"].as_str().unwrap()).collect();
-    told.sort();
-    let mut changed = [above.as_str(), &long, &deep];
-    changed.sort();
-    assert_eq!(told, changed, "the open apps hear of the rooms that changed and of no other");
-
-    keep(&w, &above, "forever").await;
-    assert_eq!(now().await, ["1h", "7d", "7d", "30d"], "longer above changes nothing below");
-    // What somebody says for the inner room itself holds until the outer one changes.
-    keep(&w, &long, "60d").await;
-    assert_eq!(keeps(&w, &long).await, "60d");
-    keep(&w, &above, "live").await;
-    assert_eq!(now().await, ["live", "live", "live", "30d"]);
+    let told: Vec<&Value> = hana.events.iter().filter(|event| event[0] == "channel-updated").map(|event| &event[1]["channelId"]).collect();
+    assert!(!told.is_empty() && told.iter().all(|room| **room == above.as_str()), "{told:?}");
 }
 
-/// While the breakout rooms are known they follow both ways, as before. One that somebody
-/// made shorter by hand stays short when the voice room keeps its chat longer.
+/// A breakout room that somebody gave its own time is a room like any other from then on,
+/// also after a restart. One that was moved out does not follow either.
 #[tokio::test]
-async fn a_breakout_room_made_shorter_by_hand_stays_so() {
+async fn a_breakout_room_with_its_own_time_or_moved_out_stops_following() {
     let w = world().await;
     let above = voice(&w, "stage", None).await;
     keep(&w, &above, "1h").await;
-    let app = with_sockets(&w);
-    let mut admin = socket(&w, &app, w.admin).await;
-    admin.emit("create-breakout-rooms", json!({"parentChannelId": above, "roomCount": 2})).await;
-    let made = admin.event("breakout-rooms-created").await;
-    let [one, two] = [0, 1].map(|at| made["rooms"][at]["id"].as_str().unwrap().to_owned());
+    let [one, two] = breakouts(&w, &above).await;
     keep(&w, &one, "live").await;
     keep(&w, &above, "7d").await;
     assert_eq!((keeps(&w, &one).await.as_str(), keeps(&w, &two).await.as_str()), ("live", "7d"));
-    // Also when the voice room had that very time in between.
-    keep(&w, &one, "1d").await;
-    keep(&w, &above, "1d").await;
+    // Also when the voice room had that very time in between, and when it is shorter.
+    keep(&w, &one, "30d").await;
+    keep(&w, &above, "30d").await;
+    let w = w.after_a_crash().await;
+    keep(&w, &above, "1h").await;
+    assert_eq!((keeps(&w, &one).await.as_str(), keeps(&w, &two).await.as_str()), ("30d", "1h"));
+
+    let elsewhere = voice(&w, "elsewhere", None).await;
+    put_inside(&w, &two, &elsewhere).await;
     keep(&w, &above, "7d").await;
-    assert_eq!((keeps(&w, &one).await.as_str(), keeps(&w, &two).await.as_str()), ("1d", "7d"));
+    assert_eq!(keeps(&w, &two).await, "1h");
 }
 
 // ── A file that is missing after a restart ──────────────────────────────────

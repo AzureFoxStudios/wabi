@@ -53,6 +53,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
         for pinned in pins:
             self.assertIn(pinned, block)
 
+    # GOOD TEST. Caught: no job ran a new Lore test file. Fixed in a583f348d.
     def test_features_full_job_compiles_lore_and_full_feature_set(self):
         block = job_blocks().get('features-full')
         self.assertIsNotNone(block, 'ci.yml has no features-full job')
@@ -62,10 +63,9 @@ class CiWorkflowJobsTest(unittest.TestCase):
         test = 'cargo test --locked -p wabi-server --features wabi-lore --lib -- lore'
         self.assertIn(check, block)
         self.assertIn(test, block)
-        integration = (
-            'cargo test --locked -p wabi-server --features wabi-lore --test "$(basename "$file" .rs)"'
-        )
+        integration = 'cargo test --locked -p wabi-server --features wabi-lore "${tests[@]}"\n'
         self.assertIn(integration, block, 'features-full must run the feature-gated Lore integration tests')
+        self.assertIn('tests+=(--test "$(basename "$file" .rs)")', block)
         self.assertIn('core/crates/wabi-server/tests/lore_*.rs', block)
         # Every test file with something behind the feature is in that loop: an
         # ordinary run compiles those tests to nothing and still says "ok".
@@ -91,7 +91,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
         # Without PowerShell the tests of setup-forWindows.ps1 are skipped, and
         # the step would still pass. An empty WABI_TEST_PWSH counts as not set.
         tests = "python3 -m unittest discover -s scripts/tests -p 'test_*.py'"
-        script = step_script(job_blocks()['test'], tests)
+        script = step_script(job_blocks()['scripts'], tests)
         for has_pwsh in (True, False):
             with self.subTest(has_pwsh=has_pwsh), tempfile.TemporaryDirectory() as tmp:
                 tools = pathlib.Path(tmp)
@@ -112,7 +112,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
                     self.assertNotIn('tests run', done.stdout)
 
     def test_existing_jobs_still_present(self):
-        self.assertTrue({'container-install', 'test', 'supply-chain'} <= set(job_blocks()))
+        self.assertTrue({'container-install', 'scripts', 'test', 'supply-chain'} <= set(job_blocks()))
 
     def test_browser_checks_get_the_tools_and_the_server_they_need(self):
         workflow = CI.with_name('core-browser-smokes.yml').read_text()

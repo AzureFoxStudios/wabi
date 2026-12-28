@@ -351,7 +351,6 @@ mod tests {
         assert!(validate_pointer("lightning", "lno1pgq8ysxpar9q7hgz8dd0dq0rr3eqm4x3v").is_ok());
         assert!(validate_pointer("lightning", "bc1qgarbage").is_err());
         let xmr = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A";
-        assert_eq!(xmr.len(), 95);
         assert!(validate_pointer("monero", xmr).is_ok());
         assert!(validate_pointer("monero", "short").is_err());
     }

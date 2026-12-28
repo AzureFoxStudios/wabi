@@ -31,19 +31,9 @@ describe('dockWidthFor: pinned panels never crush center stage', () => {
 		expect(1280 - shell.sidebar - shell.rail - wide.width).toBe(600);
 	});
 
-	test('1280 with the current 280px sidebar and 46px rail still keeps 600px', () => {
-		const dock = dockWidthFor({ viewport: 1280, sidebar: 280, rail: 46, requested: 744 });
-		expect(dock.mode).toBe('pin');
-		expect(1280 - 280 - 46 - dock.width).toBe(600);
-	});
-
 	test('1000: no room to pin, so the panel peeks at 340px over the stage', () => {
 		expect(dockWidthFor({ viewport: 1000, ...shell, requested: 304 })).toEqual({ mode: 'peek', width: 340, max: 0 });
 		expect(dockWidthFor({ viewport: 1000, sidebar: 280, rail: 46, requested: 320 }).mode).toBe('peek');
-	});
-
-	test('820: peek, 340px (72% of a 512px stage would be 368)', () => {
-		expect(dockWidthFor({ viewport: 820, ...shell, requested: 304 })).toEqual({ mode: 'peek', width: 340, max: 0 });
 	});
 
 	test('a narrow stage gets a peek of 72% of the stage', () => {

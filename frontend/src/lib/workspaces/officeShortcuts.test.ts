@@ -6,7 +6,6 @@ const tools: OfficeTool[] = ['sheets', 'documents', 'present'];
 test('every tool lists its own keys and the keys that work everywhere', () => {
 	for (const tool of tools) {
 		const groups = shortcutsFor(tool, false);
-		expect(groups.length).toBeGreaterThanOrEqual(2);
 		expect(groups.at(-1)!.title).toBe('Everywhere in the editor');
 		for (const group of groups) {
 			expect(group.rows.length).toBeGreaterThan(0);

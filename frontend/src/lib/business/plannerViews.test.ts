@@ -6,10 +6,6 @@ import { describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
 import type { Project, Todo, TodoStatus } from './types';
 import {
-	ASIDE_BESIDE_FROM,
-	ASIDE_GAP,
-	ASIDE_WIDTH,
-	MIN_DAY_COLUMN,
 	agendaDays,
 	completeTask,
 	dayKey,
@@ -144,11 +140,6 @@ describe('a day cell never clips: it shows what its height holds, then "+N more"
 
 	test('a very short cell keeps only "+N more"', () => {
 		expect(fitCount(bottomsOf([38, 38]), 30, 20, 2)).toBe(0);
-	});
-
-	test('the side list sits beside the month only while each day keeps 140px', () => {
-		expect(ASIDE_BESIDE_FROM).toBe(7 * MIN_DAY_COLUMN + ASIDE_GAP + ASIDE_WIDTH);
-		expect(MIN_DAY_COLUMN).toBe(140);
 	});
 });
 

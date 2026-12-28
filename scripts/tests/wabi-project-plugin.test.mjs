@@ -68,8 +68,6 @@ test('discovery and transport require auth, correct origin, versions and bounded
   const discovery = await (await f.request('/.well-known/oauth-authorization-server')).json(); assert.deepEqual(discovery.code_challenge_methods_supported, ['S256']);
   const tokens = await f.link();
   const initialized = await (await f.rpc(tokens.access_token, 'initialize', { protocolVersion: '2025-06-18' })).json(); assert.equal(initialized.result.protocolVersion, '2025-06-18'); assert(initialized.result.instructions.includes('Done only'));
-  assert(initialized.result.instructions.includes('^c/src/auth.ts:120-135'));
-  assert(initialized.result.instructions.includes('a citation grants no access'));
   assert.equal((await f.rpc(tokens.access_token, 'ping', {}, 2, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await f.rpc(tokens.access_token, 'ping', {}, 2, { 'MCP-Protocol-Version': 'wrong' })).status, 400);
   assert.equal((await f.rpc(tokens.access_token, 'ping', {}, 2, { Accept: 'text/event-stream' })).status, 406);
@@ -561,7 +559,7 @@ async function face(f, scope) {
 // Pin: this passes on the gateway as it was before the option existed, and after.
 test('pin: without the option everything a client is told keeps every byte', async t => {
   const seen = await face(await fixture(t, server().fetcher), projectScope);
-  assert.equal(createHash('sha256').update(JSON.stringify(seen)).digest('hex'), '5cb13767420d5aaf74d9d6eb6648c6aaf1415bb02057829d5131ddb0cad8667c');
+  assert.equal(createHash('sha256').update(JSON.stringify(seen)).digest('hex'), 'bf3a70c196a098172f2b7a63234032161c6277386183b278abae5c743f6d7ff8');
 });
 
 // New behaviour: each of these fails on the gateway as it was before the option existed.

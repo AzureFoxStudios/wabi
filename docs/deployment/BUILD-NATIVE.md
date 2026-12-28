@@ -44,6 +44,15 @@ Unless `CARGO_TARGET_DIR` overrides the destination, bundles are under `src-taur
 | Windows | NSIS setup `.exe`, `.msi` | Install/upgrade, WebView2, permissions, notifications and real calls |
 | macOS | `.app`, `.dmg` | Existing build path; hardware, signing/notarization remain unvalidated |
 
+### Mac: not checked on pull requests
+
+Ronin switched the Mac off for pull requests on 28 December 2026. It is to be fixed later.
+
+- **Why:** GitHub has too few Macs. In the 30 days before, 42 of 155 Mac builds on pull requests never got one, and each of those turned the whole run red. The builds that did run found no mistake that only a Mac has.
+- **What still runs:** `main`, release tags and runs started by hand build the Mac app as before.
+- **The catch:** a mistake that only a Mac has shows up after the merge. While the Mac build of `main` is red, the development channel gets no new build for any system.
+- **How to bring it back:** add `{"platform":"macos-latest","args":"","artifact-platform":"macos"}` to the pull request list of `build-tauri` in `.github/workflows/build.yml`, and to `scripts/tests/test_ci_desktop_pull_requests.py`. The steps for the Mac are still there. Worth a look first: a Mac of our own as a runner, or running it only when `src-tauri/` or `crates/wabi-voice/` changes.
+
 The RPM dependency list uses OpenSSL 3 shared-library capabilities rather than Debian's `libssl3` package name. This still requires a real installation check on the target RPM-based system.
 
 Keep the platform-specific Android/iOS configuration files. Mobile build and device acceptance are separate; deleting their configuration is not a desktop build repair.
@@ -94,7 +103,7 @@ The local Linux debug and release package checks, including the release process 
 
 ## CI and candidate artifacts
 
-`.github/workflows/build.yml` is the canonical automatic main/PR/tag build. Tag pushes matching `v*` may create a **draft prerelease** only after all required jobs pass. `.github/workflows/tauri-build.yml` is a manual native diagnostic workflow and does not publish releases.
+`.github/workflows/build.yml` is the canonical automatic main/PR/tag build. On a pull request it only checks that the desktop app builds and packages: those installers are not optimised, run on Apple silicon only on a Mac, leave out the RPM, and are named `wabi-desktop-*-unoptimised`. For installers of a branch that people can use, start the workflow by hand on that branch (`gh workflow run build.yml --ref BRANCH`). Tag pushes matching `v*` may create a **draft prerelease** only after all required jobs pass. `.github/workflows/tauri-build.yml` is a manual native diagnostic workflow and does not publish releases.
 
 See [Release candidates](RELEASE_CANDIDATE.md) for checksums, build identity and publication gates. Build outputs alone do not certify installation, notifications, screen capture or calling. No signing or auto-update guarantee is implied by a successful build.
 

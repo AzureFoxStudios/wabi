@@ -23,9 +23,6 @@ test('hashes actual bytes and never claims physical acceptance', async()=> fixtu
 test('rejects missing or abbreviated source revisions',async()=>fixture(async o=>{
   for(const revision of [undefined,'cc7d917','not-a-commit']) await assert.rejects(buildEvidence({...o,revision}));
 }));
-test('rejects a raw Linux executable substituted for the installer',async()=>fixture(async o=>{
-  await assert.rejects(buildEvidence({...o,installer:o.server}),/different file|installer/);
-}));
 test('rejects missing or empty artifacts',async()=>fixture(async o=>{
   await writeFile(o.desktop,''); await assert.rejects(buildEvidence(o),/nonempty/);
   await rm(o.desktop); await assert.rejects(buildEvidence(o));

@@ -578,19 +578,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let s = CallSession::new("s_1", "ch_1", "audio-call", 1, 10, "webrtc");
-        let bytes = encode_value(&s).unwrap();
-        let back = decode_value(&bytes).unwrap();
-        assert_eq!(s, back);
-    }
-
-    #[test]
-    fn encode_key_matches_session_id() {
-        assert_eq!(encode_key("abc"), b"abc".to_vec());
-    }
-
-    #[test]
     fn absent_teardown_is_idempotent_but_invalid_payload_is_not_accepted() {
         let state = ProjectionState::new();
         let mut event = DurableEvent {

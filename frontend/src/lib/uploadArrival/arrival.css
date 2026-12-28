@@ -1,0 +1,110 @@
+/* Upload animations (README.md in this folder). Roles only, like every sheet. */
+
+/* The row above the words of an upload. Its height is fixed from the first moment. */
+.upload-arrival {
+	display: flex;
+	box-sizing: border-box;
+	min-width: 0;
+	margin: 0 0 10px;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+}
+/* A picture lies on a well, with the hairline and corner of a sent picture (design contract §7.19). */
+.upload-arrival__tile {
+	position: relative;
+	flex: none;
+	height: 100%;
+	overflow: hidden;
+	border-radius: var(--radius-md);
+	background: var(--w-sink);
+	animation: upload-arrival-in var(--w-dur-2) var(--w-ease) both;
+}
+.upload-arrival__tile::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: inherit;
+}
+.upload-arrival__picture {
+	display: block;
+	width: 100%;
+	height: 100%;
+	opacity: 0;
+	transition: opacity var(--w-dur-2) var(--w-ease);
+}
+.upload-arrival__picture--there {
+	opacity: 1;
+}
+
+/* A file without a picture: the drawn page, and a plain fill that rises with its bytes. */
+.upload-arrival__fill {
+	position: absolute;
+	inset: 0;
+	background: var(--w-raise);
+	transform-origin: bottom;
+	transition: transform 320ms var(--w-ease);
+}
+.upload-arrival__page {
+	position: absolute;
+	inset: 0 0 18px;
+	display: grid;
+	place-items: center;
+	color: var(--w-mute);
+}
+.upload-arrival__page > * {
+	grid-area: 1 / 1;
+}
+.upload-arrival__ext {
+	margin-top: 16px;
+	font: 500 calc(10px * var(--w-fs)) / 1 var(--w-mono);
+	letter-spacing: 0.04em;
+}
+.upload-arrival__name {
+	position: absolute;
+	inset: auto 8px 8px;
+	overflow: hidden;
+	color: var(--w-mute);
+	font: var(--w-t-micro);
+	text-align: center;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.upload-arrival__more {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	color: var(--w-text);
+	font: var(--w-t-mono);
+	font-feature-settings: 'tnum';
+}
+
+/* The pictures are the progress, so the line under the words is not drawn as well. It stays a
+   progressbar for assistive technology, and it is drawn when the pictures stand still. */
+.upload-arrival--moving ~ .composer__progress .composer__progress-track {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	clip-path: inset(50%);
+}
+
+/* Over a thumbnail in the forum's composer, under its remove key. */
+.upload-arrival__over {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	opacity: 0;
+	transition: opacity var(--w-dur-1) var(--w-ease);
+}
+.upload-arrival__over--there {
+	opacity: 1;
+}
+
+@keyframes upload-arrival-in {
+	from {
+		opacity: 0;
+	}
+}

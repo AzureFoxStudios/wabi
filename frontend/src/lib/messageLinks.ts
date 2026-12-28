@@ -11,7 +11,7 @@ import { isPrivateConversationType } from './privacy/privacyState';
 import { isTextLikeChannelType } from './channelTypes';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { onMessageMissing, showMessage } from './messagePagination';
-import { connected } from './socketConnection';
+import { noteAskedPlace, whenRoomsAreHere } from './askedPlace';
 
 export function messageLink(page: { origin: string; pathname: string }, channelId: string, messageId: string): string {
 	return `${page.origin}${page.pathname}#channel/${encodeURIComponent(channelId)}/message/${encodeURIComponent(messageId)}`;
@@ -47,18 +47,8 @@ export function startMessageLinks(): () => void {
 		if (!target) return;
 		// Once: a reload later must not throw the reader back here.
 		window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-		const ready = () => get(connected) && get(channels).length > 0;
-		if (ready()) { openMessage(target.channelId, target.messageId); return; }
-		let unsubscribe = () => {};
-		let done = false;
-		const look = () => {
-			if (done || !ready()) return;
-			done = true;
-			// After the start-up of the connection has put its own room on screen.
-			setTimeout(() => { unsubscribe(); openMessage(target.channelId, target.messageId); }, 0);
-		};
-		unsubscribe = channels.subscribe(look);
-		stops.push(() => { done = true; unsubscribe(); });
+		noteAskedPlace();
+		stops.push(whenRoomsAreHere(() => openMessage(target.channelId, target.messageId)));
 	};
 	const onClick = (event: MouseEvent) => {
 		if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

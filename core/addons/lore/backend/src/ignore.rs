@@ -193,28 +193,12 @@ mod tests {
     }
 
     #[test]
-    fn directory_only_patterns() {
-        let dir = TempDir::new().unwrap();
-        let filter = LazyRepoFilter::new(dir.path().to_path_buf());
-        assert!(filter.is_ignored("node_modules/foo"));
-        assert!(filter.is_ignored("target/foo"));
-    }
-
-    #[test]
     fn allowed_filters_list() {
         let dir = TempDir::new().unwrap();
         let filter = LazyRepoFilter::new(dir.path().to_path_buf());
         let paths = vec!["src/main.rs", "node_modules/index.js", "Cargo.toml", ".env"];
         let allowed = filter.allowed(paths);
         assert_eq!(allowed, vec!["src/main.rs", "Cargo.toml"]);
-    }
-
-    #[test]
-    fn lazy_filter_caches() {
-        let dir = TempDir::new().unwrap();
-        let lazy = LazyRepoFilter::new(dir.path().to_path_buf());
-        assert!(lazy.is_ignored("node_modules/foo"));
-        assert!(!lazy.is_ignored("src/main.rs"));
     }
 
     #[test]

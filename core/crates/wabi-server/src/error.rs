@@ -117,6 +117,7 @@ impl IntoResponse for AppError {
                         "Unprocessable",
                         typed.to_string(),
                     ),
+                    wabi_lore::LoreError::WaitsToBePublished => (StatusCode::LOCKED, "WaitsToBePublished", typed.to_string()),
                 };
                 return (status, Json(json!({ "error": message, "type": error_type })))
                     .into_response();

@@ -2,7 +2,7 @@
 	import { listedRoles, roleHolders, rolesHeldBy } from '$lib/serverRoles';
 	import { createEventDispatcher } from 'svelte';
 	import { showToast } from '$lib/toast';
-	import { dmRefusalKey } from '$lib/guestAccount';
+	import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
 	import { handleLabel, knownHandle, loadHandle, userHandles } from '$lib/userHandles';
 	async function copyHandle() {
 		try { await navigator.clipboard.writeText(handleLabel(liveUser, $userHandles)); showToast($_('upop.handle_copied'), 'info', 1200); }
@@ -37,7 +37,14 @@
 	import MemberTimeoutCard from './MemberTimeoutCard.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { confirmAction } from '$lib/confirm';
-	import { inkFor } from '$lib/theme/identity';
+	import { identityStyle, inkFor } from '$lib/theme/identity';
+	import { currentTheme } from '$lib/theme/themeStore';
+	import { stageComposerHandoff } from '$lib/composerHandoff';
+	import { removeProfilePage } from '$lib/profilePage/client';
+	import { readHint } from '$lib/profilePage/model';
+	import { dress, PAPER, wearAttributes, wearStyle, wornTheme } from '$lib/profilePage/wear';
+	import { voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import '../../styles/components/profile-wear.css';
 	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import { roleBadgeLabel } from '$lib/badges';
 	import { resolveUserDisplayColor } from '$lib/accessibility';
@@ -73,6 +80,9 @@
 	export let anchorElement: HTMLElement | null = null;
 	export let isOwnProfile = false;
 	export let surface: 'popout' | 'panel' = 'popout';
+	/** Open as the full profile, and with the page's tools out. */
+	export let startExpanded = false;
+	export let startEditing = false;
 
 	const dispatch = createEventDispatcher();
 
@@ -92,7 +102,7 @@
 	let noteReady = false;
 	let noteLoad = 0;
 	let legacyNotesFound = false;
-	let profileExpanded = false;
+	let profileExpanded = startExpanded;
 	let retired = false;
 	$: completeProfile = profileExpanded || surface === 'panel';
 	$: noteDraftSurface = surface === 'panel' ? 'panel' : 'profile';
@@ -163,7 +173,49 @@
 		const color = resolveUserDisplayColor(liveUser?.roleColor, liveUser?.color);
 		return color && !color.startsWith('var(') ? color : '';
 	})();
-	$: inkStyle = $inkFor(identityColor);
+	// ---- the page somebody made, and the theme their profile wears ----
+	let PageView: typeof import('./profile/ProfilePage.svelte').default | null = null;
+	let pageView: { edit: () => void } | null = null;
+	let pageLook = '', pageEditing = false, pageDirty = false;
+	/** "Show plainly", for as long as this profile is open. High Contrast is a choice about reading, so it starts there. */
+	let plain = get(currentTheme).id === 'high-contrast';
+	$: pageHint = readHint(liveUser?.profilePage);
+	$: paged = isOpen && completeProfile && PageView !== null && Boolean(liveUser);
+	// The page went with its draft; nothing of it may outlive it here.
+	$: if (!paged) { pageLook = ''; pageEditing = false; pageDirty = false; }
+	$: worn = $profileDecorationsVisible && !plain ? wornTheme(paged ? pageLook : pageHint?.look) : null;
+	$: dress(worn);
+	$: if (browser && isOpen && completeProfile && !PageView) void import('./profile/ProfilePage.svelte')
+		.then((module) => (PageView = module.default), (error) => console.warn('[profile] the page view did not load', error));
+	$: canHavePage = isOwnProfile && Boolean(liveUser?.dbUserId) && !isGuestAccount(liveUser);
+	$: canRemovePage = !isOwnProfile && Boolean(pageHint && liveUser?.dbUserId) && voiceModeratorOutranks($currentUser?.highestRole, liveUser?.highestRole);
+	$: inkStyle = worn ? identityStyle(identityColor, worn) : $inkFor(identityColor);
+
+	function editPage() {
+		if (!profileExpanded) openFullProfile();
+		pageView?.edit();
+	}
+	async function leavePage() {
+		if (!(await confirmAction({ title: $_('ppage.discard_title'), body: $_('ppage.discard_body'), confirm: $_('ppage.discard'), danger: true }))) return;
+		pageDirty = false;
+		closePopout();
+	}
+	async function handleRemovePage() {
+		const target = liveUser;
+		if (!target?.dbUserId || !canRemovePage) return;
+		if (!(await confirmAction({ title: $_('ppage.staff_remove_title', { values: { name: popoutDisplayName } }), body: $_('ppage.staff_remove_body'), confirm: $_('ppage.remove'), danger: true }))) return;
+		try {
+			await removeProfilePage(target.dbUserId);
+			showToast($_('ppage.staff_removed'), 'info', 3000);
+		} catch (error) {
+			console.warn('[profile] page removal failed', error);
+			showToast($_('ppage.staff_remove_failed'), 'error', 5000);
+		}
+	}
+	/** Opens the chat with the question typed in; sending it stays with the person. */
+	function askToPlay(game: string) {
+		void openDM($_('ppage.ask_text', { values: { game } }));
+	}
 	$: roleWord = liveUser?.isBot ? $_('upop.role_bot') : roleBadgeLabel(liveUser);
 	$: joinedLine = memberSince(liveUser?.joinedAt);
 	const titleId = `profile-${Math.random().toString(36).slice(2, 8)}-name`;
@@ -175,7 +227,8 @@
 		if (identity !== lastLoadedUserId || noteOwner !== owner) {
 			lastLoadedUserId = identity;
 			void loadUserNote(owner, subject);
-			profileExpanded = false;
+			profileExpanded = startExpanded;
+			plain = get(currentTheme).id === 'high-contrast';
 		}
 	}
 
@@ -357,6 +410,7 @@
 	}
 
 	function closePopout() {
+		if (pageDirty) { void leavePage(); return; }
 		if (surface === 'panel' && profileExpanded) {
 			profileExpanded = false;
 			void tick().then(() => popoutElement?.querySelector<HTMLElement>('[data-profile-expand]')?.focus());
@@ -398,7 +452,7 @@
 		}
 	}
 
-	async function openDM() {
+	async function openDM(text = '') {
 		if (!liveUser) return;
 		const target = liveUser;
 		const self = get(currentUser);
@@ -421,6 +475,10 @@
 		// +page owns the signal and always joins the socket room before showing
 		// the DM, keeping profile-popout behavior identical to the other entry paths.
 		dmPanelSignal.set({ channelId: result.channelId, otherUser: target });
+		if (text) {
+			try { stageComposerHandoff(result.channelId, text, () => account === profileIdentity(get(currentUser)) && server === get(activeServerUrl)); }
+			catch (error) { console.warn('[DM] The question was not put into the message field:', error); }
+		}
 		closePopout();
 	}
 
@@ -439,6 +497,14 @@
 			retainUserNoteDraft(noteOwner, noteSubject, { text: userNoteDraft, baseRevision: noteRevision }, 'panel');
 		}
 		if (openProfilePanel(liveUser)) closePopout();
+	}
+
+	/** A timeout, a failed note or a picture that arrives makes the card taller: keep all of it on screen. */
+	function keepOnScreen(node: HTMLElement) {
+		if (typeof ResizeObserver === 'undefined') return;
+		const size = new ResizeObserver(() => { if (surface === 'popout' && isOpen && !profileExpanded) calculatePosition(); });
+		size.observe(node);
+		return { destroy: () => size.disconnect() };
 	}
 
 	/** Keep one body/actions implementation in both the dock and modal. */
@@ -616,6 +682,183 @@
 
 <svelte:window on:beforeunload={warnUnsavedNote} />
 
+<!-- The small card and the full page show the same parts, so each is written once. -->
+{#snippet portrait()}
+	<span class="pop-av" data-presence={presence}>
+		{#if liveUser?.profilePicture}
+			<ProfileMedia src={mediaUrl(liveUser?.profilePicture)} alt="" decorative class="pop-av__pic" />
+		{:else}
+			<span class="pop-av__stamp" aria-hidden="true">{stampInitial(popoutDisplayName)}</span>
+		{/if}
+		{#if liveUser?.overlayUrl && $profileDecorationsVisible}
+			<ProfileDecoration user={liveUser} class="popout-avatar-overlay" />
+		{/if}
+		<span class="pop-av__presence" aria-hidden="true"></span>
+	</span>
+{/snippet}
+
+{#snippet who(pronouns: string)}
+	<div class="pop-who">
+		<h3 class="pop-name" id={titleId}>
+			<ProfileName username={popoutDisplayName} font={liveUser?.usernameFont} color={identityColor} theme={worn} />
+		</h3>
+		<p class="pop-meta">
+			{#if knownHandle(liveUser, $userHandles)}
+				<button type="button" class="pop-handle" title={$_('upop.copy_handle')} on:click={copyHandle}>{handleLabel(liveUser, $userHandles)}</button>
+			{:else}
+				<span>{liveUser?.username ?? ''}</span>
+			{/if}
+			{#if pronouns}<span class="pop-pronouns">{pronouns}</span>{/if}
+			{#if roleWord}<span class="w-role" title={liveUser ? getUserTopRoleLabel(liveUser) : ''}>{roleWord}</span>{/if}
+		</p>
+		<p class="pop-presence">
+			<span class="pop-presence__dot" data-presence={presence} aria-hidden="true"></span>
+			<span class="pop-presence__text">{presenceWord}{#if liveUser?.statusMessage} · {liveUser.statusMessage}{/if}</span>
+		</p>
+		{#if localNickname}
+			<p class="pop-aside">{$_('upop.nickname_here')} · {liveUser?.username ?? ''}</p>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet badges()}
+	{#if liveUser && (user?.badges?.length ?? 0) > 0}
+		<div class="pop-badges">
+			<RoleBadge user={liveUser} size="md" mode="custom" />
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet actions()}
+	<UserPopoutActions
+		onClose={closePopout}
+		{isOwnProfile}
+		{profileExpanded}
+		inSidePanel={surface === 'panel'}
+		user={liveUser}
+		{localNickname}
+		localNicknamesEnabled={$displayEnhancementSettingsStore.localNicknamesEnabled}
+		canManageRoles={canManageRoles}
+		canBanUser={canBanTarget}
+		targetRole={user?.highestRole || 'member'}
+		roles={popoutRoles}
+		hiddenRoleCount={hiddenRoleCount}
+		roleActionStatus={roleActionStatus}
+		onSetRole={setUserRole}
+		isBanned={isTargetBanned}
+		banActionStatus={banActionStatus}
+		onBanUser={handleBanUser}
+		onUnbanUser={handleUnbanUser}
+		onOpenDM={() => void openDM()}
+		onOpenFullProfile={openFullProfile}
+		onEditProfile={openProfileSettings}
+		onEditPage={paged && canHavePage ? editPage : null}
+		onRemovePage={canRemovePage ? () => void handleRemovePage() : null}
+		onVoiceCall={handleVoiceCall}
+		onVideoCall={handleVideoCall}
+		onScreenShare={handleScreenShare}
+		onSetLocalNickname={promptSetLocalNickname}
+		onClearLocalNickname={clearLocalNickname}
+	/>
+{/snippet}
+
+{#snippet facts(withBadges = true)}
+	{#if withBadges}{@render badges()}{/if}
+	<dl class="w-pop__facts pop-facts">
+		<dt>{$_('upop.role')}</dt>
+		<dd>{liveUser ? [getUserTopRoleLabel(liveUser), ...rolesHeldBy($listedRoles, $roleHolders, liveUser.dbUserId).map((role) => role.name)].filter(Boolean).join(', ') : ''}</dd>
+		{#if joinedLine}
+			<dt>{$_('user.popout.member_since')}</dt>
+			<dd>{joinedLine}</dd>
+		{/if}
+	</dl>
+	{@render links()}
+{/snippet}
+
+<!-- What only this visitor sees: a timeout they may lift, the nickname on this device, the private note. -->
+{#snippet personal()}
+	{#if !isOwnProfile && liveUser}<MemberTimeoutCard user={liveUser} />{/if}
+
+	{#if nicknameEditing}
+		<div class="pop-line">
+			<label class="pop-line__label" for="{titleId}-nickname">{$_('upop.nickname_here')}</label>
+			<input
+				id="{titleId}-nickname"
+				class="w-field pop-line__field"
+				type="text"
+				maxlength={MAX_LOCAL_NICKNAME_LENGTH}
+				autocomplete="off"
+				bind:this={nicknameInput}
+				bind:value={nicknameDraft}
+				on:keydown={handleNicknameKeydown}
+			/>
+			<div class="pop-line__actions">
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => (nicknameEditing = false)}>{$_('common.cancel')}</button>
+				<button type="button" class="w-btn w-btn--sm" on:click={saveLocalNickname}>{$_('upop.save_nickname')}</button>
+			</div>
+		</div>
+	{/if}
+
+	<!-- The private note: a quiet one-line field that only you see. -->
+	{#if !isOwnProfile && $displayEnhancementSettingsStore.userNotesEnabled && noteSubject}
+		<div class="pop-note">
+			<textarea
+				class="w-field pop-note__field"
+				rows="1"
+				maxlength={MAX_USER_NOTE_LENGTH}
+				bind:value={userNoteDraft}
+				on:input={() => queueMicrotask(retainNoteDraft)}
+				on:keydown={handleNoteKeydown}
+				on:blur={() => void saveUserNoteDraft()}
+				disabled={!noteReady}
+				readonly={noteBusy}
+				aria-busy={noteBusy}
+				aria-label={$_('upop.note_aria', { values: { name: popoutDisplayName } })}
+				aria-describedby="{titleId}-note-status"
+				placeholder={$_('user.popout.note_placeholder')}
+			></textarea>
+			<p class="pop-note__status" id="{titleId}-note-status" role="status">
+				{userNoteStatus}{#if userNoteDraft.length > MAX_USER_NOTE_LENGTH - 80}<span class="pop-note__count">{userNoteDraft.length} / {MAX_USER_NOTE_LENGTH}</span>{/if}
+			</p>
+			{#if noteProblemText}
+				<div class="w-notice pop-note__problem" role="alert">
+					<Icon name="alert" size={16} />
+					<p class="w-notice__title">{noteProblemText.title}</p>
+					<p class="w-notice__text">{noteProblemText.text}</p>
+					<div class="w-notice__actions">
+						{#if noteProblemText.canDownload}
+							<button type="button" class="w-btn w-btn--sm" on:click={downloadNoteDraft}>{$_('notebook.download_draft')}</button>
+						{/if}
+						<button type="button" class="w-btn w-btn--sm" on:click={reloadSavedNote} disabled={noteBusy}>{noteProblemText.retryLabel}</button>
+					</div>
+				</div>
+			{/if}
+			{#if legacyNotesFound}
+				<p class="pop-aside">{$_('upop.legacy_notes')}</p>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet links()}
+	{#if $displayEnhancementSettingsStore.showConnectionsEnabled && connectionRows.length > 0}
+		<section class="pop-links" aria-label={$_('notebook.links')}>
+			<h4 class="w-kicker">{$_('notebook.links')}</h4>
+			<ul>
+				{#each connectionRows as row (row.label + row.value)}
+					<li>
+						{#if row.url}
+							<a href={row.url} target="_blank" rel="noopener noreferrer"><Icon name="link" size={14} />{row.label}</a>
+						{:else}
+							<span>{row.value}</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+{/snippet}
+
 {#if isOpen && user}
 	{#if profileExpanded}
 		<button type="button" class="profile-full-backdrop" use:portal tabindex="-1" aria-label={$_('upop.close_full')} on:click={closePopout}></button>
@@ -624,9 +867,15 @@
 		class="popout-container"
 		class:profile-expanded={profileExpanded}
 		class:profile-docked={surface === 'panel' && !profileExpanded}
+		class:profile-paged={paged}
+		class:profile-paged--small={paged && !pageHint && !pageEditing}
+		class:profile-paged--fit={paged && !worn && !pageEditing}
+		class:w-wears={Boolean(worn)}
+		{...wearAttributes(worn)}
 		bind:this={popoutElement}
 		use:placeProfile={surface === 'popout' || profileExpanded}
-		style="{surface === 'popout' && !profileExpanded ? `top: ${position.top}px;${narrowViewport ? '' : ` left: ${position.left}px;`}` : ''}{inkStyle}"
+		use:keepOnScreen
+		style="{surface === 'popout' && !profileExpanded ? `top: ${position.top}px;${narrowViewport ? '' : ` left: ${position.left}px;`}` : ''}{PAPER}{wearStyle(worn)}{inkStyle}"
 		role={surface === 'panel' && !profileExpanded ? 'region' : 'dialog'}
 		aria-labelledby={titleId}
 		aria-modal={profileExpanded ? 'true' : undefined}
@@ -635,7 +884,12 @@
 		on:keydown|stopPropagation={handleProfileKeydown}
 	>
 		<div class="pop-tools">
-			{#if surface !== 'panel'}
+			{#if paged && !pageEditing && $profileDecorationsVisible && (pageHint || liveUser?.bannerUrl)}
+				<button type="button" class="w-ibtn w-ibtn--sm" aria-pressed={plain} aria-label={$_('ppage.plain')} title={$_('ppage.plain')} on:click={() => (plain = !plain)}>
+					<Icon name={plain ? 'palette' : 'eyeOff'} size={16} />
+				</button>
+			{/if}
+			{#if surface !== 'panel' && !pageEditing}
 				<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('upop.keep_panel')} title={$_('upop.keep_panel')} on:click={keepInProfilePanel}>
 					<Icon name="sidebarRight" size={16} />
 				</button>
@@ -645,180 +899,60 @@
 			</button>
 		</div>
 
-		{#if liveUser?.bannerUrl && $profileDecorationsVisible}
-			<div class="pop-banner">
-				<ProfileMedia src={mediaUrl(liveUser?.bannerUrl)} alt="" decorative class="popout-banner-img" />
+		{#if paged && liveUser}
+			{#key liveUser.dbUserId ?? liveUser.id}
+				<svelte:component this={PageView}
+					bind:this={pageView}
+					bind:look={pageLook}
+					bind:dirty={pageDirty}
+					bind:editing={pageEditing}
+					user={liveUser}
+					name={popoutDisplayName}
+					own={isOwnProfile}
+					editable={canHavePage}
+					{startEditing}
+					{plain}
+					{portrait}
+					{who}
+					{actions}
+					{facts}
+					{personal}
+					onask={isGuestAccount($currentUser) ? undefined : askToPlay}
+				/>
+			{/key}
+		{:else}
+			{#if $profileDecorationsVisible && (liveUser?.bannerUrl || worn?.look)}
+				<div class="pop-banner" class:pop-banner--scene={!liveUser?.bannerUrl}>
+					{#if liveUser?.bannerUrl}<ProfileMedia src={mediaUrl(liveUser?.bannerUrl)} alt="" decorative class="popout-banner-img" />{/if}
+				</div>
+			{/if}
+
+			<div class="popout-body">
+				<!-- Identity first (§8.9): stamp, name in ink, role word, presence. -->
+				<header class="pop-id">
+					<button type="button" class="pop-open" data-profile-expand={isOwnProfile ? undefined : ''} aria-label={$_('user.popout.view_full_profile')} title={$_('user.popout.view_full_profile')} on:click={openFullProfile}>
+						<span class="pp-portrait" data-frame={$profileDecorationsVisible && !plain ? pageHint?.frame ?? 'none' : 'none'}>{@render portrait()}</span>
+					</button>
+					{@render who(pageHint?.pronouns ?? '')}
+				</header>
+
+				{#if liveUser?.bio}
+					<p class="pop-bio">{liveUser.bio}</p>
+				{/if}
+				{@render badges()}
+
+				{#if pageHint && !isOwnProfile}
+					<button type="button" class="pop-visit" on:click={openFullProfile}><span>{$_('ppage.visit', { values: { name: popoutDisplayName } })}</span><Icon name="arrowRight" size={16} /></button>
+				{/if}
+
+				{@render actions()}
+				{@render personal()}
+
+				{#if joinedLine}
+					<p class="pop-since">{$_('user.popout.member_since')} {joinedLine}</p>
+				{/if}
+				{@render links()}
 			</div>
 		{/if}
-
-		<div class="popout-body">
-			<!-- Identity first (§8.9): stamp, name in ink, role word, presence. -->
-			<header class="pop-id">
-				<span class="pop-av" data-presence={presence}>
-					{#if liveUser?.profilePicture}
-						<ProfileMedia src={mediaUrl(liveUser?.profilePicture)} alt="" decorative class="pop-av__pic" />
-					{:else}
-						<span class="pop-av__stamp" aria-hidden="true">{stampInitial(popoutDisplayName)}</span>
-					{/if}
-					{#if liveUser?.overlayUrl && $profileDecorationsVisible}
-						<ProfileDecoration user={liveUser} class="popout-avatar-overlay" />
-					{/if}
-					<span class="pop-av__presence" aria-hidden="true"></span>
-				</span>
-				<div class="pop-who">
-					<h3 class="pop-name" id={titleId}>
-						<ProfileName username={popoutDisplayName} font={liveUser?.usernameFont} color={identityColor} />
-					</h3>
-					<p class="pop-meta">
-						{#if knownHandle(liveUser, $userHandles)}
-							<button type="button" class="pop-handle" title={$_('upop.copy_handle')} on:click={copyHandle}>{handleLabel(liveUser, $userHandles)}</button>
-						{:else}
-							<span>{liveUser?.username ?? ''}</span>
-						{/if}
-						{#if roleWord}<span class="w-role" title={getUserTopRoleLabel(liveUser ?? user)}>{roleWord}</span>{/if}
-					</p>
-					<p class="pop-presence">
-						<span class="pop-presence__dot" data-presence={presence} aria-hidden="true"></span>
-						<span class="pop-presence__text">{presenceWord}{#if liveUser?.statusMessage} · {liveUser.statusMessage}{/if}</span>
-					</p>
-				</div>
-			</header>
-
-			{#if localNickname}
-				<p class="pop-aside">{$_('upop.nickname_here')} · {liveUser?.username || user.username}</p>
-			{/if}
-
-			{#if liveUser?.bio}
-				<p class="pop-bio">{liveUser.bio}</p>
-			{/if}
-
-			{#if (user.badges?.length ?? 0) > 0}
-				<div class="pop-badges">
-					<RoleBadge user={liveUser ?? user} size="md" mode="custom" />
-				</div>
-			{/if}
-
-			{#if completeProfile}
-				<dl class="w-pop__facts pop-facts">
-					<dt>{$_('upop.role')}</dt>
-					<dd>{[getUserTopRoleLabel(liveUser ?? user), ...rolesHeldBy($listedRoles, $roleHolders, (liveUser ?? user)?.dbUserId).map((role) => role.name)].filter(Boolean).join(', ')}</dd>
-					{#if joinedLine}
-						<dt>{$_('user.popout.member_since')}</dt>
-						<dd>{joinedLine}</dd>
-					{/if}
-				</dl>
-			{/if}
-
-			<UserPopoutActions
-				onClose={closePopout}
-				{isOwnProfile}
-				{profileExpanded}
-				inSidePanel={surface === 'panel'}
-				user={liveUser}
-				{localNickname}
-				localNicknamesEnabled={$displayEnhancementSettingsStore.localNicknamesEnabled}
-				canManageRoles={canManageRoles}
-				canBanUser={canBanTarget}
-				targetRole={user?.highestRole || 'member'}
-				roles={popoutRoles}
-				hiddenRoleCount={hiddenRoleCount}
-				roleActionStatus={roleActionStatus}
-				onSetRole={setUserRole}
-				isBanned={isTargetBanned}
-				banActionStatus={banActionStatus}
-				onBanUser={handleBanUser}
-				onUnbanUser={handleUnbanUser}
-				onOpenDM={openDM}
-				onOpenFullProfile={openFullProfile}
-				onEditProfile={openProfileSettings}
-				onVoiceCall={handleVoiceCall}
-				onVideoCall={handleVideoCall}
-				onScreenShare={handleScreenShare}
-				onSetLocalNickname={promptSetLocalNickname}
-				onClearLocalNickname={clearLocalNickname}
-			/>
-			{#if !isOwnProfile}<MemberTimeoutCard user={liveUser ?? user} />{/if}
-
-			{#if nicknameEditing}
-				<div class="pop-line">
-					<label class="pop-line__label" for="{titleId}-nickname">{$_('upop.nickname_here')}</label>
-					<input
-						id="{titleId}-nickname"
-						class="w-field pop-line__field"
-						type="text"
-						maxlength={MAX_LOCAL_NICKNAME_LENGTH}
-						autocomplete="off"
-						bind:this={nicknameInput}
-						bind:value={nicknameDraft}
-						on:keydown={handleNicknameKeydown}
-					/>
-					<div class="pop-line__actions">
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => (nicknameEditing = false)}>{$_('common.cancel')}</button>
-						<button type="button" class="w-btn w-btn--sm" on:click={saveLocalNickname}>{$_('upop.save_nickname')}</button>
-					</div>
-				</div>
-			{/if}
-
-			<!-- The private note: a quiet one-line field that only you see. -->
-			{#if !isOwnProfile && $displayEnhancementSettingsStore.userNotesEnabled && noteSubject}
-				<div class="pop-note">
-					<textarea
-						class="w-field pop-note__field"
-						rows="1"
-						maxlength={MAX_USER_NOTE_LENGTH}
-						bind:value={userNoteDraft}
-						on:input={() => queueMicrotask(retainNoteDraft)}
-						on:keydown={handleNoteKeydown}
-						on:blur={() => void saveUserNoteDraft()}
-						disabled={!noteReady}
-						readonly={noteBusy}
-						aria-busy={noteBusy}
-						aria-label={$_('upop.note_aria', { values: { name: popoutDisplayName } })}
-						aria-describedby="{titleId}-note-status"
-						placeholder={$_('user.popout.note_placeholder')}
-					></textarea>
-					<p class="pop-note__status" id="{titleId}-note-status" role="status">
-						{userNoteStatus}{#if userNoteDraft.length > MAX_USER_NOTE_LENGTH - 80}<span class="pop-note__count">{userNoteDraft.length} / {MAX_USER_NOTE_LENGTH}</span>{/if}
-					</p>
-					{#if noteProblemText}
-						<div class="w-notice pop-note__problem" role="alert">
-							<Icon name="alert" size={16} />
-							<p class="w-notice__title">{noteProblemText.title}</p>
-							<p class="w-notice__text">{noteProblemText.text}</p>
-							<div class="w-notice__actions">
-								{#if noteProblemText.canDownload}
-									<button type="button" class="w-btn w-btn--sm" on:click={downloadNoteDraft}>{$_('notebook.download_draft')}</button>
-								{/if}
-								<button type="button" class="w-btn w-btn--sm" on:click={reloadSavedNote} disabled={noteBusy}>{noteProblemText.retryLabel}</button>
-							</div>
-						</div>
-					{/if}
-					{#if legacyNotesFound}
-						<p class="pop-aside">{$_('upop.legacy_notes')}</p>
-					{/if}
-				</div>
-			{/if}
-
-			{#if !completeProfile && joinedLine}
-				<p class="pop-since">{$_('user.popout.member_since')} {joinedLine}</p>
-			{/if}
-
-			{#if $displayEnhancementSettingsStore.showConnectionsEnabled && connectionRows.length > 0}
-				<section class="pop-links" aria-label={$_('notebook.links')}>
-					<h4 class="w-kicker">{$_('notebook.links')}</h4>
-					<ul>
-						{#each connectionRows as row (row.label + row.value)}
-							<li>
-								{#if row.url}
-									<a href={row.url} target="_blank" rel="noopener noreferrer"><Icon name="link" size={14} />{row.label}</a>
-								{:else}
-									<span>{row.value}</span>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
-		</div>
 	</div>
 {/if}

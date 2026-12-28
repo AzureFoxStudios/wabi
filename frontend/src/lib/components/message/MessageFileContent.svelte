@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { plainUploadUrl, smallUrl } from '$lib/fileLinks/uploadLinks';
 	import { albumsHint, type KeepReason } from '$lib/privacy/contentEgress';
 	import type { Message, FileAttachment } from '$lib/socket';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
@@ -28,7 +28,7 @@
 	import { isBookFile } from '$lib/bookFile';
 	import { openUploadedBook } from '$lib/openBook';
 	import E2eeImage from './E2eeImage.svelte';
-	import { holdPhotoSpace, loadWhenNear } from './photoSpace';
+	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { isOpenedSpoiler } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
@@ -82,6 +82,18 @@
 	/** The same address without a link: for a list, a key, or another surface that shows it. */
 	function plainFileUrl(fileUrl?: string): string {
 		return plainUploadUrl(getFileUrl(fileUrl));
+	}
+
+	/** What the list shows of a photo: its small copy, if it has one. Opening it shows the photo itself. */
+	function listedUrl(photo: { fileUrl?: string; smallCopy?: unknown }): string {
+		const url = getFileUrl(photo.fileUrl);
+		return photo.smallCopy ? smallUrl(url) : url;
+	}
+
+	/** An encrypted photo with a small copy may still be on its way. */
+	async function enlargeSealed(photo: () => Promise<string | null>): Promise<void> {
+		const url = await photo();
+		if (url) onEnlargeImage(url);
 	}
 
 	/** One metadata format for every attachment: "PDF · 277.6 KB" (or "name · PNG · 890.6 KB"). */
@@ -158,7 +170,7 @@
 													</video>
 												{:else}
 													<img
-														src={getFileUrl(fileAttachment.fileUrl)}
+														src={listedUrl(fileAttachment)}
 														alt={fileAttachment.fileName}
 														loading="lazy"
 														decoding="async"
@@ -214,7 +226,7 @@
 											loading="lazy"
 											decoding="async"
 											use:loadWhenNear
-											src={getFileUrl(fileAttachment.fileUrl)}
+											src={listedUrl(fileAttachment)}
 											alt={fileAttachment.fileName}
 											class="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
 											data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
@@ -240,12 +252,13 @@
 											channelId={currentChannel}
 											url={plainFileUrl(fileAttachment.fileUrl)}
 											encryption={fileAttachment.attachmentEncryption}
+											small={fileAttachment.smallCopy}
 											alt={fileAttachment.fileName}
 											label={fileAttachment.fileName}
 											imgClass="gallery-file-image {mediaIsSpoiled ? 'spoiler' : ''}"
 											spoiled={mediaIsSpoiled}
 											title={$_('messages.media.click_enlarge')}
-											onActivate={(objectUrl) => onEnlargeImage(objectUrl)}
+											onActivate={(photo) => void enlargeSealed(photo)}
 										/>
 										{#if index === 3 && moreFiles}
 											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
@@ -393,8 +406,8 @@
 								loading="lazy"
 								decoding="async"
 								use:loadWhenNear
-								use:holdPhotoSpace={plainFileUrl(message.fileUrl)}
-								src={getFileUrl(message.fileUrl)}
+								use:holdPhotoSpace={withPhotoSize(plainFileUrl(message.fileUrl), message.smallCopy)}
+								src={listedUrl(message)}
 								alt={message.fileName}
 								class="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
 								data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
@@ -418,14 +431,15 @@
 								channelId={currentChannel}
 								url={plainFileUrl(message.fileUrl)}
 								encryption={message.attachmentEncryption}
+								small={message.smallCopy}
 								alt={message.fileName}
 								label={message.fileName}
 								imgClass="inline-image {mediaIsSpoiled ? 'spoiler' : ''}"
 								spoiled={mediaIsSpoiled}
 								title={$_('messages.media.click_enlarge_with_options')}
-								onActivate={(objectUrl, opened) => {
+								onActivate={(photo, opened) => {
 									if (mediaIsSpoiled && !opened) { spoilerRevealed = true; return; }
-									onEnlargeImage(objectUrl);
+									void enlargeSealed(photo);
 								}}
 								onContextMenu={(e) => onImageContextMenu(e, message)}
 							/>

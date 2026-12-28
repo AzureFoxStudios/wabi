@@ -244,13 +244,18 @@ export interface CreateChannelResponse {
 	force_spoiler?: boolean;
 	/** Why the AIs asked for with `ai_access` were not let in; the channel was made. */
 	ai_refused?: string;
-	/** Echoes of what the room was made with; an older server passes over both. */
+	/** Echoes of what the room was made with; an older server passes over them. */
 	min_role?: string;
+	role_ids?: string[];
 	ai_space?: string;
+	/** What was saved. An older server drops it and answers null. */
+	description?: string | null;
 }
 
 /** Empty: everybody, and as the server is set. */
 export interface NewRoomAccess {
 	minRole?: string;
+	/** Holding one of these listed roles is enough. */
+	roleIds?: string[];
 	aiSpace?: 'human' | 'ai' | '';
 }

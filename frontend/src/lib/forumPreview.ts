@@ -20,9 +20,10 @@ export function wikiCardExcerpt(body: string): string {
  return clip(plainWords(body), 180);
 }
 
-/** A post or page as plain words on one line: no Markdown marks, link targets, table rules or list dashes. */
+/** A post or page as plain words on one line: no Markdown marks, link targets, table rules or list dashes, and nothing a spoiler hides (the marks `markdown.ts` reads). */
 export function plainWords(body: string): string {
  const words = body
+  .replace(/\|\|.+?\|\|/g,'•••')
   .replace(/!\[[^\]]*\]\([^)]*\)/g,'')
   .replace(/\[\[(?:[^\]|\n]*\|)?([^\]\n]+)\]\]/g,'$1')
   .replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')

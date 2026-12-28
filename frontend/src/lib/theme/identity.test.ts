@@ -63,7 +63,6 @@ describe('identity ink (spec §5.5)', () => {
 		const bg = deriveRoles(light)['--w-bg'];
 		for (const color of Object.values(SHOWCASE)) {
 			const { ink } = identityInk(color, light)!;
-			expect(contrastRatio(color, bg)).toBeLessThan(2.1); // the raw pastel: unreadable
 			expect(toOklch(ink)[0]).toBeLessThanOrEqual(0.505); // clamped to L 0.30–0.50 (8-bit rounding aside)
 			expect(contrastRatio(ink, bg)).toBeGreaterThanOrEqual(4.5);
 		}

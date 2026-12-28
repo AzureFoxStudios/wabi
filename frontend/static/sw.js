@@ -32,6 +32,7 @@ const MEDIA_FILE_BYTES = 16 * 1024 * 1024;
 const MEDIA_ALL_BYTES = 128 * 1024 * 1024;
 const MEDIA_ALL_FILES = 500;
 const MEDIA_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const SMALL = '?size=small';
 /** Goes up when copies are deleted: a copy still on its way then is not kept. */
 let mediaCleared = 0;
 /** Bytes kept since the limits were last checked. Unknown after a start, so the first copy checks them. */
@@ -261,7 +262,9 @@ async function uploadHandler(request, event) {
   // A player asks for parts of a file, and some callers want no copy at all.
   if (request.headers.has('range') || request.cache === 'no-store' || request.cache === 'reload') return revocableMediaHandler(request);
   const address = new URL(request.url);
-  const key = address.origin + address.pathname;
+  // The small copy of a photo has other bytes and is kept beside it.
+  const photo = address.origin + address.pathname;
+  const key = photo + (/[?&]size=small$/.test(address.search) ? SMALL : '');
   const cleared = mediaCleared;
   let cache, kept;
   try {
@@ -272,7 +275,10 @@ async function uploadHandler(request, event) {
   if (kept && response.status === 304) return kept;
   if (cache && mayKeep(response)) {
     event.waitUntil(keepMedia(cache, key, response.clone(), cleared).catch(() => {}));
-  } else if (kept && (response.ok || [401, 403, 404, 410].includes(response.status))) {
+  } else if (cache && [401, 403, 404, 410].includes(response.status)) {
+    // The answer is about the photo, whichever of the two was asked for.
+    event.waitUntil(Promise.all([photo, photo + SMALL].map((address) => cache.delete(address, ANY_COPY))).catch(() => {}));
+  } else if (kept && response.ok) {
     event.waitUntil(cache.delete(key, ANY_COPY).catch(() => {}));
   }
   return response;
@@ -319,7 +325,7 @@ async function forgetMedia(paths) {
     return;
   }
   const cache = await caches.open(MEDIA_CACHE);
-  await Promise.all(paths.map((path) => cache.delete(new URL(path, self.location.origin).href, ANY_COPY)));
+  await Promise.all(paths.flatMap((path) => [path, path + SMALL]).map((path) => cache.delete(new URL(path, self.location.origin).href, ANY_COPY)));
 }
 
 async function revocableMediaHandler(request, etag) {

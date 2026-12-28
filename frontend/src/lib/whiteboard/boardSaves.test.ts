@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 
 // A selection of hundreds of things moves as one event, and a board counts as saved only
 // when the server says so (audit closing, 24 December 2026).
@@ -18,13 +18,20 @@ mock.module('$lib/api/channelAccess', () => ({ channelJoinSettled: async () => {
 const { emitUpdatePatch, applyRemotePatch } = await import('./boardSync');
 const { saveWhiteboardSnapshot } = await import('./boardSocket');
 const { boardStore, setPatchListener } = await import('./boardStore');
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Time passes on the test's own clock, and what became due finishes in between. */
+const wait = async (ms: number) => {
+	for (let left = ms; left > 0; left -= 50) {
+		jest.advanceTimersByTime(Math.min(left, 50));
+		for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+	}
+};
 const patches = () => sent.filter(([event]) => event === 'whiteboard:patch').map(([, payload]) => payload.patch);
 const saves = () => sent.filter(([event]) => event === 'whiteboard:snapshot').map(([, payload]) => payload.document);
 const answer = (event: string, payload: unknown) => heard.get(event)?.forEach((run) => run(payload));
 
 describe('boards under load', () => {
-	beforeEach(() => { sent.length = 0; });
+	beforeEach(() => { sent.length = 0; jest.useFakeTimers(); });
+	afterEach(() => { jest.useRealTimers(); });
 
 	test('three hundred moved things are one event, and arrive whole', async () => {
 		for (let step = 1; step <= 5; step++) for (let n = 0; n < 300; n++) emitUpdatePatch('channel:a', `e${n}`, { x: step * n });
@@ -56,7 +63,7 @@ describe('boards under load', () => {
 		answer('whiteboard:error', { boardId: 'channel:a', code: 'RATE_LIMITED' });
 		await wait(3100);
 		expect(saves()).toHaveLength(2);
-	}, 10_000);
+	});
 
 	test('stepping back takes only what this person drew, and others see it at once', async () => {
 		const rect = (id: string, x = 0) => ({ id, type: 'rect', x, y: 0, width: 1, height: 1 }) as never;

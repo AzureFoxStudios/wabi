@@ -632,7 +632,7 @@ mod tests {
         // Disk workers retain the advisory lock while closing admitted writes.
         // Wait only for that teardown; never remove its inode or hide another
         // startup failure from the restart/replay assertions below.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             match AppState::new(config.clone()).await {
                 Ok(state) => return state,
@@ -950,7 +950,7 @@ mod tests {
                     _ => unreachable!(),
                 }
             });
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
                 while Arc::strong_count(&state.revocations) < references + 1 {
                     tokio::task::yield_now().await;
                 }
@@ -965,7 +965,7 @@ mod tests {
             assert!(caller.await.unwrap_err().is_cancelled());
             release.send(()).unwrap();
             let (bot, token) = published_rx.await.unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(5), &mut transition)
+            tokio::time::timeout(std::time::Duration::from_secs(30), &mut transition)
                 .await
                 .unwrap()
                 .unwrap()

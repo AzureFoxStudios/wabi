@@ -301,7 +301,6 @@ mod tests {
             let warning = operator_secret_warning(value).unwrap();
             assert!(!warning.contains(value), "the warning never prints the value");
         }
-        assert_eq!("abcdefghijklmnopqrstuvw".chars().count(), 23);
         let strong = [
             "abcdefghijklmnopqrstuvwx", // 24 characters
             "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -334,7 +333,6 @@ mod tests {
             "abcdefghijklmnopqrstuvwxyzabc\u{1F600}", // an emoji
         ];
         for value in unsendable {
-            assert!(value.chars().count() >= 24);
             let reason = operator_secret_weakness(value);
             assert!(
                 reason.is_some_and(|r| r.contains("cannot be sent")),

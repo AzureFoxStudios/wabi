@@ -8,6 +8,7 @@ use super::{now_micros, WdbAdapter};
 pub enum WikiWriteError {
     Storage(WabiError),
     NotFound,
+    InvalidParent,
     Conflict,
 }
 
@@ -37,6 +38,23 @@ impl WdbAdapter {
             .ok_or(WikiWriteError::NotFound)?;
         if page.updated_at_micros != expected_updated_at_micros {
             return Err(WikiWriteError::Conflict);
+        }
+        // Keep the ancestry check inside the write lock. Two simultaneous
+        // moves must not be able to put A under B and B under A.
+        if let Some(parent) = parent_page_id.filter(|id| !id.is_empty() && *id != page.parent_page_id) {
+            let mut seen = std::collections::HashSet::from([page_id.to_owned()]);
+            let mut next = parent.to_owned();
+            while !next.is_empty() {
+                if !seen.insert(next.clone()) {
+                    return Err(WikiWriteError::InvalidParent);
+                }
+                match self.get_wiki_page(channel_id, &next).await? {
+                    Some(p) if !p.is_deleted => next = p.parent_page_id,
+                    _ if next == parent => return Err(WikiWriteError::NotFound),
+                    // A deleted ancestor's children are promoted in the reader.
+                    _ => break,
+                }
+            }
         }
         WabiStore::update_wiki_page(
             self, channel_id, page_id, title, body, author_user_id,

@@ -14,6 +14,22 @@ pub struct FileAttachment {
     pub attachment_encryption: Option<AttachmentEncryptionMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_storage: Option<AttachmentStorageMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_copy: Option<SmallCopyMeta>,
+}
+
+/// The small copy of a photo, for the message list. It is opened under the
+/// address of the photo with `size=small` behind it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(export))]
+pub struct SmallCopyMeta {
+    pub width: u32,
+    pub height: u32,
+    /// Inside an encrypted message only: how to open the encrypted copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<AttachmentEncryptionMeta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

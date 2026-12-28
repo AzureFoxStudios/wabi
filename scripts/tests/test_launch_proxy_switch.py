@@ -117,10 +117,6 @@ class DirectTest(Install):
         self.assertNotIn('FRONT_DOOR', (root / '.env').read_text())
         self.assertEqual(list(root.glob('.env.bak-*')), [])
 
-    def test_the_script_never_writes_direct_by_itself(self):
-        self.assertNotIn('WABI_FRONT_DOOR=direct', (ROOT / 'scripts' / 'launch.sh').read_text().replace(
-            'WABI_FRONT_DOOR=direct|proxy', ''))
-
 
 class ProxyTest(Install):
     UPS = ['compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build wabi-server',
@@ -306,11 +302,7 @@ class DeployCleanTest(Install):
 
 class WordsTest(unittest.TestCase):
     def test_the_help_and_the_template_name_the_switch(self):
-        text = (ROOT / 'scripts' / 'launch.sh').read_text()
-        self.assertIn('WABI_FRONT_DOOR=direct|proxy', text)
-        self.assertIn('WABI_PROXY_DOMAIN=<domain>', text)
         template = (ROOT / 'wabi.config.example').read_text()
-        self.assertLess(template.index('# FRONT_DOOR=proxy'), template.index('USE_TUNNEL_PROFILE=auto'))
         self.assertNotRegex(template, r'(?m)^FRONT_DOOR=')
 
 

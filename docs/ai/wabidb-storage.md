@@ -57,7 +57,7 @@ Header fields:
 - Header CRC32C: covers bytes 0-39
 - Payload CRC32C: covers the payload; `0` means "not checked" (encrypted records rely on the GCM tag instead)
 
-(test: `format::record::tests::round_trip_event`, `format::record::tests::header_crc_mismatch_rejected`, `format::record::tests::payload_crc_verification`, `stream_log::segment_reader::tests::corrupted_middle_record_is_skipped`; the header-CRC test flips only byte 12, and `non_zero_payload_crc_verified_by_reader` was removed from this list because it reads back one correct record and detects nothing; see `STORAGE_FORMAT.md` §2)
+(test: `format::record::tests::round_trip_event`, `format::record::tests::header_crc_mismatch_rejected`, `format::record::tests::payload_crc_verification`, `stream_log::segment_reader::tests::corrupted_middle_record_is_skipped`; the header-CRC test flips only byte 12; see `STORAGE_FORMAT.md` §2)
 
 Record kinds: the header decoder accepts 1=event, 2=snapshot, 3=tombstone, 4=checkpoint (test: `format::record::tests::round_trip_all_kinds`). Kinds 2 to 4 are reserved and planned; this document specifies no behavior for a snapshot, tombstone or checkpoint record.
 

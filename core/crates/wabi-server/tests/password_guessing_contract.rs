@@ -277,27 +277,26 @@ async fn unknown_names_guests_bots_and_accounts_answer_and_slow_down_alike() {
     assert!(seen.iter().all(|answers| answers == &seen[0]), "{seen:#?}");
 }
 
-/// The hash is what takes time. Compare medians, with a wide margin: without
-/// the matching work an unknown name answers hundreds of times faster.
+/// The hash is what takes time. Compare the quickest answers, with a wide margin: without
+/// the matching work an unknown name answers hundreds of times faster. The names take turns,
+/// so a machine that is busy for a while slows all of them.
 #[tokio::test]
 async fn an_unknown_name_takes_as_long_as_a_real_one() {
     let server = server().await;
     let strong = bcrypt::hash("strong-pw", bcrypt::DEFAULT_COST).unwrap();
     server.state.wdb.create_user("strong", None, &strong).await.unwrap();
-    let mut medians = vec![];
-    for name in ["strong", "member", "visitor", "nobody"] {
-        let mut times = vec![];
-        for _ in 0..FREE_TRIES {
+    let names = ["strong", "member", "visitor", "nobody"];
+    let mut quickest = [f64::INFINITY; 4];
+    for _ in 0..FREE_TRIES {
+        for (name, best) in names.into_iter().zip(&mut quickest) {
             let start = std::time::Instant::now();
             assert_eq!(server.login(HOME, name, "guess").await.status, StatusCode::UNAUTHORIZED);
-            times.push(start.elapsed().as_secs_f64());
+            *best = best.min(start.elapsed().as_secs_f64());
         }
-        times.sort_by(f64::total_cmp);
-        medians.push(times[times.len() / 2]);
     }
-    for median in &medians {
-        let ratio = median / medians[0];
-        assert!((0.4..2.5).contains(&ratio), "{medians:?}");
+    for time in &quickest {
+        let ratio = time / quickest[0];
+        assert!((0.4..2.5).contains(&ratio), "{quickest:?}");
     }
 }
 
@@ -557,14 +556,16 @@ async fn a_flood_of_password_checks_does_not_hold_up_a_known_device() {
     let server = server().await;
     with_a_strong_password(&server).await;
     let known = server.login("192.0.2.9", "strong", "strong-pw").await;
-    let (answered, running) = flood(&server, 60, |n| format!("198.51.100.{n}"));
+    // More than the server can check meanwhile, however many processors it has.
+    let strangers = 20 * std::thread::available_parallelism().unwrap().get();
+    let (answered, running) = flood(&server, strangers, |n| format!("198.51.{}.{}", 100 + n / 250, n % 250));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let again = server.login_with("192.0.2.9", Some(text(&known, "deviceProof")), "strong", "strong-pw").await;
     assert_eq!(again.status, StatusCode::OK, "{}", again.body);
     let stepup = server.bearer("192.0.2.9", text(&known, "accessToken"), "/auth/stepup", json!({"password": "strong-pw"})).await;
     assert_eq!(stepup.status, StatusCode::OK, "{}", stepup.body);
     let answered = answered.load(Ordering::SeqCst);
-    assert!(answered < 40, "{answered} of 60 strangers were served first");
+    assert!(answered < strangers * 2 / 3, "{answered} of {strangers} strangers were served first");
     for task in &running {
         task.abort();
     }
@@ -575,12 +576,13 @@ async fn a_flood_of_password_checks_does_not_hold_up_a_known_device() {
 async fn a_flood_from_one_address_does_not_hold_up_a_new_device_elsewhere() {
     let server = server().await;
     with_a_strong_password(&server).await;
-    let (answered, running) = flood(&server, 60, |_| "198.51.100.1".into());
+    // Two at a time, a quarter of a second each: far more than the 8 seconds a check may wait.
+    let (answered, running) = flood(&server, 160, |_| "198.51.100.1".into());
     tokio::time::sleep(Duration::from_millis(300)).await;
     let owner = server.login("192.0.2.9", "strong", "strong-pw").await;
     assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
     let answered = answered.load(Ordering::SeqCst);
-    assert!(answered < 20, "{answered} of 60 were served first");
+    assert!(answered < 20, "{answered} of 160 were served first");
     // Who waited too long is told so in plain words, and it is not a wrong try.
     let mut busy = 0;
     for task in running {
@@ -591,8 +593,8 @@ async fn a_flood_from_one_address_does_not_hold_up_a_new_device_elsewhere() {
             busy += 1;
         }
     }
-    assert!(busy > 0, "60 checks at two a time take longer than anybody should wait");
-    assert_eq!(server.state.login_guard.len().0, 60 - busy);
+    assert!(busy > 0, "160 checks at two a time take longer than anybody should wait");
+    assert_eq!(server.state.login_guard.len().0, 160 - busy);
 }
 
 #[tokio::test]

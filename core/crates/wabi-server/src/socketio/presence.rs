@@ -392,6 +392,7 @@ async fn build_user_view(
         "overlayScale": overlay_scale,
         "overlayOffsetX": overlay_ox,
         "overlayOffsetY": overlay_oy,
+        "profilePage": crate::api::profile_page::hint(&media),
         "bio": bio,
         "statusMessage": status_message,
         "dbUserId": if db_user_id > 0 { Some(db_user_id) } else { None },
@@ -439,6 +440,7 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         fail(crate::api::user::GUEST_IMAGES_REFUSED);
         return;
     }
+    let page_change = data.get("profilePage");
     // Presence and custom status text are deliberately independent.
     if data.get("status").is_some() && data.get("statusMessage").is_none() {
         let _ = socket.emit("presence-ignored", &json!({ "reason": "use set-presence for presence changes" }));
@@ -451,6 +453,10 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         Ok(updates) => updates,
         Err(reason) => { fail(&reason); return; }
     };
+    if page_change.is_some_and(|page| !page.is_null()) && current.password_hash.is_empty() {
+        fail(crate::api::profile_page::GUESTS_REFUSED);
+        return;
+    }
     let mut media_request = serde_json::Map::new();
     for (wire, stored) in [
         ("bannerUrl", "banner_url"), ("overlayUrl", "overlay_url"),
@@ -460,7 +466,7 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         if let Some(value) = data.get(wire) { media_request.insert(stored.into(), value.clone()); }
     }
     // Read and validate all inputs before either write; retain the complete container.
-    let media_patch = if !media_request.is_empty() {
+    let media_patch = if !media_request.is_empty() || page_change.is_some() {
         let stored = match state.app.wdb.get_user_layout(db_user_id as u64).await {
             Ok(stored) => stored,
             Err(_) => { fail("could not read profile media settings"); return; }
@@ -471,10 +477,15 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         };
         let existing = root.get("profile_media").and_then(Value::as_object).cloned()
             .map(crate::api::user::sanitize_stored_profile_media).unwrap_or_default();
-        let media = match crate::api::user::profile_media_patch(&Value::Object(media_request), existing) {
+        let mut media = match crate::api::user::profile_media_patch(&Value::Object(media_request), existing) {
             Ok(media) => media,
             Err(reason) => { fail(&reason); return; }
         };
+        let prover = crate::api::achievements::Prover { secret: &state.app.config.jwt_secret, user_id: db_user_id };
+        if let Some(Err(reason)) = page_change.map(|page| crate::api::profile_page::replace(&mut media, page, &prover)) {
+            fail(&reason);
+            return;
+        }
         let combined = crate::api::user::merge_user_container(root, "profile_media", Value::Object(media.clone()));
         Some((media, combined.to_string()))
     } else { None };
@@ -584,6 +595,24 @@ pub async fn republish_guest_views(app: &AppState) {
         for person in state.voice_channels.write().await.values_mut().flatten().filter(|person| person.stable_id == stable_id) {
             person.profile_picture = picture.clone();
         }
+    }
+}
+
+/// Tell everybody how one connected account looks now: something of its profile was changed over HTTP.
+/// Invisible accounts hear it themselves and nobody else does, as after `update-profile`.
+pub async fn republish_profile(app: &AppState, user_id: i64) {
+    let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
+    let connected = state.connected_users.read().await.values().find(|user| user.db_user_id == Some(user_id)).cloned();
+    let Some(user) = connected else { return };
+    let view = connected_user_to_view_with(&user, &state, None).await;
+    let _ = io.to(format!("user-{user_id}")).emit("user-updated", &view).await;
+    let audience = GuestAudience::about(app, &io, user_id).await;
+    // It may have left or gone Invisible meanwhile: then nobody else hears of it.
+    let connected = state.connected_users.read().await;
+    if user.presence != UserPresence::Invisible
+        && connected.values().any(|now| now.db_user_id == Some(user_id) && now.presence == user.presence)
+    {
+        audience.emit(&io, Some(&user.stable_id), "user-updated", &view).await;
     }
 }
 

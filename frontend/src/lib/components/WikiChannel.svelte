@@ -9,7 +9,7 @@
 	 *   Title, meta and prose share one left edge. Below it: the pages under it, the pages that link
 	 *   here, and the previous and next page (WikiPageEnd).
 	 * - Without an open page the pane is the wiki's contents page (WikiContents).
-	 * - A page is filed under another one with "Under" in the meta line while writing, with "+" on a
+	 * - A page is filed under another one with "Parent page" in the meta line while writing, with "+" on a
 	 *   tree row or from the page's ⋯; a [[link]] to a page that does not exist yet starts that page.
 	 * - ON THIS PAGE (.w-outline) sits in the right margin when the reading pane has room for it
 	 *   (a stage of about 1100px and up), under the page tree when the tree is a column, and as a
@@ -56,7 +56,12 @@
 	import { forumShareItems } from '$lib/forumMenus';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, wikiChildPages, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, type WikiWantedPage } from '$lib/wikiHelpers';
+	import { getServerUrl } from '$lib/serverUrl';
+	import WikiChanges from './WikiChanges.svelte';
+	import WikiSourceForm from './WikiSourceForm.svelte';
+	import { afterWikiEdit, indexWikiSources, type WikiSource } from '$lib/wikiEvidence';
+	import { toast } from '$lib/toast';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -77,7 +82,7 @@
 	const wikiWorkspace = createWikiWorkspace();
 	// Names what goes here (§7.3); the Insert menu and the bubble carry the how.
 	const WRITING_PLACEHOLDER = 'Write the page…';
-	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, refresh, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, formatWikiTime } = wikiWorkspace;
+	const { wikiPagesStore, wikiRevisionsStore, historyStatus, wikiLoadingStore, wikiErrorStore, loadWiki, refresh, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, formatWikiTime } = wikiWorkspace;
 
 	export let channelId: string | undefined = undefined;
 	export let draftSurface = 'center';
@@ -90,6 +95,7 @@
 	// order after their dependencies, so these stay above every alias of the wiki's stores.
 	$: if (effectiveChannel && effectiveChannel !== loadedChannelId) {
 		loadedChannelId = effectiveChannel;
+		wikiSearchQuery = '';
 		openDraft(effectiveChannel);
 		loadWiki(effectiveChannel);
 	}
@@ -122,6 +128,14 @@
 	let createError = '';
 	let showHistory = false;
 	let editMode = false;
+	let editBase: number | undefined;
+	let addingSource = false;
+	let sources: WikiSource[] = [];
+	let sourceList: HTMLElement | null = null;
+	let restoring = false;
+	let showChanges = false;
+	let historyButton: HTMLButtonElement | null = null;
+	let drawerHost: HTMLDivElement | null = null;
 	let viewRevision: WikiRevision | null = null;
 	let editTitle = '';
 	let editBody = '';
@@ -165,14 +179,17 @@
 	let mounted = true;
 	let editorEpoch = 0;
 	function snapshot(): WikiDraft {
-		return { selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, editParentId, editSavedParentId,
+		return { selectedPageId, editMode, editBase, editParentId, editSavedParentId, editTitle, editBody, editSavedTitle, editSavedBody,
 			showNewPage, newPageTitle, newPageBody, newPageParentId };
 	}
 	function restoreDraft(draft?: WikiDraft) {
 		editorEpoch += 1;
 		imageUploading = false;
 		selectedPageId = draft?.selectedPageId ?? null;
-		loadedPageKey = selectedPageId ? `${draftChannel}/${selectedPageId}` : '';
+		loadedPageKey = '';
+		editBase = draft?.editBase;
+		addingSource = false;
+		copyError = '';
 		editMode = draft?.editMode ?? false;
 		editTitle = draft?.editTitle ?? '';
 		editBody = draft?.editBody ?? '';
@@ -242,7 +259,7 @@
 				title: page.title,
 				channelId: effectiveChannel,
 				subtitle: $forumAuthors.get(page.authorUserId)?.username || undefined,
-				updatedAt: page.updatedAtMicros > 1e12 ? Math.floor(page.updatedAtMicros / 1000) : page.updatedAtMicros,
+				updatedAt: page.updatedAtMicros > 1e14 ? Math.floor(page.updatedAtMicros / 1000) : page.updatedAtMicros,
 			});
 		}
 	}
@@ -261,7 +278,6 @@
 		loadedPageKey = `${effectiveChannel}/${selectedPage.pageId}`;
 		loadRevisions(effectiveChannel, selectedPage.pageId);
 		showHistory = false;
-		editMode = false;
 		viewRevision = null;
 	}
 	// After the statement above that reloads the revisions (see the note at the load statement).
@@ -272,8 +288,9 @@
 		if (hit && selectedPageId !== hit.pageId) void tick().then(() => { if (mounted && previewPageId === hit.pageId) selectPage(hit); });
 	}
 
-	// C2: deep-link handoff after pages load — peek first, take only on hit
-	$: if (draftSurface === 'center' && effectiveChannel && loadedChannelId === effectiveChannel && allPages.length > 0) {
+	// C2: deep-link handoff after pages load — peek first, take only on hit. A link opens on the stage:
+	// in the wiki's own room or in a project's Wiki tab, not in a panel beside it.
+	$: if ((draftSurface === 'center' || draftSurface === 'project') && effectiveChannel && loadedChannelId === effectiveChannel && allPages.length > 0) {
 		const pending = $pendingNav;
 		if (
 			pending?.kind === 'wiki_page' &&
@@ -306,7 +323,13 @@
 		if (open) void tick().then(() => { if (mounted && selectedPageId === null && !showNewPage) selectPage(live[0]); });
 	}
 
-	$: revisionsForDrawer = showHistory ? allRevisions : [];
+	$: latestEdit = $historyStatus === 'ready' ? allRevisions.at(-1) : undefined;
+	$: latestUser = latestEdit ? $forumAuthors.get(latestEdit.editorUserId) : undefined;
+	$: latestName = latestEdit ? latestUser?.username || $_('wiki.revision_user', { values: { id: latestEdit.editorUserId } }) : '';
+	$: versionAfter = viewRevision && selectedPage ? afterWikiEdit(viewRevision, allRevisions, selectedPage) : null;
+	$: if (!editMode && !showNewPage) addingSource = false;
+	$: if (!selectedPage) { showHistory = false; viewRevision = null; }
+	$: if (viewRevision && !allRevisions.some(row => row.revisionId === viewRevision?.revisionId)) viewRevision = null;
 
 	$: displayTitle = viewRevision ? viewRevision.title : (selectedPage?.title || '');
 	$: displayBody = viewRevision ? viewRevision.body : (selectedPage?.body || '');
@@ -314,11 +337,6 @@
 	$: displayTime = selectedPage ? formatWikiTime(selectedPage.updatedAtMicros) : '';
 	$: displayRevisionCount = allRevisions.length;
 	$: authorName = displayAuthor?.username || (selectedPage ? `User #${selectedPage.authorUserId}` : '');
-	// Each kept version names who replaced it, so the newest one names who wrote what is shown now.
-	$: lastEdit = allRevisions.filter((revision) => revision.pageId === selectedPageId)
-		.reduce<WikiRevision | null>((newest, revision) => (newest && newest.createdAtMicros >= revision.createdAtMicros ? newest : revision), null);
-	$: lastEditorName = lastEdit && lastEdit.editorUserId !== selectedPage?.authorUserId
-		? $forumAuthors.get(lastEdit.editorUserId)?.username || $_('wiki.revision_user', { values: { id: lastEdit.editorUserId } }) : '';
 
 	/** The unsaved writing a move would drop: an edited page, a new page with words, or none. */
 	function writingAtRisk(): 'edit' | 'new' | null {
@@ -366,13 +384,15 @@
 		editorEpoch += 1; imageUploading = false;
 		if (showNewPage) closeNewPage();
 		selectedPageId = page.pageId;
+		copyError = '';
+		addingSource = false;
 		showTreeOnMobile = false;
 		editMode = false;
 		showHistory = false;
 		viewRevision = null;
 		previewing = false;
 		outlineOpen = false;
-		void tick().then(toPageTop);
+		focusArticle();
 	}
 
 	/** A page opens at its beginning, wherever the last one was left. In the panel its host scrolls. */
@@ -388,10 +408,6 @@
 	async function focusTitle(always = false) {
 		await tick();
 		if (mounted && (always || document.activeElement === document.body)) (articleTitleEl ?? startTitleEl)?.focus({ preventScroll: true });
-	}
-	/** Opens a page from within the reading pane: reading goes on at its title. (The tree keeps the focus itself.) */
-	function followTo(page: WikiPage) {
-		if (selectPage(page)) void focusTitle(true);
 	}
 
 	function selectPage(page: WikiPage): boolean {
@@ -421,6 +437,7 @@
 	function handleEdit() {
 		if (!selectedPage || draftOwner?.isSending()) return;
 		editorEpoch += 1; imageUploading = false;
+		editBase = selectedPage.updatedAtMicros;
 		editTitle = selectedPage.title;
 		editBody = selectedPage.body;
 		editSavedTitle = editTitle;
@@ -515,7 +532,7 @@
 		saveState = 'saving';
 		let refusal: WikiRefusal | null = null;
 		const result = await updateWikiPage(effectiveChannel, selectedPage.pageId, {
-			expectedUpdatedAtMicros: selectedPage.updatedAtMicros,
+			expectedUpdatedAtMicros: editBase ?? selectedPage.updatedAtMicros,
 			title,
 			body,
 			// Said only when it was moved, so a save never undoes a move somebody else made.
@@ -523,8 +540,8 @@
 		}, (value) => { refusal = value; });
 		if (mounted && owner === draftOwner) owner?.save(snapshot());
 		if (result) transaction.settle(draft => ({ ...draft,
-			editSavedTitle: title, editSavedBody: body, editSavedParentId: parent,
-			editMode: draft.editTitle !== title || draft.editBody !== body || (draft.editParentId ?? '') !== parent
+			editBase: result.updatedAtMicros, editSavedParentId: parent, editSavedTitle: title, editSavedBody: body,
+			editMode: draft.editTitle !== title || draft.editBody !== body || draft.editParentId !== parent
 		}));
 		transaction.finish();
 		if (!mounted || !owner?.current() || effectiveChannel !== savingChannel || selectedPageId !== savingPage) return;
@@ -537,54 +554,101 @@
 			saveProblem = status === 409 ? $_('wiki.changed_while_writing') : reason ? $_('wiki.not_saved_because', { values: { reason } }) : '';
 		}
 		// After a conflict the newer page is fetched too, so that saving again can succeed.
-		if (result || (refusal as WikiRefusal | null)?.status === 409) void loadWiki(effectiveChannel);
 		if (result) {
-			void loadRevisions(effectiveChannel, savingPage);
+			void loadWiki(effectiveChannel);
 			void focusTitle();
 		}
+		else if ((refusal as WikiRefusal | null)?.status === 409) {
+			await loadWiki(savingChannel, true);
+			if (mounted && owner === draftOwner && editMode && selectedPageId === savingPage) {
+				editBase = get(wikiPagesStore).find(page => page.pageId === savingPage)?.updatedAtMicros ?? editBase;
+			}
+		}
+	}
+
+	/** The reader is taken to the page that was asked for: its title, at the top. */
+	function focusArticle() {
+		void focusTitle(true).then(toPageTop);
 	}
 
 	function handleHistory() {
 		if (draftOwner?.isSending()) return;
+		if (showHistory) { handleCloseHistory(); return; }
+		if (expandedReading) void document.exitFullscreen();
 		afterDiscard(() => {
-			showHistory = !showHistory;
-			if (showHistory && effectiveChannel && selectedPage) void loadRevisions(effectiveChannel, selectedPage.pageId);
+			showHistory = true;
+			if (effectiveChannel && selectedPage) void loadRevisions(effectiveChannel, selectedPage.pageId);
 			editMode = false;
+			void tick().then(() => {
+				drawerHost?.querySelector<HTMLButtonElement>('.wiki-drawer-close')?.focus({ preventScroll: true });
+				if (!sideShown) drawerHost?.scrollIntoView({ block: 'start' });
+			});
 		});
 	}
 
 	function handleCloseHistory() {
 		showHistory = false;
 		viewRevision = null;
+		void tick().then(() => historyButton?.focus());
 	}
 
 	function handleSelectRevision(revision: WikiRevision) {
 		viewRevision = revision;
+		showChanges = true;
+		focusArticle();
 	}
 
 	async function handleRestoreRevision(revision: WikiRevision) {
-		if (!effectiveChannel || !selectedPage) return;
+		if (!canWrite || !effectiveChannel || !selectedPage || restoring) return;
 		const owner = draftOwner;
-		const restoringPage = selectedPage.pageId;
-		const result = await updateWikiPage(effectiveChannel, selectedPage.pageId, {
-			expectedUpdatedAtMicros: selectedPage.updatedAtMicros,
-			title: revision.title,
-			body: revision.body,
+		const page = selectedPage;
+		const channel = effectiveChannel;
+		const confirmed = await confirmAction({
+			title: $_('wiki.restore_question'),
+			body: $_('wiki.restore_detail'), confirm: $_('wiki.restore_version')
 		});
-		if (result && mounted && owner === draftOwner && owner?.current() && selectedPageId === restoringPage) {
+		if (!confirmed || !mounted || owner !== draftOwner || !owner?.current()
+			|| viewRevision !== revision || selectedPageId !== page.pageId || effectiveChannel !== channel) return;
+		restoring = true;
+		const result = await updateWikiPage(channel, page.pageId, {
+			expectedUpdatedAtMicros: page.updatedAtMicros, title: revision.title, body: revision.body
+		});
+		restoring = false;
+		if (result && mounted && owner === draftOwner && owner?.current() && selectedPageId === page.pageId) {
 			viewRevision = null;
+			void loadRevisions(channel, page.pageId);
+			focusArticle();
 		}
 	}
 
 	function handleDismissRevision() {
 		viewRevision = null;
+		focusArticle();
+	}
+
+	function finishSource(markdown?: string) {
+		addingSource = false;
+		if (markdown) writer?.insertText(markdown);
+		writer?.focus();
+	}
+
+	function jumpToSource(index?: number) {
+		const target = index === undefined ? sourceList : sourceList?.querySelector<HTMLElement>('[data-source="' + index + '"]');
+		target?.focus({ preventScroll: true });
+		target?.scrollIntoView({ block: 'center' });
+	}
+
+	function backToClaim(mention: HTMLAnchorElement) {
+		mention.focus({ preventScroll: true });
+		mention.scrollIntoView({ block: 'center' });
 	}
 
 	async function copyWikiCitation() {
 		if (!selectedPage || !effectiveChannel) return;
-		const citation = getWikiCitation(window.location.origin, effectiveChannel, selectedPage);
+		const citation = getWikiCitation(getServerUrl() || window.location.origin, effectiveChannel, selectedPage);
 		try {
 			await navigator.clipboard.writeText(formatWikiCitationMarkdown(citation));
+			toast($_('wiki.citation_copied'));
 			copyError = '';
 		} catch {
 			copyError = 'The page citation could not be copied.';
@@ -597,6 +661,7 @@
 		createError = '';
 		newPageTitle = title;
 		givenTitle = title;
+		addingSource = false;
 		newPageBody = '';
 		newPageParentId = parentId;
 		previewing = false;
@@ -717,7 +782,7 @@
 	// What others write appears by itself, except while this person edits, saves or deletes a page:
 	// the look then waits until they are done (see `refresh` in wikiStore).
 	let live: RoomWatch | undefined;
-	const holdsPages = () => editMode || creatingPage || deletingPage || saveState === 'saving' || !!draftOwner?.isSending();
+	const holdsPages = () => editMode || restoring || creatingPage || deletingPage || saveState === 'saving' || !!draftOwner?.isSending();
 	onMount(() => {
 		if (draftSurface === 'glance') return;
 		live = watchRoom({
@@ -737,14 +802,16 @@
 		title: selectedPage.title,
 		channelId: effectiveChannel || '',
 		subtitle: $forumAuthors.get(selectedPage.authorUserId)?.username || undefined,
-		updatedAt: selectedPage.updatedAtMicros > 1e12 ? Math.floor(selectedPage.updatedAtMicros / 1000) : selectedPage.updatedAtMicros,
+		updatedAt: selectedPage.updatedAtMicros > 1e14 ? Math.floor(selectedPage.updatedAtMicros / 1000) : selectedPage.updatedAtMicros,
 	} : null;
 
 	// The page's ⋯: its own actions first, then the share actions every object offers.
 	$: pageMenuItems = shareRecord ? [
-		...(canWrite ? [{ id: 'new-child', label: $_('wiki.new_page_here'), icon: 'plus', onSelect: () => handleNewChild(selectedPage) }] satisfies MenuEntry[] : []),
-		{ id: 'history', label: 'Revision history', icon: 'history', onSelect: handleHistory },
-		{ id: 'citation', label: 'Copy page citation', icon: 'quote', onSelect: () => void copyWikiCitation() },
+		...(canWrite && !viewRevision ? [
+			{ id: 'subpage', label: $_('wiki.new_subpage'), icon: 'plus', onSelect: () => handleNewChild(selectedPage) }
+		] satisfies MenuEntry[] : []),
+		{ id: 'history', label: $_('wiki.history'), icon: 'history', onSelect: handleHistory },
+		{ id: 'citation', label: $_('wiki.copy_citation'), disabled: !!viewRevision, icon: 'quote', onSelect: () => void copyWikiCitation() },
 		{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } },
 		{ id: 'share-sep', type: 'separator' },
 		...forumShareItems(shareRecord),
@@ -755,6 +822,7 @@
 	] satisfies MenuEntry[] : [];
 
 	$: insertItems = [
+		{ id: 'insert-source', label: $_('wiki.add_source'), icon: 'link', onSelect: () => void inWriteMode(() => { addingSource = true; }) },
 		...INSERT_KINDS.map(({ kind, label, icon }) => ({ id: `insert-${kind}`, label, icon, onSelect: () => insertBlock(kind) })),
 		{ id: 'insert-sep', type: 'separator' },
 		{ id: 'insert-image', label: imageUploading ? 'Uploading image…' : 'Image…', icon: 'image', disabled: imageUploading, onSelect: () => imageInput?.click() }
@@ -793,6 +861,8 @@
 		return true;
 	}
 	function handleBodyClick(event: MouseEvent) {
+		const marker = (event.target as HTMLElement | null)?.closest<HTMLElement>('.wiki-ref[data-source-index]');
+		if (marker) { event.preventDefault(); jumpToSource(Number(marker.dataset.sourceIndex)); return; }
 		const mention = (event.target as HTMLElement | null)?.closest?.('.mention-token:not([data-ref-kind])') as HTMLElement | null;
 		if (mention && openMention(mention)) { event.preventDefault(); return; }
 		const anchor = (event.target as HTMLElement | null)?.closest?.('a[href^="#wikipage-"]') as HTMLAnchorElement | null;
@@ -800,7 +870,7 @@
 		event.preventDefault();
 		const id = anchor.getAttribute('href')!.slice('#wikipage-'.length);
 		const page = allPages.find((candidate) => candidate.pageId === id);
-		if (page) followTo(page);
+		if (page) selectPage(page);
 		else if (id === 'missing' && selectedPage && anchor.dataset.wikiTitle) writeMissing(anchor.dataset.wikiTitle, selectedPage);
 	}
 	/** In a preview the links show where they lead; following one would leave the text being written. */
@@ -833,10 +903,24 @@
 	// Heading markers hang in the margin only where the column has free page beside it.
 	$: hangMarkers = hangsMarkers(paneWidth);
 	$: if (proseEl && renderedBody !== undefined) void tick().then(collectHeadings);
-	$: if (!readingArticle) outlineHeadings = [];
+	$: if (!readingArticle) { outlineHeadings = []; sources = []; }
 
 	function collectHeadings() {
-		if (!proseEl) { outlineHeadings = []; return; }
+		if (!proseEl) { outlineHeadings = []; sources = []; return; }
+		proseEl.querySelectorAll('button.wiki-ref').forEach(node => node.remove());
+		sources = indexWikiSources(proseEl);
+		sources.forEach((source, index) => {
+			for (const link of source.mentions) {
+				const marker = document.createElement('button');
+				marker.type = 'button';
+				marker.className = 'wiki-ref';
+				marker.dataset.sourceIndex = String(index);
+				marker.textContent = '[' + (index + 1) + ']';
+				marker.title = source.host;
+				marker.setAttribute('aria-label', $_('wiki.source_number', { values: { number: index + 1, host: source.host } }));
+				link.after(marker);
+			}
+		});
 		const nodes = [...proseEl.querySelectorAll<HTMLElement>(':scope > :is(h1, h2, h3, h4)')];
 		const ids = headingAnchorIds(nodes.map((node) => node.textContent ?? ''), `wiki-${draftSurface}`);
 		nodes.forEach((node, index) => {
@@ -876,7 +960,7 @@
 	function keepDraft(..._changed: unknown[]) {
 		if (mounted) draftOwner?.save(snapshot());
 	}
-	$: keepDraft(selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, editParentId, editSavedParentId, showNewPage, newPageTitle, newPageBody, newPageParentId);
+	$: keepDraft(selectedPageId, editMode, editBase, editParentId, editSavedParentId, editTitle, editBody, editSavedTitle, editSavedBody, showNewPage, newPageTitle, newPageBody, newPageParentId);
 
 	onDestroy(() => {
 		draftOwner?.save(snapshot());
@@ -939,7 +1023,7 @@
 
 {#snippet underWhich(parentId: string, onChoose: (parentId: string) => void, busy: boolean)}
 	{#if parentOptions.length > 1}
-		<Select class="wiki-under" label={$_('wiki.under')} ariaLabel={$_('wiki.under')} heading={$_('wiki.under')} options={parentOptions} value={parentOptions.some((option) => option.value === parentId) ? parentId : ''} disabled={busy} onchange={onChoose} />
+		<Select class="wiki-under" label={$_('wiki.parent_page')} ariaLabel={$_('wiki.parent_page')} heading={$_('wiki.parent_page')} options={parentOptions} value={parentOptions.some((option) => option.value === parentId) ? parentId : ''} disabled={busy} onchange={onChoose} />
 	{:else}
 		<span>{$_('wiki.top_level')}</span>
 	{/if}
@@ -986,7 +1070,7 @@
 							<ol>
 								<li><button type="button" class="wiki-crumb" on:click={goToOverview}>{$_('places.wiki')}</button></li>
 								{#each newPageCrumbs as crumb (crumb.pageId)}
-									<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) followTo(page); }}>{crumb.title}</button></li>
+									<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) selectPage(page); }}>{crumb.title}</button></li>
 								{/each}
 								<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><span class="wiki-crumb wiki-crumb--current" aria-current="page">{$_('wiki.new_page')}</span></li>
 							</ol>
@@ -1007,6 +1091,9 @@
 									<span class="wiki-meta-status" class:problem={Boolean(createError)} role="status">{#if createError}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{:else if newPageDirty && !creatingPage}<span class="w-dot w-dot--warn" aria-hidden="true"></span>{/if}{newPageStatus}</span>
 								</div>
 							</header>
+							{#if addingSource && !previewing}
+								<WikiSourceForm oninsert={finishSource} oncancel={() => finishSource()} />
+							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 								<div class="w-prose wiki-prose wiki-preview" on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
@@ -1036,7 +1123,7 @@
 						</div></div>
 					{/if}
 					<div class="wiki-page">
-						<WikiContents pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={followTo} onwrite={canWrite ? writeWanted : undefined}>
+						<WikiContents pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
 							{#snippet heading()}<h1 class="wiki-start-title" id={`wiki-start-title-${draftSurface}`} tabindex="-1" bind:this={startTitleEl}>{$_('wiki.contents')}</h1>{/snippet}
 						</WikiContents>
 					</div>
@@ -1048,7 +1135,7 @@
 						<ol>
 							<li><button type="button" class="wiki-crumb" on:click={goToOverview}>{$_('places.wiki')}</button></li>
 							{#each ancestorCrumbs as crumb (crumb.pageId)}
-								<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) followTo(page); }}>{crumb.title}</button></li>
+								<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><button type="button" class="wiki-crumb" on:click={() => { const page = allPages.find((p) => p.pageId === crumb.pageId); if (page) selectPage(page); }}>{crumb.title}</button></li>
 							{/each}
 							<li><Icon name="chevRight" size={14} class="wiki-crumb-sep" /><span class="wiki-crumb wiki-crumb--current" aria-current="page">{selectedPage.title}</span></li>
 						</ol>
@@ -1057,7 +1144,7 @@
 						{@render writingTools($_('common.save'), 'Saving…', handleSaveEdit, saveState === 'saving' || !editIsDirty, handleCancelEdit, saveState === 'saving')}
 					{:else}
 						<div class="wiki-crumb-actions">
-							{#if canWrite}
+							{#if canWrite && !viewRevision}
 								<button type="button" class="w-btn w-btn--quiet wiki-edit-btn" aria-label={$_('wiki.edit_page')} on:click={handleEdit}><Icon name="pencil" size={16} /><span class="wiki-action-words" aria-hidden="true">{$_('wiki.edit')}</span></button>
 							{/if}
 							<Tooltip text={expandedReading ? 'Exit fullscreen' : 'Fullscreen'} placement="bottom">
@@ -1091,6 +1178,15 @@
 									<span class="wiki-meta-status" class:problem={saveState === 'failed'} role="status">{#if saveState === 'failed'}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{:else if editIsDirty && saveState !== 'saving'}<span class="w-dot w-dot--warn" aria-hidden="true"></span>{/if}{editStatus}</span>
 								</div>
 							</header>
+							{#if selectedPage.title !== editSavedTitle || selectedPage.body !== editSavedBody}
+								<details class="wiki-conflict" open>
+									<summary>{$_('wiki.remote_changes')}</summary>
+									<WikiChanges before={selectedPage} after={{title: editTitle, body: editBody}} label={$_('wiki.draft_vs_current')} />
+								</details>
+							{/if}
+							{#if addingSource && !previewing}
+								<WikiSourceForm oninsert={finishSource} oncancel={() => finishSource()} />
+							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 								<div class="w-prose wiki-prose wiki-preview" on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
@@ -1107,30 +1203,40 @@
 							{#if viewRevision}
 								<div class="wiki-revision-banner" role="status">
 									<Icon name="history" size={16} />
-									<span class="wiki-revision-words">{wikiRevisionCaption(viewRevision, () => undefined, formatWikiTime, $_).banner}</span>
-									<button type="button" class="w-btn w-btn--sm" on:click={() => viewRevision && handleRestoreRevision(viewRevision)}>{$_('wiki.restore_version')}</button>
-									<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={handleDismissRevision}>{$_('wiki.back_to_current')}</button>
+									<span class="wiki-revision-words">{wikiRevisionCaption(viewRevision, () => undefined, wikiTimestamp, $_).banner}</span>
+									<div class="wiki-revision-actions">
+										<button type="button" class="w-btn w-btn--sm w-btn--quiet" aria-expanded={showChanges} on:click={() => showChanges = !showChanges}>{showChanges ? $_('wiki.hide_changes') : $_('wiki.compare_edit')}</button>
+										{#if canWrite}
+											<button type="button" class="w-btn w-btn--sm" disabled={restoring} on:click={() => viewRevision && handleRestoreRevision(viewRevision)}>{$_('wiki.restore_version')}</button>
+										{/if}
+										<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={handleDismissRevision}>{$_('wiki.back_to_current')}</button>
+									</div>
 								</div>
 							{/if}
 							<header class="wiki-article-head">
-								<h1 class="wiki-article-title" id={`wiki-title-${draftSurface}`} tabindex="-1" bind:this={articleTitleEl}>{displayTitle}</h1>
-								<p class="wiki-meta" style={$inkFor(displayAuthor?.color || displayAuthor?.roleColor)}>
-									<span class="wiki-av" aria-hidden="true">
-										{#if displayAuthor?.profilePicture}<ProfileMedia src={mediaUrl(displayAuthor.profilePicture)} alt="" />{:else}{(authorName || '?').charAt(0).toUpperCase()}{/if}
-									</span>
-									<span class="wiki-meta-name" title={displayAuthor ? undefined : 'This author is not in the server member directory.'}>{authorName}</span>
-									{#if !viewRevision}
-										<!-- An old version says when it ended in its banner; the time of the page now is not its own. -->
-										<span class="wiki-meta-sep" aria-hidden="true">·</span>
-										<span>{$_('wiki.updated')} <time class="wiki-meta-time">{displayTime}</time>{#if lastEditorName}{' '}{$_('wiki.updated_by', { values: { name: lastEditorName } })}{/if}</span>
-										<span class="wiki-meta-sep" aria-hidden="true">·</span>
-										{#if displayRevisionCount > 0}
-											<button type="button" class="wiki-meta-link" aria-expanded={showHistory} on:click={handleHistory}>{wikiVersionNote(displayRevisionCount)}</button>
-										{:else}
-											<span>{wikiVersionNote(0)}</span>
+								<h1 class="wiki-article-title" tabindex="-1" bind:this={articleTitleEl} id={`wiki-title-${draftSurface}`}>{displayTitle}</h1>
+								<div class="wiki-article-details">
+									<div class="wiki-meta" style={$inkFor(displayAuthor?.color || displayAuthor?.roleColor)}>
+										<span class="wiki-byline" title={wikiTimestamp(selectedPage.createdAtMicros)}>
+											<span class="wiki-av" aria-hidden="true">
+												{#if displayAuthor?.profilePicture}<ProfileMedia src={mediaUrl(displayAuthor.profilePicture)} alt="" />{:else}{(authorName || '?').charAt(0).toUpperCase()}{/if}
+											</span>
+											{$_('wiki.created_by')} <span class="wiki-meta-name">{authorName}{displayAuthor?.isBot ? ' · ' + $_('wiki.bot') : ''}</span>
+										</span>
+										{#if !viewRevision}
+											<span class="wiki-byline-update">{$_('wiki.updated')} <time class="wiki-meta-time" datetime={wikiDate(selectedPage.updatedAtMicros)?.toISOString()} title={wikiTimestamp(selectedPage.updatedAtMicros)}>{displayTime}</time>{#if latestName}{' ' + $_('wiki.edited_by', {values: {name: latestName}})}{latestUser?.isBot ? ' · ' + $_('wiki.bot') : ''}{/if}</span>
 										{/if}
-									{/if}
-								</p>
+									</div>
+									<div class="wiki-evidence-tools">
+										<button type="button" class="wiki-meta-link" on:click={() => jumpToSource()}>
+											<Icon name="link" size={15} />{$_('wiki.sources')} <span class="w-count">{sources.length}</span>
+										</button>
+										<button type="button" class="wiki-meta-link" bind:this={historyButton} aria-expanded={showHistory} on:click={handleHistory} title={$historyStatus === 'ready' ? wikiVersionNote(displayRevisionCount) : undefined}>
+											<Icon name="history" size={15} />{$_('wiki.history')}
+											{#if $historyStatus === 'ready'}<span class="w-count">{displayRevisionCount}</span>{/if}
+										</button>
+									</div>
+								</div>
 								{#if outlineVisible && outlineAt === 'inline'}
 									<div class="wiki-outline-inline">
 										<button type="button" class="w-disclosure" aria-expanded={outlineOpen} on:click={() => { outlineOpen = !outlineOpen; }}>
@@ -1140,10 +1246,39 @@
 									</div>
 								{/if}
 							</header>
+							{#if viewRevision && showChanges && versionAfter}
+								{@const name = $forumAuthors.get(viewRevision.editorUserId)?.username || $_('wiki.revision_user', { values: { id: viewRevision.editorUserId } })}
+								<WikiChanges before={viewRevision} after={versionAfter} label={$_('wiki.changed_by', {values: {name}})} />
+							{/if}
 							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 							<div class="w-prose wiki-prose" bind:this={proseEl} on:click={handleBodyClick}>{@html renderedBody}</div>
 							{#if mentionOpen}<UserPopout user={mentionedUser} bind:isOpen={mentionOpen} anchorElement={mentionAnchor} isOwnProfile={mentionedUser?.dbUserId === $presenceCurrentUser?.dbUserId} />{/if}
-							{#if !viewRevision}<WikiPageEnd pages={allPages} page={selectedPage} onopen={followTo} />{/if}
+							<section class="wiki-sources" tabindex="-1" bind:this={sourceList} aria-label={$_('wiki.sources')}>
+								<h2>{$_('wiki.sources')} <span class="w-count">{sources.length}</span></h2>
+								{#if sources.length}
+									<ol>
+										{#each sources as source, index (source.url)}
+											<li data-source={index} tabindex="-1">
+												<span class="wiki-source-number" aria-hidden="true">[{index + 1}]</span>
+												<div>
+													<a href={source.url} target="_blank" rel="noopener noreferrer nofollow">{source.label} <Icon name="arrowUpRight" size={14} /></a>
+													<p>{source.host}{source.section ? ' · ' + source.section : ''}</p>
+												</div>
+												<div class="wiki-return">
+													{#each source.mentions as mention, i}
+														<button type="button" class="wiki-meta-link" on:click={() => backToClaim(mention)}>
+															<Icon name="arrowLeft" size={14} />{$_('wiki.back_to_text')}{source.mentions.length > 1 ? ' ' + (i + 1) : ''}
+														</button>
+													{/each}
+												</div>
+											</li>
+										{/each}
+									</ol>
+								{:else}
+									<p>{$_('wiki.no_sources')} {canWrite && !viewRevision ? $_('wiki.source_hint') : ''}</p>
+								{/if}
+							</section>
+							{#if !viewRevision}<WikiPageEnd pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
 						</article>
 						{#if outlineVisible && outlineAt === 'margin'}
 							<aside class="wiki-margin">{@render outlineList(outline, true)}</aside>
@@ -1153,13 +1288,19 @@
 			{/if}
 		</div>
 
-		{#if showHistory}
-			<WikiRevisionDrawer
-				revisions={revisionsForDrawer}
-				activeRevisionId={viewRevision?.revisionId || null}
-				onSelectRevision={handleSelectRevision}
-				onClose={handleCloseHistory}
-			/>
+		{#if showHistory && selectedPage}
+			<div class="wiki-history-host" bind:this={drawerHost}>
+				<WikiRevisionDrawer
+					page={selectedPage}
+					revisions={allRevisions}
+					status={$historyStatus}
+					activeRevisionId={viewRevision?.revisionId || null}
+					onSelectRevision={handleSelectRevision}
+					onClose={handleCloseHistory}
+					onCurrent={handleDismissRevision}
+					onRetry={() => effectiveChannel && selectedPage && loadRevisions(effectiveChannel,selectedPage.pageId)}
+				/>
+			</div>
 		{/if}
 	</div>
 </div>

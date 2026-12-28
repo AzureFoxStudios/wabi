@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cardDraft, cardFields, draftChanged, mergeCardDraft, type ProjectCard } from './sharedCards';
+import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type ProjectCard } from './sharedCards';
 
 const noon = (day: string) => new Date(`${day}T12:00:00`).getTime();
 function inZone<T>(zone: string, run: () => T): T {
@@ -16,7 +16,7 @@ const card: ProjectCard = {
 	taskId: 'task_1', channelId: 'ch_1', title: 'Fire the second kiln', description: 'Cone 6',
 	status: 'in_progress', priority: 'high', dueDateMillis: noon('2026-12-24'), assigneeUserId: 7,
 	createdByUserId: 1, updatedByUserId: 7, notes: 'Shelf C is cracked',
-	checklist: [{ id: 'a', title: 'Load', done: true }], relatedTaskIds: ['task_2'], humanEstimateMinutes: 90,
+	checklist: [{ id: 'a', title: 'Load', done: true }], relatedTaskIds: ['task_2'], waitsOnTaskIds: ['task_3'], humanEstimateMinutes: 90,
 	createdAtMicros: 1, updatedAtMicros: 2, revision: 3, isArchived: false,
 	blockedReason: 'Waiting on cones', decision: { question: 'Slow cool?', fallback: 'Yes', deadlineMillis: noon('2026-12-23') }
 };
@@ -24,14 +24,14 @@ const card: ProjectCard = {
 describe('shared card drafts', () => {
 	test('opening and saving a card unchanged sends back exactly what it held', () => {
 		const fields = cardFields(cardDraft(card));
-		const { title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, humanEstimateMinutes, blockedReason, decision } = card;
-		expect(fields).toEqual({ title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, humanEstimateMinutes, blockedReason: blockedReason ?? null, decision: decision ?? null });
+		const { title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, waitsOnTaskIds, humanEstimateMinutes, blockedReason, decision } = card;
+		expect(fields).toEqual({ title, description, status, priority, dueDateMillis, assigneeUserId, notes, checklist, relatedTaskIds, waitsOnTaskIds: waitsOnTaskIds!, humanEstimateMinutes, blockedReason: blockedReason ?? null, decision: decision ?? null });
 	});
 
 	test('a new card starts empty in the lane it was added from', () => {
 		expect(cardFields(cardDraft(null, 'ideas'))).toEqual({
 			title: '', description: '', status: 'ideas', priority: 'medium', dueDateMillis: null, assigneeUserId: null,
-			notes: '', checklist: [], relatedTaskIds: [], humanEstimateMinutes: null, blockedReason: null, decision: null
+			notes: '', checklist: [], relatedTaskIds: [], waitsOnTaskIds: [], humanEstimateMinutes: null, blockedReason: null, decision: null
 		});
 	});
 
@@ -96,4 +96,34 @@ test('two people edit one card: each keeps what only they changed, and the same 
 	expect(draft).toEqual({ ...opened, title: 'Poster for May', description: 'A3, in colour', notes: 'ask Lin' });
 	expect(both).toEqual(['description']);
 	expect(mergeCardDraft(opened, theirs, theirs).both).toEqual([]);
+});
+
+describe('saved project handoff', () => {
+	test('exports only saved work fields, with a pending decision and no estimate or execution claim', () => {
+		const linked = { ...card, taskId: 'task_2', title: 'Glaze', notes: 'unrelated' };
+		const text = cardHandoff(card, [linked], [{ id: 7, name: 'Ada', isBot: true }]);
+		expect(text).toBe(JSON.stringify({
+			channelId: 'ch_1', taskId: 'task_1', revision: 3, title: 'Fire the second kiln',
+			description: 'Cone 6', status: 'in_progress', priority: 'high',
+			assignee: { id: 7, name: 'Ada' }, dueDate: '2026-12-24', blockedReason: 'Waiting on cones',
+			decision: { state: 'pending', question: 'Slow cool?', proposedFallback: 'Yes', deadline: '2026-12-23' },
+			checklist: [{ title: 'Load', done: true }], notes: 'Shelf C is cracked',
+			linkedCards: [{ taskId: 'task_2', title: 'Glaze', status: 'in_progress' }]
+		}, null, 2));
+	});
+
+	test('keeps unknown IDs without exposing archived or other project details', () => {
+		const text = cardHandoff({ ...card, relatedTaskIds: ['a', 'b', 'c'], decision: null, blockedReason: null,
+			dueDateMillis: null, notes: 'line\n"decision"\u202e' }, [
+			{ ...card, taskId: 'a', title: 'secret', isArchived: true },
+			{ ...card, taskId: 'b', title: 'secret', channelId: 'other' }
+		], []);
+		expect(text).not.toContain('secret');
+		expect(text).toContain('line\\n\\"decision\\"\\u202e');
+		expect(JSON.parse(text)).toMatchObject({
+			assignee: { id: 7, name: null }, decision: null, blockedReason: null, dueDate: null,
+			linkedCards: [{ taskId: 'a', archived: true }, { taskId: 'b', unavailable: true }, { taskId: 'c', unavailable: true }]
+		});
+		expect(JSON.parse(cardHandoff({ ...card, assigneeUserId: null }, [], [])).assignee).toBeNull();
+	});
 });

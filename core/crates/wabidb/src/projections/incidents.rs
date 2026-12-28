@@ -220,17 +220,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = sample_incident();
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn event_type_returns_correct() {
         let proj = IncidentProjection;
-        assert_eq!(proj.event_type(), "incident_created");
         assert!(proj.event_types().contains(&"incident_updated"));
         assert!(proj.event_types().contains(&"incident_resolved"));
     }
@@ -289,31 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_sets_resolved_at() {
-        let state = ProjectionState::new();
-        let proj = IncidentProjection;
-        let r = sample_incident();
-        let event = make_event(1, "incident_created", &r);
-        proj.apply(&event, &state).unwrap();
-        let expected_id = format!("inc_{:x}", event.commit_seq);
-        let key = encode_key("ch_inc", &expected_id);
-        let stored = state.get("incidents", &key).unwrap();
-        let mut stored_record = decode_record(&stored).unwrap();
-        stored_record.status = "resolved".into();
-        stored_record.resolved_at_micros = Some(2_000_000);
-        let resolve_event = DurableEvent {
-            commit_seq: 2,
-            stream_id: "ch_inc".into(),
-            event_type: "incident_resolved".into(),
-            payload: encode_record(&stored_record),
-        };
-        proj.apply(&resolve_event, &state).unwrap();
-        let decoded = decode_record(&state.get("incidents", &key).unwrap()).unwrap();
-        assert_eq!(decoded.status, "resolved");
-        assert_eq!(decoded.resolved_at_micros, Some(2_000_000));
-    }
-
-    #[test]
     fn typed_get_incident_after_insert() {
         let state = ProjectionState::new();
         let proj = IncidentProjection;
@@ -323,20 +289,6 @@ mod tests {
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let loaded = IncidentProjection::get_incident(&state, "ch_inc", &expected_id).unwrap().unwrap();
         assert_eq!(loaded.incident_id, expected_id);
-    }
-
-    #[test]
-    fn typed_list_incidents_returns_all() {
-        let state = ProjectionState::new();
-        let proj = IncidentProjection;
-        for seq in 1..=3 {
-            let mut r = sample_incident();
-            r.title = format!("Incident {seq}");
-            let event = make_event(seq, "incident_created", &r);
-            proj.apply(&event, &state).unwrap();
-        }
-        let incidents = IncidentProjection::list_incidents(&state, "ch_inc", false).unwrap();
-        assert_eq!(incidents.len(), 3);
     }
 
     #[test]

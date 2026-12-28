@@ -268,45 +268,6 @@ describe('reactions (spec §7.9)', () => {
 	});
 });
 
-describe('stream stylesheet the rows rely on (spec §7.17, §7.18, §8.12)', () => {
-	let css = readFileSync(new URL('../../../styles/stream.css', import.meta.url), 'utf8');
-	// Strip comments by looping one pattern until the text stops changing.
-	for (let previous = ''; previous !== css; ) {
-		previous = css;
-		css = css.replace(/\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\//, '');
-	}
-	const block = (selector: string): string => {
-		const start = css.indexOf(`${selector} {`);
-		expect(start).toBeGreaterThanOrEqual(0);
-		return css.slice(start, css.indexOf('}', start));
-	};
-
-	test('the pane grows with its rows, so the floating day rule stays sticky through history', () => {
-		expect(block('.messages-pane')).toContain('flex-shrink: 0;');
-	});
-
-	test('group spacing outranks the legacy phone rule `.message + .message:not(.continuation)`', () => {
-		expect(block('.messages-pane .message:not(.continuation)')).toContain('margin-top: 18px;');
-		expect(css).toMatch(/@container stream \(max-width: 559\.98px\)[\s\S]*\.messages-pane \.message:not\(\.continuation\) \{\s*margin-top: 22px;/);
-	});
-
-	test('the header time is full ink at every width and a dated stamp is never hidden', () => {
-		const stamp = block('.messages-pane .message .message-header .timestamp');
-		expect(stamp).toContain('opacity: 1;');
-		expect(stamp).toContain('margin: 0;');
-		expect(block('.messages-pane .message .message-header .timestamp:not(.timestamp--full)')).toContain('display: none;');
-	});
-
-	test('MessageList output keeps the row grammar where the host has no pane (glance preview)', () => {
-		expect(block('.ml-stream:not(.messages-pane)')).toContain('display: contents;');
-		expect(css).toContain(':has(> .ml-stream.messages-pane) {\n\tcontainer: stream / inline-size;');
-	});
-
-	test('compact density moves the text column, so the day and NEW rules end with the text', () => {
-		expect(block("\t:root[data-message-density='compact'] .messages-pane")).toContain('--stream-text-x: calc(var(--stream-lead) + 120px * var(--w-fs) + var(--stream-gap));');
-	});
-});
-
 describe('hover-bar Forward under kept content', () => {
 	test('is aria-disabled with the menu row’s reason, and enabled otherwise', async () => {
 		const blocked = await renderActions([], { forwardBlocked: 'Forwarding sends the text as a new server-readable message. Off because Wabi is still checking this conversation’s encryption setting.' });

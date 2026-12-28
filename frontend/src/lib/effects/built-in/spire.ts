@@ -1,152 +1,38 @@
 import type { AmbientEffect, EffectConfig } from '../types';
-import { createWebGLRenderer, type WebGLRenderer } from './webgl';
-import { createCpuCanvas, type CpuCanvas, smoothstep, hash2, fract } from './cpu';
+
+interface Streak {
+	radius: number;
+	angle: number;
+	length: number;
+	width: number;
+	alpha: number;
+}
+
+interface Star {
+	x: number;
+	y: number;
+	size: number;
+	phase: number;
+}
+
+/** Where the tip of the tower is in `styles/looks/art/spire.webp` (1920 × 1200, laid out as `cover`). */
+const TIP = { x: 0.865, y: 0.2 };
 
 /**
- * The Spire — the swirling star vortex around the mountain peak from
- * Slay the Spire. A slowly rotating spiral of streak bands with a twinkling
- * star field, capped by layered mountain silhouettes at the bottom.
- *
- * Original concept (vortex sky over a peak) is drawn from memory of the
- * game's atmosphere; rendered procedurally, no game assets used.
+ * The Spire — the sky turning around the tip of the peak, from memory of the atmosphere in Slay the
+ * Spire; no game assets. Behind the theme's own picture it only adds the turning stars. On its own it
+ * brings a night sky and the ridge.
  */
-
-const FRAG_SRC = `
-precision highp float;
-
-uniform vec2 u_resolution;
-uniform float u_time;
-uniform vec3 u_c1;
-uniform vec3 u_c2;
-uniform vec3 u_c3;
-uniform float u_speed;
-uniform float u_density;
-
-float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-
-void main() {
-	vec2 res = u_resolution;
-	vec2 p = (gl_FragCoord.xy - 0.5 * res) / res.y;
-	vec2 peak = vec2(0.0, -0.42);
-	vec2 vp = p - peak;
-	float r = length(vp);
-	float a = atan(vp.y, vp.x);
-
-	// spiral streak bands rotating around the peak
-	float spiral = a + r * 7.0 + u_time * 0.7 * u_speed;
-	float band = fract(r * 11.0 - u_time * 0.9 * u_speed);
-	float streak = smoothstep(0.55, 1.0, band) * (0.5 + 0.5 * sin(spiral * 2.5 + 1.7));
-	float falloff = exp(-r * 1.35) * (1.0 - smoothstep(1.15, 2.4, r));
-
-	// twinkling star field
-	vec2 cell = floor(gl_FragCoord.xy / 16.0);
-	float h = hash(cell);
-	float tw = 0.5 + 0.5 * sin(u_time * 1.5 * u_speed + h * 40.0);
-	float star = smoothstep(0.972, 1.0, h) * (0.35 + 0.65 * tw);
-
-	vec3 col = u_c3;
-	col += u_c1 * streak * falloff * u_density;
-	col += u_c2 * star * (0.4 + falloff * 0.6);
-
-	// mountain silhouettes across the bottom
-	float baseY = -0.30;
-	float ridge = baseY;
-	ridge = max(ridge, baseY + 0.30 * (1.0 - abs(p.x - 0.18) / 0.42));
-	ridge = max(ridge, baseY + 0.58 * (1.0 - abs(p.x - 0.0) / 0.30));
-	ridge = max(ridge, baseY + 0.34 * (1.0 - abs(p.x + 0.22) / 0.46));
-	ridge = max(ridge, baseY + 0.18 * (1.0 - abs(p.x + 0.62) / 0.55));
-	float mountain = (1.0 - smoothstep(0.0, 0.004, p.y - ridge)) * smoothstep(baseY + 0.03, baseY + 0.25, ridge);
-	col = mix(col, u_c3 * 0.55, mountain);
-
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
-
-function hexToRgb(hex: string): [number, number, number] {
-	const clean = hex.replace('#', '');
-	const r = parseInt(clean.substring(0, 2), 16);
-	const g = parseInt(clean.substring(2, 4), 16);
-	const b = parseInt(clean.substring(4, 6), 16);
-	if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-		return [r / 255, g / 255, b / 255];
-	}
-	return [0.56, 0.69, 1];
-}
-
-/** CPU port of the fragment shader, writing one grid pixel. */
-function shadePixel(
-	gx: number,
-	gy: number,
-	gw: number,
-	gh: number,
-	t: number,
-	speed: number,
-	density: number,
-	c1: [number, number, number],
-	c2: [number, number, number],
-	c3: [number, number, number],
-	out: Uint8ClampedArray,
-	idx: number
-): void {
-	const px = (gx - gw / 2) / gh;
-	const py = (gy - gh / 2) / gh;
-	const vx = px;
-	const vy = py + 0.42;
-	const r = Math.hypot(vx, vy);
-	const a = Math.atan2(vy, vx);
-
-	const spiral = a + r * 7 + t * 0.7 * speed;
-	const band = fract(r * 11 - t * 0.9 * speed);
-	const streak = smoothstep(0.55, 1, band) * (0.5 + 0.5 * Math.sin(spiral * 2.5 + 1.7));
-	const falloff = Math.exp(-r * 1.35) * (1 - smoothstep(1.15, 2.4, r));
-
-	const cell = 100;
-	const h = hash2(Math.floor(gx / cell), Math.floor(gy / cell));
-	const tw = 0.5 + 0.5 * Math.sin(t * 1.5 * speed + h * 40);
-	const star = smoothstep(0.972, 1, h) * (0.35 + 0.65 * tw);
-
-	let r2 = c3[0];
-	let g2 = c3[1];
-	let b2 = c3[2];
-	r2 += c1[0] * streak * falloff * density;
-	g2 += c1[1] * streak * falloff * density;
-	b2 += c1[2] * streak * falloff * density;
-	const sm = 0.4 + falloff * 0.6;
-	r2 += c2[0] * star * sm;
-	g2 += c2[1] * star * sm;
-	b2 += c2[2] * star * sm;
-
-	const baseY = -0.3;
-	let ridge = baseY;
-	ridge = Math.max(ridge, baseY + 0.3 * (1 - Math.abs(px - 0.18) / 0.42));
-	ridge = Math.max(ridge, baseY + 0.58 * (1 - Math.abs(px) / 0.3));
-	ridge = Math.max(ridge, baseY + 0.34 * (1 - Math.abs(px + 0.22) / 0.46));
-	ridge = Math.max(ridge, baseY + 0.18 * (1 - Math.abs(px + 0.62) / 0.55));
-	const mountain = (1 - smoothstep(0, 0.004, py - ridge)) * smoothstep(baseY + 0.03, baseY + 0.25, ridge);
-	r2 = r2 * (1 - mountain) + c3[0] * 0.55 * mountain;
-	g2 = g2 * (1 - mountain) + c3[1] * 0.55 * mountain;
-	b2 = b2 * (1 - mountain) + c3[2] * 0.55 * mountain;
-
-	out[idx] = Math.min(255, Math.max(0, Math.round(r2 * 255)));
-	out[idx + 1] = Math.min(255, Math.max(0, Math.round(g2 * 255)));
-	out[idx + 2] = Math.min(255, Math.max(0, Math.round(b2 * 255)));
-	out[idx + 3] = 255;
-}
-
 export class SpireEffect implements AmbientEffect {
 	id = 'spire';
 	name = 'The Spire';
+	paintsGround = true;
 	description = 'The swirling star vortex around the Spire peak from Slay the Spire.';
-	usesWebGL = true;
 
-	private renderer: WebGLRenderer | null = null;
-	private cpu: CpuCanvas | null = null;
-	private host2d: CanvasRenderingContext2D | null = null;
-	private canvas: HTMLCanvasElement | null = null;
+	private ctx: CanvasRenderingContext2D | null = null;
+	private streaks: Streak[] = [];
+	private stars: Star[] = [];
 	private time = 0;
-	private dpr = 1;
 	private W = 0;
 	private H = 0;
 
@@ -160,93 +46,115 @@ export class SpireEffect implements AmbientEffect {
 	};
 
 	init(canvas: HTMLCanvasElement, _config: EffectConfig): void {
-		this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-		this.W = window.innerWidth;
-		this.H = window.innerHeight;
-		this.canvas = canvas;
-		this.host2d = canvas.getContext('2d');
-
-		const renderer = createWebGLRenderer(FRAG_SRC, 'spire');
-		if (renderer.ready) {
-			renderer.setSize(this.W * this.dpr, this.H * this.dpr);
-			this.renderer = renderer;
-			this.cpu = null;
-		} else {
-			this.renderer = null;
-			this.cpu = createCpuCanvas(canvas, this.W, this.H, 4);
-			console.warn('[SpireEffect] WebGL unavailable — falling back to a low-res CPU renderer.');
-		}
+		this.ctx = canvas.getContext('2d');
+		this.time = 0;
+		this.resize(window.innerWidth, window.innerHeight);
 	}
 
 	render(deltaTime: number, config: EffectConfig): void {
-		this.time += deltaTime / 1000;
+		const ctx = this.ctx;
+		if (!ctx) return;
+		const { W, H } = this;
 		const speed = config.speed ?? 1;
-		const density = config.intensity ?? 1;
+		const dt = Math.min(deltaTime, 100) / 1000 * speed;
+		const intensity = Math.min(1, Math.max(0, config.intensity ?? 1));
+		const size = config.size ?? 1;
+		this.time += dt;
 
-		const renderer = this.renderer;
-		if (renderer) {
-			if (!renderer.use()) return;
-			const gl = renderer.gl!;
+		const fit = Math.max(W / 1920, H / 1200);
+		const cx = config.scenery ? W / 2 + (TIP.x - 0.5) * 1920 * fit : W / 2;
+		const cy = config.scenery ? H / 2 + (TIP.y - 0.5) * 1200 * fit : H * 0.22;
 
-			const uRes = renderer.uniform('u_resolution');
-			const uTime = renderer.uniform('u_time');
-			const uC1 = renderer.uniform('u_c1');
-			const uC2 = renderer.uniform('u_c2');
-			const uC3 = renderer.uniform('u_c3');
-			const uSpeed = renderer.uniform('u_speed');
-			const uDensity = renderer.uniform('u_density');
-
-			if (uRes) gl.uniform2f(uRes, this.W * this.dpr, this.H * this.dpr);
-			if (uTime) gl.uniform1f(uTime, this.time);
-			const [c1r, c1g, c1b] = hexToRgb(config.color ?? this.defaultConfig.color!);
-			const [c2r, c2g, c2b] = hexToRgb(config.color2 ?? this.defaultConfig.color2!);
-			const [c3r, c3g, c3b] = hexToRgb(config.color3 ?? this.defaultConfig.color3!);
-			if (uC1) gl.uniform3f(uC1, c1r, c1g, c1b);
-			if (uC2) gl.uniform3f(uC2, c2r, c2g, c2b);
-			if (uC3) gl.uniform3f(uC3, c3r, c3g, c3b);
-			if (uSpeed) gl.uniform1f(uSpeed, speed);
-			if (uDensity) gl.uniform1f(uDensity, density);
-
-			renderer.draw();
-			renderer.blit(this.host2d, this.W, this.H, this.dpr);
-			return;
+		if (config.scenery) {
+			ctx.clearRect(0, 0, W, H);
+		} else {
+			ctx.fillStyle = config.color3 || this.defaultConfig.color3!;
+			ctx.fillRect(0, 0, W, H);
 		}
 
-		const cpu = this.cpu;
-		if (!cpu) return;
-		const gw = cpu.gridW;
-		const gh = cpu.gridH;
-		const px = cpu.pixels;
-		const c1 = hexToRgb(config.color ?? this.defaultConfig.color!);
-		const c2 = hexToRgb(config.color2 ?? this.defaultConfig.color2!);
-		const c3 = hexToRgb(config.color3 ?? this.defaultConfig.color3!);
-		let idx = 0;
-		for (let gy = 0; gy < gh; gy++) {
-			for (let gx = 0; gx < gw; gx++) {
-				shadePixel(gx, gy, gw, gh, this.time, speed, density, c1, c2, c3, px, idx);
-				idx += 4;
+		// The sky ends where the mountains begin.
+		const sky = (y: number) => Math.min(1, Math.max(0, (H * 0.72 - y) / (H * 0.16)));
+		// The tower stands in front of it.
+		const clear = (x: number, y: number) => !config.scenery || y < cy || Math.abs(x - cx) > (30 + 170 * ((y - cy) / (H - cy)) ** 0.8) * fit;
+
+		ctx.fillStyle = config.color2 || this.defaultConfig.color2!;
+		for (const star of this.stars) {
+			const x = star.x * W, y = star.y * H;
+			if (!clear(x, y)) continue;
+			ctx.globalAlpha = intensity * sky(y) * (0.12 + 0.5 * (0.5 + 0.5 * Math.sin(this.time * 1.5 + star.phase)));
+			ctx.beginPath();
+			ctx.arc(x, y, star.size * size, 0, Math.PI * 2);
+			ctx.fill();
+		}
+
+		ctx.strokeStyle = config.color || this.defaultConfig.color;
+		ctx.lineCap = 'round';
+		for (const streak of this.streaks) {
+			streak.angle += (dt * 26) / (streak.radius * 0.6 + 60);
+			const at = (part: number): [number, number] => [cx + Math.cos(streak.angle + streak.length * part) * streak.radius, cy + Math.sin(streak.angle + streak.length * part) * streak.radius * 0.87];
+			const [x, y] = at(0.5);
+			if (x < -200 || x > W + 200 || y < -200) continue;
+			if (![0, 0.25, 0.5, 0.75, 1].every((part) => clear(...at(part)))) continue;
+			const alpha = intensity * Math.min(sky(at(0)[1]), sky(y), sky(at(1)[1])) * streak.alpha;
+			if (alpha < 0.01) continue;
+			ctx.lineWidth = streak.width * size;
+			// Two strokes, the second only at the front: a tail without a gradient for every line.
+			for (const [from, part] of [[0, 0.45], [streak.length * 0.55, 1]]) {
+				ctx.globalAlpha = alpha * part;
+				ctx.beginPath();
+				ctx.ellipse(cx, cy, streak.radius, streak.radius * 0.87, 0, streak.angle + from, streak.angle + streak.length);
+				ctx.stroke();
 			}
 		}
-		cpu.blit(this.dpr);
+		ctx.globalAlpha = 1;
+		if (!config.scenery) this.drawRidge(ctx, config.color3 || this.defaultConfig.color3!);
+	}
+
+	private drawRidge(ctx: CanvasRenderingContext2D, color: string): void {
+		const { W, H } = this;
+		const foot = H * 0.8;
+		ctx.fillStyle = color;
+		ctx.beginPath();
+		for (const [at, half, height] of [[0.18, 0.42, 0.3], [0, 0.3, 0.58], [-0.22, 0.46, 0.34], [-0.62, 0.55, 0.18]]) {
+			ctx.moveTo(W / 2 + (at - half) * H, foot);
+			ctx.lineTo(W / 2 + at * H, foot - height * H);
+			ctx.lineTo(W / 2 + (at + half) * H, foot);
+		}
+		ctx.rect(0, foot, W, H - foot);
+		ctx.fill();
+		ctx.globalAlpha = 0.45;
+		ctx.fillStyle = 'black';
+		ctx.fill();
+		ctx.globalAlpha = 1;
 	}
 
 	resize(width: number, height: number): void {
 		this.W = width;
 		this.H = height;
-		this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-		if (this.renderer) {
-			this.renderer.setSize(width * this.dpr, height * this.dpr);
-		} else if (this.cpu && this.canvas) {
-			this.cpu = createCpuCanvas(this.canvas, width, height, 4) ?? this.cpu;
-		}
+		const far = Math.hypot(width, height);
+		this.streaks = Array.from({ length: 74 }, () => {
+			const out = Math.random();
+			const radius = 70 + out * far * 0.85;
+			return {
+				radius,
+				angle: Math.random() * Math.PI * 2,
+				length: Math.min(1.5, (90 + Math.random() * 190) / radius),
+				width: 0.8 + Math.random() * 1.6,
+				alpha: 0.14 + Math.random() * 0.4 * (1 - out * 0.5),
+			};
+		});
+		this.stars = Array.from({ length: Math.min(120, Math.round((width * height) / 15000)) }, () => ({
+			x: Math.random(),
+			y: Math.random() * 0.74,
+			size: 0.6 + Math.random() * 1.1,
+			phase: Math.random() * 40,
+		}));
 	}
 
 	destroy(): void {
-		this.renderer?.destroy();
-		this.renderer = null;
-		this.cpu = null;
-		this.host2d = null;
-		this.canvas = null;
-		this.time = 0;
+		this.ctx?.clearRect(0, 0, this.W, this.H);
+		this.ctx = null;
+		this.streaks = [];
+		this.stars = [];
 	}
 }

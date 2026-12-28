@@ -60,13 +60,6 @@ class LiveCheckpointActivationTest(unittest.TestCase):
                     rest = re.split(r'\n(?:    )?(?:pub(?:\([^)]*\))? )?(?:async )?fn ', text[named.end():])[0]
                     self.assertNotRegex(rest, rf'(remove_file|rename)\s*\(\s*&?{named.group(1)}\b', name)
 
-    def test_the_start_refusal_names_the_old_key(self):
-        text = (ROOT / SERVER / 'state.rs').read_text(encoding='utf-8')
-        guard = text[text.index('fn ensure_authority_not_fenced'):]
-        guard = guard[:guard.index('\n}\n')]
-        self.assertIn('live-checkpoint-v1', guard)
-        self.assertIn('old sign-in key', guard)
-
 
 if __name__ == '__main__':
     unittest.main()

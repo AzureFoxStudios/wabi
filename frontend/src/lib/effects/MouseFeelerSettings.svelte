@@ -1,3 +1,4 @@
+<!-- Pointer effects: a switch, then a pattern with its three main sliders, then everything else behind one row. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onMount } from 'svelte';
@@ -37,10 +38,12 @@
 
 	type NumericSetting = { [K in keyof FeelerSettings]: FeelerSettings[K] extends number ? K : never }[keyof FeelerSettings];
 	type Slider = { key: NumericSetting; label: string; min: number; max: number; step: number; unit: 'percent' | 'px' | 'ms' | 'scale'; description?: string };
-	const standardSliders: Slider[] = [
+	const mainSliders: Slider[] = [
 		{ key: 'intensity', label: $_('upf.glow'), min: 0, max: 0.15, step: 0.01, unit: 'percent' },
 		{ key: 'textureOpacity', label: $_('feeler.texture'), min: 0, max: 0.4, step: 0.02, unit: 'percent' },
-		{ key: 'radius', label: $_('wb.radius'), min: 80, max: 360, step: 10, unit: 'px' },
+		{ key: 'radius', label: $_('wb.radius'), min: 80, max: 360, step: 10, unit: 'px' }
+	];
+	const fineSliders: Slider[] = [
 		{ key: 'patternScale', label: $_('feeler.spacing'), min: 0.5, max: 2, step: 0.05, unit: 'scale', description: $_('feeler.spacing_desc') },
 		{ key: 'idleDelayMs', label: $_('feeler.idle_delay'), min: 30, max: 300, step: 10, unit: 'ms', description: $_('feeler.idle_delay_desc') },
 		{ key: 'fadeMs', label: $_('feeler.fade'), min: 150, max: 1200, step: 10, unit: 'ms' },
@@ -66,10 +69,11 @@
 	let importMessage = $state('');
 	let runtimeError = $state('');
 	let demoRunning = $state(false);
+	let fineTuning = $state(false);
 	let reducedMotion = $state(false);
 	let finePointer = $state(true);
-	let imageInput: HTMLInputElement;
-	let shaderInput: HTMLInputElement;
+	let imageInput = $state<HTMLInputElement>();
+	let shaderInput = $state<HTMLInputElement>();
 	let sampleArea = $state<HTMLDivElement>();
 	let mounted = false;
 	let libraryRequest = 0;
@@ -177,6 +181,12 @@
 		(isLocalShader && ['patternScale', 'trailStrength'].includes(key)) ||
 		(key === 'trailStrength' && settings.trailMs === 0);
 
+	/** Everything but the switch itself. */
+	function backToDefaults(): void {
+		runtimeError = '';
+		apply({ ...DEFAULT_FEELER_SETTINGS, enabled: settings.enabled });
+	}
+
 	function reshuffle(): void {
 		const random = crypto.getRandomValues(new Uint32Array(1))[0];
 		apply({ seed: random === settings.seed ? (random + 1) >>> 0 : random });
@@ -243,10 +253,10 @@
 <div class="w-srows feeler">
 	<div class="w-srow">
 		<div class="w-srow__text">
-			<p class="w-srow__label">{$_('feeler.label')}</p>
-			<p class="w-srow__hint">{$_('feeler.desc')}</p>
+			<p class="w-srow__label" id="feeler-enabled">{$_('feeler.heading')}</p>
+			<p class="w-srow__hint">{finePointer ? $_('feeler.desc') : $_('feeler.sample_pointer')}</p>
 		</div>
-		<div class="w-srow__control"><Switch label={$_('feeler.enable_label')} checked={settings.enabled} onchange={(enabled) => apply({ enabled })} /></div>
+		<div class="w-srow__control"><Switch labelledby="feeler-enabled" checked={settings.enabled} disabled={!finePointer && !settings.enabled} onchange={(enabled) => apply({ enabled })} /></div>
 	</div>
 
 	{#if settings.enabled}
@@ -265,50 +275,65 @@
 		{#if runtimeError}<p class="w-field-error note" role="alert"><Icon name="alert" size={14} />{runtimeError}</p>{/if}
 		{#if isLocalShader}<p class="note">{$_('feeler.shader_note')}</p>{/if}
 
-		{#each standardSliders as row (row.key)}{@render slider(row)}{/each}
-		{#if isConnectedWorldPattern(settings.pattern)}
-			{#each availableConnectedSliders as row (row.key)}{@render slider(row)}{/each}
-		{/if}
-		{#if isLittleWorldPattern(settings.pattern) || isConnectedWorldPattern(settings.pattern)}
-			<div class="w-srow settings-srow--sub">
-				<div class="w-srow__text">
-					<label class="w-srow__label" for="feeler-seed">{$_('feeler.seed_label')}</label>
-					<p class="w-srow__hint">{$_('feeler.seed_desc')}</p>
+		{#each mainSliders as row (row.key)}{@render slider(row)}{/each}
+		<button type="button" class="w-disclosure" aria-expanded={fineTuning} aria-controls={fineTuning ? 'feeler-fine' : undefined} onclick={() => (fineTuning = !fineTuning)}>
+			<Icon name="chevRight" size={16} />
+			{$_('feeler.fine_tune')}
+		</button>
+		{#if fineTuning}
+			<div class="w-disclosure__body settings-disclosure__body" id="feeler-fine">
+				{#each fineSliders as row (row.key)}{@render slider(row)}{/each}
+				{#if isConnectedWorldPattern(settings.pattern)}
+					{#each availableConnectedSliders as row (row.key)}{@render slider(row)}{/each}
+				{/if}
+				{#if isLittleWorldPattern(settings.pattern) || isConnectedWorldPattern(settings.pattern)}
+					<div class="w-srow settings-srow--sub">
+						<div class="w-srow__text">
+							<label class="w-srow__label" for="feeler-seed">{$_('feeler.seed_label')}</label>
+							<p class="w-srow__hint">{$_('feeler.seed_desc')}</p>
+						</div>
+						<div class="w-srow__control">
+							<input id="feeler-seed" class="w-field w-field--chrome seed" type="number" min="0" max="4294967295" step="1" value={settings.seed} onchange={(event) => apply({ seed: Number(event.currentTarget.value) })} />
+							<button type="button" class="w-btn w-btn--sm" onclick={reshuffle}>{$_('feeler.reshuffle')}</button>
+						</div>
+					</div>
+				{/if}
+				<div class="w-srow settings-srow--sub">
+					<div class="w-srow__text">
+						<p class="w-srow__label">{$_('feeler.your_effects')}</p>
+						<p class="w-srow__hint">{$_('feeler.your_effects_desc')}</p>
+						{#if importMessage}<p class="w-srow__hint" role="status">{importMessage}</p>{/if}
+					</div>
+					<div class="w-srow__control wrap">
+						<button type="button" class="w-btn w-btn--sm" disabled={importBusy} onclick={() => imageInput?.click()}>{$_('feeler.import_image')}</button>
+						<button type="button" class="w-btn w-btn--sm" disabled={importBusy} onclick={() => shaderInput?.click()}>{$_('feeler.import_shader')}</button>
+						<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={downloadPointerShaderTemplate}>{$_('feeler.shader_template')}</button>
+					</div>
+					<input bind:this={imageInput} hidden type="file" aria-label={$_('feeler.import_image_label')} accept=".png,.webp,.jpg,.jpeg,.gif,.svg,image/png,image/webp,image/jpeg,image/gif,image/svg+xml" onchange={(event) => void importEffect('image', event.currentTarget.files?.[0])} />
+					<input bind:this={shaderInput} hidden type="file" aria-label={$_('feeler.import_shader_label')} accept=".frag,.glsl,text/plain" onchange={(event) => void importEffect('shader', event.currentTarget.files?.[0])} />
 				</div>
-				<div class="w-srow__control">
-					<input id="feeler-seed" class="w-field w-field--chrome seed" type="number" min="0" max="4294967295" step="1" value={settings.seed} onchange={(event) => apply({ seed: Number(event.currentTarget.value) })} />
-					<button type="button" class="w-btn w-btn--sm" onclick={reshuffle}>{$_('feeler.reshuffle')}</button>
+				{#each localEffects as effect (effect.id)}
+					<div class="w-srow settings-srow--sub local">
+						<div class="w-srow__text">
+							<p class="w-srow__label">{effect.name}</p>
+							<p class="w-srow__hint">{effect.kind === 'image' ? $_('feeler.image_texture') : $_('feeler.pointer_shader')}</p>
+						</div>
+						<div class="w-srow__control">
+							<button type="button" class="w-btn w-btn--sm" disabled={importBusy} aria-label={$_('feeler.use_named', { values: { name: effect.name } })} aria-pressed={settings.pattern === 'local' && settings.customEffectId === effect.id} onclick={() => { runtimeError = ''; apply({ pattern: 'local', customEffectId: effect.id }); }}>{$_('feeler.use')}</button>
+							<button type="button" class="w-ibtn w-ibtn--sm" disabled={importBusy} aria-label={$_('feeler.remove_named', { values: { name: effect.name } })} title={$_('feeler.remove_named', { values: { name: effect.name } })} onclick={() => void removeEffect(effect)}><Icon name="trash" size={16} /></button>
+						</div>
+					</div>
+				{/each}
+				<div class="w-srow settings-srow--sub">
+					<div class="w-srow__text">
+						<p class="w-srow__label">{$_('feeler.defaults')}</p>
+						<p class="w-srow__hint">{$_('feeler.defaults_desc')}</p>
+					</div>
+					<div class="w-srow__control"><button type="button" class="w-btn w-btn--sm" onclick={backToDefaults}>{$_('theme_c.reset_to_default')}</button></div>
 				</div>
 			</div>
 		{/if}
 	{/if}
-
-	<div class="w-srow">
-		<div class="w-srow__text">
-			<p class="w-srow__label">{$_('feeler.your_effects')}</p>
-			<p class="w-srow__hint">{$_('feeler.your_effects_desc')}</p>
-			{#if importMessage}<p class="w-srow__hint" role="status">{importMessage}</p>{/if}
-		</div>
-		<div class="w-srow__control wrap">
-			<button type="button" class="w-btn w-btn--sm" disabled={importBusy} onclick={() => imageInput?.click()}>{$_('feeler.import_image')}</button>
-			<button type="button" class="w-btn w-btn--sm" disabled={importBusy} onclick={() => shaderInput?.click()}>{$_('feeler.import_shader')}</button>
-			<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={downloadPointerShaderTemplate}>{$_('feeler.shader_template')}</button>
-		</div>
-		<input bind:this={imageInput} hidden type="file" aria-label={$_('feeler.import_image_label')} accept=".png,.webp,.jpg,.jpeg,.gif,.svg,image/png,image/webp,image/jpeg,image/gif,image/svg+xml" onchange={(event) => void importEffect('image', event.currentTarget.files?.[0])} />
-		<input bind:this={shaderInput} hidden type="file" aria-label={$_('feeler.import_shader_label')} accept=".frag,.glsl,text/plain" onchange={(event) => void importEffect('shader', event.currentTarget.files?.[0])} />
-	</div>
-	{#each localEffects as effect (effect.id)}
-		<div class="w-srow settings-srow--sub local">
-			<div class="w-srow__text">
-				<p class="w-srow__label">{effect.name}</p>
-				<p class="w-srow__hint">{effect.kind === 'image' ? $_('feeler.image_texture') : $_('feeler.pointer_shader')}</p>
-			</div>
-			<div class="w-srow__control">
-				<button type="button" class="w-btn w-btn--sm" disabled={importBusy} aria-label={$_('feeler.use_named', { values: { name: effect.name } })} aria-pressed={settings.pattern === 'local' && settings.customEffectId === effect.id} onclick={() => { runtimeError = ''; apply({ pattern: 'local', customEffectId: effect.id }); }}>{$_('feeler.use')}</button>
-				<button type="button" class="w-ibtn w-ibtn--sm" disabled={importBusy} aria-label={$_('feeler.remove_named', { values: { name: effect.name } })} title={$_('feeler.remove_named', { values: { name: effect.name } })} onclick={() => void removeEffect(effect)}><Icon name="trash" size={16} /></button>
-			</div>
-		</div>
-	{/each}
 </div>
 
 <style>

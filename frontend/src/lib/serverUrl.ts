@@ -15,35 +15,27 @@ function isLocalHost(value: string): boolean {
 	return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1' || normalized === 'tauri.localhost';
 }
 
-function migrateLegacyLocalPort(urlValue: string): string {
-	const raw = (urlValue || '').trim();
-	if (!raw) return urlValue;
-
-	let parsed: URL | null = null;
+/**
+ * How to reach an address that was typed without http:// or https://. A name on the internet has a
+ * certificate. A bare IP address or a name of the own network cannot get one, and plain http is
+ * how a LAN server is meant to be used. Whoever types the scheme decides themselves.
+ */
+export function schemeFor(typed: string): 'http' | 'https' {
+	let host: string;
 	try {
-		parsed = new URL(raw);
+		host = new URL(`http://${typed}`).hostname;
 	} catch {
-		try {
-			parsed = new URL(`http://${raw}`);
-		} catch {
-			parsed = null;
-		}
+		return 'https';
 	}
-
-	if (!parsed) return urlValue;
-	if (isLocalHost(parsed.hostname) && parsed.port === '3200') {
-		parsed.port = '8080';
-	}
-
-	const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
-	return `${parsed.origin}${normalizedPath}`;
+	const isAddress = host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host);
+	return isAddress || !host.includes('.') || /\.(local|localhost|lan|internal|home\.arpa)$/.test(host) ? 'http' : 'https';
 }
 
 export function normalizeServerUrl(value: string): string | null {
 	const trimmed = value.trim();
 	if (!trimmed) return null;
 
-	const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+	const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `${schemeFor(trimmed)}://${trimmed}`;
 	try {
 		const parsed = new URL(withProtocol);
 		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
@@ -65,25 +57,12 @@ export function getConfiguredServerUrl(): string | null {
 				localStorage.removeItem(PERSISTED_URL_CACHED_AT_KEY);
 			} else {
 				const persisted = localStorage.getItem(PERSISTED_URL_KEY);
-				if (persisted) {
-					const migrated = migrateLegacyLocalPort(persisted);
-					if (migrated !== persisted) {
-						// This is a normalized endpoint, never an authentication credential.
-						localStorage.setItem(PERSISTED_URL_KEY, migrated);
-					}
-					return migrated;
-				}
+				if (persisted) return persisted;
 			}
 		}
 
 		const sessionValue = sessionStorage.getItem(SESSION_URL_KEY);
-		if (sessionValue) {
-			const migrated = migrateLegacyLocalPort(sessionValue);
-			if (migrated !== sessionValue) {
-				sessionStorage.setItem(SESSION_URL_KEY, migrated);
-			}
-			return migrated;
-		}
+		if (sessionValue) return sessionValue;
 	} catch {
 		// Storage is best effort; fallback to auto-resolved URL.
 	}
@@ -114,7 +93,7 @@ export function getConfiguredServerRememberPreference(): boolean {
 }
 
 export function setConfiguredServerUrl(value: string, remember: boolean): string {
-	const normalized = normalizeServerUrl(migrateLegacyLocalPort(value));
+	const normalized = normalizeServerUrl(value);
 	if (!normalized) {
 		throw new Error(`Enter a valid domain, for example ${brandConfig.domain} or https://staging.${brandConfig.domain}`);
 	}
@@ -192,7 +171,7 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 	}
 
 	// 1. Explicit env override (baked at build time)
-	const envUrl = migrateLegacyLocalPort(import.meta.env.VITE_SOCKET_URL || '');
+	const envUrl = normalizeServerUrl(import.meta.env.VITE_SOCKET_URL || '');
 	if (envUrl) {
 		// Safety guard: never let dev sessions accidentally point to production.
 		// Override can be bypassed only with explicit VITE_ALLOW_REMOTE_DEV=true.

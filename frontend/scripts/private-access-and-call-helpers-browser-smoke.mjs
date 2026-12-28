@@ -165,7 +165,7 @@ try {
 			};
 		}, 'a'.repeat(64)); // the owner's device
 		if (name === 'holder') await card.route('**/api/addons/tailcat/connect', (route) => route.fulfill({ json: { enabled: true, registered: false, address: null, pipePort: 1 } }));
-		await openSettings(card, 'Privacy & security');
+		await openSettings(card, 'Privacy & security', { part: 'This device' });
 		const section = card.locator('section.tailcat');
 		if (name === 'guest') {
 			await section.getByText('Private access is for registered members').waitFor();

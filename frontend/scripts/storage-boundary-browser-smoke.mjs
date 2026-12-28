@@ -1,9 +1,7 @@
 // Isolated headful UI + real IndexedDB, under the actual desktop CSP.
 // No live accounts, real native commands, or user databases are touched.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -12,13 +10,11 @@ import { resizeWindow } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
-// Its own dependency cache, with every package the harness imports bundled before the first
-// request. Found late, a package makes Vite re-bundle and reload mid-test, and the page's
-// modules are then answered with 504 (Outdated Optimize Dep).
-const cacheDir = mkdtempSync(join(tmpdir(), 'wabi-storage-boundary-vite-'));
+// No optimizeDeps here: the shared set-up bundles every package the app imports before the first
+// page load. A list of its own missed some, and on a cold start Vite then answered the page's
+// modules with 504 (Outdated Optimize Dep).
 const server = await createServer({
-  root, configFile: false, cacheDir, resolve: { alias: { $lib: root + 'src/lib' } },
-  optimizeDeps: { include: ['svelte', 'svelte/store', 'svelte-i18n'] },
+  root, configFile: false, resolve: { alias: { $lib: root + 'src/lib' } },
   server: { host: '127.0.0.1', port: 0, open: false, fs: { allow: [root] } },
   plugins: [svelte({ configFile: false }), {
     name: 'storage-boundary-browser', enforce: 'pre',
@@ -106,4 +102,4 @@ try {
         'no unregistered sidecar calls; 390px viewport fits'] }, null, 2));
     await context.close();
   }
-} finally { await browser?.close(); await server.close(); rmSync(cacheDir, { recursive: true, force: true }); }
+} finally { await browser?.close(); await server.close(); }

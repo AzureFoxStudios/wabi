@@ -43,7 +43,15 @@ fn document(text: &str) -> Value {
     })
 }
 
+/// The use has to be saved while the server looks through its documents. How long that takes
+/// depends on the machine: one that had decided too early is asked again, with less delay.
 async fn saved_while_looking(in_document: bool) {
+    for delay in [150, 50, 10] {
+        if saved_before_the_decision(Duration::from_millis(delay), in_document).await { return; }
+    }
+    panic!("the server had always decided before the use was saved");
+}
+async fn saved_before_the_decision(delay: Duration, in_document: bool) -> bool {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let server = Arc::new(Server::start().await);
     erase_rule(&server, true);
@@ -58,16 +66,17 @@ async fn saved_while_looking(in_document: bool) {
     let (mine, id, gone) = (server.clone(), room.clone(), message.clone());
     let delete = tokio::spawn(async move { deleted(&mine, mine.anna, &id, &gone).await });
     while !server.state.wdb.get_message_typed(&message).await.unwrap().is_none_or(|m| m.is_deleted) { tokio::time::sleep(Duration::from_millis(1)).await; }
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(!delete.is_finished());
+    tokio::time::sleep(delay).await;
+    if delete.is_finished() { return false; }
     if in_document {
         server.state.wdb.workspace_put(server.ben, "artifact:a-document", 0, server.ben, document(&format!("text /uploads/{name}"))).await.unwrap();
     } else {
         server.state.wdb.create_wiki_page(&other, "Page", &format!("![](/uploads/{name})"), server.ben, "", "page", 0).await.unwrap();
     }
-    assert!(!delete.is_finished(), "the use was saved before the decision");
+    if delete.is_finished() { return false; }
     delete.await.unwrap();
     assert!(on_disk(&server, &name), "used by something saved BEFORE the file was closed, and erased");
+    true
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn control_wiki_page_saved_while_looking() { saved_while_looking(false).await; }

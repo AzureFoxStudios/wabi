@@ -33,5 +33,13 @@ rust-version = "1.88"
 [profile.dev]
 incremental = false
 
+# Checking a password is slow on purpose: a quarter of a second as the server runs it, but
+# seconds without optimisation. Tests and development servers do it all the time.
+[profile.dev.package]
+bcrypt.opt-level = 3
+blowfish.opt-level = 3
+argon2.opt-level = 3
+blake2.opt-level = 3
+
 [profile.test]
 incremental = false

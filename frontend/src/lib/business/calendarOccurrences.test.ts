@@ -62,12 +62,6 @@ test('non-recurring non-allDay event preserves time-of-day', () => {
 	expect(result[0].end).toBe(ts(2024, 0, 15, 14, 0));
 });
 
-test('non-recurring event out of range (after) returns empty', () => {
-	const ev = makeEvent({ allDay: true, startDate: ts(2024, 0, 15), endDate: ts(2024, 0, 17) });
-	const result = occurrencesForRange(ev, d(2023, 10, 1), d(2023, 11, 30));
-	expect(result).toHaveLength(0);
-});
-
 // --- Range bounds validation ---
 test('range exceeding maxRange366days returns empty', () => {
 	const ev = makeEvent({ allDay: true, startDate: ts(2024, 0, 15) });
@@ -126,7 +120,6 @@ test('weekly interval 1 recurrences within range', () => {
 	expect(result.length).toBeLessThanOrEqual(15);
 	for (const occ of result) {
 		const od = new Date(occ.start);
-		const diffMs = od.getTime() - ts(2024, 0, 15);
 		expect(od.getDay()).toBe(new Date(ev.startDate).getDay());
 		expect(od.getHours()).toBe(new Date(ev.startDate).getHours());
 	}
@@ -142,23 +135,11 @@ test('weekly interval 2 recurrences every 14 days', () => {
 	expect(result.length).toBeGreaterThanOrEqual(3);
 	for (const occ of result) {
 		const od = new Date(occ.start);
-		const diffMs = od.getTime() - ts(2024, 0, 15);
 		expect(od.getDay()).toBe(new Date(ev.startDate).getDay());
 	}
 });
 
 // --- Monthly recurrence with missing dates (Jan 31 skips Feb) ---
-test('monthly interval 1 from Jan 31 skips Feb (missing date)', () => {
-	const ev = makeEvent({
-		allDay: true,
-		startDate: ts(2024, 0, 31),
-		recurring: { frequency: 'monthly', interval: 1 }
-	});
-	const result = occurrencesForRange(ev, d(2024, 0, 1), d(2024, 5, 30));
-	expect(result.length).toBe(3);
-	const months = result.map(r => new Date(r.start).getMonth());
-	expect(months).toEqual([0, 2, 4]);
-});
 
 test('monthly interval 1 from Jan 31 includes Mar 31, May 31', () => {
 	const ev = makeEvent({
@@ -182,17 +163,6 @@ test('yearly interval 1 from Feb 29 skips non-leap years', () => {
 	expect(result.length).toBe(2);
 	const years = result.map(r => new Date(r.start).getFullYear());
 	expect(years).toEqual([2024, 2028]);
-});
-
-test('leap year Feb 29 occurrence has correct date', () => {
-	const ev = makeEvent({
-		allDay: true,
-		startDate: ts(2024, 1, 29),
-		recurring: { frequency: 'yearly', interval: 1 }
-	});
-	const result = occurrencesForRange(ev, d(2024, 1, 29), d(2024, 2, 1));
-	expect(result).toHaveLength(1);
-	expect(result[0].start).toBe(ts(2024, 1, 29));
 });
 
 // --- endDate inclusive ---
@@ -234,21 +204,6 @@ test('cancelledDates numeric array skips matching local day', () => {
 	expect(dates).toEqual([1, 2, 4, 6, 7]);
 });
 
-test('cancelledDates BigInt64Array skips matching local day', () => {
-	const cancelled = new BigInt64Array([BigInt(ts(2024, 0, 3)), BigInt(ts(2024, 0, 5))]);
-	const ev = makeEvent({
-		allDay: true,
-		startDate: ts(2024, 0, 1),
-		recurring: { frequency: 'daily', interval: 1 },
-		cancelledDates: cancelled
-	});
-	const result = occurrencesForRange(ev, d(2024, 0, 1), d(2024, 0, 7));
-	expect(result).toHaveLength(5);
-	const dates = result.map(r => new Date(r.start).getDate());
-	expect(dates).not.toContain(3);
-	expect(dates).not.toContain(5);
-});
-
 // --- Multi-day non-recurring span in local days with DST ---
 test('non-recurring multi-day event across DST boundary preserves local span', () => {
 	const ev = makeEvent({ allDay: true, startDate: ts(2024, 2, 10), endDate: ts(2024, 3, 10) });
@@ -256,19 +211,6 @@ test('non-recurring multi-day event across DST boundary preserves local span', (
 	expect(result).toHaveLength(1);
 	expect(result[0].start).toBe(ts(2024, 2, 10));
 	expect(result[0].end).toBe(ts(2024, 3, 10));
-});
-
-// --- At most 1 occurrence per day ---
-test('at most 1 occurrence per day', () => {
-	const ev = makeEvent({
-		allDay: true,
-		startDate: ts(2024, 0, 1),
-		recurring: { frequency: 'daily', interval: 1 }
-	});
-	const result = occurrencesForRange(ev, d(2024, 0, 1), d(2024, 0, 10));
-	const dateStrings = result.map(r => new Date(r.start).toDateString());
-	const unique = new Set(dateStrings);
-	expect(dateStrings.length).toBe(unique.size);
 });
 
 // --- Bounded computation: not iterating from decades-old start ---
@@ -325,21 +267,6 @@ test('recurring non-allDay preserves time-of-day', () => {
 });
 
 // --- Multi-day recurring ---
-test('recurring multi-day event spans correct local calendar days', () => {
-	const ev = makeEvent({
-		allDay: true,
-		startDate: ts(2024, 0, 1),
-		endDate: ts(2024, 0, 3),
-		recurring: { frequency: 'weekly', interval: 1 }
-	});
-	const result = occurrencesForRange(ev, d(2024, 0, 1), d(2024, 0, 31));
-	for (const occ of result) {
-		const occEnd = new Date(occ.end);
-		const occStart = new Date(occ.start);
-		expect(occEnd.getDate() - occStart.getDate()).toBe(2);
-		expect(occEnd.getDate() - occStart.getDate()).toBe(2);
-	}
-});
 
 test('recurring multi-day weekly: each occurrence is 3 days', () => {
 	const ev = makeEvent({

@@ -1,5 +1,8 @@
 import type { Emoji, User } from '$lib/socket';
+import { stickerByName } from '$lib/stickers/catalog';
+import { builtInEmojiUrl } from '$lib/builtInEmoji';
 import { standardEmoji } from '$lib/emojiShortcodes';
+import { previewUnicodeEmojiConversion } from '$lib/unicodeEmojis';
 
 export interface ProcessedText {
 	text: string;
@@ -24,11 +27,8 @@ export function processOutgoingText(
 	if (options.writeUpperCaseEnabled) {
 		processed = processed.charAt(0).toUpperCase() + processed.slice(1);
 	}
-	if (options.unicodeEmojisEnabled && options.emojis) {
-		for (const emoji of options.emojis) {
-			const pattern = new RegExp(`:${emoji.name}:`, 'g');
-			processed = processed.replace(pattern, ((emoji as { unicode?: string }).unicode) || `:${emoji.name}:`);
-		}
+	if (options.unicodeEmojisEnabled && processed.includes(':')) {
+		processed = previewUnicodeEmojiConversion(processed, options.emojis).convertedText;
 	}
 	return { text: processed, blocked: false };
 }
@@ -50,11 +50,8 @@ export function processAttachmentCaption(
 	if (options.writeUpperCaseEnabled) {
 		caption = caption.charAt(0).toUpperCase() + caption.slice(1);
 	}
-	if (options.unicodeEmojisEnabled && options.emojis) {
-		for (const emoji of options.emojis) {
-			const pattern = new RegExp(`:${emoji.name}:`, 'g');
-			caption = caption.replace(pattern, ((emoji as { unicode?: string }).unicode) || `:${emoji.name}:`);
-		}
+	if (options.unicodeEmojisEnabled && caption.includes(':')) {
+		caption = previewUnicodeEmojiConversion(caption, options.emojis).convertedText;
 	}
 	return caption;
 }
@@ -78,14 +75,20 @@ export function detectMessageKind(
 	emojis: Emoji[]
 ): { type: 'text' } | { type: 'emoji'; emojiUrl?: string; emojiName?: string } {
 	const trimmed = text.trim();
-	const emojiMatch = trimmed.match(/^:(\w+):$/);
-	if (emojiMatch) {
-		const name = emojiMatch[1];
-		// A standard name is text, also when a sticker is called the same. An emoji goes before a sticker.
-		const named = standardEmoji(name) ? [] : emojis.filter((e) => e.name === name);
-		const emoji = named.find((e) => (e.type || 'emoji') === 'emoji') ?? named[0];
-		if (emoji) {
-			return { type: 'emoji', emojiUrl: emoji.url, emojiName: emoji.name };
+	const match = /^:(sticker\/(?:custom\/)?)?([\w+-]+):$/.exec(trimmed);
+	const explicit = Boolean(match?.[1]);
+	const name = match?.[2];
+	if (name && match?.[1] === 'sticker/custom/') {
+		const item = emojis.find(e => e.name === name && e.type === 'sticker' && (e.isCustom || e.source === 'custom'));
+		return item ? { type: 'emoji', emojiUrl: item.url, emojiName: item.name } : { type: 'text' };
+	}
+	if (name && (explicit || !standardEmoji(name))) {
+		const legacy = name.startsWith('twemoji_') ? builtInEmojiUrl(name) : null;
+		const item = (explicit ? stickerByName(name) : undefined)
+			?? emojis.find(e => e.name === name && e.type === 'sticker') ?? stickerByName(name)
+			?? (legacy ? { name, url: legacy } : undefined);
+		if (item && (explicit || !emojis.some(e => e.name === name && e.type !== 'sticker'))) {
+			return { type: 'emoji', emojiUrl: item.url, emojiName: item.name };
 		}
 	}
 	return { type: 'text' };

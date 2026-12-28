@@ -368,6 +368,35 @@ export async function setPushChannelPrefs(enabled: string[]): Promise<boolean> {
 }
 
 /**
+ * Switch these channels and leave every other one as the server has it, so that a second screen or
+ * the person's own AI is never overruled. Answers what is on afterwards, `null` when it was not saved.
+ */
+export async function changePushChannelPrefs(on: string[], off: string[]): Promise<string[] | null> {
+	const token = getAuthToken();
+	if (!token) return null;
+	try {
+		const res = await fetch(`${getApiBase()}/api/push/channels/change`, {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+			body: JSON.stringify({ on, off })
+		});
+		if (res.status === 404 || res.status === 405) {
+			// An older server takes the whole list only.
+			const now = await getPushChannelPrefs();
+			if (!now) return null;
+			const next = [...new Set([...now, ...on])].filter((id) => !off.includes(id));
+			return (await setPushChannelPrefs(next)) ? next : null;
+		}
+		if (!res.ok) return null;
+		const data = await res.json();
+		return Array.isArray(data?.enabled) ? data.enabled.filter((value: unknown): value is string => typeof value === 'string') : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Auto-subscribe to push after login. Best-effort: if the user hasn't granted
  * notification permission yet, or the browser doesn't support push, this is a
  * no-op. The settings tab can retry later.

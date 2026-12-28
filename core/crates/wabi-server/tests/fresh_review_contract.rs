@@ -14,7 +14,7 @@ use private_chat_server::{Server, Socket};
 
 fn user(id: u64) -> String { format!("user-{id}") }
 
-/// Several tests here ask what rings for somebody, which another test must not have rung.
+/// For every test here: several ask what rings for somebody, which another test must neither ring nor end.
 async fn apart() -> Server { Server::start_apart(10).await }
 
 async fn delete(client: &mut Socket, dm: &str) {
@@ -462,7 +462,7 @@ async fn a_device_that_connects_hears_which_group_call_still_rings() {
 /// Without a name, from an older app, it is for whatever rings.
 #[tokio::test]
 async fn a_no_is_for_the_ring_it_names() {
-    let s = Server::start().await;
+    let s = apart().await;
     let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
     let (mut ben, mut anna) = (s.socket(s.ben).await, s.socket(s.anna).await);
     for (ring, cancel, no, heard) in [
@@ -497,7 +497,7 @@ async fn a_no_is_for_the_ring_it_names() {
 /// one is there. The call goes on without it, so it rings on.
 #[tokio::test]
 async fn a_group_call_rings_on_for_the_only_device_when_it_comes_back() {
-    let s = Server::start().await;
+    let s = apart().await;
     let group = room(&s, "Trip", ChannelKind::GroupDm, &[s.ben, s.anna, s.outsider]).await;
     let mut ben = s.socket(s.ben).await;
     let word = json!({"channelId": group, "callerId": user(s.ben), "requestId": "a"});

@@ -8,6 +8,7 @@ mod member_ai_world;
 use axum::http::Method;
 use member_ai_world::*;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use wabi_server::member_ai::{KEEPER_CANNOT_WRITE, KEEPER_NOT_HERE};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
@@ -144,6 +145,35 @@ async fn keeper_ban_switches_off_the_ai() {
     assert_eq!(both().await, (200, 200));
     w.state.wdb.delete_user(w.hana).await.unwrap();
     assert_eq!(both().await, (401, 200));
+}
+
+/// Staff pick only the server's own AIs for an Announcement channel: through a member's
+/// AI its keeper would write there. Not even a list changed by hand lets one post.
+#[tokio::test]
+async fn a_members_own_ai_is_never_picked_for_announcements() {
+    let w = world().await;
+    let news = w.room("News", ChannelKind::Announcement, &[w.owner, w.hana]).await;
+    let (hers, plain) = (ai_of(&w, w.hana, "robin", &[&news]).await, w.bot("helper", &[&news]).await);
+    let path = format!("/server-center/announcement-ais/{news}");
+    let owner = w.person(w.owner);
+    let (status, list) = w.call(Method::GET, &path, &owner, Value::Null).await;
+    assert_eq!((status, &list["ais"]), (200, &json!([{"id": plain.id, "name": "helper", "allowed": false}])), "{list}");
+    assert_eq!(w.call(Method::PUT, &path, &owner, json!({"add": [hers.id]})).await.0, 400);
+    assert_eq!(w.call(Method::PUT, &path, &owner, json!({"add": [plain.id]})).await.0, 200);
+    let post = async |bot: &Bot| w.call(Method::POST, "/bot/send-message", &bot.key, json!({"channel_id": news, "content": "News"})).await;
+    assert_eq!(post(&plain).await.0, 200);
+
+    let file = std::path::Path::new(&w.state.config.data_dir).join("server_center.json");
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    // As the server writes it for the AI that may be picked.
+    let fingerprint = |bot: &Bot| Sha256::digest(bot.key.strip_prefix("Bot ").unwrap()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    assert_eq!(stored["announcementAis"][&news], json!([{"botUserId": plain.id, "key": fingerprint(&plain)}]));
+    let key = fingerprint(&hers);
+    stored["announcementAis"][&news].as_array_mut().unwrap().push(json!({"botUserId": hers.id, "key": key}));
+    std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let (status, why) = post(&hers).await;
+    assert!(status == 403 && why.to_string().contains("announcement"), "{why}");
+    assert_eq!(post(&plain).await.0, 200, "the file is read as it is now");
 }
 
 /// Everything another AI obeys, the AI of the owner themselves obeys too.

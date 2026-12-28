@@ -9,6 +9,7 @@ import { parseApiJson } from '$lib/api/utils';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { getAuthToken } from '$lib/authSession';
 import { isEndpointUnsupported, markEndpointUnsupported } from '$lib/optionalEndpoints';
+import { capabilityToPluginRecord, type AddonCapabilityRecord, type PluginApiRecord } from '$lib/addonCapability';
 
 export type AddonRuntimeSide = 'frontend' | 'backend';
 
@@ -28,52 +29,6 @@ export interface DetectedAddon {
 	runtimeEnv: string | null;
 	/** True when the owner can flip this add-on from the app. */
 	runtimeSwitch: boolean;
-}
-
-/** Compatibility record — same shape as $lib/addonInventory.PluginApiRecord */
-export interface PluginApiRecord {
-	id?: string;
-	name?: string;
-	version?: string;
-	description?: string;
-	enabled?: boolean;
-	compiled?: boolean;
-	cargoFeature?: string | null;
-	runtimeEnv?: string | null;
-	runtimeSwitch?: boolean;
-	signerKeyId?: string | null;
-	frontendEntry?: string | null;
-	backendEntry?: string | null;
-	hasFrontend?: boolean;
-	hasBackend?: boolean;
-	frontendExtensions?: {
-		workspacePanels?: any[];
-		mobileTabs?: any[];
-		settingsPages?: any[];
-		channelTypes?: string[];
-	};
-	workspacePanels?: any[];
-	permissions?: string[];
-}
-
-interface AddonCapabilityRecord {
-	id: string;
-	name: string;
-	version: string;
-	description?: string;
-	enabled?: boolean;
-	backendRuntime?: string;
-	cargoFeature?: string | null;
-	permissions?: string[];
-	frontend?: {
-		bundled?: boolean;
-		contributions?: {
-			channelTypes?: string[];
-			workspacePanels?: unknown[];
-			settingsPages?: unknown[];
-			mobileTabs?: unknown[];
-		};
-	};
 }
 
 function toAddonNameFromComponentFile(fileName: string): string {
@@ -134,31 +89,6 @@ export function mergeFrontendAddonLists(
 	return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function capabilityToPluginRecord(cap: AddonCapabilityRecord): PluginApiRecord {
-	const contrib = cap.frontend?.contributions;
-	const bundled = Boolean(cap.frontend?.bundled);
-	const hasBackend = Boolean(cap.backendRuntime);
-	return {
-		id: cap.id,
-		name: cap.name,
-		version: cap.version,
-		description: cap.description,
-		enabled: cap.enabled !== false,
-		hasFrontend: bundled,
-		hasBackend,
-		frontendEntry: bundled ? `bundled:${cap.id}` : null,
-		backendEntry: hasBackend ? `rust:${cap.backendRuntime || 'rust'}` : null,
-		permissions: cap.permissions || [],
-		frontendExtensions: {
-			workspacePanels: (contrib?.workspacePanels as any[]) || [],
-			mobileTabs: (contrib?.mobileTabs as any[]) || [],
-			settingsPages: (contrib?.settingsPages as any[]) || [],
-			channelTypes: contrib?.channelTypes || []
-		},
-		workspacePanels: (contrib?.workspacePanels as any[]) || []
-	};
-}
-
 /**
  * Fetch enabled addons from GET /api/addons.
  * Signature kept for AddonSettingsTab (serverUrl, token).
@@ -207,10 +137,14 @@ export async function fetchPluginInventory(
 	}
 }
 
-/** Frontend-side addons: bundled frontend entry present. */
+const hasServerSide = (plugin: PluginApiRecord) => Boolean(plugin.hasBackend || plugin.backendEntry || plugin.enabled);
+/** Off, and nobody can switch it on: not something this server includes. */
+const isThere = (plugin: PluginApiRecord) => plugin.enabled !== false || plugin.runtimeSwitch === true;
+
+/** Add-ons that only live in the app. One with a server side is in `pluginBackendAddons`, and gets one row, not two. */
 export function pluginFrontendAddons(plugins: PluginApiRecord[]): DetectedAddon[] {
 	return plugins
-		.filter((plugin) => Boolean(plugin.hasFrontend || plugin.frontendEntry))
+		.filter((plugin) => Boolean(plugin.hasFrontend || plugin.frontendEntry) && !hasServerSide(plugin) && isThere(plugin))
 		.map((plugin) => ({
 			id: String(plugin.id || 'unknown'),
 			name: String(plugin.name || plugin.id || 'Unknown Plugin'),
@@ -265,7 +199,7 @@ export async function switchAddon(
  */
 export function pluginBackendAddons(plugins: PluginApiRecord[]): DetectedAddon[] {
 	return plugins
-		.filter((plugin) => Boolean(plugin.hasBackend || plugin.backendEntry || plugin.enabled))
+		.filter((plugin) => hasServerSide(plugin) && isThere(plugin))
 		.map((plugin) => ({
 			id: String(plugin.id || 'unknown'),
 			name: String(plugin.name || plugin.id || 'Unknown Plugin'),

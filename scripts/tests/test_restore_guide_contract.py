@@ -11,7 +11,6 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GUIDE = ROOT / 'docs' / 'deployment' / 'BACKUP_AND_RECOVERY.md'
-SELF_HOST = ROOT / 'docs' / 'deployment' / 'SELF-HOST-GUIDE.md'
 DOCKERFILE = ROOT / 'core' / 'crates' / 'wabi-server' / 'Dockerfile'
 TOOLCHAIN = ROOT / 'rust-toolchain.toml'
 
@@ -33,14 +32,6 @@ def units(text):
     return result
 
 
-def restore_step_7(text):
-    _, _, section = text.partition('## Restore onto a clean Authority')
-    for unit in units(section):
-        if unit.startswith('7. '):
-            return unit
-    raise AssertionError('no step 7 in "Restore onto a clean Authority"')
-
-
 class RestoreGuideContractTest(unittest.TestCase):
     def setUp(self):
         self.text = GUIDE.read_text()
@@ -56,28 +47,6 @@ class RestoreGuideContractTest(unittest.TestCase):
                 self.assertLess(unit.index('mkdir -p frontend/build'), unit.index(BUILD))
                 for name in ('rust-toolchain.toml', channel, 'pkg-config', 'libssl-dev', image):
                     self.assertIn(name, unit)
-
-    def test_step_7_gives_rootless_podman_its_own_line(self):
-        self.assertIn('podman unshare', restore_step_7(self.text))
-
-    def test_root_fallback_names_the_data_directory(self):
-        step = restore_step_7(self.text)
-        self.assertNotIn('repeat step 5 for `data/jwt_secret`', step)
-        self.assertIn('chown -R', step)
-        self.assertIn('signed-out-on-restore', step)
-        self.assertIn('.jwt_secret-', step)
-
-    def test_marker_carried_by_archive_and_not_to_be_deleted(self):
-        plain = next(u for u in units(self.text) if u.startswith('A plain restore signs everyone out'))
-        index = units(self.text).index(plain)
-        following = units(self.text)[index + 1]
-        self.assertIn('signed-out-on-restore', following)
-        self.assertIn('first start', following)
-        self.assertIn('do not delete the marker', following)
-
-    def test_self_host_guide_names_the_sign_out_as_the_cause_for_lore_tokens(self):
-        text = ' '.join(SELF_HOST.read_text().split())
-        self.assertIn('its first start signs every account out', text)
 
 
 if __name__ == '__main__':

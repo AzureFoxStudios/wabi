@@ -299,7 +299,7 @@ async fn a_member_presses_allow_and_the_app_works_as_the_bot() {
     let access = tokens["access_token"].as_str().unwrap();
     let (_, hello) = w.rpc(&id, access, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
     assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.1["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.1["result"]["tools"].as_array().unwrap().len(), 25);
 
     let card = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
     let (task, bot) = (card["taskId"].as_str().unwrap(), card["createdByUserId"].as_u64());
@@ -313,12 +313,58 @@ async fn a_member_presses_allow_and_the_app_works_as_the_bot() {
     let (_, stale) = w.rpc(&id, access, "tools/call", json!({"name": "update_card", "arguments": {"taskId": task, "expectedRevision": 1, "title": "x"}})).await;
     assert_eq!(stale["result"]["isError"], true);
 
+    // Where others left it: what can start, what waits, what is agreed and what is only an idea.
+    let first = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Dig"})).await;
+    let second = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant"})).await;
+    let waits = w.tool(&id, access, "wait_on_card", json!({"taskId": second["taskId"], "expectedRevision": second["revision"], "waitsOnTaskId": first["taskId"]})).await;
+    assert_eq!(waits["stillWaitingOn"], json!([first["taskId"]]));
+    let next = w.tool(&id, access, "next_cards", json!({})).await;
+    assert_eq!((&next["total"], &next["items"][0]["title"], &next["items"][0]["waitedForBy"], &next["heldUp"]["waitForOtherCards"]), (&json!(1), &json!("Dig"), &json!([second["taskId"]]), &json!(1)));
+    let (_, early) = w.rpc(&id, access, "tools/call", json!({"name": "claim_card", "arguments": {"taskId": second["taskId"], "expectedRevision": waits["revision"]}})).await;
+    assert!(early["result"]["isError"] == true && early.to_string().contains("waits for others"), "{early}");
+    let idea = w.tool(&id, access, "suggest_decision", json!({"operationId": uuid::Uuid::new_v4().to_string(), "question": "Which soil?", "answer": "Clay ".repeat(100), "reason": "It is here"})).await;
+    assert_eq!((&idea["state"], &idea["suggestedByAi"]), (&json!("suggested"), &json!(true)));
+    let (_, own) = w.rpc(&id, access, "tools/call", json!({"name": "suggest_decision", "arguments": {"operationId": uuid::Uuid::new_v4().to_string(), "question": "Q", "answer": "A", "approve": true}})).await;
+    assert_eq!(own["result"]["isError"], true, "there is no way to ask for approval");
+    assert_eq!(w.tool(&id, access, "list_decisions", json!({})).await["items"][0]["holds"], false);
+    assert_eq!(w.tool(&id, access, "list_decisions", json!({"state": "approved"})).await["total"], 0);
+    // Work with evidence goes before people. What was not checked is said, and it cannot approve itself.
+    let brought = w.tool(&id, access, "ask_for_review", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Bed plan", "kind": "artwork", "beforeLink": "https://example.org/old.png", "afterLink": "https://example.org/new.png", "lorePath": "plans/bed.txt", "loreRevision": "r2", "startLine": 3, "endLine": 8, "checksPassed": "Measured\n\nCounted", "checksNotRun": "In the rain", "taskId": second["taskId"]})).await;
+    assert_eq!((&brought["state"], &brought["askedByAi"], brought["items"].as_array().unwrap().len()), (&json!("open"), &json!(true), 3), "{brought}");
+    assert_eq!((&brought["items"][2]["lore"]["startLine"], &brought["checks"][2]["result"]), (&json!(3), &json!("not_run")));
+    let judge = |verdict: &str| json!({"name": "comment_on_review", "arguments": {"reviewId": brought["reviewId"], "expectedRevision": 1, "verdict": verdict, "note": "Good"}});
+    let (_, own) = w.rpc(&id, access, "tools/call", judge("approve")).await;
+    assert!(own["result"]["isError"] == true && own.to_string().contains("itself"), "{own}");
+    let again = w.tool(&id, access, "ask_for_review", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Bed plan", "kind": "artwork", "link": "https://example.org/newer.png", "reviewId": brought["reviewId"], "expectedRevision": 1})).await;
+    assert_eq!((&again["round"], &again["revision"], &again["checks"]), (&json!(2), &json!(2), &json!([])));
+    assert_eq!(w.tool(&id, access, "list_reviews", json!({"state": "open"})).await["total"], 1);
+    assert_eq!(w.tool(&id, access, "list_reviews", json!({"state": "approved"})).await["total"], 0);
+    let caught = w.tool(&id, access, "catch_up", json!({"sinceMicros": 0})).await;
+    assert_eq!(caught["reviews"]["items"][0]["title"], "Bed plan");
+    assert_eq!((&caught["suggestions"]["total"], &caught["blocked"]["total"], caught.get("threads")), (&json!(1), &json!(1), None), "a Project's connection has no forum");
+    assert!(caught["suggestions"]["items"][0]["answer"].as_str().unwrap().len() <= 300);
+
     let page = w.tool(&id, access, "create_wiki", json!({"title": "Soil", "body": "Clay"})).await;
     let edited = w.tool(&id, access, "update_wiki", json!({"pageId": page["pageId"], "expectedUpdatedAtMicros": page["updatedAtMicros"], "body": "Clay and sand"})).await;
     assert_eq!(edited["title"], "Soil");
     assert_eq!(w.tool(&id, access, "read_wiki", json!({"pageId": page["pageId"]})).await["body"], "Clay and sand");
+    let matches = w.tool(&id, access, "list_wiki", json!({"query":"SAND soil"})).await;
+    assert_eq!(matches["items"][0]["excerpt"], "Clay and sand");
+    assert_eq!(matches["items"][0]["pageId"], page["pageId"]);
+    assert!(matches["items"][0].get("body").is_none());
+    let history = w.tool(&id, access, "read_wiki", json!({"pageId": page["pageId"], "view":"history"})).await;
+    assert_eq!(history["items"][0]["replacedByUserId"], made_by);
+    let before = w.tool(&id, access, "read_wiki", json!({"pageId":page["pageId"],"revisionId":history["items"][0]["revisionId"]})).await;
+    assert_eq!(before["body"], "Clay");
+    assert!(before.get("updatedAtMicros").is_none());
+    let links = w.tool(&id, access, "read_wiki", json!({"pageId":page["pageId"],"view":"sources"})).await;
+    assert_eq!(links["total"], 0);
     let brief = w.tool(&id, access, "project_brief", json!({})).await;
     assert_eq!((&brief["project"], &brief["wiki"]["total"]), (&json!("Garden club"), &json!(1)));
+    let child = w.tool(&id, access, "create_wiki", json!({"title":"Sand", "body":"Grit", "parentPageId":page["pageId"]})).await;
+    let moved = w.tool(&id, access, "update_wiki", json!({"pageId": child["pageId"], "expectedUpdatedAtMicros":child["updatedAtMicros"], "parentPageId":""})).await;
+    let after = w.tool(&id, access, "read_wiki", json!({"pageId":moved["pageId"]})).await;
+    assert_eq!((&after["body"], &after["parentPageId"]), (&json!("Grit"), &json!("")));
     for (name, args) in [("project_brief", json!({"x": 1})), ("read_card", json!({"taskId": "../x"})), ("nope", json!({}))] {
         assert_eq!(w.rpc(&id, access, "tools/call", json!({"name": name, "arguments": args})).await.1["result"]["isError"], true, "{name}");
     }
@@ -465,6 +511,21 @@ fn every_tool(card: &Value, page: &Value) -> Vec<(&'static str, Value)> {
         ("read_wiki", json!({"pageId": page["pageId"]})),
         ("update_wiki", json!({"pageId": page["pageId"], "expectedUpdatedAtMicros": page["updatedAtMicros"], "title": "Mine now"})),
         ("create_wiki", json!({"title": "Peas", "body": "Sow in April"})),
+        ("catch_up", json!({"sinceMicros": 0})),
+        ("next_cards", json!({})),
+        ("list_decisions", json!({})),
+        ("suggest_decision", json!({"operationId": uuid::Uuid::new_v4().to_string(), "question": "Which soil?", "answer": "Clay"})),
+        ("list_reviews", json!({})),
+        ("ask_for_review", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Bed plan", "kind": "artwork"})),
+        ("comment_on_review", json!({"reviewId": "review_none", "expectedRevision": 1, "verdict": "comment", "note": "Good"})),
+        ("workroom", json!({})),
+        ("search", json!({"query": "beans"})),
+        ("list_automations", json!({})),
+        ("suggest_automation", json!({"operationId": uuid::Uuid::new_v4().to_string(), "name": "Water", "when": "schedule", "weekdays": "mon,Thu", "minuteOfDay": 480, "utcOffsetMinutes": 420, "cardTitle": "Water the beans"})),
+        ("check_in", json!({"state": "working", "taskId": card["taskId"], "note": "Sowing"})),
+        ("hand_over", json!({"operationId": uuid::Uuid::new_v4().to_string(), "taskId": card["taskId"], "left": "Water it"})),
+        ("answer_handover", json!({"handoverId": "handover_none", "expectedRevision": 1, "answer": "accept"})),
+        ("wait_on_card", json!({"taskId": card["taskId"], "expectedRevision": card["revision"], "waitsOnTaskId": card["taskId"]})),
     ]
 }
 
@@ -715,6 +776,8 @@ struct Rooms {
     forum: String,
     card: Value,
     page: Value,
+    review: Value,
+    offer: Value,
     thread: Value,
     called: String,
 }
@@ -732,17 +795,28 @@ async fn rooms() -> Rooms {
     let here = &w.project;
     let card = w.tool(&id, &access, "create_card", json!({"roomId": here, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
     let page = w.tool(&id, &access, "create_wiki", json!({"roomId": here, "title": "Secret beans", "body": "Sow in May"})).await;
+    let review = w.tool(&id, &access, "ask_for_review", json!({"roomId": here, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Bean plan", "kind": "document"})).await;
+    let owner = token(&w.state, w.owner, false, false);
+    let (_, spare) = w.json(Method::POST, &format!("/api/projects/{here}/tasks"), &owner, json!({"operationId": uuid::Uuid::new_v4(), "title": "Weed", "status": "todo", "priority": "low"})).await;
+    let (status, offer) = w.json(Method::POST, &format!("/api/projects/{here}/handovers"), &owner, json!({"operationId": uuid::Uuid::new_v4(), "taskId": spare["taskId"], "left": "All of it"})).await;
+    assert_eq!(status, StatusCode::OK, "{offer}");
     let thread = w.tool(&id, &access, "create_thread", json!({"roomId": forum, "title": "Bean soup", "body": "Soak overnight"})).await;
     let called = w.say(&chat, w.member, "@codex what is for dinner?").await;
-    Rooms { w, id, bot, access, refresh, client, chat, forum, card, page, thread, called }
+    Rooms { w, id, bot, access, refresh, client, chat, forum, card, page, review, offer, thread, called }
 }
 
 impl Rooms {
     /// One valid call of every tool that takes a room, each in a room it works in.
     fn calls(&self) -> Vec<(&'static str, Value)> {
         let mut calls = every_tool(&self.card, &self.page);
-        for (_, args) in &mut calls {
+        for (name, args) in &mut calls {
             args["roomId"] = json!(self.w.project);
+            if *name == "comment_on_review" {
+                args["reviewId"] = self.review["reviewId"].clone();
+            }
+            if *name == "answer_handover" {
+                args["handoverId"] = self.offer["handoverId"].clone();
+            }
         }
         calls.extend([
             ("read_chat", json!({"roomId": self.chat})),
@@ -760,10 +834,10 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 47);
         for tool in tools {
-            // The Gallery tools have their own tests, at `gallery`.
-            assert!(["list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            // The tools for pictures have their own tests, at `gallery` and at `news`.
+            assert!(["prepare_chat_picture", "post_in_chat", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
     }
@@ -817,7 +891,7 @@ async fn a_whole_server_connection_is_a_separate_choice_of_the_owner() {
     let (_, tokens) = w.sign_in(&project).await;
     assert_eq!(tokens["scope"], "project:read project:write");
     let listed = w.rpc(&project, tokens["access_token"].as_str().unwrap(), "tools/list", json!({})).await.1;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 25);
     let again = wabi_server::ai_connections::AiConnections::load(w._dir.path(), Default::default()).unwrap();
     for connection in [&project, &id] {
         assert_eq!(again.connection(connection).await.unwrap().reach, w.state.ai_connections.connection(connection).await.unwrap().reach);
@@ -907,7 +981,7 @@ async fn an_ai_moves_between_the_rooms_with_one_sign_in() {
 
     for (name, args) in r.covered().await {
         // The card and the page were not changed before this, so both edits are current.
-        if name == "update_card" {
+        if name == "update_card" || name == "wait_on_card" {
             continue; // claimed just now; the edit has its own test below
         }
         let done = r.tool(name, args.clone()).await;
@@ -1034,8 +1108,8 @@ async fn a_whole_server_ai_writes_only_where_its_member_may_write_now() {
     let list = w.state.get_blacklist().await.unwrap();
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
     let writes: Vec<_> = r.covered().await.into_iter()
-        .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || *name == "project_brief" || *name == "may_i_answer")).collect();
-    assert_eq!(writes.len(), 8);
+        .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || ["project_brief", "may_i_answer", "catch_up", "next_cards", "workroom", "search"].contains(name))).collect();
+    assert_eq!(writes.len(), 16);
     let all = [&w.project, &r.chat, &r.forum];
 
     for room in all {
@@ -1075,7 +1149,7 @@ async fn a_whole_server_ai_writes_only_where_its_member_may_write_now() {
     assert_eq!(status, StatusCode::OK);
 
     // The same calls work once nothing stands in the way.
-    for (name, args) in writes.iter().filter(|(name, _)| *name != "update_card") {
+    for (name, args) in writes.iter().filter(|(name, _)| *name != "update_card" && *name != "wait_on_card") {
         r.tool(name, args.clone()).await;
     }
     // Announcements are for staff: the member may not start a thread or answer there.
@@ -1356,10 +1430,14 @@ async fn an_ai_works_once_its_member_has_accepted_the_rules() {
     let (status, said) = w.json(Method::POST, "/api/server-center/rules/ack", &member, json!({"revision": seen["rules"]["revision"]})).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     for (name, mut args) in r.covered().await {
-        if name == "update_card" {
+        if name == "update_card" || name == "wait_on_card" {
             // It was claimed just before.
             let now = r.tool("read_card", json!({"roomId": w.project, "taskId": args["taskId"]})).await;
             args["expectedRevision"] = now["revision"].clone();
+        }
+        if name == "wait_on_card" {
+            let first = r.tool("create_card", json!({"roomId": w.project, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Dig"})).await;
+            args["waitsOnTaskId"] = first["taskId"].clone();
         }
         r.tool(name, args).await;
     }
@@ -2010,10 +2088,16 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     assert_eq!((&listed["total"], &listed["items"][0]["fileName"]), (&json!(1), &json!("beans.png")), "{listed}");
     let next = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
     assert_eq!(put(&r.w, &next, 0, PNG).await.0, StatusCode::OK);
-    assert_eq!(r.tool("publish_gallery_image", publish(&room, &next)).await["albumId"], done["albumId"]);
+    let mut hidden = publish(&room, &next);
+    hidden["spoiler"] = json!("yes");
+    assert_eq!(r.refused("publish_gallery_image", &hidden).await, "Invalid argument: spoiler");
+    hidden["spoiler"] = json!(true);
+    assert_eq!(r.tool("publish_gallery_image", hidden).await["albumId"], done["albumId"]);
     // One upload is one picture.
     r.refused("publish_gallery_image", &publish(&room, &next)).await;
-    assert_eq!(r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await["total"], 2);
+    let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
+    assert_eq!(listed["total"], 2);
+    assert_eq!([&listed["items"][0]["spoiler"], &listed["items"][1]["spoiler"]], [&json!(false), &json!(true)], "{listed}");
 }
 
 /// A project holds its own forum and gallery beside its cards and wiki.
@@ -2129,6 +2213,297 @@ async fn whatever_stops_an_ai_stops_its_pictures() {
     r.tool("publish_gallery_image", publish(&room, &receipt)).await;
 }
 
+// ── Posts that nobody called for, with pictures ─────────────────────────────
+
+const STAFF_ONLY: &str = "Only moderators and above can post in announcement channels";
+
+/// An Announcement channel the AI is in, and the owner's sign-in to that same AI.
+/// Nobody has picked the AI for the channel yet.
+struct News {
+    r: Rooms,
+    room: String,
+    owner: String,
+}
+
+async fn news() -> News {
+    let r = rooms().await;
+    let room = r.w.room("What is new", ChannelKind::Announcement, &[r.w.owner, r.w.member]).await;
+    r.w.room_access(r.bot, &room, true).await;
+    let owner = r.w.sign_in_as(&r.id, r.w.owner).await.1["access_token"].as_str().unwrap().to_owned();
+    News { r, room, owner }
+}
+
+impl News {
+    async fn pick(&self, change: Value) {
+        let owner = token(&self.r.w.state, self.r.w.owner, false, false);
+        let (status, said) = self.r.w.json(Method::PUT, &format!("/api/server-center/announcement-ais/{}", self.room), &owner, change).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+    }
+    async fn tool(&self, name: &str, args: Value) -> Value {
+        self.r.w.tool(&self.r.id, &self.owner, name, args).await
+    }
+    async fn refused(&self, name: &str, args: Value) -> String {
+        self.r.w.refused(&self.r.id, &self.owner, name, args).await
+    }
+    /// A picture of which every byte was sent.
+    async fn ready(&self, name: &str) -> Value {
+        let mut args = picture(&self.room, PNG.len());
+        args["fileName"] = json!(name);
+        let receipt = self.tool("prepare_chat_picture", args).await;
+        assert_eq!(put(&self.r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+        receipt
+    }
+    fn post(&self, text: &str, pictures: &[&Value]) -> Value {
+        let pictures: Vec<_> = pictures.iter().map(|receipt| json!({"uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]})).collect();
+        json!({"roomId": self.room, "text": text, "pictures": pictures})
+    }
+    /// The room as a member loads it.
+    async fn seen_by_member(&self) -> Vec<Value> {
+        let member = token(&self.r.w.state, self.r.w.member, false, false);
+        let (status, history) = self.r.w.json(Method::GET, &format!("/api/messages/{}", self.room), &member, json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{history}");
+        history["messages"].as_array().unwrap().clone()
+    }
+    fn uploads(&self) -> usize {
+        std::fs::read_dir(&self.r.w.state.config.uploads_dir).map_or(0, |files| files.filter(|file| file.as_ref().unwrap().path().is_file()).count())
+    }
+}
+
+#[tokio::test]
+async fn an_ai_posts_news_with_pictures_once_the_staff_picked_it() {
+    let n = news().await;
+    let one = picture(&n.room, PNG.len());
+    // In the channel, for the owner, and still refused: nobody picked it.
+    assert!(n.refused("post_in_chat", n.post("New today", &[])).await.contains(STAFF_ONLY));
+    assert!(n.refused("prepare_chat_picture", one.clone()).await.contains(STAFF_ONLY));
+
+    n.pick(json!({"add": [n.r.bot]})).await;
+    let (first, second) = (n.ready("settings.png").await, n.ready("folders.png").await);
+    let sent = n.tool("post_in_chat", n.post("New today", &[&second, &first])).await;
+    assert_eq!(sent["pictures"], 2, "{sent}");
+    let alone = n.ready("red-line.png").await;
+    n.tool("post_in_chat", n.post("One more", &[&alone])).await;
+    n.tool("post_in_chat", json!({"roomId": n.room, "text": "Words only"})).await;
+
+    let seen = n.seen_by_member().await;
+    let of = |text: &str| seen.iter().find(|message| message["content"] == text).unwrap_or_else(|| panic!("{seen:?}"));
+    let post = of("New today");
+    assert_eq!((&post["id"], &post["author_is_bot"], &post["message_type"]), (&sent["messageId"], &json!(true), &json!("file")), "{post}");
+    let names = |message: &Value| message["files"].as_array().unwrap().iter().map(|file| file["fileName"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(post), ["folders.png", "settings.png"], "in the order of the post");
+    assert_eq!((names(of("One more")), names(of("Words only")).len()), (vec!["red-line.png".to_owned()], 0));
+    for file in post["files"].as_array().unwrap() {
+        let name = file["fileUrl"].as_str().unwrap().strip_prefix("/uploads/").unwrap();
+        assert_eq!(std::fs::read(Path::new(&n.r.w.state.config.uploads_dir).join(name)).unwrap(), PNG);
+    }
+
+    // The bot log names the person it posted for.
+    let log = n.r.w.state.bot_policy.read_audit(n.r.bot, 100).await.unwrap();
+    let posts: Vec<_> = log.iter().filter(|entry| entry["event"] == "post").collect();
+    assert!(posts.len() == 3 && posts.iter().all(|entry| entry["actorUserId"] == n.r.w.owner), "{posts:?}");
+
+    // Off the list, both steps end at once, also for a picture that was ready.
+    let late = n.ready("late.png").await;
+    n.pick(json!({"remove": [n.r.bot]})).await;
+    assert!(n.refused("prepare_chat_picture", one).await.contains(STAFF_ONLY));
+    assert!(n.refused("post_in_chat", n.post("Too late", &[&late])).await.contains(STAFF_ONLY));
+    assert_eq!((n.seen_by_member().await.len(), n.uploads()), (3, 3));
+}
+
+/// One bot works for everybody who pressed Allow. A member who may not post in the
+/// channel does not do it through the AI, nor put a file there, nor use another's.
+#[tokio::test]
+async fn a_picked_ai_posts_only_for_people_who_may_post_there() {
+    let n = news().await;
+    n.pick(json!({"add": [n.r.bot]})).await;
+    let theirs = n.ready("owner.png").await;
+    assert!(n.r.refused("post_in_chat", &n.post("As a member", &[])).await.contains(STAFF_ONLY));
+    assert!(n.r.refused("post_in_chat", &n.post("As a member", &[&theirs])).await.contains(STAFF_ONLY));
+    assert!(n.r.refused("prepare_chat_picture", &picture(&n.room, PNG.len())).await.contains(STAFF_ONLY));
+
+    // A second person who may post there cannot use the owner's picture either.
+    let promoted = json!({"userId": n.r.w.member, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": n.r.w.owner});
+    n.r.w.state.wdb.ingest_event("rbac", "assign_role", &promoted).await.unwrap();
+    n.r.tool("post_in_chat", n.post("As a moderator", &[])).await;
+    assert!(n.r.refused("post_in_chat", &n.post("With hers", &[&theirs])).await.contains("not found"));
+    assert_eq!(n.uploads(), 0);
+    // A moderator may post, and still does not choose which AIs may.
+    let member = token(&n.r.w.state, n.r.w.member, false, false);
+    let change = json!({"remove": [n.r.bot]});
+    assert_eq!(n.r.w.json(Method::PUT, &format!("/api/server-center/announcement-ais/{}", n.room), &member, change).await.0, StatusCode::FORBIDDEN);
+    n.tool("post_in_chat", n.post("As the owner", &[&theirs])).await;
+    assert_eq!(n.uploads(), 1);
+}
+
+#[tokio::test]
+async fn only_the_ais_own_finished_pictures_go_in_a_post() {
+    let n = news().await;
+    n.pick(json!({"add": [n.r.bot]})).await;
+    let good = n.ready("good.png").await;
+    let mut wrong = good.clone();
+    wrong["uploadToken"] = json!("nonsense");
+    let half = n.tool("prepare_chat_picture", picture(&n.room, PNG.len())).await;
+    assert_eq!(put(&n.r.w, &half, 0, &PNG[..20]).await.0, StatusCode::OK);
+    let page = b"<html><script>beans()</script></html>";
+    let html = n.tool("prepare_chat_picture", picture(&n.room, page.len())).await;
+    assert_eq!(put(&n.r.w, &html, 0, page).await.0, StatusCode::OK);
+
+    // Another AI of the server, picked for the same channel and signed in to by the same person.
+    let (second, second_bot) = n.r.w.server_connection_of("claude").await;
+    n.r.w.room_access(second_bot, &n.room, true).await;
+    n.pick(json!({"add": [second_bot]})).await;
+    let access = n.r.w.sign_in_as(&second, n.r.w.owner).await.1["access_token"].as_str().unwrap().to_owned();
+    let said = n.r.w.refused(&second, &access, "post_in_chat", n.post("Mine now", &[&good])).await;
+    assert!(said.contains("not found"), "{said}");
+
+    // One prepared for a Gallery, or for another channel, is not one for this post, nor the reverse.
+    let album = gallery(&n.r).await;
+    let for_gallery = n.tool("prepare_gallery_image", picture(&album, PNG.len())).await;
+    assert_eq!(put(&n.r.w, &for_gallery, 0, PNG).await.0, StatusCode::OK);
+    assert!(n.refused("publish_gallery_image", publish(&album, &good)).await.contains("not found"));
+    let stranger = json!({"uploadId": "1c9f1f8e-0000-4000-8000-000000000000", "uploadToken": "nothing"});
+    for (pictures, why) in [
+        (vec![&good, &wrong], "each of them once"), (vec![&good, &good], "each of them once"), (vec![&wrong], "Invalid upload token"),
+        (vec![&good, &half], "not all here yet"), (vec![&good, &html], "does not match"), (vec![&good, &for_gallery], "not found"), (vec![&good, &stranger], "not found"),
+    ] {
+        let said = n.refused("post_in_chat", n.post("Half done", &pictures)).await;
+        assert!(said.contains(why), "{why}: {said}");
+    }
+    let eleven = vec![&good; 11];
+    assert_eq!(n.refused("post_in_chat", n.post("Too many", &eleven)).await, "Invalid argument: pictures");
+    for (key, value) in [("mimeType", json!("image/svg+xml")), ("fileName", json!("../beans.png")), ("fileSize", json!(10_485_761))] {
+        let mut args = picture(&n.room, PNG.len());
+        args[key] = value;
+        n.refused("prepare_chat_picture", args).await;
+    }
+    assert!(n.seen_by_member().await.is_empty(), "nothing was posted without its pictures");
+
+    // The routes of people's uploads do not finish it, and the refusals cost nothing.
+    let owner = token(&n.r.w.state, n.r.w.owner, false, false);
+    let complete = json!({"uploadId": good["uploadId"], "uploadToken": good["uploadToken"]});
+    assert_eq!(n.r.w.json(Method::POST, "/api/upload/resumable/complete", &owner, complete).await.0, StatusCode::NOT_FOUND);
+    n.r.w.state.bot_write_budget.pass_a_minute_for_tests();
+    n.tool("post_in_chat", n.post("Done", &[&good])).await;
+    assert!(n.refused("post_in_chat", n.post("Again", &[&good])).await.contains("not found"), "one upload is in one post");
+    n.tool("publish_gallery_image", publish(&album, &for_gallery)).await;
+}
+
+/// A post that a rule stops leaves its pictures for the next try, and two posts at once
+/// do not both get them.
+#[tokio::test]
+async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
+    let n = news().await;
+    n.pick(json!({"add": [n.r.bot]})).await;
+    let owner = token(&n.r.w.state, n.r.w.owner, false, false);
+    let shot = n.ready("shot.png").await;
+
+    // A timeout of the AI in this channel.
+    let list = n.r.w.state.get_blacklist().await.unwrap();
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    list.restrict_channel(&n.room, n.r.bot as i64, "cool off", Some(later)).await.unwrap();
+    assert!(n.refused("post_in_chat", n.post("New", &[&shot])).await.contains("timed out"));
+    list.remove_channel_restriction(&n.room, n.r.bot as i64, true).await.unwrap();
+    n.r.w.pause(true).await;
+    assert!(n.refused("post_in_chat", n.post("New", &[&shot])).await.contains("Bots are paused"));
+    n.r.w.pause(false).await;
+
+    // The write limit, met only after the picture was moved to its place.
+    let limit = async |writes: u32| {
+        let body = json!({"forumWaitAfter": 10, "writesPerMinutePerRoom": writes});
+        assert_eq!(n.r.w.json(Method::POST, "/api/admin/policies/bot_surface_limits", &owner, body).await.0, StatusCode::OK);
+    };
+    limit(1).await;
+    assert!(n.refused("post_in_chat", n.post("New", &[&shot])).await.contains("write limit in this room"));
+    assert!(n.seen_by_member().await.is_empty());
+    limit(20).await;
+    n.r.w.state.bot_write_budget.pass_a_minute_for_tests();
+
+    let args = n.post("New", &[&shot]);
+    let call = || n.r.w.rpc(&n.r.id, &n.owner, "tools/call", json!({"name": "post_in_chat", "arguments": args.clone()}));
+    let answers = tokio::join!(call(), call(), call());
+    let refused = [&answers.0, &answers.1, &answers.2].iter().filter(|(_, reply)| reply["result"]["isError"] == true).count();
+    assert_eq!(refused, 2, "{answers:?}");
+    let seen = n.seen_by_member().await;
+    assert_eq!((seen.len(), seen[0]["files"].as_array().unwrap().len(), n.uploads()), (1, 1, 1), "{seen:?}");
+}
+
+/// A room change and a key change queue for locks that every post takes, and whoever asks
+/// after them waits behind them. A post that asked twice for one lock, or two posts that
+/// waited for each other's pictures, would never end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn posts_with_pictures_end_while_rooms_and_keys_change() {
+    let n = news().await;
+    n.pick(json!({"add": [n.r.bot]})).await;
+    let state = n.r.w.state.clone();
+    // The pauses let both posts in; without them each would wait for the other to end.
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(1));
+    let rooms_change = tokio::spawn({
+        let state = state.clone();
+        async move { loop { drop(state.membership_gate.write().await); pause().await; } }
+    });
+    let keys_change = tokio::spawn({
+        let state = state.clone();
+        // No bot has this number: the writer is taken and nothing changes.
+        async move { loop { assert!(state.bot_registry.rotate(4_000_000).await.unwrap().is_none()); pause().await; } }
+    });
+    let posts = async {
+        // More rounds meet the limit on requests from one address.
+        for _ in 0..5 {
+            let (one, two) = (n.ready("one.png").await, n.ready("two.png").await);
+            let say = async |args: Value| n.r.w.rpc(&n.r.id, &n.owner, "tools/call", json!({"name": "post_in_chat", "arguments": args})).await.1;
+            // While keys change this fast both may hear that the server is busy, and try again.
+            loop {
+                state.bot_write_budget.pass_a_minute_for_tests();
+                let (first, second, _, ()) = tokio::join!(
+                    say(n.post("One, two", &[&one, &two])), say(n.post("Two, one", &[&two, &one])),
+                    put(&n.r.w, &one, 0, PNG), n.pick(json!({"add": [n.r.bot]})),
+                );
+                let posted = [&first, &second].iter().filter(|reply| reply.to_string().contains("messageId")).count();
+                assert!(posted < 2, "{first} {second}");
+                if posted == 1 { break; }
+            }
+            state.bot_write_budget.pass_a_minute_for_tests();
+        }
+    };
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), posts).await;
+    // Both were still at it, so every post met them.
+    assert!(!rooms_change.is_finished() && !keys_change.is_finished());
+    rooms_change.abort();
+    keys_change.abort();
+    ended.expect("a post waits for ever");
+    let seen = n.seen_by_member().await;
+    assert_eq!(seen.len(), 5);
+    assert!(seen.iter().all(|post| post["files"].as_array().unwrap().len() == 2), "{seen:?}");
+}
+
+/// In other rooms the tool keeps the rule for chat: the owner has to allow posts that
+/// nobody called for.
+#[tokio::test]
+async fn an_ai_posts_uncalled_in_an_ordinary_room_only_where_the_owner_allowed_it() {
+    let r = rooms().await;
+    let post = json!({"roomId": r.chat, "text": "Dinner is ready"});
+    for (name, args) in [("post_in_chat", post.clone()), ("prepare_chat_picture", picture(&r.chat, PNG.len()))] {
+        assert!(r.refused(name, &args).await.contains("must reply"), "{name}");
+    }
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let allow = json!({"botUserId": r.bot, "channelId": r.chat, "allow": true});
+    assert_eq!(r.w.json(Method::POST, "/api/bot/unprompted", &owner, allow).await.0, StatusCode::OK);
+    let receipt = r.tool("prepare_chat_picture", picture(&r.chat, PNG.len())).await;
+    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    let mut with_picture = post;
+    with_picture["pictures"] = json!([{"uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]}]);
+    // The member's right to write there counts, as for every answer.
+    let list = r.w.state.get_blacklist().await.unwrap();
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    list.restrict_channel(&r.chat, r.w.member as i64, "cool off", Some(later)).await.unwrap();
+    assert!(r.refused("post_in_chat", &with_picture).await.contains("timed out"));
+    list.remove_channel_restriction(&r.chat, r.w.member as i64, true).await.unwrap();
+    let sent = r.tool("post_in_chat", with_picture).await;
+    let stored = r.w.state.wdb.get_message_typed(sent["messageId"].as_str().unwrap()).await.unwrap().unwrap();
+    assert_eq!((stored.author_user_id, stored.files.len()), (r.bot, 1));
+    assert_eq!(r.refused("post_in_chat", &json!({"roomId": "ch_none", "text": "x"})).await, NOT_OPEN);
+}
+
 // ── Coding sessions on the member's own computer ────────────────────────────
 
 fn computer(updates: Value) -> Value {
@@ -2230,4 +2605,59 @@ async fn only_the_members_own_ais_and_screen_see_their_computer() {
     // An AI cannot pass for the computer, and is not offered the bridge's call.
     assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("Only the bridge"));
     assert!(!r.w.rpc(&id, &access, "tools/list", json!({})).await.1.to_string().contains("sync_computer"));
+}
+
+/// An AI changes which rooms notify its own person: only rooms open to both, only that person, and
+/// what it does not name stays.
+#[tokio::test]
+async fn an_ai_switches_the_notifications_of_its_own_person_and_nobody_elses() {
+    let r = rooms().await;
+    let w = &r.w;
+    let mine = w.member as i64;
+    let on = async |who: i64| w.state.push_store.push_channels_for(who).await.into_iter().collect::<Vec<_>>();
+    let news = w.room("News", ChannelKind::Text, &[w.owner, w.member]).await;
+    w.room_access(r.bot, &news, true).await;
+    let closed = w.room("Not for the AI", ChannelKind::Text, &[w.owner, w.member]).await;
+    w.state.push_store.set_push_channels(mine, [closed.clone(), r.forum.clone()].into()).await.unwrap();
+
+    let before = r.tool("read_my_person_notifications", json!({})).await;
+    let shown: Vec<_> = before["items"].as_array().unwrap().iter().map(|row| (row["roomId"].as_str().unwrap(), row["notifications"] == true)).collect();
+    assert!(shown.contains(&(r.forum.as_str(), true)) && shown.contains(&(r.chat.as_str(), false)), "{before}");
+    assert!(!before.to_string().contains(&closed) && !before.to_string().contains("Not for the AI"), "{before}");
+    assert!(before["note"].as_str().unwrap().contains("No phone or browser"), "{before}");
+
+    let answer = r.tool("change_my_person_notifications", json!({"turnOn": [r.chat, news, r.forum]})).await;
+    let names = |key: &str| answer[key].as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap().to_owned()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names("turnedOn"), ["Kitchen table".to_owned(), "News".to_owned()].into(), "{answer}");
+    assert_eq!(names("alreadySo"), ["Recipes".to_owned()].into(), "{answer}");
+    assert_eq!(answer["couldNot"], json!([]), "{answer}");
+    let mut all = vec![closed.clone(), r.chat.clone(), r.forum.clone(), news.clone()];
+    all.sort();
+    assert_eq!(on(mine).await, all, "the room the AI does not know stays on");
+    let answer = r.tool("change_my_person_notifications", json!({"turnOff": [news]})).await;
+    assert_eq!(answer["turnedOff"][0]["name"], "News", "{answer}");
+
+    // A room that is not open, twice the same room, or nothing: refused, and nothing changes.
+    let kept = on(mine).await;
+    assert_eq!(r.refused("change_my_person_notifications", &json!({"turnOff": [r.chat, closed]})).await, NOT_OPEN);
+    assert!(r.refused("change_my_person_notifications", &json!({"turnOn": [r.chat], "turnOff": [r.chat]})).await.contains("cannot be in turnOn and in turnOff"));
+    assert!(r.refused("change_my_person_notifications", &json!({})).await.contains("at least one room"));
+    for wrong in [json!({"turnOn": "ch_1"}), json!({"turnOn": ["a b"]}), json!({"turnOn": [1]}), json!({"turnOn": [], "userId": w.owner})] {
+        r.refused("change_my_person_notifications", &wrong).await;
+    }
+    assert_eq!(on(mine).await, kept);
+    assert!(on(w.owner as i64).await.is_empty() && on(r.bot as i64).await.is_empty());
+
+    // The owner may open every room without being in it, and notifications reach members only.
+    w.state.wdb.remove_channel_member(&news, w.owner).await.unwrap();
+    let (_, tokens) = w.sign_in_as(&r.id, w.owner).await;
+    let answer = w.tool(&r.id, tokens["access_token"].as_str().unwrap(), "change_my_person_notifications", json!({"turnOn": [news]})).await;
+    assert_eq!(answer["turnedOn"][0]["name"], "News", "{answer}");
+    assert!(w.state.wdb.list_channel_members(&news).await.unwrap().iter().any(|m| m.user_id == w.owner), "switched on, and not in it");
+    assert_eq!((on(w.owner as i64).await, on(mine).await), (vec![news.clone()], kept));
+
+    // A connection for one Project has no such tool.
+    let project = w.connection().await;
+    let (_, tokens) = w.sign_in(&project).await;
+    assert_eq!(w.refused(&project, tokens["access_token"].as_str().unwrap(), "change_my_person_notifications", json!({"turnOn": [r.chat]})).await, "Unknown Project tool.");
 }

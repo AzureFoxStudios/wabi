@@ -1,0 +1,38 @@
+/* Forest: fir trees in the mist, moss on everything. Paints: 1 new leaf, 2 moss, 3 pale light, 4 firefly, 5 dark, 6 shade. */
+:root[data-char='forest'],
+.w-wears[data-char='forest'] {
+	--w-serif: 'Young Serif', 'Noto Serif Thai', 'Shippori Mincho', Georgia, serif;
+
+	--k-scene: var(--k-5) url('./art/forest.webp') center bottom / cover no-repeat;
+	--k-row: linear-gradient(95deg, var(--k-2), color-mix(in srgb, var(--k-2) 46%, transparent));
+	--k-row-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-1) 26%, transparent);
+	--k-key: color-mix(in srgb, var(--k-1) 9%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 74%, var(--k-3)), var(--k-1));
+	--k-main-text: var(--k-5);
+	--k-chip: var(--k-6);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 34%, transparent);
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3.5px color-mix(in srgb, var(--k-1) 58%, transparent);
+	--k-trim: url('./art/canopy.svg') 0 0 / 96px 18px repeat-x;
+	--k-trim-size: 18px;
+	/* a leaf: two points, two round sides */
+	--k-leaf: 3px 15px 3px 15px;
+	--k-row-mark: var(--k-3);
+	--k-field: color-mix(in srgb, var(--k-5) 90%, var(--k-2));
+}
+:root[data-char='forest'] body {
+	--w-line: color-mix(in srgb, var(--k-3) 17%, transparent);
+}
+:root[data-char='forest'] .channel-sidebar :is(.channel-item.active, .messages-hub-btn.active),
+:root[data-char='forest'] .w-btn,
+:root[data-char='forest'] .messages-pane .stream-day__label {
+	border-radius: var(--k-leaf);
+}
+:root[data-char='forest'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 34%, var(--w-line-strong));
+	border-radius: 5px 24px 5px 24px;
+	background: var(--k-field);
+}
+:root[data-char='forest'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 30px color-mix(in srgb, var(--k-4) 16%, transparent);
+}

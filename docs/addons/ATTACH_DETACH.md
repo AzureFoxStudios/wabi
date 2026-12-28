@@ -5,9 +5,9 @@ Wabi add-ons are **compile-time attached** and, where a runtime switch exists,
 self-contained, and `GET /api/addons` is the single source of truth for what a
 given server can actually do right now.
 
-Settings → Add-ons shows exactly this: every add-on the server reports, whether
-it is on, how it is attached (`build: --features …` / `always compiled`), and
-which runtime switch applies.
+Settings → Add-ons lists them under "Included with this server": one row each,
+with a switch for owners and admins where the server has one. An add-on that is
+off and has no switch (Webhooks) is not listed.
 
 ## In-app switches (Settings → Add-ons)
 
@@ -17,6 +17,7 @@ compose edit, no rebuild:
 | Add-on | Applies | Notes |
 |---|---|---|
 | Steam | immediately | Routes 404 while off |
+| Game search and covers | immediately | On from the start. The server asks Steam's store for typed names and for covers; no account or key |
 | Tailcat | immediately | Uses its own manager (kill-switch semantics) |
 | Lore | next restart | The Lore service attaches at startup (health check + rehydrate) |
 
@@ -31,6 +32,17 @@ The switch is persisted in `<data_dir>/addons.json`
 API: `POST /api/addons/{id}/switch` with `{"enabled": true|false}` (owner/admin
 session required). `GET /api/addons` reports `runtimeSwitch` per add-on so the
 UI knows which rows are flippable, and `enabled` always reflects live state.
+
+### Setting up Steam
+
+1. On the server, set `WABI_STEAM_PUBLIC_URL` to the address people open, for
+   example `https://chat.example.org`: HTTPS, no path. Steam sends people back to
+   it. Without it nobody can link an account.
+2. Optional: set `STEAM_API_KEY` (<https://steamcommunity.com/dev/apikey>). Only
+   picking from your own library, "You play these the most" and achievements need
+   it. Linking an account and searching games by name work without it.
+3. Restart the server, then switch Steam on in Settings → Add-ons.
+4. Each member links their own account in Settings → Games → Open Steam.
 
 ## Build-time attach / detach
 
@@ -57,6 +69,7 @@ cargo build --release -p wabi-server --features full
 | Payment rails | `payments` (alias of `payments-rails`) | — | Crypto / EU SEPA / US rails; frontend catalog is gated on the capability |
 | Tailcat | always compiled | in-app: `POST /api/tailcat/enable` (owner, explicit confirm) | Disabled by default = no subprocess, no listener, zero footprint |
 | Steam | always compiled | `WABI_STEAM_ENABLED=1` (+ `STEAM_API_KEY`, `WABI_STEAM_PUBLIC_URL`) | Routes 404 while disabled |
+| Game search and covers | always compiled | on by default; `WABI_GAME_SEARCH_ENABLED=0` turns it off | Typed names stay possible while off |
 | Server map | frontend bundle only | — | Client-side workspace, loaded from the static allowlist |
 | Translator Assist | frontend bundle only | in-app toggle (client-side) | Local-first; no server proxy |
 

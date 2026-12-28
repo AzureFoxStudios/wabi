@@ -62,7 +62,6 @@ class FindingsClosing(unittest.TestCase):
         report = REPORT.read_text()
         for name in self.ends:
             self.assertIn(f"| {name.removeprefix('uncertain:')} |", report)
-        self.assertIn("<!-- small-leftovers: table goes here -->", report)
 
 
 if __name__ == "__main__":

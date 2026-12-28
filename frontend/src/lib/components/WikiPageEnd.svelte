@@ -21,8 +21,8 @@
 </script>
 
 {#if children.length}
-	<nav class="wiki-end" aria-label={$_('wiki.in_this_section')}>
-		<p class="w-kicker">{$_('wiki.in_this_section')}</p>
+	<nav class="wiki-end" aria-label={$_('wiki.subpages')}>
+		<p class="w-kicker">{$_('wiki.subpages')}</p>
 		<ul class="wiki-start-list">
 			{#each children as child (child.pageId)}
 				{@const lead = wikiLead(child.body, 110)}

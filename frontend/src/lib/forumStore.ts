@@ -7,6 +7,8 @@ import { groupMembership } from './groupAccess';
 import { limitRefusalText } from './limitRefusal';
 import type { User } from './socket-types';
 import { forumAuthors } from './forumIdentity';
+import { labelsAsSaved, labelsOf, sameLabel, type ForumLabel } from './forumLabels';
+import { readForumExtras, type ForumExtras } from './forumExtras';
 
 export interface ForumAttachment {
 	url: string;
@@ -70,8 +72,6 @@ export function withRepliesOf(thread: ForumPost, posts: readonly ForumPost[] | u
 	return same ? thread : next;
 }
 
-export type ForumCategory = string;
-
 // A refused change shows the server's reason when it sent one.
 async function refusalReason(res: Response, fallback: string): Promise<string> {
 	try {
@@ -93,12 +93,15 @@ export function createForumWorkspace() {
 	const forumError = writable<string | null>(null);
 	const forumSelectedThreadId = writable<string | null>(null);
 	const forumChannelId = writable<string | null>(null);
+	/** Null until it is loaded, and on a server from before labels and awards. */
+	const forumExtras = writable<ForumExtras | null>(null);
 
 	const forumThreadsStore = forumThreads;
 	const forumPostsByThreadStore = forumPostsByThread;
 	const forumLoadingStore = forumLoading;
 	const forumErrorStore = forumError;
 	const forumSelectedThreadIdStore = forumSelectedThreadId;
+	const forumExtrasStore = forumExtras;
 
 	let generation = 0;
 	let disposed = false;
@@ -120,7 +123,7 @@ export function createForumWorkspace() {
 	 votes.clear();
 	 forumThreads.set([]); forumPostsByThread.set(new Map());
 	 forumSelectedThreadId.set(null); forumChannelId.set(null);
-	 forumLoading.set(false); forumError.set(null);
+	 forumLoading.set(false); forumError.set(null); forumExtras.set(null);
 	}
 	function capture(channelId: string) {
 	 const version = generation, token = getAuthToken(), server = getServerUrl();
@@ -286,6 +289,49 @@ export function createForumWorkspace() {
 		} finally {
 			if (isCurrent() && !quiet) forumLoading.set(false);
 		}
+	}
+
+	/** Labels, scores and awards. A failure is silent: the threads are there without them. */
+	async function loadExtras(channelId: string): Promise<void> {
+		const isCurrent = capture(channelId);
+		if (!isCurrent()) return;
+		try {
+			const res = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/extras`, { headers: headers() });
+			if (!res.ok) return;
+			const extras = readForumExtras(await res.json());
+			if (isCurrent()) forumExtras.set(extras);
+		} catch { /* The next look tries again. */ }
+	}
+
+	/** One change of labels or awards, with the server's reason when it refuses. */
+	async function changeExtras(channelId: string, method: string, path: string, body?: unknown): Promise<boolean> {
+		const isCurrent = capture(channelId);
+		if (!isCurrent()) return false;
+		try {
+			const res = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/${path}`, {
+				method, headers: headers(), body: body === undefined ? undefined : JSON.stringify(body)
+			});
+			if (!res.ok) throw new Error(await refusalReason(res, `The server refused it: ${res.statusText}`));
+			if (!isCurrent()) return false;
+			forumError.set(null);
+			await loadExtras(channelId);
+			return true;
+		} catch (err) {
+			if (isCurrent()) forumError.set(err instanceof Error ? err.message : 'The change was not saved');
+			return false;
+		}
+	}
+
+	function saveLabels(channelId: string, labels: ForumLabel[]): Promise<boolean> {
+		return changeExtras(channelId, 'PUT', 'labels', { labels });
+	}
+
+	function giveAward(channelId: string, threadId: string, postId: string, why: string): Promise<boolean> {
+		return changeExtras(channelId, 'POST', `threads/${encodeURIComponent(threadId)}/posts/${encodeURIComponent(postId)}/award`, { why });
+	}
+
+	function takeOffAward(channelId: string, awardId: string): Promise<boolean> {
+		return changeExtras(channelId, 'DELETE', `awards/${encodeURIComponent(awardId)}`);
 	}
 
 	async function loadPosts(channelId: string, threadId: string, quiet = false): Promise<void> {
@@ -511,7 +557,8 @@ export function createForumWorkspace() {
 						body: patch.body ?? current?.body ?? '',
 						title: patch.title ?? current?.title ?? null,
 						tags: patch.tags ?? current?.tags ?? null,
-						category: patch.category ?? null,
+						// The server takes a missing category for "none".
+						category: patch.category ?? current?.category ?? null,
 					}),
 				}
 			);
@@ -548,20 +595,17 @@ export function createForumWorkspace() {
 	 }
 	}
 
-	async function renameForumCategory(
-		channelId: string,
-		from: string,
-		to: string
-	): Promise<boolean> {
+	/** One thread at a time, so a failure can land part-way: the others keep the old name. */
+	async function renameForumLabel(channelId: string, from: string, to: string): Promise<boolean> {
 		const name = to.trim();
 		if (!name || name === from) return false;
-		const targets = get(forumThreads).filter((t) => categorizeThread(t) === from);
+		const targets = get(forumThreads).filter((t) => labelsOf(t).some((label) => sameLabel(label, from)));
 		let ok = true;
 		for (const t of targets) {
-			const updated = await updateForumPost(channelId, t.thread_id, t.post_id, { category: name });
-			if (!updated) ok = false;
+			const labels = labelsOf(t).map((label) => (sameLabel(label, from) ? name : label));
+			if (!(await updateForumPost(channelId, t.thread_id, t.post_id, labelsAsSaved(labels)))) ok = false;
 		}
-		if (ok && targets.length > 0) await loadThreads(channelId);
+		if (ok && targets.length > 0) await loadThreads(channelId, true);
 		return ok && targets.length > 0;
 	}
 
@@ -608,10 +652,6 @@ export function createForumWorkspace() {
 		}
 	}
 
-	function getDefaultCategories(): ForumCategory[] {
-		return ['General', 'Bug', 'Feature', 'Discussion'];
-	}
-
 	function categorizeThread(post: ForumPost): string {
 		if (post.category) return post.category;
 		if (post.tags.length > 0) return post.tags[0];
@@ -626,8 +666,8 @@ export function createForumWorkspace() {
 		return '';
 	}
 
-	return { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumCategory, findAuthor, formatForumTime, getDefaultCategories, categorizeThread, tagClass, dispose };
+	return { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumLabel, findAuthor, formatForumTime, categorizeThread, tagClass, forumExtrasStore, loadExtras, saveLabels, giveAward, takeOffAward, dispose };
 }
 
 // Compatibility facade for non-view callers and pure presentation helpers.
-export const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumCategory, findAuthor, formatForumTime, getDefaultCategories, categorizeThread, tagClass } = createForumWorkspace();
+export const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumLabel, findAuthor, formatForumTime, categorizeThread, tagClass } = createForumWorkspace();

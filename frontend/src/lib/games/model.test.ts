@@ -3,7 +3,7 @@ import { board, privateSelection, selections, steamLaunchUrl, steamStoreUrl, saf
 import { createGameClient } from './client';
 const game=()=>privateSelection({key:'steam:570',title:'Dota 2'});
 describe('curated games and Steam boundaries',()=>{
-  test('import defaults are private, with no invitation or favorite inference',()=>{expect(game()).toMatchObject({visibility:'private',invitations:false,favorite:false,rotation:true});});
+  test('a game that was added is private and says nothing else yet',()=>{expect(game()).toMatchObject({visibility:'private',invitations:false,favorite:false,rotation:false});});
   test('launch is not a session join and accepts only exact app identities',()=>{
     expect(steamLaunchUrl('steam:570')).toBe('steam://run/570');
     expect(steamStoreUrl('steam:570')).toBe('https://store.steampowered.com/app/570/');

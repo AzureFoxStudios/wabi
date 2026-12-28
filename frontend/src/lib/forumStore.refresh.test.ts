@@ -134,3 +134,28 @@ test('an older server that never counted stays without a count, and so does a th
 	expect(withRepliesOf(known, undefined)).toBe(known);
 	expect(withRepliesOf(known, [row('a')] as never)).toBe(known);
 });
+
+test('the list counts replies: as the server says, and the reader\'s own at once', async () => {
+	threads = [{ ...row('starter', true), reply_count: 1 } as never]; posts = [row('starter', true), row('answer')];
+	respond = (url, init) => init?.method === 'DELETE' ? json({ deleted: true }) : init?.method !== 'POST' ? serve(url)
+		: json(url.endsWith('/vote') ? { ...row('starter', true), votes_up: 1 } : row('mine'));
+	const w = createForumWorkspace();
+	const count = () => get(w.forumThreadsStore).map((t) => t.reply_count);
+	await w.loadThreads('forum');
+	// Not opened yet: only the server knows how many there are.
+	await w.createPost('forum', 'thread', 'mine');
+	expect(count()).toEqual([1]);
+	await w.loadPosts('forum', 'thread');
+	await w.createPost('forum', 'thread', 'mine');
+	expect(count()).toEqual([2]);
+	await w.votePost('forum', 'thread', 'starter', 'up');
+	expect(count()).toEqual([2]);
+	await w.deleteForumPost('forum', 'thread', 'answer');
+	expect(count()).toEqual([1]);
+	w.dispose();
+	// An older server says nothing, and nothing is made up.
+	const old = await open();
+	await old.createPost('forum', 'thread', 'mine');
+	expect(get(old.forumThreadsStore)[0].reply_count).toBeUndefined();
+	old.dispose();
+});

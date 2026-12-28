@@ -40,6 +40,17 @@ describe('Add to gallery: which attachments and files', () => {
 		expect(result.perFileErrors.map((entry) => entry.fileName)).toEqual(['b.png']);
 	});
 
+	test('pictures of a spoiler message arrive covered', async () => {
+		const marks: unknown[] = [];
+		for (const spoiler of [true, undefined]) {
+			await addAttachmentsToGallery({
+				galleryChannelId: 'g1', items: [item('a.png')], spoiler, fetchAttachment: async () => new Blob(['x']),
+				upload: async (_channel, _files, _name, covered) => { marks.push(covered); return { uploaded: 1, errors: [], perFileErrors: [] }; }
+			});
+		}
+		expect(marks).toEqual([true, undefined]);
+	});
+
 	test('nothing is uploaded when nothing could be read', async () => {
 		let called = false;
 		const result = await addAttachmentsToGallery({

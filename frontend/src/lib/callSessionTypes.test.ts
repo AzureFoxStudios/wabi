@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import en from './i18n/locales/en.json';
 import {
 	callStateWord,
@@ -255,11 +253,5 @@ describe('the name of a direct call you answered', () => {
 		expect(directCallName({ userId: 'user-14', username: '  ' }, 'user-14')).toBeUndefined();
 		expect(directCallName({ userId: 'user-9', username: 'Someone else' }, 'user-14')).toBeUndefined();
 		expect(directCallName(null, 'user-14')).toBeUndefined();
-	});
-
-	it('is what answering registers', () => {
-		const core = readFileSync(join(import.meta.dir, 'calling_impl_core.ts'), 'utf8');
-		expect(core).toContain("name: directCallName(ringing, callerId) ?? 'Direct call'");
-		expect(core).not.toMatch(/name: callerId,/);
 	});
 });

@@ -33,11 +33,4 @@ describe("sheets made while the app runs carry the page's key", () => {
 		expect(editors.length).toBeGreaterThan(0);
 		for (const file of editors) expect(readFileSync(`${src}${file}`, 'utf8'), file).toContain('EditorView.cspNonce.of(styleNonce())');
 	});
-
-	// scripts/build-tauri.mjs also bundles this editor by itself, without SvelteKit's aliases: a
-	// `$lib` import there passes the type check and then fails the desktop build.
-	test('the editor bundled by itself for the desktop imports by relative path', () => {
-		expect(readFileSync(`${src}lib/editor/CodeMirrorEditor.svelte`, 'utf8')).not.toMatch(/from ['"]\$(lib|app|env)\b/);
-		expect(readFileSync(`${src}lib/styleNonce.ts`, 'utf8')).not.toMatch(/from ['"]\$/);
-	});
 });

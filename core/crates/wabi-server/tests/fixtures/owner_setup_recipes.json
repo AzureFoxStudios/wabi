@@ -186,6 +186,7 @@
     "office_tools": "A preview feature that is off.",
     "volunteer_boosting": "An extra that is off.",
     "addon_steam": "An add-on that is off. Settings › Add-ons explains each one.",
+    "addon_game_search": "It sends typed game names to Steam and nothing about anybody. Settings › Add-ons turns it off.",
     "addon_project_workers": "An add-on that is off. Settings › Add-ons explains each one.",
     "addon_game_sync": "An add-on that is off. Settings › Add-ons explains each one.",
     "addon_tailcat": "An add-on that is off. Settings › Add-ons explains each one.",

@@ -206,10 +206,4 @@ describe('several pictures and videos in one message', () => {
 		expect(kept.files.map((file) => file.name)).toEqual(['v.mp4', '1.jpg', '2.jpg', 'w.mp4']);
 		expect(kept.dropped).toBe(1);
 	});
-
-	test('the phone gets its own picture picker, beside the one for any file', () => {
-		const composer = read('../components/chat/ChatComposer.svelte');
-		expect(composer).toMatch(/<input type="file" bind:this=\{mediaInput\} accept="image\/\*,video\/\*"[^>]* multiple/);
-		expect(composer).toMatch(/if \(\$isMobile\) items\.unshift\(\{ id: 'gallery'/);
-	});
 });

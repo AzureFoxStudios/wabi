@@ -2,6 +2,7 @@
  * Words and small decisions for the Channel settings dialog (design contract §7.13, §8.9, §9).
  * Kept out of the component so the copy and the save rules can be tested without a DOM.
  */
+import { samePicked } from '$lib/announcementAis';
 import { retentionLabel } from '$lib/privacy/privacyState';
 import type { Translate } from '$lib/i18n/translate';
 import type { SelectOption } from '$lib/components/ui/Select.svelte';
@@ -85,14 +86,75 @@ export function retentionOptions(t: Translate): SelectOption[] {
 
 /** The hint a read-only row adds for members who cannot change it. */
 
-/** Who may open an ordinary room (the server's channel gate). Same words as Admin › Channels. */
-export function gateOptions(t: Translate): SelectOption[] {
+/**
+ * Who may open an ordinary room: nobody picked is everybody, otherwise one staff rank and up, or
+ * the holders of any of the listed roles. The server keeps a rank and roles apart, and staff open
+ * every room that asks for a role.
+ */
+export interface RoomAccess {
+	/** '' | 'member' | 'moderator' | 'admin', and FOR_EVERYBODY for a new room in a folder */
+	minRole: string;
+	roleIds: string[];
+}
+export const OPEN_TO_ALL: RoomAccess = { minRole: '', roleIds: [] };
+/** A new room in a folder is for the same people as the folder; this says everybody, on purpose. */
+export const FOR_EVERYBODY = 'open';
+
+export interface AccessChoice {
+	id: string;
+	label: string;
+	/** Gets in as it is, so there is nothing to pick. */
+	already?: boolean;
+}
+
+const RANKS: Record<string, string> = { member: 'chset_model.gate_member', moderator: 'chset_model.gate_moderator', admin: 'chset_model.managers_label' };
+const isRank = (id: string) => Object.hasOwn(RANKS, id);
+
+/** What is picked, as shown above the search. */
+export function pickedAccess(access: RoomAccess, roles: { id: string; name: string }[], t: Translate): AccessChoice[] {
+	if (access.roleIds.length) {
+		return access.roleIds.map((id) => ({ id, label: roles.find((role) => role.id === id)?.name || t('role_pick.unknown') }));
+	}
+	if (access.minRole === FOR_EVERYBODY) return [{ id: FOR_EVERYBODY, label: t('chset_model.gate_all') }];
+	return isRank(access.minRole) ? [{ id: access.minRole, label: t(RANKS[access.minRole]) }] : [];
+}
+
+/** What can still be picked and matches the typed words. The server's own roles come first. */
+export function accessChoices(access: RoomAccess, roles: { id: string; name: string }[], query: string, t: Translate, inFolder = false): AccessChoice[] {
+	const words = query.trim().toLocaleLowerCase();
 	return [
-	{ value: '', label: t('chset_model.gate_all') },
-	{ value: 'member', label: t('chset_model.gate_member') },
-	{ value: 'moderator', label: t('chset_model.gate_moderator') },
-	{ value: 'admin', label: t('chset_model.managers_label') }
-	];
+		...(inFolder && access.minRole !== FOR_EVERYBODY ? [{ id: FOR_EVERYBODY, label: t('chset_model.gate_all') }] : []),
+		...roles.filter((role) => role.name && !access.roleIds.includes(role.id)).map((role) => ({ id: role.id, label: role.name })),
+		...Object.keys(RANKS)
+			.filter((rank) => access.roleIds.length || rank !== access.minRole)
+			.map((rank) => ({ id: rank, label: t(RANKS[rank]), ...(access.roleIds.length && rank !== 'member' ? { already: true } : {}) }))
+	].filter((choice) => choice.label.toLocaleLowerCase().includes(words));
+}
+
+/** A role joins the picked roles; a rank stands alone, and so replaces them. */
+export function pickAccess(access: RoomAccess, id: string): RoomAccess {
+	if (isRank(id) || id === FOR_EVERYBODY) return { minRole: id, roleIds: [] };
+	return { minRole: '', roleIds: access.roleIds.includes(id) ? access.roleIds : [...access.roleIds, id] };
+}
+
+export function dropAccess(access: RoomAccess, id: string): RoomAccess {
+	return isRank(id) || id === FOR_EVERYBODY ? OPEN_TO_ALL : { minRole: '', roleIds: access.roleIds.filter((held) => held !== id) };
+}
+
+export function sameAccess(a: RoomAccess, b: RoomAccess): boolean {
+	return a.minRole === b.minRole && a.roleIds.length === b.roleIds.length && a.roleIds.every((id) => b.roleIds.includes(id));
+}
+
+/** A room's entry in the answer of `/channel-gates`. Roles narrow a room more than "member" does. */
+export function roomAccess(gates: { minRoles?: unknown; roleIds?: unknown }, room: string): RoomAccess {
+	const rank = (gates.minRoles as Record<string, string> | undefined)?.[room] ?? '';
+	const roles = (gates.roleIds as Record<string, string[]> | undefined)?.[room] ?? [];
+	return roles.length ? { minRole: '', roleIds: roles } : { minRole: rank, roleIds: [] };
+}
+
+/** "Bakers, Painters", or the words for everybody. */
+export function accessWords(access: RoomAccess, roles: { id: string; name: string }[], t: Translate): string {
+	return pickedAccess(access, roles, t).map((choice) => choice.label).join(', ') || t('chset_model.gate_all');
 }
 
 /**
@@ -168,9 +230,11 @@ export interface ChannelDraftBaseline {
 	voiceEntryMode: string;
 	voiceListenOnlySpeakers: string;
 	renderWindow: number;
-	gate: string | null;
+	gate: RoomAccess | null;
 	/** Human space or AI space; null until the server has said what it is. */
 	aiSpace: string | null;
+	/** The AIs that may post in an announcement channel; null until known, and in other kinds. */
+	announcementAis: number[] | null;
 	/** Live rooms: post a line when someone goes away or comes back. The client default is on. */
 	afkAnnounce: boolean;
 }
@@ -187,8 +251,9 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 	if (draft.retention !== undefined) return true;
 	if (draft.liveFields.some((value) => value.trim() !== '')) return true;
 	if ((draft.name.trim() || base.name) !== base.name) return true;
-	if (draft.gate !== null && base.gate !== null && draft.gate !== base.gate) return true;
+	if (draft.gate !== null && base.gate !== null && !sameAccess(draft.gate, base.gate)) return true;
 	if (draft.aiSpace !== null && base.aiSpace !== null && draft.aiSpace !== base.aiSpace) return true;
+	if (draft.announcementAis && base.announcementAis && !samePicked(draft.announcementAis, base.announcementAis)) return true;
 	return (
 		draft.description !== base.description ||
 		draft.forceSpoiler !== base.forceSpoiler ||

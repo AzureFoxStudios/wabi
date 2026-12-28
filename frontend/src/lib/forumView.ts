@@ -111,7 +111,7 @@ export function forumActionCopy(action: ForumAction): { title: string; text: str
 }
 
 /**
- * A category rename moves one thread at a time, so a failure can land part-way. The copy says
+ * A label's new name is given to one thread at a time, so a failure can land part-way. The copy says
  * how many threads already carry the new name, read back from the list after the attempt.
  */
 export function forumRenameCopy(from: string, to: string, moved: number, total: number): { title: string; text: string } {
@@ -155,26 +155,4 @@ export function forumVoteSourceNote(
 	else if (post.ai_votes > 0) notes.push(t('forum.ai_votes', { values: { count: post.ai_votes } }));
 	if (post.unattributed_votes > 0) notes.push(t('forum.votes_unattributed', { values: { count: post.unattributed_votes } }));
 	return notes.join(' ');
-}
-
-/**
- * Show a category on list rows only when it tells the rows apart: the list is not filtered to
- * one category and the threads span more than one (a "Discussion" pill on every row says nothing).
- */
-export function forumRowsShowCategory(categories: readonly string[], filtered: boolean): boolean {
-	return !filtered && new Set(categories).size > 1;
-}
-
-/**
- * The category filter's rows, in the order categories are known: the ones threads use, the ones
- * added on this device (so a new one can be found before a thread uses it) and the applied one.
- * Unused defaults are left out; a filter that can only answer "No threads match" is noise.
- */
-export function forumFilterCategories(
-	categories: readonly string[],
-	counts: ReadonlyMap<string, number>,
-	custom: readonly string[],
-	active: string | null
-): string[] {
-	return categories.filter((cat) => (counts.get(cat) || 0) > 0 || custom.includes(cat) || cat === active);
 }

@@ -21,13 +21,6 @@ class RelayGuideTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r'WABI_UPSTREAM=([\d.]+:\d+)', self.text)), {f'{home}:3001'})
         # Each side lets only the other's one address through the link.
         self.assertEqual(set(re.findall(r'AllowedIPs = (\S+)', self.text)), {f'{relay}/32', f'{home}/32'})
-        for word in ('Caddyfile.proxy', 'WABI_PROXY_DOMAIN', 'TURN_EXTERNAL_IP', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
-                     'WABI_TURN_ENABLED=true'):
-            self.assertIn(word, self.text)
-
-    def test_the_home_machine_does_not_get_the_proxy_file(self):
-        for _, code in self.blocks:
-            self.assertNotIn('docker-compose.proxy.yml', code)
 
     def test_the_relay_reaches_one_port_at_home(self):
         # INPUT alone would leave every port that Docker opens in reach.

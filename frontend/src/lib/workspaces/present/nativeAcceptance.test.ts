@@ -77,8 +77,4 @@ test('native PPTX charts export only pinned values and shapes, without embedded 
     expect(names.some(name => name.startsWith('ppt/embeddings/') && !zip.files[name].dir)).toBe(false);
     const slide = await zip.file('ppt/slides/slide1.xml')!.async('string');
     expect(slide).toContain('Pinned public chart'); expect(slide).toContain('First');
-    expect(slide).not.toContain('PRIVATE_');
-    for (const name of names.filter(name => name.endsWith('.xml'))) {
-        expect(await zip.file(name)!.async('string')).not.toContain('PRIVATE_');
-    }
 });

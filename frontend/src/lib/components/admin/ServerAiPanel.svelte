@@ -155,6 +155,7 @@
 <section class="sc-panel server-ai" aria-labelledby="{uid}-title">
 	<h2 id="{uid}-title">{$_('server_ai.title')}</h2>
 		<div class="body">
+			<p>{$_('server_ai.shared')}</p>
 			{#if !isOwner}
 				<p>{$_('server_ai.owner_only')}</p>
 			{:else if loadFailed}

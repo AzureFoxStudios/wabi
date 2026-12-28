@@ -40,7 +40,6 @@ export class ShimmerEffect implements AmbientEffect {
 	defaultConfig: EffectConfig = {
 		color: '#7dd8ff',
 		color2: '#bfeaff',
-		color3: '#0a1424',
 		intensity: 0.75,
 		size: 1,
 		speed: 1,

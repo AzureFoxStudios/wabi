@@ -5,7 +5,7 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
-      - 'frontend/src/lib/components/ProjectAIConnection.svelte'
+      - 'frontend/src/lib/components/admin/ServerAiPanel.svelte'
       - 'scripts/wabi-project-plugin.mjs'
       - 'scripts/wabi-project-mcp.mjs'
       - 'scripts/wabi-project-worker.mjs'
@@ -19,7 +19,7 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
-      - 'frontend/src/lib/components/ProjectAIConnection.svelte'
+      - 'frontend/src/lib/components/admin/ServerAiPanel.svelte'
       - 'scripts/wabi-project-plugin.mjs'
       - 'scripts/wabi-project-mcp.mjs'
       - 'scripts/wabi-project-worker.mjs'
@@ -28,6 +28,12 @@ on:
       - 'scripts/tests/wabi-project-plugin.test.mjs'
       - 'scripts/tests/wabi-project-worker.test.mjs'
       - '.github/workflows/project-plugin-checks.yml'
+
+# A newer push to a pull request stops the older run of this workflow for it. Any other run
+# (main, a tag, the schedule, by hand) is alone in its group, so it is never stopped or skipped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

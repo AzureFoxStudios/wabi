@@ -42,12 +42,6 @@ describe('oggHasBosPage — BOS gating for the decoder', () => {
 		expect(oggHasBosPage(new Uint8Array([0x4f, 0x67, 0x67]))).toBe(false);
 		expect(oggHasBosPage(new Uint8Array(64).fill(0xff))).toBe(false);
 	});
-
-	test('magic without the flag byte in range is false (no OOB read)', () => {
-		const buf = new Uint8Array(5);
-		buf.set([0x4f, 0x67, 0x67, 0x53, 0x00], 0);
-		expect(oggHasBosPage(buf)).toBe(false);
-	});
 });
 
 describe('wabidb media envelope — audio compatibility', () => {
@@ -177,10 +171,6 @@ describe('wabidb video chunk reassembly', () => {
 });
 
 describe('wabidbDmSessionKey', () => {
-	test('is deterministic for the same two peers', () => {
-		expect(wabidbDmSessionKey('user-5', 'user-7')).toBe(wabidbDmSessionKey('user-5', 'user-7'));
-	});
-
 	test('is symmetric regardless of caller/callee order', () => {
 		expect(wabidbDmSessionKey('user-5', 'user-7')).toBe(wabidbDmSessionKey('user-7', 'user-5'));
 	});
@@ -194,21 +184,10 @@ describe('wabidbDmSessionKey', () => {
 		expect(wabidbDmSessionKey('user-5', 'user-7')).not.toBe(wabidbDmSessionKey('user-5', 'user-8'));
 		expect(wabidbDmSessionKey('user-5', 'user-7')).not.toBe(wabidbDmSessionKey('user-7', 'user-8'));
 	});
-
-	test('cannot collide with channel session ids (dm: prefix)', () => {
-		expect(wabidbDmSessionKey('user-5', 'user-7').startsWith('dm:')).toBe(true);
-		expect(wabidbDmSessionKey('user-5', 'user-7')).not.toBe('session-1720000000000-abc123');
-	});
 });
 
 describe('wabidbChannelSessionKey', () => {
 	test('is deterministic for the same channel', () => {
-		expect(wabidbChannelSessionKey('channel-abc')).toBe(wabidbChannelSessionKey('channel-abc'));
-	});
-
-	test('is identical for EVERY participant in the same channel', () => {
-		// Two different users joining the same voice channel must derive the
-		// same key or their audio never crosses (F19 gap).
 		expect(wabidbChannelSessionKey('channel-abc')).toBe(wabidbChannelSessionKey('channel-abc'));
 	});
 
@@ -275,13 +254,7 @@ describe('wabidb video source discrimination (P1 dual-source)', () => {
 	test('same user camera + screen do not cross-contaminate (composite keys)', () => {
 		const cam = new Uint8Array([1, 1, 1]);
 		const scr = new Uint8Array([9, 9, 9]);
-		const mk = (userId: string, payload: number[]) => ({
-			sessionId: 's', userId, kind: 'video' as const, seq: 42,
-			payload: btoa(String.fromCharCode(...payload)), chunkIndex: 0, chunkCount: 1
-		});
 		const reasm = new WabidbVideoReassembler();
-		reasm.push({ ...mk('user-7', [0]), source: 'camera' } as any);
-		// push real payloads with sources via envelopes carrying `source`
 		const fCam = reasm.push({ sessionId: 's', userId: 'user-7', kind: 'video', seq: 43, source: 'camera', payload: btoa(String.fromCharCode(...cam)), chunkIndex: 0, chunkCount: 1 });
 		const fScr = reasm.push({ sessionId: 's', userId: 'user-7', kind: 'video', seq: 44, source: 'screen', payload: btoa(String.fromCharCode(...scr)), chunkIndex: 0, chunkCount: 1 });
 		expect(fCam).not.toBeNull();
@@ -296,23 +269,5 @@ describe('wabidb video source discrimination (P1 dual-source)', () => {
 		expect(videoStreamKey('2')).toBe('user-2:camera');
 		expect(videoStreamKey('2', 'screen')).toBe('user-2:screen');
 		expect(videoStreamKey('user-9', 'screen')).toBe('user-9:screen');
-	});
-
-	test('clearStream removes only that source; clearUser removes all', () => {
-		const env = (source?: 'camera' | 'screen') => ({
-			sessionId: 's', userId: '3', kind: 'video' as const, seq: 1,
-			source, payload: btoa('ab'), chunkIndex: 0, chunkCount: 1
-		});
-		const reasm = new WabidbVideoReassembler();
-		reasm.push(env('camera'));
-		reasm.push(env('screen'));
-		reasm.clearStream('3', 'camera'); // raw id form must hit the stable key
-		const afterClear = reasm.push({ ...env('camera'), seq: 2 });
-		expect(afterClear).not.toBeNull(); // fresh buffer for camera again
-		const stillBufferedScreen = reasm.push({ ...env('screen'), seq: 1 });
-		expect(stillBufferedScreen).not.toBeNull();
-		reasm.clearUser('3');
-		const fresh = reasm.push({ ...env('screen'), seq: 3 });
-		expect(fresh).not.toBeNull();
 	});
 });

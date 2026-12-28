@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PICKER_EDGE, reactionPickerPosition } from './reactionPickerPosition';
 
 const windows = [
@@ -36,13 +34,4 @@ describe('the reaction picker is fully inside the window', () => {
 	test('a window smaller than the picker still shows its top left, where the search box is', () => {
 		expect(reactionPickerPosition({ x: 100, y: 100 }, { width: 440, height: 500 }, { width: 300, height: 300 })).toEqual({ left: PICKER_EDGE, top: PICKER_EDGE });
 	});
-});
-
-test('the picker placed at a message drops its composer placement', () => {
-	const css = readFileSync(join(import.meta.dir, '..', 'EmojiPicker.svelte'), 'utf8');
-	const anchored = css.match(/:global\(\.reaction-picker-anchor\) \.emoji-picker \{([^}]*)\}/)?.[1] ?? '';
-	expect(anchored).toContain('position: static;');
-	// A shared rule once shifted the popover by half its width, so it left a phone's screen.
-	const shared = readFileSync(join(import.meta.dir, '..', '..', '..', 'styles', 'components', 'ml-actions.css'), 'utf8');
-	expect(shared).not.toMatch(/\.reaction-picker-anchor[^{]*\{[^}]*transform/);
 });

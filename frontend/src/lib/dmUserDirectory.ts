@@ -1,3 +1,4 @@
+import { matchRank, ranked } from './suggestions/matching';
 import type { User } from './socket-types';
 
 function normalizeLookupValue(value: string): string {
@@ -28,32 +29,29 @@ export function buildDmDirectoryUsers(options: {
 	searchQuery?: string;
 }): User[] {
 	const { onlineUsers, serverMembers, currentUser, searchQuery = '' } = options;
-	const normalizedQuery = normalizeLookupValue(searchQuery);
+	const normalizedQuery = normalizeLookupValue(searchQuery).replace(/^@/, '');
+	const hidden = new Set(serverMembers.filter(user => user.nameOnly).map(getDmDirectoryKey));
 	const candidates = new Map<string, User>();
 
 	for (const user of serverMembers) {
-		if (isCurrentUser(user, currentUser)) continue;
+		if (user.nameOnly || isCurrentUser(user, currentUser) || hidden.has(getDmDirectoryKey(user))) continue;
 		// Only the list of who is here says that somebody is; the member list keeps a status from before.
 		candidates.set(getDmDirectoryKey(user), user.status === 'offline' ? user : { ...user, status: 'offline' });
 	}
 
 	for (const user of onlineUsers) {
-		if (isCurrentUser(user, currentUser)) continue;
+		if (user.nameOnly || isCurrentUser(user, currentUser) || hidden.has(getDmDirectoryKey(user))) continue;
 		candidates.set(getDmDirectoryKey(user), user);
 	}
 
-	return Array.from(candidates.values())
-		.filter((user) => {
-			if (!normalizedQuery) return true;
-			const username = normalizeLookupValue(user.username);
-			const handle = normalizeLookupValue(user.handle || '');
-			return username.includes(normalizedQuery) || handle.includes(normalizedQuery);
-		})
-		.sort((left, right) => {
-			const statusDelta = getStatusPriority(left.status) - getStatusPriority(right.status);
-			if (statusDelta !== 0) return statusDelta;
-			return left.username.localeCompare(right.username);
-		});
+	const people = [...candidates.values()].sort((left, right) => {
+		const presence = getStatusPriority(left.status) - getStatusPriority(right.status);
+		return presence || left.username.localeCompare(right.username);
+	});
+	if (!normalizedQuery) return people;
+	return ranked(people, user => matchRank(normalizedQuery, [
+		normalizeLookupValue(user.username), normalizeLookupValue(user.handle || '')
+	]));
 }
 
 export function findDmDirectoryUserByUsername(options: {

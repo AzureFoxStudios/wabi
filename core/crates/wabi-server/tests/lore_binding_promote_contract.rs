@@ -153,7 +153,6 @@ async fn bindings_and_promotes_survive_restart_and_message_deletion() {
     // Reopen the same data dir: replay must restore binding + promote record.
     let state = Arc::new(writer_drain::app_state(&test_config(tmp.path())).await.unwrap());
     let got = state.wdb.lore_get_binding(chat_channel).await.unwrap().unwrap();
-    assert_eq!(got.repo_channel_id, got.repo_channel_id);
     assert_eq!(got.mode, "hybrid");
     let promotes = state.wdb.lore_promotes_for_message(&message_id).await.unwrap();
     assert_eq!(promotes.len(), 1);

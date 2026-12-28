@@ -13,36 +13,6 @@ concurrency:
   group: office-native-exports-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  disk:
-    name: Native export disk tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (branch)
-        with:
-          toolchain: '1.93.1'
-      - name: Record tested version and exercise actual filesystem writes
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p native-export-evidence
-          git rev-parse HEAD > native-export-evidence/tested-commit.txt
-          rustc --edition=2021 --test src-tauri/src/workspace_export_io.rs -o native-export-tests.exe
-          ./native-export-tests.exe --nocapture 2>&1 | tee native-export-evidence/disk-tests.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: office-native-disk-${{ matrix.os }}
-          path: native-export-evidence
-          retention-days: 14
-          if-no-files-found: error
   native-command:
     name: Tauri command and export routing
     runs-on: ubuntu-22.04

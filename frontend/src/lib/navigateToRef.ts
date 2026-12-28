@@ -44,6 +44,8 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 			if (!get(channels).some(channel => channel.id === ref.channelId && channel.type === 'lore')) throw new Error('Lore project unavailable');
 			if (isBookFile(ref.filePath) && !ref.lines) { await (await import('./openBook')).openProjectBook(ref.channelId, ref.filePath); break; }
 			setPendingNav(ref); openChannel(ref.channelId); break;
+		case 'project_card':
+			setPendingNav(ref); openChannel(ref.channelId); break;
 		case 'user':
 			console.info(`[navigateToRef] User profile not yet implemented for userId: ${ref.userId}`);
 			break;

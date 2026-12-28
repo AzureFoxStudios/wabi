@@ -20,7 +20,7 @@ fn thread_locks() -> &'static crate::call_access::SessionLocks {
     LOCKS.get_or_init(Default::default)
 }
 
-async fn can_moderate(
+pub(super) async fn can_moderate(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
@@ -40,13 +40,13 @@ async fn can_moderate(
 
 /// The moment before which this room's posts are hidden from the caller
 /// (`channel_access::history_cutoff`).
-async fn hidden_before(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>, AppError> {
+pub(super) async fn hidden_before(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>, AppError> {
     crate::channel_access::history_cutoff_of(state, auth, channel_id).await
 }
 
 /// A post the caller may act on. One hidden from them answers like a missing
 /// one, unless an AI account wrote it itself.
-async fn live_post(
+pub(super) async fn live_post(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
@@ -86,6 +86,13 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
             "/{channel_id}/threads/{thread_id}/posts/{post_id}/solution",
             axum::routing::post(mark_solution),
         )
+        .route("/{channel_id}/extras", axum::routing::get(super::forum_extras::read))
+        .route("/{channel_id}/labels", axum::routing::put(super::forum_extras::set_labels))
+        .route(
+            "/{channel_id}/threads/{thread_id}/posts/{post_id}/award",
+            axum::routing::post(super::forum_extras::give),
+        )
+        .route("/{channel_id}/awards/{award_id}", axum::routing::delete(super::forum_extras::take_off))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::channel_access::require_channel_with_read_gate,

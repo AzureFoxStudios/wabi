@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isNearMessageBottom, MESSAGE_BOTTOM_FOLLOW_THRESHOLD_PX } from './messageViewport';
+import { isNearMessageBottom } from './messageViewport';
 
 describe('conversation viewport following', () => {
 	test('follows the latest messages when already near the bottom', () => {
@@ -16,7 +16,6 @@ describe('conversation viewport following', () => {
 	});
 
 	test('uses a bounded non-negative threshold', () => {
-		expect(MESSAGE_BOTTOM_FOLLOW_THRESHOLD_PX).toBeGreaterThan(0);
 		expect(isNearMessageBottom({ scrollHeight: 100, scrollTop: 0, clientHeight: 100 }, -5)).toBe(true);
 	});
 });

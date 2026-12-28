@@ -8,7 +8,10 @@ mock.module('$lib/channelStore', () => ({ channels }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => server }));
 mock.module('$lib/navigateToRef', () => ({ navigateToRef: async (target: unknown) => { opened.push(target); } }));
 mock.module('$lib/layoutStore', () => ({ layoutStore: {} }));
-mock.module('$lib/socket', () => ({ currentChannel: writable(null), joinChannel: async () => {} }));
+mock.module('$lib/socket', () => ({ joinChannel: async () => {} }));
+mock.module('$lib/socketConnection', () => ({ connected: writable(false) }));
+mock.module('$lib/channelNavigation', () => ({ openChannel: () => {} }));
+mock.module('$lib/pendingServerNavigation', () => ({ consumePendingChannelNavigation: () => null }));
 const { applyWabiNavTarget, parseWabiNavFromSearch } = await import('./deepLink');
 test('a fresh Lore file link waits for the authenticated project snapshot and opens once', async () => {
  const target = {kind:'lore_file' as const, channelId:'project', filePath:'proof/file.txt'};
@@ -34,4 +37,22 @@ test('a pending Lore link cannot cross into another server', async () => {
 test('Lore search links reject missing identity and parent traversal', () => {
  expect(parseWabiNavFromSearch('?wabiNav=lore_file&channelId=project&path=proof%2Ffile.txt')).toEqual({kind:'lore_file',channelId:'project',filePath:'proof/file.txt'});
  expect(parseWabiNavFromSearch('?wabiNav=lore_file&channelId=project&path=..%2Ffile')).toBeNull();
+});
+
+test('wiki citations wait for the right room and cannot jump servers or traverse paths', async () => {
+ const target = {kind:'wiki_page' as const, channelId:'handbook', pageId:'page_12'};
+ expect(parseWabiNavFromSearch('?wabiNav=wiki_page&channelId=handbook&pageId=page_12')).toEqual(target);
+ expect(parseWabiNavFromSearch('?wabiNav=wiki_page&channelId=handbook&pageId=..%2Froom')).toBeNull();
+ opened.length=0;
+ channels.set([{id:'handbook', type:'text'}]);
+ applyWabiNavTarget(target);
+ await Promise.resolve();
+ expect(opened).toHaveLength(0);
+ channels.set([{id:'handbook', type:'wiki'}]);
+ await Promise.resolve();
+ expect(opened).toEqual([target]);
+ applyWabiNavTarget(target);
+ server='https://other.test';
+ await Promise.resolve();
+ expect(opened).toHaveLength(1);
 });

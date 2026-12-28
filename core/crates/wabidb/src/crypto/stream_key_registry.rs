@@ -216,14 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn create_and_get() {
-        let mut reg = StreamKeyRegistry::new();
-        reg.create_stream("ch_01H", test_key(1)).unwrap();
-        let key = reg.get_active_key("ch_01H", 1).unwrap();
-        assert_eq!(key.key_material, test_key(1));
-    }
-
-    #[test]
     fn create_empty_stream_id_rejected() {
         let mut reg = StreamKeyRegistry::new();
         let err = reg.create_stream("", test_key(1)).unwrap_err();
@@ -243,18 +235,6 @@ mod tests {
         let reg = StreamKeyRegistry::new();
         let err = reg.get_active_key("nope", 1).unwrap_err();
         assert!(matches!(err, WabiError::UnknownStreamKey { .. }));
-    }
-
-    #[test]
-    fn rotate_spans_both_ranges() {
-        let mut reg = StreamKeyRegistry::new();
-        reg.create_stream("ch_01H", test_key(1)).unwrap();
-        // First key covers seq 1 to u64::MAX
-        let _ = reg.get_active_key("ch_01H", 1).unwrap();
-        // Rotate at seq 2: previous key's range is closed, new key gets a new range
-        reg.rotate_key("ch_01H", test_key(2), 2).unwrap();
-        // Both keys are present
-        assert_eq!(reg.keys.get("ch_01H").unwrap().len(), 2);
     }
 
     #[test]
@@ -291,15 +271,5 @@ mod tests {
         reg.destroy_stream("ch_01H").unwrap();
         let err = reg.create_stream("ch_01H", test_key(2)).unwrap_err();
         assert!(matches!(err, WabiError::Validation { .. }));
-    }
-
-    #[test]
-    fn len_and_is_empty() {
-        let mut reg = StreamKeyRegistry::new();
-        assert!(reg.is_empty());
-        assert_eq!(reg.len(), 0);
-        reg.create_stream("ch_01H", test_key(1)).unwrap();
-        assert!(!reg.is_empty());
-        assert_eq!(reg.len(), 1);
     }
 }

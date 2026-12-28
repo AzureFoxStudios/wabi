@@ -16,6 +16,7 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import WritingSuggestions from './WritingSuggestions.svelte';
 	import SelectionBubble from './SelectionBubble.svelte';
 	import InsertMenu from './InsertMenu.svelte';
 	import type { WritingController } from './writingController.svelte';
@@ -45,6 +46,9 @@
 
 <div class="writing {className}" class:hang class:phone={onPhone} bind:this={host}>
 	{@render children()}
+	{#if controller.view && !readonly}
+		<WritingSuggestions {controller} view={controller.view} />
+	{/if}
 	{#if blocks && !readonly && controller.markdown}
 		<InsertMenu {controller} {host} {hang} phone={onPhone} {onimage} {imageBusy} />
 	{/if}

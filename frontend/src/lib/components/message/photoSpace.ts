@@ -1,8 +1,8 @@
 /**
  * The room a photo in a message takes before it is there, and when it is worth loading.
  *
- * A message does not say how large its photo is. A photo seen before in this window keeps exactly the
- * room it will need; one that was not gets a middling box, so that photos far off the screen have a
+ * A message says how large its photo is only when the photo has a small copy. That one, and a photo seen
+ * before in this window, keeps exactly the room it will need; any other gets a middling box, so that photos far off the screen have a
  * height and are not all loaded at once. The box follows `.inline-image` (styles/components/ml-media.css):
  * at most 420 wide and `--media-h` high, which phones make smaller.
  */
@@ -19,6 +19,13 @@ function rememberPhotoSize(url: string, image: { naturalWidth: number; naturalHe
 	sizes.delete(url);
 	sizes.set(url, { width: image.naturalWidth, height: image.naturalHeight });
 	if (sizes.size > REMEMBERED) sizes.delete(sizes.keys().next().value!);
+}
+
+/** For a photo whose message says how large it is: the address again, now with its size known. */
+export function withPhotoSize(url: string, size: { width?: unknown; height?: unknown } | null | undefined): string {
+	const [width, height] = [Number(size?.width), Number(size?.height)];
+	if (url && !sizes.has(url) && Number.isFinite(width) && Number.isFinite(height)) rememberPhotoSize(url, { naturalWidth: width, naturalHeight: height });
+	return url;
 }
 
 /** The styles of the box for this photo; `known` only when it was seen before. */

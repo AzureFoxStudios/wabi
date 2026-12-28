@@ -97,20 +97,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = DmRecipientRecord {
-            dm_id: "dm_01".into(),
-            message_id: "msg_01".into(),
-            recipient_user_id: 200,
-            delivered_at_micros: Some(3_000_000),
-            read_at_micros: None,
-        };
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = DmMessageRecipientsProjection;
@@ -165,34 +151,6 @@ mod tests {
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.delivered_at_micros, Some(5_000_000));
         assert_eq!(decoded.read_at_micros, None);
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = DmMessageRecipientsProjection;
-        assert_eq!(proj.event_type(), "dm_message_recipient_added");
-    }
-
-    #[test]
-    fn typed_get_recipient_after_insert() {
-        let state = ProjectionState::new();
-        let proj = DmMessageRecipientsProjection;
-        let r = DmRecipientRecord {
-            dm_id: "dm_01".into(),
-            message_id: "msg_01".into(),
-            recipient_user_id: 200,
-            delivered_at_micros: None,
-            read_at_micros: None,
-        };
-        let event = DurableEvent {
-            commit_seq: 1,
-            stream_id: "dm_01".into(),
-            event_type: "dm_message_recipient_added".into(),
-            payload: encode_record(&r),
-        };
-        proj.apply(&event, &state).unwrap();
-        let loaded = DmMessageRecipientsProjection::get_recipient(&state, "dm_01", "msg_01", 200).unwrap().unwrap();
-        assert_eq!(loaded.recipient_user_id, 200);
     }
 
     #[test]

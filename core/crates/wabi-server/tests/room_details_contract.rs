@@ -135,3 +135,26 @@ async fn a_live_room_that_keeps_one_message_keeps_the_newest() {
         assert_eq!(texts, [json!(text)]);
     }
 }
+
+/// A new name says nothing about the folder. Only a parent that was sent moves a room.
+#[tokio::test]
+async fn a_renamed_room_stays_in_its_folder_and_a_side_room_with_its_voice_room() {
+    let s = Server::start().await;
+    let mut owner = s.connect(s.owner).await;
+    for kind in [ChannelKind::Category, ChannelKind::Voice] {
+        let folder = s.state.wdb.create_channel("folder", kind, s.owner, false).await.unwrap();
+        let room = s.state.wdb.create_channel("room", ChannelKind::Voice, s.owner, false).await.unwrap();
+        s.put_in(&room, &folder).await;
+        for settings in [json!({"name": "renamed"}), json!({"description": "about"}), json!({"forceSpoiler": true}), json!({"position": 4})] {
+            owner.emit("update-channel-settings", json!({"channelId": room, "settings": settings})).await;
+            owner.event("channel-settings-updated").await;
+            let now = s.state.wdb.get_channel(&room).await.unwrap().unwrap();
+            assert_eq!(now.parent_id.as_ref(), Some(&folder), "{settings}");
+        }
+        let now = s.state.wdb.get_channel(&room).await.unwrap().unwrap();
+        assert_eq!((now.name.as_str(), now.description.as_deref(), now.force_spoiler, now.position), ("renamed", Some("about"), true, 4));
+        owner.emit("update-channel-settings", json!({"channelId": room, "settings": {"parentId": null}})).await;
+        owner.event("channel-settings-updated").await;
+        assert_eq!(s.state.wdb.get_channel(&room).await.unwrap().unwrap().parent_id, None);
+    }
+}
