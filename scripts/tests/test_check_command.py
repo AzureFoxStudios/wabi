@@ -31,7 +31,7 @@ class CheckCommandTest(unittest.TestCase):
         missing = []
         for step in steps:
             step = re.sub(r"['\"\\]", '', step).replace(' --json', '').strip()
-            if any(name in step for name in left_out) or '$(' in step:
+            if any(name in step for name in left_out) or '$' in step:
                 continue
             wanted = [word for word in step.split() if word != '--locked']
             if not all(word in words.split() for word in wanted):

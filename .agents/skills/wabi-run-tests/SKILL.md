@@ -26,8 +26,9 @@ The rest of this page is for a single test, a small disk and reading a failure.
 | `supply-chain` | `scripts/security/*` pin, lifecycle-script and audit gates |
 
 `.github/workflows/build.yml` adds `build-server` (static frontend build,
-`cargo test --locked --workspace`, release build, a `GET /` smoke on port 3199,
-retention and desktop-host smokes) and `frontend-checks` (`npm ci`,
+release build, a `GET /` smoke on port 3199, retention and desktop-host smokes;
+for a release tag or a run by hand also `cargo test --locked --workspace`, which
+`ci.yml` runs for everything else) and `frontend-checks` (`npm ci`,
 `bun test --isolate src/lib`, a `TZ=America/New_York` calendar test, static
 build, `scripts/pwa-production-smoke.mjs` under `xvfb-run`). `core-browser-smokes.yml`
 runs the core browser smokes by name and every other browser check through
@@ -115,7 +116,8 @@ bun run check                 # svelte-kit sync && svelte-check
   `READER_CHROMIUM_PATH`): check the script header.
   `node scripts/run-browser-checks.mjs [name …]` (from `frontend/`)
   sets them all, gives each script its own display, runs a few at a time and
-  prints a failing script's output; `--list` shows what it runs and what it leaves out and why. It needs
+  prints a failing script's output; `--list` shows what it runs and what it leaves out and why, and
+  `--part 2/4` runs one of the four parts that CI shares out over machines. It needs
   `target/debug/wabi-server` (or `WABI_SMOKE_SERVER_BINARY`) with the static
   frontend embedded, both built with the same `WABI_SOURCE_REVISION`.
 
