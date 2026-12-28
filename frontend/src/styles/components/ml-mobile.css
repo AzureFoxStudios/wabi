@@ -189,11 +189,6 @@
 			font-size: 0.78rem;
 		}
 
-		.emoji-large {
-			width: 48px;
-			height: 48px;
-		}
-
 		/* Compact file gallery */
 		.files-gallery {
 			grid-template-columns: repeat(2, 1fr);
@@ -321,11 +316,6 @@
 		}
 		.image-container {
 			--media-h: 140px;
-		}
-
-		.emoji-large {
-			width: 40px;
-			height: 40px;
 		}
 
 		.files-gallery {

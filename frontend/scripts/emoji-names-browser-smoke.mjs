@@ -1,5 +1,6 @@
 // `:joy:` is 😂 while writing, in the sent message and in an old one, also when a sticker is called
-// `joy`; a sticker is sent large. The app of this folder in a real browser, on an empty server.
+// `joy`; a sticker is sent large. A message of only emotes shows them large, and smaller with each
+// further one, on a computer and on a phone. The app of this folder in a real browser, on an empty server.
 //
 //   node scripts/emoji-names-browser-smoke.mjs
 import assert from 'node:assert/strict';
@@ -30,9 +31,9 @@ const owner = await api('/api/auth/register', null, { username: 'gardener', hand
 const made = await api('/api/channels', owner.accessToken, { name: 'garden', channel_type: 'text' });
 const room = made.channelId ?? made.channel_id ?? made.id ?? made.channel?.id;
 const picture = await readFile(new URL('../static/icon-192.png', import.meta.url));
-for (const name of ['joy', 'seal_joy']) {
+for (const [name, type] of [['joy', 'sticker'], ['seal_joy', 'sticker'], ['wave', 'emoji']]) {
 	const form = new FormData();
-	for (const [key, value] of Object.entries({ name, displayName: name, category: 'Sprouts', type: 'sticker' })) form.append(key, value);
+	for (const [key, value] of Object.entries({ name, displayName: name, category: 'Sprouts', type })) form.append(key, value);
 	form.append('file', new Blob([picture], { type: 'image/png' }), `${name}.png`);
 	await api('/api/emoji/upload', owner.accessToken, form);
 }
@@ -95,7 +96,44 @@ try {
 	await large.waitFor();
 	assert.match(await large.getAttribute('src'), /\/uploads\//);
 	await page.screenshot({ path: `${shots}/2-messages.png` });
+	assert.equal(await large.evaluate((image) => Math.round(image.getBoundingClientRect().height)), 96);
 	ok('a sticker is a large picture of its own');
+
+	// One to nine emotes, uploaded and standard ones mixed; the tenth message has words as well.
+	const only = Array.from({ length: 9 }, (_, index) => ':wave:' + '😂'.repeat(index));
+	for (const content of [...only, 'hello :wave: there']) await api('/api/messages', owner.accessToken, { channel_id: room, content });
+	const inWords = messages.locator('.markdown-content', { hasText: 'hello' }).locator('img.emoji-inline');
+	await inWords.waitFor();
+	/** Of each message with `:wave:` in it: how high the picture is, and how large the 😂 beside it. */
+	const sizes = () => messages.locator('.markdown-content:has(img.emoji-inline)').evaluateAll((bodies) => bodies.map((body) => {
+		const { height } = body.querySelector('img').getBoundingClientRect();
+		return { height: Math.round(height * 10) / 10, text: parseFloat(getComputedStyle(body.querySelector('p')).fontSize), fits: body.scrollWidth <= body.clientWidth + 1, lines: Math.round(body.getBoundingClientRect().height) };
+	}));
+	const measured = {};
+	for (const [where, viewport] of Object.entries({ computer: { width: 1200, height: 900 }, phone: { width: 390, height: 844 } })) {
+		await page.setViewportSize(viewport);
+		await page.waitForTimeout(500);
+		const found = measured[where] = await sizes();
+		assert.equal(found.length, 10, where);
+		assert.deepEqual(found.slice(0, 8).map(({ text }) => text), [52, 45, 39, 34, 29, 25, 21, 18], where);
+		assert.equal(found[8].height, found[9].height, `${where}: nine emotes have the size they have between words`);
+		for (const [index, { height, text, fits }] of found.entries()) {
+			assert.ok(Math.abs(height - 1.2 * text) < 0.6, `${where}: the uploaded emote goes with the standard one, ${height} beside ${text}`);
+			assert.ok(fits, `${where}: message ${index + 1} fits`);
+		}
+		await inWords.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: `${shots}/3-sizes-${where}.png` });
+	}
+	console.log(JSON.stringify(measured));
+	ok('only emotes: one is large, each further one makes them smaller, from nine on they are normal');
+
+	await page.setViewportSize({ width: 1200, height: 900 });
+	await composer.pressSequentially(':wave:');
+	await composer.press('Escape');
+	await page.locator('.chat-container .composer__send').click();
+	await large.nth(1).waitFor();
+	assert.equal(await large.nth(1).evaluate((image) => Math.round(image.getBoundingClientRect().height * 10) / 10), measured.computer[0].height);
+	ok('one uploaded emote sent from the message box is as large as one in a text');
 	console.log(JSON.stringify({ shots }));
 } catch (error) {
 	await page.screenshot({ path: `${shots}/failed.png` }).catch(() => {});
