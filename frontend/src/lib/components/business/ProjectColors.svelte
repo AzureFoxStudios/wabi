@@ -77,12 +77,17 @@
 	.bar .group { height: 32px; }
 	.bar .group[aria-pressed='true'] { background: var(--w-raise); color: var(--w-text); }
 	@container stage (max-width: 1079.98px) {
+		.bar :global(.w-select__label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	}
+	@container stage (min-width: 600px) and (max-width: 1079.98px) {
 		.bar .group { width: 28px; padding: 0; }
-		.bar .group span, .bar :global(.w-select__label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+		.bar .group span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 	}
 	@container stage (max-width: 599.98px) {
 		.bar { flex-wrap: wrap; gap: 0 2px; }
 		.bar .legend { display: contents; }
+		/* A finger gets no tooltip, so here the word stays and the icon goes. */
+		.bar .group :global(svg) { display: none; }
 	}
 	@media (pointer: coarse) {
 		.bar .group { min-width: 44px; height: 44px; }
