@@ -3,7 +3,7 @@
 	import { _ } from '$lib/i18n';
 	import type { PanelColors } from '../../types/theme';
 	import { panelRoles } from '$lib/theme/panelColors';
-	import { characterFor, deriveRoles } from '$lib/theme/roles';
+	import { themePreviewAttributes, themePreviewStyle } from '$lib/theme/themePicker';
 	import type { Theme } from '$lib/theme/themeTypes';
 
 	let { theme, panels = null }: { theme: Theme; panels?: PanelColors | null } = $props();
@@ -14,9 +14,10 @@
 		const roles = chosen ? panelRoles(chosen, theme) : null;
 		return roles ? `${css(roles)};background:${chosen!.bg}` : '';
 	};
+	const share = (part: 'side' | 'stage') => `${Math.round((theme.look?.[part] ?? 1) * 100)}%`;
 </script>
 
-<div class="preview" style={css(deriveRoles(theme))} data-char={characterFor(theme)} role="img" aria-label={$_('theme_preview.label')}>
+<div class="preview theme-art" style={themePreviewStyle(theme)} style:--side={share('side')} style:--stage={share('stage')} {...themePreviewAttributes(theme)} role="img" aria-label={$_('theme_preview.label')}>
 	<div class="side" style={panel('leftSidebar')}>
 		<b>Wabi</b>
 		<span># {$_('theme_preview.channel')}</span>
@@ -36,9 +37,9 @@
 		grid-template-columns: 84px minmax(0, 1fr) 44px;
 		min-height: 168px;
 		overflow: hidden;
-		border: var(--w-bw) solid var(--w-line-strong);
-		border-radius: var(--radius-md);
-		background: var(--w-bg);
+		border: var(--tp-bw) solid var(--w-line-strong);
+		border-radius: calc(10px * var(--tp-rs));
+		background: var(--w-bg) var(--tp-art, none) center / cover no-repeat;
 		color: var(--w-text);
 		font: var(--w-t-caption);
 	}
@@ -48,7 +49,7 @@
 		flex-direction: column;
 		gap: 6px;
 		padding: 10px 8px;
-		background: var(--w-bg2);
+		background: color-mix(in srgb, var(--w-bg2) var(--side), transparent);
 		color: var(--w-mute);
 	}
 	.side {
@@ -82,7 +83,7 @@
 		flex-direction: column;
 		gap: 8px;
 		padding: 10px 12px;
-		background: var(--w-bg);
+		background: color-mix(in srgb, var(--w-bg) var(--stage), transparent);
 		color: var(--w-text);
 	}
 	.title {

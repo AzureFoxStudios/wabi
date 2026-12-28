@@ -1,6 +1,8 @@
 # Shared Project workspace
 
-The Project view groups a shared Board, Wiki, Assistant and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary.
+The Project view groups a shared Board, Wiki, Forum, Gallery and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary.
+
+**One kind called Project.** People make one kind of channel, Project. "Keep files in it, with version history" is a checkbox under it, on from the start when the server has the Lore add-on and greyed out with the reason when it does not. On the wire a project with files is still `lore` and one without is `planning`; both open the same page. There is no way yet to add files to a project that was made without them, or to take them away: the choice is made when the channel is made.
 
 **Maturity:** implemented and exercised locally and on a disposable Iyoku Authority, including bounded external-agent tool calls. In `main` and part of the version that is live since 22 December 2026; not accepted as a production release. See [PROJECT_STATUS](../PROJECT_STATUS.md) for the release boundary and the [acceptance plan](../plans/2026-09-27-ai-workspace-first-slice.md) for outstanding tests.
 
@@ -24,7 +26,7 @@ Statuses: `ideas`, `todo`, `in_progress`, `done`, `scrapped`, `archived`. Priori
 
 Human estimates are omitted from every bot card response and refused on bot writes, including explicit null. Bot edits and claims preserve the estimate. Missing notes/checklists/linked cards preserve them on update. Each checklist entry has a stable ID, title and completion flag. Separate cards are used when a step needs its own assignee, status or review; links must name cards in the same Project. The human burndown uses recorded revisions, shows remaining and total estimated scope, and identifies unestimated work instead of inventing effort.
 
-The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a native conversation and bounded card/wiki worker. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
+The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a bounded card/wiki worker. Its page in the app is gone since December 2026. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
 
 ## Open pages update by themselves
 

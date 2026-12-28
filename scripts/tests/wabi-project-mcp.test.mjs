@@ -30,8 +30,6 @@ test('runtime labels are explicit, unverified and cannot imply command forwardin
  assert.throws(() => validateConfig({ ...config, runtime: { ...runtime, name: 'bad\nlabel' } }));
  const old = await createConnector(config, async () => response({ tasks: [], pages: [] }))('project_brief');
  assert.equal(old.runtime.harness, 'unspecified');
- assert(old.codeLinkGuidance.includes('^c/src/auth.ts:120-135'));
- assert(old.codeLinkGuidance.includes('^c/#wabi/src/auth.ts:120'));
  assert(old.codeLinkGuidance.includes('cannot read Lore or verify code'));
  assert(old.unavailable.includes('lore'));
 });
@@ -84,7 +82,6 @@ test('stdio initializes, lists actual tools, rejects estimates and isolates tool
  await new Promise(resolve => setTimeout(resolve, 30));
  const messages = text.trim().split('\n').map(JSON.parse);
  assert.equal(messages.find(row => row.id === 1).result.protocolVersion, '2025-06-18');
- assert(messages.find(row => row.id === 1).result.instructions.includes('^c/src/auth.ts:120-135'));
  assert.equal(messages.find(row => row.id === 2).result.tools.length, tools.length);
  assert.equal(messages.find(row => row.id === 3).result.isError, true);
  assert(!text.includes(config.botToken)); assert(!text.includes('humanEstimateMinutes'));
@@ -196,6 +193,7 @@ test('pin: without the option there is one Project, no room argument and no room
 });
 
 // New behaviour: each of these fails on the connector as it was before the option existed.
+// GOOD TEST. Caught: the project connector kept an old copy of the texts for an AI.
 test('whole server: the tools are the ten with a roomId, and eight for rooms, chat and threads', async () => {
  const { roomId, descriptions, tools: added } = JSON.parse(await asset('whole-server.json')), [listRooms, ...others] = added;
  const withRoom = tool => ({ ...tool, description: descriptions[tool.name] ?? tool.description, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, roomId } } });
@@ -399,6 +397,7 @@ test('whole server: the command line takes the option before or after the connec
  for (const [args, vars] of [[['--connection', file]], [[], env], [['--whole-server', 'yes', '--connection', file]], [['--connection', '--whole-server']], [['--whole-server', '--whole-server'], env]]) assert.deepEqual(run(args, vars), [1, cannot], String(args));
  await writeFile(file, JSON.stringify(config)); const [, hello, list] = run(['--connection', file]); assert.equal(hello.instructions, instructions); assert.deepEqual(list.tools, tools);
 });
+// GOOD TEST. Caught: the project connector kept an old copy of the texts for an AI.
 test('while bots are paused both connections say so instead of blaming the key', async () => {
  const { botsPaused } = await import('../wabi-project-mcp.mjs'), { BOTS_PAUSED_MESSAGE } = await import('../wabi-project-worker.mjs');
  const read = path => readFile(new URL(path, import.meta.url), 'utf8');

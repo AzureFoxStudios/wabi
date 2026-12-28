@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
 	FOREVER_VALUE,
-	gateOptions,
+	accessChoices,
+	accessWords,
+	dropAccess,
+	OPEN_TO_ALL,
+	pickAccess,
+	pickedAccess,
+	roomAccess,
+	sameAccess,
 	canManageChannel,
 	channelDraftDirty,
 	channelSettingsNote,
@@ -30,9 +34,6 @@ import type { Translate } from '../../i18n/translate';
 const tr: Translate = (id, options) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id)
 	.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
 
-const here = dirname(fileURLToPath(import.meta.url));
-const modalSource = readFileSync(join(here, 'ChannelSettingsModal.svelte'), 'utf8');
-
 const base: ChannelDraftBaseline = {
 	name: 'introductions',
 	description: 'Say hello',
@@ -44,7 +45,7 @@ const base: ChannelDraftBaseline = {
 	voiceEntryMode: 'open',
 	voiceListenOnlySpeakers: 'admins',
 	renderWindow: 250,
-	gate: '',
+	gate: OPEN_TO_ALL,
 	aiSpace: '',
 	afkAnnounce: true
 };
@@ -90,7 +91,7 @@ describe('channel settings words', () => {
 	});
 
 	test('the gate matches the server roles and skips conversations and folders', () => {
-		expect(gateOptions(tr).map((option) => option.value)).toEqual(['', 'member', 'moderator', 'admin']);
+		expect(accessChoices(OPEN_TO_ALL, [], '', tr).map((choice) => choice.id)).toEqual(['member', 'moderator', 'admin']);
 		expect(hasChannelGate('text')).toBe(true);
 		expect(hasChannelGate('voice')).toBe(true);
 		for (const kind of ['dm', 'group', 'category', 'reception']) expect(hasChannelGate(kind)).toBe(false);
@@ -110,10 +111,8 @@ describe('channel settings words', () => {
 	});
 
 	test('who manages a room reads the same everywhere', () => {
-		expect(gateOptions(tr).at(-1)?.label).toBe(tr('chset_model.managers_label'));
+		expect(accessChoices(OPEN_TO_ALL, [], '', tr).at(-1)?.label).toBe(tr('chset_model.managers_label'));
 		expect(tr('chset_model.managers_only_hint')).toBe('Only admins and the owner can change it.');
-		expect(modalSource).not.toMatch(/[Oo]wners and admins/);
-		expect(modalSource).toContain("{$_('chset_model.managers_label')}");
 	});
 
 	test('only owners and admins manage a channel', () => {
@@ -145,15 +144,12 @@ describe('channel settings save rules', () => {
 	test('turning away announcements off on its own can be saved', () => {
 		expect(channelDraftDirty(draft({ afkAnnounce: false }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ afkAnnounce: true }), base)).toBe(false);
-		// The modal compares it only while the room is live, against the client default (on).
-		expect(modalSource).toContain('afkAnnounce: liveActive ? tempAfkAnnounce : true');
-		expect(modalSource).toMatch(/afkAnnounce: true\s*\} satisfies ChannelDraftBaseline/);
 	});
 
 	test('an unloaded gate never counts as a change', () => {
 		expect(channelDraftDirty(draft({ gate: null }), base)).toBe(false);
-		expect(channelDraftDirty(draft({ gate: 'admin' }), { ...base, gate: null })).toBe(false);
-		expect(channelDraftDirty(draft({ gate: 'admin' }), base)).toBe(true);
+		expect(channelDraftDirty(draft({ gate: { minRole: 'admin', roleIds: [] } }), { ...base, gate: null })).toBe(false);
+		expect(channelDraftDirty(draft({ gate: { minRole: 'admin', roleIds: [] } }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ aiSpace: null }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ aiSpace: 'human' }), { ...base, aiSpace: null })).toBe(false);
 		expect(channelDraftDirty(draft({ aiSpace: 'human' }), base)).toBe(true);
@@ -169,74 +165,6 @@ describe('channel settings save rules', () => {
 	});
 });
 
-describe('ChannelSettingsModal frame (§7.13, §8.9)', () => {
-	test('sits on BaseModal lg with a sentence-case title and no native dialogs', () => {
-		expect(modalSource).toContain('<BaseModal');
-		expect(modalSource).toMatch(/size="lg"/);
-		expect(modalSource).not.toMatch(/window\.(alert|confirm|prompt)\(/);
-		expect(modalSource).not.toContain('Channel Settings');
-		expect(modalSource).not.toMatch(/🔒|&times;/);
-	});
-
-	test('sections are a vertical tablist and permission rows wear the seal', () => {
-		expect(modalSource).toContain('role="tablist"');
-		// Vertical beside the panel; a row (and announced as one) at 640px and under.
-		expect(modalSource).toContain("aria-orientation={tabsHorizontal ? 'horizontal' : 'vertical'}");
-		expect(modalSource).toContain("window.matchMedia('(max-width: 640px)')");
-		expect(modalSource).toContain('w-srow--seal');
-		// One meaning per glyph (§6): who can open is "who can see it"; the shield is moderation.
-		expect(modalSource).toContain('<Icon name="eye" size={14} />{$_(\'channel_access.col_who\')} {placeName}');
-		expect(modalSource).not.toContain('name="shield"');
-		expect(modalSource).toContain("retryLabel={$_('chset.retry_lifetime')}");
-		expect(tr('chset.retry_lifetime')).toBe('Retry lifetime check');
-	});
-
-	test('every section shares one fixed frame, so switching tabs moves nothing', () => {
-		expect(modalSource).toMatch(/:global\(\.w-dialog\.channel-settings\)\s*\{\s*height: min\(720px, calc\(100dvh - 64px\)\);/);
-		expect(modalSource).toContain('panelClass="channel-settings"');
-		expect(modalSource).not.toMatch(/\.cs-panel\s*\{[^}]*min-height/);
-	});
-
-	test('Enter in a Lore binding field saves the binding, not the dialog', () => {
-		for (const id of ['lore-path', 'lore-branch', 'lore-types']) {
-			expect(modalSource).toContain(`id="{uid}-${id}" class="w-field" type="text" on:keydown={handleLoreKeydown}`);
-		}
-		const handler = modalSource.slice(modalSource.indexOf('function handleLoreKeydown'), modalSource.indexOf('async function removeLoreBinding'));
-		expect(handler).toContain('event.preventDefault()');
-		expect(handler).toContain('saveLoreBinding()');
-	});
-
-	test('the description grows with its text and stays one paragraph', () => {
-		expect(modalSource).toMatch(/<textarea\s+id="\{uid\}-description"\s+class="w-field cs-description"/);
-		expect(modalSource).toContain('field-sizing: content');
-		expect(modalSource).toContain("event.currentTarget.form?.requestSubmit()");
-	});
-
-	test('the danger zone uses outlined kit danger buttons and never the seal', () => {
-		const danger = modalSource.slice(modalSource.indexOf('cs-danger'), modalSource.indexOf("activeTab === 'permissions'"));
-		expect(danger).toContain('w-btn--danger');
-		expect(danger).not.toContain('seal');
-	});
-
-	test('the sticky tablist rests where it sticks, so it never nudges under the pointer', () => {
-		const tabsRule = modalSource.slice(modalSource.indexOf('\t.cs-tabs {'));
-		expect(tabsRule).toMatch(/^\t\.cs-tabs \{\s*position: sticky;\s*top: 4px;/);
-		expect(modalSource).toMatch(/\.cs-layout \{[^}]*padding-top: 4px;/);
-	});
-
-	test('the description grows by hand where field-sizing is missing (WebKit, Firefox)', () => {
-		expect(modalSource).toContain("CSS.supports('field-sizing', 'content')");
-		expect(modalSource).toContain('use:descriptionFit={tempDescription}');
-		expect(modalSource).toMatch(/if \(descriptionGrowsNatively\) return;\s*field\.style\.height = 'auto';/);
-	});
-
-	test('away announcements stay on and say so until the server keeps the choice', () => {
-		expect(modalSource).toMatch(/<Switch labelledby="\{uid\}-afk-label"[^>]*bind:checked=\{tempAfkAnnounce\} disabled \/>/);
-		expect(modalSource).toContain("{$_('chset.afk_hint')}");
-		expect(tr('chset.afk_hint')).toContain("Always on for now: this server doesn't keep a per-room choice yet.");
-	});
-});
-
 describe('a lifetime that could not be read', () => {
 	test('a room the person has not opened yet is said to be so', () => {
 		expect(retentionProblem(403, 'Channel access denied', false)).toBe('unopened');
@@ -245,10 +173,6 @@ describe('a lifetime that could not be read', () => {
 		expect(retentionProblem(403, 'Banned from this channel', false)).toBe('failed');
 		expect(retentionProblem(403, 'Channel access denied', true)).toBe('failed');
 		expect(retentionProblem(500, 'Channel access denied', false)).toBe('failed');
-	});
-	test('the screen has its own words for it', () => {
-		expect(modalSource).toContain("$_('chset.unopened_title')");
-		expect(modalSource).toContain("$_('chset.unopened_text')");
 	});
 });
 
@@ -285,9 +209,46 @@ describe('listen-only speaker choices', () => {
 	test('changing only one of them can be saved, and only what changed is sent', () => {
 		expect(channelDraftDirty(draft({ voiceListenOnlySpeakers: 'moderators' }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ voiceEntryMode: 'listen_only' }), base)).toBe(true);
-		const build = modalSource.match(/function buildDraftVoiceSettings[\s\S]*?\n\t\}/)?.[0] ?? '';
-		expect(build).toContain('if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings))');
-		expect(build).toContain('next.listenOnlySpeakers = tempSpeakers');
-		expect(build).toContain('next.entryMode = tempEntryMode');
+	});
+});
+
+describe('who can open a room', () => {
+	const roles = [{ id: 'community-a', name: 'Bakers' }, { id: 'community-b', name: 'Painters' }];
+	const ids = (choices: { id: string }[]) => choices.map((choice) => choice.id);
+	const both = { minRole: '', roleIds: ['community-a', 'community-b'] };
+
+	test('typing finds a role, whatever its capitals; a picked one leaves the list', () => {
+		expect(ids(accessChoices(OPEN_TO_ALL, roles, ' bak', tr))).toEqual(['community-a']);
+		expect(ids(accessChoices(OPEN_TO_ALL, roles, 'zz', tr))).toEqual([]);
+		expect(ids(accessChoices(pickAccess(OPEN_TO_ALL, 'community-a'), roles, '', tr))).toEqual(['community-b', 'member', 'moderator', 'admin']);
+	});
+
+	test('roles add up; a rank stands alone', () => {
+		expect(pickAccess(pickAccess(OPEN_TO_ALL, 'community-a'), 'community-b')).toEqual(both);
+		expect(pickAccess(both, 'community-a')).toEqual(both);
+		expect(pickAccess(both, 'member')).toEqual({ minRole: 'member', roleIds: [] });
+		expect(pickAccess({ minRole: 'admin', roleIds: [] }, 'community-a')).toEqual({ minRole: '', roleIds: ['community-a'] });
+	});
+
+	test('staff get in beside any role, so they are shown and not picked', () => {
+		const already = accessChoices(both, roles, '', tr).filter((choice) => choice.already);
+		expect(ids(already)).toEqual(['moderator', 'admin']);
+		expect(accessChoices(OPEN_TO_ALL, roles, '', tr).some((choice) => choice.already)).toBe(false);
+	});
+
+	test('taking off the last one opens the room to everybody', () => {
+		expect(dropAccess(both, 'community-a')).toEqual({ minRole: '', roleIds: ['community-b'] });
+		expect(dropAccess({ minRole: '', roleIds: ['community-b'] }, 'community-b')).toEqual(OPEN_TO_ALL);
+		expect(dropAccess({ minRole: 'admin', roleIds: [] }, 'admin')).toEqual(OPEN_TO_ALL);
+	});
+
+	test('it reads the server answer, with and without roles', () => {
+		const answer = { minRoles: { r1: 'member', r2: 'admin' }, roleIds: { r1: ['community-b', 'community-a'] } };
+		expect(sameAccess(roomAccess(answer, 'r1'), both)).toBe(true);
+		expect(roomAccess(answer, 'r2')).toEqual({ minRole: 'admin', roleIds: [] });
+		expect(roomAccess({ minRoles: {} }, 'r1')).toEqual(OPEN_TO_ALL);
+		expect(accessWords(both, roles, tr)).toBe('Bakers, Painters');
+		expect(accessWords(OPEN_TO_ALL, roles, tr)).toBe(tr('chset_model.gate_all'));
+		expect(pickedAccess({ minRole: '', roleIds: ['community-gone'] }, roles, tr)[0].label).toBe('Deleted role');
 	});
 });

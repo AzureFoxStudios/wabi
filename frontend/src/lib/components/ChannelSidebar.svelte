@@ -93,7 +93,7 @@
 	import { getServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
-	import { hasChannelGate } from '$lib/components/sidebar/channelSettingsModel';
+	import { OPEN_TO_ALL, hasChannelGate } from '$lib/components/sidebar/channelSettingsModel';
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
@@ -121,7 +121,7 @@
 	let newChannelType: CreateableChannelType = 'text';
 	let newChannelForceSpoiler = false;
 	let newChannelAi = false;
-	let newChannelMinRole = '';
+	let newChannelAccess = OPEN_TO_ALL;
 	let newChannelAiSpace: 'human' | 'ai' | '' = '';
 	/** AIs connected to the whole server, asked anew each time the owner opens the dialog. */
 	let connectedAis: string[] = [];
@@ -351,30 +351,19 @@
 			glimpseChannelId = null;
 		};
 		document.addEventListener('pointerdown', onPtr); document.addEventListener('keydown', onKey); document.addEventListener('scroll', onScroll, true);
-		// A6: gate Asset Storage create option on server lore capability.
-		// Negative results are NOT cached (see addonInventory) so a flaky
-		// first probe re-runs; the create form renders the Project chip in a
-		// disabled state instead of hiding it, and never force-resets a
-		// selection.
-		void hasAddonCapability('lore').then((ok) => {
-	loreAvailable = ok;
-		});
-		// Allow the LoreWorkspace "New Project Channel" button to open this form
-		// pre-selected for the lore type. Always open the form; the Project chip
-		// renders only when the lore capability resolves true (and the type
-		// falls back to text if lore turns out unavailable).
+		// Whether a new Project can keep files. A negative answer is not cached
+		// (see addonInventory), so a flaky first probe runs again.
+		refreshLoreCapability();
+		// The empty states of the Project page open this form on a Project.
 		const onCreateChannelRequest = (e: Event) => {
 			const type = (e as CustomEvent).detail?.type as CreateableChannelType | undefined;
 			if (!type || type === 'text' || type === 'category') return;
-			newChannelType = type;
+			newChannelType = type === 'planning' && loreAvailable ? 'lore' : type;
 			createChannelError = '';
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = true;
-			// Same re-probe as openCreateForm: a flaky mount-time capability probe
-			// must not leave Project files disabled when the dialog is opened from
-			// the LoreWorkspace "New Project Channel" button. The dialog focuses
-			// its name field itself.
+			// Same re-probe as openCreateForm. The dialog focuses its name field itself.
 			void refreshLoreCapability();
 		};
 		window.addEventListener('wabi:create-channel', onCreateChannelRequest);
@@ -983,13 +972,13 @@
 				undefined,
 				parentId,
 				newChannelAi && aiCanUse(createdType) ? { refused: (why) => showToast(why, 'error') } : undefined,
-				hasChannelGate(createdType) ? { minRole: newChannelMinRole, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
+				hasChannelGate(createdType) ? { ...newChannelAccess, aiSpace: ownerIsCreating ? newChannelAiSpace : '', ignored: () => showToast($_('cch.access_ignored'), 'error', 15_000) } : undefined
 			);
 			newChannelName = '';
 			newChannelDescription = '';
 			newChannelType = 'text';
 			newChannelForceSpoiler = false;
-			newChannelMinRole = ''; newChannelAiSpace = '';
+			newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
@@ -1007,7 +996,7 @@
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
-		newChannelMinRole = ''; newChannelAiSpace = '';
+		newChannelAccess = OPEN_TO_ALL; newChannelAiSpace = '';
 		createChannelError = '';
 		createFolderChoice = 'none';
 		createNewFolderName = '';
@@ -1183,7 +1172,7 @@
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
-		// would otherwise leave the Project files option stuck as unavailable.
+		// would otherwise leave a Project's files stuck as unavailable.
 		void refreshLoreCapability();
 	}
 
@@ -1423,8 +1412,8 @@
 		aiNames={connectedAis}
 		aiAccess={newChannelAi}
 		onAiAccessChange={(v) => (newChannelAi = v)}
-		minRole={newChannelMinRole}
-		onMinRoleChange={(v) => (newChannelMinRole = v)}
+		access={newChannelAccess}
+		onAccessChange={(v) => (newChannelAccess = v)}
 		aiSpace={newChannelAiSpace}
 		canMarkAi={ownerIsCreating}
 		onAiSpaceChange={(v) => (newChannelAiSpace = v)}

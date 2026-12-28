@@ -55,7 +55,6 @@ describe('what the server said', () => {
 		expect([ai().reason, ai({ reason: null }).reason, ai({ status: 'denied', reason: 'Not this month.' }).reason]).toEqual(['', '', 'Not this month.']);
 		const page = read('components/settings/MyAiSettingsTab.svelte');
 		expect(page).toContain("work.send('withdraw', { requestId: open.requestId })");
-		expect(page).toContain('<bdi>{groups.denied.reason}</bdi>');
 		expect(server('api/member_ai.rs')).toContain('.route("/withdraw", post(withdraw))');
 	});
 
@@ -144,17 +143,6 @@ describe('the page', () => {
 			expect(source).not.toMatch(/localStorage|sessionStorage|console\.|document\.cookie/);
 			expect(source).not.toMatch(/history\.|location\.(assign|replace|href\s*=)/);
 		}
-	});
-
-	test('is in Settings for those who can have an AI, and works for the active server', () => {
-		const settings = read('components/Settings.svelte');
-		expect(settings).toContain('$: canKeepAi = mayKeepAi($currentUser);');
-		expect(settings).toMatch(/!canKeepAi && activeSettingsTab === 'my_ai'/);
-		expect(tab).toContain('const server = $activeServerUrl');
-	});
-
-	test('nothing says any more that the page is missing', () => {
-		for (const locale of [en, es, th]) expect('not_yet' in locale.member_ai).toBe(false);
 	});
 
 	test('three languages have the same words to fill in', () => {

@@ -56,7 +56,7 @@ const BLOCKED_BY: &[&str] = &[
 const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("server_identity", "content", "admin:branding", &["admin_policies.json#frontend_app_metadata"]),
     ("translator", "content", "settings:admin", &["admin_policies.json#translator_assist"]),
-    ("room_gates", "per_item", "admin:moderation", &["server_center.json#channelMinRoles", "server_center.json#channelCommunityRoles"]),
+    ("room_gates", "per_item", "admin:moderation", &["server_center.json#channelMinRoles", "server_center.json#channelCommunityRoles", "server_center.json#channelExtraRoles"]),
     ("community_roles", "per_item", "admin:roles", &["server_center.json#communityRoles", "server_center.json#reactionRoles"]),
     ("room_retention", "per_item", "none", &["channel_retention.json"]),
     ("voice_rooms", "per_item", "none", &["voice_policies.json", "voice_listen_only_speakers.json"]),

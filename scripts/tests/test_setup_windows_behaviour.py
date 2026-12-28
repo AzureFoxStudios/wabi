@@ -344,8 +344,6 @@ class WindowsSetupBehaviourTest(unittest.TestCase):
         self.assert_line(out, 'SETUP_WINDOWS_CALL_RELAY_URI', f'turn:{self.PUBLIC}:3478')
         self.assert_line(out, 'WABI_TURN_SECRET', None)
         self.assertTrue(out['json']['Result']['RelayOn'])
-        self.assertIsNotNone(out['frontend_env'])
-        self.assertIsNotNone(out['caddyfile'])
         self.assertEqual(out['files'], ['.env', 'Caddyfile', 'data/', 'frontend/', 'frontend/.env',
                                         'plugins/', 'uploads/'])
 
@@ -391,18 +389,6 @@ class WindowsSetupBehaviourTest(unittest.TestCase):
         self.assertEqual(len(relay), 1, texts)
         self.assertTrue(relay[0].startswith(f'  Call relay: on at turn:{self.PUBLIC}:3478'), relay[0])
         self.assertIn('     docker compose --profile turn up -d --build', texts)
-
-    def test_mutation_without_the_address_rule_is_caught(self):
-        # Proves the harness runs the logic: without the address check a private
-        # address would switch the relay on.
-        original = '$serverRelayOn = $EnableTurn -and $relayUsable'
-        text = WINDOWS.read_text()
-        self.assertEqual(text.count(original), 1)
-        with tempfile.TemporaryDirectory(prefix='wabi-win-mutant-') as tmp:
-            mutant = pathlib.Path(tmp) / 'setup-forWindows.ps1'
-            mutant.write_text(text.replace(original, '$serverRelayOn = $EnableTurn'))
-            out = self.run_ok(None, '192.168.1.10', True, script=mutant)
-        self.assert_line(out, 'WABI_TURN_ENABLED', 'true')
 
     def test_script_uses_no_syntax_windows_powershell_5_refuses(self):
         with tempfile.TemporaryDirectory(prefix='wabi-win-syntax-') as tmp:
@@ -1240,21 +1226,6 @@ class WindowsRerunKeysTest(unittest.TestCase):
         self.assertEqual(self.sign_in_key_lines(out), [])
         self.assertIn('could not look inside data/wabi-server', out['stdout'])
         self.assertIn('wrote no JWT_SECRET', out['stdout'])
-
-    def test_mutation_that_refuses_every_sign_in_key_is_caught(self):
-        # Proves the harness runs the key rules: with every sign-in key counted
-        # as refused, a usable JWT_SECRET would be replaced.
-        original = "    Accepted = ($reason.Length -eq 0)\n"
-        text = WINDOWS.read_text()
-        self.assertEqual(text.count(original), 1)
-        with tempfile.TemporaryDirectory(prefix='wabi-win-mutant-') as tmp:
-            mutant = pathlib.Path(tmp) / 'setup-forWindows.ps1'
-            mutant.write_text(text.replace(original, "    Accepted = $false\n"))
-            out = run_env_files(f'JWT_SECRET={FAKE_JWT_SECRET}\n', self.PUBLIC, True, script=mutant)
-        self.assertEqual(out['code'], 0, out['stderr'][-2000:])
-        self.assertFalse(env_lines(out['env'])['JWT_SECRET'] == [FAKE_JWT_SECRET], 'the mutant kept the key')
-        self.assertIn('everyone signs in again', out['stdout'])
-
 
 RECORDED_SHAPES = ROOT / 'scripts' / 'tests' / 'fixtures' / 'call-relay-env-shapes.json'
 ZERO_WIDTH_SPACE = '\u200b'

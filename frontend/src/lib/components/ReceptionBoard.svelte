@@ -22,7 +22,13 @@
 	type CommunityRole = { id: string; name: string; description: string; selfAssignable?: boolean };
 	/** A role only staff give: shown when held, never offered as a choice. */
 	const staffGiven = (role: CommunityRole) => role.selfAssignable === false;
-	type GuidedRoom = { id: string; name: string; description?: string | null; roleId: string };
+	type GuidedRoom = { id: string; name: string; description?: string | null; roleId: string; roleIds?: string[] };
+	/** The roles that open a room; one is enough. Older servers name the one. */
+	const opensWith = (room: GuidedRoom) => room.roleIds ?? [room.roleId];
+	const roleToPick = (room: GuidedRoom) => {
+		const asked = roles.filter(role => opensWith(room).includes(role.id));
+		return asked.find(role => !staffGiven(role)) ?? asked[0];
+	};
 	let roles: CommunityRole[] = $state([]);
 	let myRoleIds: string[] = $state([]);
 	/** What Welcome lists: every role a member can pick, plus the staff-given ones they hold. */
@@ -212,7 +218,7 @@
 					<h3>{$_('rb.other_rooms')}</h3>
 					<div class="room-list">
 						{#each guidedRooms.filter(room => !$channels.some(channel => channel.id === room.id)) as room (room.id)}
-							<div class="room-row room-row-off"><span class="room-name">#{room.name}{#if room.description}<small>{room.description}</small>{/if}</span><span class="room-status">{$_('rb.choose_to_open', { values: { role: roles.find(role => role.id === room.roleId)?.name || $_('rb.a_role') } })}</span></div>
+							<div class="room-row room-row-off"><span class="room-name">#{room.name}{#if room.description}<small>{room.description}</small>{/if}</span><span class="room-status">{$_('rb.choose_to_open', { values: { role: roleToPick(room)?.name || $_('rb.a_role') } })}</span></div>
 						{/each}
 					</div>
 				{/if}
@@ -241,8 +247,8 @@
 					{#each offeredRoles as role (role.id)}
 						<div class="role-card">
 							<div><strong>{role.name}</strong>{#if role.description}<p>{role.description}</p>{/if}
-								{#if guidedRooms.some(room => room.roleId === role.id)}<p class="reception-hint">{$_('rb.role_opens')}</p>{/if}
-								{#each guidedRooms.filter(room => room.roleId === role.id) as room (room.id)}
+								{#if guidedRooms.some(room => opensWith(room).includes(role.id))}<p class="reception-hint">{$_('rb.role_opens')}</p>{/if}
+								{#each guidedRooms.filter(room => opensWith(room).includes(role.id)) as room (room.id)}
 									<div class="guided-room"><span>#{room.name}</span>{#if room.description}<small>{room.description}</small>{/if}{#if myRoleIds.includes(role.id) && $channels.some(channel => channel.id === room.id)}<button type="button" onclick={() => openRoom(room.id)}>{$_('rb.open_room')}</button>{/if}</div>
 								{/each}
 							</div>

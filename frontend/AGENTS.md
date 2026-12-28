@@ -17,7 +17,7 @@ Sources of truth, in order: the code on the branch you are changing, then `../do
 
 **Thesis:** Wabi reads like a well-set book that a small community writes in together. The sidebar is the table of contents, center stage is the page, the companion panel is a margin note, the workspace tabs are folio words, and the colophon under the composer says who can read this. The default theme is **Wabi Ink**: warm ink and brushed gold on near-black charcoal (`--w-bg #101315`), with a vermilion seal for privacy, security and moderation.
 
-- **Roles** (`src/lib/theme/roles.ts`, applied by `themeManager.applyTheme`). All 17 themes resolve to `--w-*` roles:
+- **Roles** (`src/lib/theme/roles.ts`, applied by `themeManager.applyTheme`). All 23 themes resolve to `--w-*` roles:
   - `--w-bg`, `--w-bg2`, `--w-raise`, `--w-sink` and `--w-lift` for surfaces.
   - `--w-text`, `--w-mute`, `--w-faint` and `--w-deco` for ink.
   - `--w-line` and `--w-line-strong` for rules and edges.
@@ -26,12 +26,13 @@ Sources of truth, in order: the code on the branch you are changing, then `../do
   - `--w-scrim` for backdrops.
 
   People's colors go through `identityInk(color, theme)` (`lib/theme/identity.ts` for components).
-- **Character** (`src/styles/character.css`). `data-char` (`soft`, `ink`, `pixel` or `contrast`) and `data-mode` on `<html>` set the following:
+- **Character** (`src/styles/character.css`). `data-char` (`soft`, `ink`, `pixel`, `contrast` or the id of a look) and `data-mode` on `<html>` set the following:
   - `--w-rs`, the radius scale.
   - `--w-bw`, `--w-pill` and `--w-avr`.
   - `--w-shadow` for overlays and `--w-shadow-1` for objects in flow. `--w-shadow-1` is always a valid shadow, never `none`.
 
   Radii are `--radius-sm/inner/md/lg/xl` (4/6/8/12/16 × `--w-rs`).
+- **Looks** (`src/lib/theme/looks.ts`, `src/styles/looks/`, contract §4.8). Every theme but Wabi Ink and High Contrast has a material and a picture behind the shell, loaded only when it is chosen. A look sets the `--k-*` tokens of `material.css`. Never style a component for one look outside its own sheet, never import a look sheet statically, and keep text at 4.5:1 over the picture's `scene` tones. Wabi Ink's paper and brush stroke are in `src/styles/ink.css`.
 - **Type** (`src/styles/typography.css`, `fonts.css`). Serif (Shippori Mincho) names places, sans (Zen Kaku Gothic New) carries voices and mono (IBM Plex Mono) counts. Styles are `--w-t-display` … `--w-t-micro`, with `.w-t-*` utility classes. Every size is `calc(Npx * var(--w-fs))`.
 - **Tokens** (`src/styles/tokens.css`) hold spacing (`--space-*`), shell metrics (`--w-mast` 96, `--w-foot` 80, `--w-sb-w`, `--w-panel-w`, `--w-rail-w` 44, `--w-gutter`, `--w-measure`), motion (`--w-dur-1/2/3`, `--w-ease`) and the `--z-*` scale. The file ends with the **legacy bridge**: `--surface-*`, `--text-*`, `--accent-primary-*`, `--border-*` and similar names resolve to roles so that untouched legacy rules follow every theme. Never use them in new or touched rules.
 - **Kit.**
@@ -39,10 +40,10 @@ Sources of truth, in order: the code on the branch you are changing, then `../do
   - `kit-overlays.css` holds overlays and states: `.w-pop`, `.w-menu`, `.w-tool`, `.w-tip`, `.w-toast`, `.w-notice`, `.w-empty`, `.w-skel`, `.w-loadline`, `.w-dialog`, `.w-sheet` and `.w-scrim`.
   - `kit-prose.css` holds reading: `.w-prose`, `.w-dayrule`, `.w-newrule`, `.w-typing`, `.w-outline` and `.w-facts`.
   - Svelte wrappers live in `src/lib/components/ui/`. Glyphs come only from the `Icon` registry (`ui/icons.ts`): a 24 grid with stroke 1.75.
-- **Layers** (`src/routes/+layout.svelte`), in order: `fonts.css` → `styles.css` (base, legacy sheets) → `character.css` → `typography.css` → `stream.css` → `shell.css` → `login-skin.css` → `controls-kit.css` → `stage-skin.css` → `settings-skin.css` → `admin-skin.css` → `modal-skin.css` → `panels-skin.css` → `desktop-shell.css`. Each surface has its own skin in `src/styles/surfaces/`, imported by the skin it was carved from. A surface package empties the legacy rules it replaces instead of adding override layers.
-- **Boot shell** (`src/app.html`). It paints before any role exists, so its `--boot-*` values mirror the resolved Wabi Ink roles, or Daylight's when a light theme is saved.
+- **Layers** (`src/routes/+layout.svelte`), in order: `fonts.css` → `styles.css` (base, legacy sheets) → `character.css` → `typography.css` → `stream.css` → `shell.css` → `ink.css` → `login-skin.css` → `controls-kit.css` → `stage-skin.css` → `settings-skin.css` → `admin-skin.css` → `modal-skin.css` → `panels-skin.css` → `desktop-shell.css`. Each surface has its own skin in `src/styles/surfaces/`, imported by the skin it was carved from. A surface package empties the legacy rules it replaces instead of adding override layers.
+- **Boot shell** (`src/app.html`). It paints before any role exists, so its `--boot-*` values mirror the resolved Wabi Ink roles, or Daylight's when a light theme is saved (the list of light ids is in the script there; `looks.test.ts` keeps it right).
   - **Server markers.** Keep `content="#101315" data-wabi-theme-color`, `data-wabi-brand-title` and the `data-wabi-favicon` href exactly as they are: the Rust server rewrites them at boot.
-  - **Theme-color.** The meta ships as `#101315`. At boot a saved Daylight theme switches it to `#faf9f6`, but only while it still holds that default, so a server-stamped operator accent wins. It does not yet follow a runtime theme switch, because `themeManager.applyTheme` does not write it.
+  - **Theme-color.** The meta ships as `#101315`. At boot a saved light theme switches it to `#faf9f6`, but only while it still holds that default, so a server-stamped operator accent wins. It does not yet follow a runtime theme switch, because `themeManager.applyTheme` does not write it.
   - **Mark.** The default brand shows the masked ensō. An operator logo replaces it only once the logo has loaded. A custom brand without a usable logo shows its initial, and neutral branding shows the neutral chat mark. Only one mark shows at a time: the outgoing one goes at once and only the incoming one fades in.
   - **Accent.** The mark, rail and step dots use the boot sig unless the operator set an accent. The launch page's `#5865F2` (any case) is the stock placeholder (`STOCK_LAUNCH_ACCENT`), not an operator accent, so the boot shell ignores it when it reads a saved `launchPageBranding` or the fetched launch page. A server-stamped accent is always kept, `#5865F2` included.
   - **Motion.** Nothing loops: the gate-driven rail is the only progress indicator. The rows below the name keep one height in every state: the recover row keeps its place while hidden (`visibility`, so its buttons stay out of the tab order) and the status line reserves room for the longest stall message. So the mark and the name stay in place when a stall or reconnect begins, at any viewport size.
@@ -72,7 +73,7 @@ Sources of truth, in order: the code on the branch you are changing, then `../do
 7. **Status is a mark plus a word.** Use a 6–7px dot or a 12–14px glyph next to a word. Never use a colored frame, stripe or bar. Away is a `--w-warn` dot, offline a hollow `--w-faint` ring and busy a `--w-danger` dot.
 8. **Words over glyphs.** Workspace tabs, stubs and role marks (`ADMIN`) are words. Icons replace words only for universal verbs (search, close, more, attach, send, add). Put no text glyphs (⋯ ▲ ☆ ◇ ✕ +) and no emoji in chrome.
 9. **Nothing moves under the pointer.** Hover changes color or fill, never size or position. Never use `transition: all` or infinite animations in chrome. Entrances use opacity plus a translate of 8px or less. Respect reduced motion: the system setting and `data-motion='reduce'`.
-10. **Elevation has three planes.** The page has no shadow. Objects in flow sit on `--w-lift` with `--w-shadow-1`. Overlays (menus, popovers, dialogs, sheets, peeks) take `--w-shadow`. Small floating tools (hover toolbar, selection bubble) take a `--w-line-strong` edge and no shadow. Use no gradients, glows or frost on surfaces.
+10. **Elevation has three planes.** The page has no shadow. Objects in flow sit on `--w-lift` with `--w-shadow-1`. Overlays (menus, popovers, dialogs, sheets, peeks) take `--w-shadow`. Small floating tools (hover toolbar, selection bubble) take a `--w-line-strong` edge and no shadow. Use no gradients, glows or frost on surfaces, except inside a look's own sheet.
 11. **Focus** is `outline: 2px solid var(--w-accent); outline-offset: 2px`. Inside menus, segmented controls, tab strips and scrollers the offset is inset. Fields get an accent border plus `--w-ring`. Never use a box-shadow focus ring.
 12. **Truth is typography.** Privacy, locality and maturity words are fixed (contract §9). Each is said once per screen at its entry point and never shrinks to a bare glyph, phones included.
     - **Privacy** comes from `privacyStateFor` and `PrivacyBadge`. The only words are "Server-readable", "Server-readable by choice", "Encryption pending" and "Experimental encryption" ("Not independently verified.").

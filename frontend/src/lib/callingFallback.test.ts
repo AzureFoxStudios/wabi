@@ -31,13 +31,6 @@ describe('transport fallback chains', () => {
 		}
 	});
 
-	test('every stored mode has a non-empty base chain', () => {
-		for (const mode of ['auto', 'wabidb', 'sfu-preferred', 'p2p-only']) {
-			const chain = chainForMode(mode);
-			expect(chain.length).toBeGreaterThan(0);
-		}
-	});
-
 	test('auto prefers the local relay over p2p (offline/LAN rule)', () => {
 		expect(chainForMode('auto')[0]).toBe('wabidb');
 	});

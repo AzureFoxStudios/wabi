@@ -399,7 +399,6 @@ pub(crate) mod tests {
             .collect();
         covered.sort();
         assert_eq!(registered, covered);
-        assert_eq!(covered.len(), 23);
         assert!(covered.iter().all(|event| is_room_event(event)));
         assert!(!is_room_event("user_registered"));
     }

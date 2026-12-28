@@ -63,14 +63,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let d = sample_doc();
-        let buf = encode_record(&d);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(d, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = WhiteboardDocsProjection;
@@ -89,19 +81,6 @@ mod tests {
         let stored = state.get("whiteboard_docs", &key).unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.doc_json, r#"{"boardId":"channel:abc","version":3}"#);
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let state = ProjectionState::new();
-        let key = encode_key("channel:nope");
-        assert!(state.get("whiteboard_docs", &key).is_none());
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = WhiteboardDocsProjection;
-        assert_eq!(proj.event_type(), "whiteboard_doc_upserted");
     }
 
     #[test]

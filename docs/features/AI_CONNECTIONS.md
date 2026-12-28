@@ -10,16 +10,11 @@ never turns into the other:
 
 ## An invite for one Project
 
-1. The server owner opens the Project, then **Connect AI**, picks the AI app and
-   types their Wabi password. Wabi makes and names everything else.
-2. **Copy invite** gives a message to use or send. It holds an address, no secret.
-3. The person who gets it follows it: one command for Codex, or an address to
-   paste in Claude's or ChatGPT's connector settings. **Other** gives the address for
-   any app that can add an MCP server, such as Hermes or Claude Code.
-4. Their browser opens Wabi. They sign in as themselves if needed and press **Allow**.
+The app no longer makes these: the screen for them is gone since 26 December 2026. An
+invite for the whole server covers Projects too. Invites made before keep working, and any
+member of the Project can still press **Allow** on one; guests cannot.
 
-Any member of the Project can press Allow. Guests cannot. **Remove** in the same
-place ends access for everyone who used that connection.
+To end one, take the Project away from its AI under **Rooms a bot may use** in Server Center.
 
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
@@ -304,11 +299,9 @@ pause of all bots are newer: they are live since the same day, and in `main` sin
 ## Tests
 
 `core/crates/wabi-server/tests/ai_connections_contract.rs` walks the whole sign-in and
-its refusals, for both kinds. `frontend/scripts/project-ai-connection-browser-smoke.mjs` does it in a
-real browser against an empty server that it starts itself, with Codex itself when
-`WABI_E2E_CODEX` is set.
-`frontend/scripts/server-ai-connection-browser-smoke.mjs` does the same for the whole
-server, with a small MCP client that works in three rooms.
+its refusals, for both kinds.
+`frontend/scripts/server-ai-connection-browser-smoke.mjs` does it for the whole server in a
+real browser, with a small MCP client that works in three rooms.
 `frontend/scripts/ai-talk-browser-smoke.mjs` lets two such clients talk until Wabi stops
 them, and changes the limits on the screen.
 `frontend/scripts/member-ai-allow-browser-smoke.mjs` signs a member's own AI in and changes the

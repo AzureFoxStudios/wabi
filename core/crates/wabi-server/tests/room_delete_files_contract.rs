@@ -88,7 +88,7 @@ async fn a_use_inside_the_room_does_not_count_and_every_other_does() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn rooms_deleted_together_do_not_keep_each_others_files() {
+async fn rooms_deleted_together_do_not_keep_each_others_files_or_live_messages() {
     let server = Server::start().await;
     let voice = server.state.wdb.create_channel("Voice", wabidb::domain::ChannelKind::Voice, server.owner, false).await.unwrap();
     let inside = community_room(&server, "Notes").await;
@@ -96,9 +96,15 @@ async fn rooms_deleted_together_do_not_keep_each_others_files() {
     server.state.wdb.add_channel_member(&voice, server.anna, wabidb::domain::MemberRole::Member).await.unwrap();
     let name = server.upload(&inside, server.anna, BYTES).await;
     server.say(&voice, server.anna, &format!("/uploads/{name}")).await;
+    let other = community_room(&server, "Elsewhere").await;
+    for room in [&voice, &inside, &other] {
+        server.state.session_messages.write().await.insert(room.clone(), vec![json!({"id": "live", "text": "never saved"})]);
+    }
     let answer = delete_room(&server, &voice).await;
     assert_eq!(answer["filesStopped"], 1, "{answer}");
     assert_eq!(opens(&server, &name).await, StatusCode::GONE);
+    // Messages that are never saved go with their room, and only with theirs.
+    assert_eq!(server.state.session_messages.read().await.keys().collect::<Vec<_>>(), [&other]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

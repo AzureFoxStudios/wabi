@@ -4,7 +4,7 @@
  * The staff ranks (owner, admin, moderator) come first and are fixed; they live with the account
  * (`highestRole`) and are given in People. Every other role is listed here: a person can hold
  * several, staff give or take any of them, and a member may pick up the ones marked for
- * self-choice in Welcome. Rooms can require one (the role editor, "Rooms that need a role").
+ * self-choice in Welcome. A room can name some of them, and any one opens it (RoleAccessPicker).
  *
  * Storage and endpoints keep their earlier "community role" names so existing servers and older
  * apps keep working; only the wording changed.

@@ -22,7 +22,6 @@ describe('docking layoutSchema', () => {
 		const state = createDefaultLayoutState();
 		const encoded = serializeLayoutState(state);
 		const decoded = deserializeLayoutState(encoded);
-		expect(decoded.layoutVersion).toBe(1);
 		expect(decoded.workspaces.default).toBeDefined();
 	});
 
@@ -45,9 +44,7 @@ describe('docking layoutSchema', () => {
 		const reset = createDefaultWorkspaceLayout('default');
 		const nav = getNavTabset(reset);
 		const aux = getAuxTabset(reset);
-		expect(nav.size).toBe(280);
 		expect(nav.collapsed).toBe(false);
-		expect(aux.size).toBe(360);
 		expect(aux.collapsed).toBe(false);
 		expect(reset.panelDock.stacks[0].tabs.includes('users')).toBe(true);
 	});

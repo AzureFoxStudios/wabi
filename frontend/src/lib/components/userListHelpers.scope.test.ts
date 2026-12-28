@@ -22,6 +22,5 @@ describe('the People panel says why a guest sees few people', () => {
 			const texts = JSON.parse(readFileSync(join(import.meta.dir, `../i18n/locales/${locale}.json`), 'utf8'));
 			expect(texts.ulist.guest_scope_note.length).toBeGreaterThan(10);
 		}
-		expect(readFileSync(join(import.meta.dir, 'UserListTabImpl.svelte'), 'utf8')).toContain('peopleScopeNoteKey($currentUser)');
 	});
 });

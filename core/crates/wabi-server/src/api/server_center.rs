@@ -183,6 +183,10 @@ struct ServerCenterData {
     #[serde(default)] community_roles: Vec<CommunityRole>,
     #[serde(default)] community_roles_revision: u64,
     #[serde(default)] channel_community_roles: HashMap<String, String>,
+    /// More roles that open a room, beside the one above; any one of them is enough.
+    /// Apart, so that an older version reads the file and asks for the first role only:
+    /// fewer people get in, never more.
+    #[serde(default)] channel_extra_roles: HashMap<String, Vec<String>>,
     #[serde(default)] member_community_roles: HashMap<i64, Vec<String>>,
     #[serde(default)] welcome_pending: std::collections::HashSet<i64>,
     /// The owner of this new server has not finished or skipped the first-time
@@ -330,6 +334,28 @@ fn parse_data(bytes: &[u8]) -> serde_json::Result<ServerCenterData> {
     serde_json::from_value(value)
 }
 
+impl ServerCenterData {
+    /// The listed roles that open a room. Holding one is enough; none means the room asks for none.
+    fn room_roles<'a>(&'a self, room: &str) -> impl Iterator<Item = &'a String> + 'a {
+        self.channel_community_roles.get(room).into_iter()
+            .chain(self.channel_extra_roles.get(room).into_iter().flatten())
+    }
+
+    fn set_room_roles(&mut self, room: &str, roles: &[String]) {
+        self.channel_community_roles.remove(room);
+        self.channel_extra_roles.remove(room);
+        if let Some((first, more)) = roles.split_first() {
+            self.channel_community_roles.insert(room.to_owned(), first.clone());
+            if !more.is_empty() { self.channel_extra_roles.insert(room.to_owned(), more.to_vec()); }
+        }
+    }
+
+    /// Every room that asks for a role, with all the roles that open it.
+    fn all_room_roles(&self) -> HashMap<String, Vec<String>> {
+        self.channel_community_roles.keys().map(|room| (room.clone(), self.room_roles(room).cloned().collect())).collect()
+    }
+}
+
 fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
     anyhow::ensure!(data.privacy.report_evidence_days.is_none_or(|days| matches!(days, 1 | 7 | 30 | 90)),
         "Server Center report evidence lifetime is invalid; preserve server_center.json and restore a matching backup");
@@ -360,6 +386,11 @@ fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
     anyhow::ensure!(data.channel_community_roles.iter().all(|(channel, role)|
         !channel.is_empty() && role_ids.contains(role.as_str())),
         "Invalid channel community role policy in Server Center data");
+    anyhow::ensure!(data.channel_extra_roles.iter().all(|(channel, more)| {
+        let mut seen = std::collections::HashSet::new();
+        data.channel_community_roles.contains_key(channel) && !more.is_empty()
+            && data.room_roles(channel).all(|role| role_ids.contains(role.as_str()) && seen.insert(role.as_str()))
+    }), "Invalid channel role list in Server Center data");
     anyhow::ensure!(data.member_community_roles.iter().all(|(user, roles)|
         *user > 0 && roles.len() <= 16 && roles.iter().all(|role| role_ids.contains(role.as_str()))),
         "Invalid member community roles in Server Center data");
@@ -383,12 +414,11 @@ pub(crate) async fn inherit_channel_gates(state: &AppState, parent: &str, childr
     let mut guard = state.server_center.write().await;
     let before = guard.data.clone();
     let minimum = guard.data.channel_min_roles.get(parent).cloned();
-    let community = guard.data.channel_community_roles.get(parent).cloned();
+    let community: Vec<String> = guard.data.room_roles(parent).cloned().collect();
     for child in children {
         if let Some(role) = &minimum { guard.data.channel_min_roles.insert(child.clone(), role.clone()); }
         else { guard.data.channel_min_roles.remove(child); }
-        if let Some(role) = &community { guard.data.channel_community_roles.insert(child.clone(), role.clone()); }
-        else { guard.data.channel_community_roles.remove(child); }
+        guard.data.set_room_roles(child, &community);
     }
     if let Err(error) = guard.persist() {
         guard.data = before;
@@ -420,15 +450,18 @@ pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, st
 
 pub async fn channel_community_role_allows(state: &AppState, user_id: i64, channel_id: &str) -> bool {
     let guard = state.server_center.read().await;
-    let Some(required) = guard.data.channel_community_roles.get(channel_id) else { return true; };
-    guard.data.member_community_roles.get(&user_id).is_some_and(|roles| roles.contains(required))
+    let mut asked = guard.data.room_roles(channel_id).peekable();
+    if asked.peek().is_none() { return true; }
+    let held = guard.data.member_community_roles.get(&user_id);
+    asked.any(|role| held.is_some_and(|held| held.contains(role)))
 }
 
-/// Whether the community role a room asks for is one that members pick for themselves.
+/// Whether one of the community roles that open a room is one that members pick for themselves.
 pub(crate) async fn channel_role_can_be_picked(state: &AppState, channel_id: &str) -> bool {
     let guard = state.server_center.read().await;
-    guard.data.channel_community_roles.get(channel_id)
-        .is_some_and(|required| guard.data.community_roles.iter().any(|role| role.self_assignable && role.id == *required))
+    let pickable = guard.data.room_roles(channel_id)
+        .any(|asked| guard.data.community_roles.iter().any(|role| role.self_assignable && role.id == *asked));
+    pickable
 }
 
 pub async fn community_role_exists(state: &AppState, role_id: &str) -> bool {
@@ -727,37 +760,64 @@ async fn list_channel_gates(
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>,
 ) -> Response {
     if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
-    Json(json!({ "minRoles": store.read().await.data.channel_min_roles.clone() })).into_response()
+    let guard = store.read().await;
+    Json(json!({ "minRoles": guard.data.channel_min_roles, "roleIds": guard.data.all_room_roles() })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChannelGateInput { min_role: Option<String> }
+struct ChannelGateInput {
+    min_role: Option<String>,
+    /// The listed roles that open the room; one of them is enough. Left out by older
+    /// apps: the room keeps the ones it has.
+    role_ids: Option<Vec<String>>,
+}
 
 /// The lowest roles a room can ask for.
 pub(super) const GATE_ROLES: [&str; 3] = ["member", "moderator", "admin"];
+const MAX_ROLE_ROOMS: usize = 128;
+const STAFF_ONLY_AND_ROLE: &str = "Remove the room's required role before making this a staff-only room";
+
+/// Which listed roles may open `room`, before they are saved.
+fn check_room_roles(data: &ServerCenterData, room: Option<&str>, min_role: Option<&str>, roles: &[String]) -> Result<(), &'static str> {
+    if roles.is_empty() { return Ok(()); }
+    if matches!(min_role, Some("moderator" | "admin")) { return Err(STAFF_ONLY_AND_ROLE); }
+    let mut seen = std::collections::HashSet::new();
+    if !roles.iter().all(|role| seen.insert(role.as_str()) && data.community_roles.iter().any(|listed| listed.id == *role)) {
+        return Err("Choose only roles from the current list");
+    }
+    let new_room = !room.is_some_and(|room| data.channel_community_roles.contains_key(room));
+    if new_room && data.channel_community_roles.len() >= MAX_ROLE_ROOMS { return Err("Too many role-gated rooms"); }
+    Ok(())
+}
 
 pub(super) fn can_be_gated(kind: wabidb::domain::ChannelKind) -> bool {
     !crate::channel_access::is_conversation(kind)
         && !matches!(kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception)
 }
 
-/// Store a new room with `make`, together with its lowest role and AI mark. A
+/// Store a new room with `make`, together with who may open it and its AI mark. A
 /// room gets its number when it is stored, so these cannot be saved before it.
 /// Every list and every way into a room asks this store for the role; it is held
-/// here from before the room is there until both are saved, so nobody sees the
+/// here from before the room is there until all are saved, so nobody sees the
 /// room without them. When one cannot be saved, there is no room. The caller
 /// has checked the choices and holds the membership gate for reading.
 pub(super) async fn make_room<F, Fut>(
-    state: &AppState, actor: i64, min_role: Option<&str>, ai_space: Option<crate::ai_spaces::SpaceMode>, make: F,
+    state: &AppState, actor: i64, min_role: Option<&str>, role_ids: &[String], ai_space: Option<crate::ai_spaces::SpaceMode>, make: F,
 ) -> Result<String, crate::error::AppError>
 where F: FnOnce(Arc<crate::adapter::WdbAdapter>) -> Fut, Fut: std::future::Future<Output = wabidb::error::Result<String>> {
-    if min_role.is_none() && ai_space.is_none() { return Ok(make(state.wdb.clone()).await?); }
+    if min_role.is_none() && role_ids.is_empty() && ai_space.is_none() { return Ok(make(state.wdb.clone()).await?); }
     let mut store = state.server_center.write().await;
+    // A role can have been removed since the form was opened.
+    check_room_roles(&store.data, None, min_role, role_ids).map_err(|why| crate::error::AppError::BadRequest(why.into()))?;
     let room = make(state.wdb.clone()).await?;
     let not_saved = async {
-        if let Some(role) = min_role {
-            store.data.channel_min_roles.insert(room.clone(), role.into());
+        if min_role.is_some() || !role_ids.is_empty() {
+            if let Some(role) = min_role { store.data.channel_min_roles.insert(room.clone(), role.into()); }
+            if !role_ids.is_empty() {
+                store.data.set_room_roles(&room, role_ids);
+                store.data.community_roles_revision = store.data.community_roles_revision.saturating_add(1);
+            }
             store.persist().map_err(|error| error.to_string())?;
         }
         if let Some(mode) = ai_space {
@@ -775,8 +835,10 @@ where F: FnOnce(Arc<crate::adapter::WdbAdapter>) -> Fut, Fut: std::future::Futur
     // Not shown to anybody meanwhile. The role stays in the way if this fails too.
     if let Err(cleanup) = state.wdb.delete_channel(&room, actor as u64).await {
         tracing::error!(%room, %cleanup, "a room whose role could not be saved could not be removed");
+        store.data.set_room_roles(&room, &[]);
         store.data.channel_min_roles.insert(room, "admin".into());
-    } else if store.data.channel_min_roles.remove(&room).is_some() {
+    } else if store.data.channel_min_roles.remove(&room).is_some() | store.data.channel_community_roles.contains_key(&room) {
+        store.data.set_room_roles(&room, &[]);
         if let Err(error) = store.persist() { tracing::warn!(%error, "the role of a room that was not made stays in the settings file"); }
     }
     Err(crate::error::AppError::ServiceUnavailable("Who may open the room could not be saved, so it was not made".into()))
@@ -809,12 +871,22 @@ async fn set_channel_gate(
     let _membership = state.membership_gate.write().await;
     let before = crate::socketio::confirm_note(before, &state, &io, &rooms).await;
     let _message_commit = state.retention_policy_lock.lock().await;
-    {
+    let mut told_to_all = false;
+    let (role_ids, revision) = {
         let mut guard = store.write().await;
-        if matches!(role, Some("moderator" | "admin")) && guard.data.channel_community_roles.contains_key(&channel_id) {
-            return json_error(StatusCode::BAD_REQUEST, "Remove the room's required role before making this a staff-only room");
+        let had: Vec<String> = guard.data.room_roles(&channel_id).cloned().collect();
+        let roles = input.role_ids.as_ref().unwrap_or(&had);
+        if let Err(why) = check_room_roles(&guard.data, Some(&channel_id), role, roles) {
+            return json_error(StatusCode::BAD_REQUEST, why);
         }
         let before = guard.data.clone();
+        if *roles != had {
+            // Roles that members pick themselves are how others find the room in Welcome.
+            told_to_all = guard.data.community_roles.iter().any(|listed| listed.self_assignable && (had.contains(&listed.id) || roles.contains(&listed.id)));
+            guard.data.set_room_roles(&channel_id, roles);
+            // An older role editor sends the whole list of rooms back: it has to load it again.
+            guard.data.community_roles_revision = guard.data.community_roles_revision.saturating_add(1);
+        }
         if let Some(role) = role { guard.data.channel_min_roles.insert(channel_id.clone(), role.into()); }
         else { guard.data.channel_min_roles.remove(&channel_id); }
         if let Err(error) = guard.persist() {
@@ -822,7 +894,8 @@ async fn set_channel_gate(
             tracing::error!(%error, "channel access policy could not be saved");
             return json_error(StatusCode::SERVICE_UNAVAILABLE, "Channel access policy could not be saved; reopen the channel");
         }
-    }
+        (guard.data.room_roles(&channel_id).cloned().collect::<Vec<_>>(), guard.data.community_roles_revision)
+    };
     if let (Some(io), Some(before)) = (&io, &before) {
         crate::socketio::evict_channel_disallowed(io, &state, &channel.channel_id, before).await;
         if channel.channel_kind == wabidb::domain::ChannelKind::Voice {
@@ -831,12 +904,16 @@ async fn set_channel_gate(
     }
     drop(_message_commit);
     drop(_membership);
+    if let (true, Some(io)) = (told_to_all, &io) {
+        // Names no room, as when the role list is saved.
+        let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "communityRolesRevision": revision })).await;
+    }
     if let (Some(io), Some(before)) = (&io, &before) {
         // Whoever had the room or gets it. To anybody else nothing changed.
         crate::socketio::emit_to_viewers_of_change(io, &state, before, &channel_id, "channel-access-policy-updated",
             &json!({ "channelId": channel_id })).await;
     }
-    Json(json!({ "channelId": channel_id, "minRole": role })).into_response()
+    Json(json!({ "channelId": channel_id, "minRole": role, "roleIds": role_ids })).into_response()
 }
 
 // ─── Human spaces and AI spaces (`crate::ai_spaces`) ────────────────────────
@@ -1135,7 +1212,7 @@ async fn list_community_roles(
     if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
     let guard = store.read().await;
     Json(json!({ "roles": guard.data.community_roles, "channelRoles": guard.data.channel_community_roles,
-        "revision": guard.data.community_roles_revision })).into_response()
+        "roomRoles": guard.data.all_room_roles(), "revision": guard.data.community_roles_revision })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1143,7 +1220,9 @@ async fn list_community_roles(
 struct PutCommunityRolesInput {
     expected_revision: u64,
     roles: Vec<PutRoleInput>,
-    channel_roles: HashMap<String, String>,
+    /// One role per room, from role editors that also set the rooms. Left out by the
+    /// current one: who may open a room is set on the room (`set_channel_gate`).
+    channel_roles: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1158,15 +1237,53 @@ struct PutRoleInput {
     self_assignable: Option<bool>,
 }
 
+/// Which roles open each room once the role list is saved with only the roles in `valid`.
+///
+/// Without `asked` the rooms stay as they are and lose the removed roles. A room whose only
+/// roles were removed would be open to everybody, so that save is refused.
+///
+/// With `asked` (older role editors) a room has the one role named there. Its other roles
+/// stay while that one is unchanged, and take over when it was removed.
+async fn rooms_after_role_save(
+    state: &AppState, data: &ServerCenterData, asked: Option<HashMap<String, String>>, valid: &std::collections::HashSet<String>,
+) -> Result<HashMap<String, Vec<String>>, (StatusCode, String)> {
+    let mut rooms = data.all_room_roles();
+    for roles in rooms.values_mut() { roles.retain(|role| valid.contains(role)); }
+    let Some(asked) = asked else {
+        let mut left = HashMap::new();
+        for (room, roles) in rooms {
+            let channel = state.wdb.get_channel(&room).await.map_err(|error| {
+                tracing::error!(%error, "community role room lookup failed");
+                (StatusCode::SERVICE_UNAVAILABLE, "Room access could not be checked".to_string())
+            })?;
+            // A deleted room keeps its role entry until now.
+            let Some(channel) = channel else { continue };
+            if roles.is_empty() {
+                return Err((StatusCode::BAD_REQUEST, format!("Only this role opens #{}. Change who can open that channel first, or it would be open to everybody", channel.name)));
+            }
+            left.insert(room, roles);
+        }
+        return Ok(left);
+    };
+    let mut next: HashMap<String, Vec<String>> = HashMap::new();
+    for (room, roles) in rooms {
+        let unchanged = asked.get(&room) == data.channel_community_roles.get(&room);
+        let removed = !asked.contains_key(&room) && data.channel_community_roles.get(&room).is_some_and(|role| !valid.contains(role));
+        if (unchanged || removed) && !roles.is_empty() { next.insert(room, roles); }
+    }
+    for (room, role) in asked { next.entry(room).or_insert_with(|| vec![role]); }
+    Ok(next)
+}
+
 async fn put_community_roles(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Json(input): Json<PutCommunityRolesInput>,
 ) -> Response {
     let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
-    if input.channel_roles.len() > 128 { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
+    if input.channel_roles.as_ref().is_some_and(|rooms| rooms.len() > MAX_ROLE_ROOMS) { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
     // Before the settings are locked for writing: the check reads them.
     let io = state.socket_io();
-    let mut rooms: Vec<String> = store.read().await.data.channel_community_roles.keys().chain(input.channel_roles.keys()).cloned().collect();
+    let mut rooms: Vec<String> = store.read().await.data.channel_community_roles.keys().chain(input.channel_roles.iter().flat_map(HashMap::keys)).cloned().collect();
     rooms.extend(crate::socketio::breakout_ids(&state).await);
     let seen = crate::socketio::note_rooms(&state, &io, None, &rooms).await;
     let _membership = state.membership_gate.write().await;
@@ -1184,12 +1301,19 @@ async fn put_community_roles(
             id: role.id, name: role.name, description: role.description,
         }
     }).collect();
-    candidate.channel_community_roles = input.channel_roles;
     candidate.community_roles_revision = candidate.community_roles_revision.saturating_add(1);
-    let valid_ids: std::collections::HashSet<_> = candidate.community_roles.iter().map(|role| role.id.as_str()).collect();
+    let valid_ids: std::collections::HashSet<String> = candidate.community_roles.iter().map(|role| role.id.clone()).collect();
+    match rooms_after_role_save(&state, &guard.data, input.channel_roles, &valid_ids).await {
+        Ok(rooms) => {
+            candidate.channel_community_roles.clear();
+            candidate.channel_extra_roles.clear();
+            for (room, roles) in &rooms { candidate.set_room_roles(room, roles); }
+        }
+        Err((status, why)) => return json_error(status, &why),
+    }
     // Dropping a role strips it from every holder: only for holders the actor outranks.
     let dropped: Vec<&str> = guard.data.community_roles.iter().map(|role| role.id.as_str())
-        .filter(|id| !valid_ids.contains(id)).collect();
+        .filter(|id| !valid_ids.contains(*id)).collect();
     if !dropped.is_empty() && !state.is_owner(actor).await {
         for (holder, roles) in &guard.data.member_community_roles {
             if *holder != actor && roles.iter().any(|role| dropped.contains(&role.as_str()))
@@ -1262,7 +1386,7 @@ async fn get_reception(
     let owned = guard.data.member_community_roles.get(&auth.user_id).cloned().unwrap_or_default();
     let welcome_pending = guard.data.welcome_pending.contains(&auth.user_id);
     let owner_setup_pending = guard.data.owner_setup_pending;
-    let room_roles = guard.data.channel_community_roles.clone();
+    let room_roles = guard.data.all_room_roles();
     let staff_gates = guard.data.channel_min_roles.clone();
     drop(guard);
     let can_pick = !auth.is_guest && !auth.is_bot;
@@ -1271,7 +1395,7 @@ async fn get_reception(
         Some(value) => value, None => return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable"),
     };
     let mut rooms = Vec::new();
-    for (channel_id, role_id) in room_roles {
+    for (channel_id, role_ids) in room_roles {
         if matches!(staff_gates.get(&channel_id).map(String::as_str), Some("moderator" | "admin"))
             || blacklist.is_channel_banned(&channel_id, auth.user_id).await.is_some() { continue; }
         let channel = match state.wdb.get_channel(&channel_id).await {
@@ -1287,7 +1411,7 @@ async fn get_reception(
         if auth.is_bot && (crate::ai_spaces::is_human_space(&state, &channel).await || crate::member_ai::room_is_closed(&state, auth.user_id, &channel).await) { continue; }
         // Owner's answer 41: a room behind a role is named to people who can open it, and to
         // members who may pick that role here themselves.
-        if !(can_pick && pickable.contains(role_id.as_str())) {
+        if !(can_pick && role_ids.iter().any(|role| pickable.contains(role.as_str()))) {
             match crate::channel_access::channel_role_allows(&state, auth.user_id, &channel_id).await {
                 Ok(true) => {}
                 Ok(false) | Err(AppError::NotFound(_) | AppError::Forbidden(_)) => continue,
@@ -1298,7 +1422,7 @@ async fn get_reception(
             }
         }
         rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
-            "roleId": role_id, "position": channel.position }));
+            "roleId": role_ids.first(), "roleIds": role_ids, "position": channel.position }));
     }
     rooms.sort_by_key(|room| room.get("position").and_then(|value| value.as_i64()).unwrap_or(0));
     let mut answer = json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
@@ -1592,7 +1716,8 @@ async fn put_reaction_roles(
             Some(_) => return json_error(StatusCode::BAD_REQUEST, "A reaction can only give a role members may pick themselves"),
             None => return json_error(StatusCode::BAD_REQUEST, "Choose only roles from the current list"),
         }
-        if guard.data.channel_community_roles.get(&input.channel_id) == Some(&rule.role_id) {
+        let mut asked = guard.data.room_roles(&input.channel_id).peekable();
+        if asked.peek().is_some() && asked.all(|role| *role == rule.role_id) {
             return json_error(StatusCode::BAD_REQUEST, "This room needs that role, so nobody without it could react here");
         }
     }

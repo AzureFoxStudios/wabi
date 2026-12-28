@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { parseInvitation } from './hostInvites';
 import { canCreateInvites, canShareServerAddress, createInviteLink } from './inviteLink';
 
@@ -33,10 +31,5 @@ describe('invite links in Settings', () => {
 	test('an address other people cannot use is caught before an invite is spent on it', () => {
 		for (const address of ['http://localhost:3001', 'http://127.0.0.1:3001', 'http://wabi.example']) expect(canShareServerAddress(address)).toBe(false);
 		for (const address of ['https://wabi.example', 'http://192.168.1.20:3001']) expect(canShareServerAddress(address)).toBe(true);
-	});
-
-	test('Settings shows it under Invite only', () => {
-		const tab = readFileSync(join(import.meta.dir, 'components', 'settings', 'AdminSettingsTab.svelte'), 'utf8');
-		expect(tab).toMatch(/\{#if joinMode === 'invite'\}\s*<InviteLinkRow/);
 	});
 });

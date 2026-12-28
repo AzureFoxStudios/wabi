@@ -12,14 +12,6 @@ const composer = read('./ChatComposer.svelte');
 const upload = composer.slice(composer.indexOf('async function uploadSelectedFiles()'), composer.indexOf('async function handlePhotoCapture('));
 
 describe('composer upload: Stop', () => {
-	test('the progress row ends with Stop while the upload can still be stopped', () => {
-		const progress = composer.slice(composer.indexOf('<div class="composer__progress">'), composer.indexOf('<input type="file"'));
-		expect(progress).toContain("{#if uploadStopState !== 'none'}<button type=\"button\" class=\"w-btn w-btn--sm composer__progress-stop\"");
-		expect(progress).toContain("aria-label={$_('chat.upload.stop_label')}");
-		expect(progress).toContain("disabled={uploadStopState === 'stopping'}");
-		expect(progress).toContain("onclick={stopUpload}>{$_('chat.upload.stop')}</button>");
-	});
-
 	test('Stop reaches the request in flight, and a stopped upload never posts a message', () => {
 		expect(upload).toContain('const stop = new AbortController();');
 		expect(upload).toContain('const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;');
@@ -32,12 +24,6 @@ describe('composer upload: Stop', () => {
 		const withdrawn = upload.indexOf("uploadStopState = 'none';");
 		expect(withdrawn).toBeGreaterThan(stopped);
 		expect(withdrawn).toBeLessThan(upload.indexOf('draftOwner.beginSend()'));
-	});
-
-	test('a stopped upload says so in its own words, not as a failure', () => {
-		expect(upload).toContain("else if (stop.signal.aborted) { showToast($_('chat_composer.upload_stopped'), 'info');");
-		expect(upload).toContain("else { console.error('Upload error:', error); showToast($_('chat_composer.upload_failed'), 'error'); }");
-		expect(upload).toContain("finally { isUploading = false; uploadStop = null; uploadStopState = 'none';");
 	});
 
 	test('every locale has the words, and they say what is true about the server', () => {

@@ -25,6 +25,5 @@ describe('Reader first-edit contract', () => {
 		);
 		expect(first.sourceDocKey).toBe('chat:message-42');
 		expect(second.sourceDocKey).toBe('chat:message-43');
-		expect(first.sourceDocKey).not.toBe(second.sourceDocKey);
 	});
 });

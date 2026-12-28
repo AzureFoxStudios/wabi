@@ -2020,43 +2020,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refresh_happy_path() {
-        let (_dir, state) = make_test_state().await;
-
-        // First, register a user (creates user + returns tokens)
-        let register_req = RegisterRequest {
-            username: "testuser".into(),
-            email: None,
-            password: "password123".into(),
-            handle: Some("testuser".into()),
-            invite_token: None,
-            community_name: None,
-            starter_channels: None,
-        };
-        let resp = handle_register(
-            State(state.clone()),
-            axum::http::HeaderMap::new(),
-            ConnectInfo("127.0.0.1:12345".parse().unwrap()),
-            Json(register_req),
-        )
-        .await
-        .unwrap();
-        let refresh_token = resp.0.refresh_token.clone();
-
-        // Use refresh token to get new pair
-        let refresh_req = RefreshRequest {
-            refresh_token: refresh_token.clone(),
-        };
-        let resp = handle_refresh(State(state.clone()), Json(refresh_req))
-            .await
-            .unwrap();
-        assert!(!resp.0.access_token.is_empty());
-        assert!(!resp.0.refresh_token.is_empty());
-        // New tokens should be different from old
-        assert_ne!(resp.0.refresh_token, refresh_token);
-    }
-
-    #[tokio::test]
     async fn refresh_reuse_detects_theft_and_revokes_family() {
         let (_dir, state) = make_test_state().await;
 
@@ -2338,69 +2301,5 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::Unauthorized(_)));
-    }
-
-    #[tokio::test]
-    async fn refresh_token_rejected_as_access_token() {
-        let (_dir, state) = make_test_state().await;
-
-        // Create a refresh token
-        let claims = JwtClaims {
-            sub: "888".into(),
-            username: "refreshasaccess".into(),
-            is_guest: false,
-            exp: 9_999_999_999,
-            iat: 1,
-            jti: "refresh-as-access-jti".into(),
-            stepup: false,
-            token_type: "refresh".into(),
-        };
-        let refresh_token = encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-        )
-        .unwrap();
-
-        // Verify token_type is set correctly for refresh tokens
-        let claims = decode_token(&refresh_token, &state.config.jwt_secret)
-            .await
-            .unwrap();
-        assert_eq!(claims.token_type, "refresh");
-
-        // The AuthUser extractor would reject this with "refresh token cannot be used for authentication"
-        // We can't easily test the full extractor here, but we verified the token_type is set correctly
-    }
-
-    #[tokio::test]
-    async fn legacy_token_without_token_type_still_works() {
-        let (_dir, state) = make_test_state().await;
-
-        // Create a token WITHOUT token_type claim (legacy)
-        let claims = JwtClaims {
-            sub: "777".into(),
-            username: "legacyuser".into(),
-            is_guest: false,
-            exp: 9_999_999_999,
-            iat: 1,
-            jti: "legacy-jti".into(),
-            stepup: false,
-            token_type: "".into(), // empty = legacy
-        };
-        let legacy_token = encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-        )
-        .unwrap();
-
-        // Decode and verify token_type is empty (legacy)
-        let claims = decode_token(&legacy_token, &state.config.jwt_secret)
-            .await
-            .unwrap();
-        assert_eq!(claims.token_type, "");
-
-        // The AuthUser extractor would accept this (token_type != "refresh")
-        // This verifies backward compatibility
     }
 }

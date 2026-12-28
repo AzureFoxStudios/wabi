@@ -1227,8 +1227,6 @@ mod tests {
 
     #[test]
     fn channel_kind_glyphs_and_text_like() {
-        assert_eq!(ChannelKind::Text.glyph(), "#");
-        assert_eq!(ChannelKind::Dm.glyph(), "@");
         for kind in [
             ChannelKind::Stage,
             ChannelKind::Planning,

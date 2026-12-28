@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: buttons and links on the public pages were smaller than a finger, twice.
+//   Fixed in f63d2afd5 and e9377a8bc.
 // Real application routes in headful Chromium, with an isolated browser profile.
 // Run: node scripts/public-route-boot-smoke.mjs (after svelte-kit sync).
 // API responses are local fixtures; this checks route/shell ownership, not auth.

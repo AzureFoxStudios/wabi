@@ -15,6 +15,7 @@
 	import { get } from 'svelte/store';
 	import {
 		themeStore,
+		wornCustomTheme,
 		backgroundImageSetting,
 		loadBackgroundImageSetting,
 		persistBackgroundImageSetting
@@ -73,7 +74,7 @@
 		{ value: 'repeat-y', label: $_('chat_bg.repeat_down') }
 	];
 	const blendOptions = ['normal', 'overlay', 'multiply', 'screen', 'darken', 'lighten', 'color-dodge', 'color-burn'].map(
-		(value) => ({ value, label: value === 'normal' ? $_('chat_bg.blend_normal') : value.charAt(0).toUpperCase() + value.slice(1).replace('-', ' ') })
+		(value) => ({ value, label: $_(`chat_bg.blend_${value}`) })
 	);
 
 	let settings: BackdropSettings = { ...defaultChatBackdropSettings };
@@ -95,7 +96,7 @@
 
 	/** Theme-agnostic read: the top-level setting, else the legacy customTheme copy. */
 	function syncFromStores() {
-		const effective = resolveThemeBackground(get(backgroundImageSetting), get(themeStore).customTheme) ?? null;
+		const effective = resolveThemeBackground(get(backgroundImageSetting), wornCustomTheme(get(themeStore))) ?? null;
 		backgroundImage = effective;
 		if (!effective) return;
 		opacity = Math.round((effective.opacity ?? 0.3) * 100);
@@ -238,47 +239,6 @@
 	     signed-in account; scenes stay on this device). -->
 	<p class="settings-block__hint">{$_('chat_bg.hint')}</p>
 
-	<div class="backdrop-preview" aria-hidden="true">
-		{#if settings.scene === 'image' && backgroundImage}
-			{#if isVideo}
-				<video
-					class="backdrop-preview__media"
-					src={shownUrl(backgroundImage.url)}
-					autoplay
-					muted
-					loop
-					playsinline
-					style:opacity={opacity / 100}
-					style:filter="blur({blur}px)"
-					style:object-fit={size === 'auto' ? 'none' : size}
-				></video>
-			{:else}
-				<div
-					class="backdrop-preview__media"
-					style:background-image="url({JSON.stringify(shownUrl(backgroundImage.url))})"
-					style:background-size={size}
-					style:background-position={position.replaceAll('-', ' ')}
-					style:background-repeat={repeat}
-					style:background-blend-mode={blend}
-					style:opacity={opacity / 100}
-					style:filter="blur({blur}px)"
-				></div>
-			{/if}
-		{/if}
-		<ChatBackdrop scene={settings.scene} motion={settings.motion} dim={settings.dim} frost={settings.frost} />
-		<!-- Two message rows drawn the stream's way (avatar, name, text; no bubbles, §7.18). -->
-		<div class="backdrop-preview__copy">
-			<div class="backdrop-preview__row">
-				<span class="backdrop-preview__avatar">W</span>
-				<p class="backdrop-preview__msg"><b>Wabi</b><span>{$_('chat_bg.msg_wabi')}</span></p>
-			</div>
-			<div class="backdrop-preview__row">
-				<span class="backdrop-preview__avatar">Y</span>
-				<p class="backdrop-preview__msg"><b>{$_('chat_bg.you')}</b><span>{$_('chat_bg.msg_pick')}</span></p>
-			</div>
-		</div>
-	</div>
-
 	<div class="w-srows">
 		<div class="w-srow">
 			<div class="w-srow__text">
@@ -289,221 +249,266 @@
 				<Select ariaLabel={$_('chat_bg.scene')} heading={$_('chat_bg.scene')} align="end" options={sceneOptions} value={settings.scene} onchange={chooseScene} />
 			</div>
 		</div>
+	</div>
 
-		{#if settings.scene === 'image'}
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label">{$_('chat_bg.image_video')}</p>
-					<p class="w-srow__hint">
-						{#if backgroundImage}
-							{$_('chat_bg.set_note', { values: { kind: isVideo ? $_('chat_bg.a_video') : $_('chat_bg.an_image') } })}
-						{:else}
-							{$_('chat_bg.file_limits')}
-						{/if}
-					</p>
-				</div>
-				<div class="w-srow__control">
-					<!-- Not rendered (display: none), so it can never stretch or scroll the dialog frame;
-					     the button below opens it. -->
-					<input class="backdrop-file" type="file" accept={ACCEPT} bind:this={fileInput} on:change={handleFileSelect} disabled={isUploading} hidden />
-					<button type="button" class="w-btn w-btn--sm" aria-busy={isUploading} disabled={isUploading} on:click={() => fileInput?.click()}>
-						<Icon name="upload" size={16} />
-						{isUploading ? $_('chat_bg.uploading') : backgroundImage ? $_('chat_bg.replace') : $_('chat_bg.choose_file')}
-					</button>
-					{#if backgroundImage}
-						<button type="button" class="w-btn w-btn--sm w-btn--danger" disabled={isUploading} on:click={removeImage}>{$_('chat_bg.remove')}</button>
-					{/if}
-				</div>
-			</div>
-			{#if uploadError}<p class="w-field-error settings-block__error" role="alert"><Icon name="alert" size={14} />{uploadError}</p>{/if}
-
-			{#if backgroundImage}
-				<div class="w-srow">
-					<div class="w-srow__text">
-						<p class="w-srow__label" id="backdrop-opacity-label">{$_('chat_bg.strength')}</p>
-						<p class="w-srow__hint">{opacity}%</p>
-					</div>
-					<div class="w-srow__control">
-						<input
-							class="w-range settings-range"
-							type="range"
-							min="0"
-							max="100"
-							bind:value={opacity}
-							style={fill(opacity, 0, 100)}
-							aria-labelledby="backdrop-opacity-label"
-							aria-valuetext="{opacity}%"
-							on:change={saveBackgroundImage}
-						/>
-					</div>
-				</div>
-				<div class="w-srow">
-					<div class="w-srow__text">
-						<p class="w-srow__label" id="backdrop-blur-label">{$_('chat_bg.blur')}</p>
-						<p class="w-srow__hint">{blur} px</p>
-					</div>
-					<div class="w-srow__control">
-						<input
-							class="w-range settings-range"
-							type="range"
-							min="0"
-							max="20"
-							bind:value={blur}
-							style={fill(blur, 0, 20)}
-							aria-labelledby="backdrop-blur-label"
-							aria-valuetext="{$_('chat_bg.pixels', { values: { n: blur } })}"
-							on:change={saveBackgroundImage}
-						/>
-					</div>
-				</div>
-				<div class="w-srow">
-					<div class="w-srow__text">
-						<p class="w-srow__label" id="backdrop-size-label">{$_('chat_bg.size')}</p>
-						<p class="w-srow__hint">{$_('chat_bg.size_hint')}</p>
-					</div>
-					<div class="w-srow__control">
-						<Segmented
-							labelledby="backdrop-size-label"
-							options={sizeOptions}
-							value={size}
-							onchange={(value) => {
-								size = value;
-								void saveBackgroundImage();
-							}}
-						/>
-					</div>
-				</div>
-				<div class="w-srow">
-					<div class="w-srow__text">
-						<p class="w-srow__label">{$_('chat_bg.position')}</p>
-						<p class="w-srow__hint">{$_('chat_bg.position_hint')}</p>
-					</div>
-					<div class="w-srow__control">
-						<Select
-							ariaLabel={$_('chat_bg.position')}
-							align="end"
-							options={positionOptions}
-							value={position}
-							onchange={(value) => {
-								position = value;
-								void saveBackgroundImage();
-							}}
-						/>
-					</div>
-				</div>
-				<button
-					type="button"
-					class="w-disclosure settings-disclosure"
-					aria-expanded={showMoreImageOptions}
-					aria-controls={showMoreImageOptions ? 'backdrop-more-options' : undefined}
-					on:click={() => (showMoreImageOptions = !showMoreImageOptions)}
-				>
-					<Icon name="chevRight" size={16} />
-					{$_('chat_bg.more_options')}
-				</button>
-				{#if showMoreImageOptions}
-					<div class="w-disclosure__body settings-disclosure__body" id="backdrop-more-options">
-						<div class="w-srow">
-							<div class="w-srow__text">
-								<p class="w-srow__label">{$_('chat_bg.repeat')}</p>
-								<p class="w-srow__hint">{$_('chat_bg.repeat_hint')}</p>
-							</div>
-							<div class="w-srow__control">
-								<Select
-									ariaLabel={$_('chat_bg.repeat')}
-									align="end"
-									options={repeatOptions}
-									value={repeat}
-									onchange={(value) => {
-										repeat = value as ImageRepeat;
-										void saveBackgroundImage();
-									}}
-								/>
-							</div>
-						</div>
-						<div class="w-srow">
-							<div class="w-srow__text">
-								<p class="w-srow__label">{$_('chat_bg.blend')}</p>
-								<p class="w-srow__hint">{$_('chat_bg.blend_hint')}</p>
-							</div>
-							<div class="w-srow__control">
-								<Select
-									ariaLabel={$_('chat_bg.blend')}
-									align="end"
-									options={blendOptions}
-									value={blend}
-									onchange={(value) => {
-										blend = value;
-										void saveBackgroundImage();
-									}}
-								/>
-							</div>
-						</div>
-					</div>
+	{#if settings.scene !== 'none'}
+		<div class="backdrop-preview" aria-hidden="true">
+			{#if settings.scene === 'image' && backgroundImage}
+				{#if isVideo}
+					<video
+						class="backdrop-preview__media"
+						src={shownUrl(backgroundImage.url)}
+						autoplay
+						muted
+						loop
+						playsinline
+						style:opacity={opacity / 100}
+						style:filter="blur({blur}px)"
+						style:object-fit={size === 'auto' ? 'none' : size}
+					></video>
+				{:else}
+					<div
+						class="backdrop-preview__media"
+						style:background-image="url({JSON.stringify(shownUrl(backgroundImage.url))})"
+						style:background-size={size}
+						style:background-position={position.replaceAll('-', ' ')}
+						style:background-repeat={repeat}
+						style:background-blend-mode={blend}
+						style:opacity={opacity / 100}
+						style:filter="blur({blur}px)"
+					></div>
 				{/if}
 			{/if}
-		{:else if animated}
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label" id="backdrop-motion-label">{$_('chat_bg.motion')}</p>
-					<p class="w-srow__hint">{Math.round(settings.motion * 100)}%</p>
+			<ChatBackdrop scene={settings.scene} motion={settings.motion} dim={settings.dim} frost={settings.frost} />
+			<!-- Two message rows drawn the stream's way (avatar, name, text; no bubbles, §7.18). -->
+			<div class="backdrop-preview__copy">
+				<div class="backdrop-preview__row">
+					<span class="backdrop-preview__avatar">W</span>
+					<p class="backdrop-preview__msg"><b>Wabi</b><span>{$_('chat_bg.msg_wabi')}</span></p>
 				</div>
-				<div class="w-srow__control">
-					<input
-						class="w-range settings-range"
-						type="range"
-						min="0"
-						max="1"
-						step="0.05"
-						bind:value={settings.motion}
-						style={fill(settings.motion, 0, 1)}
-						aria-labelledby="backdrop-motion-label"
-						aria-valuetext="{Math.round(settings.motion * 100)}%"
-						on:input={persistScene}
-					/>
+				<div class="backdrop-preview__row">
+					<span class="backdrop-preview__avatar">Y</span>
+					<p class="backdrop-preview__msg"><b>{$_('chat_bg.you')}</b><span>{$_('chat_bg.msg_pick')}</span></p>
 				</div>
 			</div>
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label" id="backdrop-dim-label">{$_('chat_bg.darken')}</p>
-					<p class="w-srow__hint">{Math.round(settings.dim * 100)}%</p>
+		</div>
+
+		<div class="w-srows">
+			{#if settings.scene === 'image'}
+				<div class="w-srow">
+					<div class="w-srow__text">
+						<p class="w-srow__label">{$_('chat_bg.image_video')}</p>
+						<p class="w-srow__hint">
+							{#if backgroundImage}
+								{$_('chat_bg.set_note', { values: { kind: isVideo ? $_('chat_bg.a_video') : $_('chat_bg.an_image') } })}
+							{:else}
+								{$_('chat_bg.file_limits')}
+							{/if}
+						</p>
+					</div>
+					<div class="w-srow__control">
+						<!-- Not rendered (display: none), so it can never stretch or scroll the dialog frame;
+						     the button below opens it. -->
+						<input class="backdrop-file" type="file" accept={ACCEPT} bind:this={fileInput} on:change={handleFileSelect} disabled={isUploading} hidden />
+						<button type="button" class="w-btn w-btn--sm" aria-busy={isUploading} disabled={isUploading} on:click={() => fileInput?.click()}>
+							<Icon name="upload" size={16} />
+							{isUploading ? $_('chat_bg.uploading') : backgroundImage ? $_('chat_bg.replace') : $_('chat_bg.choose_file')}
+						</button>
+						{#if backgroundImage}
+							<button type="button" class="w-btn w-btn--sm w-btn--danger" disabled={isUploading} on:click={removeImage}>{$_('chat_bg.remove')}</button>
+						{/if}
+					</div>
 				</div>
-				<div class="w-srow__control">
-					<input
-						class="w-range settings-range"
-						type="range"
-						min="0"
-						max="0.7"
-						step="0.02"
-						bind:value={settings.dim}
-						style={fill(settings.dim, 0, 0.7)}
-						aria-labelledby="backdrop-dim-label"
-						aria-valuetext="{Math.round(settings.dim * 100)}%"
-						on:input={persistScene}
-					/>
+				{#if uploadError}<p class="w-field-error settings-block__error" role="alert"><Icon name="alert" size={14} />{uploadError}</p>{/if}
+
+				{#if backgroundImage}
+					<div class="w-srow">
+						<div class="w-srow__text">
+							<p class="w-srow__label" id="backdrop-opacity-label">{$_('chat_bg.strength')}</p>
+							<p class="w-srow__hint">{opacity}%</p>
+						</div>
+						<div class="w-srow__control">
+							<input
+								class="w-range settings-range"
+								type="range"
+								min="0"
+								max="100"
+								bind:value={opacity}
+								style={fill(opacity, 0, 100)}
+								aria-labelledby="backdrop-opacity-label"
+								aria-valuetext="{opacity}%"
+								on:change={saveBackgroundImage}
+							/>
+						</div>
+					</div>
+					<div class="w-srow">
+						<div class="w-srow__text">
+							<p class="w-srow__label" id="backdrop-blur-label">{$_('chat_bg.blur')}</p>
+							<p class="w-srow__hint">{blur} px</p>
+						</div>
+						<div class="w-srow__control">
+							<input
+								class="w-range settings-range"
+								type="range"
+								min="0"
+								max="20"
+								bind:value={blur}
+								style={fill(blur, 0, 20)}
+								aria-labelledby="backdrop-blur-label"
+								aria-valuetext="{$_('chat_bg.pixels', { values: { n: blur } })}"
+								on:change={saveBackgroundImage}
+							/>
+						</div>
+					</div>
+					<button
+						type="button"
+						class="w-disclosure settings-disclosure"
+						aria-expanded={showMoreImageOptions}
+						aria-controls={showMoreImageOptions ? 'backdrop-more-options' : undefined}
+						on:click={() => (showMoreImageOptions = !showMoreImageOptions)}
+					>
+						<Icon name="chevRight" size={16} />
+						{$_('chat_bg.more_options')}
+					</button>
+					{#if showMoreImageOptions}
+						<div class="w-disclosure__body settings-disclosure__body" id="backdrop-more-options">
+							<div class="w-srow">
+								<div class="w-srow__text">
+									<p class="w-srow__label" id="backdrop-size-label">{$_('chat_bg.size')}</p>
+									<p class="w-srow__hint">{$_('chat_bg.size_hint')}</p>
+								</div>
+								<div class="w-srow__control">
+									<Segmented
+										labelledby="backdrop-size-label"
+										options={sizeOptions}
+										value={size}
+										onchange={(value) => {
+											size = value;
+											void saveBackgroundImage();
+										}}
+									/>
+								</div>
+							</div>
+							<div class="w-srow">
+								<div class="w-srow__text">
+									<p class="w-srow__label">{$_('chat_bg.position')}</p>
+									<p class="w-srow__hint">{$_('chat_bg.position_hint')}</p>
+								</div>
+								<div class="w-srow__control">
+									<Select
+										ariaLabel={$_('chat_bg.position')}
+										align="end"
+										options={positionOptions}
+										value={position}
+										onchange={(value) => {
+											position = value;
+											void saveBackgroundImage();
+										}}
+									/>
+								</div>
+							</div>
+							<div class="w-srow">
+								<div class="w-srow__text">
+									<p class="w-srow__label">{$_('chat_bg.repeat')}</p>
+									<p class="w-srow__hint">{$_('chat_bg.repeat_hint')}</p>
+								</div>
+								<div class="w-srow__control">
+									<Select
+										ariaLabel={$_('chat_bg.repeat')}
+										align="end"
+										options={repeatOptions}
+										value={repeat}
+										onchange={(value) => {
+											repeat = value as ImageRepeat;
+											void saveBackgroundImage();
+										}}
+									/>
+								</div>
+							</div>
+							<div class="w-srow">
+								<div class="w-srow__text">
+									<p class="w-srow__label">{$_('chat_bg.blend')}</p>
+									<p class="w-srow__hint">{$_('chat_bg.blend_hint')}</p>
+								</div>
+								<div class="w-srow__control">
+									<Select
+										ariaLabel={$_('chat_bg.blend')}
+										align="end"
+										options={blendOptions}
+										value={blend}
+										onchange={(value) => {
+											blend = value;
+											void saveBackgroundImage();
+										}}
+									/>
+								</div>
+							</div>
+						</div>
+					{/if}
+				{/if}
+			{:else if animated}
+				<div class="w-srow">
+					<div class="w-srow__text">
+						<p class="w-srow__label" id="backdrop-motion-label">{$_('chat_bg.motion')}</p>
+						<p class="w-srow__hint">{Math.round(settings.motion * 100)}%</p>
+					</div>
+					<div class="w-srow__control">
+						<input
+							class="w-range settings-range"
+							type="range"
+							min="0"
+							max="1"
+							step="0.05"
+							bind:value={settings.motion}
+							style={fill(settings.motion, 0, 1)}
+							aria-labelledby="backdrop-motion-label"
+							aria-valuetext="{Math.round(settings.motion * 100)}%"
+							on:input={persistScene}
+						/>
+					</div>
 				</div>
-			</div>
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label" id="backdrop-frost-label">{$_('chat_bg.frost')}</p>
-					<p class="w-srow__hint">{$_('chat_bg.frost_hint', { values: { pct: Math.round(settings.frost * 100) } })}</p>
+				<div class="w-srow">
+					<div class="w-srow__text">
+						<p class="w-srow__label" id="backdrop-dim-label">{$_('chat_bg.darken')}</p>
+						<p class="w-srow__hint">{Math.round(settings.dim * 100)}%</p>
+					</div>
+					<div class="w-srow__control">
+						<input
+							class="w-range settings-range"
+							type="range"
+							min="0"
+							max="0.7"
+							step="0.02"
+							bind:value={settings.dim}
+							style={fill(settings.dim, 0, 0.7)}
+							aria-labelledby="backdrop-dim-label"
+							aria-valuetext="{Math.round(settings.dim * 100)}%"
+							on:input={persistScene}
+						/>
+					</div>
 				</div>
-				<div class="w-srow__control">
-					<input
-						class="w-range settings-range"
-						type="range"
-						min="0"
-						max="0.9"
-						step="0.02"
-						bind:value={settings.frost}
-						style={fill(settings.frost, 0, 0.9)}
-						aria-labelledby="backdrop-frost-label"
-						aria-valuetext="{Math.round(settings.frost * 100)}%"
-						on:input={persistScene}
-					/>
+				<div class="w-srow">
+					<div class="w-srow__text">
+						<p class="w-srow__label" id="backdrop-frost-label">{$_('chat_bg.frost')}</p>
+						<p class="w-srow__hint">{$_('chat_bg.frost_hint', { values: { pct: Math.round(settings.frost * 100) } })}</p>
+					</div>
+					<div class="w-srow__control">
+						<input
+							class="w-range settings-range"
+							type="range"
+							min="0"
+							max="0.9"
+							step="0.02"
+							bind:value={settings.frost}
+							style={fill(settings.frost, 0, 0.9)}
+							aria-labelledby="backdrop-frost-label"
+							aria-valuetext="{Math.round(settings.frost * 100)}%"
+							on:input={persistScene}
+						/>
+					</div>
 				</div>
-			</div>
-		{/if}
-	</div>
+			{/if}
+		</div>
+	{/if}
 	{#if saveError}<p class="w-field-error settings-block__error" role="alert"><Icon name="alert" size={14} />{saveError}</p>{/if}
 </section>

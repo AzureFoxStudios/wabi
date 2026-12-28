@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: on a phone, a jump to a pinned message could land in the room that was
+//   leaving. Fixed in b14154904.
 // Reading back in a community room, in the real app against an empty server of its own: page by page
 // to the first message and forward again, without a jump, a gap or a message shown twice; what happens
 // to messages meanwhile; a page that fails; jumps to an old message; and changing rooms while a page

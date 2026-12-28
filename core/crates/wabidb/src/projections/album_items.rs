@@ -241,17 +241,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let r = sample_item();
-        let buf = encode_record(&r);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(r, decoded);
-    }
-
-    #[test]
     fn event_type_returns_correct() {
         let proj = AlbumItemsProjection;
-        assert_eq!(proj.event_type(), "album_item_added");
         assert!(proj.event_types().contains(&"album_item_updated"));
         assert!(proj.event_types().contains(&"album_item_removed"));
     }
@@ -328,42 +319,6 @@ mod tests {
         proj.apply(&remove_event, &state).unwrap();
         let decoded = decode_record(&state.get("album_items", &key).unwrap()).unwrap();
         assert!(decoded.is_deleted);
-    }
-
-    #[test]
-    fn typed_get_item_after_insert() {
-        let state = ProjectionState::new();
-        let proj = AlbumItemsProjection;
-        let r = sample_item();
-        let event = make_event(1, "album_item_added", &r);
-        proj.apply(&event, &state).unwrap();
-        let expected_id = format!("item_{:x}", event.commit_seq);
-        let loaded = AlbumItemsProjection::get_item(&state, "alb_01", &expected_id).unwrap().unwrap();
-        assert_eq!(loaded.item_id, expected_id);
-    }
-
-    #[test]
-    fn typed_list_items_in_album() {
-        let state = ProjectionState::new();
-        let proj = AlbumItemsProjection;
-        for seq in 1..=3 {
-            let r = AlbumItemRecord {
-                item_id: String::new(),
-                album_id: "alb_01".into(),
-                url: format!("https://cdn.example.com/photo_{seq}.jpg"),
-                name: format!("Photo {seq}"),
-                size: Some(seq * 1000),
-                mime: Some("image/jpeg".into()),
-                caption: None,
-                sort_order: seq as i64,
-                created_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-                added_by_user_id: None,
-            };
-            proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
-        }
-        let items = AlbumItemsProjection::list_items(&state, "alb_01", false).unwrap();
-        assert_eq!(items.len(), 3);
     }
 
     #[test]

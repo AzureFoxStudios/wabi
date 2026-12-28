@@ -5,7 +5,7 @@
 	import { connectionState, type ConnectionState } from '$lib/socketConnectionState';
 	import { callCornerClearance } from '$lib/callShell';
 
-	import { badgeStatus, type BadgeStatus } from './connectionBadgeStatus';
+	import { badgeIsLoud, badgeStatus, HICCUP_MS, type BadgeStatus } from './connectionBadgeStatus';
 
 	/** Finding 21: badge reflects Wabi socket health + browser network, not navigator.onLine alone. */
 	let browserOnline = true;
@@ -13,11 +13,26 @@
 	let socketState: ConnectionState = 'disconnected';
 	let status: BadgeStatus = 'idle';
 	let unsubSocket: (() => void) | null = null;
+	/** Loud: the red line across the top and the red label. */
+	let loud = false;
+	let wasOnline = false;
+	let lostAt = 0;
+	let hiccup: ReturnType<typeof setTimeout> | undefined;
 
 	function recompute() {
 		// "Work offline" is chosen while there is no connection; it ends when one arrives.
 		if (socketState === 'connected') workOffline = false;
 		status = badgeStatus(socketState, browserOnline, workOffline);
+		clearTimeout(hiccup);
+		if (status === 'online' || status === 'idle') {
+			wasOnline = status === 'online';
+			lostAt = 0;
+		} else if (!lostAt) {
+			lostAt = performance.now();
+		}
+		const lostFor = lostAt ? performance.now() - lostAt : 0;
+		loud = badgeIsLoud(status, loud, wasOnline, lostFor);
+		if (lostAt && wasOnline && !loud) hiccup = setTimeout(recompute, Math.max(50, HICCUP_MS - lostFor));
 	}
 
 	function onBrowserOnline() {
@@ -44,6 +59,8 @@
 
 	// Connected is the normal state and your own name already shows it, so only trouble is said here.
 	$: trouble = status === 'idle' || status === 'online' ? null : status;
+	// Loud says it in one word first, then what is going on.
+	$: words = !trouble ? '' : loud && trouble !== 'offline' ? `${labels.offline} · ${labels[trouble]}` : labels[trouble];
 	// The corner is shared with the call foot and the call dock (phones, and a stage that reaches
 	// the window edge): the badge rises above them, so it never paints over Leave.
 	$: callBarRise = $callCornerClearance;
@@ -64,6 +81,7 @@
 
 	onDestroy(() => {
 		if (!browser) return;
+		clearTimeout(hiccup);
 		unsubSocket?.();
 		window.removeEventListener('online', onBrowserOnline);
 		window.removeEventListener('offline', onBrowserOffline);
@@ -71,10 +89,11 @@
 	});
 </script>
 
+{#if loud}<div class="offline-line" aria-hidden="true"></div>{/if}
 <!-- Always here, so a screen reader hears the change and not a new region. -->
 <div class="badge-region" role="status" aria-live="polite" data-connection={status} style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}>
 	{#if trouble}
-		<span class="badge" data-status={trouble}><span class="badge__dot" aria-hidden="true"></span>{labels[trouble]}</span>
+		<span class="badge" class:badge--loud={loud} data-status={trouble}><span class="badge__dot" aria-hidden="true"></span>{words}</span>
 	{/if}
 </div>
 
@@ -101,11 +120,34 @@
 		height: 24px;
 		padding: 0 10px;
 		border: var(--w-bw) solid var(--w-line-strong);
-		border-radius: var(--w-rs);
+		border-radius: calc(8px * var(--w-rs, 1));
 		background: var(--w-bg2);
 		color: var(--w-text);
 		font: var(--w-t-caption);
+		max-width: calc(100vw - 20px);
+		overflow: hidden;
+		white-space: nowrap;
 		user-select: none;
+	}
+	/* Across the top, under the desktop app's title bar. It never takes a click. */
+	.offline-line {
+		position: fixed;
+		top: calc(var(--desktop-titlebar-height, 0px) + env(safe-area-inset-top, 0px));
+		left: 0;
+		right: 0;
+		height: 4px;
+		z-index: var(--z-lightbox, 2000);
+		background: var(--w-danger);
+		pointer-events: none;
+	}
+	.badge--loud {
+		height: 32px;
+		padding: 0 14px;
+		border-color: transparent;
+		background: var(--w-danger);
+		color: var(--w-on-danger, var(--w-bg));
+		font: var(--w-t-label);
+		box-shadow: var(--w-shadow);
 	}
 	.badge__dot {
 		width: 6px;
@@ -113,7 +155,17 @@
 		border-radius: 50%;
 		background: var(--w-warn);
 	}
-	.badge[data-status='unreachable'] .badge__dot {
-		background: var(--w-danger);
+	.badge--loud .badge__dot {
+		width: 8px;
+		height: 8px;
+		background: currentColor;
+	}
+	@media (forced-colors: active) {
+		.offline-line {
+			background: CanvasText;
+		}
+		.badge--loud {
+			border-color: CanvasText;
+		}
 	}
 </style>

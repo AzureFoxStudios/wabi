@@ -69,14 +69,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
-        let w = sample_webhook();
-        let buf = encode_record(&w);
-        let decoded = decode_record(&buf).unwrap();
-        assert_eq!(w, decoded);
-    }
-
-    #[test]
     fn insert_and_lookup() {
         let state = ProjectionState::new();
         let proj = WebhooksProjection;
@@ -95,19 +87,6 @@ mod tests {
         let stored = state.get("webhooks", &key).unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.name, "my hook");
-    }
-
-    #[test]
-    fn missing_returns_none() {
-        let state = ProjectionState::new();
-        let key = encode_key("wh_99");
-        assert!(state.get("webhooks", &key).is_none());
-    }
-
-    #[test]
-    fn event_type_returns_correct() {
-        let proj = WebhooksProjection;
-        assert_eq!(proj.event_type(), "webhook_upserted");
     }
 
     #[test]

@@ -210,7 +210,7 @@ export async function createChannel(
 				: [...list, next]);
 			_updatePinnedChannels();
 			if (created.ai_refused) ai?.refused(created.ai_refused);
-			if ((access?.minRole && created.min_role !== access.minRole) || (access?.aiSpace && created.ai_space !== access.aiSpace)) access.ignored();
+			if ((access?.minRole && created.min_role !== access.minRole) || (access?.roleIds?.length && created.role_ids?.length !== access.roleIds.length) || (access?.aiSpace && created.ai_space !== access.aiSpace)) access.ignored();
 			return created.id;
 		}
 		return null;

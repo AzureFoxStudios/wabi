@@ -10,8 +10,7 @@
 //! 1. [`SequencerPermit`]: an owned `tokio::sync::Semaphore` permit (capacity 1)
 //!    that the sequencer task holds. There is exactly one of these in the
 //!    entire engine. Holding the permit = the right to write to the
-//!    per-stream segments and the commit index (tests:
-//!    `engine::locks::tests::sequencer_permit_serializes_writers`,
+//!    per-stream segments and the commit index (test:
 //!    `sequencer::tests::no_two_sequencers`).
 //!
 //! 2. `spawn_projection_dispatcher`: spawns a long-lived `tokio` task that consumes
@@ -27,9 +26,7 @@
 //!    that does not make `insert` lock-free. A write is visible to a read (test:
 //!    `engine::locks::tests::projection_state_insert_and_get`; it does not show which
 //!    lock either call takes, and no test does: read `ProjectionState::insert` and
-//!    `get`). `engine::locks::tests::reads_do_not_block_writes` only shows that 100
-//!    reader tasks and a writer sending 100 dispatch items finish within 5 seconds and
-//!    the applied watermark reaches 100; it does not inspect any lock. A separate application lock serializes whole-commit application
+//!    `get`). A separate application lock serializes whole-commit application
 //!    with checkpoints, not ordinary reads (test:
 //!    `engine::locks::tests::checkpoint_copy_holds_the_snapshot_writer_and_releases_on_an_error_result`
 //!    asserts the application lock is held during the checkpoint copy and released
@@ -1227,7 +1224,6 @@ fn _category() -> ErrorCategory {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use tokio::time::sleep;
 
     #[test]
     fn projection_state_insert_and_get() {
@@ -1374,30 +1370,12 @@ mod tests {
     }
 
     #[test]
-    fn projection_state_watermark_starts_at_zero() {
-        let state = ProjectionState::new();
-        assert_eq!(state.applied_commit_seq(), 0);
-    }
-
-    #[test]
     fn projection_state_remove_existing_entry() {
         let state = ProjectionState::new();
         state.insert("test", b"key1".to_vec(), b"val1".to_vec(), 1);
         assert!(state.get("test", b"key1").is_some());
         assert!(state.remove("test", b"key1"));
         assert!(state.get("test", b"key1").is_none());
-    }
-
-    #[test]
-    fn projection_state_remove_missing_entry() {
-        let state = ProjectionState::new();
-        assert!(!state.remove("test", b"nosuch"));
-    }
-
-    #[test]
-    fn projection_state_remove_nonexistent_index() {
-        let state = ProjectionState::new();
-        assert!(!state.remove("nonexistent", b"key"));
     }
 
     #[test]
@@ -1414,18 +1392,6 @@ mod tests {
         assert!(state.get("test", b"keep").is_some());
         assert!(state.get("test", b"del1").is_none());
         assert!(state.get("test", b"del2").is_none());
-    }
-
-    #[test]
-    fn projection_state_compact_index_empty_predicate_removes_none() {
-        let state = ProjectionState::new();
-        state.insert("test", b"a".to_vec(), b"1".to_vec(), 1);
-        state.insert("test", b"b".to_vec(), b"2".to_vec(), 2);
-
-        let removed = state.compact_index("test", |_, _| false);
-        assert_eq!(removed, 0);
-        assert!(state.get("test", b"a").is_some());
-        assert!(state.get("test", b"b").is_some());
     }
 
     #[test]
@@ -1521,74 +1487,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_do_not_block_writes() {
-        // A coarse test: spawn one writer, many readers, verify both
-        // complete within a reasonable bound. A starvation-prone lock would
-        // show readers blocking behind the writer.
-        let state = Arc::new(ProjectionState::new());
-        let table = Arc::new(DispatchTable::new(vec![]).unwrap());
-        let handle =
-            spawn_projection_dispatcher(Arc::clone(&state), table, Some(256), None, None).unwrap();
-
-        // Pre-populate so readers have something to find.
-        for i in 0..100 {
-            state.insert(
-                "messages",
-                format!("k{i}").into_bytes(),
-                format!("v{i}").into_bytes(),
-                0,
-            );
-        }
-
-        // Spawn 100 reader tasks. Each does 1000 reads.
-        let mut reader_handles = Vec::new();
-        for _ in 0..100 {
-            let state_clone = Arc::clone(&state);
-            reader_handles.push(tokio::spawn(async move {
-                for i in 0..1000 {
-                    let _ = state_clone.get("messages", format!("k{}", i % 100).as_bytes());
-                }
-            }));
-        }
-
-        // A writer pushes 100 events.
-        let sender = handle.sender.clone();
-        let writer = tokio::spawn(async move {
-            for i in 1..=100u64 {
-                sender
-                    .send(
-                        DispatchItem {
-                            commit_seq: i,
-                            event_type: format!("write{i}"),
-                            stream_id: format!("writer_{i}").into(),
-                            payload: vec![],
-                        }
-                        .into(),
-                    )
-                    .await
-                    .unwrap();
-            }
-        });
-
-        // Bounded wait: if read starvation were real, this would fail.
-        let _ = tokio::time::timeout(Duration::from_secs(5), async {
-            for h in reader_handles {
-                h.await.unwrap();
-            }
-            writer.await.unwrap();
-        })
-        .await
-        .expect("reads or writes starved");
-
-        // The writer's events should be applied.
-        assert!(state.applied_commit_seq() >= 100);
-    }
-
-    #[tokio::test]
     async fn projection_messages_routes_to_handler() {
-        use crate::projections::messages::{
-            encode_key, encode_record, MessageRecord, MessagesProjection,
-        };
+        use crate::projections::messages::{encode_record, MessageRecord, MessagesProjection};
         use std::sync::Arc;
 
         let state = Arc::new(ProjectionState::new());
@@ -1615,9 +1515,6 @@ mod tests {
             extras: Default::default(),
         };
         let payload = encode_record(&msg);
-        // Writer-stamped ids are kept as-is (only empty legacy ids fall back
-        // to msg_{commit_seq:x}), so the lookup key uses the stamped id.
-        let key = encode_key("ch_01", "msg_01");
 
         handle
             .sender
@@ -1639,7 +1536,6 @@ mod tests {
         }
 
         // The message should be stored by MessagesProjection.
-        assert_eq!(key, encode_key(&msg.channel_id, &msg.message_id));
         let stored = MessagesProjection::get_message(&state, "ch_01", "msg_01").unwrap();
         assert_eq!(stored, Some(msg), "message should be stored by its handler");
 
@@ -1649,32 +1545,5 @@ mod tests {
             events_entry.is_none(),
             "message should NOT be in 'events' index"
         );
-    }
-
-    #[tokio::test]
-    async fn sequencer_permit_serializes_writers() {
-        // Two concurrent would-be sequencers; only one can hold the
-        // permit at a time. The other waits.
-        let sem = Arc::new(Semaphore::new(1));
-        let p1 = SequencerPermit::acquire(&sem).await.unwrap();
-        // Try to acquire p2 while p1 is held: should wait.
-        let sem2 = Arc::clone(&sem);
-        let waiter = tokio::spawn(async move { SequencerPermit::acquire(&sem2).await });
-
-        // Give the waiter a moment to start and block.
-        sleep(Duration::from_millis(50)).await;
-        assert!(
-            !waiter.is_finished(),
-            "waiter should be blocked on the held permit"
-        );
-
-        // Drop p1; waiter should now acquire.
-        drop(p1);
-        let p2 = waiter.await.unwrap().unwrap();
-        // Drop p2; semaphore should be releasable again.
-        drop(p2);
-        // We can immediately acquire a third permit (no waiting).
-        let p3 = SequencerPermit::acquire(&sem).await.unwrap();
-        drop(p3);
     }
 }

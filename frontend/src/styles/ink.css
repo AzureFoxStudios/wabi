@@ -1,0 +1,22 @@
+/* Wabi Ink, the default theme: washi and one brush stroke. Both drawings are under 4 kB, so the build
+   writes them into the stylesheet and a first visit asks for nothing more. The paper is on the columns
+   beside the stage; what you read stays on plain ink. The rules name the theme and not its character:
+   custom themes are built on this one and bring colors a gold stroke may not suit. */
+:root[data-theme='wabi-ink'] :is(.channel-sidebar, .right-panel-body, .rail) {
+	background-image: url('./art/washi.svg');
+	background-size: 256px;
+}
+:root[data-theme='wabi-ink'] .channel-sidebar :is(.channel-item.active, .messages-hub-btn.active) {
+	background: url('./art/ink-stroke.svg') 0 0 / 100% 100% no-repeat;
+}
+:root[data-theme='wabi-ink'] .channel-sidebar .channel-item.active .row-tray {
+	background: transparent;
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+	:root[data-theme='wabi-ink'] :is(.channel-sidebar, .right-panel-body, .rail) {
+		background-image: none;
+	}
+	:root[data-theme='wabi-ink'] .channel-sidebar :is(.channel-item.active, .messages-hub-btn.active) {
+		background: var(--w-raise);
+	}
+}

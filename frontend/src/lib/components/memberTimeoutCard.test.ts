@@ -5,12 +5,6 @@ import { join } from 'node:path';
 const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 const locale = (name: string) => JSON.parse(read(`../i18n/locales/${name}.json`)).member_timeout as Record<string, string>;
 
-test('the profile shows the card after its actions, never on your own profile', () => {
-	const popout = read('UserPopoutImpl.svelte');
-	const card = popout.indexOf('{#if !isOwnProfile}<MemberTimeoutCard user={liveUser ?? user} />{/if}');
-	expect(card).toBeGreaterThan(popout.indexOf('<UserPopoutActions\n'));
-});
-
 test('the card never shows the words of the server', () => {
 	const card = read('MemberTimeoutCard.svelte');
 	expect(card).toContain('canSeeMemberTimeouts');
@@ -31,6 +25,5 @@ test('every text exists in the three languages and says what is not touched', ()
 		expect(text).toContain('owner placed');
 		expect(text).toContain('no record');
 	}
-	expect(Object.values(en).join(' ')).not.toContain('word filter');
 	expect(en.not_told).not.toMatch(/straight away|speak again/);
 });

@@ -37,7 +37,8 @@ export interface UploadOrchestratorContext {
 	/** When set, files are added to this existing album instead of a new one. */
 	targetAlbumId: number | null;
 	getCompressionMetadata: (file: File) => UploadVideoCompressionMetadata | undefined;
-	onProgress: (pct: number) => void;
+	/** `exact` is the same percentage before rounding: a third of three files is one whole file. */
+	onProgress: (pct: number, exact: number) => void;
 	isCurrent?: () => boolean;
 	/** The member's Stop; cancels the upload request in flight (see uploadFileResumable). */
 	signal?: AbortSignal;
@@ -106,7 +107,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			channelId,
 			(filePct) => {
 				const overall = ((completedFiles + filePct / 100) / totalFiles) * 100;
-				onProgress(Math.round(overall));
+				onProgress(Math.round(overall), overall);
 			},
 			persistentResume,
 			videoCompression,

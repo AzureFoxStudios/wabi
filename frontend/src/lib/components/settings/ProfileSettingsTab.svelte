@@ -11,6 +11,7 @@
 	import { brandName } from '$lib/branding';
 	import { countRecoveryCodes } from '$lib/recoveryCodes';
 	import { currentUser } from '$lib/socket';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { saveProfilePatch } from '$lib/profileSave';
 	import { selectPresence, getStoredPresence, type PresenceState } from '$lib/presenceControl';
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
@@ -44,6 +45,9 @@
 	import ProfileDecoration from '$lib/components/ProfileDecoration.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
+	import SettingsPart from './SettingsPart.svelte';
+	import { openPartId } from './settingsFrame';
+	import { openedParts, openPart } from './settingsParts';
 	import Select from '../ui/Select.svelte';
 	import { handleLabel, knownHandle, userHandles } from '$lib/userHandles';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -63,6 +67,7 @@
 
 	const dispatch = createEventDispatcher<{
 		openAvatarEditor: void;
+		openPage: void;
 		openPaymentHistory: void;
 		openPaymentConnections: void;
 		openServerDonation: void;
@@ -143,6 +148,8 @@
 		if (saving || !dirty) return;
 		if (Object.keys(issues).length) {
 			showIssues = true;
+			// The save bar stays while other parts are open; what is wrong is said by the fields.
+			openPart('profile', 'about');
 			return;
 		}
 		const submitted = trimmedDraft(draft);
@@ -651,8 +658,8 @@
 <input bind:this={overlayInput} type="file" accept="image/png,image/gif,image/webp" class="hidden-file-input" tabindex="-1" aria-hidden="true" onchange={onOverlayFile} />
 
 <div class="w-profile">
-	<!-- How members see you: a flat preview, not a second editor. -->
-	<section class="w-profile__preview" aria-labelledby="profile-preview-kicker">
+	<!-- How members see you: a flat preview, not a second editor. It has nothing to say about the account. -->
+	<section class="w-profile__preview" aria-labelledby="profile-preview-kicker" hidden={openPartId('profile', $openedParts) === 'account'}>
 		<p class="w-kicker" id="profile-preview-kicker">{$_('profile_settings.preview_kicker')}</p>
 		<div class="w-profile-card" style={identityVars}>
 			<div class="w-profile-card__banner" class:has-media={hasBanner} aria-hidden="true">
@@ -713,282 +720,302 @@
 		{/if}
 	</section>
 
-	<!-- The one form: name, status, About me. -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<form
-		class="settings-block w-profile__form"
-		aria-labelledby="profile-about-title"
-		onsubmit={(event) => { event.preventDefault(); void save(); }}
-		onkeydown={handleFormKeydown}
-	>
-		<div class="settings-block__head">
-			<h3 class="settings-block__title" id="profile-about-title">{$_('profile_settings.about_you')}</h3>
-			<p class="w-profile__saved" role="status">{#if savedAt && !dirty}{$_('locality.saved_at', { values: { time: savedAt } })}{/if}</p>
-		</div>
-		<p class="settings-block__hint">{$_('profile_settings.members_see', { values: { community: communityName } })}</p>
+	<SettingsPart page="profile" part="about">
+		<!-- The one form: name, status, About me. -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<form
+			class="settings-block w-profile__form"
+			aria-labelledby="profile-about-title"
+			onsubmit={(event) => { event.preventDefault(); void save(); }}
+			onkeydown={handleFormKeydown}
+		>
+			<div class="settings-block__head">
+				<h3 class="settings-block__title" id="profile-about-title">{$_('profile_settings.about_you')}</h3>
+				<p class="w-profile__saved" role="status">{#if savedAt && !dirty}{$_('locality.saved_at', { values: { time: savedAt } })}{/if}</p>
+			</div>
+			<p class="settings-block__hint">{$_('profile_settings.members_see', { values: { community: communityName } })}</p>
 
-		<div class="w-profile-field">
-			<label class="w-label" for="profile-display-name">{$_('settings.sections.display_name')}</label>
-			<input
-				id="profile-display-name"
-				class="w-field"
-				type="text"
-				maxlength={PROFILE_LIMITS.name}
-				autocomplete="nickname"
-				bind:value={draft.name}
-				aria-invalid={showIssues && issues.name ? 'true' : undefined}
-				aria-describedby="profile-display-name-foot"
-			/>
-			<div class="w-field-foot" id="profile-display-name-foot">
-				{#if (showIssues || draft.name.trim().length > 0) && issues.name}<span class="w-field-error"><Icon name="alert" />{issues.name}</span>{/if}
-				<span class="w-field-count">{profileCounter(draft.name, PROFILE_LIMITS.name)}</span>
+			<div class="w-profile-field">
+				<label class="w-label" for="profile-display-name">{$_('settings.sections.display_name')}</label>
+				<input
+					id="profile-display-name"
+					class="w-field"
+					type="text"
+					maxlength={PROFILE_LIMITS.name}
+					autocomplete="nickname"
+					bind:value={draft.name}
+					aria-invalid={showIssues && issues.name ? 'true' : undefined}
+					aria-describedby="profile-display-name-foot"
+				/>
+				<div class="w-field-foot" id="profile-display-name-foot">
+					{#if (showIssues || draft.name.trim().length > 0) && issues.name}<span class="w-field-error"><Icon name="alert" />{issues.name}</span>{/if}
+					<span class="w-field-count">{profileCounter(draft.name, PROFILE_LIMITS.name)}</span>
+				</div>
 			</div>
-		</div>
 
-		<div class="w-profile-field">
-			<label class="w-label" for="profile-status-message">{$_('profile_settings.status_message')}</label>
-			<input
-				id="profile-status-message"
-				class="w-field"
-				type="text"
-				maxlength={PROFILE_LIMITS.status}
-				placeholder={$_('profile_settings.placeholder_status')}
-				bind:value={draft.status}
-				aria-invalid={issues.status ? 'true' : undefined}
-				aria-describedby="profile-status-message-foot"
-			/>
-			<div class="w-field-foot" id="profile-status-message-foot">
-				{#if issues.status}<span class="w-field-error"><Icon name="alert" />{issues.status}</span>{/if}
-				<span class="w-field-count">{profileCounter(draft.status, PROFILE_LIMITS.status)}</span>
+			<div class="w-profile-field">
+				<label class="w-label" for="profile-status-message">{$_('profile_settings.status_message')}</label>
+				<input
+					id="profile-status-message"
+					class="w-field"
+					type="text"
+					maxlength={PROFILE_LIMITS.status}
+					placeholder={$_('profile_settings.placeholder_status')}
+					bind:value={draft.status}
+					aria-invalid={issues.status ? 'true' : undefined}
+					aria-describedby="profile-status-message-foot"
+				/>
+				<div class="w-field-foot" id="profile-status-message-foot">
+					{#if issues.status}<span class="w-field-error"><Icon name="alert" />{issues.status}</span>{/if}
+					<span class="w-field-count">{profileCounter(draft.status, PROFILE_LIMITS.status)}</span>
+				</div>
 			</div>
-		</div>
 
-		<div class="w-profile-field">
-			<label class="w-label" for="profile-about-me">{$_('user.popout.about_me')}</label>
-			<textarea
-				id="profile-about-me"
-				class="w-field"
-				rows="3"
-				maxlength={PROFILE_LIMITS.bio}
-				placeholder={$_('profile_settings.placeholder_bio')}
-				bind:value={draft.bio}
-				aria-invalid={issues.bio ? 'true' : undefined}
-				aria-describedby="profile-about-me-foot"
-			></textarea>
-			<div class="w-field-foot" id="profile-about-me-foot">
-				{#if issues.bio}<span class="w-field-error"><Icon name="alert" />{issues.bio}</span>{/if}
-				<span class="w-field-count">{profileCounter(draft.bio, PROFILE_LIMITS.bio)}</span>
+			<div class="w-profile-field">
+				<label class="w-label" for="profile-about-me">{$_('user.popout.about_me')}</label>
+				<textarea
+					id="profile-about-me"
+					class="w-field"
+					rows="3"
+					maxlength={PROFILE_LIMITS.bio}
+					placeholder={$_('profile_settings.placeholder_bio')}
+					bind:value={draft.bio}
+					aria-invalid={issues.bio ? 'true' : undefined}
+					aria-describedby="profile-about-me-foot"
+				></textarea>
+				<div class="w-field-foot" id="profile-about-me-foot">
+					{#if issues.bio}<span class="w-field-error"><Icon name="alert" />{issues.bio}</span>{/if}
+					<span class="w-field-count">{profileCounter(draft.bio, PROFILE_LIMITS.bio)}</span>
+				</div>
 			</div>
-		</div>
-	</form>
+		</form>
 
-	<section class="settings-block" aria-labelledby="profile-presence-title">
-		<h3 class="settings-block__title" id="profile-presence-title">{$_('shell.you.presence')}</h3>
-		<div class="w-srows">
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label" id="profile-presence-label">{$_('profile_settings.show_me_as')}</p>
-					<p class="w-srow__hint">{$_('profile_settings.presence_hint')}</p>
-				</div>
-				<div class="w-srow__control">
-					<Segmented labelledby="profile-presence-label" options={PRESENCE_OPTIONS} value={selectedPresence} onchange={(value) => changePresence(value as PresenceState)} />
-				</div>
-			</div>
-		</div>
-	</section>
-
-	<section class="settings-block" aria-labelledby="profile-pictures-title">
-		<h3 class="settings-block__title" id="profile-pictures-title">{$_('profile_settings.pictures')}</h3>
-		<p class="settings-block__hint">{$_('profile_settings.pictures_hint')}</p>
-		<div class="w-srows">
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label">{$_('settings.sections.profile_picture')}</p>
-					<p class="w-srow__hint">{$_('profile_settings.profile_picture_hint')}</p>
-				</div>
-				<div class="w-srow__control">
-					{#if $currentUser?.profilePicture}<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={removeAvatar}>{$_('profile_settings.remove')}</button>{/if}
-					<button type="button" class="w-btn w-btn--sm" disabled={mediaBusy} onclick={() => dispatch('openAvatarEditor')}>{$_('profile_settings.change_picture')}</button>
-				</div>
-			</div>
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label">{$_('profile_settings.banner')}</p>
-					<p class="w-srow__hint">{$_('profile_settings.banner_hint')}</p>
-				</div>
-				<div class="w-srow__control">
-					{#if $currentUser?.bannerUrl}<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={() => removeProfileMedia('banner')}>{$_('profile_settings.remove')}</button>{/if}
-					<button type="button" class="w-btn w-btn--sm" disabled={mediaBusy} aria-busy={bannerUploading} onclick={() => bannerInput?.click()}>{bannerUploading ? $_('wb.uploading') : $_('profile_settings.change_banner')}</button>
-				</div>
-			</div>
-			<div class="w-srow">
-				<div class="w-srow__text">
-					<p class="w-srow__label">{$_('profile_settings.avatar_overlay')}</p>
-					<p class="w-srow__hint">{$_('profile_settings.overlay_hint')}</p>
-				</div>
-				<div class="w-srow__control">
-					{#if $currentUser?.overlayUrl && !overlayAlignMode}
-						<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={() => removeProfileMedia('overlay')}>{$_('profile_settings.remove')}</button>
-						<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={enterOverlayAlign}>{$_('wb.lock_position')}</button>
-					{/if}
-					<button type="button" class="w-btn w-btn--sm" disabled={mediaBusy} aria-busy={overlayUploading} onclick={() => overlayInput?.click()}>{overlayUploading ? $_('wb.uploading') : $_('profile_settings.change_overlay')}</button>
-				</div>
-			</div>
-		</div>
-		<p class="w-profile__media-status" role="status">{mediaStatus}</p>
-		{#if decorationsHidden}
-			<p class="w-profile__note">{$_('profile_settings.media_hidden_note')}</p>
-		{/if}
-		<button type="button" class="w-disclosure" aria-expanded={guideOpen} aria-controls="profile-art-guide" onclick={() => (guideOpen = !guideOpen)}>
-			<Icon name="chevRight" />{$_('profile_settings.artwork_guide')}
-		</button>
-		{#if guideOpen}
-			<div class="w-disclosure__body w-profile__guide" id="profile-art-guide">
-				<p><strong>{$_('profile_settings.guide_banner_label')}</strong> {$_('profile_settings.guide_banner_body')}</p>
-				<p><strong>{$_('profile_settings.guide_overlay_label')}</strong> {$_('profile_settings.guide_overlay_body')}</p>
-				<p><strong>{$_('profile_settings.guide_anim_label')}</strong> {$_('profile_settings.guide_anim_body')}</p>
-				<p class="w-profile__downloads">
-					<a href="/profile-art/banner-guide.svg" download>{$_('profile_settings.download_banner')}</a>
-					<a href="/profile-art/avatar-overlay-guide.svg" download>{$_('profile_settings.download_overlay')}</a>
-					<a href="/profile-art/artist-guide.md" download>{$_('profile_settings.download_guide')}</a>
-				</p>
-				<ProfileArtExamples onUseDesign={useExampleDesign} />
-			</div>
-		{/if}
-	</section>
-
-	<section class="settings-block w-profile__studio" aria-labelledby="profile-name-style-title">
-		<h3 class="settings-block__title" id="profile-name-style-title">{$_('profile_settings.name_style_heading')}</h3>
-		<p class="settings-block__hint">{$_('profile_settings.name_style_hint')}</p>
-		<button type="button" class="w-disclosure" aria-expanded={nameStyleOpen} aria-controls="profile-name-style" onclick={() => (nameStyleOpen = !nameStyleOpen)}>
-			<Icon name="chevRight" />{$_('profile_settings.design_name')}
-		</button>
-		<div class="w-disclosure__body w-profile__studio-body" id="profile-name-style" hidden={!nameStyleOpen}>
-			<UsernameFontCustomizer bind:this={nameDesignStudio} />
-		</div>
-	</section>
-
-	{#if $currentUser?.badges?.length}
-		<section class="settings-block" aria-labelledby="profile-badges-title">
-			<h3 class="settings-block__title" id="profile-badges-title">{$_('profile_settings.badges_heading')}</h3>
+		<section class="settings-block" aria-labelledby="profile-presence-title">
+			<h3 class="settings-block__title" id="profile-presence-title">{$_('shell.you.presence')}</h3>
 			<div class="w-srows">
 				<div class="w-srow">
 					<div class="w-srow__text">
-						<p class="w-srow__label">{$_('profile_settings.badges_given', { values: { community: communityName } })}</p>
-						<p class="w-srow__hint">{$_('profile_settings.badges_hint')}</p>
-					</div>
-					<div class="w-srow__control"><RoleBadge user={$currentUser} size="md" maxBadges={8} /></div>
-				</div>
-			</div>
-		</section>
-	{/if}
-
-	<!-- Payment surfaces are left out entirely unless the server permits payments. -->
-	{#if $paymentAccessStore.canViewPaymentUi}
-		<section class="settings-block" aria-labelledby="profile-payments-title">
-			<h3 class="settings-block__title" id="profile-payments-title">{$_('profile_settings.payments_heading')}</h3>
-			<div class="w-srows">
-				<div class="w-srow">
-					<div class="w-srow__text">
-						<p class="w-srow__label">{$_('profile_settings.payment_requests')}</p>
-						<p class="w-srow__hint">{$_('profile_settings.payment_requests_hint')}</p>
+						<p class="w-srow__label" id="profile-presence-label">{$_('profile_settings.show_me_as')}</p>
+						<p class="w-srow__hint">{$_('profile_settings.presence_hint')}</p>
 					</div>
 					<div class="w-srow__control">
-						<button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openPaymentConnections')} disabled={!$currentUser?.dbUserId}>{$_('profile_settings.saved_references')}</button>
-						<button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openPaymentHistory')} disabled={!$currentUser?.dbUserId}>{$_('profile_settings.history')}</button>
-					</div>
-				</div>
-				<div class="w-srow">
-					<div class="w-srow__text">
-						<p class="w-srow__label">{$_('profile_settings.support_community', { values: { community: communityName } })}</p>
-						<p class="w-srow__hint">{$_('profile_settings.support_hint')}</p>
-					</div>
-					<div class="w-srow__control">
-						<button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openServerDonation')}>{$_('profile_settings.support')}</button>
+						<Segmented labelledby="profile-presence-label" options={PRESENCE_OPTIONS} value={selectedPresence} onchange={(value) => changePresence(value as PresenceState)} />
 					</div>
 				</div>
 			</div>
 		</section>
-	{/if}
+	</SettingsPart>
 
-	{#if $currentUser?.dbUserId}
-		<section class="settings-block" aria-labelledby="profile-account-title">
-			<h3 class="settings-block__title" id="profile-account-title">{$_('settings.groups.account')}</h3>
-			<div class="w-srows">
-				<div class="w-srow w-profile__password">
-					<div class="w-srow__text">
-						<p class="w-srow__label" id="profile-password-label">{$_('login.auth.password_placeholder')}</p>
-						<p class="w-srow__hint">{$_($currentUser.highestRole === 'owner' ? 'profile_settings.no_email_recovery_owner' : 'profile_settings.no_email_recovery', { values: { community: communityName } })}</p>
-						{#if mustChangeOwnPassword}
-							<p class="w-profile__warn"><span class="w-dot w-dot--warn" aria-hidden="true"></span>{$_('profile_settings.temp_password_warn')}</p>
-						{/if}
-					</div>
-					<div class="w-profile__password-form" role="group" aria-labelledby="profile-password-label">
-						{#if passwordStep === 1}
-							<label class="w-label" for="profile-current-password">{$_('profile_settings.current_password')}</label>
-							<div class="w-profile__inline">
-								<input
-									id="profile-current-password"
-									type="password"
-									class="w-field"
-									bind:value={currentPasswordDraft}
-									bind:this={currentPasswordInput}
-									autocomplete="current-password"
-									onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); advancePasswordStep(); } }}
-								/>
-								<button type="button" class="w-btn" onclick={advancePasswordStep}>{$_('profile_settings.continue')}</button>
-							</div>
-						{:else}
-							<label class="w-label" for="profile-new-password">{$_('profile_settings.new_password')}</label>
-							<input id="profile-new-password" type="password" class="w-field" bind:this={newPasswordInput} bind:value={newPasswordDraft} autocomplete="new-password" />
-							<label class="w-label" for="profile-confirm-password">{$_('profile_settings.repeat_new_password')}</label>
-							<input id="profile-confirm-password" type="password" class="w-field" bind:value={confirmNewPasswordDraft} autocomplete="new-password" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void changeOwnPassword(); } }} />
-							<div class="w-profile__inline w-profile__inline--end">
-								<button type="button" class="w-btn w-btn--quiet" onclick={backPasswordStep}>{$_('login.wizard.back')}</button>
-								<button type="button" class="w-btn" onclick={changeOwnPassword} disabled={changingPassword} aria-busy={changingPassword}>
-									{changingPassword ? $_('profile_settings.changing') : $_('profile_settings.change_password')}
-								</button>
-							</div>
-						{/if}
-						{#if passwordError}<p class="w-field-error" role="alert"><Icon name="alert" />{passwordError}</p>{/if}
-						{#if passwordSuccess}<p class="w-profile__ok" role="status">{passwordSuccess}</p>{/if}
+	<SettingsPart page="profile" part="look">
+		{#if $currentUser?.dbUserId && !isGuestAccount($currentUser)}
+			<section class="settings-block" aria-labelledby="profile-page-title">
+				<h3 class="settings-block__title" id="profile-page-title">{$_('ppage.settings_title')}</h3>
+				<div class="w-srows">
+					<div class="w-srow">
+						<div class="w-srow__text"><p class="w-srow__hint">{$_('ppage.settings_text')}</p></div>
+						<div class="w-srow__control"><button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openPage')}>{$_('ppage.settings_open')}</button></div>
 					</div>
 				</div>
-
+			</section>
+		{/if}
+		<section class="settings-block" aria-labelledby="profile-pictures-title">
+			<h3 class="settings-block__title" id="profile-pictures-title">{$_('profile_settings.pictures')}</h3>
+			<p class="settings-block__hint">{$_('profile_settings.pictures_hint')}</p>
+			<div class="w-srows">
 				<div class="w-srow">
 					<div class="w-srow__text">
-						<p class="w-srow__label">{$_('profile_settings.default_profile_heading')}</p>
-						<p class="w-srow__hint">
-							{$defaultLocalWabiAccountStore ? getLocalWabiAccountDisplayLabel($defaultLocalWabiAccountStore) : $_('profile_settings.none_chosen')}. {$_('profile_settings.new_servers_look')}
-						</p>
+						<p class="w-srow__label">{$_('settings.sections.profile_picture')}</p>
+						<p class="w-srow__hint">{$_('profile_settings.profile_picture_hint')}</p>
 					</div>
 					<div class="w-srow__control">
-						<button type="button" class="w-btn w-btn--sm" onclick={makeCurrentLocalWabiDefault} disabled={!currentLocalWabiAccountKey || currentLocalWabiAccountIsDefault}>
-							{currentLocalWabiAccountIsDefault ? $_('profile_settings.this_is_default') : $_('profile_settings.make_default')}
-						</button>
+						{#if $currentUser?.profilePicture}<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={removeAvatar}>{$_('profile_settings.remove')}</button>{/if}
+						<button type="button" class="w-btn w-btn--sm" disabled={mediaBusy} onclick={() => dispatch('openAvatarEditor')}>{$_('profile_settings.change_picture')}</button>
 					</div>
 				</div>
+				<div class="w-srow">
+					<div class="w-srow__text">
+						<p class="w-srow__label">{$_('profile_settings.banner')}</p>
+						<p class="w-srow__hint">{$_('profile_settings.banner_hint')}</p>
+					</div>
+					<div class="w-srow__control">
+						{#if $currentUser?.bannerUrl}<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={() => removeProfileMedia('banner')}>{$_('profile_settings.remove')}</button>{/if}
+						<button type="button" class="w-btn w-btn--sm" disabled={mediaBusy} aria-busy={bannerUploading} onclick={() => bannerInput?.click()}>{bannerUploading ? $_('wb.uploading') : $_('profile_settings.change_banner')}</button>
+					</div>
+				</div>
+				<div class="w-srow">
+					<div class="w-srow__text">
+						<p class="w-srow__label">{$_('profile_settings.avatar_overlay')}</p>
+						<p class="w-srow__hint">{$_('profile_settings.overlay_hint')}</p>
+					</div>
+					<div class="w-srow__control">
+						{#if $currentUser?.overlayUrl && !overlayAlignMode}
+							<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={() => removeProfileMedia('overlay')}>{$_('profile_settings.remove')}</button>
+							<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={mediaBusy} onclick={enterOverlayAlign}>{$_('wb.lock_position')}</button>
+						{/if}
+						<button type="button" class="w-btn w-btn--sm" disabled={mediaBusy} aria-busy={overlayUploading} onclick={() => overlayInput?.click()}>{overlayUploading ? $_('wb.uploading') : $_('profile_settings.change_overlay')}</button>
+					</div>
+				</div>
+			</div>
+			<p class="w-profile__media-status" role="status">{mediaStatus}</p>
+			{#if decorationsHidden}
+				<p class="w-profile__note">{$_('profile_settings.media_hidden_note')}</p>
+			{/if}
+			<button type="button" class="w-disclosure" aria-expanded={guideOpen} aria-controls="profile-art-guide" onclick={() => (guideOpen = !guideOpen)}>
+				<Icon name="chevRight" />{$_('profile_settings.artwork_guide')}
+			</button>
+			{#if guideOpen}
+				<div class="w-disclosure__body w-profile__guide" id="profile-art-guide">
+					<p><strong>{$_('profile_settings.guide_banner_label')}</strong> {$_('profile_settings.guide_banner_body')}</p>
+					<p><strong>{$_('profile_settings.guide_overlay_label')}</strong> {$_('profile_settings.guide_overlay_body')}</p>
+					<p><strong>{$_('profile_settings.guide_anim_label')}</strong> {$_('profile_settings.guide_anim_body')}</p>
+					<p class="w-profile__downloads">
+						<a href="/profile-art/banner-guide.svg" download>{$_('profile_settings.download_banner')}</a>
+						<a href="/profile-art/avatar-overlay-guide.svg" download>{$_('profile_settings.download_overlay')}</a>
+						<a href="/profile-art/artist-guide.md" download>{$_('profile_settings.download_guide')}</a>
+					</p>
+					<ProfileArtExamples onUseDesign={useExampleDesign} />
+				</div>
+			{/if}
+		</section>
 
-				{#if otherLocalWabiAccounts.length > 0}
+		<section class="settings-block w-profile__studio" aria-labelledby="profile-name-style-title">
+			<h3 class="settings-block__title" id="profile-name-style-title">{$_('profile_settings.name_style_heading')}</h3>
+			<p class="settings-block__hint">{$_('profile_settings.name_style_hint')}</p>
+			<button type="button" class="w-disclosure" aria-expanded={nameStyleOpen} aria-controls="profile-name-style" onclick={() => (nameStyleOpen = !nameStyleOpen)}>
+				<Icon name="chevRight" />{$_('profile_settings.design_name')}
+			</button>
+			<div class="w-disclosure__body w-profile__studio-body" id="profile-name-style" hidden={!nameStyleOpen}>
+				<UsernameFontCustomizer bind:this={nameDesignStudio} />
+			</div>
+		</section>
+
+		{#if $currentUser?.badges?.length}
+			<section class="settings-block" aria-labelledby="profile-badges-title">
+				<h3 class="settings-block__title" id="profile-badges-title">{$_('profile_settings.badges_heading')}</h3>
+				<div class="w-srows">
 					<div class="w-srow">
 						<div class="w-srow__text">
-							<p class="w-srow__label" id="profile-import-label">{$_('profile_settings.copy_look_heading')}</p>
+							<p class="w-srow__label">{$_('profile_settings.badges_given', { values: { community: communityName } })}</p>
+							<p class="w-srow__hint">{$_('profile_settings.badges_hint')}</p>
+						</div>
+						<div class="w-srow__control"><RoleBadge user={$currentUser} size="md" maxBadges={8} /></div>
+					</div>
+				</div>
+			</section>
+		{/if}
+	</SettingsPart>
+
+	<SettingsPart page="profile" part="account">
+		<!-- Payment surfaces are left out entirely unless the server permits payments. -->
+		{#if $paymentAccessStore.canViewPaymentUi}
+			<section class="settings-block" aria-labelledby="profile-payments-title">
+				<h3 class="settings-block__title" id="profile-payments-title">{$_('profile_settings.payments_heading')}</h3>
+				<div class="w-srows">
+					<div class="w-srow">
+						<div class="w-srow__text">
+							<p class="w-srow__label">{$_('profile_settings.payment_requests')}</p>
+							<p class="w-srow__hint">{$_('profile_settings.payment_requests_hint')}</p>
+						</div>
+						<div class="w-srow__control">
+							<button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openPaymentConnections')} disabled={!$currentUser?.dbUserId}>{$_('profile_settings.saved_references')}</button>
+							<button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openPaymentHistory')} disabled={!$currentUser?.dbUserId}>{$_('profile_settings.history')}</button>
+						</div>
+					</div>
+					<div class="w-srow">
+						<div class="w-srow__text">
+							<p class="w-srow__label">{$_('profile_settings.support_community', { values: { community: communityName } })}</p>
+							<p class="w-srow__hint">{$_('profile_settings.support_hint')}</p>
+						</div>
+						<div class="w-srow__control">
+							<button type="button" class="w-btn w-btn--sm" onclick={() => dispatch('openServerDonation')}>{$_('profile_settings.support')}</button>
+						</div>
+					</div>
+				</div>
+			</section>
+		{/if}
+
+		{#if $currentUser?.dbUserId}
+			<section class="settings-block" aria-labelledby="profile-account-title">
+				<h3 class="settings-block__title" id="profile-account-title">{$_('settings.groups.account')}</h3>
+				<div class="w-srows">
+					<div class="w-srow w-profile__password">
+						<div class="w-srow__text">
+							<p class="w-srow__label" id="profile-password-label">{$_('login.auth.password_placeholder')}</p>
+							<p class="w-srow__hint">{$_($currentUser.highestRole === 'owner' ? 'profile_settings.no_email_recovery_owner' : 'profile_settings.no_email_recovery', { values: { community: communityName } })}</p>
+							{#if mustChangeOwnPassword}
+								<p class="w-profile__warn"><span class="w-dot w-dot--warn" aria-hidden="true"></span>{$_('profile_settings.temp_password_warn')}</p>
+							{/if}
+						</div>
+						<div class="w-profile__password-form" role="group" aria-labelledby="profile-password-label">
+							{#if passwordStep === 1}
+								<label class="w-label" for="profile-current-password">{$_('profile_settings.current_password')}</label>
+								<div class="w-profile__inline">
+									<input
+										id="profile-current-password"
+										type="password"
+										class="w-field"
+										bind:value={currentPasswordDraft}
+										bind:this={currentPasswordInput}
+										autocomplete="current-password"
+										onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); advancePasswordStep(); } }}
+									/>
+									<button type="button" class="w-btn" onclick={advancePasswordStep}>{$_('profile_settings.continue')}</button>
+								</div>
+							{:else}
+								<label class="w-label" for="profile-new-password">{$_('profile_settings.new_password')}</label>
+								<input id="profile-new-password" type="password" class="w-field" bind:this={newPasswordInput} bind:value={newPasswordDraft} autocomplete="new-password" />
+								<label class="w-label" for="profile-confirm-password">{$_('profile_settings.repeat_new_password')}</label>
+								<input id="profile-confirm-password" type="password" class="w-field" bind:value={confirmNewPasswordDraft} autocomplete="new-password" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void changeOwnPassword(); } }} />
+								<div class="w-profile__inline w-profile__inline--end">
+									<button type="button" class="w-btn w-btn--quiet" onclick={backPasswordStep}>{$_('login.wizard.back')}</button>
+									<button type="button" class="w-btn" onclick={changeOwnPassword} disabled={changingPassword} aria-busy={changingPassword}>
+										{changingPassword ? $_('profile_settings.changing') : $_('profile_settings.change_password')}
+									</button>
+								</div>
+							{/if}
+							{#if passwordError}<p class="w-field-error" role="alert"><Icon name="alert" />{passwordError}</p>{/if}
+							{#if passwordSuccess}<p class="w-profile__ok" role="status">{passwordSuccess}</p>{/if}
+						</div>
+					</div>
+
+					<div class="w-srow">
+						<div class="w-srow__text">
+							<p class="w-srow__label">{$_('profile_settings.default_profile_heading')}</p>
 							<p class="w-srow__hint">
-								{#if linkedWabiImportPreview?.canImport}{$_('profile_settings.copies', { values: { fields: linkedWabiImportPreview.importableFields.join(', ') } })}{:else}{$_('profile_settings.nothing_to_copy')}{/if}
+								{$defaultLocalWabiAccountStore ? getLocalWabiAccountDisplayLabel($defaultLocalWabiAccountStore) : $_('profile_settings.none_chosen')}. {$_('profile_settings.new_servers_look')}
 							</p>
 						</div>
 						<div class="w-srow__control">
-							<Select ariaLabel={$_('profile_settings.copy_from_aria')} options={localAccountOptions} bind:value={linkedWabiImportSourceKey} align="end" />
-							<button type="button" class="w-btn w-btn--sm" onclick={importProfileFromSelectedLocalWabiAccount} disabled={!linkedWabiImportPreview?.canImport || linkedWabiImporting} aria-busy={linkedWabiImporting}>
-								{linkedWabiImporting ? $_('profile_settings.copying') : $_('profile_settings.copy_look')}
+							<button type="button" class="w-btn w-btn--sm" onclick={makeCurrentLocalWabiDefault} disabled={!currentLocalWabiAccountKey || currentLocalWabiAccountIsDefault}>
+								{currentLocalWabiAccountIsDefault ? $_('profile_settings.this_is_default') : $_('profile_settings.make_default')}
 							</button>
 						</div>
 					</div>
-				{/if}
-			</div>
-			{#if linkedWabiImportStatus}<p class="w-profile__media-status" role="status">{linkedWabiImportStatus}</p>{/if}
-		</section>
-	{/if}
+
+					{#if otherLocalWabiAccounts.length > 0}
+						<div class="w-srow">
+							<div class="w-srow__text">
+								<p class="w-srow__label" id="profile-import-label">{$_('profile_settings.copy_look_heading')}</p>
+								<p class="w-srow__hint">
+									{#if linkedWabiImportPreview?.canImport}{$_('profile_settings.copies', { values: { fields: linkedWabiImportPreview.importableFields.join(', ') } })}{:else}{$_('profile_settings.nothing_to_copy')}{/if}
+								</p>
+							</div>
+							<div class="w-srow__control">
+								<Select ariaLabel={$_('profile_settings.copy_from_aria')} options={localAccountOptions} bind:value={linkedWabiImportSourceKey} align="end" />
+								<button type="button" class="w-btn w-btn--sm" onclick={importProfileFromSelectedLocalWabiAccount} disabled={!linkedWabiImportPreview?.canImport || linkedWabiImporting} aria-busy={linkedWabiImporting}>
+									{linkedWabiImporting ? $_('profile_settings.copying') : $_('profile_settings.copy_look')}
+								</button>
+							</div>
+						</div>
+					{/if}
+				</div>
+				{#if linkedWabiImportStatus}<p class="w-profile__media-status" role="status">{linkedWabiImportStatus}</p>{/if}
+			</section>
+		{/if}
+		{#if !$currentUser?.dbUserId && !$paymentAccessStore.canViewPaymentUi}
+			<p class="settings-block__hint">{$_('profile_settings.guest_account')}</p>
+		{/if}
+	</SettingsPart>
 
 	{#if dirty || saving}
 		<div class="w-profile__savebar" role="region" aria-label={$_('profile_settings.unsaved_region_aria')}>

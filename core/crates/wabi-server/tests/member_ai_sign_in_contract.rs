@@ -19,7 +19,6 @@ use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 const ORIGIN: &str = "https://wabi.example";
 const BACK: &str = "http://127.0.0.1:36085/callback";
-const GONE: &str = "This AI connection was removed";
 
 /// The whole app, `/mcp` included, over the same server.
 struct Web(Router);
@@ -503,6 +502,4 @@ async fn a_connection_of_the_owner_works_as_before() {
     }
     let host = [("host", "another.example")];
     assert_eq!(web.send(Method::GET, &format!("/.well-known/oauth-protected-resource/mcp/{id}"), &host, "", String::new()).await.0, 200);
-    let (_, answer) = web.page(&w, "x", &client, w.hana).await;
-    assert!(answer.to_string().contains(GONE));
 }

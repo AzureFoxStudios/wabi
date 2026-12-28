@@ -1459,6 +1459,7 @@ export class SocketManager {
 				overlayOffsetX: user.overlayOffsetX,
 				overlayOffsetY: user.overlayOffsetY,
 				usernameFont: user.usernameFont,
+				profilePage: user.profilePage,
 				bio: user.bio
 			});
 		});
@@ -1509,6 +1510,7 @@ export class SocketManager {
 				overlayOffsetX: user.overlayOffsetX,
 				overlayOffsetY: user.overlayOffsetY,
 				usernameFont: user.usernameFont,
+				profilePage: user.profilePage,
 				bio: user.bio
 			});
 		});

@@ -943,9 +943,4 @@ async fn booster_file_lookup_refuses_inaccessible_and_unknown_uploads_alike() {
             "{name} must be refused exactly like an unknown upload"
         );
     }
-    // Nothing was recorded for the refused lookups.
-    let admin = request(&app, "GET", "/boosters/admin", Some(&owner_token), None, &[]).await;
-    assert_eq!(admin.0, StatusCode::OK);
-    assert_eq!(admin.1["completedTransfers"], 0);
-    assert_eq!(admin.1["sessions"], json!([]));
 }

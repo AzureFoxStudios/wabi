@@ -1,0 +1,37 @@
+/* Joker: chunky cards on a table that will not hold still. Paints: 1 red, 2 blue, 3 card, 4 red shade, 5 dark. */
+:root[data-char='pixel'],
+.w-wears[data-char='pixel'] {
+	--w-serif: 'Pixelify Sans', 'Courier New', monospace;
+	/* times and counts are 11px: a terminal face keeps 9 and 3 apart where Pixelify does not */
+	--w-mono: 'VT323', 'Pixelify Sans', 'Noto Sans Thai', 'Courier New', monospace;
+
+	--k-scene: var(--k-5) url('./art/pixel.webp') center / cover no-repeat;
+	/* everything you can press has a thick lower edge */
+	--k-row: color-mix(in srgb, var(--k-1) 84%, var(--k-5));
+	--k-row-edge: 0 4px 0 var(--k-4), inset 0 0 0 2px color-mix(in srgb, var(--k-3) 20%, transparent);
+	--k-key: var(--w-raise);
+	--k-key-edge: 0 3px 0 var(--k-5);
+	--k-main: var(--k-2);
+	--k-main-text: var(--k-3);
+	--k-chip: var(--k-2);
+	--k-chip-edge: 0 3px 0 var(--k-5), inset 0 0 0 2px color-mix(in srgb, var(--k-3) 18%, transparent);
+	--k-title-shadow: 2px 2px 0 var(--k-5);
+	--k-avatar-edge: 0 0 0 2px var(--k-3), 0 5px 0 1px var(--k-5);
+	--k-trim: url('./art/suits.svg') 0 0 / 72px 12px repeat-x;
+	--k-trim-size: 12px;
+	--k-row-text: var(--k-3);
+	--k-row-mark: var(--k-3);
+	--k-chip-text: var(--k-3);
+	--k-chip-quiet: var(--k-3);
+}
+:root[data-char='pixel'] .channel-sidebar .channel-item.active {
+	margin-bottom: 5px;
+}
+:root[data-char='pixel'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-3) 50%, var(--w-line-strong));
+	box-shadow: 0 5px 0 var(--k-5);
+}
+:root[data-char='pixel'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 5px 0 var(--k-5);
+}

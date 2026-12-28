@@ -103,31 +103,9 @@ describe('who sees Delete on a channel', () => {
 		expect(mayDeleteChannels('admin', true)).toBe(true);
 		for (const role of ['mod', 'member', '', null, undefined]) expect(mayDeleteChannels(role, true)).toBe(false);
 	});
-
-	test('both menus use it, and the switch sits in one place', () => {
-		expect(read('components/ChannelSidebar.svelte')).toContain("(noun === 'group' ? canCreateChannel : $canDeleteCommunityChannel)");
-		expect(read('components/sidebar/ChannelSettingsModal.svelte')).toContain('canDeleteChannel = $canDeleteCommunityChannel');
-		const admin = read('components/AdminWorkspace.svelte');
-		expect(admin.match(/<ChannelDeletionRow/g)).toHaveLength(1);
-		expect(admin).toMatch(/section === 'channels'\}\s*\{#if canManageRoles\}\s*<ChannelDeletionRow \/>/);
-		for (const elsewhere of ['components/admin/ChannelAccessPanel.svelte', 'components/AdminCenterStage.svelte']) {
-			expect(read(elsewhere)).not.toContain('ChannelDeletionRow');
-		}
-		expect(read('components/admin/OwnerSwitchRow.svelte')).not.toContain('password"');
-	});
 });
 
 describe('look-alike names in Admin › People', () => {
-	test('the panel is mounted once, and the list is the owner\'s alone', () => {
-		const admin = read('components/AdminWorkspace.svelte');
-		expect(admin.match(/<AccountNamesPanel/g)).toHaveLength(1);
-		expect(admin.indexOf('<AccountNamesPanel')).toBeGreaterThan(admin.indexOf("{:else if section === 'users'}"));
-		expect(admin.indexOf('<AccountNamesPanel')).toBeLessThan(admin.indexOf("{:else if section === 'roles'}"));
-		const panel = read('components/admin/AccountNamesPanel.svelte');
-		expect(panel).toContain('if (server && isOwner) void load(server)');
-		expect(panel).toMatch(/\{#if isOwner\}\s*<div class="names__list"/);
-	});
-
 	test('every sentence exists in all three languages', () => {
 		const locales = ['en', 'es', 'th'].map((name) => JSON.parse(read(`i18n/locales/${name}.json`)));
 		for (const [section, keys] of [

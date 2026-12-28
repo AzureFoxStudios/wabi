@@ -54,6 +54,9 @@ these stricter observer checks and must not be relabeled as fresh acceptance.
 
 ## Bounded concurrent room canary
 
+**`runRoomsLoad` never reached `main`.** This section describes the version that
+was measured on October 2. Its tests are gone too, because nothing they call exists.
+
 `runRoomsLoad` now runs two to four existing disposable rooms concurrently,
 with uniform per-room options. Before opening any socket it validates every
 room, requires distinct room IDs and supplied credential values, and caps the
@@ -91,7 +94,7 @@ history and identities, budgets/input, cancellation and owned cleanup. No
 actual Wabi server, client connection or network load ran in these fixtures.
 
 ```sh
-node --test scripts/geographic-acceptance/room-load.test.mjs scripts/geographic-acceptance/rooms-load.test.mjs
+node --test scripts/geographic-acceptance/room-load.test.mjs
 ```
 
 For a future **authorized disposable network run**, an operator can import

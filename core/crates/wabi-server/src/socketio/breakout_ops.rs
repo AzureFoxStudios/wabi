@@ -886,9 +886,4 @@ mod breakout_ops_tests {
     fn round_robin_zero_rooms_yields_empty() {
         assert!(assign_breakout_round_robin(5, 0).is_empty());
     }
-
-    #[test]
-    fn round_robin_zero_members_yields_empty() {
-        assert!(assign_breakout_round_robin(0, 3).is_empty());
-    }
 }

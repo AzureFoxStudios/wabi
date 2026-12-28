@@ -685,26 +685,3 @@ async fn recording_filename_that_names_no_file_is_rejected_and_writes_nothing() 
     );
     assert_eq!(temporary_files(), before, "no private temporary may remain");
 }
-
-/// Regression test (already passes on main; the cap came from PR 286): a
-/// recording body over the blob cap is 413 and writes nothing.
-#[tokio::test]
-async fn recording_over_the_blob_cap_is_413_regression() {
-    let _serial = SERIAL.lock().await;
-    private_tmpdir();
-    let f = fixture().await;
-
-    let body = counted_body(vec![7u8; CAP + 1], Arc::new(AtomicUsize::new(0)), true);
-    let (status, response) = send(
-        &f.app,
-        upload_request(
-            Method::POST,
-            "/addons/lore/recordings?filename=cap.webm",
-            &f.member_token,
-            body,
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{response}");
-    assert!(!f.recordings_tree.join("recordings/cap.webm").exists());
-}

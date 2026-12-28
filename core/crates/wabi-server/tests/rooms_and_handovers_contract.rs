@@ -522,15 +522,23 @@ async fn event_about(client: &mut socket_client::Client, name: &str, room: &str,
 #[tokio::test(flavor = "multi_thread")]
 async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
     use wabidb::domain::ChannelKind::*;
+    const PARTS: usize = 8;
     let times = [3, 50, 300, 1000].map(std::time::Duration::from_millis);
     let w = std::sync::Arc::new(world().await);
     let open = chat_room(&w, "open", &[w.owner, w.milo]).await;
     w.open_to_guests().await;
     let mut people = vec![];
-    for part in 0..4 {
-        people.push(("member", part, w.person(w.milo)));
+    // Each connection asks a part, from an account of its own: the server slows down an account
+    // that sends many events, and waiting for that took most of this test.
+    for part in 0..PARTS {
+        let member = w.state.wdb.create_user(&format!("member{part}"), None, "x").await.unwrap();
+        w.join(&open, member).await;
+        let moderator = w.state.wdb.create_user(&format!("moderator{part}"), None, "x").await.unwrap();
+        let given = json!({"userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": w.owner});
+        w.state.wdb.ingest_event("rbac", "assign_role", &given).await.unwrap();
+        people.push(("member", part, w.person(member)));
         people.push(("guest", part, w.as_guest(w.guest(&format!("visitor{part}"), &open).await)));
-        people.push(("moderator", part, w.person(w.moderator)));
+        people.push(("moderator", part, w.person(moderator)));
     }
     let mut rooms = vec![];
     for kind in [Text, Voice, Whiteboard, Wiki, Forum, Gallery, Lore, Planning] {
@@ -550,7 +558,7 @@ async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
             let (names, rooms) = (names.clone(), rooms.clone());
             asking.push(tokio::spawn(async move {
                 let mut told = vec![];
-                for name in names.iter().skip(part).step_by(4) {
+                for name in names.iter().skip(part).step_by(PARTS) {
                     let missing = event_about(&mut client, name, "ch_fe", times[0]).await;
                     for room in rooms.iter() {
                         let mut same = false;

@@ -50,11 +50,11 @@
 					if (compact) document.documentElement.classList.add('is-mobile-shell');
 					if (standalone) document.documentElement.classList.add('is-pwa-standalone');
 					try {
-						// A saved Daylight theme boots on Daylight paper (and browser chrome) instead of Wabi Ink.
+						// A saved light theme boots on Daylight paper (and browser chrome) instead of Wabi Ink.
 						// The browser chrome follows only while it still holds the Wabi Ink default: an operator
 						// accent stamped in by the server keeps winning.
 						const saved = JSON.parse(localStorage.getItem('wabi-theme') || 'null');
-						if (saved && /^(light|paper-dawn|professional)$/.test(saved.theme_id || '')) {
+						if (saved && /^(light|paper-dawn|professional|aero|riso|khaoma)$/.test(saved.theme_id || '')) {
 							document.documentElement.dataset.bootMode = 'light';
 							const chrome = document.querySelector('meta[data-wabi-theme-color]');
 							if (chrome && chrome.getAttribute('content') === '#101315') chrome.setAttribute('content', '#faf9f6');

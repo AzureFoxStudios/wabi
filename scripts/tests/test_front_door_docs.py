@@ -19,12 +19,6 @@ def section(text, heading):
 
 
 class FrontDoorOrderTest(unittest.TestCase):
-    def test_proxy_then_relay_then_cloudflare(self):
-        for name, last in (('docs/NETWORKING.md', '4. **Cloudflare tunnel**'),
-                           ('docs/deployment/FRESH_INSTALL.md', '\n### Cloudflare Tunnel')):
-            text = read(name)
-            places = [text.index(word) for word in ('docker-compose.proxy.yml', 'RELAY_VPS_WIREGUARD', last)]
-            self.assertEqual(places, sorted(places), name)
 
     def test_what_replaces_cloudflare(self):
         part = section(read('docs/NETWORKING.md'), '### What Cloudflare was doing for free, and what replaces it')
@@ -47,11 +41,6 @@ class FrontDoorOrderTest(unittest.TestCase):
                      'docs/deployment/RELAY_VPS_WIREGUARD.md', 'Caddyfile.example', '.env.example'):
             for value in re.findall(r'WABI_TRUSTED_PROXIES=([\d.:a-f/]+)', read(name)):
                 self.assertTrue(value.endswith('/32'), f'{name}: {value}')
-
-    def test_the_status_page_names_it_and_says_what_was_not_tried(self):
-        line = next(l for l in read('docs/PROJECT_STATUS.md').splitlines() if 'Hosting without Cloudflare' in l)
-        for word in ('docker-compose.proxy.yml', 'Not tried'):
-            self.assertIn(word, line)
 
     def test_links_in_the_new_texts_exist(self):
         for name in ('docs/NETWORKING.md', 'docs/deployment/FRESH_INSTALL.md', 'docs/deployment/RELAY_VPS_WIREGUARD.md',

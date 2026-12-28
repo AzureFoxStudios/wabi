@@ -16,7 +16,6 @@
 		clearQuickReactionCustomEmojiIds, quickReactionSettingsStore,
 		removeQuickReactionCustomEmojiId, setQuickReactionsEnabled
 	} from '$lib/quickReactions';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import ReactionEmojiSelect from '../../emoji/ReactionEmojiSelect.svelte';
 	import { confirmAction } from '$lib/confirm';
 	import AddonRow from './AddonRow.svelte';
@@ -25,7 +24,6 @@
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.media;
 	const GIF_CAPTIONER_MAX_CAPTION_LENGTH = 280;
 
 	let reverseImageSearchProvider: ReverseImageSearchProvider = 'google_lens';
@@ -155,7 +153,6 @@
 		description={$_('media_addon.reverse_desc')}
 		enabled={true}
 		locked={true}
-		badge={SECTION}
 	>
 		{#snippet preferences()}
 			<div class="addon-field">
@@ -172,7 +169,6 @@
 		label={$_('media_addon.emoji_stats_label')}
 		description={$_('media_addon.emoji_stats_desc')}
 		enabled={emojiStatisticsEnabled}
-		badge={SECTION}
 		onToggle={toggleEmojiStatisticsAddon}
 	>
 		{#snippet preferences()}
@@ -199,7 +195,6 @@
 		label={$_('media_addon.spotify_label')}
 		description={$_('media_addon.spotify_desc')}
 		enabled={spotifyControlsEnabled}
-		badge={SECTION}
 		onToggle={toggleSpotifyControlsAddon}
 	/>
 {/if}
@@ -210,7 +205,6 @@
 		label={$_('media_addon.gif_label')}
 		description={$_('media_addon.gif_desc')}
 		enabled={gifCaptionerEnabled}
-		badge={SECTION}
 		onToggle={toggleGifCaptionerAddon}
 	>
 		{#snippet preferences()}
@@ -235,7 +229,6 @@
 		label={$_('media_addon.zip_label')}
 		description={$_('media_addon.zip_desc')}
 		enabled={zipPreviewEnabled}
-		badge={SECTION}
 		onToggle={toggleZipPreviewAddon}
 	>
 		{#snippet preferences()}
@@ -254,7 +247,6 @@
 		label={$_('media_addon.more_reacts_label')}
 		description={$_('media_addon.more_reacts_desc')}
 		enabled={quickReactionsEnabled}
-		badge={SECTION}
 		onToggle={toggleMoreQuickReactsAddon}
 	>
 		{#snippet preferences()}

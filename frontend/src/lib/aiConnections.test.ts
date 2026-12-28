@@ -1,16 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { connectionLabel, createAiConnection, aiCanUse, connectedServerAis, createServerAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
+import { connectionLabel, aiCanUse, connectedServerAis, createServerAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
 
 const text = { password: 'WRONG_PASSWORD', signIn: 'SIGN_IN_AGAIN', setup: 'SETUP_FAILED' };
-const input = { origin: 'https://wabi.example', channelId: 'ch_1', app: 'codex' as const, password: 'hunter2' };
+const input = { origin: 'https://wabi.example', app: 'codex' as const, password: 'hunter2', rooms: [], isCurrent: () => true };
 
 function rig(options: { refreshed?: boolean; stepup?: number; create?: number } = {}) {
 	let session = 'expired';
 	const sent: { url: string; init: RequestInit }[] = [];
-	const deps: AiSetupDeps = {
+	const deps: Parameters<typeof createServerAiConnection>[1] = {
+		wait: async () => {}, now: () => 1_000_000,
 		refresh: async () => { if (options.refreshed === false) return false; session = 'fresh'; return true; },
 		token: () => session,
 		stepup: async () => { if (options.stepup) throw Object.assign(new Error('refused'), { status: options.stepup }); return 'proof'; },
@@ -26,17 +27,17 @@ function rig(options: { refreshed?: boolean; stepup?: number; create?: number } 
 describe('connecting an AI', () => {
 	test('one password, one request, and the server decides the rest', async () => {
 		const { deps, sent } = rig();
-		expect((await createAiConnection(input, deps, text)).url).toBe('https://wabi.example/mcp/a1');
+		expect((await createServerAiConnection(input, deps, text)).connection.url).toBe('https://wabi.example/mcp/a1');
 		expect(sent).toHaveLength(1);
-		expect(JSON.parse(String(sent[0].init.body))).toEqual({ channelId: 'ch_1', app: 'codex', origin: 'https://wabi.example' });
+		expect(JSON.parse(String(sent[0].init.body))).toEqual({ app: 'codex', origin: 'https://wabi.example' });
 		expect(sent[0].init.headers).toMatchObject({ Authorization: 'Bearer fresh', 'X-Stepup-Token': 'proof' });
 		expect(JSON.stringify(sent)).not.toContain('hunter2');
 	});
 	test('a refused password and an ended sign-in read differently', async () => {
-		await expect(createAiConnection(input, rig({ stepup: 401 }).deps, text)).rejects.toThrow('WRONG_PASSWORD');
-		await expect(createAiConnection(input, rig({ stepup: 401, refreshed: false }).deps, text)).rejects.toThrow('SIGN_IN_AGAIN');
-		await expect(createAiConnection(input, rig({ create: 401 }).deps, text)).rejects.toThrow('SIGN_IN_AGAIN');
-		await expect(createAiConnection(input, rig({ create: 403 }).deps, text)).rejects.toThrow('Nope');
+		await expect(createServerAiConnection(input, rig({ stepup: 401 }).deps, text)).rejects.toThrow('WRONG_PASSWORD');
+		await expect(createServerAiConnection(input, rig({ stepup: 401, refreshed: false }).deps, text)).rejects.toThrow('SIGN_IN_AGAIN');
+		await expect(createServerAiConnection(input, rig({ create: 401 }).deps, text)).rejects.toThrow('SIGN_IN_AGAIN');
+		await expect(createServerAiConnection(input, rig({ create: 403 }).deps, text)).rejects.toThrow('Nope');
 	});
 	test('the line to run names the Project and never holds shell characters from it', () => {
 		expect(setupLine('codex', 'Garden club', 'https://w.example/mcp/a1')).toBe('codex mcp add wabi-garden-club --url https://w.example/mcp/a1');

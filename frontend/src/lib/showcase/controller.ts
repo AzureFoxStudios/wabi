@@ -9,10 +9,14 @@ export async function prepareScene(scene: Scene): Promise<void> {
   const now = sceneTime(scene);
   const { themeStore } = await import("../theme/themeStore");
   themeStore.reset();
-  const { applyTheme } = await import("../theme/themeManager");
-  const { darkTheme } = await import("../theme/themes");
-  applyTheme(darkTheme);
-  document.documentElement.style.setProperty("--bg-effect-effect", "none");
+  // A theme picked in Settings paints here as it does in Wabi, and is kept in this browser, so it
+  // survives a change of scene. "Reset demo community" forgets it.
+  const { clearThemeFromLocalStorage, loadThemeFromLocalStorage } =
+    await import("../theme/themeManager");
+  if (scene === "reset") clearThemeFromLocalStorage();
+  const { watchThemeChanges } = await import("../theme/initTheme");
+  themeStore.load(loadThemeFromLocalStorage() ?? { theme_id: "dark" });
+  watchThemeChanges();
   const { setConfiguredServerUrl } = await import("../serverUrl");
   setConfiguredServerUrl(location.origin, false);
   const auth = await import("../authSession");

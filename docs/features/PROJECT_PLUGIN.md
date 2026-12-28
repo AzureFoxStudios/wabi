@@ -1,7 +1,7 @@
 # Wabi Project plugin — personal development candidate
 
-> To connect Codex, Claude or ChatGPT, use the invite in the Project's Assistant view:
-> [Connecting an AI to a Project](AI_CONNECTIONS.md). This page is about the separate helper.
+> To connect Codex, Claude or ChatGPT, connect it to the server:
+> [AI connections](AI_CONNECTIONS.md). This page is about the separate helper.
 
 The plugin connects an assistant directly to a shared Wabi Project’s cards and
 wiki. It reuses the permission-checked Project API rather than asking Codex to

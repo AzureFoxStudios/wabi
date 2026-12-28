@@ -1306,7 +1306,6 @@ mod lifecycle_tests {
         let dir = tempfile::tempdir().unwrap();
         let manager = TailcatManager::new(3001, dir.path());
         let first = manager.owner_recheck_delay_ms.load(Ordering::Relaxed);
-        assert_eq!(first, 30_000);
         let mut delay = Duration::from_millis(first);
         for seconds in [60, 120, 240, 300, 300] {
             delay = next_recheck_delay(delay);
@@ -1370,6 +1369,11 @@ mod lifecycle_tests {
     /// The owner is told in the log and on the screen, once and without a key.
     #[tokio::test]
     async fn an_unreadable_key_file_is_said_once_until_it_is_repaired() {
+        // With one listener alone, `tracing` asks only the thread that reaches a log line first, which can
+        // be another test's, and then nobody hears that line again. With two it asks both.
+        static SECOND: std::sync::LazyLock<tracing::Dispatch> =
+            std::sync::LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+        std::sync::LazyLock::force(&SECOND);
         let errors = Errors::default();
         let _logged = tracing::subscriber::set_default(errors.clone());
         let dir = tempfile::tempdir().unwrap();

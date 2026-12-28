@@ -49,11 +49,18 @@ export async function runComposerSettingsChecks(page) {
   assert.ok(await settings.evaluate(node => node.contains(document.activeElement)), 'Settings traps reverse Tab');
   await page.keyboard.press('Tab');
   assert.ok(await settings.evaluate(node => node.contains(document.activeElement)), 'Settings traps forward Tab');
-  const nav = settings.getByRole('tablist');
+  const nav = settings.locator('.settings-nav__list');
   for (const tab of await nav.getByRole('tab').all()) {
     await tab.click();
     assert.equal(await tab.getAttribute('aria-selected'), 'true');
     assert.ok(await settings.locator('.settings-content').isVisible(), 'settings tab reachable');
+    // The long pages come in parts: each opens, alone.
+    for (const part of await settings.locator('.settings-parts').getByRole('tab').all()) {
+      await part.click();
+      assert.equal(await part.getAttribute('aria-selected'), 'true');
+      await settings.locator(`[id="${await part.getAttribute('aria-controls')}"]`).waitFor();
+      assert.equal(await settings.locator('.settings-part:not([hidden])').count(), 1, 'one part shows at a time');
+    }
     const unnamed = await settings.locator('.settings-content [role="switch"], .settings-content button').evaluateAll(nodes => nodes.filter(node => {
       const labelled = (node.getAttribute('aria-labelledby') ?? '').split(' ').some(id => id && document.getElementById(id)?.textContent.trim());
       return !labelled && !node.textContent.trim() && !node.getAttribute('aria-label') && !node.labels?.length && !node.getAttribute('title');

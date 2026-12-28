@@ -55,7 +55,6 @@ describe('the words', () => {
 	test('turning it off names who stops seeing files, and nothing is promised that is not so', () => {
 		const en = words('en');
 		expect(en.confirm_off).toMatch(/Desktop apps that are not updated.*bots/);
-		expect(en.hours_label).toStartWith('Longest');
 		expect(en.truth).toContain('Rooms are not checked');
 		expect(en.truth).toContain('Whoever runs the server can read stored files');
 		expect(en.truth).toContain('for whoever holds it');

@@ -4,7 +4,9 @@ import { connected, socket } from './socketConnectionState';
 let respond: (url: string, init?: RequestInit) => Promise<Response>;
 mock.module('$lib/authSession', () => ({ getAuthToken: () => 'fixture-token', onAuthSessionCleared: () => () => {} }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://fixture.invalid' }));
-mock.module('$lib/socket', () => ({ users: writable([]), serverMembers: writable([]) }));
+type Person = { dbUserId: number; username: string };
+const users = writable<Person[]>([]), serverMembers = writable<Person[]>([]);
+mock.module('$lib/socket', () => ({ users, serverMembers }));
 mock.module('./api/channelAccess', () => ({ fetchChannel: (_channel: string, url: string, init?: RequestInit) => respond(url, init) }));
 mock.module('./groupAccess', () => ({ groupMembership: { realm: () => {}, onContextChanged: () => () => {}, onRevoked: () => () => {} } }));
 const { createWikiWorkspace } = await import('./wikiStore');
@@ -39,6 +41,17 @@ test('an open page shows somebody else\'s edit and its version count, with no lo
 	expect(bodies(w)).toEqual(['Clay and sand', 'Sow in May']);
 	expect(loading).toEqual([false]);
 	expect(versions).toEqual([0, 1]);
+	w.dispose();
+});
+
+// GOOD TEST. Caught: wiki history said "User #19" for everyone who was away, so for every bot.
+//   Fixed in f46ac9986. It was found in the real app by scripts/ai-guardrails-browser-smoke.mjs.
+test('whoever wrote a page is found by name, also while they are away', () => {
+	const hana = { dbUserId: 2, username: 'hana' }, bot = { dbUserId: 19, username: 'garden_bot' };
+	users.set([hana]);
+	serverMembers.set([hana, bot]);
+	const w = createWikiWorkspace();
+	expect([2, 19, 7].map((id) => w.findWikiAuthor(id)?.username)).toEqual(['hana', 'garden_bot', undefined]);
 	w.dispose();
 });
 

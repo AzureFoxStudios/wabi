@@ -101,6 +101,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/payments/handlers.rs", "create_user_block", "may_act_on(", Strict),
     ("api/payments/intents.rs", "confirm_intent", "may_act_on(", Strict),
     ("api/payments/intents.rs", "reject_intent", "may_act_on(", Strict),
+    ("api/profile_page.rs", "remove_page", ".outranks(", Strict),
     ("api/project_runs.rs", "control", ".outranks(", Strict),
     // Sending a request on to another bot (question 32): strict, no peer switch.
     ("api/project_runs.rs", "control", "may_move_run(", Strict),

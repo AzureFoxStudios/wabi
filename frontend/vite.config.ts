@@ -79,7 +79,9 @@ export default defineConfig({
 		// aborted every load and dropped every incoming audio frame
 		// (2026-09-03 no-audio incident). Never inline worklet modules; all
 		// other assets keep the default 4KB behavior (undefined = default).
-		assetsInlineLimit: (filePath: string) => (filePath.includes('worklet') ? false : undefined)
+		// The previews in the theme picker stay files too, however small: written into the stylesheet they would
+		// travel with everybody's first visit.
+		assetsInlineLimit: (filePath: string) => (filePath.includes('worklet') || /\/looks\/art\/[^/]+\.webp/.test(filePath) ? false : undefined)
 	},
 	server: {
 		// Plain localhost only. If you need a public URL, set PUBLIC_URL env

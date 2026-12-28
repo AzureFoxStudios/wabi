@@ -1,14 +1,12 @@
 <script lang="ts">
 	import { displayEnhancementSettingsStore, setFriendNotificationsEnabled, setFriendNotificationsTrackedOnly } from '$lib/displayEnhancements';
 	import { clearAllTrackedPersonStatusAlerts, trackedStatusAlertPersonCountStore } from '$lib/peopleTracker';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import { confirmAction } from '$lib/confirm';
 	import AddonRow from './AddonRow.svelte';
 	import Switch from '../../ui/Switch.svelte';
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.notifications;
 
 	let friendNotificationsEnabled = false;
 	let friendNotificationsTrackedOnly = true;
@@ -41,7 +39,6 @@
 		label="Status alerts"
 		description="An alert when people you choose come online or go away."
 		enabled={friendNotificationsEnabled}
-		badge={SECTION}
 		onToggle={toggleFriendNotificationsAddon}
 	>
 		{#snippet preferences()}

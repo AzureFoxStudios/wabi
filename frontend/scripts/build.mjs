@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
-import { onDemandAssets } from './on-demand-assets.mjs';
+import { lookAssets, onDemandAssets } from './on-demand-assets.mjs';
 
 const forceStatic = process.argv.includes('--static');
 const env = { ...process.env };
@@ -75,8 +75,8 @@ if (env.STATIC_BUILD) {
 	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.
 	// Every browser with a service worker reads woff2, so the older font formats stay out of the copy.
 	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
-	// The 3D engine stays out as well: it is stored when somebody opens a model.
-	const onDemand = onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8')));
+	// The 3D engine and the pictures of the looks stay out as well: they are stored when somebody uses them.
+	const onDemand = new Set([...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
 	const offline = [...first, ...files.filter((file) => !first.includes(file) && !onDemand.has(file) && !/\.(?:woff|ttf)$/.test(file))];
 	const swPath = join(output, 'sw.js');
 	const sw = await readFile(swPath, 'utf8');

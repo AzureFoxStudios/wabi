@@ -10,7 +10,7 @@ The one-page map. Every value, component, surface and exact wording lives in the
 
 ## Roles, not colors
 
-`frontend/src/lib/theme/roles.ts` turns every theme (17 built in, plus custom ones) into `--w-*` role tokens, applied by `themeManager.applyTheme`. Components read roles, `color-mix()` of roles, and per-person identity ink. They never use hex, `rgba()`, named colors or the legacy `--surface-*` / `--accent-primary-*` / `--text-*` tokens.
+`frontend/src/lib/theme/roles.ts` turns every theme (23 built in, plus custom ones) into `--w-*` role tokens, applied by `themeManager.applyTheme`. Components read roles, `color-mix()` of roles, and per-person identity ink. They never use hex, `rgba()`, named colors or the legacy `--surface-*` / `--accent-primary-*` / `--text-*` tokens.
 
 | Role | Is for |
 |---|---|
@@ -27,7 +27,9 @@ A person's color is user data. It is never used raw: names use `identityInk(colo
 
 ## Character
 
-`Theme.character` (`soft`, `ink`, `pixel`, `contrast`) sets `data-char` on `<html>`, and light themes set `data-mode='light'`. `styles/character.css` turns these into the radius scale `--w-rs` (Ink 0.7, soft 1, High Contrast 0.5, Joker 0.2), the border width `--w-bw`, `--w-pill`, `--w-avr`, the overlay shadow `--w-shadow` and the resting lift `--w-shadow-1`. Radii are `--radius-sm/inner/md/lg/xl` (4/6/8/12/16 × `--w-rs`). Three planes: the page has no shadow, objects in flow sit on `--w-lift` with `--w-shadow-1`, and overlays carry `--w-shadow`. Small floating tools (hover toolbar, selection bubble) take an edge, not a shadow. High Contrast makes every rule solid and draws selection and hover as rings. No gradients, glows or frost on surfaces.
+`Theme.character` (`soft`, `ink`, `pixel`, `contrast`, or the id of a look) sets `data-char` on `<html>`, and light themes set `data-mode='light'`. `styles/character.css` turns these into the radius scale `--w-rs` (Ink 0.7, soft 1, High Contrast 0.5, Joker 0.2), the border width `--w-bw`, `--w-pill`, `--w-avr`, the overlay shadow `--w-shadow` and the resting lift `--w-shadow-1`. Radii are `--radius-sm/inner/md/lg/xl` (4/6/8/12/16 × `--w-rs`). Three planes: the page has no shadow, objects in flow sit on `--w-lift` with `--w-shadow-1`, and overlays carry `--w-shadow`. Small floating tools (hover toolbar, selection bubble) take an edge, not a shadow. High Contrast makes every rule solid and draws selection and hover as rings. No gradients, glows or frost on surfaces, except in a look.
+
+**Looks.** Every theme but Wabi Ink and High Contrast also has a material: a title face, a picture behind the shell, and its own selected row, keys and date chip (`lib/theme/looks.ts`, `styles/looks/`). Its files load only when it is chosen, and text keeps 4.5:1 over the lightest and darkest tone of the picture. Rules in [DESIGN_CONTRACT.md](DESIGN_CONTRACT.md) §4.8.
 
 ## Type
 

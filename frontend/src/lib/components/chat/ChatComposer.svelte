@@ -46,6 +46,7 @@ import type { MediaAlbum } from '$lib/api';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
@@ -185,6 +186,11 @@ import type { MediaAlbum } from '$lib/api';
 	// from the bytes the server already holds (uploadResumable keeps its resume hint).
 	let uploadStop: AbortController | null = null;
 	let uploadStopState: 'none' | 'ready' | 'stopping' = $state('none');
+	// The pictures that arrive while they upload (lib/uploadArrival). It is told what
+	// happens and never waited for; when it has nothing to show, the bar below is all there is.
+	const arrival = createArrivalRun();
+	let sendingBox: HTMLElement | null = $state(null);
+	$effect(() => { if (filePreviews.length > 0) untrack(() => { arrival.warm(); if (!isUploading) arrival.drop(); }); });
 	let showCameraCapture = $state(false);
 	let showAudioRecorder = $state(false);
 	let manualSendTimestamps: number[] = [];
@@ -799,12 +805,13 @@ import type { MediaAlbum } from '$lib/api';
 		isUploading = true;
 		uploadStatusLabel = get(_)('chat.upload.uploading');
 		uploadProgress = 0;
+		arrival.start(submitted.files);
 		const stop = new AbortController();
 		uploadStop = stop; uploadStopState = 'ready';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(messageInput.trim());
-			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: submitted.text.trim(), replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName, albumScopeType: (albumScope?.scopeType ?? null) as any, albumScopeId: albumScope?.scopeId ?? null, targetAlbumId: uploadTargetAlbumId > 0 ? uploadTargetAlbumId : null, getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: pct => { uploadProgress = pct; }, isCurrent: uploadCurrent, signal: stop.signal });
+			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: submitted.text.trim(), replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName, albumScopeType: (albumScope?.scopeType ?? null) as any, albumScopeId: albumScope?.scopeId ?? null, targetAlbumId: uploadTargetAlbumId > 0 ? uploadTargetAlbumId : null, getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 			if (!operationCurrent()) return;
 			if (stop.signal.aborted) throw new Error('Upload stopped');
 			// The files are on the server and the message is being handed off: nothing is left to stop.
@@ -824,15 +831,17 @@ import type { MediaAlbum } from '$lib/api';
 					showToast($_('chat_composer.uploaded_not_sent'), 'error');
 					return;
 				}
+				// Files chosen meanwhile are waiting in their card: then there is no room to linger.
+				if (filePreviews.length === 0) arrival.accept(sendingBox?.offsetHeight ?? 0);
 				textareaElement?.focus();
 			} finally { transaction.finish(); recheckRoomPrivacy(); }
 		} catch (error) {
 			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
 			else if (stop.signal.aborted) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
 			else { console.error('Upload error:', error); showToast($_('chat_composer.upload_failed'), 'error'); }
-		} finally { isUploading = false; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; }
+		} finally { isUploading = false; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}
-	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); uploadStop.abort(); }
+	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); arrival.stopping(); uploadStop.abort(); }
 	async function handlePhotoCapture(event: CustomEvent<Blob>) { const blob = event.detail; const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.photo_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showCameraCapture = false; showMediaMenu = false; }
 	async function handleAudioSend(event: CustomEvent<Blob>) { const blob = event.detail; const ext = blob.type.includes('webm') ? 'weba' : 'm4a'; const file = new File([blob], `audio-${Date.now()}.${ext}`, { type: blob.type }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.audio_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showAudioRecorder = false; showMediaMenu = false; }
 	function ensureEmojiPickerLoaded(): void { if (EmojiPickerComponent || emojiPickerLoadPromise) return; emojiPickerLoadFailed = false; emojiPickerLoadPromise = import('../EmojiPicker.svelte').then(mod => { EmojiPickerComponent = mod.default; }).catch(err => { console.error('Failed to load EmojiPicker:', err); emojiPickerLoadFailed = true; }).finally(() => { emojiPickerLoadPromise = null; }); }
@@ -903,6 +912,7 @@ import type { MediaAlbum } from '$lib/api';
 		draftOwner.save(snapshotDraft());
 		draftOwner.release();
 		mounted = false;
+		arrival.drop();
 		if (typingTimeout) clearTimeout(typingTimeout);
 		clearFilePreviews();
 		if (sendCooldownTimer) { clearTimeout(sendCooldownTimer); sendCooldownTimer = null; }
@@ -942,21 +952,27 @@ import type { MediaAlbum } from '$lib/api';
 		{#if showEmojiSuggestions}<EmojiSuggestions suggestions={emojiSuggestions} selectedIndex={emojiSuggestionSelectedIndex} onApply={applyEmojiSuggestion} />{/if}
 		<EditReplyStatus {editingMessage} {replyingTo} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
 		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
-		{#if isUploading}
-			<!-- The words are announced once when the upload starts; the percentage is a progressbar
-			     value assistive tech can read on demand, never a live region that speaks every tick. -->
-			<div class="composer__progress">
-				<span class="composer__progress-words"><span role="status">{uploadStatusLabel || $_('chat.upload.uploading')}</span><span class="composer__progress-count" aria-hidden="true">{uploadProgress}%</span>{#if uploadStopState !== 'none'}<button type="button" class="w-btn w-btn--sm composer__progress-stop" aria-label={$_('chat.upload.stop_label')} disabled={uploadStopState === 'stopping'} onclick={stopUpload}>{$_('chat.upload.stop')}</button>{/if}</span>
-				<span
-					class="composer__progress-track"
-					role="progressbar"
-					aria-label={uploadStatusLabel || $_('chat.upload.uploading')}
-					aria-valuemin={0}
-					aria-valuemax={100}
-					aria-valuenow={uploadProgress}
-				><span class="composer__progress-fill" style:width={`${uploadProgress}%`}></span></span>
-			</div>
-		{/if}
+		<div class="composer__sending" class:composer__sending--landing={$arrival.stage === 'landing'} style:height={$arrival.stage === 'landing' ? `${$arrival.height}px` : null} bind:this={sendingBox}>
+			{#if $arrival.views && $arrival.stage !== 'idle'}
+				{@const Pictures = $arrival.views.Row}
+				{#key $arrival.id}<Pictures state={$arrival} box={sendingBox} ondone={arrival.drop} />{/key}
+			{/if}
+			{#if isUploading}
+				<!-- The words are announced once when the upload starts; the percentage is a progressbar
+				     value assistive tech can read on demand, never a live region that speaks every tick. -->
+				<div class="composer__progress">
+					<span class="composer__progress-words"><span role="status">{uploadStatusLabel || $_('chat.upload.uploading')}</span><span class="composer__progress-count" aria-hidden="true">{uploadProgress}%</span>{#if uploadStopState !== 'none'}<button type="button" class="w-btn w-btn--sm composer__progress-stop" aria-label={$_('chat.upload.stop_label')} disabled={uploadStopState === 'stopping'} onclick={stopUpload}>{$_('chat.upload.stop')}</button>{/if}</span>
+					<span
+						class="composer__progress-track"
+						role="progressbar"
+						aria-label={uploadStatusLabel || $_('chat.upload.uploading')}
+						aria-valuemin={0}
+						aria-valuemax={100}
+						aria-valuenow={uploadProgress}
+					><span class="composer__progress-fill" style:width={`${uploadProgress}%`}></span></span>
+				</div>
+			{/if}
+		</div>
 		<input type="file" bind:this={fileInput} onchange={handleFileSelect} multiple hidden />
 		<input type="file" bind:this={mediaInput} accept="image/*,video/*" onchange={handleFileSelect} multiple hidden data-media-input />
 		{#if sendCooldownMessage}<div class="composer__notice" role="status" aria-live="polite"><Icon name="clock" size={14} /><span>{sendCooldownMessage}</span></div>{/if}

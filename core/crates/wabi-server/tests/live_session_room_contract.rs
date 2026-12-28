@@ -1,126 +1,53 @@
+//! What is said in a Live room stays in the server's memory: nothing about it is stored.
+#[path = "fixtures/member_ai_world.rs"]
+mod member_ai_world;
+
 use std::path::Path;
 
-use uuid::Uuid;
-use wabidb::crypto::bootstrap::BootstrapSource;
-use wabidb::engine::wabi_store::WabiStore;
-use wabidb::engine::WabiDbConfig;
+use axum::http::Method;
+use member_ai_world::*;
+use serde_json::json;
 
-use wabi_server::adapter::WdbAdapter;
-
-/// Open a fresh WdbAdapter at `data_dir` for testing.
-async fn open_test_adapter(data_dir: &Path) -> WdbAdapter {
-    std::fs::create_dir_all(data_dir).unwrap();
-    let config = WabiDbConfig {
-        data_dir: data_dir.to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-        bootstrap_salt: None,
-        allow_init: true,
-        replication_config: None,
-        sync_transport: None,
-            test_boot_wallclock_override: None,
-            accept_unmatched_root_key: false,
-            numbers_in_use: Vec::new(),
-    };
-    WdbAdapter::open_with_config(config).await.unwrap()
-}
-
-/// Count the number of `.wseg` segment files under a directory (recursive).
-fn count_wseg_segments(dir: &Path) -> usize {
-    let mut stack = vec![dir.to_path_buf()];
-    let mut count = 0;
-    while let Some(path) = stack.pop() {
-        if let Ok(entries) = std::fs::read_dir(&path) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().and_then(|e| e.to_str()) == Some("wseg") {
-                    count += 1;
-                }
-            }
+/// The files under `dir` that hold `text` in the clear.
+fn files_with(dir: &Path, text: &str) -> Vec<String> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with(&path, text));
+        } else if std::fs::read(&path).is_ok_and(|bytes| bytes.windows(text.len()).any(|part| part == text.as_bytes())) {
+            found.push(path.display().to_string());
         }
     }
-    count
+    found
 }
 
-/// LIVE test: prove that the live code path creates ZERO new `.wseg`
-/// segment files on disk (no durable write).
+/// Both ways to send a message, in a Live room and in one that keeps its messages. The
+/// second shows that a stored message would be noticed.
 #[tokio::test]
-async fn live_message_never_written_to_disk() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let data_dir = tmp.path().join("wabidb");
-    let _adapter = open_test_adapter(&data_dir).await;
+async fn what_is_said_in_a_live_room_is_never_stored() {
+    let w = world().await;
+    let app = with_sockets(&w);
+    let mut hana = socket(&w, &app, w.hana).await;
+    let commits = || w.state.wdb.engine().projection_state().applied_commit_seq();
+    for kept in ["live", "7d"] {
+        let room = chat_room(&w, kept, &[w.admin, w.hana]).await;
+        let rule = json!({"retention": kept});
+        assert_eq!(w.call(Method::PUT, &format!("/channels/{room}/retention"), &w.person(w.admin), rule).await.0, 200);
+        hana.emit("join-channel", json!(room)).await;
 
-    let segments_before = count_wseg_segments(&data_dir);
+        let before = commits();
+        let said = json!({"channel_id": room, "content": "between us, by request"});
+        assert_eq!(w.call(Method::POST, "/messages", &w.person(w.hana), said).await.0, 200);
+        assert_eq!(hana.event("message").await["message"]["text"], "between us, by request");
+        assert_eq!(commits() > before, kept != "live", "{kept}: by request");
 
-    // The live handler path does NOT call adapter.send_message.
-    // When the write is skipped, zero new segment files appear.
-    let segments_after = count_wseg_segments(&data_dir);
+        let before = commits();
+        hana.emit("message", json!({"channelId": room, "text": "between us, live", "type": "text", "clientMessageId": kept})).await;
+        assert_eq!(hana.event("message").await["message"]["text"], "between us, live");
+        assert_eq!(commits() > before, kept != "live", "{kept}: over the live connection");
 
-    assert_eq!(
-        segments_before, segments_after,
-        "Live message must not create any WDB segment files on disk: \
-         before={}, after={}",
-        segments_before, segments_after
-    );
-
-    // Additionally prove no message appears in the WDB store.
-    let msgs = _adapter
-        .list_messages_typed("ch_live_test", 100)
-        .await
-        .unwrap();
-    let live_msg_ids: Vec<&str> = msgs
-        .iter()
-        .filter_map(|m| {
-            if m.message_id.starts_with("live_") {
-                Some(m.message_id.as_str())
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert!(
-        live_msg_ids.is_empty(),
-        "No live-prefixed messages should exist in WDB store"
-    );
-}
-
-/// CONTROL test: prove that the normal (non-live) path via
-/// `adapter.send_message` DOES create WDB segment files and
-/// returns the message through the read API.
-#[tokio::test]
-async fn control_non_live_message_written_to_disk() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let data_dir = tmp.path().join("wabidb");
-    let adapter = open_test_adapter(&data_dir).await;
-
-    let segments_before = count_wseg_segments(&data_dir);
-
-    let canary = format!("CONTROL-CANARY-{}", Uuid::new_v4());
-
-    let message_id = adapter
-        .send_message("ch_control_test", 1, &canary, false, &[])
-        .await
-        .unwrap();
-
-    let segments_after = count_wseg_segments(&data_dir);
-    assert!(
-        segments_after > segments_before,
-        "Non-live send_message must create at least one new WDB segment file: \
-         before={}, after={}",
-        segments_before,
-        segments_after
-    );
-
-    // Prove the message is readable from the WDB store.
-    let found = adapter.get_message_typed(&message_id).await.unwrap();
-    assert!(
-        found.is_some(),
-        "Control message must be readable from WDB store"
-    );
-    assert_eq!(
-        found.unwrap().content,
-        canary,
-        "WDB content must match the sent canary"
-    );
+        let files = files_with(w.dir.path(), "between us");
+        assert_eq!(files.is_empty(), kept == "live", "{kept}: {files:?}");
+    }
 }

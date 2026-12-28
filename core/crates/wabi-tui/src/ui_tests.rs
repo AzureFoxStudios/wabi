@@ -57,6 +57,13 @@ fn message(n: i64, sender: &str, text: &str, timestamp: i64) -> Message {
     }
 }
 
+/// Messages a minute old belong to two different days when a test runs at midnight.
+fn noon_today() -> i64 {
+    let noon = Local::now().date_naive().and_hms_opt(12, 0, 0).expect("noon");
+    let noon = noon.and_local_timezone(Local).earliest().expect("noon exists");
+    noon.timestamp_millis()
+}
+
 /// A signed-in app with a channel, some messages and people.
 async fn sample(tag: &str) -> App {
     let (mut app, _) = signed_in_app(tag).await;
@@ -72,7 +79,7 @@ async fn sample(tag: &str) -> App {
         channel("ch_3", "field-notes", ChannelKind::Text),
     ];
     app.active_channel = Some("ch_1".into());
-    let now = Local::now().timestamp_millis();
+    let now = noon_today();
     app.messages.insert(
         "ch_1".into(),
         vec![
@@ -111,7 +118,7 @@ screen_test!(
     the_newest_message_is_on_screen_even_after_long_ones,
     |app| {
         let long = "All the glazes on the second shelf are mixed and labelled. ".repeat(12);
-        let now = Local::now().timestamp_millis();
+        let now = noon_today();
         let list = app.messages.get_mut("ch_1").expect("channel");
         list.extend((10..20).map(|n| message(n, "theo", &long, now - 30_000)));
         list.push(message(99, "nora", "NEWEST", now));
@@ -237,7 +244,7 @@ fn a_pause_or_a_new_day_starts_a_new_block() {
 }
 
 screen_test!(private_text_and_failed_sends_stay_marked, |app| {
-    let now = Local::now().timestamp_millis();
+    let now = noon_today();
     let mut cipher = message(5, "theo", "wabi-e2ee-v1:SECRETBYTES", now);
     cipher.encrypted = true;
     let mut failed = message(6, "mira", "did this go out", now);
@@ -294,7 +301,7 @@ fn bold_code_and_quotes_lose_their_marks_and_lone_marks_stay() {
 }
 
 screen_test!(control_codes_in_a_message_never_reach_the_terminal, |app| {
-    let now = Local::now().timestamp_millis();
+    let now = noon_today();
     app.messages.insert(
         "ch_1".into(),
         vec![message(1, "th\x1b[31meo", "hi\x1b]0;owned\x07 there", now)],
@@ -318,7 +325,7 @@ screen_test!(scrolled_up_says_how_many_are_below, |app| {
         screen.contains("On my way.") && !screen.contains("below"),
         "all of it fits: {screen}"
     );
-    let now = Local::now().timestamp_millis();
+    let now = noon_today();
     let list = app.messages.get_mut("ch_1").expect("channel");
     list.splice(0..0, (10..50).map(|n| message(n, "theo", "Earlier.", now - 70_000)));
     let screen = text(&app, 100, 30);
@@ -564,7 +571,7 @@ screen_test!(a_file_preview_scrolls_and_closes, |app| {
 // ── Reading back, and what is said about who can read along ─────────────────
 
 screen_test!(paging_back_shows_every_message_and_the_start_of_a_tall_one, |app| {
-    let now = Local::now().timestamp_millis();
+    let now = noon_today();
     let tall = (0..60).map(|n| format!("step-{n}.")).collect::<Vec<_>>().join("\n");
     let mut list: Vec<Message> = (1..=40)
         .map(|n| {

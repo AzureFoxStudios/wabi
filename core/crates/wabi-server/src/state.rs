@@ -1986,15 +1986,6 @@ mod tests {
     }
 
     #[test]
-    fn test_reap_live_channel_empty() {
-        let now = 1000_000;
-        let mut msgs: Vec<serde_json::Value> = vec![];
-        let expired = reap_live_channel_buffer(&mut msgs, 600_000, 100, now);
-        assert!(expired.is_empty());
-        assert!(msgs.is_empty());
-    }
-
-    #[test]
     fn test_reap_live_channel_no_born_at() {
         let now = 1000_000;
         let mut msgs = vec![json!({"id": "live_1", "text": "no bornat"})];

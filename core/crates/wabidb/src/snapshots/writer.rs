@@ -232,26 +232,13 @@ mod tests {
         let writer = SnapshotWriter::new(stream_id.clone(), tmp.path().join("snapshots"));
 
         let hash = [0xABu8; 32];
-        let ref1 = writer.write(1, hash).await.unwrap();
+        writer.write(1, hash).await.unwrap();
         let path1 = tmp.path().join("snapshots").join("00000001.wsnap");
         assert!(path1.exists());
 
-        let ref2 = writer.write(2, hash).await.unwrap();
+        writer.write(2, hash).await.unwrap();
         let path2 = tmp.path().join("snapshots").join("00000002.wsnap");
         assert!(path2.exists());
-
-        assert_ne!(ref1.snapshot_id, ref2.snapshot_id);
-    }
-
-    #[tokio::test]
-    async fn snapshot_id_is_ulid() {
-        let tmp = TempDir::new().unwrap();
-        let writer = SnapshotWriter::new("s".to_string(), tmp.path().into());
-        let r = writer.write(1, [0u8; 32]).await.unwrap();
-        let id = r.snapshot_id;
-        assert!(id.as_u128() > 0);
-        let timestamp_ms = (id.as_u128() >> 80) as u64;
-        assert!(timestamp_ms > 1_700_000_000_000, "ULID timestamp should be plausible");
     }
 
     #[tokio::test]

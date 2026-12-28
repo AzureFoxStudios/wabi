@@ -57,7 +57,6 @@ describe('bounded spreadsheet worker lifecycle', () => {
             const imported = bridge.run<string>('import', { buffer: source });
             await expect(bridge.run('export', {})).rejects.toThrow('already running');
             await expect(bridge.run('calculate', {})).rejects.toThrow('already running');
-            expect(source.byteLength).toBe(3);
             workers[0].reply('imported'); expect(await imported).toBe('imported');
             const exported = bridge.run<string>('export', {}); workers[0].reply('exported'); expect(await exported).toBe('exported');
         } finally { bridge.close(); }

@@ -73,6 +73,61 @@ still frame is not guaranteed to be identical across browsers. Artist draft
 previews show the draft even when the viewer hides published cosmetics, while
 still respecting motion preferences.
 
+## Profile pages
+
+A member can turn the full profile into a page of their own. It has:
+
+- **A look:** any of Wabi's themes, worn by the profile alone. Its scenery fills the window, its moving background
+  moves, and its title face, corners and buttons come along. The visitor's own theme stays on the rest of the app.
+  Without a look the profile wears what the visitor wears.
+- **A frame** around the portrait (ring, Polaroid, tape, stamp, petals), a tagline, pronouns, and up
+  to eight emoji as stickers.
+- **Up to twelve blocks** in a wide and a narrow column: About me, Lately, Top 8, Favorite games, How I play, Pictures,
+  Links, Quote, Hit me up. Each takes a title of its own. On a phone and in the side panel they stand in one column,
+  in the order their owner chose. How I play and Hit me up start empty, with a box to write in. The suggestions under
+  it are faint until somebody picks one, and only picked ones show on the page.
+
+Six pages to start from set a look, a frame, stickers and empty blocks. Editing is in place, with a preview, and nothing
+is published before **Save page**. The small card wears the look, frame and pronouns too, and leads to the page.
+
+**What a page cannot do.** It is a closed list of ids, short text, links and pictures. There is no HTML, CSS or script,
+no music that starts by itself, and no picture from another server, because whoever serves a picture learns who looked.
+A link shows its real host next to its label. Text sits on cards whose contrast `looks.test.ts` checks for every look.
+
+**What a page never says.** Lately is typed by hand; Wabi does not fill it in from what somebody does. There is no
+"last seen", no visitor list or counter, and nobody is told who looked.
+
+### Games and Steam on a page
+
+The Favorite games block shows the entries that somebody marked for server members on their game board. A linked Steam account
+only helps to pick games from the library; nothing from Steam appears by itself. No play time, no "playing now", no
+achievements and no friends list are asked for, stored or shown. The Steam profile link appears when its owner switched
+it on. Covers are drawn from the game's key, so looking at a shelf asks Steam nothing.
+
+"You both have 3 games" is worked out in the visitor's browser from their own board and is shown to nobody else. Games
+marked as open to invitations say LFG and have a **Join** button: it opens the direct chat with "Harbor Lights? I'm in."
+typed in, and the visitor sends it or not. The block works without Steam, with games typed in by hand.
+
+### Where it is kept, and who can take it down
+
+The page is one JSON record (at most 16 KiB) in the account's layout record under `profile_media.page`; no Postcard
+record changes. Pictures in it count as in use, and the page goes with the account. It is saved through `update-profile`
+(`profilePage`), checked in `core/crates/wabi-server/src/api/profile_page.rs`, and refused when it was changed somewhere
+else in the meantime. `GET /api/user/profile/{id}/page` returns it to signed-in people; a guest gets it only of people
+they share a room with. The member list carries a hint (version, look, frame, pronouns), so a page is loaded only when
+somebody opens it. Guests cannot have a page.
+
+Staff who outrank a member can remove the page from the profile's ⋯ menu; the member can make a new one.
+
+Known limit: the layout record has no version of its own. A page saved in the same moment as another change to that
+account's layout can be overwritten by it.
+
+### For the visitor
+
+**Plain view** on a page drops look, frame, stickers and banner and keeps the words. It starts that way for somebody
+who uses the High Contrast theme. The switches under Viewer controls apply as well: hidden decorations leave a page
+plain, and without animation its background stands still. Forced colors and "less transparency" get solid cards.
+
 ## Profile cards
 
 Compact cards and full profiles use the same name and media rendering. Full
@@ -126,8 +181,10 @@ these distinctions clear when planning a showcase:
 | Large profile cards and complete profile side panel | Candidate implemented; live multi-account and native acceptance remain open |
 | Super reactions | Not implemented; an animated reaction effect is more than a server emoji |
 | Emoji confetti | Separate effect, not implemented |
-| Profile-wide effects and profile frames | No creator schema/editor in this candidate |
-| Dedicated links, verified connections, profile widgets and server-specific profile variants | Not implemented by this work |
+| Profile-wide effects and profile frames | Implemented; device checks open. A profile wears any theme with its moving background, and one of five frames |
+| Dedicated links and profile widgets | Implemented; device checks open. Links with their real host, games, lists, pictures and more, all filled in by hand |
+| Verified connections | Not implemented. A Steam profile link is shown when its owner switches it on; no other service is connected |
+| Server-specific profile variants | Every Wabi server already has its own account and profile; nothing is shared between them |
 | Custom typing effects | Optional later work, not part of this 1.0 profile pass |
 
 Discord already offers a viewer switch for display-name styles. Its nameplate
@@ -174,3 +231,17 @@ It is not a two-account live
 Authority, mobile-device or native-webview acceptance claim. Production upload
 and cross-viewer persistence are covered separately by the focused backend
 contracts; a live showcase rehearsal remains necessary before release.
+
+### Checked, 27 December 2026
+
+- `cargo test -p wabi-server` on the branch: 2518 pass, 3 fail, 17 ignored. The three failures wait or measure time
+  (two about bot credentials, one about password guessing), the machine was busy, and each passed when run again; the
+  password one failed once more before it did. `profile_page_contract` passes.
+- Type check without errors; 4898 frontend tests pass, 3 are skipped. First load: 364 of 430 kB, 619 of 720 kB after
+  signing in.
+- `scripts/profile-page-browser-smoke.mjs` runs two accounts against a real empty server in Chromium: build and save a
+  page with an uploaded picture, visit it, press Join and find the message typed in and not sent, save from two devices
+  at once, staff removal, start again, take the page down. `profile-popout`, `profile-notes` and `dm-friends` still pass.
+- Looked at in Chromium and Firefox on Linux, phone width included.
+
+Not checked: Safari, real phones, the desktop app, and the Spanish and Thai words by a native reader.

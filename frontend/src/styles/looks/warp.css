@@ -1,0 +1,42 @@
+/* Warp Speed: everything leans into the jump. Paints: 1 ice blue, 2 drive blue, 3 white, 4 deep, 5 void. */
+:root[data-char='warp'],
+.w-wears[data-char='warp'] {
+	--w-serif: 'Exo 2', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-5) url('./art/warp.webp') center / cover no-repeat;
+	/* lines trailing back from a bright leading edge */
+	--k-row:
+		linear-gradient(90deg, transparent 10%, color-mix(in srgb, var(--k-1) 90%, transparent)) 0 26% / 100% 1px no-repeat,
+		linear-gradient(90deg, transparent 46%, color-mix(in srgb, var(--k-3) 80%, transparent)) 0 64% / 100% 1px no-repeat,
+		linear-gradient(90deg, transparent 30%, color-mix(in srgb, var(--k-2) 90%, transparent)) 0 84% / 100% 1.5px no-repeat,
+		linear-gradient(90deg, transparent calc(100% - 3px), var(--k-3) 0),
+		linear-gradient(90deg, color-mix(in srgb, var(--k-2) 10%, transparent), color-mix(in srgb, var(--k-2) 58%, transparent));
+	--k-row-edge: 5px 0 20px -4px color-mix(in srgb, var(--k-1) 80%, transparent);
+	--k-key: linear-gradient(90deg, color-mix(in srgb, var(--k-1) 4%, transparent), color-mix(in srgb, var(--k-1) 18%, transparent));
+	--k-main: linear-gradient(90deg, var(--k-1), color-mix(in srgb, var(--k-1) 46%, var(--k-3)));
+	--k-main-text: var(--k-5);
+	--k-chip: linear-gradient(90deg, var(--k-5), var(--k-4));
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 46%, transparent), -7px 0 0 -3px color-mix(in srgb, var(--k-1) 46%, transparent), -13px 0 0 -6px color-mix(in srgb, var(--k-1) 28%, transparent);
+	--k-title-shadow: -2px 0 0 color-mix(in srgb, var(--k-1) 36%, transparent), -5px 0 6px color-mix(in srgb, var(--k-2) 70%, transparent);
+	--k-avatar-edge: 0 0 0 1.5px color-mix(in srgb, var(--k-1) 80%, transparent), -5px 0 0 -1px color-mix(in srgb, var(--k-1) 38%, transparent), -10px 0 0 -3px color-mix(in srgb, var(--k-2) 38%, transparent);
+	--k-trim: linear-gradient(90deg, transparent, var(--k-1) 40%, var(--k-3) 50%, var(--k-1) 60%, transparent) 0 0 / 100% 2px no-repeat;
+	--k-trim-size: 2px;
+	--k-row-mark: var(--k-3);
+	--k-field: linear-gradient(90deg, var(--k-5), color-mix(in srgb, var(--k-4) 52%, var(--k-5)));
+}
+:root[data-char='warp'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 20%, transparent);
+}
+:root[data-char='warp'] .messages-pane .stream-day__label {
+	padding: 2px 18px;
+	transform: skewX(-12deg);
+}
+:root[data-char='warp'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 46%, var(--w-line-strong));
+	background: var(--k-field);
+	box-shadow: 6px 0 26px -8px color-mix(in srgb, var(--k-1) 66%, transparent);
+}
+:root[data-char='warp'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 10px 0 34px -8px var(--k-1);
+}

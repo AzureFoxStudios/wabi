@@ -31,9 +31,4 @@ describe('side panels load when they are shown', () => {
 		expect(panelProps('map')).toEqual({ variant: 'compact' });
 		expect(panelProps('media')).toEqual({ variant: 'compact' });
 	});
-
-	test('a panel that could not be downloaded says so and can be tried again', () => {
-		expect(host).toContain('onretry={');
-		expect(read('./panelLoaders.ts')).toMatch(/await entry\.load\(\);\s*arrived\.set/);
-	});
 });

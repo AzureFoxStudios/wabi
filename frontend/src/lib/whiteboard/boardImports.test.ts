@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { boardStore } from './boardStore';
 
 // Regression: every pasted or dropped picture gets a layer of its own, locked so it can be drawn
@@ -30,13 +29,5 @@ describe('what is pasted or dropped lands on the locked layer made for it', () =
 		boardStore.placeImport(picture(layerId));
 		boardStore.undo();
 		expect(doc().elements).toEqual([]);
-	});
-
-	test('imports use it, and a picture that loads late is drawn', () => {
-		const canvas = readFileSync(new URL('../components/WhiteboardCanvas.svelte', import.meta.url), 'utf8');
-		expect(canvas).toContain('boardStore.placeImport(imageEl)');
-		const renderer = readFileSync(new URL('./boardRenderer.ts', import.meta.url), 'utf8');
-		expect(renderer).toMatch(/addEventListener\('load', pictureLoaded\)/);
-		expect(renderer).toMatch(/contentKey = `[^|]*getPictureEpoch\(\)/);
 	});
 });

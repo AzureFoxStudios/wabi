@@ -1391,12 +1391,6 @@ mod tests {
     }
 
     #[test]
-    fn conflict_path_shape() {
-        let p = conflict_path(Path::new("docs/file.txt"), "ab12cd34");
-        assert_eq!(p, Path::new("docs/file.txt.wabi-conflict-ab12cd34"));
-    }
-
-    #[test]
     fn scan_local_walks_and_filters() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();

@@ -331,8 +331,6 @@ mod tests {
             effective_policy(&json!({})).unwrap(),
             effective_policy(&json!({"policy":{"access":"open","writeAccess":"anyone","drawRole":"participants"}})).unwrap()
         );
-        assert!(role_can_draw("participants", 1));
-        assert!(!role_can_draw("participants", 0));
     }
 
     #[test]

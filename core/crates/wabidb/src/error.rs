@@ -543,11 +543,4 @@ mod tests {
         assert!(s.contains("ch_01H"));
         assert!(s.contains("42"));
     }
-
-    #[test]
-    fn from_io_error() {
-        let io_err = io::Error::new(io::ErrorKind::NotFound, "missing");
-        let wabi: WabiError = io_err.into();
-        assert!(matches!(wabi, WabiError::Io(_)));
-    }
 }

@@ -1,3 +1,5 @@
+// GOOD TEST. Caught: the row of a message just sent was rebuilt when the server confirmed it, so
+//   a click on its buttons was lost. Fixed in 3b0a7a757.
 // Companion panels in windows, driven by a real pointer and keyboard in headful Chromium: out of the
 // dock, along an edge, cancelled, moved by keys, kept over a reload and a phone width, docked on the
 // rail, and in a browser window of their own.

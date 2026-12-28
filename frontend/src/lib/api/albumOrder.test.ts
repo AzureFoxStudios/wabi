@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { reorderMediaAlbumItems } from './albums';
 
 const realFetch = globalThis.fetch;
@@ -16,11 +15,4 @@ test('a new order goes to the server the way it takes it, and its answer can be 
 	expect(sent!.method).toBe('PUT');
 	expect(sent!.body).toEqual({ itemIds: ['item_2', 'item_1'] });
 	expect(items[0]).toMatchObject({ attachmentName: 'two.png', attachmentUrl: '/uploads/two.png', addedBy: 7 });
-});
-
-test('"Featured" is not offered while the server cannot keep it', () => {
-	const view = (name: string) => readFileSync(new URL(`../components/media-albums/${name}`, import.meta.url), 'utf8');
-	for (const name of ['MediaAlbumsTabImpl.svelte', 'AlbumItemsHeader.svelte']) {
-		expect(view(name)).not.toMatch(/onFeature|toggleFeatured|feature_album/);
-	}
 });

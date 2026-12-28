@@ -17,7 +17,8 @@
 		onsaved?: () => void;
 	} = $props();
 	let roles: CommunityRole[] = $state([]);
-	let channelRoles: Record<string, string> = $state({});
+	/** Older servers want the rooms sent back with the roles: null when this one keeps them itself. */
+	let channelRoles: Record<string, string> | null = $state(null);
 	let revision = $state(0);
 	let loading = $state(true);
 	let saving = $state(false);
@@ -48,7 +49,7 @@
 			const data = await request('/community-roles', {}, server);
 			if (server !== $activeServerUrl) return;
 			roles = normalizeListedRoles(data.roles);
-			channelRoles = data.channelRoles ?? {};
+			channelRoles = data.roomRoles ? null : (data.channelRoles ?? {});
 			revision = data.revision ?? 0;
 			dirty = false;
 		} catch (cause) {
@@ -72,7 +73,7 @@
 	}
 	function removeRole(id: string) {
 		roles = roles.filter(role => role.id !== id);
-		channelRoles = Object.fromEntries(Object.entries(channelRoles).filter(([, roleId]) => roleId !== id));
+		if (channelRoles) channelRoles = Object.fromEntries(Object.entries(channelRoles).filter(([, roleId]) => roleId !== id));
 		saved = ''; dirty = true;
 	}
 	async function save() {
@@ -83,7 +84,7 @@
 			const data = await request('/community-roles', { method: 'PUT', body: JSON.stringify({
 				expectedRevision: revision,
 				roles: roles.map(role => ({ ...role, name: role.name.trim(), description: role.description.trim() })),
-				channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([channel, role]) => role && currentRoomIds.has(channel)))
+				...(channelRoles ? { channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([channel, role]) => role && currentRoomIds.has(channel))) } : {})
 			}) }, server);
 			if (server !== $activeServerUrl) return;
 			revision = data.revision;
@@ -98,7 +99,7 @@
 		} finally { if (server === $activeServerUrl) saving = false; }
 	}
 
-	$effect(() => { const server = $activeServerUrl; roles = []; channelRoles = {}; saved = ''; void refresh(server); });
+	$effect(() => { const server = $activeServerUrl; roles = []; channelRoles = null; saved = ''; void refresh(server); });
 	// The list changed elsewhere and nothing is being edited here: take the new revision, so the
 	// next save is not refused as stale. With unsaved edits the screen is left alone; a save then
 	// gets the server's "reload before saving" and Reload is the person's choice.
@@ -131,20 +132,7 @@
 			{/each}
 			<button type="button" class="w-btn add" onclick={addRole} disabled={roles.length >= 16}>{$_('community_roles.add_role')}</button>
 		</div>
-		{#if roles.length}
-			<h3>{$_('community_roles.rooms_heading')}</h3>
-			<p class="mods-note">{$_('community_roles.rooms_note')}</p>
-			<div class="room-list">
-				{#each rooms as room (room.id)}
-					<label><span>{room.type === 'voice' ? '' : '#'}{room.name}{#if room.type === 'voice'}<small>{$_('community_roles.voice_room')}</small>{/if}{#if room.description}<small>{room.description}</small>{/if}</span>
-						<select class="w-field" aria-label={$_('community_roles.room_role_label', { values: { name: room.name } })} value={channelRoles[room.id] ?? ''} onchange={event => { channelRoles = { ...channelRoles, [room.id]: event.currentTarget.value }; saved = ''; dirty = true; }}>
-							<option value="">{$_('community_roles.no_role_required')}</option>
-							{#each roles as role (role.id)}<option value={role.id}>{role.name || $_('community_roles.unnamed')}</option>{/each}
-						</select>
-					</label>
-				{/each}
-			</div>
-		{/if}
+		{#if roles.length}<p class="rooms-note">{$_('community_roles.rooms_note')}</p>{/if}
 		<!-- Beside the button: the list above it can be longer than the screen. -->
 		{#if error && saveFailed}<p class="error" role="alert">{error}</p>{/if}
 		<div class="actions"><button class="w-btn w-btn--primary save" type="button" onclick={save} disabled={saving || roles.some(role => !role.name.trim())}>{saving ? $_('community_roles.saving') : $_('community_roles.save_roles')}</button><button type="button" class="w-btn" onclick={() => refresh()} disabled={saving}>{$_('community_roles.reload')}</button>{#if saved}<span class="saved" role="status">{saved}</span>{/if}</div>
@@ -156,14 +144,10 @@
 	summary { display: grid; gap: 2px; cursor: pointer; }
 	summary strong { color: var(--w-text); font: var(--w-t-subhead); }
 	summary span, p, small { color: var(--w-mute); font: var(--w-t-small); }
-	h3 { margin: 24px 0 4px; color: var(--w-text); font: var(--w-t-subhead); }
-	.role-list, .room-list { display: grid; margin: 12px 0; }
+	.role-list { display: grid; margin: 12px 0; }
 	.role-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px 12px; align-items: end; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	label { display: grid; gap: 4px; color: var(--w-mute); font: var(--w-t-caption); }
 	.add { justify-self: start; margin-top: 4px; }
-	.room-list label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-text); font: var(--w-t-label); }
-	.room-list small { display: block; margin-top: 2px; }
-	.room-list select { flex: none; width: 200px; }
 	.saved { color: var(--w-text); font: var(--w-t-small); }
 	.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 	.error { color: var(--w-danger); }
@@ -172,12 +156,10 @@
 	.role-row--fixed span { color: var(--w-mute); font: var(--w-t-small); }
 	.self-pick { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; gap: 8px; color: var(--w-text); font: var(--w-t-small); }
 	.self-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--w-accent); }
-	.mods-note { margin: 0 0 10px; }
+	.rooms-note { margin: 0 0 10px; }
 	@media (max-width: 650px) {
 		.role-row { grid-template-columns: minmax(0, 1fr); }
 		.role-row > .w-btn { justify-self: start; }
 		.self-pick { grid-column: auto; grid-row: auto; }
-		.room-list label { flex-direction: column; align-items: stretch; gap: 6px; }
-		.room-list select { width: 100%; }
 	}
 </style>

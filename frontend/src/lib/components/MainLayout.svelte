@@ -6,6 +6,7 @@
 	import WorkspaceHost from '$lib/workspaces/WorkspaceHost.svelte';
 	import { fly } from 'svelte/transition';
 	import GamesHost from '$lib/games/GamesHost.svelte';
+	import OwnPageHost from '$lib/components/profile/OwnPageHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
 	import { openOwnerSetup } from '$lib/adminNavigationState';
 	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
@@ -1926,6 +1927,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 <InstallAppBanner />
 
 <GamesHost />
+<OwnPageHost />
 
 <style>
 	/* A lazily loaded surface (Phase 4 boot optimization) while its chunk arrives: the kit load

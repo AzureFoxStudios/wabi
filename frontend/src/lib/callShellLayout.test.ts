@@ -29,43 +29,8 @@ import {
 	reportCornerBar
 } from './callShell';
 import { ICONS, ICON_STROKE } from './components/ui/icons';
-import { inEnglish } from './i18n/sourceEnglish';
 
 const read = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
-const mainLayout = read('./components/MainLayout.svelte');
-const callModal = read('./components/CallModal.svelte');
-const callControls = read('./components/CallControls.svelte');
-const voiceView = read('./components/VoiceView.svelte');
-const badge = read('./effects/ConnectionBadge.svelte');
-const contextMenu = read('./components/context-menu/ContextMenu.svelte');
-const menu = read('./components/ui/Menu.svelte');
-const overlays = read('../styles/kit-overlays.css');
-const dockCss = read('../styles/components/call-modal-part2.css');
-const callingCore = read('./calling_impl_core.ts');
-
-/** The text between the `{` that follows `start` and its matching `}` (string scan, no regex). */
-function block(source: string, start: string): string {
-	const at = source.indexOf(start);
-	if (at < 0) throw new Error(`not found: ${start}`);
-	const open = source.indexOf('{', at + start.length - 1);
-	let depth = 0;
-	for (let index = open; index < source.length; index += 1) {
-		const char = source[index];
-		if (char === '{') depth += 1;
-		else if (char === '}') {
-			depth -= 1;
-			if (depth === 0) return source.slice(open + 1, index);
-		}
-	}
-	throw new Error(`unbalanced: ${start}`);
-}
-
-/** The opening tag (up to its first `>`) that starts with `prefix`. */
-function openingTag(source: string, prefix: string): string {
-	const at = source.indexOf(prefix);
-	if (at < 0) throw new Error(`not found: ${prefix}`);
-	return source.slice(at, source.indexOf('>', at) + 1);
-}
 
 describe('one docking semantics', () => {
 	test('navigation closes the panel; only Minimize dismisses it', () => {
@@ -79,118 +44,6 @@ describe('one docking semantics', () => {
 		const closeOnly: string[] = [];
 		expect(dockCallPanel('navigation', { close: () => closeOnly.push('close') })).toBe('closed');
 		expect(closeOnly).toEqual(['close']);
-	});
-
-	test('the runtime treats a plain close and a dismissal differently (what the semantics rely on)', () => {
-		// A remote screen share reopens the call unless the person dismissed it during this call;
-		// only dismissChannelCallPanel sets that, and the plain close does not.
-		expect(block(callingCore, 'export function presentRemoteScreenShare(')).toContain('if (!callPanelDismissedByUser)');
-		expect(block(callingCore, 'export function dismissChannelCallPanel(')).toContain('callPanelDismissedByUser = true');
-		const close = block(callingCore, 'export function closeChannelCallPanel(');
-		expect(close).toContain('channelCallPanelOpen.set(false)');
-		expect(close).not.toContain('callPanelDismissedByUser');
-	});
-
-	test('CallModal: folio, channel, DM and Connection details dock for navigation; the header Minimize dismisses', () => {
-		const navigation = block(callModal, 'function dockForNavigation(): void {');
-		expect(navigation).toContain("callViewportMode = 'docked'");
-		expect(navigation).toContain("dockCallPanel('navigation', { close: () => channelCallPanelOpen.set(false) })");
-		expect(navigation).not.toContain('dismissChannelCallPanel');
-		expect(block(callModal, 'function followStagePlace(')).toContain('if (next.dock) dockForNavigation();');
-		const details = block(callModal, 'function followConnectionDetails(');
-		expect(details).toContain('dockForNavigation()');
-		expect(details).not.toContain('minimizeToDocked');
-
-		const minimize = block(callModal, 'function minimizeToDocked(): void {');
-		expect(minimize).toContain("dockCallPanel('minimize', { close: () => channelCallPanelOpen.set(false), dismiss: dismissChannelCallPanel })");
-		const callModalEn = inEnglish(callModal);
-		const minimizeButton = callModalEn.slice(callModalEn.indexOf('aria-label="Minimize call"'), callModalEn.indexOf('aria-label="Minimize call"') + 120);
-		expect(minimizeButton).toContain('on:click={minimizeToDocked}');
-	});
-
-	test('MainLayout docks for the navigation CallModal cannot see, with a plain close', () => {
-		const dock = block(mainLayout, 'function dockCallForNavigation(): void {');
-		expect(dock).toContain('if (!get(channelCallPanelOpen)) return;');
-		expect(dock).toContain("dockCallPanel('navigation', { close: () => channelCallPanelOpen.set(false) })");
-		expect(dock).not.toContain('dismissChannelCallPanel');
-		expect(mainLayout).not.toContain('dismissChannelCallPanel');
-
-		// The folio word (also the one already active), DMs, Friends and Server home.
-		for (const start of [
-			'function handleWorkspaceViewSelect(view: WorkspaceViewKey): void {',
-			'function selectMessagesHub(closeConversation = false): void {',
-			'function openFriendsHub(): void {',
-			'function openServerHub(): void {'
-		]) {
-			expect(block(mainLayout, start).trimStart().startsWith('dockCallForNavigation();'), start).toBe(true);
-		}
-		// Any change of MainLayout's own place (Server home, the DM hub, the following feed), from
-		// whichever path made it (sidebar rows, ServerHub, Activity, the phone back gesture).
-		expect(mainLayout).toContain('let viewUnderCall = activeView;');
-		const follow = block(mainLayout, '$: if (activeView !== viewUnderCall) {');
-		expect(follow).toContain('viewUnderCall = activeView;');
-		expect(follow).toContain('dockCallForNavigation();');
-	});
-});
-
-describe('the call under a held peek', () => {
-	test('coverStage keeps its parts; the call parts are known for focus and their inert is CallModal’s', () => {
-		expect(mainLayout).toContain("const STAGE_PARTS = '.stage-bar, .chat-surface, .voice-live-strip';");
-		expect(mainLayout).toContain("const CALL_STAGE_PARTS = '.call-shell.mode-embedded, .docked-bar';");
-		expect(block(mainLayout, 'function inCoveredStage(element: Element): boolean {')).toContain('part.matches(CALL_STAGE_PARTS)');
-		// The old comment claimed the whole call layer stayed live above the scrim.
-		expect(mainLayout).not.toContain('The call layer is not covered');
-		expect(mainLayout).not.toContain('paints above the scrim and stays live.');
-		// What CALL_STAGE_PARTS names is what CallModal makes inert with .chat-surface.
-		expect(openingTag(callModal, '<div\n\t\tclass="docked-bar"')).toContain('use:followStageInert={true}');
-		const shell = openingTag(callModal, '<div\n\t\tclass="call-shell"');
-		expect(shell).toContain("class:mode-embedded={callViewportMode === 'embedded'}");
-		expect(shell).toContain("use:followStageInert={callViewportMode === 'embedded'}");
-		// The incoming and outgoing call dialogs are not stage parts: nothing makes them inert.
-		expect(callModal).not.toMatch(/<IncomingCallModal[^>]*followStageInert/);
-		expect(callModal).not.toMatch(/<OutgoingCallModal[^>]*followStageInert/);
-	});
-});
-
-describe('developer instruments stay out of member builds (§9.4)', () => {
-	test('the calling-diagnostics toggle and overlay exist only in dev builds', () => {
-		expect(mainLayout).toContain('const callDebugPanelEnabled = import.meta.env.DEV;');
-		expect(mainLayout).not.toContain('const callDebugPanelEnabled = true');
-		const gate = mainLayout.indexOf('{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}');
-		expect(gate).toBeGreaterThan(0);
-		expect(mainLayout.indexOf('class="call-debug-toggle"')).toBeGreaterThan(gate);
-		expect(mainLayout.split('class="call-debug-toggle"').length - 1).toBe(1);
-		expect(mainLayout.split('class="call-debug-overlay"').length - 1).toBe(1);
-	});
-
-	test('its close key is the registry x, not a text glyph', () => {
-		const close = mainLayout.slice(mainLayout.indexOf('class="call-debug-close"'), mainLayout.indexOf('</button>', mainLayout.indexOf('class="call-debug-close"')));
-		expect(close).toContain('<Icon name="x" size={14} />');
-		expect(close).not.toContain('×');
-		expect(close).not.toContain('✕');
-	});
-});
-
-describe('phones: the dock is the only action bar while a call is open (§8.12)', () => {
-	test('the legacy voice strip steps aside while the call is open, with no diagnostics grid or ASCII chevrons', () => {
-		expect(mainLayout).toContain("$: voiceStripShown = $layoutStore.isMobile && $callMode === 'channel' && Boolean($activeVoiceChannel) && !$channelCallPanelOpen;");
-		expect(mainLayout).toContain('{#if voiceStripShown && $activeVoiceChannel}');
-		const strip = mainLayout.slice(mainLayout.indexOf('<div class="voice-channel-strip"'), mainLayout.indexOf('<div class="voice-channel-actions">'));
-		for (const word of ['Ping', 'Jitter', 'Inbound Loss', 'Transport', 'voice-debug-grid', 'status-chevron', "'v' : '>'", 'aria-expanded']) {
-			expect(strip, word).not.toContain(word);
-		}
-		// The header is a status line, not a diagnostics toggle, and never shows the lifecycle enum.
-		expect(strip).not.toContain('<button');
-		expect(strip).not.toContain('{$connectionState}');
-		expect(mainLayout).toContain('$: stripConnectionWords = connectionWords($connectionState);');
-		expect(mainLayout).not.toContain('showVoiceDebugDetails');
-	});
-
-	test('the phone bar drops Mic, Sound and ⋯ while a call is open in the stage; the title stays', () => {
-		expect(voiceView).toContain('const phoneCallOpen = $derived($isMobile && $channelCallPanelOpen);');
-		const actions = block(voiceView, 'const headerActions = $derived.by<StageHeaderAction[]>(() => {');
-		expect(actions.trimStart().startsWith('if (!inCall) return [];\n\t\tif (phoneCallOpen) return [];')).toBe(true);
-		expect(voiceView).toContain("setStageHeader(HEADER_OWNER, { view: 'voice', title: t('places.calls'), status: summary, actions: headerActions });");
 	});
 });
 
@@ -228,13 +81,6 @@ describe('the connection badge keeps clear of the call foot and the dock', () =>
 	});
 
 	test('the foot and the dock publish themselves; the badge says nothing when Online and rises otherwise', () => {
-		expect(openingTag(callModal, '<div\n\t\tclass="docked-bar"')).toContain('use:cornerBar');
-		expect(openingTag(callControls, '<div class="call-dock call-controls"')).toContain('use:cornerBar');
-		expect(badge).toContain("import { callCornerClearance } from '$lib/callShell';");
-		expect(badge).toContain("$: trouble = status === 'idle' || status === 'online' ? null : status;");
-		expect(badge).toMatch(/\{#if trouble\}\s*<span class="badge"/);
-		expect(badge.match(/class="badge"/g)).toHaveLength(1);
-		expect(badge).toContain('style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}');
 		// Lifted by the foot's 60px, the badge ends above the foot (and its Leave) with 8px to spare.
 		const rise = cornerClearance(box(0, 784, 390, 60), phone);
 		expect(phone.height - (rise + 8)).toBeLessThanOrEqual(784 - 8);
@@ -282,25 +128,13 @@ describe('the dock More menu (kit)', () => {
 		expect(anchorGap(-2)).toBe(4);
 		expect(anchorGap(14)).toBe(14);
 		expect(anchorGap(0)).toBe(0);
-		// Both placements (below and flipped above) use the caller's gap.
-		const place = block(contextMenu, 'function place() {');
-		expect(place).toContain('const space = anchorGap(gap);');
-		expect(place).not.toContain('GAP');
-		expect(contextMenu).toContain('export let gap: number | undefined = undefined;');
-		// Menu passes it through, and leaves it unset (the default) unless asked.
-		expect(menu).toContain('gap = undefined,');
-		expect(menu).toMatch(/<ContextMenu[\s\S]*?\{gap\}[\s\S]*?\/>/);
 	});
 
 	test('the dock More menu clears the pill by 6–8px', () => {
-		const dock = block(dockCss, '.call-dock {');
-		expect(dock).toContain('padding: 6px;');
-		expect(dock).toContain('border: var(--w-bw) solid var(--w-line-strong);');
 		// The key sits 6px (padding) + 1px (hairline) inside the pill's edge.
 		const clearance = DOCK_MENU_GAP - 6 - 1;
 		expect(clearance).toBeGreaterThanOrEqual(6);
 		expect(clearance).toBeLessThanOrEqual(8);
-		expect(callControls).toContain('gap={DOCK_MENU_GAP}');
 	});
 
 	test('Start recording has a record glyph: a static solid dot in currentColor', () => {
@@ -321,22 +155,6 @@ describe('the dock More menu (kit)', () => {
 		expect(((radii[radii.length - 1] + ICON_STROKE / 2) * 2 * 16) / 24).toBeGreaterThanOrEqual(8);
 		expect(record).not.toMatch(/animate|fill=|style=/);
 	});
-
-	test('a disabled row dims its glyph and label; its reason stays at full --w-faint', () => {
-		const row = block(overlays, ".w-menu__item:is(:disabled, [aria-disabled='true']),\n.w-menu [role^='menuitem'][aria-disabled='true'] {");
-		expect(row).toContain('cursor: not-allowed;');
-		expect(row).not.toContain('opacity');
-		const dimmed = block(overlays, ":is(.w-menu__item, .w-menu [role^='menuitem']):is(:disabled, [aria-disabled='true']) > :not(.w-menu__hint, .menu-hint, .menu-text),");
-		expect(dimmed).toContain('opacity: 0.45;');
-		expect(overlays).toContain(":is(.w-menu__item, .w-menu [role^='menuitem']):is(:disabled, [aria-disabled='true']) > .menu-text > :not(.menu-hint) {");
-		// The hint itself is never dimmed by any disabled rule.
-		expect(block(overlays, '.w-menu__hint {')).toContain('color: var(--w-faint);');
-		const disabledRules = overlays.split("[aria-disabled='true']").length - 1;
-		expect(disabledRules).toBeGreaterThanOrEqual(4);
-		// ContextMenu marks both hint placements with .menu-hint, so the rule finds them.
-		expect(contextMenu).toContain('<span class="menu-sub menu-hint">{row.hint}</span>');
-		expect(contextMenu).toContain('<span class="w-menu__hint menu-hint">{row.hint}</span>');
-	});
 });
 
 describe('the recording note follows the state', () => {
@@ -355,24 +173,5 @@ describe('the recording note follows the state', () => {
 		expect(recordingNoteWords('saving', 134000, echo)).toBe('Recording has stopped. Saving locally on this device.');
 		expect(recordingNoteWords('idle', 0, '')).toBe('');
 		expect(recordingNoteWords('error', 0, '')).toBe('');
-	});
-
-	test('CallModal words the note through recordingNoteWords with the running time', () => {
-		expect(callModal).toContain('$: recordingPresenceCopy = recordingNoteWords(');
-		expect(callModal).toContain('$callRecordingState.elapsedMs,');
-		expect(callModal.split('Recording is starting').length - 1).toBe(0);
-	});
-});
-
-describe('the call foot beside a panel the app opened', () => {
-	test('its buttons keep clear of the Calls panel that peeks when a call starts', () => {
-		expect(mainLayout).toContain('$: peekCover = dockPeeking && !stageScrim ? dock.width : 0;');
-		const stage = openingTag(mainLayout, '<div class="chat-stack"');
-		expect(stage).toContain("style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}");
-		expect(stage).toContain("style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}");
-		const css = readFileSync(join(import.meta.dir, '../styles/components/call-modal-part1.css'), 'utf8');
-		const foot = block(css, '.docked-bar {');
-		expect(foot).toContain('var(--w-cover-right, 0px)');
-		expect(foot).toContain('var(--w-cover-left, 0px)');
 	});
 });

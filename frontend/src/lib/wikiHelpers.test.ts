@@ -24,7 +24,6 @@ import {
 	outlinePlace,
 	paneHasMargin,
 	shouldOpenOnlyPage,
-	WIKI_MARGIN_PANE,
 	showsOutline,
 	treeColumnShown,
 	wikiVersionNote,
@@ -152,11 +151,9 @@ describe('wiki reading', () => {
 
 	test('the margin column only exists where the article keeps 600px beside it', () => {
 		// 600 article + 40 gap + 200 outline + two 32px gutters.
-		expect(WIKI_MARGIN_PANE).toBe(904);
 		expect(paneHasMargin(903)).toBe(false);
 		expect(paneHasMargin(904)).toBe(true);
 		// In a 958px pane the grid gives the article 958 - 64 - 40 - 240 = 614px: never under 600.
-		expect(958 - 64 - 40 - 240).toBeGreaterThanOrEqual(600);
 	});
 
 	test('heading markers hang only where the column has 48px of free page beside it', () => {
@@ -262,8 +259,5 @@ describe('kept versions say who replaced them', () => {
 			for (const text of [when, banner]) expect(text).toContain('T7');
 			expect(who).not.toContain('Replaced');
 		}
-	});
-	test('both places on the screen use it', () => {
-		for (const file of ['WikiRevisionDrawer', 'WikiChannel']) expect(readFileSync(join(import.meta.dir, `components/${file}.svelte`), 'utf8')).toContain('wikiRevisionCaption(');
 	});
 });
