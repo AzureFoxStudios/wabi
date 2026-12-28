@@ -944,7 +944,8 @@ async fn store_bot_post(
 /// post with the same pictures waits for it, and then finds none.
 ///
 /// The AI's key is not held here: a post that has its pictures still waits for the key,
-/// so one that waits for pictures must not have it.
+/// so one that waits for pictures must not have it. The caller's membership reader is
+/// held, and may be: nobody who has an upload asks for that gate, this function neither.
 async fn finish_pictures(
     state: &AppState,
     auth: &AuthUser,

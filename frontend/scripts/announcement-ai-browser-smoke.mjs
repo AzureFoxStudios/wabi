@@ -159,7 +159,8 @@ try {
 		await message.waitFor();
 		await memberPage.waitForFunction(() => [...document.querySelectorAll('.message .files-gallery img')].filter((image) => image.complete && image.naturalWidth > 0).length === 2);
 		assert.deepEqual(await message.locator('.files-gallery img').evaluateAll((all) => all.map((image) => image.alt)), ['shed-front.png', 'shed-shelves.png'], where);
-		assert.match(await message.locator('.w-role').first().innerText(), /^(AI|BOT)$/i, `${where}: not marked`);
+		assert.match(await message.locator('.w-role').first().innerText(), /^bot$/i, `${where}: not marked`);
+		assert.equal(await message.locator('.ai-whose bdi').innerText(), 'server AI', where); // the words the settings promise
 		await noSideways(memberPage, where);
 	};
 	await seen('live, wide');

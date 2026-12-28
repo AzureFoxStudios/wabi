@@ -10623,7 +10623,7 @@
   },
   "announce_ai": {
     "label": "AI that can post here",
-    "hint": "Only the AIs you pick. An AI posts here when you or other staff tell it to, and every post is marked AI.",
+    "hint": "Only the AIs you pick. A connected AI posts here when you or other staff tell it to. A bot with its own key posts when it wants. Every post says “server AI”.",
     "nobody": "No AI posts here",
     "find": "Type an AI's name",
     "none": "No AI called “{query}” in this channel",

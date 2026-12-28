@@ -10623,7 +10623,7 @@
   },
   "announce_ai": {
     "label": "IA que puede publicar aquí",
-    "hint": "Solo las IA que elijas. Una IA publica aquí cuando tú u otra persona del equipo se lo pide, y cada mensaje suyo lleva la marca de IA.",
+    "hint": "Solo las IA que elijas. Una IA conectada publica aquí cuando tú u otra persona del equipo se lo pide. Un bot con clave propia publica cuando quiere. En cada mensaje pone «IA del servidor».",
     "nobody": "Ninguna IA publica aquí",
     "find": "Escribe el nombre de una IA",
     "none": "No hay ninguna IA «{query}» en este canal",

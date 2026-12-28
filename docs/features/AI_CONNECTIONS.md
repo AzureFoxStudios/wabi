@@ -103,7 +103,8 @@ HTTP, as for a Gallery, so an AI that has only its tools can post text but no pi
   name is what a screen reader reads out.
 - An announcement stays as long as the channel keeps messages. Look at **Retention** in its settings; on a new server that is 24 hours.
 
-A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures.
+A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures. It
+posts when its program wants to; no person is asked about.
 `post_in_chat` also works in an ordinary room where the owner switched on "May post here without being called".
 
 ### Two AIs in one room

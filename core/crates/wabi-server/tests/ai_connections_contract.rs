@@ -2343,6 +2343,55 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
     assert_eq!((seen.len(), seen[0]["files"].as_array().unwrap().len(), n.uploads()), (1, 1, 1), "{seen:?}");
 }
 
+/// A room change and a key change queue for locks that every post takes, and whoever asks
+/// after them waits behind them. A post that asked twice for one lock, or two posts that
+/// waited for each other's pictures, would never end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn posts_with_pictures_end_while_rooms_and_keys_change() {
+    let n = news().await;
+    n.pick(json!({"add": [n.r.bot]})).await;
+    let state = n.r.w.state.clone();
+    // The pauses let both posts in; without them each would wait for the other to end.
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(1));
+    let rooms_change = tokio::spawn({
+        let state = state.clone();
+        async move { loop { drop(state.membership_gate.write().await); pause().await; } }
+    });
+    let keys_change = tokio::spawn({
+        let state = state.clone();
+        // No bot has this number: the writer is taken and nothing changes.
+        async move { loop { assert!(state.bot_registry.rotate(4_000_000).await.unwrap().is_none()); pause().await; } }
+    });
+    let posts = async {
+        // More rounds meet the limit on requests from one address.
+        for _ in 0..5 {
+            let (one, two) = (n.ready("one.png").await, n.ready("two.png").await);
+            let say = async |args: Value| n.r.w.rpc(&n.r.id, &n.owner, "tools/call", json!({"name": "post_in_chat", "arguments": args})).await.1;
+            // While keys change this fast both may hear that the server is busy, and try again.
+            loop {
+                state.bot_write_budget.pass_a_minute_for_tests();
+                let (first, second, _, ()) = tokio::join!(
+                    say(n.post("One, two", &[&one, &two])), say(n.post("Two, one", &[&two, &one])),
+                    put(&n.r.w, &one, 0, PNG), n.pick(json!({"add": [n.r.bot]})),
+                );
+                let posted = [&first, &second].iter().filter(|reply| reply.to_string().contains("messageId")).count();
+                assert!(posted < 2, "{first} {second}");
+                if posted == 1 { break; }
+            }
+            state.bot_write_budget.pass_a_minute_for_tests();
+        }
+    };
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), posts).await;
+    // Both were still at it, so every post met them.
+    assert!(!rooms_change.is_finished() && !keys_change.is_finished());
+    rooms_change.abort();
+    keys_change.abort();
+    ended.expect("a post waits for ever");
+    let seen = n.seen_by_member().await;
+    assert_eq!(seen.len(), 5);
+    assert!(seen.iter().all(|post| post["files"].as_array().unwrap().len() == 2), "{seen:?}");
+}
+
 /// In other rooms the tool keeps the rule for chat: the owner has to allow posts that
 /// nobody called for.
 #[tokio::test]
