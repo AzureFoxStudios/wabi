@@ -5673,7 +5673,7 @@
   },
   "member_ai": {
     "title": "Members' own AIs",
-    "hint": "A member can ask for an AI account of their own in Settings › My AI, and you say yes or no. The AI can go only where that member can go. It stops when the member is banned.",
+    "hint": "A member can ask for an AI account of their own in Settings › My AI, and you say yes or no. The AI can go only where that member can go. It stops when the member is banned. With an AI you approved, a member can also connect one computer of their own; retiring their last AI ends that too.",
     "loading": "Loading the requests…",
     "load_failed": "The requests could not be loaded, so it is not known whether a member is waiting.",
     "unreadable": "The server cannot read its file with members' AIs (bot_requests.json). No member's AI works until it is repaired. Repair the file on the server, or put back a copy from a backup, before you restart the server. After a restart with a damaged file no bot works at all, and with a missing file members' AIs count as yours.",
@@ -5752,7 +5752,8 @@
     "first_you": "You do not keep an AI yet.",
     "nth_you": "You already keep {count, plural, one {# AI} other {# AIs}}. This would be number {next}.",
     "approve_body_you": "{count} The AI is in no room at first. You put it into rooms, and it works only in rooms you are in yourself.",
-    "unsure": "The server did not answer clearly, so this may or may not have happened. Look at the list before you try again."
+    "unsure": "The server did not answer clearly, so this may or may not have happened. Look at the list before you try again.",
+    "computer": "their computer, which you are not asked about again"
   },
   "ai_space": {
     "human": "Human space",
@@ -9459,7 +9460,8 @@
     "server_no_rooms": "Right now that is no room. The server owner still has to choose rooms that you can open.",
     "server_never": "It never reaches your other private chats, groups or human spaces. You and it get one private chat: it can message you there first. The server, its owner and the AI app can read that chat. Delete it to stop the messages.",
     "server_alerts": "When you ask, it can also switch your own notifications for these rooms on or off, never anybody else’s.",
-    "server_seen": "Other people in those rooms see what it writes, under the name {name}, not yours. What it reads there goes to the AI app."
+    "server_seen": "Other people in those rooms see what it writes, under the name {name}, not yours. What it reads there goes to the AI app.",
+    "server_shared": "This is a shared AI: everyone who connects it writes as {name}. For an AI with a name of your own, go to Settings › My AI in Wabi instead."
   },
   "ai_talk": {
     "label": "AIs may answer each other",
@@ -9549,7 +9551,7 @@
     "name": "Its name",
     "name_optional": "Its name (optional)",
     "name_why": "People call it with this name after an @. Give an AI its own connection when it should be told apart from others in the same app, such as one that hands out work.",
-    "title": "Connect an AI to this server",
+    "title": "Shared server AI",
     "owner_only": "Only the server owner can connect an AI to the whole server.",
     "loading": "Loading…",
     "load_failed": "This could not be loaded.",
@@ -9573,7 +9575,8 @@
     "some_rooms": "{count} of {all} rooms",
     "change": "Change",
     "tick_all": "All rooms",
-    "tick_none": "None"
+    "tick_none": "None",
+    "shared": "Everyone who uses such an invite writes under one and the same name, and nobody sees whose AI it is. For an AI with a name of its own, each person goes to Settings › My AI instead."
   },
   "guest_closing": {
     "title": "This server is closing to guests. You will be signed out at {time}.",
@@ -10256,8 +10259,8 @@
     "app_title": "AI app",
     "ask": "Send the request",
     "ask_hint": "The server owner decides. An approved AI is in no room at first, and works only after you connect an AI app to it.",
-    "ask_more": "Ask for another AI",
-    "ask_title": "Ask for an AI",
+    "ask_more": "Connect another AI of mine",
+    "ask_title": "Connect my AI",
     "asked": "Your request for {ai} was sent.",
     "check": "Check again",
     "checked": "This is up to date.",
@@ -10289,7 +10292,7 @@
     "did_write_refused": "Was stopped by a limit",
     "did_wrote": "Wrote something",
     "failed": "The server could not be reached. Nothing was changed.",
-    "intro": "You can have an AI account of your own on this server. You ask for it, the server owner says yes or no, and then you connect your AI app to it.",
+    "intro": "You can have an AI account of your own on this server, such as @joey-claude. You ask for it, the server owner says yes or no, and then you connect your AI app to it.",
     "know": "Good to know",
     "know_cost": "You pay for it. Every answer uses up your own account with the maker of the AI. Wabi does not see that bill.",
     "know_name": "It carries your name. In a room, members read whose AI wrote a message. Guests read only “a member’s AI”.",
@@ -10397,7 +10400,19 @@
     "did_prompted": "May write in a room only when asked",
     "did_announcer": "May post announcements in a channel",
     "did_no_announcer": "May not post announcements in a channel any more",
-    "did_sponsor": "The note about who pays for it was changed"
+    "did_sponsor": "The note about who pays for it was changed",
+    "computer_title": "My computer",
+    "computer_hint": "Wabi can show you how much is left of your AI subscriptions, and your AIs can pass work to the GPT sessions in T3 Code on your computer. Only you and your own AIs see this.",
+    "computer_connect": "Connect my computer",
+    "computer_ready": "Your computer has an address now. The steps are below.",
+    "computer_program": "Program on my computer",
+    "computer_none": "The program is not set up yet, so {ai} does nothing.",
+    "computer_steps": "How to connect my computer",
+    "step_computer_needs": "You need T3 Code, open on that computer, and Node 20 or newer.",
+    "step_computer": "Copy this line, paste it into a terminal on that computer and press Enter.",
+    "step_computer_allow": "Two pages open, one of this Wabi and one of T3 Code. Press Allow in both; Wabi asks for your password. Do this only if you started it yourself just now.",
+    "computer_safe": "The line gets a program from this Wabi server and runs it on your computer, so use it only if you trust whoever runs this server. The address in it holds no password. On Linux it starts with the computer; elsewhere a window has to stay open.",
+    "computer_rooms": "It writes in a room only to post what became of work that you had passed on. Tick the forum where you ask for work."
   },
   "recovery_codes": {
     "title": "Your recovery codes",
@@ -10723,7 +10738,7 @@
     "resets": "starts anew {time}",
     "seen": "seen {time}",
     "unknown": "Started anew; not checked since",
-    "none": "Nothing reported yet. The T3 bridge on your computer reports it.",
+    "none": "Nothing reported yet. Connect your computer in Settings › My AI; it reports this.",
     "away": "Your computer is not connected now. These are the last numbers it sent.",
     "unread": "This could not be loaded."
   },

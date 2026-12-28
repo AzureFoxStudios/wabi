@@ -503,3 +503,117 @@ async fn a_connection_of_the_owner_works_as_before() {
     let host = [("host", "another.example")];
     assert_eq!(web.send(Method::GET, &format!("/.well-known/oauth-protected-resource/mcp/{id}"), &host, "", String::new()).await.0, 200);
 }
+
+// ── The member's own computer ───────────────────────────────────────────────
+
+async fn computer(w: &World, who: u64) -> (u16, Value) {
+    post(w, &w.person(who), "/bot/member-ai/computer", None, json!({"origin": ORIGIN})).await
+}
+
+/// Signs the program on the computer in to the address it was given.
+async fn computer_in(w: &World, web: &Web, who: u64) -> (App, Bot) {
+    let (status, made) = computer(w, who).await;
+    assert_eq!((status, &made["app"]), (200, &json!("other")), "{made}");
+    let bot = Bot { id: made["botUserId"].as_u64().unwrap(), key: String::new() };
+    (sign_in(w, web, who, &bot, "other").await, bot)
+}
+
+fn report(left: u64) -> Value {
+    json!({"report": {
+        "computerId": format!("c{left}"), "projects": [], "sessions": [], "updates": [],
+        "limits": [{"provider": "claudeAgent", "checkedAtMillis": 1, "windows": [{"id": "seven_day", "windowMinutes": 10080, "usedPercent": 100 - left, "resetsAtMillis": 4_000_000_000_000_i64}]}],
+    }})
+}
+
+#[tokio::test]
+async fn two_members_each_have_their_own_claude_and_their_own_limits() {
+    let w = world().await;
+    let web = Web::of(&w);
+    let mut seen = vec![];
+    for (who, name, left) in [(w.hana, "hana-claude", 70), (w.milo, "milo-claude", 20)] {
+        let ai = approved(&w, who, name, &[]).await;
+        let claude = sign_in(&w, &web, who, &ai, "claude").await;
+        let (program, account) = computer_in(&w, &web, who).await;
+        assert_ne!(account.id, ai.id);
+        let told = web.tool(&program, "sync_computer", report(left)).await.unwrap();
+        // It learns of the member's AI, and never of somebody else's.
+        assert_eq!(told["ais"], json!([{"id": ai.id, "name": name}]));
+        seen.push((who, claude, left));
+    }
+    for (who, claude, left) in &seen {
+        let limits = web.tool(claude, "read_usage_limits", json!({})).await.unwrap();
+        assert_eq!(limits["providers"][0]["windows"][0]["leftPercent"], json!(*left as f64));
+        let (_, page) = w.call(Method::GET, "/ai-connections/limits", &w.person(*who), Value::Null).await;
+        assert_eq!(page["providers"][0]["windows"][0]["leftPercent"], json!(*left as f64));
+    }
+    let (_, owners) = w.call(Method::GET, "/ai-connections/limits", &w.person(w.owner), Value::Null).await;
+    assert_eq!(owners["providers"], json!([]), "the owner sees nobody else's limits");
+}
+
+#[tokio::test]
+async fn a_computer_rests_on_an_approval_and_there_is_one_for_each_member() {
+    let w = world().await;
+    // Nothing approved, only asked for, and somebody else's.
+    assert_eq!(computer(&w, w.hana).await.0, 403);
+    let (_, request) = ask(&w, w.hana, "hana-claude").await;
+    assert_eq!(computer(&w, w.hana).await.0, 403);
+    let (_, made) = approve(&w, &request).await;
+    let ai = Bot { id: made["botUserId"].as_u64().unwrap(), key: String::new() };
+    assert_eq!(computer(&w, w.milo).await.0, 403);
+    let guest = w.guest("Guest_x", &w.project).await;
+    assert_eq!(computer(&w, guest).await.0, 403);
+    // An address that is none makes no account.
+    let before = w.state.wdb.list_users().await.unwrap().len();
+    let bad = post(&w, &w.person(w.hana), "/bot/member-ai/computer", None, json!({"origin": "http://wabi.example"})).await;
+    assert_eq!((bad.0, w.state.wdb.list_users().await.unwrap().len()), (400, before));
+    // Not on an AI the owner stopped.
+    assert_eq!(pause(&w, w.owner, &ai, true).await.0, 200);
+    assert_eq!(computer(&w, w.hana).await.0, 403);
+    assert_eq!(pause(&w, w.owner, &ai, false).await.0, 200);
+
+    let ((_, one), (_, two)) = tokio::join!(computer(&w, w.hana), computer(&w, w.hana));
+    assert_eq!((&one["id"], &one["botUserId"]), (&two["id"], &two["botUserId"]), "two clicks, one computer");
+    let bot = Bot { id: one["botUserId"].as_u64().unwrap(), key: String::new() };
+    assert_eq!(w.state.wdb.get_user(bot.id).await.unwrap().unwrap().username, "hana-computer");
+    let (_, owners) = w.call(Method::GET, "/bot/member-ai/requests", &w.person(w.owner), Value::Null).await;
+    let rows = owners["requests"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|row| (row["computer"].as_bool().unwrap(), row["keptByMember"].as_u64().unwrap())).collect::<Vec<_>>(), [(false, 1), (true, 1)]);
+    // Nobody else can sign in to it.
+    let web = Web::of(&w);
+    let id = one["id"].as_str().unwrap();
+    let client = web.client(id).await;
+    for other in [w.milo, w.owner] {
+        assert_ne!(web.allow(&w, id, &client, other, Some(stepup(&w, other, 0))).await.0, 200);
+    }
+
+    // Retired by the owner: another needs a new approval.
+    assert_eq!(retire(&w, w.owner, &bot).await.0, 200);
+    assert_eq!(computer(&w, w.hana).await.0, 403);
+    approved(&w, w.hana, "hana-codex", &[]).await;
+    assert_eq!(computer(&w, w.hana).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_computer_ends_with_the_last_approved_ai_and_with_its_member() {
+    let w = world().await;
+    let web = Web::of(&w);
+    let first = approved(&w, w.hana, "hana-claude", &[]).await;
+    let second = approved(&w, w.hana, "hana-codex", &[]).await;
+    let (program, _) = computer_in(&w, &web, w.hana).await;
+    assert_eq!(retire(&w, w.owner, &first).await.1["computerRetired"], false);
+    assert!(web.tool(&program, "sync_computer", report(50)).await.is_ok());
+    ban(&w, w.hana).await;
+    assert!(web.tool(&program, "sync_computer", report(50)).await.is_err());
+    unban(&w, w.hana).await;
+    assert_eq!(retire(&w, w.owner, &second).await.1["computerRetired"], true);
+    assert!(web.tool(&program, "sync_computer", report(50)).await.is_err());
+}
+
+#[tokio::test]
+async fn the_owner_connects_their_computer_without_asking_themselves() {
+    let w = world().await;
+    let web = Web::of(&w);
+    let (program, account) = computer_in(&w, &web, w.owner).await;
+    assert!(web.tool(&program, "sync_computer", report(40)).await.is_ok());
+    assert_eq!(computer(&w, w.owner).await.1["botUserId"], json!(account.id));
+}

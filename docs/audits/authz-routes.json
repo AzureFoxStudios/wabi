@@ -1005,6 +1005,13 @@
   },
   {
    "method": "POST",
+   "path": "/bot/member-ai/computer",
+   "handler": "super::member_ai_computer::computer",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
    "path": "/bot/member-ai/connect",
    "handler": "super::member_ai_connect::connect",
    "source": "core/crates/wabi-server/src/api/member_ai.rs",

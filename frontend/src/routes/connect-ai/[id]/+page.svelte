@@ -109,6 +109,7 @@
 		{:else if review.wholeServer}
 			<h1>{$_('connect_ai.server_heading', { values: { app: name, server: location.host } })}</h1>
 			<p>{$_('connect_ai.server_can', { values: { app: name } })}</p>
+			<p>{$_('connect_ai.server_shared', { values: { name: `@${review.botName}` } })}</p>
 			{#if review.rooms?.length}
 				<p>{$_('connect_ai.server_rooms')}</p>
 				<ul class="rooms">{#each review.rooms as room}<li>#{room}</li>{/each}</ul>

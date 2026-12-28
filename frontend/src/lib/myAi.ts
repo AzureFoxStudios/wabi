@@ -6,7 +6,7 @@
  * Nothing here is kept in the browser. The address for an AI app holds no secret, and the
  * password proof is used for one request.
  */
-import type { AiApp } from './aiConnections';
+import { AI_APPS, type AiApp } from './aiConnections';
 import { isGuestAccount } from './guestAccount';
 
 type Person = { dbUserId?: number | null; highestRole?: string | null; isRegistered?: boolean; isBot?: boolean };
@@ -72,6 +72,8 @@ export type MyAi = {
 	switchedOff: boolean;
 	lastUsedAt: number | null;
 	wake: Wake;
+	/** Not an AI: the account of the member's own computer. */
+	computer: boolean;
 };
 export type MyAis = {
 	ais: MyAi[];
@@ -105,7 +107,8 @@ export function readMyAis(data: Record<string, unknown>): MyAis | null {
 			pausedByOwner: row.pausedByOwner === true,
 			switchedOff: row.switchedOff === true,
 			lastUsedAt: typeof row.lastUsedAt === 'number' ? row.lastUsedAt : null,
-			wake: { myOtherAis: wake.myOtherAis === true, people: wake.people === true, otherMembersAis: wake.otherMembersAis === true }
+			wake: { myOtherAis: wake.myOtherAis === true, people: wake.people === true, otherMembersAis: wake.otherMembersAis === true },
+			computer: row.computer === true
 		});
 	}
 	return { ais, allPaused: data.allAisPaused === true, aisMayTalk: typeof data.aisMayTalk === 'boolean' ? data.aisMayTalk : null };
@@ -122,6 +125,28 @@ export async function loadMyAis(place: MyAiPlace): Promise<MyAisView> {
 	return { view: 'error' };
 }
 
+/** "Joey Smith" with Claude becomes "joey-smith-claude", so people see whose AI it is. Only a suggestion. */
+export function suggestedAiName(person: string, app: AiApp, own: string[] = []): string {
+	const ending = `-${app === 'other' ? 'ai' : app}`;
+	const base = [...person.toLowerCase().trim().replace(/^@+/, '').replace(/\s+/g, '-')].slice(0, 28 - ending.length).join('').replace(/^-+|-+$/g, '') || 'my';
+	const taken = new Set(own.map((name) => name.toLowerCase()));
+	for (let n = 1; ; n += 1) {
+		const name = `${base}${ending}${n > 1 ? `-${n}` : ''}`;
+		if (!taken.has(name)) return name;
+	}
+}
+/** The app an AI was most likely named after, to show its steps first. */
+export const likelyApp = (name: string): AiApp => AI_APPS.find((entry) => name.toLowerCase().includes(entry.id))?.id ?? 'claude';
+
+/**
+ * The one line for the member's own computer. Node runs it in every kind of terminal the same way:
+ * double quotes outside, single ones inside, and nothing a shell would replace.
+ */
+export function computerLine(url: string): string {
+	const from = `${new URL(url).origin}/computer/connect.mjs`;
+	return `node -e "fetch('${from}').then(r=>r.text()).then(t=>import('data:text/javascript,'+encodeURIComponent(t)))" ${url}`;
+}
+
 export type MyAiState = 'off' | 'paused_by_both' | 'paused_by_owner' | 'paused_all' | 'paused_all_and_you' | 'paused_by_you' | 'on';
 /** The one thing to say first. What only the owner can end comes before the keeper's own pause. */
 export function myAiState(ai: MyAi, allPaused: boolean): MyAiState {
@@ -131,15 +156,16 @@ export function myAiState(ai: MyAi, allPaused: boolean): MyAiState {
 	return ai.pausedByKeeper ? 'paused_by_you' : 'on';
 }
 
-export function groupMyAis(ais: MyAi[]): { open: MyAi | null; kept: MyAi[]; denied: MyAi | null; over: MyAi[] } {
-	const last = ais.at(-1);
+export function groupMyAis(all: MyAi[]): { open: MyAi | null; kept: MyAi[]; computer: MyAi | null; denied: MyAi | null; over: MyAi[] } {
+	const ais = all.filter((ai) => !ai.computer), last = ais.at(-1);
 	// "Refused" stays in sight until the member asks again; older ones go to the end of the page.
 	const denied = last?.status === 'denied' ? last : null;
 	return {
 		open: ais.find((ai) => ai.status === 'open') ?? null,
 		kept: ais.filter((ai) => ai.status === 'approved'),
+		computer: all.find((ai) => ai.computer && ai.status === 'approved') ?? null,
 		denied,
-		over: ais.filter((ai) => (ai.status === 'denied' || ai.status === 'retired') && ai !== denied).reverse()
+		over: all.filter((ai) => (ai.status === 'denied' || ai.status === 'retired') && ai !== denied).reverse()
 	};
 }
 

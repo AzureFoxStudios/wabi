@@ -11,6 +11,8 @@ export type OwnerAiRequest = {
 	botUserId: number | null; pausedByKeeper: boolean; pausedByOwner: boolean;
 	/** Its key was switched off elsewhere; a member's AI is given no new one. */
 	switchedOff: boolean;
+	/** The account of the member's own computer, which the owner is not asked about again. */
+	computer: boolean;
 	/** Microseconds. */
 	createdAt: number;
 };
@@ -38,6 +40,7 @@ export function readOwnerAiRequests(body: unknown): OwnerAiRequest[] | null {
 			botUserId: typeof row.botUserId === 'number' ? row.botUserId : null,
 			pausedByKeeper: row.pausedByKeeper === true, pausedByOwner: row.pausedByOwner === true,
 			switchedOff: row.switchedOff === true,
+			computer: row.computer === true,
 			createdAt: typeof row.createdAt === 'number' ? row.createdAt : 0
 		});
 	}

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
-import { askMyAi, canKeepAi, groupMyAis, loadMyAis, myAiState, readConnections, readMyAiLog, readMyAiRooms, readMyAis, ROOM_REASONS, WAKE_ROWS, type MyAi } from './myAi';
+import { askMyAi, canKeepAi, computerLine, groupMyAis, likelyApp, loadMyAis, myAiState, readConnections, readMyAiLog, readMyAiRooms, readMyAis, ROOM_REASONS, suggestedAiName, WAKE_ROWS, type MyAi } from './myAi';
 import { myAiProblem } from './myAiProblem';
 
 const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
@@ -151,5 +151,30 @@ describe('the page', () => {
 			expect(Object.keys(locale.my_ai)).toEqual(Object.keys(en.my_ai));
 			for (const [key, value] of Object.entries(en.my_ai)) expect([key, names(locale.my_ai[key])]).toEqual([key, names(value)]);
 		}
+	});
+});
+
+describe('an AI of one\'s own, and the computer', () => {
+	test('the name says whose AI it is, fits, and is not one the member has', () => {
+		expect(suggestedAiName('Joey', 'claude')).toBe('joey-claude');
+		expect(suggestedAiName('@Joey  Smith', 'chatgpt')).toBe('joey-smith-chatgpt');
+		expect(suggestedAiName('joey', 'other', ['Joey-AI', 'joey-ai-2'])).toBe('joey-ai-3');
+		expect(suggestedAiName('', 'codex')).toBe('my-codex');
+		expect([...suggestedAiName('\u{1F33F}'.repeat(40), 'chatgpt', [])].length).toBeLessThanOrEqual(32);
+		expect([likelyApp('joey-ChatGPT'), likelyApp('joey-codex'), likelyApp('robin')]).toEqual(['chatgpt', 'codex', 'claude']);
+	});
+	test('the computer is never shown as an AI, and does not hide an answer of the owner', () => {
+		const all = [ai({ requestId: 'a', status: 'denied', botUserId: null }), ai({ requestId: 'computer:1', botUserId: 9, computer: true })];
+		const found = groupMyAis(all);
+		expect([found.kept, found.computer?.botUserId, found.denied?.requestId]).toEqual([[], 9, 'a']);
+		expect(groupMyAis([ai({ requestId: 'computer:1', status: 'retired', computer: true })]).computer).toBeNull();
+	});
+	test('its line holds nothing that a shell would replace, and names files that Wabi serves', () => {
+		const line = computerLine('https://wabi.example/mcp/aB_-9');
+		expect(line).toEndWith(' https://wabi.example/mcp/aB_-9');
+		expect(line).not.toMatch(/[$`!%\\]/);
+		expect(line.match(/"/g)).toHaveLength(2);
+		expect(line).toContain('https://wabi.example/computer/connect.mjs');
+		for (const [, name] of read('../../static/computer/connect.mjs').match(/FILES = \[(.*)\]/)![1].matchAll(/'([^']+)'/g)) expect(read(`../../static/computer/${name}`)).toContain('export');
 	});
 });

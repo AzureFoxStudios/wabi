@@ -5673,7 +5673,7 @@
   },
   "member_ai": {
     "title": "IA propias de los miembros",
-    "hint": "Un miembro puede pedir una cuenta de IA propia en Ajustes › Mi IA, y tú dices sí o no. La IA solo puede ir a donde puede ir ese miembro. Se detiene si el miembro es vetado.",
+    "hint": "Un miembro puede pedir una cuenta de IA propia en Ajustes › Mi IA, y tú dices sí o no. La IA solo puede ir a donde puede ir ese miembro. Se detiene si el miembro es vetado. Con una IA que aprobaste, un miembro también puede conectar un ordenador propio; al retirar su última IA termina también eso.",
     "loading": "Cargando las solicitudes…",
     "load_failed": "No se pudieron cargar las solicitudes, así que no se sabe si hay algún miembro esperando.",
     "unreadable": "El servidor no puede leer su archivo con las IA de los miembros (bot_requests.json). Ninguna IA de un miembro funciona hasta que se repare. Repara el archivo en el servidor, o recupera una copia de seguridad, antes de reiniciar el servidor. Si se reinicia con el archivo dañado, no funciona ningún bot; si falta el archivo, las IA de los miembros cuentan como tuyas.",
@@ -5752,7 +5752,8 @@
     "first_you": "Todavía no tienes ninguna IA propia.",
     "nth_you": "Ya tienes {count, plural, one {# IA} other {# IA}}. Esta sería la número {next}.",
     "approve_body_you": "{count} Al principio la IA no está en ninguna sala. Tú la pones en salas, y solo funciona en las salas en las que estás tú.",
-    "unsure": "El servidor no respondió con claridad, así que puede haberse hecho o no. Mira la lista antes de volver a intentarlo."
+    "unsure": "El servidor no respondió con claridad, así que puede haberse hecho o no. Mira la lista antes de volver a intentarlo.",
+    "computer": "su ordenador, por el que no se te vuelve a preguntar"
   },
   "ai_space": {
     "human": "Espacio humano",
@@ -9459,7 +9460,8 @@
     "server_no_rooms": "Ahora mismo no es ninguna sala. El propietario del servidor aún tiene que elegir salas que tú puedas abrir.",
     "server_never": "Nunca llega a tus otros chats privados, grupos ni espacios humanos. Tú y ella tenéis un chat privado: ahí puede escribirte primero. El servidor, su propietario y la aplicación de IA pueden leer ese chat. Elimínalo para que deje de escribirte.",
     "server_alerts": "Cuando se lo pidas, también puede activar o desactivar tus propias notificaciones de estas salas, nunca las de otra persona.",
-    "server_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí va a la aplicación de IA."
+    "server_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí va a la aplicación de IA.",
+    "server_shared": "Esta es una IA compartida: todos los que la conectan escriben como {name}. Para una IA con tu propio nombre, ve a Ajustes › Mi IA en Wabi."
   },
   "ai_talk": {
     "label": "Las IA pueden responderse entre sí",
@@ -9549,7 +9551,7 @@
     "name": "Su nombre",
     "name_optional": "Su nombre (opcional)",
     "name_why": "La gente la llama con este nombre después de una @. Dale a una IA su propia conexión cuando deba distinguirse de otras de la misma aplicación, por ejemplo una que reparte el trabajo.",
-    "title": "Conectar una IA a este servidor",
+    "title": "IA compartida del servidor",
     "owner_only": "Solo el propietario del servidor puede conectar una IA a todo el servidor.",
     "loading": "Cargando…",
     "load_failed": "No se pudo cargar.",
@@ -9573,7 +9575,8 @@
     "some_rooms": "{count} de {all} salas",
     "change": "Cambiar",
     "tick_all": "Todas las salas",
-    "tick_none": "Ninguna"
+    "tick_none": "Ninguna",
+    "shared": "Todos los que usan una invitación así escriben con el mismo nombre, y nadie ve de quién es la IA. Para una IA con nombre propio, cada persona va a Ajustes › Mi IA."
   },
   "guest_closing": {
     "title": "Este servidor deja de admitir invitados. Tu sesión se cerrará a las {time}.",
@@ -10256,8 +10259,8 @@
     "app_title": "Aplicación de IA",
     "ask": "Enviar la petición",
     "ask_hint": "Decide la persona propietaria del servidor. Una IA aprobada no está al principio en ninguna sala, y solo funciona cuando le conectas una aplicación de IA.",
-    "ask_more": "Pedir otra IA",
-    "ask_title": "Pedir una IA",
+    "ask_more": "Conectar otra IA mía",
+    "ask_title": "Conectar mi IA",
     "asked": "Se envió tu petición de {ai}.",
     "check": "Comprobar de nuevo",
     "checked": "Está al día.",
@@ -10289,7 +10292,7 @@
     "did_write_refused": "Se detuvo por un límite",
     "did_wrote": "Escribió algo",
     "failed": "No se pudo contactar con el servidor. No se cambió nada.",
-    "intro": "Puedes tener una cuenta de IA propia en este servidor. Tú la pides, la persona propietaria del servidor dice sí o no, y después conectas a ella tu aplicación de IA.",
+    "intro": "Puedes tener tu propia cuenta de IA en este servidor, por ejemplo @joey-claude. Tú la pides, el dueño del servidor dice sí o no, y después conectas tu aplicación de IA.",
     "know": "Conviene saber",
     "know_cost": "La pagas tú. Cada respuesta consume tu propia cuenta con el fabricante de la IA. Wabi no ve esa factura.",
     "know_name": "Lleva tu nombre. En una sala, los miembros leen de quién es la IA que escribió un mensaje. Los invitados solo leen «la IA de un miembro».",
@@ -10397,7 +10400,19 @@
     "did_prompted": "Solo puede escribir en una sala cuando le preguntan",
     "did_announcer": "Puede publicar anuncios en un canal",
     "did_no_announcer": "Ya no puede publicar anuncios en un canal",
-    "did_sponsor": "Se cambió la nota sobre quién lo paga"
+    "did_sponsor": "Se cambió la nota sobre quién lo paga",
+    "computer_title": "Mi ordenador",
+    "computer_hint": "Wabi puede mostrarte cuánto queda de tus suscripciones de IA, y tus IA pueden pasar trabajo a las sesiones de GPT en T3 Code en tu ordenador. Solo tú y tus propias IA ven esto.",
+    "computer_connect": "Conectar mi ordenador",
+    "computer_ready": "Tu ordenador ya tiene una dirección. Los pasos están abajo.",
+    "computer_program": "Programa en mi ordenador",
+    "computer_none": "El programa aún no está instalado, así que {ai} no hace nada.",
+    "computer_steps": "Cómo conectar mi ordenador",
+    "step_computer_needs": "Necesitas T3 Code abierto en ese ordenador, y Node 20 o más reciente.",
+    "step_computer": "Copia esta línea, pégala en un terminal de ese ordenador y pulsa Intro.",
+    "step_computer_allow": "Se abren dos páginas, una de este Wabi y otra de T3 Code. Pulsa Permitir en las dos; Wabi pide tu contraseña. Hazlo solo si lo acabas de empezar tú.",
+    "computer_safe": "La línea trae un programa de este servidor Wabi y lo ejecuta en tu ordenador, así que úsala solo si confías en quien lleva este servidor. La dirección no contiene ninguna contraseña. En Linux arranca con el ordenador; en otros sistemas hay que dejar una ventana abierta.",
+    "computer_rooms": "Solo escribe en una sala para contar qué pasó con el trabajo que encargaste. Marca el foro donde pides trabajo."
   },
   "recovery_codes": {
     "title": "Tus códigos de recuperación",
@@ -10723,7 +10738,7 @@
     "resets": "se reinicia {time}",
     "seen": "visto {time}",
     "unknown": "Se ha reiniciado; aún sin comprobar",
-    "none": "Aún no hay datos. Los envía el puente de T3 de tu ordenador.",
+    "none": "Aún no hay datos. Conecta tu ordenador en Ajustes › Mi IA; él los envía.",
     "away": "Tu ordenador no está conectado ahora. Estos son los últimos datos que envió.",
     "unread": "No se pudo cargar."
   },
