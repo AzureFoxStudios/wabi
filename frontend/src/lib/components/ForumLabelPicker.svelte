@@ -47,7 +47,7 @@
 	{:else}
 		<input
 			type="text"
-			class="w-field w-field--chrome forum-new-label"
+			class="w-field w-field--chrome forum-label-input"
 			maxlength="40"
 			placeholder={$_('forum_labels.new_placeholder')}
 			aria-label={$_('forum_labels.new_label')}

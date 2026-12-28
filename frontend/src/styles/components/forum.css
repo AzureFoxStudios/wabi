@@ -530,7 +530,7 @@
 	color: var(--w-mute);
 	font: var(--w-t-caption);
 }
-.forum-channel .forum-new-label.w-field {
+.forum-channel .forum-label-input.w-field {
 	width: 160px;
 	max-width: 100%;
 }
