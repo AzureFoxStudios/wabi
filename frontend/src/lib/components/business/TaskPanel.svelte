@@ -11,12 +11,18 @@
 	 * One task dialog everywhere: the title of a row and "Add task" open PlannerTaskDialog, the
 	 * same dialog the board's New task uses. The checkbox completes a task, with Undo.
 	 *
+	 * A person's own cards from shared projects are listed too (business/projectDeadlines.ts), each with
+	 * its project's name; they open and are ticked off in the project, and are never stored here.
+	 *
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy, onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import { todos, projects, updateTodo, type Todo } from '$lib/business';
+	import { projects, updateTodo, type Todo } from '$lib/business';
+	import { cardSaved, plannerTasks } from '$lib/business/projectDeadlines';
+	import { isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
+	import { tickProjectTask } from '$lib/business/projectTaskTick';
 	import { businessSyncAvailable } from '$lib/business/sync';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import { plannerUserById, getPlannerUserColor, getPlannerUserAvatarUrl, ensurePlannerDirectory } from '$lib/business/plannerUsers';
@@ -39,6 +45,7 @@
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import PlannerTaskDialog from './PlannerTaskDialog.svelte';
+	import ProjectCardEditor from './ProjectCardEditor.svelte';
 
 	export let onClose: (() => void) | undefined = undefined;
 	/** In the companion frame: no own title row (the frame names the panel and holds Unpin). */
@@ -65,7 +72,7 @@
 	let now = Date.now();
 	const clock = setInterval(() => (now = Date.now()), 60_000);
 
-	$: list = filterTasks($todos, activeFilter, now);
+	$: list = filterTasks($plannerTasks, activeFilter, now);
 	$: showProjects = spansSeveralProjects(list);
 	$: empty = emptyTasksWords(activeFilter);
 	$: if (compact) setPanelFrameCount(TASKS_PANEL_ID, list.length);
@@ -85,9 +92,12 @@
 	// ── the task dialog ──
 	let dialogTodo: Todo | null = null;
 	let creating = false;
+	/** A project card opened from its row. */
+	let openCard: ProjectTask['card'] | null = null;
 	$: newDueDate = activeFilter === 'today' ? startOfDay(now).setHours(12) : undefined;
 
 	function openTask(todo: Todo): void {
+		if (isProjectTask(todo)) { openCard = todo.card; return; }
 		creating = false;
 		dialogTodo = todo;
 	}
@@ -100,7 +110,8 @@
 		creating = false;
 	}
 
-	function complete(todo: Todo): void {
+	function complete(todo: Todo, box: HTMLInputElement): void {
+		if (isProjectTask(todo)) return void tickProjectTask(todo, box);
 		const { patch, undo } = completeTask(todo);
 		updateTodo(todo.id, patch);
 		toast($_('tasks_panel.marked_done', { values: { title: todo.title } }), {
@@ -149,9 +160,9 @@
 					{@const due = dueLabel(todo, now)}
 					{@const mark = priorityMark(todo.priority)}
 					{@const person = assigneeId(todo)}
-					{@const project = showProjects ? projectName(todo.projectId) : ''}
+					{@const project = isProjectTask(todo) ? todo.projectName : showProjects ? projectName(todo.projectId) : ''}
 					<li class="tp-row">
-						<input type="checkbox" class="w-check tp-row__check" aria-label={$_('tasks_panel.mark_done', { values: { title: todo.title } })} checked={false} on:change={() => complete(todo)} />
+						<input type="checkbox" class="w-check tp-row__check" aria-label={$_('tasks_panel.mark_done', { values: { title: todo.title } })} checked={false} on:change={(event) => complete(todo, event.currentTarget)} />
 						<div class="tp-row__text">
 							<button type="button" class="tp-row__title" on:click={() => openTask(todo)}>{todo.title}</button>
 							{#if due || mark || project || todo.estimatedMinutes}
@@ -185,4 +196,8 @@
 
 {#if dialogTodo || creating}
 	<PlannerTaskDialog todo={dialogTodo} dueDate={creating ? newDueDate : undefined} onclose={closeDialog} />
+{/if}
+
+{#if openCard}
+	<ProjectCardEditor channelId={openCard.channelId} taskId={openCard.taskId} onsaved={cardSaved} onclose={() => (openCard = null)} />
 {/if}

@@ -4,7 +4,7 @@
 	import { switchChannel } from '$lib/channelStore';
     import { currentUser } from '$lib/presenceIdentity';
 	import SharedProjectBoard from './business/SharedProjectBoard.svelte';
-	import ProjectSchedule from './business/ProjectSchedule.svelte';
+	import ProjectCalendar from './business/ProjectCalendar.svelte';
 	import ProjectBriefing from './business/ProjectBriefing.svelte';
 	import ProjectDecisions from './business/ProjectDecisions.svelte';
 	import ProjectReviews from './business/ProjectReviews.svelte';
@@ -36,7 +36,7 @@
 	} = $props();
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
-	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'automations' | 'calendar' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
 	let searchTrigger = $state<HTMLButtonElement>();
 	async function closeSearch() {
 		searchRoom = null;
@@ -167,8 +167,8 @@
 			<div class="project-nav-row">
 				<nav class="project-tabs" aria-label={$_('pw.views')}>
 					{@render viewTab('plan', $_('project_detail.tab_board'))}
+					{@render viewTab('calendar', $_('project_calendar.heading'))}
 					{@render viewTab('briefing', $_('pflow.catch_up'))}
-					{@render viewTab('schedule', $_('project_schedule.heading'))}
 					{#if selected.type === 'lore'}{@render viewTab('files', $_('places.files'))}{/if}
 					{#if discussionAvailable}<button type="button" class:active={discussionActive} aria-current={discussionActive ? 'page' : undefined} onclick={() => onDiscussionChange(true)}>{$_('pw.discussion')}</button>{/if}
 					<span class="project-tabs__rule" aria-hidden="true"></span>
@@ -203,7 +203,7 @@
 				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} onOpenCard={openCard} />
+				{:else if tab === 'calendar'}<ProjectCalendar channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
 				{:else if tab === 'forum'}<ForumChannel channelId={selected.id} draftSurface="project" />

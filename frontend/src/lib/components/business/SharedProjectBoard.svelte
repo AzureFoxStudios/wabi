@@ -5,7 +5,8 @@
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
-	import type { KanbanColumn, Todo, TodoStatus } from '$lib/business/types';
+	import { projectColumns } from '$lib/business/projectColumns';
+	import type { Todo, TodoStatus } from '$lib/business/types';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { cardFace } from '$lib/business/cardFace';
 	import { ensurePlannerDirectory, plannerUserById } from '$lib/business/plannerUsers';
@@ -30,13 +31,7 @@
 	export let openTaskId: string | null = null;
 	export let onOpened: () => void = () => {};
 
-	const columns: KanbanColumn[] = [
-		{ id: 'ideas', label: $_('insights.status_ideas'), color: '#8b5cf6', visible: true },
-		{ id: 'todo', label: $_('project_schedule.to_do'), color: '#3b82f6', visible: true },
-		{ id: 'in_progress', label: $_('project_detail.figure_in_progress'), color: '#f59e0b', visible: true },
-		{ id: 'done', label: $_('login.wizard.step_done'), color: '#10b981', visible: true },
-		{ id: 'scrapped', label: $_('project_schedule.set_aside'), color: '#6b7280', visible: true }
-	];
+	const columns = projectColumns();
 	let tasks: ProjectCard[] = [];
 	let members: ProjectMember[] = [];
 	let loading = true;
