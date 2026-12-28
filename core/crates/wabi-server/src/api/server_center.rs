@@ -960,6 +960,24 @@ pub(crate) async fn forget_announcement_ai(state: &AppState, bot: u64, channel_i
     Ok(())
 }
 
+/// Let one AI post in this Announcement channel, with the key it has now: what
+/// `put_announcement_ais` does for a pick in the settings of the channel. The caller has
+/// made sure that it is one of the server's own. Call it under the membership writer.
+pub(crate) async fn pick_announcement_ai(state: &AppState, bot: u64, channel_id: &str) -> anyhow::Result<()> {
+    let key = state.bot_registry.fingerprint(bot).await.ok_or_else(|| anyhow::anyhow!("this AI is switched off"))?;
+    let mut guard = state.server_center.write().await;
+    let before = guard.data.announcement_ais.get(channel_id).cloned().unwrap_or_default();
+    let mut next: Vec<_> = before.iter().filter(|ai| ai.bot_user_id != bot).cloned().collect();
+    next.push(AnnouncementAi { bot_user_id: bot, key });
+    anyhow::ensure!(next.len() <= MAX_ANNOUNCEMENT_AIS, "too many AIs post in this channel");
+    set_announcement_ais(&mut guard.data, channel_id, next);
+    if let Err(error) = guard.persist() {
+        set_announcement_ais(&mut guard.data, channel_id, before);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// The lists of channels that were deleted. One that stays lets nobody post: its channel
 /// is gone. So a failed save is only noted.
 pub(crate) async fn forget_announcement_channels(state: &AppState, channel_ids: &[String]) {
@@ -1088,12 +1106,12 @@ async fn put_announcement_ais(
 
 const AI_SPACES_UNREADABLE: &str = "Room AI settings cannot be read; the owner can reset them";
 
-/// The bots among a room's members, by id and name. Members already see which
-/// accounts are bots. Reads the bot registry: hold no bot credential.
+/// The bots among a room's members, by id and name, without those that are switched
+/// off: they read and write nothing. Members already see which accounts are bots.
 async fn room_bots(state: &AppState, channel_id: &str) -> anyhow::Result<Vec<(u64, String)>> {
-    let mut bots = Vec::new();
+    let (mut bots, off) = (Vec::new(), state.bot_registry.switched_off_now());
     for member in state.wdb.list_channel_members(channel_id).await? {
-        if state.bot_registry.is_bot(member.user_id).await {
+        if state.bot_registry.is_bot(member.user_id).await && !off.contains(&member.user_id) {
             let name = state.wdb.get_user(member.user_id).await?.map(|user| user.username).unwrap_or_default();
             bots.push((member.user_id, name));
         }

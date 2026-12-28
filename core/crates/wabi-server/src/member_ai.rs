@@ -168,8 +168,8 @@ pub struct MemberAi {
     pub keeper: u64,
     pub retired: bool,
     pub wake: Wake,
-    paused_by_keeper: bool,
-    paused_by_owner: bool,
+    pub(crate) paused_by_keeper: bool,
+    pub(crate) paused_by_owner: bool,
 }
 
 /// It cannot be told whose AI this is.

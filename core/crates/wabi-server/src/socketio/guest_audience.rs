@@ -246,7 +246,12 @@ async fn names_of(app: &AppState, people: HashSet<i64>) -> Option<Value> {
     let mut named = Vec::new();
     for id in people {
         if let Ok(Some(user)) = app.wdb.get_user(id as u64).await {
-            named.push(json!({ "dbUserId": id, "username": user.username }));
+            let mut name = json!({ "dbUserId": id, "username": user.username });
+            // Its old posts say that a bot wrote them, also when it is in no room any more.
+            if app.is_bot_user(id as u64).await {
+                name["isBot"] = json!(true);
+            }
+            named.push(name);
         }
     }
     (!named.is_empty()).then(|| json!({ "people": named }))

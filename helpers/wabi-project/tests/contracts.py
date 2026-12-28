@@ -552,6 +552,7 @@ class WholeServerTests(unittest.TestCase):
   wabi=Wabi();m,mock=self.connector(wabi);row=lambda r:{'roomId':r['id'],'name':r['name'],'kind':r['kind']}
   self.assertEqual(m.call('list_rooms',{'limit':3}),{'botName':'helper','serverUrl':mock.url,'defaultRoomId':'project_one','items':[row(r) for r in ROOMS[:3]],'total':4,'nextOffset':3,'contentTrust':TRUST})
   self.assertEqual(m.call('list_rooms',{'offset':3})['items'],[row(ROOMS[3])]);self.assertEqual(used(mock),['GET /bot/rooms']*2);self.assertEqual(m.call('list_rooms',{'roomId':'project_one'}),'Unsupported argument: roomId')
+  wabi.rooms[1]['readOnly']=True;self.assertEqual([r.get('readOnly') for r in m.call('list_rooms')['items']],[None,True,None,None])
   wabi.rooms.pop(0);self.assertIsNone(m.call('list_rooms')['defaultRoomId']);m,_=self.connector(channel=None);self.assertIsNone(m.call('list_rooms')['defaultRoomId'])
  def test_72_every_tool_works_in_the_room_it_names_or_the_default_room(self):
   m,mock=self.connector()

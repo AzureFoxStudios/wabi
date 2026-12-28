@@ -242,9 +242,15 @@ fn account_handle(raw: &str) -> Result<String> {
 /// name while the owner's rule against that is on. In the words people know from
 /// registration.
 pub(super) async fn refuse_taken_names(state: &AppState, names: &[(&str, &str)]) -> Result<()> {
+    refuse_taken_names_but(state, None, names).await
+}
+
+/// The same for a new name of an account there is: its own names are free to it.
+pub(super) async fn refuse_taken_names_but(state: &AppState, renamed: Option<u64>, names: &[(&str, &str)]) -> Result<()> {
     state.sync_name_rule().await;
     let rule = state.wdb.name_rule();
-    let accounts = state.wdb.list_users().await?;
+    let mut accounts = state.wdb.list_users().await?;
+    accounts.retain(|user| Some(user.user_id) != renamed);
     for (name, field) in names {
         use wabidb::projections::users::Clash;
         let clashes: Vec<Clash> = accounts

@@ -42,6 +42,7 @@ const OPEN: &[&str] = &["require_participation(", "require_participation_but_rul
 
 /// (file relative to src, enclosing fn, class, reason). One row per call.
 const TABLE: &[(&str, &str, Class, &str)] = &[
+    ("api/admin.rs", "bot_can_work_in", KindNeverAnnouncement, "a Project request; it only counts what waits"),
     ("api/admin.rs", "request_can_be_claimed", KindNeverAnnouncement, "a Project request; it only counts what waits"),
     ("api/ai_gallery.rs", "call", CheckedAfter, "the member's half; anything but a Gallery is refused right after, and the bot's own upload meets require_contribution"),
     ("api/ai_tools.rs", "member_may_write", CheckedAfter, "the member's half; the bot's own request then meets require_contribution or a Project kind"),
@@ -269,7 +270,7 @@ fn checked_after_means_checked() {
 }
 
 /// The list of AIs that post announcements opens their own chat post and its pictures.
-/// A third place that asks it is a decision for the owner.
+/// A third place that opens something is a decision for the owner. `rights_in` only shows it.
 #[test]
 fn only_a_chat_post_and_its_pictures_ask_for_picked_ais() {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
@@ -294,5 +295,5 @@ fn only_a_chat_post_and_its_pictures_ask_for_picked_ais() {
         }
     }
     asked.sort();
-    assert_eq!(asked, ["authorize_bot_post", "require_bot_poster", "require_upload_room"]);
+    assert_eq!(asked, ["authorize_bot_post", "require_bot_poster", "require_upload_room", "rights_in"]);
 }

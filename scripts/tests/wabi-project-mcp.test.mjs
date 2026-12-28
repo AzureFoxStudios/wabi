@@ -213,6 +213,8 @@ test('whole server: list_rooms gives the open rooms, the default room and the na
  assert.deepEqual((await call('list_rooms', { offset: 3 })).items, [{ roomId: 'room_ideas', name: 'Ideas', kind: 'forum' }]);
  assert.deepEqual(used(), ['GET /bot/rooms', 'GET /bot/rooms']);
  await assert.rejects(call('list_rooms', { roomId: 'project_one' }), { message: 'Unsupported argument: roomId' });
+ // Where the owner lets the bot only read, the AI is told before it tries to write.
+ state.rooms[3] = { ...state.rooms[3], readOnly: true }; assert.deepEqual((await call('list_rooms', { offset: 3 })).items, [{ roomId: 'room_ideas', name: 'Ideas', kind: 'forum', readOnly: true }]);
  // A default room that is closed now is not offered.
  state.rooms.shift(); assert.equal((await call('list_rooms')).defaultRoomId, null);
  assert.equal((await wabi({ raw: noRoom }).call('list_rooms')).defaultRoomId, null);

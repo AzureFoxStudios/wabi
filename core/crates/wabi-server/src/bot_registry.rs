@@ -254,6 +254,12 @@ impl BotRegistry {
         self.inner.read().await.bots.values().filter(|bot| !bot.enabled).map(|bot| bot.bot_user_id).collect()
     }
 
+    /// The same as each bot was after its last change. Never waits, as `is_bot`.
+    pub(crate) fn switched_off_now(&self) -> HashSet<u64> {
+        let on = self.keys_made();
+        self.ids().into_iter().filter(|bot| !on.contains_key(bot)).collect()
+    }
+
     /// Whether this bot has still the key it was made with. Waits for the registry, as
     /// `switched_off`.
     pub(crate) async fn first_key(&self, bot_user_id: u64) -> Option<String> {

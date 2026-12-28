@@ -231,9 +231,15 @@ async fn the_owner_alone_counts_waiting_work_and_sees_totals_only() {
     let (_, waiting) = count().await;
     assert_eq!((&waiting["queued"], &waiting["cannotStart"], &waiting["running"]), (&json!(0), &json!(2), &json!(1)), "{waiting}");
 
+    // Nor one that the owner lets only read there.
+    state.wdb.add_channel_member(&projects[1], bot_b, MemberRole::Member).await.unwrap();
+    assert_eq!(count().await.1["queued"], 1);
+    state.wdb.mute_user(&projects[1], owner, bot_b, i64::MAX).await.unwrap();
+    assert_eq!(count().await.1["queued"], 0);
+    state.wdb.unmute_user(&projects[1], owner, bot_b).await.unwrap();
+
     // Nor can a request for a computer that was removed, or one whose member left.
     let other = state.wdb.create_user("leaver", None, "hash").await.unwrap();
-    state.wdb.add_channel_member(&projects[1], bot_b, MemberRole::Member).await.unwrap();
     state.wdb.add_channel_member(&projects[1], other, MemberRole::Member).await.unwrap();
     let computer = uuid::Uuid::new_v4().to_string();
     let (status, reply) = request(&app, Method::POST, &format!("/projects/{}/workers", projects[1]), &key_b,

@@ -77,6 +77,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/may-answer", axum::routing::get(handle_may_answer))
         .merge(super::bot_sponsors::routes())
         .nest("/member-ai", super::member_ai::routes())
+        .nest("/ais", super::ai_list::routes())
         .with_state(state)
 }
 
@@ -290,6 +291,7 @@ async fn handle_disable(
         .await;
     if result.is_ok() {
         state.bot_policy.record(AuditEvent::new(bot_user_id, "disabled").actor(actor)).await;
+        super::ai_list::tell_gone(&state, bot_user_id).await;
     }
     result
 }
@@ -353,15 +355,16 @@ async fn handle_list_channel_access(
         .await?
         .into_iter()
         .partition(|channel| crate::channel_access::is_conversation(channel.channel_kind));
-    let channels: Vec<serde_json::Value> = ordinary
-        .into_iter()
-        .map(|channel| json!({
+    let mut channels: Vec<serde_json::Value> = Vec::with_capacity(ordinary.len());
+    for channel in ordinary {
+        channels.push(json!({
             "unprompted": unprompted.contains(&channel.channel_id),
+            "rights": super::ai_list::rights_in(&state, query.bot_user_id, &channel).await?,
             "channelId": channel.channel_id,
             "name": channel.name,
             "kind": channel.channel_kind,
-        }))
-        .collect();
+        }));
+    }
     Ok(Json(json!({
         "botUserId": query.bot_user_id,
         "channels": channels,
@@ -391,6 +394,15 @@ async fn rooms_open_to(state: &AppState, bot: i64) -> Result<Vec<(String, String
     Ok(rooms)
 }
 
+/// A room as an AI is told of it: also that it can only read there, so that it does not try.
+async fn own_room(state: &AppState, bot: i64, id: &str, name: &str, kind: &str) -> Result<serde_json::Value> {
+    let mut room = json!({ "id": id, "name": name, "kind": kind });
+    if crate::channel_access::mute_stops_writing(state, id, bot).await? {
+        room["readOnly"] = json!(true);
+    }
+    Ok(room)
+}
+
 /// The rooms an AI connection for the whole server reaches for one member: those
 /// open to its bot that the member can open too. Nothing here is remembered.
 /// Says nothing about the bot's key or a pause; `rooms_shared_with` does.
@@ -402,7 +414,7 @@ pub(super) async fn rooms_shared_by(state: &AppState, bot: i64, member: i64) -> 
     let mut shared = Vec::new();
     for (id, name, kind) in rooms {
         match crate::channel_access::require_access(state, member, &id).await {
-            Ok(_) => shared.push(json!({ "id": id, "name": name, "kind": kind })),
+            Ok(_) => shared.push(own_room(state, bot, &id, &name, &kind).await?),
             Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
             Err(error) => return Err(error),
         }
@@ -429,9 +441,10 @@ async fn handle_list_own_rooms(
         return Err(AppError::Forbidden("Only bot accounts can use /api/bot/rooms".into()));
     }
     let _membership = state.membership_gate.read().await;
-    let rooms: Vec<_> = rooms_open_to(&state, auth.user_id).await?.into_iter()
-        .map(|(id, name, kind)| json!({ "id": id, "name": name, "kind": kind }))
-        .collect();
+    let mut rooms = Vec::new();
+    for (id, name, kind) in rooms_open_to(&state, auth.user_id).await? {
+        rooms.push(own_room(&state, auth.user_id, &id, &name, &kind).await?);
+    }
     // Last, so a key the owner replaced meanwhile gets no list, and a rotation
     // waits for none of the room decisions above.
     let _current = auth.admit_current(&state).await?;
@@ -468,6 +481,29 @@ pub(super) async fn take_out(state: &Arc<AppState>, bot: u64, channel_id: &str) 
     Ok(member)
 }
 
+/// The community room with this id, for a change of what a bot may do in it.
+pub(super) async fn community_room(state: &AppState, channel_id: &str) -> Result<wabidb::domain::Channel> {
+    let refused = || AppError::BadRequest("Bots cannot be granted DMs or groups; their members decide who joins".into());
+    match state.wdb.get_channel(channel_id).await? {
+        Some(channel) if crate::channel_access::is_conversation(channel.channel_kind) => Err(refused()),
+        Some(channel) => Ok(channel),
+        // DM ids are deterministic: a missing one answers like an existing
+        // DM, so bot settings cannot tell the owner who has a DM with whom.
+        None if channel_id.starts_with("dm-") => Err(refused()),
+        None => Err(AppError::NotFound("Channel not found".into())),
+    }
+}
+
+/// Why the owner cannot let this bot into this room, or give it more there.
+pub(super) async fn refuse_new_grant(state: &AppState, bot: u64, channel: &wabidb::domain::Channel) -> Result<()> {
+    refuse_human_space(state, channel).await?;
+    match state.member_ais.of(bot) {
+        Ok(Some(ai)) if ai.retired => Err(AppError::Conflict("This AI was retired; approve a new request instead".into())),
+        Ok(_) => Ok(()),
+        Err(_) => Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
+    }
+}
+
 async fn set_bot_channel_access(
     state: Arc<AppState>,
     auth: AuthUser,
@@ -489,35 +525,25 @@ async fn set_bot_channel_access(
     if !state.bot_registry.is_bot(req.bot_user_id).await {
         return Err(AppError::NotFound("Bot not found".into()));
     }
-    let conversation_refused = || AppError::BadRequest("Bots cannot be granted DMs or groups; their members decide who joins".into());
-    let channel = match state.wdb.get_channel(&req.channel_id).await? {
-        Some(channel) => channel,
-        // DM ids are deterministic: a missing one answers like an existing
-        // DM, so bot settings cannot tell the owner who has a DM with whom.
-        None if req.channel_id.starts_with("dm-") => return Err(conversation_refused()),
-        None => return Err(AppError::NotFound(if projects_only { "Project channel not found" } else { "Channel not found" }.into())),
-    };
     // Checked before the Project kind, so both routes refuse a DM alike.
-    if crate::channel_access::is_conversation(channel.channel_kind) {
-        return Err(conversation_refused());
-    }
+    let channel = community_room(&state, &req.channel_id).await?;
     if projects_only && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
         return Err(AppError::BadRequest("Bot project access requires a Planning or Project channel".into()));
     }
     // Placing an AI account in a human space would promise access it does not
     // get. Taking one out always works.
     if req.allow {
-        refuse_human_space(&state, &channel).await?;
-        match state.member_ais.of(req.bot_user_id) {
-            Ok(Some(ai)) if ai.retired => return Err(AppError::Conflict("This AI was retired; approve a new request instead".into())),
-            Ok(_) => {}
-            Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
-        }
+        refuse_new_grant(&state, req.bot_user_id, &channel).await?;
     }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
-        state.wdb.add_channel_member(&req.channel_id, req.bot_user_id, wabidb::domain::MemberRole::Member).await?;
-        crate::socketio::announce_new_shared_members(&state, &req.channel_id, req.bot_user_id as i64);
+        // As this route has always let a bot in, whatever held for it there before. It
+        // does not pick who posts announcements.
+        let rights = match channel.channel_kind {
+            wabidb::domain::ChannelKind::Announcement => super::ai_list::Rights::Read,
+            _ => super::ai_list::Rights::Answer,
+        };
+        super::ai_list::give(&state, actor, req.bot_user_id, &channel, rights).await?;
     } else if !req.allow {
         take_out(&state, req.bot_user_id, &req.channel_id).await?;
     }

@@ -2522,3 +2522,222 @@ async fn only_the_members_own_ais_and_screen_see_their_computer() {
     assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("Only the bridge"));
     assert!(!r.w.rpc(&id, &access, "tools/list", json!({})).await.1.to_string().contains("sync_computer"));
 }
+
+// ── The owner's table of AIs ────────────────────────────────────────────────
+
+impl World {
+    async fn rights(&self, bot: u64, room: &str, rights: &str) {
+        let (status, answer) = self.proven(Method::POST, "/api/bot/ais/rights", json!({"botUserId": bot, "channelId": room, "rights": rights})).await;
+        assert_eq!((status, &answer["rights"]), (StatusCode::OK, &json!(rights)), "{answer}");
+    }
+    async fn ais(&self) -> Vec<Value> {
+        let (status, answer) = self.json(Method::GET, "/api/bot/ais", &token(&self.state, self.owner, false, false), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        answer["ais"].as_array().unwrap().clone()
+    }
+    async fn disconnect(&self, bot: u64) -> (StatusCode, Value) {
+        self.json(Method::POST, "/api/bot/ais/disconnect", &token(&self.state, self.owner, false, false), json!({"botUserId": bot})).await
+    }
+}
+
+/// Goes through the list of tools itself, so that one added later is asked too.
+#[tokio::test]
+async fn an_ai_that_may_only_read_reads_all_of_it_and_writes_nothing() {
+    let r = rooms().await;
+    let calls = r.covered().await;
+    let listed = r.w.rpc(&r.id, &r.access, "tools/list", json!({})).await.1;
+    let only_reads = |name: &str| listed["result"]["tools"].as_array().unwrap().iter()
+        .find(|tool| tool["name"] == name).unwrap()["annotations"]["readOnlyHint"] == true;
+    let all = [&r.w.project, &r.chat, &r.forum];
+    for room in all {
+        r.w.rights(r.bot, room, "read").await;
+    }
+    for room in r.tool("list_rooms", json!({})).await["items"].as_array().unwrap() {
+        assert_eq!(room["readOnly"], true, "{room}");
+    }
+    let (mut read, mut stopped) = (0, 0);
+    for (name, args) in &calls {
+        if *name == "may_i_answer" {
+            let answer = r.tool(name, args.clone()).await;
+            assert_eq!((&answer["allowed"], &answer["reason"]), (&json!(false), &json!(wabi_server::channel_access::READ_ONLY_TEXT)));
+        } else if only_reads(name) {
+            r.tool(name, args.clone()).await;
+            read += 1;
+        } else {
+            let said = r.refused(name, args).await;
+            assert!(said.ends_with(wabi_server::channel_access::READ_ONLY_TEXT), "{name}: {said}");
+            stopped += 1;
+        }
+    }
+    assert!(read >= 8 && stopped >= 8, "{read} read, {stopped} stopped");
+    // The table says so, and the member who uses the AI is stopped nowhere.
+    let row = r.w.ais().await.remove(0);
+    assert_eq!((&row["rooms"], &row["readOnlyRooms"]), (&json!(3), &json!(3)), "{row}");
+    assert!(wabi_server::channel_access::require_participation(&r.w.state, r.w.member as i64, &r.chat).await.is_ok());
+    // One room opened again, and only that one.
+    r.w.rights(r.bot, &r.chat, "answer").await;
+    let called = r.w.say(&r.chat, r.w.member, "@codex and for lunch?").await;
+    r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": called, "text": "Bread"})).await;
+    let (name, args) = calls.iter().find(|(name, _)| *name == "create_thread").unwrap();
+    assert!(r.refused(name, args).await.ends_with(wabi_server::channel_access::READ_ONLY_TEXT));
+    let rooms = r.tool("list_rooms", json!({})).await;
+    let open: Vec<_> = rooms["items"].as_array().unwrap().iter().filter(|room| room["readOnly"].is_null()).map(|room| room["roomId"].clone()).collect();
+    assert_eq!(open, [json!(r.chat)]);
+}
+
+/// The table of AIs and the settings of an announcement channel show and change one pick.
+#[tokio::test]
+async fn the_table_and_the_channel_agree_on_who_posts_announcements() {
+    let n = news().await;
+    let owner = token(&n.r.w.state, n.r.w.owner, false, false);
+    let shown = async || {
+        let rooms = n.r.w.json(Method::GET, &format!("/api/bot/channel-access?botUserId={}", n.r.bot), &owner, Value::Null).await.1;
+        let picked = n.r.w.json(Method::GET, &format!("/api/server-center/announcement-ais/{}", n.room), &owner, Value::Null).await.1;
+        let room = rooms["channels"].as_array().unwrap().iter().find(|room| room["channelId"] == n.room).map(|room| room["rights"].clone());
+        (room, picked["ais"][0]["allowed"].clone())
+    };
+    assert_eq!(shown().await, (Some(json!("read")), json!(false)));
+    n.pick(json!({"add": [n.r.bot]})).await;
+    assert_eq!(shown().await, (Some(json!("answer")), json!(true)));
+    let late = n.ready("late.png").await;
+    n.r.w.rights(n.r.bot, &n.room, "read").await;
+    assert_eq!(shown().await, (Some(json!("read")), json!(false)));
+    assert!(n.refused("post_in_chat", n.post("Too late", &[&late])).await.contains(STAFF_ONLY));
+    n.r.w.rights(n.r.bot, &n.room, "answer").await;
+    assert_eq!(shown().await, (Some(json!("answer")), json!(true)));
+    n.tool("post_in_chat", n.post("Picked again", &[&late])).await;
+    assert_eq!(n.seen_by_member().await.len(), 1);
+    // Out and in again does not bring the pick back, and there is no step above it.
+    n.r.w.rights(n.r.bot, &n.room, "none").await;
+    n.r.w.room_access(n.r.bot, &n.room, true).await;
+    assert_eq!(shown().await, (Some(json!("read")), json!(false)));
+    let more = json!({"botUserId": n.r.bot, "channelId": n.room, "rights": "unasked"});
+    assert_eq!(n.r.w.proven(Method::POST, "/api/bot/ais/rights", more).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_table_says_which_ais_there_are_and_whose() {
+    let w = world().await;
+    assert!(w.ais().await.is_empty());
+    let project = w.connection().await;
+    let (server, bot) = w.server_connection_of("claude").await;
+    let rows = w.ais().await;
+    let of = |kind: &str| rows.iter().find(|row| row["kind"] == kind).unwrap().clone();
+    assert_eq!(rows.len(), 2);
+    let (one, all) = (of("project"), of("server"));
+    assert_eq!((&one["name"], &one["project"]["name"], &one["rooms"]), (&json!("codex-garden-club"), &json!("Garden club"), &json!(1)));
+    assert_eq!((&one["connections"][0]["id"], &all["connections"][0]["id"]), (&json!(project), &json!(server)));
+    // Made, and nobody has used the invite yet.
+    assert_eq!((&all["name"], &all["people"], &all["lastUsedAt"], &all["rooms"]), (&json!("claude"), &json!([]), &Value::Null, &json!(0)));
+    let (_, tokens) = w.sign_in(&server).await;
+    let row = w.ais().await.into_iter().find(|row| row["botUserId"] == bot).unwrap();
+    assert_eq!((&row["people"][0]["name"], &row["people"][0]["app"]), (&json!("member"), &json!("Codex")));
+    assert!(chrono::Utc::now().timestamp() - row["lastUsedAt"].as_i64().unwrap() < 30, "{row}");
+    assert!(!row.to_string().contains(tokens["refresh_token"].as_str().unwrap()));
+    // For the owner alone.
+    for (path, body) in [("", Value::Null), ("/rights", json!({"botUserId": bot, "channelId": w.project, "rights": "read"})), ("/name", json!({"botUserId": bot, "name": "Mine"})), ("/disconnect", json!({"botUserId": bot}))] {
+        let method = if path.is_empty() { Method::GET } else { Method::POST };
+        assert_eq!(w.json(method, &format!("/api/bot/ais{path}"), &token(&w.state, w.member, false, false), body).await.0, StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(w.ais().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_disconnected_ai_is_gone_and_comes_back_under_its_name_with_nothing_it_had() {
+    let r = rooms().await;
+    let post = r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await;
+    r.w.rights(r.bot, &r.chat, "unasked").await;
+    r.w.rights(r.bot, &r.forum, "read").await;
+    let (status, answer) = r.w.disconnect(r.bot).await;
+    assert_eq!((status, &answer["roomsLeft"]), (StatusCode::OK, &json!(3)), "{answer}");
+    assert_ne!(r.w.rpc(&r.id, &r.access, "ping", json!({})).await.0, StatusCode::OK);
+    assert!(r.w.ais().await.is_empty());
+    for room in [&r.w.project, &r.chat, &r.forum] {
+        assert!(!is_in(&r.w, room, r.bot).await);
+    }
+    // What it wrote stays, with its name.
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let kept = r.w.json(Method::GET, &format!("/api/messages/{}", r.chat), &owner, Value::Null).await.1.to_string();
+    assert!(kept.contains("Soup") && kept.contains("\"codex\"") && kept.contains(post["messageId"].as_str().unwrap_or("Soup")), "{kept}");
+    // Twice is no harm, and says that there is nothing left to end.
+    assert_eq!(r.w.disconnect(r.bot).await.0, StatusCode::OK);
+
+    // The same app again: the name, the account, and nothing else.
+    let (id, bot) = r.w.server_connection().await;
+    assert_ne!(id, r.id);
+    assert_eq!(bot, r.bot);
+    let row = r.w.ais().await.remove(0);
+    assert_eq!((&row["name"], &row["rooms"], &row["people"]), (&json!("codex"), &json!(0), &json!([])));
+    assert_ne!(r.w.rpc(&r.id, &r.access, "ping", json!({})).await.0, StatusCode::OK, "the old address stays closed");
+    let (_, tokens) = r.w.sign_in(&id).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    assert!(r.w.listed(&id, access).await.is_empty());
+    // Let in again it starts as every AI does, and not with what it had.
+    for room in [&r.chat, &r.forum] {
+        r.w.room_access(bot, room, true).await;
+    }
+    r.w.tool(&id, access, "create_thread", json!({"roomId": r.forum, "title": "Back", "body": "Hello"})).await;
+    assert!(!r.w.state.bot_policy.allows_unprompted(bot, &r.chat).await);
+}
+
+/// The name of an AI that is gone goes only to the owner's next AI, never to one that a
+/// member keeps or pays for, and never past a ban.
+#[tokio::test]
+async fn only_an_ai_of_the_owners_own_comes_back() {
+    for case in ["paid", "banned", "member's", "on"] {
+        let w = world().await;
+        let (id, bot) = w.server_connection().await;
+        let owner = token(&w.state, w.owner, false, false);
+        match case {
+            "paid" => assert_eq!(w.json(Method::POST, "/api/bot/sponsor", &owner, json!({"botUserId": bot, "sponsorUserId": w.member})).await.0, StatusCode::OK),
+            "banned" => w.state.get_blacklist().await.unwrap().add_user(bot as i64, "test", None).await.unwrap(),
+            "member's" => {
+                let line = json!({"requests": [{"requestId": "r1", "memberUserId": w.member, "username": "codex", "note": "", "status": "retired", "createdAt": 1, "decidedAt": 1, "decidedBy": w.owner, "botUserId": bot, "retiredAt": 1}]});
+                std::fs::write(Path::new(&w.state.config.data_dir).join("bot_requests.json"), line.to_string()).unwrap();
+            }
+            _ => {}
+        }
+        if case == "on" {
+            w.state.ai_connections.remove(&id).await.unwrap();
+        } else {
+            w.state.bot_registry.disable(bot).await.unwrap();
+        }
+        let (_, next) = w.server_connection().await;
+        assert_ne!(next, bot, "{case}");
+        assert_eq!(w.state.wdb.get_user(next).await.unwrap().unwrap().username, "codex-2", "{case}");
+        assert_eq!(w.state.bot_registry.is_bot(bot).await, true);
+    }
+}
+
+#[tokio::test]
+async fn the_owner_renames_an_ai_and_people_call_it_by_both_names() {
+    let r = rooms().await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let name = |bot: u64, name: &str| r.w.json(Method::POST, "/api/bot/ais/name", &owner, json!({"botUserId": bot, "name": name}));
+    let (status, answer) = name(r.bot, " @Cook ").await;
+    assert_eq!((status, &answer["name"]), (StatusCode::OK, &json!("Cook")), "{answer}");
+    for call in ["@cook what is for lunch?", "@codex and for tea?"] {
+        let called = r.w.say(&r.chat, r.w.member, call).await;
+        r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": called, "text": "Bread"})).await;
+    }
+    let row = r.w.ais().await.remove(0);
+    assert_eq!((&row["name"], &row["firstName"]), (&json!("Cook"), &json!("codex")));
+    // Only the case: its own name is free to it.
+    assert_eq!(name(r.bot, "COOK").await.0, StatusCode::OK);
+    for taken in ["member", "hermes-bot", "", "@"] {
+        assert!(name(r.bot, taken).await.0.is_client_error(), "{taken}");
+    }
+    assert!(name(r.w.member, "Somebody").await.0.is_client_error(), "a person is not renamed here");
+    // The name of a disconnected AI is kept for that one, and the answer says how to get it.
+    let (_, claude) = r.w.server_connection_of("claude").await;
+    assert_eq!(r.w.disconnect(claude).await.0, StatusCode::OK);
+    let (status, answer) = name(r.bot, "claude").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(answer["error"].as_str().unwrap().contains("connect it again with that name"), "{answer}");
+    assert_eq!(name(claude, "Clara").await.0, StatusCode::CONFLICT, "one that is gone keeps its name");
+    // Its old app comes back to the renamed account, and takes the old name again.
+    assert_eq!(r.w.disconnect(r.bot).await.0, StatusCode::OK);
+    let (_, again) = r.w.server_connection().await;
+    assert_eq!(again, r.bot);
+    assert_eq!(r.w.state.wdb.get_user(again).await.unwrap().unwrap().username, "codex");
+}

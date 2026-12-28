@@ -260,7 +260,13 @@ impl Connector {
         Ok((
             json!(found["bot"]["username"].as_str()),
             rooms
-                .map(|r| json!({"roomId":r["id"],"name":r["name"].as_str().map(|n|excerpt(n,0,200)),"kind":r["kind"]}))
+                .map(|r| {
+                    let mut room = json!({"roomId":r["id"],"name":r["name"].as_str().map(|n|excerpt(n,0,200)),"kind":r["kind"]});
+                    if r["readOnly"] == true {
+                        room["readOnly"] = json!(true);
+                    }
+                    room
+                })
                 .collect(),
         ))
     }
