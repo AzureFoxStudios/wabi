@@ -1129,10 +1129,11 @@ async fn report_needs(state: &AppState, report: &crate::api::server_center::Held
     }
     let files = match &report.files {
         Some(files) => files.clone(),
-        // From before the files were noted with a report.
-        None => match names_in_message(state, &report.channel_id, &report.message_id).await {
-            Ok(files) => files,
-            Err(_) => return vec![true; names.len()],
+        // From before the files were noted with a report. A deleted message no
+        // longer says which files it had, so nothing goes until the report is closed.
+        None => match (state.wdb.get_message_typed(&report.message_id).await, names_in_message(state, &report.channel_id, &report.message_id).await) {
+            (Ok(message), Ok(files)) if !message.as_ref().is_some_and(|message| message.is_deleted) => files,
+            _ => return vec![true; names.len()],
         },
     };
     names.iter().map(|name| report.snapshot.contains(name) || files.contains(name)).collect()

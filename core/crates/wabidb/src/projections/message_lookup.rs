@@ -97,8 +97,9 @@ pub(crate) mod tests {
         assert_eq!(get(&state, "msg_a").unwrap(), Some(row.clone()));
         row.is_deleted = true;
         apply(&state, "message_deleted", &row, 3);
-        assert_eq!(get(&state, "msg_a").unwrap(), Some(row));
-        assert!(MessagesProjection::compact(&state) >= 4);
+        row.erase_content();
+        assert_eq!(get(&state, "msg_a").unwrap(), Some(row), "a deleted message keeps no content");
+        assert_eq!(MessagesProjection::compact(&state), 2);
         let rows = |table| state.read_model().read(|conn| read_model::count(conn, table)).unwrap();
         assert_eq!(rows(Table::Messages), 0);
         assert_eq!(rows(Table::MessageVersions), 0);
