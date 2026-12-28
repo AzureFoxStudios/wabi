@@ -89,7 +89,9 @@
 			const data = await request('/community-roles', { method: 'PUT', body: JSON.stringify({
 				expectedRevision: revision,
 				roles: roles.map(role => ({ ...role, name: role.name.trim(), description: role.description.trim() })),
-				...(channelRoles ? { channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([channel, role]) => role && currentRoomIds.has(channel))) } : {})
+				// Every entry goes back, also for a room this app does not list yet: one that is left
+				// out opens to everybody. The server drops the ones of deleted rooms.
+				...(channelRoles ? { channelRoles: Object.fromEntries(Object.entries(channelRoles).filter(([, role]) => role)) } : {})
 			}) }, server);
 			if (server !== $activeServerUrl) return;
 			revision = data.revision;

@@ -414,7 +414,7 @@ function ensureHost(): void {
 			hostElement = target;
 			relocate();
 			watchLayers();
-			mount(Toast, { target, props: { queue: toasts }, renderer: undefined });
+			mount(Toast, { target, props: { queue: toasts } });
 		})
 		.catch((error) => {
 			host = null;

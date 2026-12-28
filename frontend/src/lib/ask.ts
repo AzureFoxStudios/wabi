@@ -61,7 +61,7 @@ const defaultMount: AskMount = async (props) => {
 		import('./components/AskDialog.svelte')
 	]);
 	// The dialog portals itself; the host only anchors the instance.
-	const instance = mount(AskDialog, { target: document.createElement('div'), props, renderer: undefined });
+	const instance = mount(AskDialog, { target: document.createElement('div'), props });
 	return { destroy: () => void unmount(instance) };
 };
 

@@ -87,7 +87,7 @@ const defaultMount: ConfirmMount = async (props) => {
 	// BaseModal portals the dialog to <body> (or the fullscreen element); the host only anchors
 	// the component instance and never enters the document.
 	const host = document.createElement('div');
-	const instance = mount(ConfirmDialog, { target: host, props, renderer: undefined });
+	const instance = mount(ConfirmDialog, { target: host, props });
 	return {
 		destroy() {
 			void unmount(instance);
