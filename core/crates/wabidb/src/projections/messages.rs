@@ -2190,12 +2190,12 @@ mod tests {
                 })
                 .unwrap();
         }
-        assert_eq!(rows, 3 + 7, "three messages, seven message versions");
+        assert_eq!(rows, 3 + 3, "three messages, one version of each");
         let stored = hash.finalize().to_hex().to_string();
         println!("generation {} rows {stored}", read_model::READ_MODEL_GENERATION);
         assert_eq!(
             (read_model::READ_MODEL_GENERATION, stored.as_str()),
-            (5, "8bd61196391107fb6ace5af422a2520b1d22b618b4a0eeac30280933c9c33dca"),
+            (6, "ce28b191502a68b24311965df688c109f72b1fe8821172d9b01d48ff355ecc28"),
             "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
         );
     }
