@@ -123,7 +123,7 @@ try {
 
 	assert.match((await client.rpc('initialize', { protocolVersion: '2025-06-18' })).result.instructions, /list_rooms first/);
 	const tools = (await client.rpc('tools/list')).result.tools.map((tool) => tool.name);
-	assert.equal(tools.length, 41, tools.join(' '));
+	assert.equal(tools.length, 43, tools.join(' '));
 	for (const name of ['list_rooms', 'list_gallery', 'prepare_gallery_image', 'publish_gallery_image']) assert(tools.includes(name), name);
 	const listed = await client.tool('list_rooms');
 	assert.deepEqual(listed.items.map((item) => item.name), ['Garden club', 'Kitchen table', 'Recipes']);

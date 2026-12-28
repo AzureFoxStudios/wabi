@@ -3,7 +3,7 @@
 //! person's page uses, so the same rooms are open and the same rules hold.
 use super::{
     ai_tools::{body, excerpt, pick, slice},
-    project_briefing, project_decisions, project_reviews, project_search, project_tasks, project_workroom,
+    project_briefing, project_decisions, project_reviews, project_rules, project_search, project_tasks, project_workroom,
 };
 use crate::{
     auth_extractor::AuthUser,
@@ -27,7 +27,7 @@ const ROWS: usize = 15;
 const TEXT: usize = 300;
 
 pub(super) fn handles(name: &str) -> bool {
-    matches!(name, "catch_up" | "next_cards" | "wait_on_card" | "list_decisions" | "suggest_decision" | "list_reviews" | "ask_for_review" | "comment_on_review" | "workroom" | "check_in" | "hand_over" | "answer_handover" | "search")
+    matches!(name, "catch_up" | "next_cards" | "wait_on_card" | "list_decisions" | "suggest_decision" | "list_reviews" | "ask_for_review" | "comment_on_review" | "workroom" | "check_in" | "hand_over" | "answer_handover" | "search" | "list_automations" | "suggest_automation")
 }
 
 pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, channel: &str, name: &str, args: &Value) -> Result<Value> {
@@ -95,6 +95,8 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, channel: &str, nam
             }
             out
         }
+        "list_automations" => slice(in_state(project_rules::list_rules(State(state), bot, here).await?.0, "automations", args), args),
+        "suggest_automation" => project_rules::create_rule(State(state), bot, here, body(automation(args)?)?).await?.0,
         "workroom" => project_workroom::workroom(State(state), bot, here).await?.0,
         "check_in" if args["state"] == "stopped" => project_workroom::check_out(State(state), bot, here).await?.0,
         "check_in" => project_workroom::check_in(State(state), bot, here, body(args.clone())?).await?.0,
@@ -145,6 +147,30 @@ fn review_work(args: &Value) -> Value {
         work["expectedRevision"] = args["expectedRevision"].clone();
     }
     work
+}
+
+/// The tool takes plain texts and numbers; the page sends what they mean.
+fn automation(args: &Value) -> Result<Value> {
+    let when = args["when"].as_str().unwrap_or_default();
+    let mut trigger = json!({"kind": when});
+    match when {
+        "schedule" => {
+            const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+            let days: Option<Vec<usize>> = args["weekdays"].as_str().unwrap_or_default().split(',').map(|day| DAYS.iter().position(|known| *known == day.trim().to_ascii_lowercase())).collect();
+            trigger["weekdays"] = json!(days.ok_or_else(|| AppError::BadRequest("weekdays is a list such as mon,thu".into()))?);
+            trigger["minuteOfDay"] = args["minuteOfDay"].clone();
+            trigger["utcOffsetMinutes"] = args["utcOffsetMinutes"].clone();
+        }
+        "card_finished" => trigger["titleHas"] = json!(args["titleHas"].as_str().unwrap_or_default()),
+        "card_due" => trigger["daysBefore"] = json!(args["daysBefore"].as_u64().unwrap_or(0)),
+        "form" => trigger["questions"] = args["questions"].as_str().unwrap_or_default().lines().map(str::trim).filter(|line| !line.is_empty()).map(|label| json!({"label": label})).collect(),
+        _ => {}
+    }
+    let card = json!({
+        "title": args["cardTitle"], "description": args["cardDescription"].as_str().unwrap_or_default(), "priority": args["priority"].as_str().unwrap_or("medium"),
+        "assigneeUserId": args.get("assigneeUserId"), "dueInDays": args.get("dueInDays"),
+    });
+    Ok(json!({"operationId": args["operationId"], "name": args["name"], "trigger": trigger, "card": card}))
 }
 
 /// A decision in full is one `list_decisions` away.
