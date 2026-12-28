@@ -212,7 +212,7 @@
 			{#if draft.needsDecision}
 				<div class="signal" role="group" aria-labelledby="card-decision" aria-describedby="card-decision-hint">
 					<span class="w-dot w-dot--accent" aria-hidden="true"></span>
-					<p class="signal__name"><span id="card-decision">{$_('spb.card_decision')}</span> <small id="card-decision-hint">{$_('spb.waiting_decision')}</small></p>
+					<p class="signal__name"><span id="card-decision">{$_('spb.card_decision')}</span> <small class="sr-only" id="card-decision-hint">{$_('spb.waiting_decision')}</small></p>
 					<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('spb.drop_decision')} title={$_('spb.drop_decision')} onclick={() => setDecision(false)}><Icon name="x" size={14} /></button>
 					<div class="signal__body question">
 						<div class="field">
@@ -242,7 +242,7 @@
 			<div class="work">
 				<div class="field">
 					<label class="w-label" for="card-description">{$_('kanban_task.description')}</label>
-					<textarea id="card-description" class="w-field" bind:value={draft.description} use:fit={draft.description} maxlength="16000" rows="4"></textarea>
+					<textarea id="card-description" class="w-field" bind:value={draft.description} use:fit={draft.description} maxlength="16000" rows="3"></textarea>
 				</div>
 
 				<section class="block" aria-labelledby="card-checklist">
@@ -341,6 +341,7 @@
 
 <style>
 	/* The frame says only what this is; the card's own title is the heading. */
+	:global(.project-card-dialog .w-dialog__head) { align-items: center; }
 	:global(.project-card-dialog .w-dialog__title) { color: var(--w-faint); font: var(--w-t-kicker); letter-spacing: 0.12em; text-transform: uppercase; }
 	:global(.project-card-dialog .w-dialog__note) { font: var(--w-t-micro); text-align: end; }
 
@@ -350,13 +351,14 @@
 	.help { margin: 0; color: var(--w-mute); font: var(--w-t-small); text-wrap: pretty; }
 	.field > .help { margin-top: 6px; }
 
-	.title { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 2px 0 8px; overflow: hidden; border: 0; border-bottom: var(--w-bw) solid transparent; border-radius: 0; background: none; color: var(--w-text); font: var(--w-t-title); letter-spacing: 0.005em; resize: none; outline: none; }
+	/* The title's own rule is the strip's top rule, so there is one line and it lights up while you write. */
+	.title { position: relative; display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0 0 12px; overflow: hidden; border: 0; border-bottom: var(--w-bw) solid var(--w-line); border-radius: 0; background: none; color: var(--w-text); font: var(--w-t-title); letter-spacing: 0.005em; resize: none; outline: none; }
 	.title::placeholder { color: var(--w-faint); opacity: 1; }
 	.title:hover { border-bottom-color: var(--w-line-strong); }
 	.title:focus { border-bottom-color: var(--w-accent); box-shadow: 0 1px 0 0 var(--w-accent); }
 
 	/* The facts: one strip between two rules, a hairline between each. */
-	.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: -12px; border-block: var(--w-bw) solid var(--w-line); }
+	.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: -20px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px 8px; border-inline-start: var(--w-bw) solid var(--w-line); }
 	.fact:first-child { padding-inline-start: 0; border-inline-start: 0; }
 	.fact__name { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--w-mute); font: var(--w-t-caption); }
@@ -373,7 +375,6 @@
 	.signals { display: grid; gap: 14px; }
 	.signal { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; }
 	.signal__name { margin: 0; color: var(--w-text); font: var(--w-t-label); }
-	.signal__name small { display: inline; margin-inline-start: 6px; color: var(--w-mute); font: var(--w-t-small); }
 	.signal__body { grid-column: 2 / -1; }
 	.question { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 12px; }
 	.question .field { gap: 4px; }
@@ -395,6 +396,7 @@
 
 	/* Steps are lines of a list, not boxes. */
 	.step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.step + .step { margin-top: -6px; }
 	.step:focus-within { border-bottom-color: var(--w-accent); }
 	.step__text { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; margin: 0; padding: 0; border: 0; background: none; color: var(--w-text); font: var(--w-t-ui); text-overflow: ellipsis; outline: none; }
 	.step__text.is-done { color: var(--w-mute); }

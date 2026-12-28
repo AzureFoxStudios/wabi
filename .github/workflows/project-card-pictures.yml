@@ -38,6 +38,11 @@ jobs:
       - name: After
         working-directory: frontend
         run: WABI_CARD_PICTURES="$RUNNER_TEMP/pictures/after" xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/project-card-browser-smoke.mjs
+      - name: The whole check
+        id: check
+        continue-on-error: true
+        working-directory: frontend
+        run: WABI_E2E_SHOTS="$RUNNER_TEMP/pictures" xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/project-card-browser-smoke.mjs
       # The server reads frontend/build from the disk, so the older app takes its place.
       - name: Before
         run: |
@@ -54,3 +59,6 @@ jobs:
         if: always()
         run: |
           cd "$RUNNER_TEMP/pictures" && for file in */*; do echo "PICTURE $file"; base64 -w 4000 "$file"; echo "END $file"; done
+      - name: Say how the check went
+        if: steps.check.outcome == 'failure'
+        run: exit 1

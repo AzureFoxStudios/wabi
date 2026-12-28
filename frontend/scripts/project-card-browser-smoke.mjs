@@ -58,7 +58,7 @@ const face = (page, title) => page.locator('.board-lanes .kanban-card').filter({
 const dialog = (page) => page.getByRole('dialog').filter({ has: page.locator('#card-title') });
 const settle = (page) => page.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))); });
 async function open(name, viewport, theme = 'wabi-ink') {
-	const context = await browser.newContext({ viewport, hasTouch: viewport === phone, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
+	const context = await browser.newContext({ viewport, hasTouch: viewport === phone, isMobile: viewport === phone, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
 	page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
@@ -75,10 +75,13 @@ async function open(name, viewport, theme = 'wabi-ink') {
 	for (let tries = 0; tries < 6 && !(await tabs.isVisible()); tries++) {
 		const channels = page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Channels', exact: true });
 		if (await channels.isVisible()) await channels.click();
-		await page.getByText('Market stall', { exact: true }).filter({ visible: true }).first().click();
+		await page.locator('.channel-sidebar-container').getByText('Market stall', { exact: true }).filter({ visible: true }).first().click();
 		await tabs.waitFor({ timeout: 3000 }).catch(() => {});
 	}
 	await face(page, 'Paint the sign for the stall').waitFor();
+	// The people beside the board would cover half of the lanes.
+	const people = page.getByRole('button', { name: 'Close People', exact: true });
+	if (viewport !== phone && await people.isVisible()) await people.click();
 	return page;
 }
 const fits = async (page, where) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
