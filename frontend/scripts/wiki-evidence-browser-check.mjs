@@ -1,4 +1,5 @@
-// Run wiki-workspace-browser-smoke.mjs --evidence against a disposable Authority.
+// Part of wiki-workspace-browser-smoke.mjs: search, sources, history, moving a page and page links.
+// Leaves pictures of each view in the scratch folder.
 import assert from 'node:assert/strict';
 
 export async function checkWikiEvidence({ page, backend, account, scratch, origin }) {

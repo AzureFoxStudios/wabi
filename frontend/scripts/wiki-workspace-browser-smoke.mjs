@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { checkWikiEvidence } from './wiki-evidence-browser-check.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-wiki-ui-');
@@ -60,12 +61,12 @@ try {
 	await page.goto(origin, { waitUntil: 'networkidle' });
 
     await waitForAppShell(page);
-    if (process.argv.includes('--evidence')) {
-        const { checkWikiEvidence } = await import('./wiki-evidence-browser-check.mjs');
-        await checkWikiEvidence({ page, backend, account, scratch, origin });
-        assert.deepEqual(errors, []);
-        console.log('PASS Wiki search, attribution, sources, editing and small screens', scratch);
-    } else {
+    // Search, sources, history and moving a page first; then the editing journey below, on a fresh page.
+    await checkWikiEvidence({ page, backend, account, scratch, origin });
+    assert.deepEqual(errors, []);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin, { waitUntil: 'networkidle' });
+    await waitForAppShell(page);
     const created = await fetch(`${backend}/api/channels`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account.accessToken}` },
         body: JSON.stringify({ name: 'wiki_journey', channel_type: 'wiki' })
@@ -232,7 +233,7 @@ try {
     assert.ok(revisions.revisions.length > 0, 'saved page has revisions');
     await page.locator('.wiki-drawer-item').first().waitFor();
     assert.equal(await page.locator('.wiki-drawer-item').count(), revisions.revisions.length);
-    await page.getByRole('button', { name: 'Close revision history', exact: true }).click();
+    await page.getByRole('button', { name: 'Close history', exact: true }).click();
 
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByText('wiki_journey', { exact: true }).first().click();
@@ -303,8 +304,7 @@ try {
         } finally { release(); window.fetch = original; view.dispose(); }
     }, channel.id);
     assert.deepEqual(errors, []);
-    console.log(`PASS Wiki editing, independent stores/revisions, delayed responses and logout; evidence ${scratch}`);
-    }
+    console.log(`PASS Wiki search, sources, history, editing, independent stores/revisions, delayed responses and logout; evidence ${scratch}`);
 } catch (error) {
     console.error('Browser fixture', scratch);
     await page?.screenshot({path: scratch + '/failed.png'}).catch(() => {});
