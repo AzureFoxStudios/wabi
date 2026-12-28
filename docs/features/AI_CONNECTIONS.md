@@ -39,8 +39,8 @@ these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 ## Which AIs are there
 
-**Server Center > AI** starts with one table: every AI that is connected to this server, one row each. (Built on 28 December
-2026 on the branch `feature/ai-list`. Not in `main`, not live. Before it there were three lists on that page.)
+**Server Center > AI** starts with one table: every AI that is connected to this server, one row each. (Live since
+28 December 2026. Before it there were three lists on that page.)
 
 - A row says the name, what the AI is (whole server, one Project, a member's own, a program with its own key), how many
   channels it has and how many of them it can only read, who is signed in with which app, and when it was last used. "Nobody

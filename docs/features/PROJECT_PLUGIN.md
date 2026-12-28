@@ -425,8 +425,8 @@ bot into each room, one by one.
 
 The app has a screen for this: Server Center > AI, the **…** in the bot's row. For each room the
 owner chooses Off, Read only, Can post or Posts on its own
-([what they mean](AI_CONNECTIONS.md#what-an-ai-may-do-in-a-channel); this table is new on 28 December
-2026 on the branch `feature/ai-list`, not in `main`, not live). A room that is limited to moderators
+([what they mean](AI_CONNECTIONS.md#what-an-ai-may-do-in-a-channel); this table is live since
+28 December 2026). A room that is limited to moderators
 still refuses the bot, whatever is chosen. `list_rooms` marks a room it can only read with `readOnly`.
 
 **Connect AI** in a Project, and the same for the whole server in Server Center, are other

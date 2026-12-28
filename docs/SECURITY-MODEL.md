@@ -760,7 +760,7 @@ works only while that member keeps access to the Project; or it is for the whole
 (live since 22 December 2026, in `main` since 24 December). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
 may the member write there now. The AI gets the overlap. In a room the owner set to "Read only" for the AI, every write is refused,
-whoever is signed in (28 December 2026, branch `feature/ai-list`, not live): it is a mute of the bot's account, checked on
+whoever is signed in (since 28 December 2026): it is a mute of the bot's account, checked on
 the same path as a person's, and a restart keeps it (`tests/ai_list_contract.rs`). Any other room, private chats and
 human spaces included, answers like one that does not exist.
 
@@ -894,7 +894,7 @@ since 24 December, live since 26 December).
   Handlers that only remove something keep `require_participation`. A bot ranks 0
   there. `tests/announcement_write_sites_contract.rs` lists every call; it does
   not see a writer that uses `require_access` alone.
-- One exception (28 December 2026, on the branch `feature/ai-announcements`, not live): an AI
+- One exception (since 28 December 2026): an AI
   that the owner or an admin picked for the channel writes chat posts there.
   `channel_access::require_bot_poster` is the only check that reads the list, and only
   the chat post and the pictures of such a post ask it; the test above fails when another write does.
