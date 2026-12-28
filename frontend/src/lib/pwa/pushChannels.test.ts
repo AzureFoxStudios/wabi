@@ -54,7 +54,7 @@ describe('groupPushChannels', () => {
 		channel({ id: 'f_sabi', type: 'category', name: 'Sabi' }),
 		channel({ id: 'f_home', type: 'category', name: 'Home' }),
 		channel({ id: 'f_empty', type: 'category', name: 'Attic' }),
-		channel({ id: 'sabi', type: 'planning', name: 'sabi', parentId: 'f_sabi' }),
+		channel({ id: 'sabi', type: 'text', name: 'sabi', parentId: 'f_sabi' }),
 		channel({ id: 'sabi_forum', type: 'forum', name: 'sabi-forum', parentId: 'f_sabi' }),
 		channel({ id: 'kitchen', type: 'text', name: 'Kitchen', parentId: 'f_home' }),
 		channel({ id: 'dishes', type: 'text', name: 'dishes', parentChannelId: 'kitchen' }),
