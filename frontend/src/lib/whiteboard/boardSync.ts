@@ -13,6 +13,7 @@ import {
 import { getChannelBoardId, type WhiteboardDocument, type WhiteboardErrorPayload } from './boardTypes';
 import { boardStore, isDirty, setPatchListener } from './boardStore';
 import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint } from './rasterLayers';
+import type { FlowRunMessage } from './flowPlayer';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
 import { currentUser } from '$lib/socket-manager';
 import { getServerUrl } from '$lib/serverUrl';
@@ -23,6 +24,8 @@ import { getServerUrl } from '$lib/serverUrl';
 
 export const boardSyncReady = writable<boolean>(false);
 export const boardSyncError = writable<string | null>(null);
+/** This server passes on a flow map that somebody plays. An older one takes it for a forbidden change. */
+export const boardFlowRuns = writable<boolean>(false);
 
 // ---------------------------------------------------------------------------
 // Patch emission
@@ -115,6 +118,11 @@ export function emitLayerDeletePatch(boardId: string, id: string): void {
 
 export function emitLayerReorderPatch(boardId: string, id: string, dir: string): void {
 	sendChange(boardId, { op: 'layer:reorder', id, dir });
+}
+
+/** A round of a flow map. The board itself is not touched by it. */
+export function emitFlowRun(boardId: string, message: FlowRunMessage): void {
+	if (openBoards.get(boardId)?.joined) sendChange(boardId, message);
 }
 
 export function emitLayerSelectPatch(boardId: string, id: string): void {
@@ -385,6 +393,7 @@ export function createSyncSession(
 	boardStore.setBoardId(boardId);
 	boardSyncReady.set(false);
 	boardSyncError.set(null);
+	boardFlowRuns.set(false);
 	const localUser = get(currentUser);
 	let hasHydratedFromSnapshot = false;
 
@@ -458,6 +467,7 @@ export function createSyncSession(
 			hasHydratedFromSnapshot = true;
 			handlers.onReady?.();
 		}
+		boardFlowRuns.set(canWrite && typeof payload.capability === 'object' && payload.capability.flowRuns === true);
 		boardSyncReady.set(true);
 		boardSyncError.set(canWrite ? null : 'This board is read-only for your role or device.');
 		if (both > 0) handlers.onKeptBoth?.(both);

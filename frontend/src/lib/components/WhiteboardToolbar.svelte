@@ -20,8 +20,11 @@
 	import { uploadWhiteboardFont, whiteboardFonts } from '$lib/whiteboard/fontAssets';
 	import Icon from './ui/Icon.svelte';
 	import Select from './ui/Select.svelte';
+	import WhiteboardFlowPanel from './WhiteboardFlowPanel.svelte';
+	import { isFlowLink, isFlowNode } from '$lib/whiteboard/flowMap';
+	import { flowNameWanted } from '$lib/whiteboard/flowTool';
 
-	const drawingTools: ReadonlySet<string> = new Set(['pen', 'line', 'rect', 'ellipse', 'arrow', 'text', 'math', 'eraser']);
+	const drawingTools: ReadonlySet<string> = new Set(['pen', 'line', 'rect', 'ellipse', 'arrow', 'text', 'math', 'flow', 'eraser']);
 
 	const BUILT_IN_FONTS: Array<{ labelKey: string; css: string }> = [
 		{ labelKey: 'wb.font_sans', css: 'sans-serif' },
@@ -42,6 +45,7 @@
 		{ id: 'arrow', labelKey: 'wb.tool_arrow', shortcut: 'A', icon: 'arrow' },
 		{ id: 'text', labelKey: 'wb.tool_text', shortcut: 'T', icon: 'text' },
 		{ id: 'math', labelKey: 'wb.tool_math', shortcut: '', icon: 'math' },
+		{ id: 'flow', labelKey: 'wb.tool_flow', shortcut: 'F', icon: 'flow' },
 		{ id: 'pan', labelKey: 'wb.tool_pan', shortcut: 'Space', icon: 'pan' }
 	];
 
@@ -143,7 +147,7 @@
 	function alignElements(axis: 'x' | 'y', mode: 'min' | 'center' | 'max') {
 		const sel = $selection;
 		if (sel.size < 2) return;
-		const els = $elements.filter((e) => sel.has(e.id));
+		const els = $elements.filter((e) => sel.has(e.id) && !isFlowLink(e));
 		if (els.length < 2) return;
 		let ref: number;
 		if (axis === 'x') {
@@ -267,7 +271,10 @@
 	$: hasBrush = brushTools.has($activeTool);
 	// A phone's board starts clear: its options card would cover half of it.
 	let optionsOpen = typeof matchMedia === 'undefined' || !matchMedia('(max-width: 600px)').matches;
-	$: hasOptions = !readOnly && (hasInk || hasBrush || $selection.size >= 2 || fontPickerVisible);
+	$: chosen = $selection.size === 1 ? $elements.find((e) => $selection.has(e.id)) : undefined;
+	$: hasFlow = $activeTool === 'flow' || isFlowNode(chosen) || isFlowLink(chosen);
+	$: if ($flowNameWanted) optionsOpen = true;
+	$: hasOptions = !readOnly && (hasInk || hasBrush || hasFlow || $selection.size >= 2 || fontPickerVisible);
 	$: activeToolLabel = tools.find((tool) => tool.id === $activeTool)?.labelKey;
 	$: dashOptions = ['solid', 'dashed', 'dotted'].map((value) => ({ value, label: $_(`wb.dash_${value}`) }));
 	$: dashValue = !$currentStyle.strokeDash?.length ? 'solid' : $currentStyle.strokeDash[0] > 4 ? 'dashed' : 'dotted';
@@ -309,6 +316,8 @@
 				<svg viewBox="0 0 20 20" fill="currentColor"><text x="4" y="16" font-size="15" font-weight="bold" font-family="sans-serif">T</text></svg>
 			{:else if tool.icon === 'math'}
 				<svg viewBox="0 0 20 20" fill="currentColor"><text x="2.5" y="16" font-size="16" font-weight="bold" font-family="serif">Σ</text></svg>
+			{:else if tool.icon === 'flow'}
+				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="3" width="6" height="5" rx="1.2"/><rect x="12" y="12" width="6" height="5" rx="1.2"/><path d="M8 5.5h4.5a2 2 0 0 1 2 2V12M12.5 10l2 2 2-2"/></svg>
 			{:else if tool.icon === 'pan'}
 				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2v16M2 10h16M10 2l-2 3m2-3l2 3M10 18l-2-3m2 3l2-3M2 10l3-2m-3 2l3 2M18 10l-3-2m3 2l-3 2"/></svg>
 			{:else if tool.icon === 'eraser'}
@@ -325,6 +334,7 @@
 {#if hasOptions && optionsOpen}
 	<div class="wb-options" id="wb-options" role="group" aria-label={activeToolLabel ? $_(activeToolLabel) : $_('wb.tools_label')}>
 		{#if activeToolLabel}<div class="w-kicker">{$_(activeToolLabel)}</div>{/if}
+		{#if hasFlow}<WhiteboardFlowPanel />{/if}
 		{#if hasInk}
 			<div class="wb-swatches" role="group" aria-label={$_('wb.ink_swatches')}>
 				{#each colorSwatches as color}
@@ -674,12 +684,13 @@
 		.wb-rail {
 			inset: auto 8px 8px;
 			flex-direction: row;
+			gap: 0;
 			justify-content: space-between;
 			max-height: none;
 		}
 		.wb-rail :global(.w-ibtn) {
 			flex: 0 1 34px;
-			min-width: 24px;
+			min-width: 22px;
 		}
 		.wb-rule {
 			width: var(--w-bw);

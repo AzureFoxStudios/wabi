@@ -16,7 +16,7 @@ export interface WhiteboardJoinedPayload {
 	boardId: string;
 	channelId?: string;
 	document: WhiteboardDocument;
-	capability: { read: boolean; write: boolean } | string;
+	capability: { read: boolean; write: boolean; flowRuns?: boolean } | string;
 }
 
 export interface WhiteboardLeftPayload {

@@ -1,6 +1,7 @@
 import type { WhiteboardViewport } from './boardTypes';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement, Point } from './elementTypes';
+import { distToFlowCurve, flowCurveOf, flowCurvePoint, flowLinkLabelHalfWidth, isFlowLink, placeFlowLinks } from './flowMap';
 
 // ---------------------------------------------------------------------------
 // Viewport transforms
@@ -87,6 +88,15 @@ export function hitTestElement(el: BoardElement, px: number, py: number, toleran
 		return distToSegment(px, py, el.x, el.y, x2, y2) <= tolerance;
 	}
 
+	// A link is its line and its number. One that was not laid out is not on the board.
+	if (el.type === 'flow-link') {
+		const curve = flowCurveOf(el);
+		if (!curve) return false;
+		const mid = flowCurvePoint(curve, 0.5);
+		if (Math.abs(px - mid.x) <= flowLinkLabelHalfWidth(el) + tolerance && Math.abs(py - mid.y) <= 11 + tolerance) return true;
+		return distToFlowCurve(curve, px, py) <= tolerance;
+	}
+
 	// For shapes with fill, test bbox
 	const bbox = getElementBBox(el);
 	const pad = tolerance;
@@ -107,7 +117,7 @@ export function pickElement(
 ): BoardElement | null {
 	let best: BoardElement | null = null;
 	let bestZ = -Infinity;
-	for (const el of elements) {
+	for (const el of placeFlowLinks(elements)) {
 		if (el.locked) continue;
 		const layer = layers.find((candidate) => candidate.id === el.layerId);
 		if (layer && (layer.visible === false || layer.lockPosition || layer.lockPixels || layer.locked)) continue;
@@ -116,8 +126,11 @@ export function pickElement(
 			bestZ = el.zIndex;
 		}
 	}
-	return best;
+	return best && isFlowLink(best) ? elements.find((el) => el.id === best!.id) ?? null : best;
 }
+
+/** What of a selection can be moved, sized and turned. Links go where their parts go. */
+export const movableOf = (selected: BoardElement[]): BoardElement[] => selected.filter((el) => !isFlowLink(el));
 
 // ---------------------------------------------------------------------------
 // Selection handles

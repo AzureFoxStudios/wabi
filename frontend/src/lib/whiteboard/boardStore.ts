@@ -35,7 +35,7 @@ import * as selOps from './boardSelection';
 import * as vpOps from './boardViewport';
 import type { WhiteboardViewport as VpType } from './boardViewport';
 
-export type ToolType = 'select' | 'pen' | 'line' | 'rect' | 'ellipse' | 'arrow' | 'text' | 'eraser' | 'pan';
+export type ToolType = 'select' | 'pen' | 'line' | 'rect' | 'ellipse' | 'arrow' | 'text' | 'flow' | 'eraser' | 'pan';
 
 export interface BoardStyle {
 	strokeColor: string;
@@ -282,6 +282,11 @@ function pushHistoryCheckpoint(): void {
 
 function addElement(el: BoardElement): void {
 	change((s) => fromState(s, elemOps.addElement(toState(s), el, notifyPatch)));
+}
+
+/** A ready-made flow map: one step to take back. */
+function addFlowMap(els: BoardElement[]): void {
+	change((s) => fromState(s, elemOps.addFlowMap(toState(s), els, notifyPatch)));
 }
 
 /** Put a pasted or dropped element on the layer made for it. Those layers are locked from the start. */
@@ -621,6 +626,7 @@ export const boardStore = {
 	setWhiteboardPolicy,
 	pushHistoryCheckpoint,
 	addElement,
+	addFlowMap,
 	placeImport,
 	updateElement,
 	updateElementsBatch,

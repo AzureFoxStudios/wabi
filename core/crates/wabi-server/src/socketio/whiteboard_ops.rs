@@ -266,7 +266,9 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
     let _ = socket.emit("whiteboard:joined", &json!({
         "boardId": board_id,
         "document": document,
-        "capability": { "read": true, "write": write },
+        // `flowRuns`: this server passes on who plays a flow map. An app that does not find it
+        // here must not send one, because an unknown change is refused like a forbidden one.
+        "capability": { "read": true, "write": write, "flowRuns": true },
     }));
 }
 
@@ -477,11 +479,23 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
 
     // Full replacement stays local in the client and uses the owner-validated
     // snapshot path. Never broadcast document/policy replacement as a patch.
-    if !matches!(patch.get("op").and_then(Value::as_str), Some("create" | "update" | "delete" | "reorder" | "layer:create" | "layer:update" | "layer:delete" | "layer:reorder" | "layer:select")) {
+    if !matches!(patch.get("op").and_then(Value::as_str), Some("create" | "update" | "delete" | "reorder" | "layer:create" | "layer:update" | "layer:delete" | "layer:reorder" | "layer:select" | "flow:run")) {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", "Invalid live patch operation");
         return;
     }
-    let patch = crate::api::whiteboard_policy::without_foreign_files(patch);
+    let mut patch = crate::api::whiteboard_policy::without_foreign_files(patch);
+
+    // A flow map that somebody plays is passed on and never stored. The name the others
+    // see is identity, so it comes from this server and not from the app that sent it.
+    if patch.get("op").and_then(Value::as_str) == Some("flow:run") {
+        let username = match state.connected_users.read().await.get(&socket.id.to_string()) {
+            Some(user) => user.username.clone(),
+            None => identity.username.clone(),
+        };
+        if let Some(fields) = patch.as_object_mut() {
+            fields.insert("by".into(), json!(username));
+        }
+    }
 
     let patch_id = patch
         .get("patchId")
