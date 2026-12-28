@@ -85,18 +85,18 @@ try {
 	await view(hana, 'Automations');
 	const place = hana.locator('.rules');
 	const idea = place.locator('article').filter({ hasText: 'Clean up after painting' });
-	await idea.getByText('It does nothing yet', { exact: false }).waitFor();
+	await idea.getByText('Inactive until enabled', { exact: false }).waitFor();
 	await card('Paint the hall', { status: 'done' });
 	await place.getByRole('button', { name: 'New automation' }).click();
 	const form = place.locator('.rule-form');
 	await form.getByLabel('Name', { exact: true }).fill('Something is broken');
-	await pick(hana, 'When', /fills in a form/);
+	await pick(hana, 'Trigger', /Form submitted/);
 	await form.getByLabel('Questions, one on each line').fill('What is broken? *\nWhere is it?');
-	await form.getByLabel('Title of the card').fill('Repair: {title}');
+	await form.getByLabel('Card title').fill('Repair: {title}');
 	await hana.screenshot({ path: `${shots}/1-new-automation.png` });
-	await form.getByRole('button', { name: 'Save and turn on' }).click();
+	await form.getByRole('button', { name: 'Save and enable' }).click();
 	const repair = place.locator('article').filter({ hasText: 'Something is broken' });
-	await repair.getByText('Turned on by hana', { exact: false }).waitFor();
+	await repair.getByText('Enabled by hana', { exact: false }).waitFor();
 	ok('a person makes a form on the page');
 
 	await idea.getByRole('button', { name: 'Turn on' }).click();
@@ -105,13 +105,13 @@ try {
 
 	const phone = await open('milo', { width: 390, height: 844 });
 	await view(phone, 'Automations');
-	await phone.locator('.rules article').filter({ hasText: 'Something is broken' }).getByRole('button', { name: 'Fill in' }).click();
+	await phone.locator('.rules article').filter({ hasText: 'Something is broken' }).getByRole('button', { name: 'Open form' }).click();
 	const fill = phone.locator('.rules .fill');
 	await fill.getByLabel('What is broken? *').fill('The tap drips');
 	await fill.getByLabel('Where is it?').fill('Kitchen');
 	await fits(phone, '.rules');
 	await phone.screenshot({ path: `${shots}/2-phone-form.png` });
-	await fill.getByRole('button', { name: 'Send' }).click();
+	await fill.getByRole('button', { name: 'Submit' }).click();
 	await fill.waitFor({ state: 'detached' });
 	const made = (await cards()).filter((one) => one.title === 'Repair: The tap drips');
 	assert.equal(made.length, 1);
@@ -123,9 +123,9 @@ try {
 	assert(!(await cards()).some((one) => one.title === 'Clean up: Paint the hall'), 'what was finished before it was turned on does not count');
 	await view(hana, 'Board');
 	await view(hana, 'Automations');
-	await idea.getByRole('button', { name: 'made a card' }).waitFor();
+	await idea.getByRole('button', { name: 'Card created' }).waitFor();
 	await hana.screenshot({ path: `${shots}/3-automations.png` });
-	await idea.getByRole('button', { name: 'made a card' }).click();
+	await idea.getByRole('button', { name: 'Card created' }).click();
 	assert.equal(await hana.getByRole('dialog').first().getByLabel('Title').inputValue(), 'Clean up: Paint the kitchen');
 	ok('an AI only suggests; once a person turned it on, a finished card makes the next one');
 

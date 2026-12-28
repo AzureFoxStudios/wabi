@@ -81,7 +81,7 @@ try {
 	await hana.locator('.search-project:focus').waitFor();
 	await trigger.click();
 	const place = hana.locator('.search');
-	await place.getByLabel('What are you looking for?').fill('sage GREEN');
+	await place.getByLabel('Search this project').fill('sage GREEN');
 	await hana.keyboard.press('Enter');
 	await place.getByText('Found: 4').waitFor();
 	const hit = (words) => place.locator('li').filter({ hasText: words });
@@ -101,7 +101,7 @@ try {
 
 	const phone = await open('milo', { width: 390, height: 844 });
 	await phone.getByRole('button', { name: 'Search project', exact: true }).click();
-	await phone.locator('.search').getByLabel('What are you looking for?').fill('sage green');
+	await phone.locator('.search').getByLabel('Search this project').fill('sage green');
 	await phone.keyboard.press('Enter');
 	await phone.locator('.search').getByLabel('All rooms I am in').check();
 	await phone.locator('.search').getByText('Found: 4').waitFor();
