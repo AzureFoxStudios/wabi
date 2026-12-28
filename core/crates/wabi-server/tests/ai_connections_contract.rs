@@ -775,10 +775,10 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 30);
         for tool in tools {
             // The Gallery tools have their own tests, at `gallery`.
-            assert!(["list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            assert!(["list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
     }
@@ -2245,4 +2245,59 @@ async fn only_the_members_own_ais_and_screen_see_their_computer() {
     // An AI cannot pass for the computer, and is not offered the bridge's call.
     assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("Only the bridge"));
     assert!(!r.w.rpc(&id, &access, "tools/list", json!({})).await.1.to_string().contains("sync_computer"));
+}
+
+/// An AI changes which rooms notify its own person: only rooms open to both, only that person, and
+/// what it does not name stays.
+#[tokio::test]
+async fn an_ai_switches_the_notifications_of_its_own_person_and_nobody_elses() {
+    let r = rooms().await;
+    let w = &r.w;
+    let mine = w.member as i64;
+    let on = async |who: i64| w.state.push_store.push_channels_for(who).await.into_iter().collect::<Vec<_>>();
+    let news = w.room("News", ChannelKind::Text, &[w.owner, w.member]).await;
+    w.room_access(r.bot, &news, true).await;
+    let closed = w.room("Not for the AI", ChannelKind::Text, &[w.owner, w.member]).await;
+    w.state.push_store.set_push_channels(mine, [closed.clone(), r.forum.clone()].into()).await.unwrap();
+
+    let before = r.tool("read_my_person_notifications", json!({})).await;
+    let shown: Vec<_> = before["items"].as_array().unwrap().iter().map(|row| (row["roomId"].as_str().unwrap(), row["notifications"] == true)).collect();
+    assert!(shown.contains(&(r.forum.as_str(), true)) && shown.contains(&(r.chat.as_str(), false)), "{before}");
+    assert!(!before.to_string().contains(&closed) && !before.to_string().contains("Not for the AI"), "{before}");
+    assert!(before["note"].as_str().unwrap().contains("No phone or browser"), "{before}");
+
+    let answer = r.tool("change_my_person_notifications", json!({"turnOn": [r.chat, news, r.forum]})).await;
+    let names = |key: &str| answer[key].as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap().to_owned()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names("turnedOn"), ["Kitchen table".to_owned(), "News".to_owned()].into(), "{answer}");
+    assert_eq!(names("alreadySo"), ["Recipes".to_owned()].into(), "{answer}");
+    assert_eq!(answer["couldNot"], json!([]), "{answer}");
+    let mut all = vec![closed.clone(), r.chat.clone(), r.forum.clone(), news.clone()];
+    all.sort();
+    assert_eq!(on(mine).await, all, "the room the AI does not know stays on");
+    let answer = r.tool("change_my_person_notifications", json!({"turnOff": [news]})).await;
+    assert_eq!(answer["turnedOff"][0]["name"], "News", "{answer}");
+
+    // A room that is not open, twice the same room, or nothing: refused, and nothing changes.
+    let kept = on(mine).await;
+    assert_eq!(r.refused("change_my_person_notifications", &json!({"turnOff": [r.chat, closed]})).await, NOT_OPEN);
+    assert!(r.refused("change_my_person_notifications", &json!({"turnOn": [r.chat], "turnOff": [r.chat]})).await.contains("cannot be in turnOn and in turnOff"));
+    assert!(r.refused("change_my_person_notifications", &json!({})).await.contains("at least one room"));
+    for wrong in [json!({"turnOn": "ch_1"}), json!({"turnOn": ["a b"]}), json!({"turnOn": [1]}), json!({"turnOn": [], "userId": w.owner})] {
+        r.refused("change_my_person_notifications", &wrong).await;
+    }
+    assert_eq!(on(mine).await, kept);
+    assert!(on(w.owner as i64).await.is_empty() && on(r.bot as i64).await.is_empty());
+
+    // The owner may open every room without being in it, and notifications reach members only.
+    w.state.wdb.remove_channel_member(&news, w.owner).await.unwrap();
+    let (_, tokens) = w.sign_in_as(&r.id, w.owner).await;
+    let answer = w.tool(&r.id, tokens["access_token"].as_str().unwrap(), "change_my_person_notifications", json!({"turnOn": [news]})).await;
+    assert_eq!(answer["turnedOn"][0]["name"], "News", "{answer}");
+    assert!(w.state.wdb.list_channel_members(&news).await.unwrap().iter().any(|m| m.user_id == w.owner), "switched on, and not in it");
+    assert_eq!((on(w.owner as i64).await, on(mine).await), (vec![news.clone()], kept));
+
+    // A connection for one Project has no such tool.
+    let project = w.connection().await;
+    let (_, tokens) = w.sign_in(&project).await;
+    assert_eq!(w.refused(&project, tokens["access_token"].as_str().unwrap(), "change_my_person_notifications", json!({"turnOn": [r.chat]})).await, "Unknown Project tool.");
 }

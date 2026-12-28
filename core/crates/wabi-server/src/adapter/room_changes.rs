@@ -70,6 +70,11 @@ impl WdbAdapter {
         receiver
     }
 
+    /// For what a forum keeps outside the database: its labels and awards.
+    pub fn note_forum_change(&self, room_id: &str) {
+        self.note_room_change("forum_thread_meta_updated", Some(room_id));
+    }
+
     /// Called after the commit. It cannot wait and cannot fail the write.
     pub(super) fn note_room_change(&self, event_type: &str, room_id: Option<&str>) {
         let (Some(kind), Some(room_id)) = (RoomChangeKind::of_event(event_type), room_id) else { return };

@@ -36,3 +36,62 @@ export function buildPushChannelRows(list: Channel[]): PushChannelRow[] {
 		}))
 		.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 }
+
+/** A folder's channels in the settings list. `id` is null for the ones in no folder. */
+export type PushChannelGroup = {
+	id: string | null;
+	label: string;
+	/** The channels to show: all of them, or the ones a search found. */
+	rows: PushChannelRow[];
+	/** Every channel of the folder is shown, so a switch for the folder means what is on screen. */
+	whole: boolean;
+};
+
+/** Upper and lower case, "#", "-", "_" and spaces make no difference: "Sabi forum" finds #sabi-forum. */
+function plain(text: string): string {
+	return text.toLocaleLowerCase().replace(/[\s#_-]+/g, ' ').trim();
+}
+
+/** The nearest folder above a channel. Broken or circular parents count as no folder. */
+function folderOf(channel: Channel, byId: ReadonlyMap<string, Channel>): Channel | null {
+	const seen = new Set([channel.id]);
+	let above = channel.parentId ?? channel.parentChannelId;
+	while (above && !seen.has(above)) {
+		seen.add(above);
+		const parent = byId.get(above);
+		if (!parent) return null;
+		if (parent.type === 'category') return parent;
+		above = parent.parentId ?? parent.parentChannelId;
+	}
+	return null;
+}
+
+/**
+ * The rows by folder, folders in alphabetical order and the channels in no folder last. A search
+ * keeps the channels whose name holds what was typed; one that names a folder keeps all of its
+ * channels. Folders without a match are left out.
+ */
+export function groupPushChannels(list: Channel[], query = ''): PushChannelGroup[] {
+	const byId = new Map(list.map((channel) => [channel.id, channel]));
+	const groups = new Map<string | null, PushChannelGroup>();
+	for (const row of buildPushChannelRows(list)) {
+		const folder = folderOf(byId.get(row.id)!, byId);
+		const id = folder?.id ?? null;
+		if (!groups.has(id)) groups.set(id, { id, label: folder ? String(folder.name || '').trim() || folder.id : '', rows: [], whole: true });
+		groups.get(id)!.rows.push(row);
+	}
+	const wanted = plain(query);
+	return [...groups.values()]
+		.map((group) => {
+			if (!wanted || (group.id && plain(group.label).includes(wanted))) return group;
+			const rows = group.rows.filter((row) => plain(row.label).includes(wanted));
+			return { ...group, rows, whole: rows.length === group.rows.length };
+		})
+		.filter((group) => group.rows.length > 0)
+		.sort((a, b) => Number(a.id === null) - Number(b.id === null) || a.label.localeCompare(b.label) || String(a.id).localeCompare(String(b.id)));
+}
+
+/** The channels a folder's own switch turns on or off. */
+export function pushChannelsInFolder(list: Channel[], folderId: string): string[] {
+	return groupPushChannels(list).find((group) => group.id === folderId)?.rows.map((row) => row.id) ?? [];
+}

@@ -1466,6 +1466,27 @@
    "gate": null
   },
   {
+   "method": "DELETE",
+   "path": "/forum/{channel_id}/awards/{award_id}",
+   "handler": "super::forum_extras::take_off",
+   "source": "core/crates/wabi-server/src/api/forum.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/forum/{channel_id}/extras",
+   "handler": "super::forum_extras::read",
+   "source": "core/crates/wabi-server/src/api/forum.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/forum/{channel_id}/labels",
+   "handler": "super::forum_extras::set_labels",
+   "source": "core/crates/wabi-server/src/api/forum.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/forum/{channel_id}/threads",
    "handler": "list_threads",
@@ -1504,6 +1525,13 @@
    "method": "PUT",
    "path": "/forum/{channel_id}/threads/{thread_id}/posts/{post_id}",
    "handler": "update_post",
+   "source": "core/crates/wabi-server/src/api/forum.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/forum/{channel_id}/threads/{thread_id}/posts/{post_id}/award",
+   "handler": "super::forum_extras::give",
    "source": "core/crates/wabi-server/src/api/forum.rs",
    "gate": null
   },
@@ -2211,6 +2239,13 @@
    "method": "PUT",
    "path": "/push/channels",
    "handler": "put_push_channels",
+   "source": "core/crates/wabi-server/src/api/push.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/push/channels/change",
+   "handler": "post_push_channels_change",
    "source": "core/crates/wabi-server/src/api/push.rs",
    "gate": null
   },

@@ -20,10 +20,8 @@
 		FORUM_SORT_OPTIONS,
 		forumActionCopy,
 		forumCanMarkSolution,
-		forumFilterCategories,
 		forumMillis,
 		forumRenameCopy,
-		forumRowsShowCategory,
 		forumScore,
 		forumVersionNote,
 		forumVoteLabel,
@@ -33,7 +31,10 @@
 		type ForumAction,
 		type ForumSort
 	} from '$lib/forumView';
+	import { watchArrivals } from '$lib/arrivals';
 	import { forumShareItems } from '$lib/forumMenus';
+	import { SUGGESTED_LABELS, countLabels, hasLabels, labelsAsSaved, labelsOf, sameLabel, uniqueLabels, type ForumLabel } from '$lib/forumLabels';
+	import { canGiveAward, type ForumAward } from '$lib/forumExtras';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -43,11 +44,17 @@
 	import EmptyState from './ui/EmptyState.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	const forumWorkspace = createForumWorkspace();
-	const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, renameForumCategory, deleteForumPost, formatForumTime, getDefaultCategories, categorizeThread, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } = forumWorkspace;
+	const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, renameForumLabel, updateForumPost, deleteForumPost, formatForumTime, forumExtrasStore, loadExtras, saveLabels, giveAward, takeOffAward, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } = forumWorkspace;
 
 	import ForumPostRow from './ForumPostRow.svelte';
 	import ForumReply from './ForumReply.svelte';
 	import ForumComposer from './ForumComposer.svelte';
+	import ForumLabelBar from './ForumLabelBar.svelte';
+	import ForumLabelPicker from './ForumLabelPicker.svelte';
+	import ForumLabelTags from './ForumLabelTags.svelte';
+	import ForumBrowse from './ForumBrowse.svelte';
+	import ForumAwards from './ForumAwards.svelte';
+	import ForumScore from './ForumScore.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 
@@ -77,8 +84,6 @@
 
 	/** A failure said under the post it happened on (§7.16: where the action was, in view). */
 	let postNotice: { postId: string; title: string; text: string; error: string } | null = null;
-	/** A rename that failed, said in the strip under the toolbar where the rename was asked. */
-	let categoryNotice: { title: string; text: string; error: string } | null = null;
 
 	/**
 	 * Runs one action. When it fails, the store's line goes back to what it held before (a load
@@ -143,7 +148,10 @@
 		}
 	}
 
-	let activeCategory: string | null = null;
+	/** The labels the list is narrowed to; a thread has to carry all of them. */
+	let chosenLabels: string[] = [];
+	/** "Browse topics" takes the place of the list and the reading pane. */
+	let browsing = false;
 	let sort: ForumSort = 'newest';
 	let searchQuery = '';
 	let showNewThread = false;
@@ -152,6 +160,7 @@
 	let toolbarEl: HTMLElement | null = null;
 	// The narrow toolbar shows only glyphs for these two; their tooltips follow what CSS hid.
 	let newIconOnly = false;
+	let browseIconOnly = false;
 	let sortIconOnly = false;
 
 	/** Reports whether the toolbar's container query has hidden a label (CSS decides the width). */
@@ -198,145 +207,104 @@
 		}
 	}
 
-	$: categories = (() => {
-		const seen = new Set<string>();
-		const out: string[] = [];
-		for (const cat of [...getDefaultCategories(), ...customCategories]) {
-			if (!seen.has(cat)) {
-				seen.add(cat);
-				out.push(cat);
-			}
-		}
-		for (const t of allThreads) {
-			const cat = categorizeThread(t);
-			if (!seen.has(cat)) {
-				seen.add(cat);
-				out.push(cat);
-			}
-		}
-		return out;
-	})();
+	$: extras = $forumExtrasStore;
+	$: forumLabels = countLabels(extras?.labels ?? [], allThreads);
+	// A forum whose staff set labels offers those and what threads carry; another one a few to begin with.
+	$: labelOptions = uniqueLabels([...forumLabels.map((label) => label.name), ...(extras?.labels.length ? [] : SUGGESTED_LABELS)]);
 
-	// Categories added here and not yet used by a thread live only in this browser.
-	let customCategories: string[] = [];
-	let categoryEditor: { mode: 'rename'; from: string } | { mode: 'add' } | null = null;
-	let categoryDraft = '';
-	let categoryInput: HTMLInputElement | null = null;
+	/** The open thread's labels, while they are being changed in the strip under the toolbar. */
+	let labelDraft: { thread: ForumPost; labels: string[]; pending: string } | null = null;
+	let labelError = '';
+	let savingLabels = false;
 
-	function customCategoriesKey(channelId: string): string {
-		return `wabi-forum-custom-categories:${channelId}`;
+	function editLabels(thread: ForumPost) {
+		labelDraft = { thread, labels: labelsOf(thread), pending: '' };
+		labelError = '';
 	}
 
-	function loadCustomCategories(channelId: string): string[] {
-		try {
-			const raw = localStorage.getItem(customCategoriesKey(channelId));
-			if (!raw) return [];
-			const parsed = JSON.parse(raw);
-			return Array.isArray(parsed)
-				? parsed.filter((c): c is string => typeof c === 'string')
-				: [];
-		} catch {
-			return [];
-		}
+	/** Focus goes back to the thread's actions, where the strip was asked for. */
+	function closeLabels(returnFocus = false) {
+		const wasOpen = Boolean(labelDraft);
+		labelDraft = null;
+		labelError = '';
+		if (returnFocus && wasOpen) void tick().then(() => starterActionsEl?.querySelector<HTMLElement>('.forum-more')?.focus());
 	}
 
-	function saveCustomCategories() {
-		if (!effectiveChannel) return;
-		try {
-			localStorage.setItem(
-				customCategoriesKey(effectiveChannel),
-				JSON.stringify(customCategories)
-			);
-		} catch {
-			// storage unavailable
-		}
+	function closeLabelsOnEscape(node: HTMLFormElement) {
+		const press = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape') return;
+			e.preventDefault();
+			closeLabels(true);
+		};
+		node.addEventListener('keydown', press);
+		return { destroy: () => node.removeEventListener('keydown', press) };
 	}
 
-	async function openCategoryEditor(next: { mode: 'rename'; from: string } | { mode: 'add' }) {
-		categoryEditor = next;
-		categoryNotice = null;
-		categoryDraft = next.mode === 'rename' ? next.from : '';
-		await tick();
-		categoryInput?.focus();
-		categoryInput?.select();
-	}
-
-	/** Closes the strip; from its own Cancel, Esc or submit, focus goes back to the Category menu. */
-	function closeCategoryEditor(returnFocus = false) {
-		const wasOpen = Boolean(categoryEditor);
-		categoryEditor = null;
-		categoryDraft = '';
-		if (returnFocus && wasOpen) void tick().then(() => toolbarEl?.querySelector<HTMLElement>('.forum-category-select')?.focus());
-	}
-
-	async function commitCategoryEditor() {
-		const editor = categoryEditor;
-		const name = categoryDraft.trim();
-		closeCategoryEditor(true);
-		if (!editor || !name) return;
-		if (editor.mode === 'add') {
-			if (!customCategories.includes(name)) {
-				customCategories = [...customCategories, name];
-				saveCustomCategories();
-			}
-			return;
-		}
-		const from = editor.from;
-		if (name === from || !effectiveChannel) return;
+	async function commitLabels() {
+		if (!labelDraft || !effectiveChannel || savingLabels) return;
+		const { thread, labels, pending } = labelDraft;
 		const channel = effectiveChannel;
-		const total = allThreads.filter((t) => categorizeThread(t) === from).length;
-		const { failure } = await runAction(() => renameForumCategory(channel, from, name), (ok) => ok || total === 0);
-		if (channel !== effectiveChannel) return;
-		const moved = failure ? total - get(forumThreadsStore).filter((t) => categorizeThread(t) === from).length : total;
-		if (failure) categoryNotice = { ...forumRenameCopy(from, name, moved, total), error: failure };
-		// Nothing moved: the category keeps its name here too.
-		if (failure && moved <= 0) return;
-		if (customCategories.includes(from)) {
-			customCategories = customCategories.map((c) => (c === from ? name : c));
-			saveCustomCategories();
+		savingLabels = true;
+		try {
+			const { failure } = await runAction(() => updateForumPost(channel, thread.thread_id, thread.post_id, labelsAsSaved([...labels, pending])), (done) => Boolean(done));
+			if (failure) labelError = failure;
+			else closeLabels(true);
+		} finally {
+			savingLabels = false;
 		}
-		if (activeCategory === from) activeCategory = name;
 	}
 
-	$: categorizedThreads = sortForumThreads(allThreads.filter((t) => {
-		if (activeCategory && categorizeThread(t) !== activeCategory) return false;
+	/** The staff's list from "Browse topics". A label with a new name takes it on its threads first. */
+	async function handleSaveLabels(labels: ForumLabel[], renamed: { from: string; to: string }[]): Promise<{ title: string; text: string; error: string } | null> {
+		const channel = effectiveChannel;
+		if (!channel) return null;
+		const carry = (name: string) => get(forumThreadsStore).filter((thread) => labelsOf(thread).some((label) => sameLabel(label, name))).length;
+		for (const { from, to } of renamed) {
+			const total = carry(from);
+			const { failure } = await runAction(() => renameForumLabel(channel, from, to), (ok) => ok || total === 0);
+			if (channel !== effectiveChannel) return null;
+			if (failure) return { ...forumRenameCopy(from, to, total - carry(from), total), error: failure };
+			chosenLabels = chosenLabels.map((name) => (sameLabel(name, from) ? to : name));
+		}
+		const { failure } = await runAction(() => saveLabels(channel, labels), (ok) => ok);
+		return failure ? { title: $_('forum_labels.not_saved'), text: $_('forum_labels.not_saved_text'), error: failure } : null;
+	}
+
+	async function toggleBrowse() {
+		if (!browsing && replyComposer && !(await replyComposer.confirmDiscard())) return;
+		closeLabels();
+		showNewThread = false;
+		browsing = !browsing;
+	}
+
+	const awardsOn = (awards: ForumAward[] | undefined, postId: string) => (awards ?? []).filter((award) => award.postId === postId);
+
+	async function handleGiveAward(post: ForumPost, why: string): Promise<string | null> {
+		const channel = effectiveChannel;
+		if (!channel) return null;
+		return (await runAction(() => giveAward(channel, post.thread_id, post.post_id, why), (ok) => ok)).failure;
+	}
+
+	async function handleTakeOffAward(award: ForumAward): Promise<string | null> {
+		const channel = effectiveChannel;
+		if (!channel) return null;
+		return (await runAction(() => takeOffAward(channel, award.id), (ok) => ok)).failure;
+	}
+	let givingAward = false;
+
+	$: listedThreads = sortForumThreads(allThreads.filter((t) => {
+		if (!hasLabels(t, chosenLabels)) return false;
 		if (searchQuery) {
 			const q = searchQuery.toLowerCase();
 			if (
 				!t.title.toLowerCase().includes(q) &&
 				!t.body.toLowerCase().includes(q) &&
-				!t.tags.some((tag) => tag.toLowerCase().includes(q))
+				!labelsOf(t).some((label) => label.toLowerCase().includes(q))
 			)
 				return false;
 		}
 		return true;
 	}), sort);
-	$: showRowCategory = forumRowsShowCategory(allThreads.map(categorizeThread), Boolean(activeCategory));
-
-	$: categoryCounts = (() => {
-		const counts = new Map<string, number>();
-		for (const t of allThreads) {
-			const cat = categorizeThread(t);
-			counts.set(cat, (counts.get(cat) || 0) + 1);
-		}
-		return counts;
-	})();
-
-	// The filter lists what you can find: categories in use, the ones added on this device and the
-	// applied one. Unused defaults stay suggestions in the new-thread form.
-	$: filterCategories = forumFilterCategories(categories, categoryCounts, customCategories, activeCategory);
-	$: categoryItems = [
-		{ id: 'all', label: $_('forum_channel.all_threads'), role: 'menuitemradio', checked: !activeCategory, hint: String(allThreads.length), onSelect: () => void chooseCategory(null) },
-		...filterCategories.map((cat, index): MenuEntry => ({ id: `category-${index}`, label: cat, keepCase: true, role: 'menuitemradio', checked: activeCategory === cat, hint: String(categoryCounts.get(cat) || 0), onSelect: () => void chooseCategory(cat) })),
-		...(canCurrentUserPost
-			? [
-				{ id: 'manage', type: 'separator' },
-				...(activeCategory ? [{ id: 'rename', label: $_('forum_channel.rename_category_label', { values: { name: activeCategory } }), keepCase: true, icon: 'pencil', onSelect: () => void openCategoryEditor({ mode: 'rename', from: activeCategory as string }) }] : []),
-				{ id: 'add', label: $_('forum_channel.add_category'), icon: 'plus', onSelect: () => void openCategoryEditor({ mode: 'add' }) },
-			]
-			: []),
-	] as MenuEntry[];
-
 	$: selectedThread = allThreads.find((t) => t.post_id === selectedThreadId) || null;
 	$: selectedPosts = selectedThreadId ? (postsByThread.get(selectedThreadId) || []) : [];
 	$: threadStarter = selectedPosts.find((p) => p.is_thread_starter) || selectedThread;
@@ -345,10 +313,15 @@
 		? (threadStarter.attachments ?? extractForumAttachments(threadStarter.body))
 		: [];
 	$: starterText = threadStarter ? stripForumImageMarkdown(threadStarter.body) : '';
+	// What comes in while the list or the thread is open slides in; what was there when it opened does not.
+	const threadArrivals = watchArrivals();
+	const replyArrivals = watchArrivals();
+	$: listedIds = allThreads.filter((thread) => thread.channel_id === effectiveChannel).map((thread) => thread.post_id);
+	$: newThreads = threadArrivals(effectiveChannel ?? '', listedIds.length ? listedIds : null);
+	$: newReplies = replyArrivals(`${effectiveChannel}:${selectedThreadId}`, selectedPosts.length ? threadReplies.map((reply) => reply.post_id) : null);
 	$: hasSolution = threadReplies.some((r) => r.is_solution);
 	$: canCurrentUserPost = Boolean($currentUser?.dbUserId);
-	$: starterCategory = threadStarter ? categorizeThread(threadStarter) : '';
-	$: starterTags = threadStarter ? threadStarter.tags.filter((tag) => tag !== starterCategory) : [];
+	$: starterLabels = threadStarter ? labelsOf(threadStarter) : [];
 	$: starterScore = threadStarter ? forumScore(threadStarter) : 0;
 	// The thread's author (or a moderator) picks its solution: the quiet button is not offered to
 	// every reader on every reply, nor on the viewer's own replies (forum-wiki#8). The server still
@@ -360,9 +333,14 @@
 	$: threadMenuItems = threadStarter
 		? forumShareItems(
 			{ kind: 'forum_post', id: threadStarter.post_id, slug: slugify(threadStarter.title), title: threadStarter.title, channelId: effectiveChannel, subtitle: threadStarterAuthor?.username },
-			canDeleteForumPost($currentUser, threadStarter.author_user_id)
-				? [{ id: 'remove-thread', label: $_('forum_channel.remove_thread'), icon: 'trash', danger: true, disabled: Boolean(deletingPostId), onSelect: () => void handleDeletePost(threadStarter as ForumPost) }]
-				: [],
+			[
+				...(canCurrentUserPost && canManageForumPost($currentUser, threadStarter.author_user_id)
+					? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => editLabels(threadStarter as ForumPost) } as MenuEntry]
+					: []),
+				...(canDeleteForumPost($currentUser, threadStarter.author_user_id)
+				? [{ id: 'remove-thread', label: $_('forum_channel.remove_thread'), icon: 'trash', danger: true, disabled: Boolean(deletingPostId), onSelect: () => void handleDeletePost(threadStarter as ForumPost) } as MenuEntry]
+				: []),
+			],
 		)
 		: [];
 	let starterActionsEl: HTMLElement | null = null;
@@ -380,8 +358,10 @@
 
 	async function selectThread(thread: ForumPost) {
 		if (thread.post_id !== selectedThreadId && replyComposer && !(await replyComposer.confirmDiscard())) return;
-		closeCategoryEditor();
+		closeLabels();
 		showNewThread = false;
+		browsing = false;
+		givingAward = false;
 		// A notice belongs to the action that failed; opening another thread starts clean.
 		postNotice = null;
 		forumErrorStore.set(null);
@@ -399,12 +379,12 @@
 	let loadedChannel: string | undefined;
 	$: if (effectiveChannel && effectiveChannel !== loadedChannel) {
 		loadedChannel = effectiveChannel;
-		customCategories = loadCustomCategories(effectiveChannel);
-		loadThreads(effectiveChannel);
-		closeCategoryEditor();
-		activeCategory = null;
+		void loadThreads(effectiveChannel);
+		void loadExtras(effectiveChannel);
+		closeLabels();
+		chosenLabels = [];
+		browsing = false;
 		postNotice = null;
-		categoryNotice = null;
 	}
 
 	$: if (draftSurface === 'glance' && previewPostId && allThreads.length) {
@@ -437,12 +417,17 @@
 
 	async function handleNewThread() {
 		if (showNewThread || (replyComposer && !(await replyComposer.confirmDiscard()))) return;
-		closeCategoryEditor();
+		closeLabels();
+		browsing = false;
 		showNewThread = true;
 	}
 
 	/** The back crumb: leave the thread (or the new-thread form, whose draft is kept) for the list. */
 	async function returnToThreads() {
+		if (browsing) {
+			browsing = false;
+			return;
+		}
 		if (showNewThread) {
 			showNewThread = false;
 			forumErrorStore.set(null);
@@ -459,14 +444,15 @@
 		forumErrorStore.set(null);
 	}
 
-	async function handleCreateNewThread(body: string, title?: string, category?: string): Promise<true | string | false> {
+	async function handleCreateNewThread(body: string, title?: string, labels: string[] = []): Promise<true | string | false> {
 		if (!effectiveChannel) return false;
 		const submittingChannel = effectiveChannel;
 		// The form says its own failure (the server's reason); the store's line is not repeated anywhere else.
-		const { result: post, failure } = await runAction(() => createThread(submittingChannel, body, title, undefined, category || undefined), (done) => Boolean(done));
+		const { result: post, failure } = await runAction(() => createThread(submittingChannel, body, title, labelsAsSaved(labels).tags, labelsAsSaved(labels).category || undefined), (done) => Boolean(done));
 		if (post && submittingChannel === effectiveChannel) {
 			showNewThread = false;
-			if (category) activeCategory = category;
+			// The new thread is in the list, also when it carries other labels.
+			if (!hasLabels(post, chosenLabels)) chosenLabels = [];
 			void selectThread(post);
 		}
 		return post ? true : (failure ?? false);
@@ -492,6 +478,7 @@
 		} finally {
 			const { [post.post_id]: _done, ...rest } = votingIds;
 			votingIds = rest;
+			void loadExtras(channel);
 		}
 	}
 
@@ -506,20 +493,21 @@
 			if (failure) sayAtPost(post, 'solution', failure);
 		} finally {
 			markingId = null;
+			void loadExtras(channel);
 		}
 	}
 
-	async function chooseCategory(cat: string | null) {
-		if (cat === activeCategory) return;
+	async function chooseLabels(labels: string[]) {
 		if (replyComposer && !(await replyComposer.confirmDiscard())) return;
-		closeCategoryEditor();
+		closeLabels();
 		postNotice = null;
+		browsing = false;
 		forumSelectedThreadIdStore.set(null);
-		activeCategory = cat;
+		chosenLabels = labels;
 	}
 
 	function clearFilters() {
-		void chooseCategory(null);
+		void chooseLabels([]);
 		searchQuery = '';
 	}
 
@@ -548,7 +536,11 @@
 			kind: 'forum',
 			channelId: () => effectiveChannel,
 			busy: () => actionsInFlight > 0 || get(forumLoadingStore),
-			look: async () => !effectiveChannel || refresh(effectiveChannel)
+			look: async () => {
+				if (!effectiveChannel) return true;
+				void loadExtras(effectiveChannel);
+				return refresh(effectiveChannel);
+			}
 		});
 		return () => live?.stop();
 	});
@@ -562,12 +554,13 @@
 <div
 	class="forum-channel"
 	class:in-panel={inPanel}
-	class:is-reading={Boolean(selectedThread) && !showNewThread}
+	class:is-reading={Boolean(selectedThread) && !showNewThread && !browsing}
 	class:is-composing={showNewThread}
-	class:has-dock={Boolean(selectedThread) && !showNewThread && canCurrentUserPost}
+	class:is-browsing={browsing}
+	class:has-dock={Boolean(selectedThread) && !showNewThread && !browsing && canCurrentUserPost}
 >
 	<div class="forum-toolbar" bind:this={toolbarEl}>
-		{#if selectedThread || showNewThread}
+		{#if selectedThread || showNewThread || browsing}
 			{#if $isMobile}<span hidden use:closeOnBack={() => void returnToThreads()}></span>{/if}
 			<button type="button" class="w-btn w-btn--quiet forum-back" on:click={() => void returnToThreads()}>
 				<Icon name="chevLeft" size={16} />
@@ -575,17 +568,12 @@
 			</button>
 		{/if}
 		<div class="forum-filters">
-			<Menu
-				class={`w-select forum-category-select${activeCategory ? ' w-select--applied' : ''}`}
-				label={$_('forum_channel.category')}
-				heading={$_('forum_channel.category')}
-				triggerLabel={$_('forum_channel.category_trigger', { values: { name: activeCategory ?? $_('forum_channel.all_threads') } })}
-				items={categoryItems}
-			>
-				<span class="w-select__label">{$_('forum.category')}</span>
-				<span class="w-select__value">{activeCategory ?? $_('forum_channel.all_short')}</span>
-				<Icon name="chevDown" size={16} />
-			</Menu>
+			<Tooltip text={$_('forum_labels.browse')} disabled={!browseIconOnly}>
+				<button type="button" class="w-btn w-btn--quiet forum-browse-open" aria-expanded={browsing} on:click={() => void toggleBrowse()}>
+					<Icon name="layers" size={16} />
+					<span class="forum-new-label" use:watchHidden={(hidden) => (browseIconOnly = hidden)}>{$_('forum_labels.browse')}</span>
+				</button>
+			</Tooltip>
 			<!-- Sort stays at every width: under 36em of forum it folds to its glyph, named by the tooltip. -->
 			<Tooltip text={$_('forum_channel.sort_trigger', { values: { label: sortLabel } })} disabled={!sortIconOnly}>
 				<Menu class="w-select forum-sort" label={$_('forum_channel.sort_threads')} heading={$_('forum_channel.sort_threads')} triggerLabel={$_('forum_channel.sort_trigger', { values: { label: sortLabel } })} items={sortItems}>
@@ -617,32 +605,31 @@
 		<LoadLine class="forum-loadline" active={isLoading} label={$_('forum_channel.loading_threads')} />
 	</div>
 
-	{#if categoryEditor}
-		<form class="forum-category-editor" on:submit|preventDefault={() => void commitCategoryEditor()}>
-			<label class="forum-category-editor-label" for="forum-category-editor-{draftSurface}">
-				{categoryEditor.mode === 'rename' ? $_('forum_channel.rename_category', { values: { name: categoryEditor.from } }) : $_('forum_channel.new_category')}
-			</label>
-			<input
-				id="forum-category-editor-{draftSurface}"
-				class="w-field w-field--chrome"
-				bind:this={categoryInput}
-				bind:value={categoryDraft}
-				placeholder={$_('forum.category_name_placeholder')}
-				on:keydown={(e) => { if (e.key === 'Escape') { e.preventDefault(); closeCategoryEditor(true); } }}
-			/>
-			<button type="submit" class="w-btn w-btn--sm" disabled={!categoryDraft.trim()}>{categoryEditor.mode === 'rename' ? $_('forum_channel.rename_btn') : $_('forum_channel.add_btn')}</button>
-			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => closeCategoryEditor(true)}>{$_('common.cancel')}</button>
-			<span class="forum-category-editor-hint">
-				{categoryEditor.mode === 'rename' ? $_('forum_channel.category_moves_hint') : $_('forum_channel.category_device_hint')}
-			</span>
+	{#if labelDraft}
+		<form
+			class="forum-category-editor"
+			on:submit|preventDefault={() => void commitLabels()}
+			use:closeLabelsOnEscape
+		>
+			<span class="forum-category-editor-label" id="forum-labels-of-{draftSurface}">{$_('forum_labels.labels_of', { values: { title: labelDraft.thread.title } })}</span>
+			<ForumLabelPicker options={labelOptions} bind:value={labelDraft.labels} bind:pending={labelDraft.pending} labelledby="forum-labels-of-{draftSurface}" disabled={savingLabels} />
+			<button type="submit" class="w-btn w-btn--sm" aria-busy={savingLabels} disabled={savingLabels}>{$_('forum_labels.save')}</button>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={savingLabels} on:click={() => closeLabels(true)}>{$_('common.cancel')}</button>
+			{#if labelError}<p class="w-field-error" role="alert"><Icon name="alert" size={14} />{labelError}</p>{/if}
 		</form>
-	{:else if categoryNotice}
-		<!-- A rename that failed is said in the strip where it was asked, at every width. -->
-		<div class="forum-category-notice">
-			<Notice title={categoryNotice.title} text={categoryNotice.text} error={categoryNotice.error} ondismiss={() => { categoryNotice = null; void tick().then(() => toolbarEl?.querySelector<HTMLElement>('.forum-category-select')?.focus()); }} />
-		</div>
 	{/if}
 
+	{#if browsing}
+		<ForumBrowse
+			labels={forumLabels}
+			saved={extras?.labels ?? []}
+			threads={allThreads}
+			canEdit={extras?.canSetLabels ?? false}
+			onLabel={(name) => void chooseLabels([name])}
+			onOpen={(thread) => void selectThread(thread)}
+			onSave={handleSaveLabels}
+		/>
+	{:else}
 	<div class="forum-panes">
 		{#if isLoading && allThreads.length === 0}
 			<div class="forum-post-list">
@@ -659,9 +646,13 @@
 		{:else}
 			<section class="forum-post-list" aria-labelledby="forum-list-head-{draftSurface}">
 				<h2 class="forum-list-head" id="forum-list-head-{draftSurface}">
-					<span class="w-kicker">{activeCategory ?? $_('forum_channel.threads')}</span>
-					<span class="w-count">{categorizedThreads.length}</span>
+					<span class="w-kicker">{chosenLabels.length ? chosenLabels.join(' + ') : $_('forum_channel.threads')}</span>
+					<span class="w-count">{listedThreads.length}</span>
 				</h2>
+				<ForumLabelBar labels={forumLabels} chosen={chosenLabels} total={allThreads.length} onChoose={(labels) => void chooseLabels(labels)} />
+				{#if extras && extras.toGive > 0}
+					<p class="forum-award-note"><Icon name="award" size={16} />{$_('forum_awards.you_have', { values: { count: extras.toGive } })}</p>
+				{/if}
 				{#if loadCopy && !selectedThread && !showNewThread}
 					<!-- A reload that failed while threads are listed is said above the list it refreshes. -->
 					<div class="forum-notice">
@@ -676,19 +667,21 @@
 						title={$_('forum_channel.no_threads_in', { values: { channel: channelName } })}
 						text={$_('forum_channel.longer_text')}
 					/>
-				{:else if categorizedThreads.length === 0}
+				{:else if listedThreads.length === 0}
 					<EmptyState class="forum-empty" icon="search" as="p" title={$_('forum.empty_match_title')} text={$_('forum.empty_match_text')} />
 					<div class="forum-empty-actions">
 						<button type="button" class="w-btn w-btn--sm" on:click={clearFilters}>{$_('forum.clear_filters')}</button>
 					</div>
 				{:else}
 					<ul class="forum-post-rows">
-						{#each categorizedThreads as thread (thread.post_id)}
+						{#each listedThreads as thread (thread.post_id)}
 							<li>
 								<ForumPostRow
 									{thread}
 									active={thread.post_id === selectedThreadId}
-									showCategory={showRowCategory}
+									arrivals={newThreads}
+									{chosenLabels}
+									awards={awardsOn(extras?.awards, thread.post_id).length}
 									onClick={() => void selectThread(thread)}
 									channelId={effectiveChannel}
 								/>
@@ -705,8 +698,8 @@
 						<ForumComposer
 							{draftSurface}
 							showTitle={true}
-							categoryOptions={categories}
-							initialCategory={activeCategory ?? ''}
+							{labelOptions}
+							initialLabels={chosenLabels}
 							channelId={effectiveChannel}
 							placeholder={$_('forum.reply_start_placeholder')}
 							onSubmit={handleCreateNewThread}
@@ -730,8 +723,7 @@
 							<article class="forum-article" aria-labelledby="forum-article-title-{draftSurface}">
 								<header class="forum-article-head">
 									<p class="forum-article-kicker">
-										<span class="w-kicker">{starterCategory}</span>
-										{#each starterTags as tag}<span class="w-tag">{tag}</span>{/each}
+										<ForumLabelTags labels={starterLabels} />
 										{#if hasSolution}
 											<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved')}</span>
 										{/if}
@@ -742,6 +734,7 @@
 											{#if threadStarterAuthor?.profilePicture}<ProfileMedia src={mediaUrl(threadStarterAuthor.profilePicture)} alt="" />{:else}{avatarInitial(starterName)}{/if}
 										</span>
 										<span class="forum-byline-name" title={threadStarterAuthor ? undefined : $_('forum_channel.author_not_in_directory')}>{starterName}</span>
+										<ForumScore standing={extras?.people[threadStarter.author_user_id]} name={starterName} />
 										<span class="forum-byline-sep" aria-hidden="true">·</span>
 										<time class="forum-byline-time" datetime={new Date(forumMillis(threadStarter.created_at_micros)).toISOString()} title={fullDate(threadStarter.created_at_micros)}>{formatForumTime(threadStarter.created_at_micros)}</time>
 										<span class="forum-byline-sep" aria-hidden="true">·</span>
@@ -811,11 +804,24 @@
 									{:else}
 										<p class="forum-score">{$_('forum.score', { values: { count: starterScore } })}</p>
 									{/if}
+									{#if !givingAward && canGiveAward(extras, $currentUser?.dbUserId, threadStarter)}
+										<button type="button" class="w-btn w-btn--quiet forum-give-award" on:click={() => (givingAward = true)}><Icon name="award" size={14} />{$_('forum_awards.give')}</button>
+									{/if}
 									<Menu class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} triggerLabel={$_('forum_channel.thread_actions')} align="end" items={threadMenuItems}>
 										<Icon name="more" />
 									</Menu>
 								</div>
 								{#if starterVoteNote}<p class="forum-vote-source">{starterVoteNote}</p>{/if}
+								<ForumAwards
+									awards={awardsOn(extras?.awards, threadStarter.post_id)}
+									bind:giving={givingAward}
+									to={starterName}
+									left={extras?.toGive ?? 0}
+									onGive={(why) => handleGiveAward(threadStarter as ForumPost, why)}
+									onTakeOff={handleTakeOffAward}
+									{draftSurface}
+									postId={threadStarter.post_id}
+								/>
 								{#if postNotice && postNotice.postId === threadStarter.post_id}
 									<div class="forum-post-notice" use:reveal>
 										<Notice title={postNotice.title} text={postNotice.text} error={postNotice.error} ondismiss={() => dismissPostNotice(starterActionsEl)} />
@@ -833,7 +839,14 @@
 									<ForumReply
 										{reply}
 										{draftSurface}
+										arrivals={newReplies}
 										isSolution={reply.is_solution}
+										standing={extras?.people[reply.author_user_id]}
+										awards={awardsOn(extras?.awards, reply.post_id)}
+										canGiveAward={canGiveAward(extras, $currentUser?.dbUserId, reply)}
+										awardsLeft={extras?.toGive ?? 0}
+										onGiveAward={(why) => handleGiveAward(reply, why)}
+										onTakeOffAward={handleTakeOffAward}
 										voting={Boolean(votingIds[reply.post_id])}
 										canVote={canCurrentUserPost}
 										{votesOffered}
@@ -870,4 +883,5 @@
 			</div>
 		{/if}
 	</div>
+	{/if}
 </div>

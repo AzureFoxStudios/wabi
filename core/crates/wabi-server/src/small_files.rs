@@ -72,6 +72,7 @@ pub const FILES: &[SmallFile] = &[
     file("field_sessions_v1.json", "the sessions of the field pilot", "",
         |state| !crate::api::field::file_reads(&state.config.data_dir)),
     file("file_offer_policy.json", "who accepts direct file offers", "", |state| state.file_offers.file_is_damaged()),
+    file("forum_extras.json", "the labels of the forums and the awards people gave there", "", |state| state.forum_extras.is_damaged()),
     file("job_queue.json", "work that waits for helper machines", "The next start keeps a copy and begins a new one.",
         |state| crate::jobs::file_is_damaged(&at(state, "job_queue.json"))),
     file("join-invites-v1.json", "the invitations", "", |state| !crate::api::invites::file_reads(&state.config.data_dir)),

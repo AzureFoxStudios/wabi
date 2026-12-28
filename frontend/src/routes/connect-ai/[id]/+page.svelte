@@ -103,6 +103,7 @@
 				<ul class="rooms">{#each review.rooms as room}<li>#{room}</li>{/each}</ul>
 			{:else}<p>{$_('connect_ai.own_no_rooms')}</p>{/if}
 			<p>{$_('connect_ai.server_never')}</p>
+			<p>{$_('connect_ai.server_alerts')}</p>
 			<p>{$_('connect_ai.own_seen', { values: { name: `@${review.botName}` } })}</p>
 			<p>{$_(review.openToOthers ? 'connect_ai.own_calls_open' : 'connect_ai.own_calls')}</p>
 		{:else if review.wholeServer}
@@ -113,6 +114,7 @@
 				<ul class="rooms">{#each review.rooms as room}<li>#{room}</li>{/each}</ul>
 			{:else}<p>{$_('connect_ai.server_no_rooms')}</p>{/if}
 			<p>{$_('connect_ai.server_never')}</p>
+			<p>{$_('connect_ai.server_alerts')}</p>
 			<p>{$_('connect_ai.server_seen', { values: { name: `@${review.botName}` } })}</p>
 		{:else}
 			<h1>{$_('connect_ai.heading', { values: { app: name, project: review.project ?? '' } })}</h1>

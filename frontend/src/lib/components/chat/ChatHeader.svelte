@@ -630,7 +630,7 @@
 		items.push({
 			id: 'mute',
 			label: muted ? (conversation ? $_('chat_header.unmute_conv') : $_('chat_header.unmute_channel')) : conversation ? $_('chat_header.mute_conv') : $_('chat_header.mute_channel'),
-			icon: 'bell',
+			icon: 'eyeOff',
 			hint: $_('chat_header.this_device'),
 			onSelect: () => toggleServerMutedChannelId(channelId)
 		});

@@ -2,6 +2,7 @@ use axum::extract::{Path, State};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
@@ -12,6 +13,7 @@ use crate::forum_votes;
 use crate::state::AppState;
 use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
+use wabidb::projections::forum::ForumProjection;
 
 fn thread_locks() -> &'static crate::call_access::SessionLocks {
     static LOCKS: std::sync::OnceLock<crate::call_access::SessionLocks> =
@@ -19,7 +21,7 @@ fn thread_locks() -> &'static crate::call_access::SessionLocks {
     LOCKS.get_or_init(Default::default)
 }
 
-async fn can_moderate(
+pub(super) async fn can_moderate(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
@@ -39,13 +41,13 @@ async fn can_moderate(
 
 /// The moment before which this room's posts are hidden from the caller
 /// (`channel_access::history_cutoff`).
-async fn hidden_before(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>, AppError> {
+pub(super) async fn hidden_before(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>, AppError> {
     crate::channel_access::history_cutoff_of(state, auth, channel_id).await
 }
 
 /// A post the caller may act on. One hidden from them answers like a missing
 /// one, unless an AI account wrote it itself.
-async fn live_post(
+pub(super) async fn live_post(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
@@ -85,6 +87,13 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
             "/{channel_id}/threads/{thread_id}/posts/{post_id}/solution",
             axum::routing::post(mark_solution),
         )
+        .route("/{channel_id}/extras", axum::routing::get(super::forum_extras::read))
+        .route("/{channel_id}/labels", axum::routing::put(super::forum_extras::set_labels))
+        .route(
+            "/{channel_id}/threads/{thread_id}/posts/{post_id}/award",
+            axum::routing::post(super::forum_extras::give),
+        )
+        .route("/{channel_id}/awards/{award_id}", axum::routing::delete(super::forum_extras::take_off))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::channel_access::require_channel_with_read_gate,
@@ -103,7 +112,17 @@ pub(super) async fn list_threads(
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(&state, auth.user_id, threads.iter().map(|thread| thread.author_user_id as i64)).await;
     }
-    let threads = forum_votes::views(&state, &auth, &channel_id, threads).await?;
+    let mut threads = forum_votes::views(&state, &auth, &channel_id, threads).await?;
+    // As many as `list_posts` shows this reader, so the list never promises a hidden answer.
+    let mut answers: HashMap<String, u64> = HashMap::new();
+    for (thread, at) in ForumProjection::answers(&state.wdb.engine().projection_state(), &channel_id) {
+        if !crate::ai_spaces::is_hidden(cutoff, at) {
+            *answers.entry(thread).or_default() += 1;
+        }
+    }
+    for thread in &mut threads {
+        thread["reply_count"] = json!(thread["thread_id"].as_str().and_then(|id| answers.get(id)).copied().unwrap_or(0));
+    }
     Ok(Json(json!({ "threads": threads })))
 }
 

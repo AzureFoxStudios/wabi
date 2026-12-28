@@ -71,6 +71,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/forum.rs", "delete_post", "can_moderate(", Peer("CommunityContent")),
     ("api/forum.rs", "mark_solution", "can_moderate(", Strict),
     ("api/forum.rs", "update_post", "can_moderate(", Strict),
+    ("api/forum_extras.rs", "read", "can_moderate(", Strict),
+    ("api/forum_extras.rs", "take_off", "can_moderate(", Strict),
     ("api/gallery.rs", "delete_feedback", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/gallery.rs", "delete_work", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/gallery.rs", "edit_work", "require_author_or_moderator(", Strict),
