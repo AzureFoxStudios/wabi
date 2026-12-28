@@ -192,7 +192,11 @@ function blocks(nodes: PasteNode[], ctx: Ctx): string[] {
 	for (let i = 0; i < nodes.length; i += 1) {
 		const node = nodes[i];
 		if (node.tag === '#text' || !isBlockNode(node)) {
-			run.push(node);
+			// Google Sheets and Google Docs put everything, tables too, into one inline element.
+			if (hasTable(node.children ?? [])) {
+				flush();
+				out.push(...blocks(node.children ?? [], ctx));
+			} else run.push(node);
 			continue;
 		}
 		flush();
@@ -354,7 +358,7 @@ export function markdownTable(grid: string[][]): string {
 /** In a message `$5 | 3$` would be read as a formula, and the table would lose a cell. */
 export const priceRow = (row: string[]): string[] => {
 	const line = row.join(' | ');
-	return /\$[^\s$](?:[^$\n]*[^\s$])?\$/.test(line) ? row.map((cell) => cell.replace(/\$/g, '\\$')) : row;
+	return /\$[^\s$](?:[^$\n]*[^\s$])?\$/.test(line) ? row.map((cell) => cell.replace(/`[^`]*`|\$/g, (part) => (part === '$' ? '\\$' : part))) : row;
 };
 
 function tableBlock(table: PasteNode, ctx: Ctx): string[] | null {

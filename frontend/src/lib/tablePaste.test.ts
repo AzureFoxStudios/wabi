@@ -15,6 +15,11 @@ describe('tables copied with their markup', () => {
 		const out = message(table([[e('td', ['Item'], bold), e('td', ['Price'], bold), ''], ['Tea', e('td', [e('b', ['40'])], bold), ''], ['', '', '']]));
 		expect(out).toEqual({ markdown: '| Item | Price |\n| --- | --- |\n| Tea | **40** |', formatted: true, tables: 1 });
 	});
+	test('Google Sheets and Google Docs wrap it all in one inline element', () => {
+		const cells = table([['a', 'b'], ['1', '2']]);
+		expect(message(e('google-sheets-html-origin', [e('style', []), cells])).markdown).toBe('| a | b |\n| --- | --- |\n| 1 | 2 |');
+		expect(message(e('b', [e('p', ['Here:']), e('div', [cells]), e('p', ['Done.'])], { style: 'font-weight:normal' })).markdown).toBe('Here:\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nDone.');
+	});
 	test('merged cells keep the columns in place', () => {
 		const out = message(table([[e('td', ['Week'], { colspan: '2' }), 'Room'], [e('td', ['Mon'], { rowspan: '2' }), 'am', 'A'], ['pm', 'B']]));
 		expect(out.markdown).toBe('| Week |  | Room |\n| --- | --- | --- |\n| Mon | am | A |\n|  | pm | B |');
@@ -25,6 +30,7 @@ describe('tables copied with their markup', () => {
 	});
 	test('prices do not turn into a formula', () => {
 		expect(message(table([['a', 'b'], ['$5', '3$']])).markdown).toEndWith('| \\$5 | 3\\$ |');
+		expect(message(table([['a', 'b', 'c'], ['C:\\$5', '3$', e('td', [e('code', ['$x'])])]])).markdown).toEndWith('| C:\\\\\\$5 | 3\\$ | `$x` |');
 		expect(message(table([['a', 'b'], ['$5', '$6']])).markdown).toEndWith('| $5 | $6 |');
 	});
 	test('the words around a table come along', () => {

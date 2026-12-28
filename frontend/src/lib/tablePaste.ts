@@ -9,7 +9,7 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { convertHtml, markdownTable, plainCell, priceRow } from './editor/htmlMarkdown';
 import { outsideTables } from './messageTables';
-import { toast } from './toast';
+import { toast, type ToastHandle } from './toast';
 
 /** Lines and cells of tab-separated text. A spreadsheet puts a cell with a line break or a tab in quotes. */
 export function tabRows(text: string): string[][] {
@@ -65,6 +65,8 @@ function type(field: HTMLTextAreaElement, start: number, end: number, text: stri
 }
 
 let plainUntil = 0;
+/** The note about the last table. A newer one takes its place at once. */
+let note: ToastHandle | undefined;
 if (typeof window !== 'undefined') {
 	window.addEventListener('keydown', (event) => {
 		if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'v') plainUntil = Date.now() + 1500;
@@ -96,7 +98,8 @@ export function pasteTable(event: ClipboardEvent): boolean {
 	const behind = value.length - end;
 	type(field, start, field.value.length - behind, placed);
 	const pasted = field.value.slice(start, field.value.length - behind);
-	toast(get(_)('table_paste.done'), plain ? {
+	note?.dismiss();
+	note = toast(get(_)('table_paste.done'), plain ? {
 		action: get(_)('table_paste.plain'),
 		onAction: () => { if (field.isConnected && field.value.startsWith(pasted, start)) type(field, start, start + pasted.length, plain); },
 		timeout: 8000
