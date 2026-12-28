@@ -48,6 +48,8 @@ export function createWikiWorkspace() {
 	const wikiChannelId = writable<string | null>(null);
 	let loadRequestId = 0;
 	let revisionRequestId = 0;
+	/** The page whose versions are in `wikiRevisions`. */
+	let revisionsOf: string | null = null;
 	let loadFailed = false;
 
 	const wikiPagesStore = wikiPages;
@@ -58,7 +60,7 @@ export function createWikiWorkspace() {
 	let generation = 0;
 	let disposed = false;
 	function clear() {
-	 generation += 1; loadRequestId += 1; revisionRequestId += 1;
+	 generation += 1; loadRequestId += 1; revisionRequestId += 1; revisionsOf = null;
 	 wikiPages.set([]); wikiRevisions.set([]); wikiChannelId.set(null);
 	 wikiLoading.set(false); wikiError.set(null); historyStatus.set('idle');
 	}
@@ -186,17 +188,21 @@ export function createWikiWorkspace() {
 			const open = openPageId();
 			const version = (list: WikiPage[]) => list.find((page) => page.pageId === open)?.updatedAtMicros;
 			if (!open || version(pages) === undefined || version(pages) === version(shown)) return true;
-			await loadRevisions(channelId, open, true);
+			await loadRevisions(channelId, open);
 		} catch { /* The next look tries again. What is on the page stays. */ }
 		return true;
 	}
 
-	async function loadRevisions(channelId: string, pageId: string, quiet = false): Promise<void> {
+	async function loadRevisions(channelId: string, pageId: string): Promise<void> {
 		const requestId = ++revisionRequestId;
 		const isCurrent = capture(channelId);
 		if (!isCurrent()) return;
-		historyStatus.set('loading');
-		if (!quiet) wikiRevisions.set([]);
+		// The versions of the same page stay until the answer is here, so its edit count does not jump.
+		if (revisionsOf !== pageId) {
+			revisionsOf = pageId;
+			wikiRevisions.set([]);
+			historyStatus.set('loading');
+		} else if (get(historyStatus) !== 'ready') historyStatus.set('loading');
 		try {
 			const res = await fetchChannel(channelId,
 				`${apiBase()}/${encodeURIComponent(channelId)}/pages/${encodeURIComponent(pageId)}/revisions`,

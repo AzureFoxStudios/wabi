@@ -1,9 +1,10 @@
 /* ==========================================================================
    FORUM (design contract §8.7) — owner w1-forum.
-   A forum that reads like an article: one 44px toolbar, a calm thread list beside a 720px
-   reading column (one pane with a back crumb under 1050px of forum width), the one prose style
-   (.w-prose, kit-prose.css), labelled vote pills, hairline-separated replies and a reply dock
-   that rests as a field-button in the footer band.
+   A forum that reads like an article: one 44px toolbar, a calm thread list that has the forum to
+   itself until a thread is open and then stands beside a 720px reading column (one pane with a
+   back crumb under 1050px of forum width), the one prose style (.w-prose, kit-prose.css),
+   labelled votes, hairline-separated replies and a reply dock that rests as a field-button in
+   the footer band.
 
    - Colors are --w-* roles or color-mix() of roles; type is a --w-t-* token or
      calc(Npx * var(--w-fs)); corners are --radius-* / --w-pill / --w-avr; edges are --w-bw.
@@ -137,6 +138,8 @@
 	min-height: 0;
 	overflow-y: auto;
 	padding-bottom: 24px;
+	/* A row's facts stand under its words, or in columns of their own, by the list's own width. */
+	container: forum-list / inline-size;
 }
 .forum-reading-pane {
 	display: none;
@@ -151,8 +154,11 @@
 .forum-channel:is(.is-reading, .is-composing) .forum-reading-pane {
 	display: flex;
 }
-/* One pane: the back crumb replaces the filters while reading or writing. */
-.forum-channel:is(.is-reading, .is-composing) .forum-filters {
+/* One pane: the back crumb replaces the filters while reading or writing, and the reader gets a
+   quiet toolbar: a new thread starts from the list. */
+.forum-channel:is(.is-reading, .is-composing) .forum-filters,
+.forum-channel.is-reading .forum-new,
+.forum-channel .forum-close {
 	display: none;
 }
 .forum-reading-content {
@@ -164,56 +170,43 @@
 	padding: 0 var(--forum-gutter) 56px;
 	overflow-wrap: break-word;
 }
-.forum-reading-empty {
-	flex: 1;
-	padding: 8vh 48px 0;
-}
 
+/* Wide: an open thread stands beside the list. With none open the list keeps the whole forum. */
 @container forum (min-width: 1050px) {
-	.forum-panes {
+	.forum-channel.is-reading .forum-panes {
 		grid-template-columns: clamp(280px, 34%, 400px) minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr) var(--w-foot, 80px);
 	}
-	.forum-post-list,
 	.forum-channel.is-reading .forum-post-list {
 		display: flex;
 		grid-area: 1 / 1 / 2 / 2;
 		border-right: var(--w-bw) solid var(--w-line);
 	}
-	.forum-reading-pane {
-		display: flex;
+	.forum-channel.is-reading .forum-reading-pane {
 		grid-area: 1 / 2 / 3 / 3;
 	}
 	/* The list column ends on the footer rule (§2.2): the reply dock's top rule runs on under the
-	   list, and with no dock (no thread open) it runs across the whole forum. */
-	.forum-panes::after {
+	   list, and with no dock (a guest reads) it runs across the whole forum. */
+	.forum-channel.is-reading .forum-panes::after {
 		content: '';
 		grid-area: 2 / 1 / 3 / 2;
 		border-top: var(--w-bw) solid var(--w-line);
 		border-right: var(--w-bw) solid var(--w-line);
 		pointer-events: none;
 	}
-	.forum-channel:not(.has-dock) .forum-panes::after {
+	.forum-channel.is-reading:not(.has-dock) .forum-panes::after {
 		grid-column: 1 / 3;
 		border-right: 0;
 	}
 	.forum-channel.is-reading .forum-filters {
 		display: flex;
 	}
+	.forum-channel.is-reading .forum-new,
+	.forum-channel.is-reading .forum-close {
+		display: inline-flex;
+	}
 	.forum-channel:not(.is-composing, .is-browsing) .forum-back {
 		display: none;
-	}
-	/* Writing a new thread takes the whole forum; the crumb leads back (the draft is kept). */
-	.forum-channel.is-composing .forum-panes {
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr);
-	}
-	.forum-channel.is-composing .forum-post-list,
-	.forum-channel.is-composing .forum-panes::after {
-		display: none;
-	}
-	.forum-channel.is-composing .forum-reading-pane {
-		grid-area: 1 / 1 / 2 / 2;
 	}
 }
 
@@ -289,17 +282,16 @@
 	.forum-panes {
 		--forum-gutter: 16px;
 	}
-	.forum-reading-empty {
-		padding: 24px 16px 0;
-	}
 }
 
 /* ---------- list ---------- */
+.forum-list-top {
+	flex: none;
+}
 .forum-list-head {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	flex: none;
 	box-sizing: border-box;
 	height: 40px;
 	padding: 0 var(--forum-gutter);
@@ -313,6 +305,11 @@
 }
 .forum-list-head .w-count {
 	order: 2;
+}
+.forum-list-col {
+	display: none;
+	color: var(--w-faint);
+	font: var(--w-t-caption);
 }
 .forum-post-rows {
 	display: flex;
@@ -336,7 +333,7 @@
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;
-	gap: 4px;
+	gap: 6px;
 	box-sizing: border-box;
 	width: 100%;
 	margin: 0;
@@ -353,11 +350,20 @@
 	outline: 2px solid var(--w-accent);
 	outline-offset: -2px;
 }
+.forum-post-row-words {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
 .forum-post-row-kicker {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 4px 10px;
+}
+.forum-post-row-kicker .forum-post-row-fresh {
+	color: var(--w-accent);
 }
 .forum-post-row-title {
 	display: -webkit-box;
@@ -369,6 +375,10 @@
 	line-clamp: 2;
 	-webkit-box-orient: vertical;
 }
+/* Read here before, and nothing new in it: the ones still to read stand out by themselves. */
+.forum-post-row.is-read:not(.active) .forum-post-row-title {
+	color: color-mix(in srgb, var(--w-text) 40%, var(--w-mute));
+}
 .forum-post-row-excerpt {
 	display: -webkit-box;
 	overflow: hidden;
@@ -378,23 +388,130 @@
 	line-clamp: 2;
 	-webkit-box-orient: vertical;
 }
-.forum-post-row-meta {
+/* One line of facts: who began it, how many answers, when the last one came. A long name gives way. */
+.forum-post-row-meta,
+.forum-post-row-by {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: baseline;
-	gap: 2px 6px;
-	margin-top: 2px;
+	min-width: 0;
 	color: var(--w-faint);
 	font: var(--w-t-mono);
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.forum-post-row-latest {
+	display: inline-flex;
+	align-items: baseline;
+}
+:is(.forum-post-row-meta, .forum-post-row-by) > :not(:first-child, .sr-only)::before {
+	content: '·';
+	margin: 0 6px;
 }
 .forum-post-row-author {
 	overflow: hidden;
-	max-width: 100%;
+	min-width: 3ch;
 	color: var(--w-mute);
 	font: var(--w-t-caption);
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+/* On that one line the latest reply says when. Its writer, the start and the votes have no room,
+   unless the list is sorted by votes. */
+.forum-post-row-last,
+.forum-post-row-points:not(.is-sorted-by),
+.forum-post-row-began.is-superseded {
+	display: none;
+}
+
+/* A list with room is a front page: the replies and the latest one get a column each. */
+@container forum-list (min-width: 680px) {
+	.forum-list-top,
+	.forum-post-row-open {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 72px 152px;
+		column-gap: 28px;
+	}
+	.forum-list-top {
+		align-items: center;
+		padding-right: 52px;
+	}
+	.forum-list-head {
+		padding-right: 0;
+	}
+	.forum-list-head::after {
+		display: none;
+	}
+	.forum-list-head .w-count {
+		order: 0;
+	}
+	.forum-list-col {
+		display: block;
+	}
+	.forum-post-rows {
+		gap: 0;
+	}
+	.forum-post-rows > li::before {
+		content: '';
+		display: block;
+		margin-inline: calc(var(--forum-gutter) - 8px);
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.forum-post-row-open {
+		grid-template-rows: auto auto;
+		row-gap: 6px;
+		padding-block: 16px;
+	}
+	.forum-post-row-words {
+		grid-area: 1 / 1;
+	}
+	.forum-post-row-excerpt {
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
+	}
+	.forum-post-row-meta {
+		display: contents;
+	}
+	.forum-post-row-meta > :not(:first-child, .sr-only)::before {
+		content: none;
+	}
+	.forum-post-row-by {
+		grid-area: 2 / 1;
+	}
+	.forum-post-row-replies,
+	.forum-post-row-latest {
+		grid-row: 1 / 3;
+		align-self: start;
+		padding-top: 4px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		font-variant-numeric: tabular-nums;
+	}
+	.forum-post-row-replies {
+		grid-column: 2;
+	}
+	.forum-post-row-replies.is-none {
+		color: var(--w-faint);
+	}
+	.forum-post-row-latest {
+		display: flex;
+		flex-direction: column;
+		grid-column: 3;
+		min-width: 0;
+		color: var(--w-faint);
+		font: var(--w-t-mono);
+	}
+	.forum-post-row-last {
+		display: block;
+		overflow: hidden;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.forum-post-row-points:not(.is-sorted-by),
+	.forum-post-row-began.is-superseded {
+		display: inline;
+	}
 }
 .forum-post-row-images {
 	display: flex;
@@ -438,10 +555,13 @@
 	opacity: 1;
 }
 
-.forum-post-row-replies {
+.forum-post-row-awards {
 	display: inline-flex;
-	align-items: center;
+	align-items: baseline;
 	gap: 4px;
+}
+.forum-post-row-awards :where(svg) {
+	align-self: center;
 }
 
 /* ---------- labels: switches above the list, tags on threads, tiles in Browse topics ---------- */
@@ -454,7 +574,7 @@
 }
 .forum-labels {
 	flex: none;
-	padding: 0 var(--forum-gutter) 12px;
+	padding: 14px var(--forum-gutter) 4px;
 }
 .forum-category-editor .forum-label-picker {
 	flex: 1 1 320px;
@@ -695,7 +815,7 @@ button.forum-tile-open:hover {
 	display: flex;
 	flex: none;
 	gap: 8px;
-	margin: 0 var(--forum-gutter) 12px;
+	margin: 10px var(--forum-gutter) 4px;
 	padding: 10px 12px;
 	border-radius: var(--radius-md);
 	background: var(--w-accent-soft);
@@ -800,12 +920,26 @@ button.forum-tile-open:hover {
 	border-bottom: var(--w-bw) solid var(--w-line);
 	margin-bottom: 28px;
 }
+.forum-article-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
 .forum-article-kicker {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px 12px;
 	margin-bottom: 12px;
+}
+/* The key's own air hangs out of the head: it takes no line, and its cross ends on the column. */
+.forum-channel .forum-close {
+	margin: -8px -8px 0 0;
+}
+.forum-article-title:focus,
+.forum-reply:focus {
+	outline: none;
 }
 .forum-article-title {
 	color: var(--w-text);
@@ -851,6 +985,41 @@ button.forum-tile-open:hover {
 	color: var(--w-ok);
 }
 
+/* The answer that solved it, said right under the question when it stands further down. */
+.forum-answer {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 28px 0 0;
+	padding: 12px 16px 14px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-md);
+	background: var(--w-lift);
+	box-shadow: var(--w-shadow-1);
+	color: var(--w-text);
+	font: var(--w-t-ui);
+	text-align: left;
+	cursor: pointer;
+	transition: border-color var(--w-dur-1) var(--w-ease);
+}
+.forum-answer:hover {
+	border-color: var(--w-line-strong);
+}
+.forum-answer:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 2px;
+}
+.forum-answer-go {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--w-mute);
+	font: var(--w-t-caption);
+}
+
 /* ---------- avatar stamps (§7.12): identity disc and initial, serif from 28px ---------- */
 .forum-av {
 	display: inline-grid;
@@ -877,7 +1046,7 @@ button.forum-tile-open:hover {
 	object-fit: cover;
 }
 
-/* ---------- actions: the vote pill, Mark as solution, ⋯ ---------- */
+/* ---------- actions: votes, Quote, Mark as solution, ⋯ ---------- */
 .forum-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -971,6 +1140,9 @@ button.forum-tile-open:hover {
 .forum-channel .forum-mark-solution :where(svg) {
 	color: var(--w-ok);
 }
+.forum-channel .forum-quote {
+	color: var(--w-mute);
+}
 
 /* ---------- replies: hairline-separated entries ---------- */
 .forum-replies {
@@ -997,11 +1169,14 @@ button.forum-tile-open:hover {
 	border-top: var(--w-bw) solid currentColor;
 }
 .forum-reply {
+	position: relative;
 	display: grid;
 	grid-template-columns: 28px minmax(0, 1fr);
 	column-gap: 14px;
-	padding: 20px 0 18px;
+	padding: 20px 0 10px;
 	border-top: var(--w-bw) solid var(--w-line);
+	/* Where "Go to the solution" stops: a little air above the reply. */
+	scroll-margin-top: 8px;
 }
 .forum-reply > .forum-av {
 	margin-top: 1px;
@@ -1015,6 +1190,8 @@ button.forum-tile-open:hover {
 	align-items: baseline;
 	gap: 2px 10px;
 	margin-bottom: 6px;
+	/* Room for ⋯, which keeps the corner. */
+	padding-right: 40px;
 }
 .forum-reply-author {
 	color: var(--ink, var(--w-text));
@@ -1026,20 +1203,41 @@ button.forum-tile-open:hover {
 	font: var(--w-t-micro);
 	font-variant-numeric: tabular-nums;
 }
+.forum-reply-role {
+	color: var(--w-faint);
+	font: var(--w-t-micro);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
 .forum-reply .forum-solved {
 	align-self: center;
 }
+.forum-reply-tools {
+	position: absolute;
+	top: 14px;
+	right: -8px;
+}
+/* A reply can be one line long: its votes stand without a frame, close under the words. */
 .forum-reply .forum-actions {
-	margin-top: 14px;
+	gap: 4px;
+	margin: 6px 0 0 -8px;
+}
+.forum-reply .forum-vote {
+	border-color: transparent;
+}
+/* What a reply quotes is not what it says: smaller and quieter than its own words. */
+.forum-channel .forum-reply-body .w-prose blockquote {
+	color: var(--w-mute);
+	font: var(--w-t-ui);
 }
 /* Reply tools other than the score wait for the pointer or focus (always shown on touch). */
 @media (hover: hover) and (pointer: fine) {
-	.forum-channel .forum-reply :is(.forum-mark-solution, .forum-more) {
+	.forum-channel .forum-reply :is(.forum-quote, .forum-mark-solution, .forum-more) {
 		opacity: 0;
 		transition: opacity var(--w-dur-1) var(--w-ease), background-color var(--w-dur-1) var(--w-ease), color var(--w-dur-1) var(--w-ease);
 	}
-	.forum-channel .forum-reply:hover :is(.forum-mark-solution, .forum-more),
-	.forum-channel .forum-reply:focus-within :is(.forum-mark-solution, .forum-more),
+	.forum-channel .forum-reply:hover :is(.forum-quote, .forum-mark-solution, .forum-more),
+	.forum-channel .forum-reply:focus-within :is(.forum-quote, .forum-mark-solution, .forum-more),
 	.forum-channel .forum-reply .forum-more[aria-expanded='true'] {
 		opacity: 1;
 	}
@@ -1434,7 +1632,7 @@ button.forum-tile-open:hover {
 		width: 44px;
 		height: 44px;
 	}
-	.forum-channel .forum-mark-solution {
+	.forum-channel :is(.forum-quote, .forum-mark-solution) {
 		height: 44px;
 	}
 	.forum-post-row-open {
@@ -1463,6 +1661,18 @@ button.forum-tile-open:hover {
 	}
 	.forum-new-thread .forum-composer-inner {
 		padding-top: 24px;
+	}
+	/* A reply's words take the whole width, under its name. */
+	.forum-reply-main {
+		display: contents;
+	}
+	.forum-reply-main > :not(.forum-reply-meta) {
+		grid-column: 1 / -1;
+		min-width: 0;
+	}
+	.forum-reply-meta {
+		align-content: center;
+		min-height: 28px;
 	}
 }
 

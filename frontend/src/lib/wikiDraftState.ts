@@ -7,6 +7,7 @@ export type WikiDraft = {
 	selectedPageId: string | null;
 	editMode: boolean;
 	editBase?: number;
+	/** The page it is filed under while editing, '' for the top level. */
 	editParentId?: string;
 	editSavedParentId?: string;
 	editTitle: string;

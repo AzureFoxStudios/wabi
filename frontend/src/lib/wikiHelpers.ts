@@ -1,4 +1,5 @@
 import type { WikiPage } from './wikiStore';
+import { clip, plainWords } from './forumPreview';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
@@ -42,7 +43,8 @@ export function buildWikiTree(pages: WikiPage[]): WikiTreeNode[] {
 	const nodes = new Map(activePages.map((page) => [page.pageId, { page, children: [] as WikiTreeNode[] }]));
 	const roots: WikiTreeNode[] = [];
 
-	// A bad import can contain parent cycles. Cut one edge per loop so every page
+	// A bad import can contain parent cycles, and so can two people who file two pages under each
+	// other at the same moment. Cut one edge per loop so every page
 	// remains reachable, without discarding the whole branch or recursing forever.
 	const visited = new Set<string>();
 	const cut = new Set<string>();
@@ -65,6 +67,35 @@ export function buildWikiTree(pages: WikiPage[]): WikiTreeNode[] {
 	return roots;
 }
 
+/** Every page once, in the order the tree shows them: a page, then the pages under it. */
+export function wikiReadingOrder(pages: WikiPage[]): WikiPage[] {
+	const walk = (nodes: WikiTreeNode[]): WikiPage[] => nodes.flatMap((node) => [node.page, ...walk(node.children)]);
+	return walk(buildWikiTree(pages));
+}
+
+/** The pages before and after this one in reading order. */
+export function wikiNeighbours(pages: WikiPage[], pageId: string): { previous: WikiPage | null; next: WikiPage | null } {
+	const order = wikiReadingOrder(pages);
+	const at = order.findIndex((page) => page.pageId === pageId);
+	return { previous: at > 0 ? order[at - 1] : null, next: at >= 0 ? (order[at + 1] ?? null) : null };
+}
+
+/**
+ * Where a page can be filed: the top level (value ''), then every page, as deep as in the tree. A
+ * title that more than one page has comes with the pages above it, so the choice says which one it is.
+ * A page being moved cannot go under itself or under a page of its own.
+ */
+export function wikiParentOptions(pages: WikiPage[], topLevel: string, movingPageId?: string | null): { value: string; label: string; depth: number }[] {
+	const titles = new Map<string, number>();
+	for (const page of pages) if (!page.isDeleted) titles.set(page.title, (titles.get(page.title) ?? 0) + 1);
+	const walk = (nodes: WikiTreeNode[], above: string[]): { value: string; label: string; depth: number }[] =>
+		nodes.flatMap(({ page, children }) => (page.pageId === movingPageId ? [] : [
+			{ value: page.pageId, label: titles.get(page.title) === 1 ? page.title : [...above, page.title].join(' › '), depth: above.length },
+			...walk(children, [...above, page.title])
+		]));
+	return [{ value: '', label: topLevel, depth: 0 }, ...walk(buildWikiTree(pages), [])];
+}
+
 /**
  * A kept version holds the text from before an edit, with the account and the time of that edit. The
  * history lists the edits, so the name is who made that edit, never who wrote the kept text. `say` gives the words of a text key.
@@ -82,23 +113,6 @@ export function wikiRevisionCaption(
 		when: say('wiki.revision_until', { values: { time } }),
 		banner: say('wiki.revision_viewing', { values: { time } })
 	};
-}
-
-/** Destination labels disambiguate duplicate titles. Skipping a node skips
- * its whole branch, so a page can never be moved inside itself. */
-export function wikiParentChoices(tree: WikiTreeNode[], moving?: string) {
-	const choices: { pageId: string; label: string }[] = [];
-	const stack = tree.map(node => ({ node, path: '' })).reverse();
-	while (stack.length) {
-		const { node, path } = stack.pop()!;
-		if (node.page.pageId === moving) continue;
-		const label = path + node.page.title;
-		choices.push({pageId: node.page.pageId, label});
-		for (let i = node.children.length - 1; i >= 0; i--) {
-			stack.push({ node: node.children[i], path: label + ' › ' });
-		}
-	}
-	return choices;
 }
 
 /** Pages filed directly under this one. They are kept when it is deleted and then stand at the top level. */
@@ -146,6 +160,88 @@ export function slugifyWikiTitle(title: string): string {
 		.trim()
 		.replace(/[^\p{Letter}\p{Number}]+/gu, '-')
 		.replace(/^-+|-+$/g, '');
+}
+
+/** Runs `say` over every [[Title]] and [[Title|label]] in Markdown. Code, fenced or inline, stays as it is. */
+export function mapWikiLinks(markdown: string, say: (title: string, label: string | undefined) => string): string {
+	return markdown
+		.split(/(```[\s\S]*?```|`[^`\n]*`)/g)
+		.map((part, index) => (index % 2 === 1 ? part : part.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_match, title: string, label?: string) => say(title.trim(), label?.trim()))))
+		.join('');
+}
+
+/** The titles a page links to with [[Title]], each once, in the order they stand there. */
+export function wikiLinkTitles(markdown: string): string[] {
+	const titles = new Map<string, string>();
+	mapWikiLinks(markdown, (title) => {
+		const key = title.toLocaleLowerCase();
+		if (title && !titles.has(key)) titles.set(key, title);
+		return '';
+	});
+	return [...titles.values()];
+}
+
+/**
+ * A title down to its letters and numbers, for links that differ in case, accents or punctuation.
+ * Vowel and tone signs stay (Thai, Hindi): without them different words would become the same.
+ */
+function wikiTitleWords(title: string): string {
+	return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^\p{Letter}\p{Mark}\p{Number}]+/u).filter(Boolean).join('-');
+}
+
+/**
+ * Finds the page a [[Title]] means: by its title, then its slug, then its words alone. A title
+ * without any word (an emoji) only matches as it is written.
+ */
+export function wikiLinkIndex(pages: WikiPage[]): (title: string) => WikiPage | undefined {
+	const byTitle = new Map<string, WikiPage>();
+	const bySlug = new Map<string, WikiPage>();
+	const byWords = new Map<string, WikiPage>();
+	const first = (map: Map<string, WikiPage>, key: string, page: WikiPage) => { if (key && !map.has(key)) map.set(key, page); };
+	for (const page of pages) {
+		if (page.isDeleted) continue;
+		first(byTitle, page.title.trim().toLocaleLowerCase(), page);
+		first(bySlug, page.slug, page);
+		first(byWords, wikiTitleWords(page.title), page);
+	}
+	return (title) => {
+		const key = title.trim().toLocaleLowerCase();
+		return byTitle.get(key) ?? bySlug.get(key) ?? byWords.get(wikiTitleWords(title));
+	};
+}
+
+/** Pages that link to this one, in reading order. */
+export function wikiBacklinks(pages: WikiPage[], pageId: string): WikiPage[] {
+	const target = wikiLinkIndex(pages);
+	return wikiReadingOrder(pages).filter((page) => page.pageId !== pageId && wikiLinkTitles(page.body).some((title) => target(title)?.pageId === pageId));
+}
+
+export interface WikiWantedPage {
+	title: string;
+	/** The pages that link to it. */
+	from: WikiPage[];
+}
+
+/** Titles that pages link to and nobody has written yet, the most linked ones first. */
+export function wikiWantedPages(pages: WikiPage[]): WikiWantedPage[] {
+	const target = wikiLinkIndex(pages);
+	const wanted = new Map<string, WikiWantedPage>();
+	for (const page of wikiReadingOrder(pages)) {
+		for (const title of wikiLinkTitles(page.body)) {
+			if (target(title)) continue;
+			const key = wikiTitleWords(title) || title.toLocaleLowerCase();
+			const known = wanted.get(key);
+			if (!known) wanted.set(key, { title, from: [page] });
+			else if (!known.from.includes(page)) known.from.push(page);
+		}
+	}
+	return [...wanted.values()].sort((a, b) => b.from.length - a.from.length);
+}
+
+/** The first words of a page for a list: no headings, code or tables, because those are no sentence. */
+export function wikiLead(body: string, most = 150): string {
+	const prose = body.replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n').filter((line) => !/^\s*(?:#{1,6}\s|\|)/.test(line)).join('\n');
+	return clip(plainWords(prose), most);
 }
 
 export function wikiPageLink(server: string, channelId: string, pageId: string): string {

@@ -16,13 +16,17 @@
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { inkFor } from '$lib/theme/identity';
 	import { confirmAction } from '$lib/confirm';
+	import { clip, plainWords } from '$lib/forumPreview';
+	import { forumReadChanges, forumReadMarks, markForumRead } from '$lib/forumRead';
 	import {
-		FORUM_SORT_OPTIONS,
 		forumActionCopy,
 		forumCanMarkSolution,
+		forumHasNewReplies,
 		forumMillis,
+		forumQuote,
 		forumRenameCopy,
 		forumScore,
+		forumSorts,
 		forumVersionNote,
 		forumVoteLabel,
 		forumVoteSourceNote,
@@ -153,12 +157,14 @@
 	let chosenLabels: string[] = [];
 	/** "Browse topics" takes the place of the list and the reading pane. */
 	let browsing = false;
-	let sort: ForumSort = 'newest';
+	/** What the reader picked; until then the list goes by its default. */
+	let chosenSort: ForumSort | null = null;
 	let searchQuery = '';
 	let showNewThread = false;
 	let replyComposer: ForumComposer | undefined;
 	let replyDockOpen = false;
 	let toolbarEl: HTMLElement | null = null;
+	let listEl: HTMLElement | null = null;
 	// The narrow toolbar shows only glyphs for these two; their tooltips follow what CSS hid.
 	let newIconOnly = false;
 	let browseIconOnly = false;
@@ -181,16 +187,27 @@
 		};
 	}
 
-	$: sortLabel = FORUM_SORT_OPTIONS.find((option) => option.value === sort)?.label ?? FORUM_SORT_OPTIONS[0].label;
-	$: sortItems = FORUM_SORT_OPTIONS.map((option): MenuEntry => ({
-		id: `sort-${option.value}`,
-		label: option.label,
+	$: sorts = forumSorts(allThreads);
+	$: sort = chosenSort && sorts.includes(chosenSort) ? chosenSort : sorts[0];
+	$: sortLabel = $_(`forum.sort_${sort}`);
+	$: sortItems = sorts.map((option): MenuEntry => ({
+		id: `sort-${option}`,
+		label: $_(`forum.sort_${option}`),
 		role: 'menuitemradio',
-		checked: sort === option.value,
-		onSelect: () => {
-			sort = option.value;
-		}
+		checked: sort === option,
+		onSelect: () => chooseSort(option)
 	}));
+	function chooseSort(option: ForumSort) {
+		chosenSort = option;
+	}
+	/** An older server says nothing about replies; then the list has no columns for them. */
+	$: knowsReplies = allThreads.some((thread) => thread.reply_count !== undefined);
+	$: account = $currentUser?.dbUserId ?? 'guest';
+	$: readMarks = marksOf(account, $forumReadChanges);
+	/** The marks live outside Svelte; `_changes` makes the line above run again when one is kept. */
+	function marksOf(reader: number | string, _changes: number): ReadonlyMap<string, number> {
+		return forumReadMarks(reader);
+	}
 
 	initObjectRefRegistry();
 
@@ -314,13 +331,20 @@
 		? (threadStarter.attachments ?? extractForumAttachments(threadStarter.body))
 		: [];
 	$: starterText = threadStarter ? stripForumImageMarkdown(threadStarter.body) : '';
+	$: solution = threadReplies.find((reply) => reply.is_solution);
+	$: solutionName = solution
+		? ($forumAuthors.get(solution.author_user_id)?.username ?? $_('forum_channel.member_number', { values: { id: solution.author_user_id } }))
+		: '';
+	// A question nobody has answered was still read; ForumJumps keeps the place once there are replies.
+	$: if (threadStarter && readyThreadId === selectedThreadId && selectedPosts.length > 0 && threadReplies.length === 0) {
+		markForumRead(account, threadStarter.thread_id, threadStarter.created_at_micros);
+	}
 	// What comes in while the list or the thread is open slides in; what was there when it opened does not.
 	const threadArrivals = watchArrivals();
 	const replyArrivals = watchArrivals();
 	$: listedIds = allThreads.filter((thread) => thread.channel_id === effectiveChannel).map((thread) => thread.post_id);
 	$: newThreads = threadArrivals(effectiveChannel ?? '', listedIds.length ? listedIds : null);
 	$: newReplies = replyArrivals(`${effectiveChannel}:${selectedThreadId}`, selectedPosts.length ? threadReplies.map((reply) => reply.post_id) : null);
-	$: hasSolution = threadReplies.some((r) => r.is_solution);
 	$: canCurrentUserPost = Boolean($currentUser?.dbUserId);
 	$: starterLabels = threadStarter ? labelsOf(threadStarter) : [];
 	$: starterScore = threadStarter ? forumScore(threadStarter) : 0;
@@ -355,7 +379,7 @@
 	$: starterUp = forumVoteState('up', starterVote, starterVoting, threadStarter?.vote_final);
 	$: starterDown = forumVoteState('down', starterVote, starterVoting, threadStarter?.vote_final);
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
-	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread;
+	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread && !browsing;
 
 	async function selectThread(thread: ForumPost) {
 		if (thread.post_id !== selectedThreadId && replyComposer && !(await replyComposer.confirmDiscard())) return;
@@ -371,7 +395,37 @@
 		if (effectiveChannel) {
 			void loadPosts(effectiveChannel, thread.thread_id).then(() => { if ($forumSelectedThreadIdStore === thread.post_id) readyThreadId = thread.post_id; });
 		}
+		await tick();
+		// The list folds up beside the thread, or makes way for it: the reader stays where they were.
+		if (rowOf(thread.post_id)?.offsetParent) revealRow(thread.post_id);
+		// What was pressed may be gone with the list or "Browse topics": then the thread's title has the focus.
+		if (document.activeElement === document.body) articleTitleEl?.focus({ preventScroll: true });
 	}
+
+	const rowOf = (postId: string) => listEl?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(postId)}"]`);
+	function revealRow(postId: string, focus = false) {
+		const row = rowOf(postId);
+		if (focus) row?.querySelector<HTMLElement>('.forum-post-row-open')?.focus({ preventScroll: true });
+		row?.scrollIntoView({ block: 'nearest' });
+	}
+
+	/** From "Solved" to the reply that solved it. */
+	function goToReply(postId: string) {
+		const reply = readingEl?.querySelector<HTMLElement>(`[data-forum-post="${CSS.escape(postId)}"]`);
+		reply?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+		reply?.focus({ preventScroll: true });
+	}
+
+	/** Answers one point: the words selected in that post, or else how it begins. */
+	function quotePost(post: ForumPost, body: HTMLElement | null) {
+		const selection = window.getSelection();
+		const picked = body && selection?.rangeCount && body.contains(selection.getRangeAt(0).commonAncestorContainer) ? selection.toString().trim() : '';
+		const words = picked ? clip(picked, 1200) : clip(plainWords(stripForumImageMarkdown(post.body)), 280);
+		const name = $forumAuthors.get(post.author_user_id)?.username ?? $_('forum_channel.member_number', { values: { id: post.author_user_id } });
+		void replyComposer?.quote(forumQuote(name, words || '…'));
+	}
+	let starterBodyEl: HTMLElement | null = null;
+	let articleTitleEl: HTMLElement | null = null;
 	/** The thread whose posts have been asked for since it was opened: only then is it known what is new. */
 	let readyThreadId: string | null = null;
 	let firstNewReply: string | null = null;
@@ -442,7 +496,10 @@
 		}
 		if (replyComposer && !(await replyComposer.confirmDiscard())) return;
 		postNotice = null;
+		const from = selectedThreadId;
 		forumSelectedThreadIdStore.set(null);
+		await tick();
+		if (from) revealRow(from, true);
 	}
 
 	function handleCancelNewThread() {
@@ -642,24 +699,29 @@
 			<div class="forum-post-list">
 				<Skeleton class="forum-skeleton" variant="text" rows={3} label={$_('forum_channel.loading_threads')} />
 			</div>
-			<div class="forum-reading-pane"></div>
 		{:else if loadCopy && allThreads.length === 0 && !showNewThread}
 			<div class="forum-post-list">
 				<div class="forum-notice">
 					<Notice title={forumActionCopy('load-threads').title} text={forumActionCopy('load-threads').text} error={loadError} onretry={retryLoad} />
 				</div>
 			</div>
-			<div class="forum-reading-pane"></div>
 		{:else}
-			<section class="forum-post-list" aria-labelledby="forum-list-head-{draftSurface}">
-				<h2 class="forum-list-head" id="forum-list-head-{draftSurface}">
-					<span class="w-kicker">{chosenLabels.length ? chosenLabels.join(' + ') : $_('forum_channel.threads')}</span>
-					<span class="w-count">{listedThreads.length}</span>
-				</h2>
-				<ForumLabelBar labels={forumLabels} chosen={chosenLabels} total={allThreads.length} onChoose={(labels) => void chooseLabels(labels)} />
-				{#if extras && extras.toGive > 0}
-					<p class="forum-award-note"><Icon name="award" size={16} />{$_('forum_awards.you_have', { values: { count: extras.toGive } })}</p>
-				{/if}
+				<section class="forum-post-list" aria-labelledby="forum-list-head-{draftSurface}" bind:this={listEl}>
+					<ForumLabelBar labels={forumLabels} chosen={chosenLabels} total={allThreads.length} onChoose={(labels) => void chooseLabels(labels)} />
+					{#if extras && extras.toGive > 0}
+						<p class="forum-award-note"><Icon name="award" size={16} />{$_('forum_awards.you_have', { values: { count: extras.toGive } })}</p>
+					{/if}
+					<div class="forum-list-top">
+						<h2 class="forum-list-head" id="forum-list-head-{draftSurface}">
+							<span class="w-kicker">{chosenLabels.length ? chosenLabels.join(' + ') : $_('forum_channel.threads')}</span>
+							<span class="w-count">{listedThreads.length}</span>
+						</h2>
+						{#if knowsReplies && listedThreads.length > 0}
+							<!-- Heads for the two columns of a wide list; each row says the same in words. -->
+							<span class="forum-list-col" aria-hidden="true">{$_('forum.column_replies')}</span>
+							<span class="forum-list-col" aria-hidden="true">{$_('forum.column_latest')}</span>
+						{/if}
+					</div>
 				{#if loadCopy && !selectedThread && !showNewThread}
 					<!-- A reload that failed while threads are listed is said above the list it refreshes. -->
 					<div class="forum-notice">
@@ -686,6 +748,9 @@
 								<ForumPostRow
 									{thread}
 									active={thread.post_id === selectedThreadId}
+									sortedByVotes={sort === 'top'}
+									read={readMarks.has(thread.thread_id)}
+									fresh={forumHasNewReplies(thread, readMarks.get(thread.thread_id), $currentUser?.dbUserId)}
 									arrivals={newThreads}
 									{chosenLabels}
 									awards={awardsOn(extras?.awards, thread.post_id).length}
@@ -714,11 +779,7 @@
 						/>
 						{/key}
 					</div>
-				{:else if !selectedThread}
-					<div class="forum-reading-empty">
-						<EmptyState icon="forum" title={$_('forum.choose_thread_title')} text={$_('forum.choose_thread_text')} />
-					</div>
-				{:else}
+				{:else if selectedThread}
 					<div class="forum-reading-content" bind:this={readingEl}>
 						{#if loadCopy}
 							<!-- Opening a thread starts at the top, so its load failure is in view here. -->
@@ -729,13 +790,19 @@
 						{#if threadStarter}
 							<article class="forum-article" data-forum-post={threadStarter.post_id} aria-labelledby="forum-article-title-{draftSurface}">
 								<header class="forum-article-head">
-									<p class="forum-article-kicker">
-										<ForumLabelTags labels={starterLabels} />
-										{#if hasSolution}
-											<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved')}</span>
-										{/if}
-									</p>
-									<h1 class="forum-article-title" id="forum-article-title-{draftSurface}">{threadStarter.title}</h1>
+									<div class="forum-article-top">
+										<p class="forum-article-kicker">
+											<ForumLabelTags labels={starterLabels} />
+											{#if solution}
+												<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved')}</span>
+											{/if}
+										</p>
+										<!-- Beside the list there is no back crumb: this gives the list the whole forum again. -->
+										<Tooltip text={$_('forum.close_thread')}>
+											<button type="button" class="w-ibtn forum-close" aria-label={$_('forum.close_thread')} on:click={() => void returnToThreads()}><Icon name="x" /></button>
+										</Tooltip>
+									</div>
+									<h1 class="forum-article-title" id="forum-article-title-{draftSurface}" tabindex="-1" bind:this={articleTitleEl}>{threadStarter.title}</h1>
 									<p class="forum-byline" style={$inkFor(threadStarterAuthor?.color || threadStarterAuthor?.roleColor)}>
 										<span class="forum-av forum-av--24" aria-hidden="true">
 											{#if threadStarterAuthor?.profilePicture}<ProfileMedia src={mediaUrl(threadStarterAuthor.profilePicture)} alt="" />{:else}{avatarInitial(starterName)}{/if}
@@ -748,7 +815,7 @@
 										<span class="forum-byline-version">{forumVersionNote(threadStarter, formatForumTime)}</span>
 									</p>
 								</header>
-								<div class="forum-article-body"><ForumBody text={starterText} /></div>
+								<div class="forum-article-body" bind:this={starterBodyEl}><ForumBody text={starterText} /></div>
 								{#if starterAttachments.length > 0}
 									<div class="forum-files-gallery" class:has-more={starterAttachments.length > 4}>
 										{#each starterAttachments.slice(0, 4) as attachment, index}
@@ -782,6 +849,14 @@
 										</div>
 									{/if}
 								{/if}
+								{#if solution && solution !== threadReplies[0]}
+									<!-- The answer stands further down: say it here, one press away. -->
+									<button type="button" class="forum-answer" on:click={() => solution && goToReply(solution.post_id)}>
+										<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved_by', { values: { name: solutionName } })}</span>
+										<span class="forum-answer-words">{clip(plainWords(stripForumImageMarkdown(solution.body)), 180)}</span>
+										<span class="forum-answer-go">{$_('forum.go_to_solution')}<Icon name="chevDown" size={14} /></span>
+									</button>
+								{/if}
 								<div class="forum-actions" bind:this={starterActionsEl}>
 									{#if votesOffered}
 										<div class="forum-vote" role="group" aria-label={$_('forum.votes_label')} aria-busy={starterVoting}>
@@ -810,6 +885,12 @@
 										</div>
 									{:else}
 										<p class="forum-score">{$_('forum.score', { values: { count: starterScore } })}</p>
+									{/if}
+									{#if canCurrentUserPost}
+										<button type="button" class="w-btn w-btn--quiet forum-quote" on:mousedown|preventDefault on:click={() => threadStarter && quotePost(threadStarter, starterBodyEl)}>
+											<Icon name="quote" size={14} />
+											{$_('forum.quote')}
+										</button>
 									{/if}
 									{#if !givingAward && canGiveAward(extras, $currentUser?.dbUserId, threadStarter)}
 										<button type="button" class="w-btn w-btn--quiet forum-give-award" on:click={() => (givingAward = true)}><Icon name="award" size={14} />{$_('forum_awards.give')}</button>
@@ -849,6 +930,8 @@
 										{draftSurface}
 										arrivals={newReplies}
 										isSolution={reply.is_solution}
+										byAuthor={reply.author_user_id === threadStarter?.author_user_id}
+										onQuote={canCurrentUserPost ? (body) => quotePost(reply, body) : null}
 										standing={extras?.people[reply.author_user_id]}
 										awards={awardsOn(extras?.awards, reply.post_id)}
 										canGiveAward={canGiveAward(extras, $currentUser?.dbUserId, reply)}

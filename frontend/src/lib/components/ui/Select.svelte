@@ -21,6 +21,8 @@
 		/** One word in the trailing slot; longer hints become a second line. */
 		hint?: string;
 		icon?: IconName;
+		/** How deep the option lies under the ones before it (pages in a tree): the menu indents it. */
+		depth?: number;
 		/** Kicker of the group this option belongs to; consecutive options share it. */
 		group?: string;
 		/** Maturity word ("PREVIEW"), with `tagTitle` as its explanation. */
@@ -92,7 +94,7 @@
 			group = option.group;
 			entries.push({
 				id: `option-${index}`,
-				label: option.label,
+				label: `${'\u2003'.repeat(option.depth ?? 0)}${option.label}`,
 				icon: option.icon,
 				hint: option.hint,
 				tag: option.tag,

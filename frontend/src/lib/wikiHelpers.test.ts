@@ -14,8 +14,16 @@ import {
 	searchWikiPages,
 	wikiHighlights,
 	wikiDate,
-	wikiParentChoices,
 	slugifyWikiTitle,
+	mapWikiLinks,
+	wikiBacklinks,
+	wikiLead,
+	wikiLinkIndex,
+	wikiLinkTitles,
+	wikiNeighbours,
+	wikiParentOptions,
+	wikiReadingOrder,
+	wikiWantedPages,
 } from './wikiHelpers';
 import type { WikiPage } from './wikiStore';
 import { afterWikiEdit, sourceMarkdown, wikiChanges, wikiSourceUrl } from './wikiEvidence';
@@ -109,6 +117,72 @@ describe('wiki helpers', () => {
 	});
 });
 
+describe('finding the way through a wiki', () => {
+	const at = (pageId: string, parentPageId = '', more: Partial<WikiPage> = {}) => page({ pageId, title: pageId.toUpperCase(), parentPageId, body: '', ...more });
+	const guide = [at('b', '', { orderIndex: 2 }), at('a', '', { orderIndex: 1 }), at('a2', 'a', { orderIndex: 2 }), at('a1', 'a', { orderIndex: 1 }), at('a1x', 'a1'), at('gone', 'a', { isDeleted: true })];
+	const ids = (pages: WikiPage[]) => pages.map((one) => one.pageId);
+
+	test('reading order is the order of the tree, and previous and next follow it', () => {
+		expect(ids(wikiReadingOrder(guide))).toEqual(['a', 'a1', 'a1x', 'a2', 'b']);
+		expect(wikiNeighbours(guide, 'a1x').previous?.pageId).toBe('a1');
+		expect(wikiNeighbours(guide, 'a1x').next?.pageId).toBe('a2');
+		expect(wikiNeighbours(guide, 'a').previous).toBeNull();
+		expect(wikiNeighbours(guide, 'b').next).toBeNull();
+		expect(wikiNeighbours(guide, 'gone')).toEqual({ previous: null, next: null });
+	});
+
+	test('pages filed under each other stay in the tree, with what is under them', () => {
+		const circle = [at('x', 'y'), at('y', 'z'), at('z', 'x'), at('under', 'y'), at('own', 'own'), at('a')];
+		expect(ids(wikiReadingOrder(circle)).sort()).toEqual(['a', 'own', 'under', 'x', 'y', 'z']);
+		expect(ids(buildWikiTree(circle).map((node) => node.page))).toEqual(['a', 'own', 'y']);
+	});
+
+	test('a page can be filed anywhere but under itself or its own pages', () => {
+		expect(wikiParentOptions(guide, 'Top level').map((option) => option.value)).toEqual(['', 'a', 'a1', 'a1x', 'a2', 'b']);
+		expect(wikiParentOptions(guide, 'Top level')[3]).toEqual({ value: 'a1x', label: 'A1X', depth: 2 });
+		expect(wikiParentOptions(guide, 'Top level', 'a').map((option) => option.value)).toEqual(['', 'b']);
+		expect(wikiParentOptions(guide, 'Top level', 'a1').map((option) => option.value)).toEqual(['', 'a', 'a2', 'b']);
+	});
+
+	test('links are read outside code only', () => {
+		const body = 'See [[Opening]] and [[closing | the evening]].\n\n`[[not this]]`\n\n```\n[[nor this]]\n```\n\n[[opening]]';
+		expect(wikiLinkTitles(body)).toEqual(['Opening', 'closing']);
+		expect(mapWikiLinks(body, (title, label) => `<${label ?? title}>`)).toContain('See <Opening> and <the evening>.\n\n`[[not this]]`');
+	});
+
+	test('a link finds its page by title, slug or words, and never a page in another script', () => {
+		const pages = [at('cafe', '', { title: 'Café & Design' }), at('old', '', { title: 'New name', slug: 'old-name' }), at('th', '', { title: 'ปิดร้าน' }), at('smile', '', { title: '🙂' })];
+		const find = wikiLinkIndex(pages);
+		expect(find(' café & design ')?.pageId).toBe('cafe');
+		expect(find('Cafe Design')?.pageId).toBe('cafe');
+		expect(find('old-name')?.pageId).toBe('old');
+		expect(find('ปิดร้าน')?.pageId).toBe('th');
+		// These once all became the empty slug, so every such link opened the first Thai page.
+		expect(find('เปิดร้าน')).toBeUndefined();
+		expect(find('ปืดร้าน')).toBeUndefined();
+		expect(find('🎉')).toBeUndefined();
+		expect(find('🙂')?.pageId).toBe('smile');
+	});
+
+	test('pages that link here, and titles nobody has written yet', () => {
+		const pages = [
+			at('home', '', { body: '[[Second]] and [[Holidays]] and [[Prices]]', orderIndex: 1 }),
+			at('second', '', { body: 'Back to [[home]]. [[holidays]] matter. `[[Code]]`', orderIndex: 2 }),
+			at('third', '', { body: '[[Gone]]', orderIndex: 3 }),
+			at('gone', '', { body: '[[home]]', isDeleted: true }),
+		];
+		expect(ids(wikiBacklinks(pages, 'home'))).toEqual(['second']);
+		expect(ids(wikiBacklinks(pages, 'second'))).toEqual(['home']);
+		expect(wikiWantedPages(pages).map((one) => [one.title, ids(one.from)])).toEqual([['Holidays', ['home', 'second']], ['Prices', ['home']], ['Gone', ['third']]]);
+	});
+
+	test('the first words of a page leave out headings, code and tables', () => {
+		expect(wikiLead('# Opening\n\n```sh\nrun me\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nThe **first** person in [[Shop|the shop]] turns the sign.')).toBe('The first person in the shop turns the sign.');
+		expect(wikiLead('# Only a heading')).toBe('');
+		expect(wikiLead('word '.repeat(80), 40).length).toBeLessThanOrEqual(40);
+	});
+});
+
 // Contract: design spec §8.7 (wiki: tree, article 720, ON THIS PAGE outline at >=1100 stage)
 // and critiques forum-wiki#3, #5, #10, #17.
 describe('wiki reading', () => {
@@ -149,8 +223,12 @@ describe('wiki reading', () => {
 		expect(outlinePlace(632, false)).toBe('inline');
 		expect(outlinePlace(1536, false)).toBe('margin');
 		expect(treeColumnShown(852, false)).toBe(true);
+		expect(treeColumnShown(720, false)).toBe(true);
 		expect(treeColumnShown(700, false)).toBe(false);
 		expect(treeColumnShown(1200, true)).toBe(false);
+		// The open history takes the tree's place until there is room for three columns.
+		expect(treeColumnShown(852, false, true)).toBe(false);
+		expect(treeColumnShown(1000, false, true)).toBe(true);
 	});
 
 	test('the margin column only exists where the article keeps 600px beside it', () => {
@@ -268,11 +346,11 @@ describe('history rows name the edit, not the author of the text before it', () 
 
 describe('wiki research', () => {
 	test('moving a page offers unambiguous paths outside its branch', () => {
-		const tree = buildWikiTree([
+		const pages = [
 			page({pageId:'a',title:'Team'}), page({pageId:'b',title:'Reports',parentPageId:'a'}),
 			page({pageId:'c',title:'Meetings',parentPageId:'a'}), page({pageId:'d',title:'Reports',parentPageId:'c'})
-		]);
-		expect(wikiParentChoices(tree,'c')).toEqual([{pageId:'a',label:'Team'},{pageId:'b',label:'Team › Reports'}]);
+		];
+		expect(wikiParentOptions(pages, 'Top level', 'c').slice(1)).toEqual([{value:'a',label:'Team',depth:0},{value:'b',label:'Team › Reports',depth:1}]);
 	});
 	test('a passage shows the link label without Markdown punctuation or its destination', () => {
 		const [result] = searchWikiPages([page({ body: '## Animals\nSee [stray cats](https://example.org/) and [[Dogs]].' })], 'cats');

@@ -44,8 +44,32 @@ export interface ForumPost {
 	is_solution: boolean;
 	category?: string;
 	attachments?: ForumAttachment[];
-	/** On a thread in the list: how many answers it has. An older server does not say. */
+	/** On a thread in the list: how many replies it has. An older server does not say. */
 	reply_count?: number;
+	last_reply_at_micros?: number;
+	last_reply_user_id?: number;
+	/** On a thread in the list: one of its replies is marked as the solution. */
+	has_solution?: boolean;
+}
+
+/**
+ * The thread as the list shows it, with what its loaded replies say. The same object when
+ * nothing changed, and untouched when the server never counted replies or the replies are not all here.
+ */
+export function withRepliesOf(thread: ForumPost, posts: readonly ForumPost[] | undefined): ForumPost {
+	if (thread.reply_count === undefined || !posts?.some((post) => post.post_id === thread.post_id)) return thread;
+	const replies = posts.filter((post) => post.post_id !== thread.post_id && !post.is_deleted);
+	const last = replies.reduce<ForumPost | undefined>((newest, post) => (newest && newest.created_at_micros > post.created_at_micros ? newest : post), undefined);
+	const next: ForumPost = {
+		...thread,
+		reply_count: replies.length,
+		last_reply_at_micros: last?.created_at_micros,
+		last_reply_user_id: last?.author_user_id,
+		has_solution: replies.some((post) => post.is_solution),
+	};
+	const same = next.reply_count === thread.reply_count && next.last_reply_at_micros === thread.last_reply_at_micros
+		&& next.last_reply_user_id === thread.last_reply_user_id && next.has_solution === thread.has_solution;
+	return same ? thread : next;
 }
 
 // A refused change shows the server's reason when it sent one.
@@ -209,15 +233,18 @@ export function createForumWorkspace() {
 			category: t.category != null ? String(t.category) : undefined,
 			attachments: extractForumAttachments(body),
 			reply_count: t.reply_count != null ? Number(t.reply_count) : undefined,
+			last_reply_at_micros: t.last_reply_at_micros != null ? Number(t.last_reply_at_micros) : undefined,
+			last_reply_user_id: t.last_reply_user_id != null ? Number(t.last_reply_user_id) : undefined,
+			has_solution: t.has_solution != null ? Boolean(t.has_solution) : undefined,
 		};
 	}
 
-	/** The reader's own answer, or one they removed, counts in the list at once. */
-	function recountReplies(threadId: string): void {
+	/** The open thread knows its replies first: its row in the list says the same. */
+	function countReplies(threadId: string): void {
 		const posts = get(forumPostsByThread).get(threadId);
-		if (!posts?.some((post) => post.is_thread_starter)) return;
-		const reply_count = posts.filter((post) => !post.is_thread_starter).length;
-		forumThreads.update((ts) => ts.map((t) => t.thread_id === threadId && t.reply_count !== undefined && t.reply_count !== reply_count ? { ...t, reply_count } : t));
+		const threads = get(forumThreads);
+		const next = threads.map((thread) => (thread.thread_id === threadId ? withRepliesOf(thread, posts) : thread));
+		if (next.some((thread, index) => thread !== threads[index])) forumThreads.set(next);
 	}
 
 	/** `quiet`: looking again while the list is shown. It says nothing, and a failure leaves what is there. */
@@ -328,6 +355,7 @@ export function createForumWorkspace() {
 				next.set(threadId, posts);
 				return next;
 			});
+			countReplies(threadId);
 		} catch (err) {
 	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load posts');
@@ -366,6 +394,7 @@ export function createForumWorkspace() {
 			const posts = await read(`/${encodeURIComponent(open)}/posts`, 'posts');
 			if (!isCurrent() || (posts && get(forumPostsByThread).get(open) !== shownPosts)) return false;
 			if (posts && !same(posts, shownPosts)) forumPostsByThread.update((map) => new Map(map).set(open, posts));
+			if (posts) countReplies(open);
 			return !steppedBack;
 		} catch { /* The next look tries again. What is on the page stays. */ }
 		return true;
@@ -398,8 +427,10 @@ export function createForumWorkspace() {
 			// but never write the result into a retired view.
 			if (!isCurrent()) return post;
 			forumError.set(null);
+			// Nobody has answered yet; the server says so only in the list.
+			if (get(forumThreads).some((t) => t.reply_count !== undefined)) Object.assign(post, { reply_count: 0, has_solution: false });
 			// A refresh may have brought it already.
-			forumThreads.update((ts) => [{ ...post, reply_count: post.reply_count ?? 0 }, ...ts.filter((t) => t.post_id !== post.post_id)]);
+			forumThreads.update((ts) => [post, ...ts.filter((t) => t.post_id !== post.post_id)]);
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
@@ -438,7 +469,7 @@ export function createForumWorkspace() {
 				next.set(threadId, [...existing.filter((p) => p.post_id !== post.post_id), post]);
 				return next;
 			});
-			recountReplies(threadId);
+			countReplies(threadId);
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
@@ -554,7 +585,7 @@ export function createForumWorkspace() {
 	  if (result.deleted !== true) throw new Error('The server did not confirm deletion.');
 	  forumThreads.update(items => items.filter(item => item.post_id !== postId));
 	  forumPostsByThread.update(items => { const next = new Map(items); next.set(threadId, (next.get(threadId) || []).filter(item => item.post_id !== postId)); return next; });
-	  recountReplies(threadId);
+	  countReplies(threadId);
 	  if (!get(forumThreads).some(item => item.thread_id === threadId) && get(forumSelectedThreadId) === threadId) forumSelectedThreadId.set(null);
 	  forumError.set(null);
 	  return true;
@@ -590,9 +621,11 @@ export function createForumWorkspace() {
 			return next;
 		});
 		forumThreads.update((ts) =>
-			// An answer about one post does not say how many replies the thread has.
-			ts.map((t) => (t.post_id === updated.post_id ? { ...updated, reply_count: updated.reply_count ?? t.reply_count } : t))
+			ts.map((t) => (t.post_id === updated.post_id
+				? { ...updated, reply_count: t.reply_count, last_reply_at_micros: t.last_reply_at_micros, last_reply_user_id: t.last_reply_user_id, has_solution: t.has_solution }
+				: t))
 		);
+		countReplies(threadId);
 	}
 
 	function findAuthor(userId: number): User | undefined {

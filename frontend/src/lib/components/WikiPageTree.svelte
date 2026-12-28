@@ -3,7 +3,9 @@
 	 * The wiki's page tree (design contract §8.7): the PAGES kicker with the one "New page"
 	 * action, a chrome search field, and 32px rows (44px on touch) in the sidebar's selection
 	 * grammar. No page glyph and no NEW badge: a row is its title, with a chevron only on pages
-	 * that have sub-pages.
+	 * that have sub-pages. Under the pointer a row also offers "+", a new page under it; without a
+	 * pointer the page's ⋯ menu and "Parent page" while writing do the same. A search puts its
+	 * results, best first and each with the passage it was found in, in the tree's place.
 	 *
 	 * Keyboard and assistive tech follow the WAI-ARIA tree pattern: role=tree with treeitems that
 	 * carry aria-level, aria-expanded (parents) and aria-selected; one tab stop (roving tabindex);
@@ -195,6 +197,15 @@
 				<span class="wiki-tree-chevron wiki-tree-chevron--leaf" aria-hidden="true"></span>
 			{/if}
 			<span class="wiki-tree-title">{node.page.title}</span>
+			{#if onNewChild && !newPageDisabled}
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<span
+					class="wiki-tree-add"
+					aria-hidden="true"
+					title={$_('wiki.new_page_under', { values: { title: node.page.title } })}
+					on:click|stopPropagation={() => onNewChild?.(node.page)}
+				><Icon name="plus" size={14} /></span>
+			{/if}
 		</span>
 		{#if open}
 			<ul role="group" class="wiki-tree-group">

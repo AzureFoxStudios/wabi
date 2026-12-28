@@ -1,4 +1,5 @@
 /** How far this person has read each thread, kept on this device. */
+import { writable } from 'svelte/store';
 import { getServerUrl } from './serverUrl';
 
 const MOST_THREADS = 500;
@@ -9,6 +10,14 @@ function load(account: number | string): Record<string, number> {
 		const kept = JSON.parse(localStorage.getItem(key(account)) || '{}');
 		return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {};
 	} catch { return {}; }
+}
+
+/** Goes up each time a place is kept, so that a list of threads can follow. */
+export const forumReadChanges = writable(0);
+
+/** Every thread opened here, with when the newest post seen in it was written. */
+export function forumReadMarks(account: number | string): ReadonlyMap<string, number> {
+	return new Map(Object.entries(load(account)).filter(([, at]) => typeof at === 'number'));
 }
 
 /** When the newest post seen was written; undefined for a thread never opened here. */
@@ -23,6 +32,7 @@ export function markForumRead(account: number | string, threadId: string, atMicr
 	// The thread read last stands last, so the oldest are the ones let go.
 	const kept = [...Object.entries(others), [threadId, atMicros] as const].slice(-MOST_THREADS);
 	try { localStorage.setItem(key(account), JSON.stringify(Object.fromEntries(kept))); } catch { /* the place is not kept then */ }
+	forumReadChanges.update((n) => n + 1);
 }
 
 type Post = { post_id: string; author_user_id: number; created_at_micros: number };

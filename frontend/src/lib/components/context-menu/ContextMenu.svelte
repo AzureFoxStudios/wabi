@@ -514,7 +514,7 @@
 		const start = typeahead.length === 1 ? focusedIndex + 1 : Math.max(focusedIndex, 0);
 		for (let step = 0; step < count; step += 1) {
 			const index = (start + step) % count;
-			if (rows[index].label.toLowerCase().startsWith(typeahead)) {
+			if (rows[index].label.trimStart().toLowerCase().startsWith(typeahead)) {
 				focusRow(index);
 				return;
 			}

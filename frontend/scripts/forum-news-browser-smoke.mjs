@@ -40,7 +40,7 @@ try {
 	await page.locator('nav.channel-sidebar').getByText('sabi-forum', { exact: true }).first().click();
 	const row = (title) => page.locator('.forum-post-row').filter({ hasText: title });
 	await row('How should bills look?').getByText('2 replies', { exact: true }).waitFor();
-	await row('A quiet one').getByText('0 replies', { exact: true }).waitFor();
+	await row('A quiet one').getByText('No replies', { exact: true }).waitFor();
 	await row('How should bills look?').locator('.forum-post-row-open').click();
 	await page.locator('.forum-reply').nth(1).waitFor();
 	const slidIn = () => page.evaluate(() => window.slidIn);
