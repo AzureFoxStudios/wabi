@@ -1,0 +1,206 @@
+/* The shared half of every look (lib/theme/looks.ts): which parts of the shell take a material, written
+   once. A look's own sheet sets the --k-* tokens below and adds what only it has.
+
+   Looks are the one place where a surface may carry a gradient, a texture or scenery (design contract
+   §4.8). Everything here hangs off [data-look], so the other themes never meet these rules. Three things
+   hold for every look: words keep their role colors, text contrast is checked over the scenery
+   (looks.test.ts), and whatever covers other text (drawers, peeks, menus, dialogs) stays solid. */
+
+:root[data-look],
+.w-wears {
+	/* scenery behind everything, and the sheen laid on the side columns, masthead and stage */
+	--k-scene: var(--w-bg);
+	--k-side-sheen: linear-gradient(transparent, transparent);
+	--k-head-sheen: linear-gradient(transparent, transparent);
+	--k-stage-sheen: linear-gradient(transparent, transparent);
+	/* where a selected row, a button, the primary button and a date label get their body */
+	--k-row: var(--w-raise);
+	--k-row-edge: 0 0 0 0 transparent;
+	--k-row-text: var(--w-text);
+	--k-row-mark: var(--w-sig);
+	--k-key: transparent;
+	--k-key-edge: 0 0 0 0 transparent;
+	--k-main: var(--w-text);
+	--k-main-text: var(--w-bg);
+	--k-chip: var(--w-lift);
+	--k-chip-edge: 0 0 0 var(--w-bw) var(--w-line);
+	--k-chip-text: var(--w-text);
+	--k-chip-quiet: var(--w-mute);
+	/* read by the looks that fill the composer or color their titles */
+	--k-field: var(--w-lift);
+	--k-title: var(--w-text);
+	--k-title-shadow: 0 0 0 transparent;
+	/* a border hung along the top edge of the window */
+	--k-trim: linear-gradient(transparent, transparent);
+	--k-trim-size: 0px;
+	--k-avatar-edge: 0 0 0 0 transparent;
+}
+
+/* ---------- scenery ---------- */
+:root[data-look] body {
+	background: var(--k-scene);
+}
+
+/* ---------- side columns: sidebar, companion, rail ---------- */
+:root[data-look] .app-container .channel-sidebar-container .channel-sidebar,
+:root[data-look] .right-panel-zone .right-panel-body,
+:root[data-look] .rail {
+	background: var(--k-side-sheen), var(--w-bg2);
+}
+/* The columns that stand beside the stage let the scenery through. Drawers and peeks cover text. */
+@media (min-width: 769px) {
+	:root[data-look] .app-container .channel-sidebar-container:not(.compact-drawer) .channel-sidebar,
+	:root[data-look] .right-panel-zone.pinned .right-panel-body,
+	:root[data-look] .rail {
+		background: var(--k-side-sheen), color-mix(in srgb, var(--w-bg2) var(--k-side), transparent);
+	}
+}
+:root[data-look] .channel-sidebar .profile-card.sb-foot {
+	background: transparent;
+}
+:root[data-look] .rail .stub.active.pinned {
+	background: transparent;
+}
+
+/* ---------- the stage ---------- */
+:root[data-look] .app-container .main-content {
+	background: var(--k-stage-sheen), color-mix(in srgb, var(--w-bg) var(--k-stage), transparent);
+}
+:root[data-look] .main-content .chat-container {
+	background: transparent;
+}
+:root[data-look] .main-content .stage-bar {
+	background: var(--k-head-sheen);
+}
+
+/* Sign-in stands in front of the same scenery, as thin a sheet as the stage. An operator's own colors and
+   picture win. */
+:root[data-look] .login-container {
+	background-color: var(--launch-bg-top, color-mix(in srgb, var(--w-bg) var(--k-stage), transparent));
+}
+
+/* ---------- trim ----------
+   It hangs from the very top of the window, over the empty strip above the titles. Lower down it would
+   cover the toolbars and the text that scrolls under the masthead. */
+@media (min-width: 769px) {
+	:root[data-look] :is(.app-container .main-content, .channel-sidebar-container:not(.compact-drawer) .channel-sidebar, .right-panel-zone.pinned .right-panel-body)::before {
+		content: '';
+		position: absolute;
+		inset: 0 0 auto;
+		z-index: calc(var(--z-dropdown) + 1);
+		height: var(--k-trim-size);
+		background: var(--k-trim);
+		pointer-events: none;
+	}
+}
+
+/* ---------- titles ---------- */
+:root[data-look] :is(.stage-a__title, .stream-start__title, .channel-sidebar .server-name, .w-panel__name) {
+	text-shadow: var(--k-title-shadow);
+}
+
+/* ---------- where you are ---------- */
+:root[data-look] .channel-sidebar :is(.channel-item.active, .messages-hub-btn.active) {
+	background: var(--k-row);
+	box-shadow: var(--k-row-edge);
+}
+:root[data-look] .channel-sidebar :is(.channel-item.active .channel-btn, .channel-item.active .w-ibtn, .messages-hub-btn.active) {
+	color: var(--k-row-text);
+}
+:root[data-look] .channel-sidebar :is(.channel-item.active, .messages-hub-btn.active) :is(.row-glyph, .row-hash) {
+	color: var(--k-row-mark);
+}
+:root[data-look] .channel-sidebar .channel-item.active .row-tray {
+	background: transparent;
+}
+
+/* The row can be the color of the focus ring (Matrix, Joker), so there the ring takes the row's text color. */
+:root[data-look] .channel-sidebar :is(.channel-item.active .channel-btn, .messages-hub-btn.active):focus-visible {
+	outline-color: currentColor;
+}
+
+/* ---------- keys ---------- */
+:root[data-look] .w-btn:where(:not(.w-btn--primary, .w-btn--quiet, .w-btn--danger)) {
+	background: var(--k-key);
+	box-shadow: var(--k-key-edge);
+}
+:root[data-look] :is(.w-btn--primary, .composer .composer__send--ready) {
+	border-color: transparent;
+	background: var(--k-main);
+	box-shadow: var(--k-key-edge);
+	color: var(--k-main-text);
+}
+:root[data-look] .w-btn--primary:where(:not(:disabled, [aria-disabled='true'])):hover,
+:root[data-look] .composer .composer__send--ready:hover {
+	border-color: transparent;
+	background: var(--k-main);
+	color: var(--k-main-text);
+	filter: brightness(1.08);
+}
+
+/* ---------- the date floats over messages, so it is a solid label instead of a full-width slab ---------- */
+:root[data-look] .messages-pane .stream-day {
+	background: transparent;
+}
+:root[data-look] .messages-pane .stream-day--float:is(::before, ::after) {
+	visibility: hidden;
+}
+:root[data-look] .messages-pane .stream-day__label {
+	padding: 1px 12px;
+	border-radius: var(--w-pill);
+	background: var(--k-chip);
+	box-shadow: var(--k-chip-edge);
+	color: var(--k-chip-quiet);
+}
+:root[data-look] .messages-pane .stream-day__rel {
+	color: var(--k-chip-text);
+}
+
+/* ---------- people ---------- */
+:root[data-look] :is(.messages-pane .message .message-avatar, .channel-sidebar .sb-foot-avatar) {
+	box-shadow: var(--k-avatar-edge);
+}
+
+/* ---------- a look in somebody's own colors (lib/theme/customTheme.ts) ----------
+   The corners, title face, scenery and trim stay. What a look paints under words steps back to the roles,
+   whose text was derived for the chosen colors. Declared on body, over the look's own sheet on :root. */
+:root[data-look][data-theme='custom'] body {
+	--k-row: var(--w-raise);
+	--k-row-edge: 0 0 0 0 transparent;
+	--k-row-text: var(--w-text);
+	--k-row-mark: var(--w-sig);
+	--k-key: transparent;
+	--k-key-edge: 0 0 0 0 transparent;
+	--k-main: var(--w-text);
+	--k-main-text: var(--w-bg);
+	--k-chip: var(--w-lift);
+	--k-chip-edge: 0 0 0 var(--w-bw) var(--w-line);
+	--k-chip-text: var(--w-text);
+	--k-chip-quiet: var(--w-mute);
+	--k-field: var(--w-lift);
+	--k-title: var(--w-text);
+	--k-title-shadow: 0 0 0 transparent;
+	--k-tape-text: var(--w-bg);
+}
+
+/* ---------- Plain (Settings, Appearance, Theme background) ---------- */
+:root[data-look][data-scenery='plain'] body {
+	--k-scene: var(--w-bg);
+	--k-side: 100%;
+	--k-stage: 100%;
+	--k-side-sheen: linear-gradient(transparent, transparent);
+	--k-head-sheen: linear-gradient(transparent, transparent);
+	--k-stage-sheen: linear-gradient(transparent, transparent);
+	--k-trim: linear-gradient(transparent, transparent);
+}
+
+/* A person who asked for more contrast, or for less transparency, gets solid panels and no scenery behind
+   words. Declared on body: looks.ts writes --k-side and --k-stage inline on <html>, and a look's own sheet
+   sets --k-scene there too, so a rule for :root would lose to both. */
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+	:root[data-look] body {
+		--k-scene: var(--w-bg);
+		--k-side: 100%;
+		--k-stage: 100%;
+	}
+}

@@ -2,13 +2,11 @@
 	import { displayEnhancementSettingsStore, setBetterSearchPageEnabled, setGoogleSearchReplaceEnabled } from '$lib/displayEnhancements';
 	import { brandName } from '$lib/branding';
 	import { getSearchEngineProvider, getCustomSearchEngineTemplate, setCustomSearchEngineTemplate, setSearchEngineProvider, type SearchEngineProvider } from '$lib/searchEngineJump';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import AddonRow from './AddonRow.svelte';
 	import Select from '../../ui/Select.svelte';
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.search;
 
 	let betterSearchPageEnabled = true;
 	let googleSearchReplaceEnabled = true;
@@ -66,7 +64,6 @@
 		label="Pinned search controls"
 		description="Keeps the search controls in view while you scroll through results."
 		enabled={betterSearchPageEnabled}
-		badge={SECTION}
 		onToggle={toggleBetterSearchPageAddon}
 	/>
 {/if}
@@ -77,7 +74,6 @@
 		label="Search the web"
 		description="Adds Search on the web to chat search, so you can take the same words to a search engine."
 		enabled={googleSearchReplaceEnabled}
-		badge={SECTION}
 		onToggle={toggleGoogleSearchReplaceAddon}
 	>
 		{#snippet preferences()}

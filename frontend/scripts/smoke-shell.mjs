@@ -79,13 +79,15 @@ export async function skipOwnerSetup(page) {
 /**
  * Open Settings, and the tab with this name. Under Vite the first opening compiles the whole
  * page, which takes long on a busy machine: only that wait is generous, not the page's default.
+ * `part` is a tab inside a long page, by its name ("This device" under Privacy & security).
  */
-export async function openSettings(page, tab, { timeout = 60000 } = {}) {
+export async function openSettings(page, tab, { timeout = 60000, part } = {}) {
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
 	const wanted = settings.getByRole('tab', { name: tab, exact: true });
 	await wanted.waitFor({ timeout });
 	await wanted.click();
+	if (part) await settings.getByRole('tab', { name: part, exact: true }).click();
 	return settings;
 }
 

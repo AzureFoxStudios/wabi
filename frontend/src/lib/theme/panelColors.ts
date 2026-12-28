@@ -176,6 +176,26 @@ export function panelRoles(override: PanelColorOverride, theme: Theme): Record<s
 	return { ...roles, '--w-bg2': page };
 }
 
+const LOOK_ON_OWN_COLOR = [
+	'--k-row: var(--w-raise);',
+	'--k-row-edge: 0 0 0 0 transparent;',
+	'--k-row-text: var(--w-text);',
+	'--k-row-mark: var(--w-sig);',
+	'--k-key: var(--w-raise);',
+	'--k-key-edge: 0 0 0 0 transparent;',
+	'--k-chip: var(--w-raise);',
+	'--k-chip-edge: 0 0 0 var(--w-bw) var(--w-line);',
+	'--k-chip-text: var(--w-text);',
+	'--k-chip-quiet: var(--w-mute);',
+	'--k-field: var(--w-lift);',
+	'--k-title: var(--w-text);',
+	'--k-title-shadow: 0 0 0 transparent;',
+	// the chosen color itself is solid: scenery shining through would change it
+	'--k-side: 100%;',
+	'--k-stage: 100%;',
+	'--k-stage-sheen: linear-gradient(transparent, transparent);'
+];
+
 function isActive(o: PanelColorOverride | undefined): o is PanelColorOverride {
 	return !!o && o.enabled === true && !!o.bg && safePanelFill(o.bg);
 }
@@ -227,6 +247,10 @@ function buildRules(spec: PanelSpec, override: PanelColorOverride, theme: Theme 
 	for (const [name, value] of Object.entries((theme && panelRoles(override, theme)) ?? {})) {
 		if (name !== '--w-scrim') containerDecls.push(`${name}: ${value};`);
 	}
+
+	// A look's own row, keys, date chip and composer are cut for its own columns. On a color somebody chose
+	// they step back to the plain ones, whose text was just derived for it (styles/looks/material.css).
+	if (theme?.look) containerDecls.push(...LOOK_ON_OWN_COLOR);
 
 	// Keep the panel opaque so its color isn't washed out by ambient frosting.
 	containerDecls.push('--surface-frost-opacity: 1;');

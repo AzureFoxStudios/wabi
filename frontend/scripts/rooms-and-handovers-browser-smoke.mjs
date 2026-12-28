@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openDmConversation, runInPage, waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin, openDmConversation, runInPage, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const password = 'Local-fixture-only-3200!';
@@ -50,7 +50,11 @@ try {
 	vite = await createServer({ root, server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	const address = `http://127.0.0.1:${vite.httpServer.address().port}`;
-	browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
+	browser = await chromium.launch({
+		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined,
+		// A headless browser says it has no mouse; the picked roles look different under one.
+		args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']
+	});
 	async function open(account, viewport = { width: 1440, height: 900 }) {
 		const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
 		const page = await context.newPage();
@@ -78,22 +82,28 @@ try {
 	await new Promise((resolve, reject) => { listener.once('init', resolve); listener.once('connect_error', reject); listener.once('connect', () => listener.emit('join', 'fixture')); });
 	const ownerPage = await open(first);
 	const form = ownerPage.locator('.create-channel-dialog');
+	/** Type a few letters of a role and click it: it stands above with its check. */
+	async function pickRole(access, role) {
+		await access.getByRole('combobox').fill(role.slice(0, 5).toLowerCase());
+		await access.getByRole('option', { name: role }).click();
+		await access.getByRole('button', { name: `Remove ${role}` }).waitFor();
+	}
 	async function make(name, who, ai) {
 		await ownerPage.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'forum' } })));
 		await form.locator('#create-channel-name').fill(name);
-		const choice = form.getByRole('button', { name: 'Who can open' });
-		assert.match(await choice.innerText(), /All signed-in accounts/, 'the usual choice changed');
-		for (const [field, value] of [['Who can open', who], ['AI accounts in this room', ai]]) {
-			if (!value) continue;
-			await form.getByRole('button', { name: field }).click();
-			await ownerPage.getByRole('menuitemradio', { name: value }).click();
+		const access = form.getByRole('group', { name: 'Who can open' });
+		await access.getByText('All signed-in accounts').waitFor();
+		for (const role of who) await pickRole(access, role);
+		if (ai) {
+			await form.getByRole('button', { name: 'AI accounts in this room' }).click();
+			await ownerPage.getByRole('menuitemradio', { name: ai }).click();
 		}
 		await shot(ownerPage, `new-room-${name}`);
 		await form.getByRole('button', { name: 'Create channel' }).click();
 		await form.waitFor({ state: 'detached' });
 	}
-	await make('cellar-fixture', 'Admins and owner', 'Human space');
-	await make('porch-fixture', '', '');
+	await make('cellar-fixture', ['Admins and owner'], 'Human space');
+	await make('porch-fixture', [], '');
 	await memberPage.getByText('porch-fixture').first().waitFor();
 	assert.equal(await memberPage.getByText('cellar-fixture').count(), 0, 'the member sees the hidden room');
 	const { channels } = await ok(first.accessToken, 'GET', '/channels');
@@ -102,6 +112,43 @@ try {
 	assert.ok(told.includes(`"${porch.id}"`), 'the live connection was not listened to');
 	assert.ok(!told.includes(`"${cellar.id}"`) && !told.includes(cellar.name), 'the member was told of the hidden room');
 	assert.equal((await ask(member.accessToken, 'GET', `/channels/${cellar.id}/messages`)).status, (await ask(member.accessToken, 'GET', '/channels/999999/messages')).status);
+
+	// ---- A room that several roles open -----------------------------------------------------
+	const [crew, band] = [{ id: 'community-crew', name: 'Strawberry Crew' }, { id: 'community-band', name: 'Banana Jammers' }];
+	const { revision } = await ok(first.accessToken, 'GET', '/server-center/community-roles');
+	await ok(first.accessToken, 'PUT', '/server-center/community-roles', { expectedRevision: revision, roles: [crew, band].map((role) => ({ ...role, selfAssignable: false })) });
+	await ok(first.accessToken, 'PUT', `/server-center/members/${member.user.id}/roles`, { roleIds: [band.id] });
+	await make('den-fixture', [crew.name, band.name], '');
+	await make('hut-fixture', [crew.name], '');
+	await memberPage.getByText('den-fixture').first().waitFor();
+	assert.equal(await memberPage.getByText('hut-fixture').count(), 0, 'one role opened a room that asks for another');
+	const opened = async (name) => { const { roleIds } = await ok(first.accessToken, 'GET', '/server-center/channel-gates'); return roleIds[(await ok(first.accessToken, 'GET', '/channels')).channels.find((room) => room.name === name).id]; };
+	assert.deepEqual(await opened('den-fixture'), [crew.id, band.id]);
+
+	// The list under Admin names the roles, and leads to where they are changed.
+	await openAdmin(ownerPage);
+	await ownerPage.locator('.admin-center-stage').getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'Channels', exact: true }).click();
+	await ownerPage.getByRole('button', { name: 'Who can open den-fixture: Strawberry Crew, Banana Jammers. Change' }).click();
+	const settings = ownerPage.getByRole('dialog').filter({ has: ownerPage.getByRole('tab', { name: 'Permissions' }) });
+	const access = settings.getByRole('group', { name: /Who can open/ });
+	await shot(ownerPage, 'room-roles-settings');
+	const chip = access.getByRole('button', { name: `Remove ${band.name}` });
+	await chip.waitFor();
+	const marks = () => chip.locator('.role-chip__mark svg').evaluateAll((both) => both.map((mark) => Number(getComputedStyle(mark).opacity)));
+	assert.deepEqual(await marks(), [1, 0], 'a picked role has its check');
+	await chip.hover();
+	await ownerPage.waitForTimeout(300);
+	assert.deepEqual(await marks(), [0, 1], 'pointing at it shows the x');
+	await shot(ownerPage, 'room-roles-remove');
+	await chip.click();
+	await chip.waitFor({ state: 'detached' });
+	assert.deepEqual(await opened('den-fixture'), [crew.id, band.id], 'nothing changes before Save');
+	await settings.getByRole('button', { name: /^Save/ }).click();
+	await settings.waitFor({ state: 'detached' });
+	await memberPage.getByText('den-fixture').first().waitFor({ state: 'detached' });
+	assert.deepEqual(await opened('den-fixture'), [crew.id]);
+	await runInPage(ownerPage, async () => (await import('/src/lib/layoutStore.ts')).layoutStore.setCenterPanelView('chat'));
+
 	await ownerPage.setViewportSize({ width: 390, height: 780 });
 	await ownerPage.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'forum' } })));
 	await form.waitFor();
@@ -158,7 +205,7 @@ try {
 	await waitForAppShell(nextPage);
 	await nextPage.waitForTimeout(1000);
 	assert.equal(await nextPage.getByText('The former owner may still have', { exact: false }).count(), 0, 'the notice came back');
-	console.log('Rooms and handovers: a hidden room is never heard of, the bot switch says what it does not change, and the new owner renews or notes the old bot keys.');
+	console.log('Rooms and handovers: a hidden room is never heard of, any one of its roles opens a room, the bot switch says what it does not change, and the new owner renews or notes the old bot keys.');
 } catch (error) {
 	for (const [index, page] of (browser?.contexts() ?? []).flatMap((context) => context.pages()).entries()) await shot(page, `failed-${index}`).catch(() => {});
 	throw error;

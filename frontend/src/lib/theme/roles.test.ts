@@ -87,8 +87,8 @@ describe('design roles', () => {
 describe('seal, lift and status marks (spec §5.4)', () => {
 	const themes = Object.values(THEMES);
 
-	test('all 17 built-in themes are covered', () => {
-		expect(themes.length).toBe(17);
+	test('all 23 built-in themes are covered', () => {
+		expect(themes.length).toBe(23);
 	});
 
 	test('the seal never shares a hue with the accent', () => {

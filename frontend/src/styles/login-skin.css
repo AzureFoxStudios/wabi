@@ -79,7 +79,7 @@
 }
 
 /* Daylight keeps the stock black mark legible; uploaded logos remain untouched. */
-html[data-theme='light'] .login-container .login-logo-invert {
+html[data-mode='light'] .login-container .login-logo-invert {
 	filter: none;
 }
 

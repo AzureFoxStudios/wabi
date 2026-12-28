@@ -36,8 +36,10 @@ Add, tune, or audit **Wabi frontend** themes (not Hermes CLI skins in `~/.hermes
 | Preset colors + ambient | `frontend/src/lib/theme/palettes.ts` → `ALL_PALETTES` |
 | `BasePalette` + `buildTheme()` | `frontend/src/lib/theme/buildTokens.ts` |
 | `THEMES` / aliases / exports | `frontend/src/lib/theme/themes.ts` |
+| Looks: title face, material, scenery | `frontend/src/lib/theme/looks.ts`, `frontend/src/styles/looks/`, corners in `styles/character.css` (contract §4.8) |
 | CSS vars / frost / `--bg-effect-*` | `frontend/src/lib/theme/themeManager.ts` |
 | Ambient host + register | `frontend/src/lib/effects/AmbientBackground.svelte` |
+| What moves in a look's picture | `frontend/src/lib/effects/sceneMotion.ts` (drawn by `sceneRenderer.ts`, `LookScene.svelte`) |
 | Effect interface | `frontend/src/lib/effects/types.ts` |
 | Built-in effects | `frontend/src/lib/effects/built-in/*.ts` |
 | Appearance UI | `…/settings/AppearanceSettingsTab.svelte` + `settings-appearance.css` |
@@ -69,12 +71,12 @@ Need to…?
 ## Hard rules (always)
 
 1. **Half-wire is a ship blocker.** New `ambient.effect` id must exist in registry **and** on ≥1 palette.
-2. **Dark themes need a signature ambient.** Do not default new dark presets to `effect: 'none'` (only `light` / `high-contrast` intentionally none).
+2. **Dark themes need a signature ambient.** Do not default new dark presets to `effect: 'none'` (`wabi-ink`, `light`, `high-contrast`, `riso` and `khaoma` are none on purpose).
 3. **Blue family must split at a glance:** `blue`=grid, `warp`=streaks, `storm`=overcast, `synapse`=neural, `space`=stars void — see identity map.
 4. **Joker not Balatro** in product UI (`balatro.ts` filename OK if `id`/`name` are joker).
 5. **Login:** uses the selected theme; never substitute a random palette or a detached effect-only list.
 6. **Settings:** theme grid primary; Custom in grid; effects/customizer/font under progressive disclosure.
-7. **Perf:** particle caps; prefer sprite cache over per-frame gradients; destroy clears canvas; host pauses when tab hidden.
+7. **Perf:** particle caps; prefer sprite cache over per-frame gradients; destroy clears canvas; the host stops it when the tab is hidden or the window minimized, never because nobody touched the page.
 8. **Visual verify:** headless Chromium screenshots are unreliable; verify visuals in a real browser (AGENTS.md rule 7).
 9. **Deploy:** not this skill. Code-ready ≠ live on <host>.
 
@@ -95,7 +97,7 @@ Update `references/theme-identity-map.md` when adding presets/effects.
 
 ## References
 
-- `references/theme-identity-map.md` — all 14 themes + registered effects
+- `references/theme-identity-map.md` — all 23 themes + registered effects
 - `references/new-theme-checklist.md` — palette skeleton + steps
 - `references/new-effect-checklist.md` — AmbientEffect + four wires
 - `references/effect-tuning-recipes.md` — stars / embers / fireflies / host perf

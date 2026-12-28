@@ -8,6 +8,7 @@
 import { shownUrl } from '../fileLinks/uploadLinkStore';
 
 import type { Theme } from './themes';
+import { applyLook } from './looks';
 import { applyRoles } from './roles';
 import type { BackgroundImage, CustomTheme, ThemePreferences } from '../../types/theme';
 import { applyAccessibilitySettings, getStoredAccessibilitySettings } from '../accessibility';
@@ -181,12 +182,11 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage): voi
 	});
 
 	// === 4. Set semantic aliases (components using tokens.css) ===
-	Object.entries(SEMANTIC_MAP).forEach(([semanticVar, sourceVar]) => {
-		const computed = getComputedStyle(root).getPropertyValue(sourceVar).trim();
-		if (computed) {
-			root.style.setProperty(semanticVar, `var(${sourceVar})`);
-		}
-	});
+	// All of it is read before any of it is written: in turns, every read makes the browser work out the
+	// styles of the whole page again, about 45 times for one theme (a quarter of a second per slider step).
+	const computed = getComputedStyle(root);
+	const known = Object.entries(SEMANTIC_MAP).filter(([, sourceVar]) => computed.getPropertyValue(sourceVar).trim());
+	for (const [semanticVar, sourceVar] of known) root.style.setProperty(semanticVar, `var(${sourceVar})`);
 
 	// === 5. Apply background image variables ===
 	applyBackgroundImageVars(backgroundImage);
@@ -234,6 +234,8 @@ export function applyTheme(theme: Theme, backgroundImage?: BackgroundImage): voi
 
 	// === 8b. Design roles (--w-*) + character (data-char) ===
 	paintBrowserBar(applyRoles(theme, root)['--w-bg']);
+	// Title face, material and scenery, for the themes that have them.
+	applyLook(theme, root);
 
 	// === 9. Data attribute + accessibility ===
 	root.setAttribute('data-theme', theme.id);

@@ -104,6 +104,8 @@ export interface ProfileMenuInput {
 	onSetRole: (role: string) => void;
 	onBanUser: () => void;
 	onUnbanUser: () => void;
+	/** Staff above this person, when there is a page to take down. */
+	onRemovePage?: (() => void) | null;
 }
 
 function friendLabel(state: FriendState): string {
@@ -165,6 +167,8 @@ export function buildProfileMenu(input: ProfileMenuInput): MenuEntry[] {
 	if (friendRows && input.friendState === 'friend') {
 		destructive.push({ id: 'remove-friend', label: 'Remove friend', icon: 'x', danger: true, disabled: input.friendBusy, onSelect: input.onRemoveFriend });
 	}
+
+	if (input.onRemovePage) destructive.push({ id: 'remove-page', label: 'Remove profile page', icon: 'trash', danger: true, onSelect: input.onRemovePage });
 
 	if (input.canManageRoles) {
 		// The person's server role as a radio list: the checked row is the role they hold now, so a

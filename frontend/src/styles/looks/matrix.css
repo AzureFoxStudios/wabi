@@ -1,0 +1,42 @@
+/* Matrix: a phosphor terminal. Paints: 1 phosphor, 2 white-hot, 3 burnt-in, 4 black. */
+:root[data-char='matrix'],
+.w-wears[data-char='matrix'] {
+	--w-serif: 'VT323', 'Noto Sans Thai', 'Courier New', monospace;
+	--w-mono: 'VT323', 'Noto Sans Thai', 'Courier New', monospace;
+
+	--k-scene: var(--k-4) url('./art/matrix.webp') center / cover no-repeat;
+	/* scan lines */
+	--k-lines: repeating-linear-gradient(180deg, transparent 0 2px, color-mix(in srgb, var(--k-4) 42%, transparent) 2px 3px);
+	--k-side-sheen: var(--k-lines);
+	--k-stage-sheen: var(--k-lines);
+	/* what you are on is printed inverted, as terminals do */
+	--k-row: var(--k-1);
+	--k-row-edge: 0 0 16px color-mix(in srgb, var(--k-1) 50%, transparent);
+	--k-key: var(--k-4);
+	--k-main: var(--k-1);
+	--k-main-text: var(--k-4);
+	--k-chip: var(--k-4);
+	--k-chip-edge: 0 0 0 1px var(--k-1), 0 0 14px color-mix(in srgb, var(--k-1) 36%, transparent);
+	--k-title-shadow: 0 0 10px color-mix(in srgb, var(--k-1) 80%, transparent);
+	--k-avatar-edge: 0 0 0 1px var(--k-4), 0 0 0 2px var(--k-1);
+	--k-row-text: var(--k-4);
+	--k-row-mark: var(--k-4);
+	--k-field: var(--k-4);
+}
+:root[data-char='matrix'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 28%, transparent);
+}
+:root[data-char='matrix'] .messages-pane .stream-day__label::before {
+	content: '> ';
+	color: var(--k-1);
+}
+:root[data-char='matrix'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 62%, var(--w-line-strong));
+	background: var(--k-field);
+	caret-color: var(--k-1);
+	caret-shape: block;
+}
+:root[data-char='matrix'] .composer .composer__field:focus-within {
+	border-color: var(--k-1);
+	box-shadow: 0 0 22px color-mix(in srgb, var(--k-1) 34%, transparent), var(--w-ring);
+}

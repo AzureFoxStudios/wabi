@@ -1,0 +1,49 @@
+/* Ngan Wat: a temple fair at night. Paints: 1 pink tube, 2 yellow, 3 green, 4 cyan, 5 sign red, 6 dark. */
+:root[data-char='nganwat'],
+.w-wears[data-char='nganwat'] {
+	--w-serif: 'Pattaya', 'Noto Sans Thai', 'Zen Kaku Gothic New', sans-serif;
+
+	--k-scene: var(--k-6) url('./art/nganwat.webp') center bottom / cover no-repeat;
+	--k-head-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-1) 20%, transparent), transparent);
+	--k-side-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-6) 55%, transparent), transparent 40%);
+	--k-row: color-mix(in srgb, var(--k-1) 26%, var(--k-6));
+	--k-row-edge: 0 0 0 2px var(--k-1), 0 0 14px color-mix(in srgb, var(--k-1) 72%, transparent), inset 0 0 10px color-mix(in srgb, var(--k-1) 40%, transparent);
+	--k-key: color-mix(in srgb, var(--k-4) 10%, transparent);
+	--k-main: linear-gradient(180deg, color-mix(in srgb, var(--k-2) 70%, var(--w-text)), var(--k-2) 60%);
+	--k-main-text: var(--k-6);
+	--k-chip: var(--k-6);
+	--k-chip-edge: 0 0 0 2px var(--k-4), 0 0 14px color-mix(in srgb, var(--k-4) 66%, transparent);
+	/* Sign painters shade letters in a second color, then outline the lot. */
+	--k-title-shadow: 1px 1px 0 var(--k-5), 2px 2px 0 var(--k-5), 3px 3px 0 var(--k-6);
+	/* paper pennants on a string */
+	--k-trim: url('./art/pennants.svg') 0 0 / 120px 17px repeat-x;
+	--k-trim-size: 17px;
+	--k-avatar-edge: 0 0 0 2px var(--k-6), 0 0 0 4px var(--k-1), 0 0 12px var(--k-1);
+	--k-field: var(--k-6);
+	--k-title: var(--k-2);
+}
+:root[data-char='nganwat'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 34%, transparent);
+}
+:root[data-char='nganwat'] :is(.stage-a__title, .stream-start__title, .channel-sidebar .server-name, .w-panel__name) {
+	color: var(--k-title);
+}
+/* Everyone under a different tube. */
+:root[data-char='nganwat'] .messages-pane .message:nth-child(4n) {
+	--k-avatar-edge: 0 0 0 2px var(--k-6), 0 0 0 4px var(--k-2), 0 0 12px var(--k-2);
+}
+:root[data-char='nganwat'] .messages-pane .message:nth-child(4n + 1) {
+	--k-avatar-edge: 0 0 0 2px var(--k-6), 0 0 0 4px var(--k-3), 0 0 12px var(--k-3);
+}
+:root[data-char='nganwat'] .messages-pane .message:nth-child(4n + 2) {
+	--k-avatar-edge: 0 0 0 2px var(--k-6), 0 0 0 4px var(--k-4), 0 0 12px var(--k-4);
+}
+:root[data-char='nganwat'] .composer .composer__field {
+	border-color: var(--k-1);
+	background: var(--k-field);
+	box-shadow: 0 0 16px color-mix(in srgb, var(--k-1) 56%, transparent), inset 0 0 10px color-mix(in srgb, var(--k-1) 26%, transparent);
+}
+:root[data-char='nganwat'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 0 22px color-mix(in srgb, var(--k-2) 50%, transparent);
+}

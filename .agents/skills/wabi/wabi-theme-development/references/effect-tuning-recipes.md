@@ -54,16 +54,13 @@ Palette: deep emerald bases, green/gold ambient colors, low–mid intensity.
 
 ## Longcat (`longcat.ts`) — Longcat theme
 
-**Feel:** pixelated neon ribbon tail winding through dark space — playful, soft, dreamy trails.
+**Feel:** one very long striped tail winding slowly through the picture — playful and soft.
 
 - 2D canvas only, no WebGL.
-- Spring-follow chain: lead node wanders via slow Lissajous; each body node loosely follows its predecessor with wander noise.
-- Trail: soft-clear fill (`rgba(10, 8, 18, 0.14–0.59)`) so motion leaves a dreamy trace instead of sharp segments.
-- Width tapers by node age (`baseWidth * (1-t)^1.6`); skip segments too thin to paint.
-- Gradient stroke color1 → color2 → color3 with alpha mapped to `1-t`.
-- Occasional soft radial glow nodes every 7th visible segment.
-- Intensity controls visible node count + clear alpha; speed scales wander + follow + clear opacity; size scales base width.
-- `destroy()` hard-clear canvas + null ctx + empty nodes so it does not smear into the next effect.
+- Every point is where the tip was a moment earlier (`at(time - …)`), so there is no spring chain to tune or to tangle.
+- Drawn solid, then thinned as a whole with `destination-in`, so the joints never show.
+- Color runs from color1 to color2, with stripes toward color3.
+- Intensity sets how solid the tail is, speed how fast it flies, size how thick it is.
 
 Palette: deep purple-black bases, neon pink/cyan accents, mid intensity (~0.9), mid speed (~0.8).
 
@@ -77,7 +74,7 @@ In `AmbientBackground.svelte`:
 
 ## Optional perf debt (not required for palette-only)
 
-Per-frame gradients still heavy on some effects (`spire`, `warp` streaks, `fireflies`). Apply embers-style sprite caching when touching those files for CPU complaints.
+Per-frame gradients still heavy on some effects (`fireflies`). Apply embers-style sprite caching when touching those files for CPU complaints.
 
 ## Diagnostic
 

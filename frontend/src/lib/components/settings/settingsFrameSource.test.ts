@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SETTINGS_SEARCH_INDEX, type SettingsTab } from './settingsFrame';
+import { SETTINGS_PARTS, SETTINGS_SEARCH_INDEX, type SettingsTab } from './settingsFrame';
 import { inEnglish } from '../../i18n/sourceEnglish';
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
@@ -56,7 +56,7 @@ describe('Search settings', () => {
 		profile: ['./ProfileSettingsTab.svelte'],
 		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte'],
 		notifications: ['./NotificationsSettingsTab.svelte'],
-		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte'],
+		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte', '../../effects/CRTSettings.svelte', '../../uploadArrival/UploadArrivalSettings.svelte'],
 		chat: ['./ChatSettingsTab.svelte'],
 		layout: ['./LayoutSettingsTab.svelte'],
 		desktop: ['./DesktopSettingsTab.svelte'],
@@ -83,7 +83,73 @@ describe('Search settings', () => {
 	});
 });
 
+describe('long pages come in parts, and long lists fold', () => {
+	const pages: Partial<Record<SettingsTab, string>> = { profile: read('./ProfileSettingsTab.svelte'), privacy: settings, appearance };
+	const part = read('./SettingsPart.svelte');
+	const parts = read('./SettingsParts.svelte');
+	const fold = read('./SettingsFold.svelte');
+
+	test('every part named in the strip is drawn on its page, once and in that order', () => {
+		expect(Object.keys(SETTINGS_PARTS).sort()).toEqual(Object.keys(pages).sort());
+		for (const [page, source] of Object.entries(pages)) {
+			const drawn = [...source.matchAll(new RegExp(`<SettingsPart page="${page}" part="([a-z]+)">`, 'g'))].map((match) => match[1]);
+			expect(drawn, page).toEqual(SETTINGS_PARTS[page as SettingsTab]!.map((entry) => entry.id));
+		}
+	});
+
+	test('a part or group that is not on show stays mounted, so nothing typed in it is lost', () => {
+		expect(part).toMatch(/hidden=\{!open\}[^\n]*>\s*\{@render children\(\)\}/);
+		expect(fold).toMatch(/hidden=\{!shown\}>\{@render children\(\)\}/);
+		for (const source of [part, fold]) expect(source).not.toMatch(/\{#if (open|shown)\}/);
+	});
+
+	test('the strip is a tablist with one tab stop, and each part is the panel of its tab', () => {
+		expect(parts).toContain('role="tablist"');
+		expect(parts).toContain('tabindex={part.id === current ? 0 : -1}');
+		expect(parts).toContain('aria-controls="settings-part-{part.id}"');
+		expect(part).toContain('id="settings-part-{part}" role="tabpanel" aria-labelledby="settings-parttab-{part}"');
+		expect(settings).toContain('<SettingsParts page={activeSettingsTab}');
+	});
+
+	test('whatever is searched for is brought into view first: its part by name, then anything that folds it', () => {
+		const open = settings.slice(settings.indexOf('function openSearchResult'), settings.indexOf('async function revealSetting'));
+		expect(open).toContain('if (result.part) openPart(result.tab, result.part);');
+		const reveal = settings.slice(settings.indexOf('async function revealSetting'), settings.indexOf('function handleFrameKeydown'));
+		expect(reveal).toContain('askToReveal(match)');
+		expect(reveal.indexOf('askToReveal(match)')).toBeLessThan(reveal.indexOf('centeredScrollTop('));
+		expect(part).toContain('use:onReveal={() => openPart(page, part)}');
+		expect(fold).toContain('use:onReveal={() => (open = true)}');
+	});
+
+	test('a page asked for by what is on it opens at that part', () => {
+		expect(settings).toContain("if (requestedTab === 'server') openPart('privacy', 'device');");
+		expect(settings).toContain("openPart('profile', 'account')");
+		// Rule 13: who can read your messages is the first thing on the page, and never folded.
+		const privacy = settings.slice(settings.indexOf('part="messages"'), settings.indexOf('part="files"'));
+		expect(privacy).toContain('id="privacy-who-reads"');
+		expect(privacy).not.toContain('SettingsFold');
+	});
+
+	test('a profile that cannot be saved shows the field that is wrong', () => {
+		expect(pages.profile).toMatch(/openPart\('profile', 'about'\)/);
+	});
+
+	test('add-ons and shortcuts fold by kind, say how many, and open while something is searched for', () => {
+		const addons = read('./AddonSettingsTab.svelte');
+		expect(addons).toMatch(/<SettingsFold id=\{`addons-kind-\$\{id\}`\}[^>]*state=\{\$t\('addon\.kind_on'[^>]*forced=\{filtering\}/);
+		expect(read('./KeyboardSettingsTab.svelte')).toMatch(/<SettingsFold[^>]*forced=\{/);
+	});
+});
+
 describe('Appearance', () => {
+	test('six themes are on show and the rest fold out below, as two radio groups that never repeat a theme', () => {
+		const more = appearance.slice(appearance.indexOf('theme-picker__more'), appearance.indexOf('</SettingsPart>'));
+		expect(more).toContain('aria-expanded={showMoreThemes}');
+		expect(more).toContain("aria-controls={showMoreThemes ? 'appearance-more-themes' : undefined}");
+		expect(more).toContain('role="radiogroup" aria-labelledby="appearance-more-title"');
+		expect(appearance).toContain('frontThemeIds(');
+	});
+
 	test('settings rows use the kit switch and segmented control, not ON/OFF buttons or checkboxes', () => {
 		for (const source of [appearance, accessibility, chatPage, layoutPage, desktopPage]) {
 			expect(source).not.toContain('toggle-btn');

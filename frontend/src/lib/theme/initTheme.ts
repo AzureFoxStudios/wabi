@@ -3,7 +3,7 @@
  * Loads and applies theme on app startup
  */
 
-import { themeStore, currentTheme, backgroundImageSetting, loadBackgroundImageSetting } from './themeStore';
+import { themeStore, currentTheme, backgroundImageSetting, loadBackgroundImageSetting, wornCustomTheme } from './themeStore';
 import { applyTheme, loadThemeFromLocalStorage, saveThemeToLocalStorage, resolveThemeBackground } from './themeManager';
 import { applyPanelColors } from './panelColors';
 import { fetchThemePreferences, getBackgroundImageFromPrefs } from './themeApi';
@@ -17,9 +17,22 @@ import { authSessionGeneration } from '$lib/authSession';
  * setting wins, and the older customTheme.backgroundImage still shows for people who never moved.
  */
 function applyFromStores(): void {
-	const state = get(themeStore);
-	applyTheme(get(currentTheme), resolveThemeBackground(get(backgroundImageSetting), state.customTheme));
-	applyPanelColors(state.customTheme?.panelColors);
+	const custom = wornCustomTheme(get(themeStore));
+	const theme = get(currentTheme);
+	const background = resolveThemeBackground(get(backgroundImageSetting), custom);
+	applyTheme(theme, background);
+	applyPanelColors(custom?.panelColors);
+	painted = JSON.stringify([theme, background, custom?.panelColors]);
+}
+
+/** What the document was last painted with. */
+let painted = '';
+
+/** The stores also hold what is not paint, such as the old monitor's slider: every step of it asks for this. */
+function applyChanges(): void {
+	const custom = wornCustomTheme(get(themeStore));
+	const background = resolveThemeBackground(get(backgroundImageSetting), custom);
+	if (JSON.stringify([get(currentTheme), background, custom?.panelColors]) !== painted) applyFromStores();
 }
 
 /**
@@ -127,8 +140,8 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 export function watchThemeChanges(): () => void {
 	// currentTheme, not themeStore: a derived store that others already watch (MainLayout does) still holds the
 	// previous theme while themeStore's own subscribers run, so every choice showed one step late.
-	const unsubTheme = currentTheme.subscribe(() => applyFromStores());
-	const unsubBg = backgroundImageSetting.subscribe(() => applyFromStores());
+	const unsubTheme = currentTheme.subscribe(applyChanges);
+	const unsubBg = backgroundImageSetting.subscribe(applyChanges);
 	return () => {
 		unsubTheme();
 		unsubBg();

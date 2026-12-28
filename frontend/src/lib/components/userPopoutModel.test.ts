@@ -165,6 +165,13 @@ describe('profile ⋯ menu (§8.9)', () => {
 		expect(impl).toContain('canBanUser={canBanTarget}');
 	});
 
+	test('staff can take a page down, as one of the last rows', () => {
+		expect(ids({})).not.toContain('remove-page');
+		const rows = ids({ onRemovePage: () => {}, canManageRoles: true });
+		expect(rows).toContain('remove-page');
+		expect(rows.indexOf('remove-page')).toBeGreaterThan(rows.indexOf('role-member'));
+	});
+
 	test('every row label is sentence case', () => {
 		const rows = buildProfileMenu(input({ canManageRoles: true, friendState: 'friend', localNickname: 'x' }));
 		for (const entry of rows) {

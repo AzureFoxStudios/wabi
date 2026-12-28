@@ -1,0 +1,35 @@
+/* Embers: charcoal with the fire still in it. Paints: 1 hot orange, 2 red heat, 3 yellow heat, 4 rust, 5 soot. */
+:root[data-char='ember'],
+.w-wears[data-char='ember'] {
+	--w-serif: 'Zilla Slab', 'Noto Serif Thai', 'Shippori Mincho', Georgia, serif;
+
+	--k-scene: var(--k-5) url('./art/ember.webp') center / cover no-repeat;
+	--k-side-sheen: linear-gradient(180deg, color-mix(in srgb, var(--k-5) 50%, transparent), transparent 40%);
+	/* iron out of the fire: red hot at the tip, dark by the other end */
+	--k-row: linear-gradient(90deg, color-mix(in srgb, var(--k-2) 78%, var(--k-5)), color-mix(in srgb, var(--k-4) 86%, var(--k-5)) 46%, color-mix(in srgb, var(--k-5) 60%, transparent));
+	--k-row-edge: -3px 0 16px color-mix(in srgb, var(--k-1) 58%, transparent);
+	--k-key: color-mix(in srgb, var(--k-1) 9%, transparent);
+	--k-main: linear-gradient(180deg, var(--k-3), var(--k-1) 62%, color-mix(in srgb, var(--k-1) 66%, var(--k-2)));
+	--k-main-text: var(--k-5);
+	--k-chip: var(--k-5);
+	--k-chip-edge: 0 0 0 1px color-mix(in srgb, var(--k-1) 62%, transparent), 0 0 18px color-mix(in srgb, var(--k-2) 44%, transparent);
+	--k-title-shadow: 0 0 20px color-mix(in srgb, var(--k-2) 82%, transparent), 0 1px 2px var(--k-5);
+	--k-avatar-edge: 0 0 0 2px var(--k-5), 0 0 0 3px color-mix(in srgb, var(--k-1) 74%, transparent), 0 0 14px color-mix(in srgb, var(--k-2) 58%, transparent);
+	/* heat along the top edge */
+	--k-trim: linear-gradient(90deg, var(--k-2), var(--k-3) 30%, var(--k-1) 62%, var(--k-2)) 0 0 / 100% 2px no-repeat, linear-gradient(180deg, color-mix(in srgb, var(--k-2) 42%, transparent), transparent);
+	--k-trim-size: 12px;
+	--k-row-mark: var(--k-3);
+	--k-field: var(--k-5);
+}
+:root[data-char='ember'] body {
+	--w-line: color-mix(in srgb, var(--k-1) 22%, transparent);
+}
+:root[data-char='ember'] .composer .composer__field {
+	border-color: color-mix(in srgb, var(--k-1) 50%, var(--w-line-strong));
+	background: var(--k-field);
+	box-shadow: 0 2px 0 -1px var(--k-1), 0 10px 26px -6px color-mix(in srgb, var(--k-2) 70%, transparent);
+}
+:root[data-char='ember'] .composer .composer__field:focus-within {
+	border-color: var(--w-accent);
+	box-shadow: var(--w-ring), 0 10px 34px -4px color-mix(in srgb, var(--k-1) 66%, transparent);
+}

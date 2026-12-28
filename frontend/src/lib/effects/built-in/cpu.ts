@@ -57,24 +57,3 @@ export function createCpuCanvas(
 		},
 	};
 }
-
-// ============================================================================
-// GLSL-alike math helpers shared by the CPU fallback shades
-// ============================================================================
-
-/** GLSL smoothstep(e0, e1, x) */
-export function smoothstep(e0: number, e1: number, x: number): number {
-	const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-	return t * t * (3 - 2 * t);
-}
-
-/** GLSL fract(x) */
-export function fract(x: number): number {
-	return x - Math.floor(x);
-}
-
-/** GLSL hash(vec2) — same function the shaders use. */
-export function hash2(x: number, y: number): number {
-	const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-	return s - Math.floor(s);
-}

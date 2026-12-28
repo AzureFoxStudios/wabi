@@ -1,4 +1,5 @@
-<!-- The moving background: which one, its colors and its pace. Shown and saved as it is changed. -->
+<!-- The details of the moving background: which one, its colors and its pace. Shown and saved as it is changed.
+     Whether there is one at all is chosen a step earlier (Theme background, AppearanceSettingsTab). -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { _ } from '$lib/i18n';
@@ -10,7 +11,7 @@
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import { toHex } from '$lib/theme/roles';
 	import { saveThemeNow, saveThemeSoon } from '$lib/theme/themeRecord';
-	import { currentTheme, themeStore } from '$lib/theme/themeStore';
+	import { clearOwnBackground, currentTheme, sceneryChoice, themeStore } from '$lib/theme/themeStore';
 	import type { ThemeAmbientOverride } from '../../types/theme';
 	import { effectsRegistry } from './registry';
 	import './built-in';
@@ -28,6 +29,12 @@
 	const ambient = $derived($currentTheme.ambient);
 	const saved = $derived($themeStore.themeAmbient);
 	const effect = $derived(ambient?.effect ?? 'none');
+	/** The colors this background really draws with: a control that changes nothing is not shown. */
+	const palette = $derived.by(() => {
+		const chosen = effects.find((item) => item.id === effect);
+		const uses = chosen?.defaultConfig;
+		return [true, Boolean(uses?.color2), Boolean(uses?.color3) && !(chosen?.paintsGround && $currentTheme.look)];
+	});
 	const everywhere = $derived(Boolean(saved?.globalOverride));
 	const joker = $derived((saved?.state?.joker as JokerState | undefined) ?? 'title');
 	const hex = (value: string | undefined, fallback: string) => (value && toHex(value)) || fallback;
@@ -49,10 +56,17 @@
 			themeId: $currentTheme.id,
 			globalOverride: everywhere,
 			...patch,
-			// The old-monitor effect is kept in the same record.
-			state: { ...(saved?.state ?? {}), ...(patch.state ?? {}) }
+			// The old monitor is kept in the same record. "None" here means nothing drifts; the picture still moves.
+			state: { ...saved?.state, scenery: 'moving', ...patch.state }
 		});
-		saveThemeSoon(() => showToast($_('et.save_failed'), 'error'));
+		save();
+	}
+
+	const save = () => saveThemeSoon(() => showToast($_('et.save_failed'), 'error'));
+
+	function putBack() {
+		clearOwnBackground();
+		save();
 	}
 
 	function choose(id: string) {
@@ -110,14 +124,11 @@
 			</div>
 		{/if}
 		<div class="w-srow settings-srow--sub">
-			<div class="w-srow__text">
-				<p class="w-srow__label">{$_('et.colors')}</p>
-				<p class="w-srow__hint">{$_('et.colors_desc')}</p>
-			</div>
+			<div class="w-srow__text"><p class="w-srow__label">{$_('et.colors')}</p></div>
 			<div class="w-srow__control colors">
 				<ColorField label={$_('et.color1')} value={now.color} onchange={(color) => change({ color })} />
-				<ColorField label={$_('et.color2')} value={now.color2} onchange={(color2) => change({ color2 })} />
-				<ColorField label={$_('et.color3')} value={now.color3} onchange={(color3) => change({ color3 })} />
+				{#if palette[1]}<ColorField label={$_('et.color2')} value={now.color2} onchange={(color2) => change({ color2 })} />{/if}
+				{#if palette[2]}<ColorField label={$_('et.color3')} value={now.color3} onchange={(color3) => change({ color3 })} />{/if}
 			</div>
 		</div>
 		<SettingsRange sub id="effect-intensity" label={$_('et.intensity')} text={`${Math.round(now.intensity * 100)}%`} value={now.intensity} min={0} max={1} step={0.05} oninput={(intensity) => change({ intensity })} />
@@ -131,6 +142,12 @@
 				<p class="w-srow__hint">{$_('et.apply_all_desc')}</p>
 			</div>
 			<div class="w-srow__control"><Switch labelledby="effect-everywhere" checked={everywhere} onchange={(globalOverride) => change({ globalOverride })} /></div>
+		</div>
+	{/if}
+	{#if $sceneryChoice.ownBackground}
+		<div class="w-srow">
+			<div class="w-srow__text"><p class="w-srow__label">{$_('et.changed')}</p></div>
+			<div class="w-srow__control"><button type="button" class="w-btn w-btn--sm" onclick={putBack}>{$_('et.put_back')}</button></div>
 		</div>
 	{/if}
 	<div class="w-srow">

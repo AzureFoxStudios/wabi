@@ -7,8 +7,11 @@
    --w-shadow-1 is the resting lift of an object in flow (attachment, task card, composer,
    segmented key). It is composed in lists such as
    `box-shadow: 0 0 0 var(--w-bw) var(--w-line-strong), var(--w-shadow-1)`, so it must always be
-   a valid shadow: "no lift" is `0 0 0 0 transparent`, never `none`. */
+   a valid shadow: "no lift" is `0 0 0 0 transparent`, never `none`.
+
+   `.w-wears` is a profile that wears a theme of its own (lib/profilePage/wear.ts). */
 :root,
+.w-wears,
 :root[data-char='soft'] {
 	--w-rs: 1;
 	--w-bw: 1px;
@@ -16,17 +19,18 @@
 	--w-avr: 50%;
 	--w-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 	--w-shadow-1: 0 0 0 0 transparent;
-	--w-grain: 0.07;
 }
 /* Daylight and other light themes: objects sit on paper with a soft contact shadow. */
+.w-wears[data-mode='light'],
 :root[data-mode='light'] {
 	--w-shadow: 0 24px 60px rgba(40, 50, 44, 0.25);
 	--w-shadow-1: 0 1px 2px color-mix(in srgb, var(--w-text) 10%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--w-text) 4%, transparent);
-	--w-grain: 0.05;
 }
+.w-wears[data-char='ink'],
 :root[data-char='ink'] {
 	--w-rs: 0.7;
 }
+.w-wears[data-char='pixel'],
 :root[data-char='pixel'] {
 	/* Joker: dot-matrix type for titles and digital strings. The theme's face outranks a community font.
 	   Pixelify draws its own baseline "…", so the serif stack here does not borrow Wabi Ellipsis. */
@@ -38,14 +42,155 @@
 	--w-avr: 6px;
 	--w-shadow: 4px 4px 0 var(--w-sink);
 	--w-shadow-1: 2px 2px 0 var(--w-sink);
-	--w-grain: 0;
 }
 /* High Contrast: no glow, no grain, no lift, and every rule is solid. */
+.w-wears[data-char='contrast'],
 :root[data-char='contrast'] {
 	--w-rs: 0.5;
 	--w-shadow: 0 0 0 0 transparent;
 	--w-shadow-1: 0 0 0 0 transparent;
-	--w-grain: 0;
+}
+/* The looks (lib/theme/looks.ts). Corners, edges and shadows are here with every other character, so
+   they are right from the first frame; face, material and scenery load after them (styles/looks/). */
+.w-wears[data-char='aero'],
+:root[data-char='aero'] {
+	--w-rs: 1.25;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-lift) 70%, transparent), 0 18px 48px color-mix(in srgb, var(--w-text) 34%, transparent);
+	--w-shadow-1: 0 2px 8px color-mix(in srgb, var(--w-text) 14%, transparent);
+}
+.w-wears[data-char='grunge'],
+:root[data-char='grunge'] {
+	--w-rs: 0;
+	--w-bw: 2px;
+	--w-pill: 0px;
+	--w-avr: 0px;
+	--w-shadow: 7px 8px 0 color-mix(in srgb, var(--w-sink) 86%, transparent);
+	--w-shadow-1: 4px 5px 0 color-mix(in srgb, var(--w-sink) 86%, transparent);
+}
+.w-wears[data-char='riso'],
+:root[data-char='riso'] {
+	--w-rs: 0.1;
+	--w-bw: 2px;
+	--w-pill: 3px;
+	--w-shadow: 8px 8px 0 color-mix(in srgb, var(--w-accent) 55%, var(--w-bg));
+	--w-shadow-1: 4px 4px 0 color-mix(in srgb, var(--w-accent) 55%, var(--w-bg));
+}
+.w-wears[data-char='krathong'],
+:root[data-char='krathong'] {
+	--w-rs: 1.6;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 40%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 62%, transparent);
+}
+.w-wears[data-char='khaoma'],
+:root[data-char='khaoma'] {
+	--w-rs: 0.85;
+	--w-avr: 32%;
+	--w-shadow: 0 20px 50px color-mix(in srgb, var(--w-text) 30%, transparent);
+	--w-shadow-1: 0 2px 4px color-mix(in srgb, var(--w-text) 14%, transparent);
+}
+.w-wears[data-char='nganwat'],
+:root[data-char='nganwat'] {
+	--w-rs: 1.1;
+	--w-bw: 2px;
+	--w-shadow: 0 0 0 2px var(--w-accent), 0 0 40px color-mix(in srgb, var(--w-seal) 60%, transparent);
+	--w-shadow-1: 0 0 14px color-mix(in srgb, var(--w-seal) 34%, transparent);
+}
+/* The older themes, each with a look of its own. */
+.w-wears[data-char='light'],
+:root[data-char='light'] {
+	--w-rs: 1;
+	--w-shadow-1: 0 1px 2px color-mix(in srgb, var(--w-text) 12%, transparent), 0 4px 10px color-mix(in srgb, var(--w-text) 6%, transparent);
+}
+.w-wears[data-char='dark'],
+:root[data-char='dark'] {
+	--w-rs: 1.3;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 34%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='blue'],
+:root[data-char='blue'] {
+	--w-rs: 0.25;
+	--w-pill: 2px;
+	--w-avr: 4px;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 56%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='forest'],
+:root[data-char='forest'] {
+	--w-rs: 1;
+	--w-avr: 50% 12% 50% 50%;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 30%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='ember'],
+:root[data-char='ember'] {
+	--w-rs: 0.6;
+	--w-avr: 24%;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 44%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='sakura'],
+:root[data-char='sakura'] {
+	--w-rs: 1.5;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 36%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='space'],
+:root[data-char='space'] {
+	--w-rs: 1.4;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 34%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='spire'],
+:root[data-char='spire'] {
+	--w-rs: 0.4;
+	--w-pill: 3px;
+	--w-avr: 12%;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 46%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='matrix'],
+:root[data-char='matrix'] {
+	--w-rs: 0;
+	--w-pill: 0px;
+	--w-avr: 0px;
+	--w-shadow: 0 0 0 1px var(--w-accent), 0 0 34px color-mix(in srgb, var(--w-accent) 26%, transparent);
+	--w-shadow-1: 0 0 0 0 transparent;
+}
+.w-wears[data-char='warp'],
+:root[data-char='warp'] {
+	--w-rs: 0.4;
+	--w-pill: 4px;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 46%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='storm'],
+:root[data-char='storm'] {
+	--w-rs: 0.3;
+	--w-pill: 3px;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-text) 24%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='synapse'],
+:root[data-char='synapse'] {
+	--w-rs: 1.7;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 50%, transparent), 0 0 44px color-mix(in srgb, var(--w-seal) 34%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
+}
+.w-wears[data-char='longcat'],
+:root[data-char='longcat'] {
+	--w-rs: 1.8;
+	--w-bw: 2px;
+	--w-shadow: 0 0 0 2px var(--w-seal), 0 10px 0 2px color-mix(in srgb, var(--w-sink) 80%, transparent);
+	--w-shadow-1: 0 4px 0 color-mix(in srgb, var(--w-sink) 80%, transparent);
+}
+.w-wears[data-char='diamonds'],
+:root[data-char='diamonds'] {
+	--w-rs: 0.5;
+	--w-pill: 9px;
+	--w-avr: 30%;
+	--w-shadow: 0 0 0 1px color-mix(in srgb, var(--w-accent) 44%, transparent), 0 24px 60px color-mix(in srgb, var(--w-sink) 88%, transparent);
+	--w-shadow-1: 0 6px 18px color-mix(in srgb, var(--w-sink) 58%, transparent);
 }
 /* theme/roles.ts writes --w-line inline on <html>, which no :root rule can outrank, so the solid
    rule is also declared on body; everything rendered inherits it from there. */
@@ -53,17 +198,13 @@
 :root[data-char='contrast'] body {
 	--w-line: var(--w-line-strong);
 }
-@media (prefers-reduced-motion: reduce) {
-	:root {
-		--w-grain: 0;
-	}
-}
 
 /* Radii. Every corner is a base size times the theme's --w-rs (Ink 0.7, soft 1, High Contrast 0.5,
    Joker 0.2), so older components pick up the character without being edited. The legacy names
    keep their values; --radius-inner is for anything nested one level inside an 8px container
    (segment option, menu item, tooltip, block handle): inner = outer - inset. */
-:root {
+:root,
+.w-wears {
 	--radius-sm: calc(4px * var(--w-rs));
 	--radius-inner: calc(6px * var(--w-rs));
 	--radius-md: calc(8px * var(--w-rs));

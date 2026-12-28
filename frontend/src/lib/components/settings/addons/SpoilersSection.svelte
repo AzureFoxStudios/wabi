@@ -8,13 +8,11 @@
 		setServerSpoilAll, setServerUnspoilAll
 	} from '$lib/serverSettings';
 	import { getServerUrl } from '$lib/serverUrl';
-	import { ADDON_SECTION_LABELS } from '../addonSettingsRegistry';
 	import AddonRow from './AddonRow.svelte';
 	import Select from '../../ui/Select.svelte';
 
 	export let localAddonControlMatches: (controlId: string) => boolean;
 
-	const SECTION = ADDON_SECTION_LABELS.spoilers;
 
 	// Reactive so switching servers updates the labels live.
 	$: activeServerUrl = getServerUrl();
@@ -50,13 +48,12 @@
 	}
 </script>
 
-{#if localAddonControlMatches('reveal_all_spoilers')}
+{#if localAddonControlMatches('spoiler_all_messages')}
 	<AddonRow
 		id="spoiler_all_messages"
 		label="Hide every message behind a spoiler"
 		description="Every message on every server waits behind a spoiler until you reveal it. Only your view changes."
 		enabled={spoilerAllMessagesEnabled}
-		badge={SECTION}
 		onToggle={toggleSpoilerAllMessages}
 	/>
 {/if}
@@ -67,7 +64,6 @@
 		label="Reveal all spoilers at once"
 		description="Hold Ctrl (⌘ on Mac) and click a spoiler to reveal every spoiler in that message."
 		enabled={revealAllSpoilersEnabled}
-		badge={SECTION}
 		onToggle={toggleRevealAllSpoilersAddon}
 	>
 		{#snippet preferences()}
@@ -85,7 +81,7 @@
 		label="Hide this server behind spoilers"
 		description="Every message on this server waits behind a spoiler. Only your view changes."
 		enabled={serverSpoilAll}
-		badge={`${SECTION} · server`}
+		badge="this server"
 		meta={serverScopeMeta}
 		onToggle={toggleServerSpoilAll}
 	/>
@@ -97,7 +93,7 @@
 		label="Reveal everything on this server"
 		description="Shows every spoiler on this server, whatever the channel or message says. Overrides the choices above. Only your view changes."
 		enabled={serverUnspoilAll}
-		badge={`${SECTION} · server`}
+		badge="this server"
 		meta={serverScopeMeta}
 		onToggle={toggleServerUnspoilAll}
 	/>
