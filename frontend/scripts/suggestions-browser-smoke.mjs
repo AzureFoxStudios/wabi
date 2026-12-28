@@ -193,37 +193,37 @@ try {
 
 
 	// Exercise the shipped Games dialog without connecting any external account.
-	const games = ['Sky bridge', 'Skylight', 'Sky', 'Sky'].map((title, i) => ({ key: 'steam:' + (i + 1), title }));
+	const games = ['Sky bridge', 'Skylight', 'Sky'].map((title, i) => ({ key: 'steam:' + (i + 1), title }));
 	const samples = {
 		'games/me': { revision: 'one', entries: [], steamId: '76560000000000000', showSteamLink: false },
-		'steam/capabilities': { enabled: true, library: true, linking: false },
-		'steam/library': { availability: 'available', games }
+		'steam/capabilities': { enabled: true, library: true, linking: false, search: true },
+		'steam/library': { availability: 'available', games },
+		'games/search?*': { enabled: true, games: [games[2], { key: 'steam:4', title: 'Skyward' }] }
 	};
 	for (const [path, json] of Object.entries(samples)) await page.route('**/api/' + path, route => route.fulfill({ json }));
-	await page.evaluate(async () => (await import('/src/lib/games/navigation.ts')).openGames({ tab: 'steam' }));
+	await page.evaluate(async () => (await import('/src/lib/games/navigation.ts')).openGames({ tab: 'board' }));
 	const board = page.locator('section.games');
-	await board.getByRole('button', { name: 'Load my Steam library' }).click();
-	await board.getByText('Sky bridge', { exact: true }).first().waitFor();
-	await board.locator('nav button').first().click();
-	const title = board.locator('form.add input').first();
-	await title.fill('S');
-	assert.equal(await rows().count(), 0);
+	const title = board.getByRole('combobox');
+	const found = board.getByRole('option');
 	await title.fill('sky');
-	await rows().first().waitFor();
-	assert.deepEqual(await rows().locator('.mention-label').allInnerTexts(), ['Sky', 'Sky bridge', 'Skylight']);
+	await found.filter({ hasText: 'Skyward' }).waitFor();
+	const names = (await found.locator('strong').allInnerTexts()).map(name => name.trim());
+	assert.deepEqual(names.slice(0, 4), ['Sky', 'Sky bridge', 'Skylight', 'Skyward']);
+	await title.press('Escape');
+	await found.first().waitFor({ state: 'hidden' });
+	assert.equal(await title.inputValue(), '');
+	await title.fill('sky');
+	await found.filter({ hasText: 'Skyward' }).waitFor();
 	await title.press('ArrowDown');
 	await title.press('Enter');
-	assert.equal(await title.inputValue(), 'Sky bridge');
-	assert.equal(await board.locator('.rule .w-count').count(), 0);
-	await title.fill('sk');
-	await rows().first().waitFor();
-	await title.press('Escape');
-	await rows().first().waitFor({ state: 'hidden' });
-	assert.equal(await title.inputValue(), 'sk');
-	await title.press('Escape');
+	await board.locator('.list h4').getByText('Sky bridge', { exact: true }).waitFor();
+	assert.equal(await title.inputValue(), '');
+	assert.equal(await board.locator('.rule .w-count').innerText(), '1');
+	await board.getByRole('button', { name: 'Discard', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await board.waitFor({ state: 'hidden' });
 	for (const path of Object.keys(samples)) await page.unroute('**/api/' + path);
-	ok('Games waits for two characters, ranks and deduplicates titles, then fills without adding a game or closing the dialog');
+	ok('Games ranks your own library and the store as one list, Escape clears only the words, and Enter adds the game');
 
 	await page.evaluate(async () => {
 		window.closeHistoryFixture = (await import('/src/lib/suggestions/history.fixture.ts')).openHistory();

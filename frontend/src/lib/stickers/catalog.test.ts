@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { bundledSticker, bundledStickers, packs, packFiles, loadPacks } from './catalog';
+import { bundledSticker, bundledStickers, namesPicture, packs, packFiles, loadPacks, stickerToken } from './catalog';
 import { webpAnimation, withPlayback, stickerWav } from './webp';
 import { detectMessageKind } from '../components/chat/messageSend';
 import { filterEmojiLibrary } from '../emoji-library';
@@ -86,5 +86,16 @@ describe('sticker catalog and wire compatibility', () => {
 			expect(plays).toBe(item.motion === 'once' ? 1 : item.motion === 'loop' ? 0 : undefined);
 			expect(duration).toBe(item.durationMs);
 		}
+	});
+
+	test('a sticker sent by its typed name is drawn as one, and an edited message as its words', () => {
+		for (const item of bundledStickers) {
+			const typed = stickerToken(item);
+			expect(detectMessageKind(typed, [])).toEqual({ type: 'emoji', emojiUrl: item.url, emojiName: item.name });
+			expect(namesPicture(typed, item.name)).toBe('sticker');
+		}
+		expect(namesPicture(':sticker/custom/pals_tea:', 'pals_tea')).toBe('sticker');
+		expect(namesPicture(' :pals_tea: ', 'pals_tea')).toBe('emote');
+		for (const words of ['', ':pals_tea: thanks', ':sticker/other:', 'pals_tea']) expect(namesPicture(words, 'pals_tea')).toBeNull();
 	});
 });

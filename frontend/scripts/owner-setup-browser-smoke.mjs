@@ -151,7 +151,8 @@ try {
 
 	// ---- A reload in the middle, and a second device ----------------------------------------------
 	await page.reload({ waitUntil: 'networkidle' });
-	await rule(page, 'Who may delete channels').waitFor({ timeout: 60_000 });
+	await tab(page, 'admins').click({ timeout: 60_000 });
+	await rule(page, 'Who may delete channels').waitFor();
 	assert.ok(await rule(page, 'Who may delete channels').getByLabel('The owner and admins').isChecked(), 'the choices start on what holds now');
 	const second = await signedIn(owner);
 	await second.goto(address, { waitUntil: 'networkidle' });
@@ -221,7 +222,7 @@ try {
 		await second.setViewportSize(viewport);
 		for (const code of languages) {
 			await setLanguage(second, code);
-			for (const id of ['admins', 'moderators', 'guests', 'bots', 'rules', 'roles', 'recovery', 'summary']) {
+			for (const id of ['community', 'admins', 'moderators', 'guests', 'bots', 'rules', 'roles', 'recovery', 'summary']) {
 				if (id === 'summary') await setup(second).locator('.leave button').first().click(); else await tab(second, id).click();
 				const found = await setup(second).evaluate((screen) => ({
 					wide: [...screen.querySelectorAll('*')].filter((element) => element.getClientRects().length && element.getBoundingClientRect().right > screen.getBoundingClientRect().left + screen.clientWidth + 1).map((element) => `${element.tagName}.${element.className}`).slice(0, 3),
@@ -287,6 +288,7 @@ try {
 	await rulesPage(page);
 	await button(page, 'Review set-up choices').or(page.getByRole('button', { name: 'Review set-up choices' })).first().click();
 	await setup(page).getByRole('heading', { name: 'Review set-up choices' }).waitFor();
+	await tab(page, 'admins').click();
 	assert.ok(await rule(page, 'Admins can act on other admins').getByLabel('On').isChecked());
 	await picture(page, 'desktop-7-review');
 	await button(page, 'Close set-up').click();
