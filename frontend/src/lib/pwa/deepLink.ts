@@ -8,8 +8,12 @@ import { getServerUrl } from '$lib/serverUrl';
 import { navigateToRef } from '$lib/navigateToRef';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
-import { isMobile } from '$lib/layoutStoreStates';
-import { currentChannel, joinChannel } from '$lib/socket';
+import { joinChannel } from '$lib/socket';
+import { openChannel } from '$lib/channelNavigation';
+import { noteAskedPlace, whenRoomsAreHere } from '$lib/askedPlace';
+import { consumePendingChannelNavigation } from '$lib/pendingServerNavigation';
+import { toast } from '$lib/toast';
+import { _ } from '$lib/i18n';
 
 export type WabiNavTarget =
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
@@ -87,17 +91,8 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
   return;
  }
 	if (target.kind === 'channel') {
-		layoutStore.showMobileChannels.set(false);
-		// Only the middle chat gives way. A docked panel stays; on a phone it covers the stage.
-		const preserveRightPanel = !get(isMobile);
-		layoutStore.closeCenterDm();
-		currentChannel.set(target.channelId);
-		void joinChannel(target.channelId);
-		window.dispatchEvent(
-			new CustomEvent('wabi:navigate', {
-				detail: { view: 'chat', channelId: target.channelId, messageId: target.messageId, preserveRightPanel }
-			})
-		);
+		// The same path as a room chosen in the list, so a reconnect stays in this room too.
+		openChannel(target.channelId);
 		return;
 	}
 	if (target.kind === 'dm') {
@@ -132,6 +127,35 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 			new CustomEvent('wabi:navigate', { detail: { view: 'call', callId: target.callId } })
 		);
 	}
+}
+
+let shellReady = false;
+let waiting: WabiNavTarget | null = null;
+
+/** Go to a place now, or as soon as the app is there to show it; the last one asked for wins. */
+export function askForPlace(target: WabiNavTarget): void {
+	noteAskedPlace();
+	if (shellReady) applyWabiNavTarget(target);
+	else waiting = target;
+}
+
+/** The main screen is there: open what was asked for while it was loading. */
+export function startAskedPlaces(): () => void {
+	// A room of another saved server, pressed there just before this server was loaded.
+	const elsewhere = consumePendingChannelNavigation(getServerUrl());
+	if (elsewhere && !waiting) askForPlace({ kind: 'channel', channelId: elsewhere });
+	const stop = whenRoomsAreHere(() => {
+		shellReady = true;
+		const target = waiting;
+		waiting = null;
+		if (!target) return;
+		if ((target.kind === 'channel' || target.kind === 'dm') && !get(channels).some((channel) => channel.id === target.channelId)) {
+			toast(get(_)('messages.jump.no_room'));
+			return;
+		}
+		applyWabiNavTarget(target);
+	});
+	return () => { stop(); shellReady = false; waiting = null; };
 }
 
 export function consumeWabiNavFromLocation(): WabiNavTarget | null {

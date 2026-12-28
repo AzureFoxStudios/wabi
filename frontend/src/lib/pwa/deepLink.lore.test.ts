@@ -8,7 +8,10 @@ mock.module('$lib/channelStore', () => ({ channels }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => server }));
 mock.module('$lib/navigateToRef', () => ({ navigateToRef: async (target: unknown) => { opened.push(target); } }));
 mock.module('$lib/layoutStore', () => ({ layoutStore: {} }));
-mock.module('$lib/socket', () => ({ currentChannel: writable(null), joinChannel: async () => {} }));
+mock.module('$lib/socket', () => ({ joinChannel: async () => {} }));
+mock.module('$lib/socketConnection', () => ({ connected: writable(false) }));
+mock.module('$lib/channelNavigation', () => ({ openChannel: () => {} }));
+mock.module('$lib/pendingServerNavigation', () => ({ consumePendingChannelNavigation: () => null }));
 const { applyWabiNavTarget, parseWabiNavFromSearch } = await import('./deepLink');
 test('a fresh Lore file link waits for the authenticated project snapshot and opens once', async () => {
  const target = {kind:'lore_file' as const, channelId:'project', filePath:'proof/file.txt'};

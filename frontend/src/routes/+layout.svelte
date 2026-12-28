@@ -42,7 +42,7 @@
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
-		applyWabiNavTarget,
+		askForPlace,
 		consumeWabiNavFromLocation,
 		listenForServiceWorkerNavigation
 	} from '$lib/pwa/deepLink';
@@ -207,11 +207,9 @@ function isLocalPreviewHost(): boolean {
 
 		cleanupInstallPrompt = startInstallPromptCapture();
 		cleanupMobileShell = startMobileShell();
-		cleanupSwNav = listenForServiceWorkerNavigation((target) => applyWabiNavTarget(target));
+		cleanupSwNav = listenForServiceWorkerNavigation(askForPlace);
 		const pendingNav = consumeWabiNavFromLocation();
-		if (pendingNav) {
-			window.setTimeout(() => applyWabiNavTarget(pendingNav), 0);
-		}
+		if (pendingNav) askForPlace(pendingNav);
 
 		// Re-assert brand from saved server without clobbering the early boot
 		// snapshot (anti-flicker). injectNeutralBranding respects boot lock.
