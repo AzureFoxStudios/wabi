@@ -87,7 +87,7 @@
 	export let handleDragEnd: () => void;
 	export let handleCardClick: (todo: Todo) => void;
 	/** Keyboard moves ([ ], Move task…). Without it the cards still open with Enter. */
-	export let moveTodo: ((todo: Todo, status: TodoStatus) => void) | null = null;
+	export let moveTodo: ((todo: Todo, status: TodoStatus) => void | Promise<void>) | null = null;
 	/**
 	 * Opens the task dialog on one field (Move task… → Due date…, Assignee…, Priority…). `opener`
 	 * is the card's own title button: the menu row that was focused is gone by the time the
@@ -153,8 +153,15 @@
 
 	async function move(todo: Todo, status: TodoStatus): Promise<void> {
 		if (!moveTodo || isReadOnly || todo.status === status) return;
-		moveTodo(todo, status);
+		const saved = moveTodo(todo, status);
 		announcement = `Moved “${todo.title}” to ${laneName(status)}`;
+		if (saved) {
+			// The card changes lanes once it is saved, and is a new element there: the focus follows
+			// it, unless the person has gone on to something else.
+			await saved;
+			await tick();
+			if (document.activeElement && document.activeElement !== document.body) return;
+		}
 		await focusCard(todo.id);
 	}
 

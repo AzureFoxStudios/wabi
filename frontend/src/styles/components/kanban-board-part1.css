@@ -749,9 +749,10 @@
 .kanban-board .claim-card {
 	align-self: flex-start;
 }
-/* The quiet button's words end at the card's own edge. */
+/* The quiet button's words end at the card's own edge, and it makes no foot taller. */
 .kanban-board .card-foot .claim-card {
 	align-self: center;
+	margin-block: -4px;
 	margin-inline-end: -10px;
 }
 

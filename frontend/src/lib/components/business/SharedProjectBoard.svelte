@@ -352,7 +352,7 @@
 				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: getAssigneeName(task.assigneeUserId) } }) : ''; }}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
-				moveTodo={(todo, status) => void moveTask(todo.id, status)} />
+				moveTodo={(todo, status) => moveTask(todo.id, status)} />
 		</div>
 	{/if}
 </section>
