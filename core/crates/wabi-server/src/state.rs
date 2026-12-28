@@ -538,7 +538,10 @@ impl AppState {
     /// Socket.IO is installed synchronously while the router is constructed.
     /// A Tokio try_write could lose this handle forever if a startup reader
     /// happened to hold the lock at that instant.
+    ///
+    /// Tasks that already run use the handle at once, so "/" has to exist first.
     pub fn set_socket_io(&self, io: socketioxide::SocketIo) {
+        debug_assert!(io.of("/").is_some(), "the Socket.IO handle was published before its namespace");
         *self.sio.write().expect("Socket.IO handle lock poisoned") = Some(io);
     }
 
