@@ -94,7 +94,10 @@
 
 <section class="workroom" aria-label={$_('pflow.workroom')}>
 	<LoadLine active={loading} label={$_('pflow.loading')} class="workroom-load" />
-	<p class="hint">{$_('pflow.wr_hint')}</p>
+	<div class="intro">
+		<h2>{$_('pflow.workroom')}</h2>
+		<p class="hint">{$_('pflow.wr_hint')}</p>
+	</div>
 	{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
 	{:else if data}
 		<form class="me" aria-label={$_('pflow.wr_me')} onsubmit={(event) => { event.preventDefault(); void say(); }}>
@@ -167,12 +170,16 @@
 </section>
 
 <style>
-	.workroom { position: relative; display: flex; flex-direction: column; gap: 24px; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 14px var(--w-gutter) 40px; color: var(--w-text); }
+	.workroom { position: relative; display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 14px var(--w-gutter) 40px; color: var(--w-text); }
 	.workroom > :global(.workroom-load) { position: absolute; inset: 0 0 auto; }
-	.workroom > * { flex: none; max-width: 46rem; }
+	.workroom > * { flex: none; width: min(100%, 56rem); margin-inline: auto; }
 	p { margin: 0; overflow-wrap: anywhere; }
 	.hint, .meta { color: var(--w-mute); font: var(--w-t-small); }
-	h3 { margin: 0; color: var(--w-faint); font: var(--w-t-kicker); letter-spacing: 0.12em; text-transform: uppercase; }
+	h2 { margin: 4px 0; font: var(--w-t-title); }
+	h3 { margin: 0; font: var(--w-t-heading); }
+	.intro, .me { padding-bottom: 14px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.offer > .link { font: var(--w-t-label); }
+	.silent { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding-block: 6px; border-bottom: var(--w-bw) solid var(--w-line); }
 	section > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 	header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 	.me { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

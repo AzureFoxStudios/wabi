@@ -65,6 +65,7 @@
 	/** Show each card's project (a dot and its name): only when the board spans several. */
 	export let showProjects = false;
 	/** What a card says besides its own fields: signals under the title and checklist progress. */
+	export let colorOf: ((todo: Todo) => string) | null = null;
 	export let getFace: (todo: Todo) => CardFace | null = () => null;
 	/** Name the person on a foot row, with Claim beside it, where the work is shared out. */
 	export let peopleFoot = false;
@@ -338,7 +339,7 @@
 									on:focus={() => (currentId = todo.id)}
 									on:click={() => handleCardClick(todo)}
 									on:keydown={(e) => handleCardKeydown(e, todo)}
-								>{todo.title}</button>
+								>{#if colorOf}<i class="project-ink" style:background={colorOf(todo)}></i>{/if}{todo.title}</button>
 							</h4>
 							{#if signals.length}
 								<div class="card-signals" id="{uid}-signals-{todo.id}">
@@ -448,3 +449,6 @@
 		}}
 	/>
 {/if}
+<style>
+	.project-ink { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-inline-end: 7px; vertical-align: middle; }
+</style>
