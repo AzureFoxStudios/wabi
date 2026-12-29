@@ -13,7 +13,7 @@
     ready = false, fullscreenError = '', measurementLabel = '',
     onStartViewer, onViewModeChange, onToggleHideUi, onToggleFullscreen, onToggleInspector,
     onToggleSettings, onFitView, onViewPreset, onRetry, onStopPreview,
-    canvasContent, settingsMenu, inspectorContent, notes
+    canvasContent, transport, settingsMenu, inspectorContent, notes
   }: {
     viewMode: ViewMode; hideUi: boolean; loadingViewer: boolean; hasStarted: boolean;
     fileName: string; error: string | null; fullBleed: boolean; height?: number; host?: HTMLDivElement;
@@ -23,7 +23,7 @@
     onToggleHideUi: () => void; onToggleFullscreen?: () => void; onToggleInspector: () => void;
     onToggleSettings: () => void; onFitView: () => void; onViewPreset: (view: ModelView) => void;
     onRetry?: () => void; onStopPreview?: () => void;
-    canvasContent: Snippet; settingsMenu?: Snippet; inspectorContent?: Snippet; notes?: Snippet;
+    canvasContent: Snippet; transport?: Snippet; settingsMenu?: Snippet; inspectorContent?: Snippet; notes?: Snippet;
   } = $props();
   const viewOptions: Array<[ViewMode, string]> = [['textured', $_('model_viewer.shaded')], ['normal', $_('model_viewer.normals')], ['wireframe-lines', $_('model_viewer.wireframe')]];
 </script>
@@ -90,6 +90,7 @@
     {/if}
   </div>
   {#if !hideUi}
+    {#if ready}{@render transport?.()}{/if}
     <footer class="mv-footer">
       <span class="mv-status"><span class="mv-status-dot" class:mv-status-ready={ready}></span>{error ? $_('model_viewer.not_loaded') : loadingViewer ? $_('model_viewer.loading') : ready ? $_('model_viewer.mesh_preview') : $_('model_viewer.ready_open')}</span>
       <span class="mv-navigation-hint">{$_('model_viewer.nav_hint')}</span>
