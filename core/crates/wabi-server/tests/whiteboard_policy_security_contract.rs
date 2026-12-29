@@ -476,6 +476,45 @@ async fn nobody_is_handed_a_board_file_on_another_server() {
     clean(&saved(&state, &board).await);
 }
 
+/// A played flow map reaches the others under the name this server knows, leaves the saved board
+/// alone, and is refused from whoever may not draw.
+#[tokio::test]
+async fn played_flow_maps_are_relayed_with_the_servers_name_and_never_stored() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member]).await;
+    let app = app(&state);
+    let document = json!({"version":0, "elements":[{"id":"part", "type":"flow-node"}]});
+    assert_eq!(put_document(&app, &state, member, &board, document).await.0, StatusCode::OK);
+    let mut player = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut watcher = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    for socket in [&mut player, &mut watcher] {
+        socket.emit("whiteboard:join", json!({"boardId":board})).await;
+        assert_eq!(socket.event("whiteboard:joined").await["capability"]["flowRuns"], true);
+    }
+    let before = saved(&state, &board).await;
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let run = json!({"op":"flow:run", "turn":7, "id":"tab", "patchId":"play", "by":"somebody else",
+        "run":{"round":1, "playing":true, "have":[["part", 3]], "held":[], "grew":[], "moved":[]}});
+    player.emit("whiteboard:patch", json!({"boardId":board, "patch":run})).await;
+    assert_eq!(player.event("whiteboard:ack").await["patchId"], "play");
+    let heard = watcher.event("whiteboard:patch").await;
+    assert_eq!(heard["patch"]["run"], run["run"]);
+    let by = heard["patch"]["by"].as_str().unwrap();
+    assert!(!by.is_empty() && by != "somebody else", "{by}");
+    assert_eq!(saved(&state, &board).await, before);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+
+    let mut closed = before.clone();
+    closed["policy"] = policy("owner");
+    assert_eq!(put_document(&app, &state, owner, &board, closed).await.0, StatusCode::OK);
+    player.emit("whiteboard:patch", json!({"boardId":board, "patch":run})).await;
+    assert_eq!(player.event("whiteboard:error").await["code"], "READ_ONLY");
+    watcher.barrier().await;
+    assert!(!watcher.events.iter().any(|event| event[0] == "whiteboard:patch"));
+}
+
 #[tokio::test]
 async fn malformed_whiteboard_policies_and_live_replace_are_denied_before_publication() {
     let directory = tempfile::tempdir().unwrap();

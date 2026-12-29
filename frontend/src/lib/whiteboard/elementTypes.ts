@@ -92,6 +92,34 @@ export interface MathElement extends ElementBase {
 	fontSize: number;
 }
 
+export type FlowRole = 'source' | 'store' | 'step' | 'exit' | 'goal';
+
+/** One part of a flow map. What a run does to it is never written here. */
+export interface FlowNodeElement extends ElementBase {
+	type: 'flow-node';
+	role: FlowRole;
+	label: string;
+	/** Store: how many it holds before the first round. */
+	start?: number;
+	/** Store: the most it can hold. Missing means no limit. */
+	limit?: number;
+	/** Source: how many it makes each round. */
+	rate?: number;
+}
+
+/**
+ * Joins two parts. Where it is drawn always comes from the two parts
+ * (`placeFlowLinks`), so moving a part never needs a second change.
+ */
+export interface FlowLinkElement extends ElementBase {
+	type: 'flow-link';
+	fromId: string;
+	toId: string;
+	/** The most that travels along it in one round. */
+	amount: number;
+	resource?: string;
+}
+
 export type BoardElement =
 	| StrokeElement
 	| LineElement
@@ -101,7 +129,9 @@ export type BoardElement =
 	| TextElement
 	| CodeElement
 	| ImageElement
-	| MathElement;
+	| MathElement
+	| FlowNodeElement
+	| FlowLinkElement;
 
 export type BoardElementType = BoardElement['type'];
 

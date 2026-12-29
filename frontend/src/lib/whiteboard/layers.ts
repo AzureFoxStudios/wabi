@@ -257,6 +257,12 @@ export function resolveWhiteboardLayerId(
 	return layers[0]?.id || DEFAULT_WHITEBOARD_LAYER_ID;
 }
 
+/** Where parts of a flow map go: a paint layer shows only paint. */
+export function resolveFlowLayerId(layers: WhiteboardLayer[], activeLayerId: string): string {
+	const drawable = layers.filter((layer) => layer.mode !== 'raster' && layer.visible !== false && !layer.locked && !layer.lockPixels);
+	return (drawable.find((layer) => layer.id === activeLayerId) ?? drawable[0])?.id ?? resolveWritableWhiteboardLayerId(layers, activeLayerId);
+}
+
 export function resolveWritableWhiteboardLayerId(
 	layers: WhiteboardLayer[],
 	preferredLayerId: string | undefined | null

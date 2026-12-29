@@ -4,6 +4,8 @@
  import { boardStore, elements } from '$lib/whiteboard/boardStore';
  import { renderElements } from '$lib/whiteboard/boardRenderer';
  import { getSelectionBBox } from '$lib/whiteboard/coords';
+ import { restingFigures } from '$lib/whiteboard/flowDraw';
+ import { placeFlowLinks } from '$lib/whiteboard/flowMap';
  import { renderRasterLayer, hydrateRasterLayer } from '$lib/whiteboard/rasterLayers';
  import type { WhiteboardLayer } from '$lib/whiteboard/boardTypes';
  export let layer: WhiteboardLayer;
@@ -14,13 +16,13 @@
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.clearRect(0, 0, 96, 72);
-  const content = $elements.filter(element => element.layerId === layer.id);
+  const content = placeFlowLinks($elements).filter(element => element.layerId === layer.id);
   const bounds = layer.mode === 'raster' ? { x: 0, y: 0, width: 2048, height: 2048 } : getSelectionBBox(content);
   if (!bounds) return;
   const zoom = Math.min(84 / Math.max(bounds.width, 1), 60 / Math.max(bounds.height, 1), 2);
   const view = { x: bounds.x - (96 / zoom - bounds.width) / 2, y: bounds.y - (72 / zoom - bounds.height) / 2, zoom };
   if (layer.mode === 'raster') renderRasterLayer(ctx, layer.id, view);
-  else renderElements(ctx, content, view, [{ ...layer, visible: true, opacity: 1 }]);
+  else renderElements(ctx, content, view, [{ ...layer, visible: true, opacity: 1 }], restingFigures($elements));
  }
  $: $elements, layer, ready, draw();
  $: if (ready && layer.mode === 'raster') void hydrateRasterLayer(get(boardStore).boardId, layer).then(draw).catch(() => {});

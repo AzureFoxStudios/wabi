@@ -13,6 +13,8 @@ import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
 import { renderRasterLayer } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont } from './textMetrics';
 import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
+import { drawFlowElement, flowDrawKey, restingFigures } from './flowDraw';
+import { placeFlowLinks } from './flowMap';
 import { ensureBoardFont, getActiveFontScope, getFontEpoch, resolveFontFamily } from './fontAssets';
 
 // ---------------------------------------------------------------------------
@@ -90,8 +92,10 @@ export function renderElements(
 	ctx: CanvasRenderingContext2D,
 	elements: BoardElement[],
 	viewport: WhiteboardViewport,
-	layers: WhiteboardLayer[] = []
+	layers: WhiteboardLayer[] = [],
+	figures: ReadonlyMap<string, string> = restingFigures(elements)
 ): void {
+	elements = placeFlowLinks(elements);
 	ctx.save();
 	ctx.scale(viewport.zoom, viewport.zoom);
 	ctx.translate(-viewport.x, -viewport.y);
@@ -124,6 +128,8 @@ export function renderElements(
 			case 'code': renderCode(ctx, el); break;
 			case 'image': renderImage(ctx, el); break;
 			case 'math': renderMath(ctx, el); break;
+			case 'flow-node':
+			case 'flow-link': drawFlowElement(ctx, el, figures); break;
 		}
 	}
 	ctx.globalAlpha = 1;
@@ -230,7 +236,7 @@ function enforceLayerCacheCap(): void {
  * Shared by both the viewport-based orphan path and the board-space layer
  * rasterizer, so cached bitmaps are pixel-identical to a direct draw.
  */
-function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[]): void {
+function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[], figures: ReadonlyMap<string, string>): void {
 	const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex);
 	for (const el of sorted) {
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
@@ -259,6 +265,8 @@ function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[]):
 			case 'code': renderCode(ctx, el); break;
 			case 'image': renderImage(ctx, el); break;
 			case 'math': renderMath(ctx, el); break;
+			case 'flow-node':
+			case 'flow-link': drawFlowElement(ctx, el, figures); break;
 		}
 	}
 	ctx.globalAlpha = 1;
@@ -273,13 +281,14 @@ function drawElementsToCtx(
 	ctx: CanvasRenderingContext2D,
 	els: BoardElement[],
 	viewport: WhiteboardViewport,
-	dpr = 1
+	dpr: number,
+	figures: ReadonlyMap<string, string>
 ): void {
 	ctx.save();
 	ctx.scale(dpr, dpr);
 	ctx.scale(viewport.zoom, viewport.zoom);
 	ctx.translate(-viewport.x, -viewport.y);
-	drawSortedElements(ctx, els);
+	drawSortedElements(ctx, els, figures);
 	ctx.restore();
 }
 
@@ -353,12 +362,13 @@ function rasterizeLayerToCanvas(
 	els: BoardElement[],
 	originX: number,
 	originY: number,
-	dpr: number
+	dpr: number,
+	figures: ReadonlyMap<string, string>
 ): void {
 	ctx.save();
 	ctx.scale(dpr, dpr);
 	ctx.translate(-originX, -originY);
-	drawSortedElements(ctx, els);
+	drawSortedElements(ctx, els, figures);
 	ctx.restore();
 }
 
@@ -381,8 +391,13 @@ export function renderLayersWithBlend(
 	layers: WhiteboardLayer[],
 	canvasW: number,
 	canvasH: number,
-	dpr: number
+	dpr: number,
+	/** The numbers of a running flow map. Without them its parts show how they start. */
+	flowFigures?: ReadonlyMap<string, string>
 ): void {
+	const figures = flowFigures ?? restingFigures(elements);
+	// Before the layers are split up: the two parts of a link can be on different ones.
+	elements = placeFlowLinks(elements);
 	const layerIds = new Set(layers.map((layer) => layer.id));
 	const orphaned: BoardElement[] = [];
 	const byLayer = new Map<string, BoardElement[]>();
@@ -404,7 +419,7 @@ export function renderLayersWithBlend(
 	// (source-over), mirroring renderElements' layer-order 0 default. Drawn onto
 	// the already-dpr-scaled main context, so dpr = 1 here.
 	if (orphaned.length > 0) {
-		drawElementsToCtx(ctx, orphaned, viewport, 1);
+		drawElementsToCtx(ctx, orphaned, viewport, 1, figures);
 	}
 
 	for (const layer of sortWhiteboardLayers(layers)) {
@@ -437,7 +452,7 @@ export function renderLayersWithBlend(
 		// do not change when their font finishes loading, but their raster must. So does the
 		// picture epoch for an image or a formula that arrives late.
 		const contentKey = `${blendMode}:${dpr}:${getFontEpoch()}:${getPictureEpoch()}|${els
-			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}`)
+			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}${flowDrawKey(el, figures)}`)
 			.join('|')}`;
 
 		const box = computeLayerBBox(els);
@@ -451,7 +466,7 @@ export function renderLayersWithBlend(
 		const off = getLayerCanvas(layer.id, pxW, pxH, dpr, originX, originY, contentW, contentH, blendMode);
 		if (off.contentKey !== contentKey) {
 			off.ctx.clearRect(0, 0, off.canvas.width, off.canvas.height);
-			rasterizeLayerToCanvas(off.ctx, els, originX, originY, dpr);
+			rasterizeLayerToCanvas(off.ctx, els, originX, originY, dpr, figures);
 			off.contentKey = contentKey;
 		}
 		off.lastUsed = ++layerCacheClock;
@@ -960,6 +975,8 @@ export function renderDrawPreview(
 		case 'code': renderCode(ctx, previewEl); break;
 		case 'image': renderImage(ctx, previewEl); break;
 		case 'math': renderMath(ctx, previewEl); break;
+		case 'flow-node':
+		case 'flow-link': drawFlowElement(ctx, previewEl, restingFigures([previewEl])); break;
 	}
 	ctx.restore();
 }
