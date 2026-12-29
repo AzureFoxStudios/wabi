@@ -373,6 +373,16 @@ impl AiConnections {
             .collect()
     }
 
+    /// Every connection there is, with the sign-ins that have not run out.
+    pub async fn all(&self) -> Vec<(Connection, Vec<Session>)> {
+        let data = self.data.read().await;
+        let now = now();
+        data.connections.iter().map(|c| {
+            let sessions = data.sessions.iter().filter(|s| s.connection_id == c.id && s.refresh_expires > now).cloned().collect();
+            (c.clone(), sessions)
+        }).collect()
+    }
+
     pub fn new_id() -> String {
         secret()[..32].to_owned()
     }
@@ -586,6 +596,7 @@ impl AiConnections {
                 used.retain(|u| sessions.iter().any(|s| s.connection_id == u.connection_id && s.refresh_hash == u.refresh_hash));
                 persist(&path, &candidate, &healthy)?;
                 *guard = candidate;
+                crate::ai_news::changed();
                 Ok(result)
             })
             .await

@@ -4,6 +4,7 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { confirmAction } from '$lib/confirm';
 	import { currentUser, serverMembers, users } from '$lib/socket';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import type { User } from '$lib/socket-types';
 	import { buildDmDirectoryUsers } from '$lib/dmUserDirectory';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -48,7 +49,7 @@
 
 	const canManageFriends = $derived(Boolean($currentUser?.dbUserId && getAuthToken()));
 	const discoverable = $derived(
-		buildDmDirectoryUsers({ onlineUsers: $users, serverMembers: $serverMembers, currentUser: $currentUser, searchQuery: search }).filter(
+		buildDmDirectoryUsers({ onlineUsers: $users, serverMembers: listedMembers($serverMembers), currentUser: $currentUser, searchQuery: search }).filter(
 			(person) => canManageFriends && canFriendUser(person) && !['friend', 'incoming'].includes(friendshipRelation($friendships, person.dbUserId).kind)
 		)
 	);

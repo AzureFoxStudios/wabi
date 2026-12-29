@@ -95,7 +95,7 @@ its bot has been let into on one Wabi server, instead of one Project. The AI cal
 answer a message that calls the bot (or any message, in a room where the owner has
 allowed the bot to post unasked), and use forum threads.
 
-- The server owner lets the bot into each room in Server Center > AI > "Rooms a bot may use",
+- The server owner lets the bot into each room in Server Center > AI, in the bot's row,
   or with `POST /api/bot/channel-access` after a password step-up. The connector asks for
   the current rooms before every call, and the server still decides every request.
 - Direct messages and groups are refused, also when the bot is in one.

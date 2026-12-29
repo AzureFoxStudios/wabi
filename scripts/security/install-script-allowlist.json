@@ -30,13 +30,6 @@
       "script": "install: node-gyp rebuild",
       "rationale": "Nested macOS-only optional fsevents for playwright 1.62.1; same as above.",
       "review": "2026-11-03"
-    },
-    {
-      "lockfile": "package-lock.json",
-      "path": "node_modules/sharp",
-      "script": "install: node install/check.js || npm run build",
-      "rationale": "Root-level image tooling (sharp 0.34.5); native libvips binding check/build. Direct dependency, version pinned in package.json.",
-      "review": "2026-11-03"
     }
   ]
 }

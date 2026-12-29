@@ -5,7 +5,9 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
-      - 'frontend/src/lib/components/admin/ServerAiPanel.svelte'
+      - 'frontend/src/lib/components/admin/AiConnectForm.svelte'
+      - 'frontend/src/lib/components/admin/AiTable.svelte'
+      - 'frontend/src/lib/components/admin/AiSettings.svelte'
       - 'scripts/wabi-project-plugin.mjs'
       - 'scripts/wabi-project-mcp.mjs'
       - 'scripts/wabi-project-worker.mjs'
@@ -19,7 +21,9 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
-      - 'frontend/src/lib/components/admin/ServerAiPanel.svelte'
+      - 'frontend/src/lib/components/admin/AiConnectForm.svelte'
+      - 'frontend/src/lib/components/admin/AiTable.svelte'
+      - 'frontend/src/lib/components/admin/AiSettings.svelte'
       - 'scripts/wabi-project-plugin.mjs'
       - 'scripts/wabi-project-mcp.mjs'
       - 'scripts/wabi-project-worker.mjs'

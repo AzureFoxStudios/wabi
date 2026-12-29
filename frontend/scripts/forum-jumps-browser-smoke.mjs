@@ -54,8 +54,11 @@ try {
 		await page.locator('.jumps__keys').waitFor();
 		await page.waitForTimeout(300);
 	};
-	/** How far under the upper edge of the pane a reply begins. */
-	const top = (name) => page.locator('.forum-reply', { hasText: `${name} begins` }).evaluate((post) => post.getBoundingClientRect().top - document.querySelector('.forum-reading-content').getBoundingClientRect().top);
+	/** How far under the upper edge of the pane a reply begins, once it stands still: a new one slides in from 8 lower. */
+	const top = (name) => page.locator('.forum-reply', { hasText: `${name} begins` }).evaluate(async (post) => {
+		await Promise.allSettled(post.getAnimations().map((one) => one.finished));
+		return post.getBoundingClientRect().top - document.querySelector('.forum-reading-content').getBoundingClientRect().top;
+	});
 	const at = async (name, line = 0) => { const far = await top(name); assert.ok(far > 4 + line && far < 12 + line * 2, `${name} should begin at the upper edge, is ${far}`); };
 	const next = page.getByRole('button', { name: 'Next post' }), previous = page.getByRole('button', { name: 'Previous post' });
 	const place = () => page.locator('.forum-reading-content').evaluate((pane) => pane.scrollTop);

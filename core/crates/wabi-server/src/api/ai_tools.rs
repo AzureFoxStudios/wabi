@@ -259,7 +259,13 @@ pub(super) fn room_name(room: &Value) -> Value {
 
 fn room_list(rooms: Vec<Value>, bot: &AuthUser, connection: &Connection, args: &Value) -> Value {
     let none = rooms.is_empty();
-    let rows = rooms.iter().map(|room| json!({"roomId": room["id"], "name": room_name(room), "kind": room["kind"]})).collect();
+    let rows = rooms.iter().map(|room| {
+        let mut row = json!({"roomId": room["id"], "name": room_name(room), "kind": room["kind"]});
+        if room["readOnly"] == true {
+            row["readOnly"] = json!(true);
+        }
+        row
+    }).collect();
     let mut out = slice(rows, args);
     out["botName"] = json!(bot.username);
     out["serverUrl"] = json!(connection.origin);

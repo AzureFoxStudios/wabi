@@ -23,7 +23,7 @@ What a `channel_timeout` line does (in `main` since 24 December 2026; the format
 
 `server_center.json` also keeps `memberActions`: who ended a member's timeouts from the profile, whom it was about and when, for the last 1000 times. An older version ignores the list and drops it the next time it saves that file. No restriction depends on it.
 
-It also keeps `announcementAis` (since 28 December 2026, on the branch `feature/ai-announcements`): which AIs may post in which Announcement channel. An older version ignores it and drops it at its next save; then no AI posts there until staff pick it again.
+It also keeps `announcementAis` (since 28 December 2026): which AIs may post in which Announcement channel. An older version ignores it and drops it at its next save; then no AI posts there until staff pick it again.
 
 The Authority writes blacklist changes with a temporary file and rename. Active bans and timed restrictions are checked from the loaded file after restart. A damaged file blocks admission rather than becoming an empty allowlist.
 

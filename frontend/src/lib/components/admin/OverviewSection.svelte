@@ -13,6 +13,7 @@
 	} from '$lib/adminDashboard';
 	import type { AdminSection } from '$lib/adminNavigation';
 	import { channels, connected, serverMembers, users, type User } from '$lib/socket';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { channelUnreadCounts } from '$lib/messageStore';
 	import { fetchPluginInventory } from '$lib/addonInventory';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -36,7 +37,7 @@
 
 	const roster = $derived.by(() => {
 		const byId = new Map<string, User>();
-		for (const user of $serverMembers) byId.set(String(user.dbUserId ?? user.id), user);
+		for (const user of listedMembers($serverMembers)) byId.set(String(user.dbUserId ?? user.id), user);
 		for (const user of $users) byId.set(String(user.dbUserId ?? user.id), user);
 		return [...byId.values()];
 	});

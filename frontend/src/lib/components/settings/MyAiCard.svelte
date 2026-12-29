@@ -72,8 +72,8 @@
 	const day = (ms: number) => new Date(ms).toLocaleDateString($currentLocale || undefined, { dateStyle: 'medium' });
 	const say = (key: string, values: Record<string, string> = {}) => $_(`my_ai.${key}`, { values: { ai: ai.username, ...values } });
 	/** A text and a voice room may share a name; then the kind is said too. */
-	const named = $derived([...(rooms?.open ?? []), ...(rooms?.closed ?? [])].map((room) => ({ id: room.id, name: room.name, type: room.kind, unprompted: false })));
-	const roomLabel = (room: MyAiRoom) => botRoomLabel({ id: room.id, name: room.name, type: room.kind, unprompted: false }, named, (key) => $_(key));
+	const named = $derived([...(rooms?.open ?? []), ...(rooms?.closed ?? [])].map((room) => ({ id: room.id, name: room.name, type: room.kind })));
+	const roomLabel = (room: MyAiRoom) => botRoomLabel({ id: room.id, name: room.name, type: room.kind }, named, (key) => $_(key));
 	/** Where the AI is and still can do nothing, or only read. */
 	function roomNote(room: MyAiRoom): string {
 		if (room.why) return say(room.why === 'no_writing' ? 'rooms_stuck_write' : 'rooms_stuck', { why: $_(`my_ai.why_${room.why}`) });

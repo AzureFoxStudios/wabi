@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { users, serverMembers, currentUser } from '$lib/socket';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import type { User } from '$lib/socket-types';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -21,7 +22,7 @@
 
 	let search = $state('');
 	let field = $state<HTMLInputElement>();
-	const people = $derived(buildDmDirectoryUsers({ onlineUsers: $users || [], serverMembers: $serverMembers || [], currentUser: $currentUser, searchQuery: search }));
+	const people = $derived(buildDmDirectoryUsers({ onlineUsers: $users || [], serverMembers: listedMembers($serverMembers || []), currentUser: $currentUser, searchQuery: search }));
 
 	onMount(() => field?.focus());
 </script>

@@ -78,6 +78,15 @@ pub(crate) async fn emit_about_account(app: &AppState, io: &SocketIo, subject: i
     GuestAudience::about(app, io, subject).await.emit(io, None, event, payload).await;
 }
 
+/// An AI was connected, for the first time or again: open windows list it at once. A guest
+/// is told when the AI comes into one of its rooms.
+pub(crate) async fn announce_account(app: &AppState, id: i64) {
+    let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
+    if let Some(view) = member_views_with_presence(&state, &HashSet::from([id])).await.remove(&id) {
+        emit_about_account(app, &io, id, "members-visible", &json!({ "members": [view] })).await;
+    }
+}
+
 /// Somebody was added to a room. If it is a guest, it is sent everybody it now
 /// shares the room with; every other guest in the room is sent the newcomer.
 /// Registered members get nothing new. The addition stands whatever happens
@@ -246,7 +255,12 @@ async fn names_of(app: &AppState, people: HashSet<i64>) -> Option<Value> {
     let mut named = Vec::new();
     for id in people {
         if let Ok(Some(user)) = app.wdb.get_user(id as u64).await {
-            named.push(json!({ "dbUserId": id, "username": user.username }));
+            let mut name = json!({ "dbUserId": id, "username": user.username });
+            // Its old posts say that a bot wrote them, also when it is in no room any more.
+            if app.is_bot_user(id as u64).await {
+                name["isBot"] = json!(true);
+            }
+            named.push(name);
         }
     }
     (!named.is_empty()).then(|| json!({ "people": named }))
