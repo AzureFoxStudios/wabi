@@ -4,6 +4,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { clockTime, downtime, setDowntime } from '$lib/downtime';
+	import { connected } from '$lib/socketConnectionState';
 	import Select from '$lib/components/ui/Select.svelte';
 
 	let lead = $state('5');
@@ -40,7 +41,9 @@
 	<p class="hint">{$_('downtime.hint')}</p>
 	{#if $downtime}
 		<p class="told" role="status">{$_('downtime.told', { values: { start: clockTime($downtime.startsAt), end: clockTime($downtime.backBy) } })}</p>
-		<button type="button" class="w-btn" disabled={busy} onclick={() => send(null)}>{$_('downtime.take_back')}</button>
+		<div class="plan">
+			<button type="button" class="w-btn" disabled={busy || !$connected} onclick={() => send(null)}>{$_('downtime.take_back')}</button>
+		</div>
 	{:else}
 		<div class="plan">
 			<Select label={$_('downtime.lead')} options={choices([1, 2, 5, 10, 30, 60])} bind:value={lead} disabled={busy} />

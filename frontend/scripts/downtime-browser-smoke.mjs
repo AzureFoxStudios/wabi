@@ -84,6 +84,8 @@ try {
 		const box = await page.locator('.downtime .w-notice').boundingBox();
 		assert(box.x >= 0 && box.x + box.width <= page.viewportSize().width && box.height < 90, `the notice is slim and fits: ${JSON.stringify(box)}`);
 	}
+	// The bar of the channel stays in reach.
+	await member.getByRole('button', { name: /^Search/ }).first().click({ trial: true });
 	await shot(owner, '2-owner-told');
 	await shot(member, '2-member-told');
 	ok('the owner tells everyone, on a computer and a phone');

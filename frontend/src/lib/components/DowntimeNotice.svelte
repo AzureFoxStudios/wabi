@@ -26,12 +26,18 @@
 <style>
 	.downtime {
 		position: fixed;
-		top: calc(var(--desktop-titlebar-height, 0px) + 12px + env(safe-area-inset-top, 0px));
+		/* Below the bars at the top, two on a computer and one on a phone, so that their buttons stay in reach. */
+		top: calc(var(--desktop-titlebar-height, 0px) + 104px + env(safe-area-inset-top, 0px));
 		left: 50%;
 		z-index: var(--z-lightbox, 2000);
 		width: min(440px, calc(100vw - 24px));
 		translate: -50% 0;
 		pointer-events: none;
+	}
+	@media (max-width: 767px) {
+		.downtime {
+			top: calc(60px + env(safe-area-inset-top, 0px));
+		}
 	}
 	.w-notice {
 		background: var(--w-bg2);
