@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
@@ -11,6 +11,9 @@
 	import { isBookFile } from '$lib/bookFile';
 	import ReaderImportSheet from './ReaderImportSheet.svelte';
 	import './readerCode.css';
+	import { openMessage } from '$lib/messageLinks';
+	import { renderPost } from '$lib/posts/postHtml';
+	import { getLongMessageStats } from './message/longMessagePreview';
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
 	import {
 		captureReaderAnchor, restoreReaderAnchor, readerBlocks, prepareReaderDocument,
@@ -22,7 +25,7 @@
 		readerSelection, readerHistory, readerPreferences, readerProgressByDocument,
 		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile, openReaderBook,
 		openReaderImagesFromFiles, clearReaderSelection, updateReaderPreferences, setReaderDocumentProgress,
-		type ReaderDocumentFormat, type ReaderPreferences, type ReaderTheme,
+		type ReaderDocumentFormat, type ReaderPreferences, type ReaderTheme, type ReaderPostTheme,
 		type ReaderFontFamily, type ReaderContentWidth, type ImageFitMode, type ReadingDirection
 	} from '$lib/readerWorkspace';
 	import {
@@ -32,6 +35,9 @@
 	import { countReaderCodeLines } from '$lib/readerCode';
 	import { channels, currentChannel } from '$lib/channelStore';
 	import { openLoreSurface } from '$lib/loreWorkspace';
+
+	/** For a post: brings the bar for editing, suggesting and commenting. */
+	let { onedit }: { onedit?: () => void } = $props();
 
 	let root = $state<HTMLElement | null>(null);
 	let viewport = $state<HTMLDivElement | null>(null);
@@ -83,15 +89,18 @@
 	const textLayout = $derived(isCodeDocument ? 'scroll' : layout);
 	const isPrinted = $derived(!!images[0]?.draw);
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
-	const html = $derived($readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
-	const theme = $derived($readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
+	const post = $derived($readerSelection?.post);
+	const page = $derived($readerSelection && post ? renderPost($readerSelection.content, post.pictures, $_('messages.media.click_enlarge'), { remoteMedia: $readerSelection.remoteMedia !== false }) : null);
+	const html = $derived(page ? page.body : $readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
+	const theme = $derived(post ? $readerPreferences.postTheme : $readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
 	const record = $derived($readerSelection ? $readerLibrary[$readerSelection.docKey] : undefined);
 	const bookmarks = $derived(record?.bookmarks || []);
 	const notes = $derived(record?.notes || []);
 	const currentBookmark = $derived(bookmarks.find((mark) => mark.anchor.block === lastAnchor.block && Math.abs(mark.anchor.offset - lastAnchor.offset) < 0.05));
-	const minutes = $derived(Math.max(1, Math.ceil(wordCount / 220)));
+	// A post says the same time here as in the room.
+	const minutes = $derived(post ? getLongMessageStats($readerSelection?.content ?? '').readMinutes : Math.max(1, Math.ceil(wordCount / 220)));
 	const hasProjectContext = $derived($channels.some((channel) => channel.id === $currentChannel && channel.type === 'lore'));
-	const displayTitle = $derived(isCodeDocument
+	const displayTitle = $derived(post ? $readerSelection?.title ?? '' : isCodeDocument
 		? ($readerSelection?.title || $_('rti.untitled_source'))
 		: ($readerSelection?.title || '').replace(/\.(txt|text|md|markdown|html|htm)$/i, '').replace(/_/g, ' '));
 
@@ -116,7 +125,9 @@
 	});
 
 	$effect(() => {
-		if (root) untrack(() => { sidebarOpen = (root?.clientWidth || 0) >= 980; });
+		const isPost = !!post;
+		// A post has its sections in the margin.
+		if (root) untrack(() => { sidebarOpen = !isPost && (root?.clientWidth || 0) >= 980; });
 	});
 
 	$effect(() => {
@@ -282,6 +293,16 @@
 		updateMetrics();
 	}
 
+	function nextTheme(): void {
+		if (post) {
+			const themes: ReaderPostTheme[] = ['wabi', 'paper', 'sepia', 'night'];
+			void changePreferences({ postTheme: themes[(themes.indexOf($readerPreferences.postTheme) + 1) % themes.length] });
+			return;
+		}
+		const themes: ReaderTheme[] = ['paper', 'sepia', 'night'];
+		void changePreferences({ theme: themes[(themes.indexOf(theme as ReaderTheme) + 1) % themes.length] });
+	}
+
 	async function toggleLayout(): Promise<void> {
 		const anchor = currentAnchor();
 		lastAnchor = anchor;
@@ -440,6 +461,8 @@
 
 	async function handleArticleClick(event: MouseEvent): Promise<void> {
 		if (!(event.target instanceof Element)) return;
+		const picture = event.target.closest<HTMLElement>('[data-post-picture]');
+		if (picture) { lightboxIndex = Number(picture.dataset.postPicture); return; }
 		const project = event.target.closest<HTMLButtonElement>('.reader-code-project');
 		if (project) {
 			openLoreSurface();
@@ -486,26 +509,32 @@
 
 <svelte:window onkeydown={handleKeydown} onpagehide={persistPosition} />
 
-<section bind:this={root} class="reader-shell reader-redesign" class:reader-focused={focusMode} class:sidebar-open={sidebarOpen} class:reader-code-document={isCodeDocument}
+<section bind:this={root} class="reader-shell reader-redesign" class:reader-focused={focusMode} class:sidebar-open={sidebarOpen} class:reader-code-document={isCodeDocument} class:reader-post={!!post}
 	data-reader-theme={theme} aria-label="Reader"
 	style={`--reader-font-size:${$readerPreferences.fontSize}px;--reader-line-height:${$readerPreferences.lineHeight};--reader-measure:${$readerPreferences.contentWidth === 'narrow' ? '54ch' : $readerPreferences.contentWidth === 'wide' ? '78ch' : '66ch'};`}
-	class:reader-sans={$readerPreferences.fontFamily === 'sans'}>
+	class:reader-sans={(post ? $readerPreferences.postFont : $readerPreferences.fontFamily) === 'sans'}>
 	<!-- Home has its own Open actions, and the stage bar already says Reader. -->
 	{#if $readerSelection}
 	<header class="reader-toolbar">
 		<div class="reader-breadcrumb">
-			<button type="button" class="reader-home-button" onclick={returnHome} title={$_('rti.reader_home')}><ReaderIcon name="book" /><span>{$_('places.reader')}</span></button>
-			<span class="reader-breadcrumb-slash" aria-hidden="true">/</span><span class="reader-filename" title={$readerSelection.title}>{$readerSelection.title}</span>
+			{#if post}
+				<button type="button" class="reader-home-button reader-room" title={$_('rti.back_to_message')} onclick={() => openMessage(post.roomId, post.messageId)}><ReaderIcon name="left" /><span>{post.room || $_('rti.back_to_message')}</span></button>
+			{:else}
+				<button type="button" class="reader-home-button" onclick={returnHome} title={$_('rti.reader_home')}><ReaderIcon name="book" /><span>{$_('places.reader')}</span></button>
+				<span class="reader-breadcrumb-slash" aria-hidden="true">/</span><span class="reader-filename" title={$readerSelection.title}>{$readerSelection.title}</span>
+			{/if}
 		</div>
 		<div class="reader-toolbar-actions">
 				{#if !isImageMode}<button type="button" class="reader-search-trigger" onclick={openSearch} aria-label={$_('rti.search_doc_aria')} title={$_('rti.search_doc_title')}><ReaderIcon name="search" /><span>{$_('rti.search_doc_btn')}</span></button>{/if}
 				<button type="button" class="reader-tool" aria-label={$_('rti.reading_settings')} title={$_('rti.reading_settings')} aria-expanded={settingsOpen} onclick={() => { settingsOpen = !settingsOpen; }}><span class="reader-type-icon">Aa</span></button>
-				<button type="button" class="reader-tool" aria-label={$_('rti.cycle_theme')} title={$_('rti.cycle_theme_title')} onclick={() => { const themes: ReaderTheme[] = ['paper', 'sepia', 'night']; void changePreferences({ theme: themes[(themes.indexOf(theme) + 1) % themes.length] }); }}><ReaderIcon name="theme" /></button>
+				<button type="button" class="reader-tool" aria-label={$_('rti.cycle_theme')} title={$_('rti.cycle_theme_title')} onclick={nextTheme}><ReaderIcon name="theme" /></button>
 				{#if !isImageMode && !isCodeDocument}<button type="button" class="reader-tool" aria-label={layout === 'scroll' ? $_('rti.paged_switch') : $_('rti.scroll_switch')} title={layout === 'scroll' ? $_('rti.paged_reading') : $_('rti.continuous_scrolling')} onclick={toggleLayout}><ReaderIcon name={layout === 'scroll' ? 'pages' : 'scroll'} /></button>{/if}
 				<button type="button" class="reader-tool" class:active={!!currentBookmark} aria-pressed={!!currentBookmark} aria-label={currentBookmark ? $_('rti.remove_bookmark_here') : $_('rti.bookmark_here')} title={$_('rti.bookmark_here')} onclick={toggleBookmark}><ReaderIcon name="bookmark" /></button>
+				{#if onedit}<button type="button" class="reader-tool" aria-label={$_('rti.work_on_post')} title={$_('rti.work_on_post')} onclick={onedit}><ReaderIcon name="edit" /></button>{/if}
 				<button type="button" class="reader-tool" aria-label={focusMode ? $_('rti.exit_focus_aria') : $_('rti.enter_focus_aria')} title={$_('rti.focus_title')} aria-pressed={focusMode} onclick={() => { lastAnchor = currentAnchor(); focusMode = !focusMode; }}><ReaderIcon name="focus" /></button>
 				<button type="button" class="reader-tool" aria-label={$_('rti.sidebar_toggle')} title={$_('rti.sidebar_title')} aria-expanded={sidebarOpen} onclick={() => { lastAnchor = currentAnchor(); sidebarOpen = !sidebarOpen; }}><ReaderIcon name="contents" /></button>
-			<button type="button" class="reader-open-button" onclick={() => fileInput?.click()} disabled={busy}><ReaderIcon name="file" /><span>{$_('common.open')}</span></button>
+			{#if post}<button type="button" class="reader-tool" aria-label={$_('rti.reader_home')} title={$_('rti.reader_home')} onclick={returnHome}><ReaderIcon name="book" /></button>
+			{:else}<button type="button" class="reader-open-button" onclick={() => fileInput?.click()} disabled={busy}><ReaderIcon name="file" /><span>{$_('common.open')}</span></button>{/if}
 		</div>
 	</header>
 	{/if}
@@ -515,12 +544,13 @@
 	{#if settingsOpen && $readerSelection}
 		<section class="reader-settings-panel" aria-label="Reading settings">
 			<div class="reader-panel-heading"><h2>{$_('rti.reading_settings')}</h2><button class="reader-tool" type="button" aria-label={$_('rti.close_settings')} onclick={() => { settingsOpen = false; }}><ReaderIcon name="close" /></button></div>
-			<label class="reader-field">{$_('settings.appearance.theme')}<select value={$readerPreferences.theme} onchange={(e) => changePreferences({ theme: e.currentTarget.value as ReaderTheme })}><option value="paper">{$_('wb.paper')}</option><option value="sepia">{$_('rti.sepia')}</option><option value="night">{$_('rti.night')}</option><option value="auto">{$_('rti.follow_system')}</option></select></label>
+			{#if post}<label class="reader-field">{$_('settings.appearance.theme')}<select value={$readerPreferences.postTheme} onchange={(e) => changePreferences({ postTheme: e.currentTarget.value as ReaderPostTheme })}><option value="wabi">{$_('rti.like_wabi')}</option><option value="paper">{$_('wb.paper')}</option><option value="sepia">{$_('rti.sepia')}</option><option value="night">{$_('rti.night')}</option></select></label>
+			{:else}<label class="reader-field">{$_('settings.appearance.theme')}<select value={$readerPreferences.theme} onchange={(e) => changePreferences({ theme: e.currentTarget.value as ReaderTheme })}><option value="paper">{$_('wb.paper')}</option><option value="sepia">{$_('rti.sepia')}</option><option value="night">{$_('rti.night')}</option><option value="auto">{$_('rti.follow_system')}</option></select></label>{/if}
 			{#if isImageMode}
 				<label class="reader-field">{$_('rti.image_size')}<select value={$readerPreferences.imageFit} onchange={(e) => changePreferences({ imageFit: e.currentTarget.value as ImageFitMode })}><option value="width">{$_('rti.fit_width')}</option><option value="height">{$_('rti.fit_height')}</option><option value="original">{$_('rti.original_size')}</option></select></label>
 				<label class="reader-field">{$_('rti.reading_direction')}<select value={$readerPreferences.readingDirection} onchange={(e) => changePreferences({ readingDirection: e.currentTarget.value as ReadingDirection })}><option value="horizontal">{$_('rti.horizontal_pages')}</option><option value="ltr">{$_('rti.vertical_ltr')}</option><option value="rtl">{$_('rti.vertical_rtl')}</option></select></label>
 			{:else}
-				{#if !isCodeDocument}<label class="reader-field">{$_('rti.typeface')}<select value={$readerPreferences.fontFamily} onchange={(e) => changePreferences({ fontFamily: e.currentTarget.value as ReaderFontFamily })}><option value="serif">{$_('rti.literary_serif')}</option><option value="sans">{$_('rti.clean_sans')}</option></select></label>{/if}
+				{#if !isCodeDocument}<label class="reader-field">{$_('rti.typeface')}<select value={post ? $readerPreferences.postFont : $readerPreferences.fontFamily} onchange={(e) => changePreferences({ [post ? 'postFont' : 'fontFamily']: e.currentTarget.value as ReaderFontFamily })}><option value="serif">{$_('rti.literary_serif')}</option><option value="sans">{$_('rti.clean_sans')}</option></select></label>{/if}
 				<label class="reader-field">{$_('settings.appearance.text_size')} <span>{$readerPreferences.fontSize}px</span><input aria-label={$_('settings.appearance.text_size')} type="range" min="14" max="28" step="1" value={$readerPreferences.fontSize} oninput={(e) => changePreferences({ fontSize: Number(e.currentTarget.value) })} /></label>
 				<label class="reader-field">{$_('rti.line_spacing')} <span>{$readerPreferences.lineHeight.toFixed(2)}</span><input aria-label={$_('rti.line_spacing')} type="range" min="1.35" max="2.3" step="0.05" value={$readerPreferences.lineHeight} oninput={(e) => changePreferences({ lineHeight: Number(e.currentTarget.value) })} /></label>
 				{#if !isCodeDocument}<label class="reader-field">{$_('rti.reading_width')}<select value={$readerPreferences.contentWidth} onchange={(e) => changePreferences({ contentWidth: e.currentTarget.value as ReaderContentWidth })}><option value="narrow">{$_('rti.narrow')}</option><option value="medium">{$_('rti.comfortable')}</option><option value="wide">{$_('rti.wide')}</option></select></label>{/if}
@@ -552,10 +582,16 @@
 				{:else}
 					<div class="reader-paper">
 						<article class="reader-prose">
+							{#if page?.cover}
+								<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (The picture is a real button.) -->
+								<div class="post-cover" onclick={handleArticleClick}>{@html page.cover}</div>
+							{/if}
 							<header class="reader-document-header">
-								{#if !contentHasTitle}<h1>{displayTitle}</h1>{/if}
+								{#if post || !contentHasTitle}<h1>{displayTitle}</h1>{/if}
 								<div class="reader-document-meta">
-									{#if isCodeDocument}
+									{#if post}
+										<span class="post-author">{post.author}</span><time datetime={new Date(post.at).toISOString()}>{new Date(post.at).toLocaleDateString($currentLocale, { day: 'numeric', month: 'long', year: 'numeric' })}</time><span>{$_('rti.min_read', { values: { n: minutes } })}</span>
+									{:else if isCodeDocument}
 										<span>{(codeBlocks[0]?.lineCount || 0).toLocaleString()} {(codeBlocks[0]?.lineCount || 0) === 1 ? $_('rti.line') : $_('rti.lines')}</span><span>{codeBlocks[0]?.label || $_('rti.code')}</span><span>{formatSourceLabel($readerSelection.source)}</span>
 									{:else}
 										<span>{$_('rti.words', { values: { n: wordCount.toLocaleString() } })}</span><span>{$_('rti.min_read', { values: { n: minutes } })}</span><span>{formatSourceLabel($readerSelection.source)}</span>{#if codeBlocks.length}<span>{codeBlocks.length === 1 ? $_('rti.block_one') : $_('rti.block_other', { values: { n: codeBlocks.length } })}</span>{/if}
@@ -566,6 +602,9 @@
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
 							<div class="reader-document-body" bind:this={body} onclick={handleArticleClick}>{@html html}</div>
 						</article>
+						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
+							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -584,7 +623,7 @@
 							{#if isImageMode}
 								<h2 class="reader-section-label">{isPrinted ? $_('office.editor.contents') : $_('gallery.filter_images')}</h2>{#each images as image, index}<button class="reader-outline-item" class:active={currentPage === index + 1} type="button" onclick={() => { const target = blocks[index]; if (target && viewport) scrollReaderToElement(viewport, target, horizontal); }}><span>{index + 1}.</span>{image.alt || $_('rann.image_n', { values: { n: index + 1 } })}</button>{/each}
 							{:else if outline.length}
-								<nav aria-label={$_('rti.toc_aria')}>{#each outline as heading}<button type="button" class="reader-outline-item" class:active={activeHeading === heading.id} style:--outline-indent={`${Math.min(3, heading.level - 1) * 12}px`} onclick={() => goToHeading(heading.id)}>{heading.label}</button>{/each}</nav>
+								<nav aria-label={$_('rti.toc_aria')}>{#each outline as heading}<button type="button" class="reader-outline-item" class:active={activeHeading === heading.id} style:--outline-indent={`${Math.min(3, heading.level - 1) * 12}px`} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<small>{heading.count}</small>{/if}</button>{/each}</nav>
 							{:else}<h2 class="reader-section-label">{$_('office.editor.contents')}</h2><p class="reader-panel-hint">{$_('rti.no_headings')}</p><button class="reader-secondary-button" type="button" onclick={() => seek(0)}>{$_('rti.back_begin')}</button>{/if}
 						{:else if sidebarTab === 'code'}
 							<h2 class="reader-section-label">{$_('rti.code_in_doc')}</h2>

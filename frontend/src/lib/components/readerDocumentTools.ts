@@ -17,6 +17,8 @@ export interface ReaderHeading {
 	id: string;
 	label: string;
 	level: number;
+	/** How many lines a section of a post lists. */
+	count?: number;
 }
 
 export interface ReaderCodeBlock {
@@ -66,7 +68,7 @@ export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 			el.id = id;
 			used.add(id);
 		}
-		return { id: el.id, label: el.textContent?.trim() || 'Untitled section', level: Number(el.tagName[1]) };
+		return { id: el.id, label: el.textContent?.trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
 	});
 	root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((link) => {
 		if (!link.getAttribute('href')?.startsWith('#')) {

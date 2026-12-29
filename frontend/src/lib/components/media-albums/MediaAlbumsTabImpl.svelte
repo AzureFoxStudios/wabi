@@ -103,6 +103,12 @@
 	let albums: MediaAlbum[] = [];
 	let selectedAlbumId: number | null = null;
 	let albumItems: MediaAlbumItem[] = [];
+	/** The album `albumItems` came from. While it is the selected one, a reload keeps what is shown. */
+	let shownAlbumId: number | null = null;
+	/** The albums of this room were read once, also when there are none. */
+	let albumsRead = false;
+	let albumLoads = 0;
+	let itemLoads = 0;
 
 	let isLoadingAlbums = false;
 	let isLoadingItems = false;
@@ -472,12 +478,16 @@
 			return;
 		}
 
+		const load = ++albumLoads;
 		isLoadingAlbums = true;
 		clearError();
+		const scopeKeyAtStart = `${scopeType}:${scopeId}`;
 		try {
-			const scopeKeyAtStart = `${scopeType}:${scopeId}`;
 			const nextAlbums = sortAlbumsForDisplay(await listMediaAlbums(token, scopeType, scopeId, 200));
+			// Another room is open by now.
+			if (`${scopeType}:${scopeId}` !== scopeKeyAtStart) return;
 			albums = nextAlbums;
+			albumsRead = true;
 			const albumIds = new Set(nextAlbums.map((album) => album.id));
 			albumPreviewMap = Object.fromEntries(
 				Object.entries(albumPreviewMap).filter(([albumId]) => albumIds.has(Number(albumId)))
@@ -521,9 +531,9 @@
 				}
 			}
 		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_load_albums');
+			if (`${scopeType}:${scopeId}` === scopeKeyAtStart) errorMessage = error instanceof Error ? error.message : $_('media_albums.err_load_albums');
 		} finally {
-			isLoadingAlbums = false;
+			if (load === albumLoads) isLoadingAlbums = false;
 		}
 	}
 
@@ -562,25 +572,30 @@
 			return [];
 		}
 
+		const load = ++itemLoads;
 		isLoadingItems = true;
 		clearError();
 		try {
 			const dragsBefore = itemDrags;
 			const response = await listMediaAlbumItems(token, albumId, 500);
+			// Another album is open by now.
+			if (albumId !== selectedAlbumId) return response.items;
 			// Somebody dragged an item meanwhile: this answer is older than what they see.
-			if (dragsBefore !== itemDrags && albumId === selectedAlbumId) return albumItems;
+			if (dragsBefore !== itemDrags && shownAlbumId === albumId) return albumItems;
 			albumItems = response.items;
+			shownAlbumId = albumId;
 			albumPreviewMap = {
 				...albumPreviewMap,
 				[albumId]: response.items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 3)
 			};
 			return response.items;
 		} catch (error) {
+			if (albumId !== selectedAlbumId) return [];
 			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_load_items');
-			albumItems = [];
-			return [];
+			if (shownAlbumId !== albumId) albumItems = [];
+			return albumItems;
 		} finally {
-			isLoadingItems = false;
+			if (load === itemLoads) isLoadingItems = false;
 		}
 	}
 
@@ -753,7 +768,6 @@
 	}
 
 	onMount(() => {
-		void refreshAlbums(true);
 		const handleWindowPointerDown = (): void => {
 			closeAlbumContextMenu();
 		};
@@ -803,6 +817,11 @@
 		const scopeKey = `${scopeType}:${scopeId}`;
 		if (scopeId && scopeKey !== lastScopeKey) {
 			lastScopeKey = scopeKey;
+			albums = [];
+			albumsRead = false;
+			selectedAlbumId = null;
+			albumItems = [];
+			shownAlbumId = null;
 			lastUploadedAlbumId = null;
 			clearSuccess();
 			applyScopeViewPreferences(scopeKey);
@@ -883,12 +902,12 @@
 		{/if}
 
 		<div class="album-list" class:is-empty={albums.length === 0}>
-		{#if isLoadingAlbums}
+		{#if isLoadingAlbums && !albumsRead}
 				<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_albums')}></span>
 			{:else if albums.length === 0}
 				<EmptyState icon="image" title={scopeType === 'dm' ? $_('media_albums.no_albums_dm') : $_('media_albums.no_albums_channel')} text={$_('media_albums.create_hint')} />
 			{:else}
-				{#each albums as album}
+				{#each albums as album (album.id)}
 					{@const previewItems = getAlbumPreviewItems(album.id)}
 					<AlbumCard
 						{album}
@@ -1007,14 +1026,14 @@
 				</div>
 
 				<div class="item-list" class:grid-view={itemViewMode === 'grid'}>
-					{#if isLoadingItems}
+					{#if isLoadingItems && shownAlbumId !== selectedAlbumId}
 						<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_items')}></span>
 					{:else if albumItems.length === 0}
 						<p class="album-note">{$_('media_albums.no_items')}</p>
 					{:else if filteredAlbumItems.length === 0}
 						<p class="album-note">{$_('media_albums.no_items_match')}</p>
 					{:else}
-							{#each pagedAlbumItems as item}
+							{#each pagedAlbumItems as item (item.id)}
 								<AlbumItemRow
 									{item}
 									album={selectedAlbumValue}
@@ -1034,7 +1053,7 @@
 							{/each}
 					{/if}
 				</div>
-				{#if !isLoadingItems && !isManualSortMode && filteredAlbumItems.length > ITEMS_PER_PAGE}
+				{#if shownAlbumId === selectedAlbumId && !isManualSortMode && filteredAlbumItems.length > ITEMS_PER_PAGE}
 					<div class="pagination-row">
 						<button type="button" class="w-btn w-btn--sm" on:click={() => currentItemsPage = Math.max(1, currentItemsPage - 1)} disabled={currentItemsPage <= 1}>
 							{$_('messages.viewer.previous')}

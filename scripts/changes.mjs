@@ -3,7 +3,8 @@
 //
 //   node scripts/changes.mjs check [--base origin/main]   every note can be read; a change to the app has one
 //   node scripts/changes.mjs live 2026-12-28              the waiting notes go live: into a folder with that date
-//   node scripts/changes.mjs print [folder] --for room    the text for the Wabi Updates room, with its pictures
+//                                 [--title "Six new themes"]  what the post about them is called
+//   node scripts/changes.mjs print [folder] --for room    the post for the Wabi Updates room, with its pictures
 //   node scripts/changes.mjs print [folder] --for github  the text for a GitHub release
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -13,6 +14,8 @@ import { CHANGE_KINDS, NEXT, groupChangeNotes, isChangeNotePath, noteProblems, r
 
 const REPOSITORY = 'https://github.com/AzureFoxStudios/wabi';
 const PICTURE_LIMIT = 400 * 1024;
+const HEADLINE_LIMIT = 4;
+const COVER = /^cover\.(?:webp|png|jpg)$/;
 const TITLES = { new: 'New', better: 'Better', fixed: 'Fixed' };
 
 /** Files that people who use or run Wabi can notice. Tests, documents and CI are not among them. */
@@ -42,7 +45,12 @@ export function findProblems(root) {
 		else if (statSync(picture).size > PICTURE_LIMIT) problems.push(`${note.path}: ${note.picture} is larger than ${PICTURE_LIMIT / 1024} KB`);
 	}
 	for (const entry of existsSync(top) ? readdirSync(top, { withFileTypes: true }) : []) {
-		if (entry.isDirectory() && entry.name !== NEXT && !releaseDay(entry.name)) problems.push(`changes/${entry.name}: a folder is "${NEXT}" or a date like 2026-12-28`);
+		if (!entry.isDirectory()) continue;
+		const cover = readdirSync(join(top, entry.name)).find((name) => COVER.test(name));
+		if (cover && statSync(join(top, entry.name, cover)).size > PICTURE_LIMIT) problems.push(`changes/${entry.name}/${cover} is larger than ${PICTURE_LIMIT / 1024} KB`);
+		const headlines = readNotes(root).filter((note) => note.release === entry.name && note.headline).length;
+		if (entry.name !== NEXT && headlines > HEADLINE_LIMIT) problems.push(`changes/${entry.name}: ${headlines} headlines; ${HEADLINE_LIMIT} is the most, or none of them stands out`);
+		if (entry.name !== NEXT && !releaseDay(entry.name)) problems.push(`changes/${entry.name}: a folder is "${NEXT}" or a date like 2026-12-28`);
 	}
 	return problems;
 }
@@ -57,7 +65,7 @@ export function missingNote({ changed, added, messages }) {
 		'  Nothing to tell: only moves code';
 }
 
-export function goLive(root, day, commit) {
+export function goLive(root, day, commit, title) {
 	if (!releaseDay(day)) throw new Error(`"${day}" is not a date like 2026-12-28`);
 	const from = join(root, 'changes', NEXT), to = join(root, 'changes', day);
 	const names = existsSync(from) ? readdirSync(from).filter((name) => !name.startsWith('.')) : [];
@@ -67,24 +75,45 @@ export function goLive(root, day, commit) {
 	if (problems.length) throw new Error(problems.join('\n'));
 	mkdirSync(to);
 	for (const name of names) renameSync(join(from, name), join(to, name));
-	writeFileSync(join(to, 'release.json'), `${JSON.stringify({ commit }, null, 2)}\n`);
+	writeFileSync(join(to, 'release.json'), `${JSON.stringify({ commit, ...(title ? { title } : {}) }, null, 2)}\n`);
 	return names.length;
 }
 
 const oneLine = (text) => text.replace(/\n+(?=\s*[-*] )/g, '\n').replace(/\n\n+/g, '\n');
 const bullet = (note, text) => `- **${note.area}**:${/^[-*] /.test(text) ? '\n' : ' '}${oneLine(text)}`.replace(/\n/g, '\n  ');
 
-export function printRelease(release, place) {
+/** The name a picture gets in the room: the card puts a picture at the line it is named after (frontend/src/lib/posts/postParts.ts). */
+const uploadName = (note) => `${note.headline.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}${note.picture.slice(note.picture.lastIndexOf('.'))}`;
+
+/** The pictures of the post, in the order they are attached: the cover, then those of the headlines. */
+export function roomPictures(release, files) {
+	const cover = files.find((name) => COVER.test(name));
+	return [
+		...(cover ? [{ file: cover, as: cover }] : []),
+		...release.notes.filter((note) => note.headline && note.picture).map((note) => ({ file: note.picture, as: uploadName(note) }))
+	];
+}
+
+/**
+ * Markdown. In the room it is a card with the headlines, and the Reader has all of it.
+ * `named` is the title of the update, when it has one.
+ */
+export function printRelease(release, place, named = '') {
 	const day = releaseDay(release.id);
-	const title = day ? day.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Not live yet';
-	const lines = place === 'room' ? [`**What's new, ${title}**`] : [`## What's new, ${title}`];
+	const date = day ? day.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(named ? {} : { year: 'numeric' }) }) : 'Not live yet';
+	const told = release.notes.filter((note) => note.text), count = `${told.length} ${told.length === 1 ? 'change' : 'changes'}`;
+	const title = named || `What's new, ${date}`;
+	const lines = place === 'room' ? [`# ${title}`, '', named ? `${date} · ${count}` : count] : [`## ${title}`, ...(named ? ['', date] : [])];
+	const headlines = place === 'room' ? told.filter((note) => note.headline) : [];
+	if (headlines.length) lines.push('', ...headlines.map((note) => bullet({ area: note.headline }, note.text)));
 	for (const kind of CHANGE_KINDS) {
-		const notes = release.notes.filter((note) => note.kind === kind && note.text);
+		const notes = told.filter((note) => note.kind === kind && !headlines.includes(note));
 		if (!notes.length) continue;
-		lines.push('', place === 'room' ? `**${TITLES[kind]}**` : `### ${TITLES[kind]}`);
+		lines.push('', `${place === 'room' ? '##' : '###'} ${TITLES[kind]}`);
 		for (const note of notes) {
 			const links = place === 'github' && note.prs.length ? ` (${note.prs.map((pr) => `[#${pr}](${REPOSITORY}/pull/${pr})`).join(', ')})` : '';
-			lines.push(bullet(note, note.text) + links);
+			// The text goes on from the headline, so here it stands in front.
+			lines.push(bullet(note, note.headline ? `${note.headline}${/^[-*] /.test(note.text) ? ':\n' : '. '}${note.text}` : note.text) + links);
 		}
 	}
 	// Members of one server do not run it, so the room does not get the part for hosts.
@@ -114,7 +143,7 @@ function main() {
 		return 0;
 	}
 	if (command === 'live') {
-		const count = goLive(root, named ?? '', git('rev-parse', 'HEAD'));
+		const count = goLive(root, named ?? '', git('rev-parse', 'HEAD'), option('--title'));
 		console.log(`${count} files are in changes/${named} now. Commit that, then build.`);
 		return 0;
 	}
@@ -125,12 +154,13 @@ function main() {
 		if (!release) throw new Error(named ? `There is no changes/${named}` : 'There are no change notes.');
 		const place = option('--for') ?? 'github';
 		if (!['room', 'github'].includes(place)) throw new Error('--for is "room" or "github"');
-		console.log(printRelease(release, place));
-		const pictures = release.notes.filter((note) => note.picture).map((note) => join('changes', release.id, note.picture));
-		if (place === 'room' && pictures.length) console.error(`\nPictures to post with it:\n${pictures.join('\n')}`);
+		const folder = join(root, 'changes', release.id), about = join(folder, 'release.json');
+		console.log(printRelease(release, place, existsSync(about) ? JSON.parse(readFileSync(about, 'utf8')).title : ''));
+		const pictures = place === 'room' ? roomPictures(release, readdirSync(folder)) : [];
+		if (pictures.length) console.error(`\nPictures to post with it, in this order and under these names:\n${pictures.map(({ file, as }) => `${join('changes', release.id, file)}  as  ${as}`).join('\n')}`);
 		return 0;
 	}
-	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 7).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
+	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 8).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
 	return 2;
 }
 

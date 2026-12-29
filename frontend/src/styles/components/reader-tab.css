@@ -13,7 +13,8 @@
 	--reader-muted: #59625c;
 	--reader-rule: #d8d9cf;
 	--reader-link: #2e684a;
-	--reader-reading-font: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, var(--w-serif);
+	/* Never --w-serif: that is the theme's face for titles, and nobody reads a book in Anton or VT323. */
+	--reader-reading-font: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, 'Wabi Ellipsis', 'Shippori Mincho', 'Noto Serif Thai', serif;
 	display: flex;
 	flex-direction: column;
 	position: relative;
@@ -141,11 +142,12 @@
 	text-rendering: optimizeLegibility;
 }
 .reader-prose .reader-document-header { margin: 0 0 1.6em; padding: 0 0 1em; border-bottom: 1px solid var(--reader-rule); break-inside: avoid; }
-.reader-prose :is(h1,h2,h3,h4,h5,h6) { color: var(--reader-ink); font-family: inherit; font-weight: 600; line-height: 1.22; letter-spacing: -0.025em; margin: 1.8em 0 0.65em; break-after: avoid; }
+/* :where, not :is. The build writes a :-webkit-any copy of :is, and that copy outweighs the sizes below. */
+.reader-prose :where(h1,h2,h3,h4,h5,h6) { color: var(--reader-ink); font-family: inherit; font-weight: 600; line-height: 1.22; letter-spacing: -0.025em; margin: 1.8em 0 0.65em; break-after: avoid; }
 .reader-prose h1 { font-size: 2.3em; line-height: 1.12; margin-top: 0; }
 .reader-prose h2 { font-size: 1.55em; }
 .reader-prose h3 { font-size: 1.2em; }
-.reader-prose :is(h4,h5,h6) { font-size: 1.05em; }
+.reader-prose :where(h4,h5,h6) { font-size: 1.05em; }
 .reader-prose .reader-document-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--reader-muted); font: 13px/1.6 var(--w-sans); margin-top: 18px; letter-spacing: 0; }
 .reader-document-body > :first-child { margin-top: 0; }
 .reader-prose p { margin: 0 0 1.15em; color: inherit; orphans: 3; widows: 3; }

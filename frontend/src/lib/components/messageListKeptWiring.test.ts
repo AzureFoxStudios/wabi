@@ -99,7 +99,8 @@ describe('the rest of the kept-content plumbing', () => {
 
 	test('a kept long message opens in the Reader with remote media off', () => {
 		expect(read('./message/MessageContent.svelte')).toMatch(/<LongMessagePreview[\s\S]*?keepOnDevice=\{contentOnDevice\}[\s\S]*?\/>/);
-		expect(read('./message/LongMessagePreview.svelte')).toContain("{ remoteMedia: !keepOnDevice }");
+		expect(read('./message/LongMessagePreview.svelte')).toContain('openPostInReader(message, text, room, { keepOnDevice })');
+		expect(read('../posts/openPost.ts')).toContain('remoteMedia: !options.keepOnDevice');
 		expect(read('./ReaderTabImpl.svelte')).toContain('{ remoteMedia: $readerSelection.remoteMedia !== false }');
 	});
 });

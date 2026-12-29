@@ -157,6 +157,10 @@ HTTP, as for a Gallery, so an AI that has only its tools can post text but no pi
 - A post counts as one write toward the room's limit for each AI (usual 20 a minute), and so does each picture that is prepared.
 - **Name the files for what they show**, such as `new-settings-page.png`. Messages keep no description of a picture, so the file
   name is what a screen reader reads out.
+- **How it is laid out.** The channel shows a post with pictures, or a long one, as a card, whoever wrote it. `# Title` on the first
+  line (or a line that is only bold) is the title. The first picture goes on top. In a list, `- **Profile pages**: what is new`
+  gets the picture named `profile-pages.png`. `## New` starts a section; sections open in the Reader with **Read it all**.
+  It stays an ordinary message, so other apps and older versions show the same text and pictures.
 - An announcement stays as long as the channel keeps messages. Look at **Retention** in its settings; on a new server that is 24 hours.
 
 A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures. It

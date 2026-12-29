@@ -11,7 +11,13 @@ import { isWaiting } from '$lib/fileLinks/uploadLinks';
 type Size = { width: number; height: number };
 const REMEMBERED = 1000;
 const sizes = new Map<string, Size>();
-const UNKNOWN: Size = { width: 240, height: 160 };
+/** The largest a photo gets, and the size to expect of one that was never seen. */
+const BOXES = {
+	message: { width: '420px, ', height: 'var(--media-h, 320px)', unknown: { width: 240, height: 160 } },
+	/** The cover of a post in an announcement room: `.cover` in AnnouncementPost.svelte. */
+	cover: { width: '', height: '520px', unknown: { width: 960, height: 540 } }
+} as const;
+type Box = keyof typeof BOXES;
 
 /** `url` is the plain address, so a renewed link is the same photo. */
 function rememberPhotoSize(url: string, image: { naturalWidth: number; naturalHeight: number }): void {
@@ -29,23 +35,24 @@ export function withPhotoSize(url: string, size: { width?: unknown; height?: unk
 }
 
 /** The styles of the box for this photo; `known` only when it was seen before. */
-export function photoBox(url: string): { width: string; 'aspect-ratio': string; known: boolean } {
+export function photoBox(url: string, box: Box = 'message'): { width: string; 'aspect-ratio': string; known: boolean } {
 	const found = sizes.get(url);
-	const { width, height } = found ?? UNKNOWN;
+	const { width, height } = found ?? BOXES[box].unknown;
 	return {
-		width: `min(100%, 420px, ${width}px, calc(var(--media-h, 320px) * ${+(width / height).toFixed(4)}))`,
+		width: `min(100%, ${BOXES[box].width}${width}px, calc(${BOXES[box].height} * ${+(width / height).toFixed(4)}))`,
 		'aspect-ratio': `${width} / ${height}`,
 		known: Boolean(found)
 	};
 }
 
 /** Keep the room of a photo until it has loaded, or until it is clear that it will not. '' for one whose room is set already. */
-export function holdPhotoSpace(image: HTMLImageElement, url: string) {
+export function holdPhotoSpace(image: HTMLImageElement, photo: string | { url: string; box: Box }) {
+	let { url, box: kind } = typeof photo === 'string' ? { url: photo, box: 'message' as Box } : photo;
 	const free = () => { for (const name of ['width', 'aspect-ratio']) image.style.removeProperty(name); };
 	const hold = () => {
 		if (!url) return;
 		if (image.complete && image.naturalWidth > 0 && !isWaiting(image.src)) { loaded(); return; }
-		const box = photoBox(url);
+		const box = photoBox(url, kind);
 		image.style.setProperty('width', box.width);
 		image.style.setProperty('aspect-ratio', box['aspect-ratio']);
 	};
@@ -59,9 +66,10 @@ export function holdPhotoSpace(image: HTMLImageElement, url: string) {
 	image.addEventListener('error', free);
 	hold();
 	return {
-		update(next: string) {
-			if (next === url) return;
-			url = next;
+		update(next: string | { url: string; box: Box }) {
+			const wanted = typeof next === 'string' ? next : next.url;
+			if (wanted === url) return;
+			url = wanted;
 			hold();
 		},
 		destroy() {

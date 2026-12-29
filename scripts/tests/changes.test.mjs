@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { groupChangeNotes, isChangeNotePath, noteProblems, noteTitle, readChangeNote, releaseDay } from '../../shared/changeNotes.ts';
-import { findProblems, goLive, isAppFile, missingNote, printRelease, readNotes } from '../changes.mjs';
+import { findProblems, goLive, isAppFile, missingNote, printRelease, readNotes, roomPictures } from '../changes.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const NOTE = '---\nkind: fixed\narea: Appearance\npr: 464, #473\n---\nThe **old monitor** works again.\n\n## Hosts\nNothing to do.\n';
@@ -57,7 +57,8 @@ test('going live moves the notes and their pictures into the day and keeps the c
 	try {
 		assert.deepEqual(findProblems(folder), []);
 		assert.throws(() => goLive(folder, 'tomorrow', 'c'), /not a date/);
-		goLive(folder, '2026-12-28', 'abc');
+		goLive(folder, '2026-12-28', 'abc', 'Glass');
+		assert.equal(JSON.parse(readFileSync(join(folder, 'changes/2026-12-28/release.json'), 'utf8')).title, 'Glass');
 		assert.deepEqual(readdirSync(join(folder, 'changes/2026-12-28')).sort(), ['crt.md', 'crt.webp', 'release.json']);
 		assert.equal(JSON.parse(readFileSync(join(folder, 'changes/2026-12-28/release.json'), 'utf8')).commit, 'abc');
 		assert.throws(() => goLive(folder, '2026-12-29', 'abc'), /No notes/);
@@ -77,6 +78,32 @@ test('members of a room do not get the part for hosts, GitHub does', () => {
 	assert.doesNotMatch(room, /Nothing to do|Only hosts|464/);
 	assert.match(github, /For hosts[\s\S]*Nothing to do[\s\S]*Only hosts/);
 	assert.match(github, /pull\/473/);
+});
+
+test('the post for the room has the headlines on top, and every picture at its line', () => {
+	const note = (name, head, text) => readChangeNote(`changes/2026-12-28/${name}.md`, `---\nkind: new\n${head}\n---\n${text}\n`);
+	const [release] = groupChangeNotes([
+		note('a', 'area: Profile\nheadline: Profile pages\npicture: a.webp\npicture-text: A page', 'Up to 12 blocks.'),
+		note('b', 'area: Chat', 'Tables.'),
+		note('c', 'area: Uploads\nheadline: It\'s in color now\npicture: b.png\npicture-text: A boat', 'While it uploads.')
+	]);
+	const printed = printRelease(release, 'room', 'Six new themes');
+	assert.match(printed, /^# Six new themes\n\n28 December · 3 changes\n\n- \*\*Profile pages\*\*: Up to 12 blocks\.\n- \*\*It's in color now\*\*: While it uploads\.\n\n## New\n- \*\*Chat\*\*: Tables\.$/);
+	assert.match(printRelease(release, 'github', 'Six new themes'), /^## Six new themes\n\n28 December\n\n### New\n[\s\S]*\*\*Profile\*\*: Profile pages\. Up to 12/);
+	const pictures = roomPictures(release, ['a.md', 'a.webp', 'b.png', 'cover.jpg']);
+	assert.deepEqual(pictures, [{ file: 'cover.jpg', as: 'cover.jpg' }, { file: 'a.webp', as: 'profile-pages.webp' }, { file: 'b.png', as: 'it-s-in-color-now.png' }]);
+});
+
+test('a headline is short plain words, and an update has four at most', () => {
+	const headline = (words) => noteProblems(readChangeNote('changes/next/a.md', NOTE.replace('pr:', `headline: ${words}\npr:`)));
+	assert.deepEqual(headline('Six new themes'), []);
+	assert.equal(headline('**Six** new themes').length, 1);
+	assert.equal(headline('x'.repeat(41)).length, 1);
+	const notes = (folder) => Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`changes/${folder}/${name}.md`, NOTE.replace('pr:', `headline: The ${name}\npr:`)]));
+	for (const [where, problems] of [['2026-12-28', 1], ['next', 0]]) {
+		const folder = project(notes(where));
+		try { assert.equal(findProblems(folder).length, problems, where); } finally { rmSync(folder, { recursive: true }); }
+	}
 });
 
 test('Wabi\'s own notes can be read, and the container build gets them', () => {

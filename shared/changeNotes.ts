@@ -19,6 +19,8 @@ export interface ChangeNote {
 	kind: ChangeKind | null;
 	/** Where in the app: "Chat", "Profile". */
 	area: string;
+	/** A few words that put the note on top, large and with its picture; empty for all the others. */
+	headline: string;
 	/** For everybody, in Markdown. */
 	text: string;
 	/** For whoever runs a server, in Markdown; empty when there is nothing to do or to know. */
@@ -61,6 +63,7 @@ export function readChangeNote(path: string, source: string): ChangeNote {
 		release: PATH.exec(path)?.[1] ?? NEXT,
 		kind: CHANGE_KINDS.includes(kind) ? kind : null,
 		area: said.get('area') ?? '',
+		headline: said.get('headline') ?? '',
 		text: (split ? body.slice(0, split.index) : body).trim(),
 		hosts: split ? body.slice(split.index + split[0].length).trim() : '',
 		prs: (said.get('pr') ?? '').split(/[\s,]+/).map((one) => Number(one.replace(/^#/, ''))).filter((one) => Number.isInteger(one) && one > 0),
@@ -76,14 +79,18 @@ export function noteProblems(note: ChangeNote): string[] {
 	if (!note.area) problems.push('"area" is missing: where in Wabi, in one or two words');
 	if (!note.text && !note.hosts) problems.push('there is no text');
 	if (note.text.length > 600) problems.push(`the text has ${note.text.length} characters; 600 is the most`);
+	if (note.headline.length > 40) problems.push(`the headline has ${note.headline.length} characters; 40 is the most`);
+	if (/[*_`#[\]:]/.test(note.headline)) problems.push('"headline" is plain words, without Markdown or a colon');
+	if (note.headline && !note.text) problems.push('a headline needs a text for everybody');
 	if (/^#/m.test(note.text)) problems.push('the text has a heading; only "## Hosts" is one');
 	if (note.picture && !/^[a-z0-9][a-z0-9._-]*\.(?:webp|png|jpg)$/.test(note.picture)) problems.push('"picture" has to be the name of a webp, png or jpg file in the same folder');
 	if (note.picture && !note.pictureText) problems.push('"picture-text" is missing: what the picture shows, for whoever cannot see it');
 	return problems;
 }
 
-/** The first line as plain words, for a row in a list. */
+/** The headline, or the first line as plain words, for a row in a list. */
 export function noteTitle(note: ChangeNote): string {
+	if (note.headline) return note.headline;
 	const line = (note.text || note.hosts).split('\n').find((one) => one.trim()) ?? '';
 	return line.replace(/^\s*[-*]\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').trim();
 }
