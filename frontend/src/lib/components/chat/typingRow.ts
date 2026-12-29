@@ -57,6 +57,14 @@ export function typingSegments(names: string[], t: Translate): TypingSegment[] {
 	return [{ text: t('chat.typing.many') }];
 }
 
+/** What AIs did with a message (aiSeen.ts), one sentence for each, with the names marked. */
+export function aiSeenSegments(notes: { name: string; kind: 'reading' | 'nothing' | 'silent' }[], t: Translate): TypingSegment[] {
+	return notes.flatMap((note, index) => [
+		...(index ? [{ text: ' · ' }] : []),
+		...split(t(`chat.ai_seen.${note.kind}`, { values: { user: MARK_A } }), { [MARK_A]: note.name })
+	]);
+}
+
 export type TypingAnnouncer = {
 	/** The row's current words ('' when nobody is writing). */
 	update(text: string): void;

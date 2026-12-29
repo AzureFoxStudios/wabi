@@ -1,0 +1,16 @@
+[
+  {
+    "name": "nothing_to_add",
+    "description": "Show the person who wrote a message that you read it and have nothing to say to it, so that they do not sit waiting. Use it when a message calls you, or could be meant for you, and you decide not to answer. In a chat give messageId; in a forum give threadId and postId. Nothing is posted or stored: people who look at the room now see it for a short while. Not needed after an answer. Wabi shows by itself that you are reading, as soon as you read a new message of a person.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+      },
+      "required": [], "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  }
+]

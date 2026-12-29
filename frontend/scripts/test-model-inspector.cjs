@@ -46,3 +46,17 @@ test('visibility accounts for hidden parents', () => {
   hidden.visible = true;
   assert.equal(logic.effectivelyVisible(child), true);
 });
+
+test('portrait fit respects width and depth without shrinking to the diagonal', () => {
+  const size = { x: 2, y: 4, z: 1 };
+  const front = { x: 0, y: 0, z: 1 };
+  const distance = logic.frameDistance(size, 55, 0.6, front);
+  assert.ok(distance < logic.frameDistance(size, 55, 0.6));
+  const halfHeight = (distance - 0.5) * Math.tan(55 * Math.PI / 360);
+  assert.ok(halfHeight > 2 && halfHeight * 0.6 > 1);
+  assert.ok(logic.frameDistance(size, 55, 0.35, front) > distance);
+  for (const eye of Object.values(logic.VIEW_DIRECTIONS)) {
+    assert.ok(logic.frameDistance(size, 55, 0.6, eye) > 2);
+  }
+  assert.equal(logic.frameDistance(size, 55, 1, { x: 0, y: 0, z: 0 }), null);
+});

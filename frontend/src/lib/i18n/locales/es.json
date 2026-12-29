@@ -371,6 +371,11 @@
       "many": "Varias personas están escribiendo",
       "multi": "Varias personas están escribiendo"
     },
+    "ai_seen": {
+      "reading": "{user} está leyendo",
+      "nothing": "{user} lo leyó y no tiene nada que añadir",
+      "silent": "{user} aún no responde. Puede que no esté en marcha."
+    },
     "search": {
       "placeholder": "Buscar mensajes",
       "results_one": "{count} resultado",

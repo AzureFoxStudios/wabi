@@ -167,6 +167,7 @@ import {
 	_mergeCurrentUserProfile
 } from './presenceStore';
 import { _setTypingUsers, _clearTypingUsers } from './typingStore';
+import { _aiSeen, _aiSeenMessage, _clearAiSeen } from './aiSeenLive';
 import { getStoredPresence, restorePresence } from './presenceControl';
 import { incomingCall, outgoingCall, activeCallSessionId } from './callingStateStores';
 import { INCOMING_RING_LIMIT_MS, wasDeclined } from './callRinging';
@@ -461,6 +462,7 @@ export class SocketManager {
 			clearTimeout(timer);
 		}
 		this.typingClearTimers.clear();
+		_clearAiSeen();
 
 		if (!this.socketInstance) return;
 		messageDeliveries.unconfirm(this.socketInstance);
@@ -1185,6 +1187,7 @@ export class SocketManager {
 			}));
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);
+			_aiSeenMessage(channelId, message, isOwnMessage(message, get(currentUser)));
 			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
 			}
@@ -1433,6 +1436,8 @@ export class SocketManager {
 				this.typingClearTimers.delete(payload.channelId as string);
 			}, 3500));
 		});
+
+		on('ai-seen', (payload: unknown) => _aiSeen(payload));
 
 		on('user-joined', (user: User) => {
 			if (!user?.id) return;

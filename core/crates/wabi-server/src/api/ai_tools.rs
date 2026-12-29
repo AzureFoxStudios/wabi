@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{ai_chat_post, ai_connect::Member, ai_dispatch, ai_gallery, ai_notifications, ai_private_chat, ai_workflow, bots, forum, messages, project_tasks, wiki};
+use super::{ai_chat_post, ai_connect::Member, ai_dispatch, ai_gallery, ai_notifications, ai_private_chat, ai_seen, ai_workflow, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -61,10 +61,10 @@ fn tools(reach: &Reach) -> Vec<Value> {
         tool["inputSchema"]["properties"]["roomId"] = rooms["roomId"].clone();
         out.push(tool);
     }
-    // These two sets are not in the helper: they hand the AI an address to send files to.
-    for bundled in [ai_gallery::TOOLS, ai_chat_post::TOOLS] {
-        let with_files: Vec<Value> = serde_json::from_str(bundled).expect("bundled tools for pictures");
-        for mut tool in with_files {
+    // These are not in the helper: two sets hand the AI an address to send files to, the third shows people something.
+    for bundled in [ai_gallery::TOOLS, ai_chat_post::TOOLS, ai_seen::TOOLS] {
+        let more: Vec<Value> = serde_json::from_str(bundled).expect("bundled room tools");
+        for mut tool in more {
             tool["inputSchema"]["properties"]["roomId"] = rooms["roomId"].clone();
             out.push(tool);
         }
@@ -205,6 +205,15 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
         ai_gallery::call(state, bot, member, channel.into(), name, args, connection.origin.clone()).await
     } else if ai_chat_post::handles(name) {
         ai_chat_post::call(state, bot, member, channel.into(), name, args, connection.origin.clone()).await
+    } else if ai_seen::handles(name) {
+        ai_seen::nothing(state, bot, member, channel.into(), args).await
+    } else if matches!(name, "read_chat" | "read_thread") {
+        let out = run(state.clone(), bot.clone(), member, &tools, channel, name, args).await;
+        if let Ok(out) = &out {
+            // The AI does not wait for it.
+            tokio::spawn(ai_seen::reading(state, bot, member, channel.into(), out.clone()));
+        }
+        out
     } else {
         // Anything not marked read-only counts as a write.
         if tool["annotations"]["readOnlyHint"] != true {
@@ -244,7 +253,8 @@ async fn private_chat(state: Arc<AppState>, bot: AuthUser, member: Member, name:
         return ai_private_chat::write(state, bot, member, &args["text"]).await;
     }
     let own = bot.user_id;
-    let rows = ai_private_chat::read(state, bot, member).await?;
+    let chat = ai_private_chat::chat_id(member.id, own);
+    let rows = ai_private_chat::read(state.clone(), bot.clone(), member).await?;
     let none = rows.is_none();
     let mut out = slice(rows.unwrap_or_default(), args);
     each(&mut out, |message| {
@@ -254,6 +264,8 @@ async fn private_chat(state: Arc<AppState>, bot: AuthUser, member: Member, name:
     });
     if none {
         out["note"] = json!(NO_CHAT);
+    } else {
+        tokio::spawn(ai_seen::reading_private(state, bot, member, chat, out.clone()));
     }
     Ok(out)
 }
@@ -644,14 +656,14 @@ mod tests {
         assert_eq!(whole[0], "list_rooms");
         assert_eq!(whole[1..26], project);
         assert_eq!(whole[26..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image",
-            "prepare_chat_picture", "post_in_chat", "message_my_person", "read_my_private_chat",
+            "prepare_chat_picture", "post_in_chat", "nothing_to_add", "message_my_person", "read_my_private_chat",
             "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request",
             "read_my_person_notifications", "change_my_person_notifications"]);
         // Whose notifications these are follows from the sign-in.
-        assert!(tools(&Reach::WholeServer)[45..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[46..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
         // The private chat is the member's own: nothing to choose.
-        assert!(tools(&Reach::WholeServer)[38..40].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
-        assert!(tools(&Reach::WholeServer)[1..38].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        assert!(tools(&Reach::WholeServer)[39..41].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[1..39].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
     }
 
     #[test]

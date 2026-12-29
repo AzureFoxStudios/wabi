@@ -5,6 +5,10 @@ at Wabi and at T3 Code as an ordinary outside agent, tells Wabi what is left of 
 carries out orders of an AI that the member chose, and makes the private chat with the computer a T3 Code thread.
 What it may do is in [Connecting an AI to Wabi](../../docs/features/AI_CONNECTIONS.md#your-own-computer-coding-sessions-and-what-is-left-of-each-ai).
 
+It posts a link to the T3 Code thread in Wabi when work starts, so that every task can be found again. An order can name an
+effort (low, medium, high), and `!effort` in the private chat sets it there. If T3 Code refuses to set one, the work goes on and
+the post says so.
+
 The program itself is in `frontend/static/computer/`, because every Wabi server serves it from there. It has no
 dependencies. Here are its tests:
 

@@ -6,6 +6,7 @@
  * What a room is for AI accounts, with its notice, is aiSpaceChoice.ts.
  */
 import { get, writable, type Readable } from 'svelte/store';
+import { authorAccountId } from './authorAccountId';
 import { normalizeServerUrl } from './serverUrl';
 
 export type AiKind = 'member_ai' | 'server_ai' | 'unknown';
@@ -44,11 +45,7 @@ export function whoseAi(t: Translate, account: Pick<RoomAiAccount, 'kind' | 'kee
 	return account.keeperName ? t('room_ai.of', { values: { name: account.keeperName } }) : t('room_ai.of_member');
 }
 
-/** The account behind a message author's id: "user-7", or "7" from an older client. */
-export function authorAccountId(userId: string | null | undefined): number | null {
-	const id = Number(/^(?:user-)?(\d+)$/.exec(userId ?? '')?.[1]);
-	return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
+export { authorAccountId };
 
 export function accountOf(list: RoomAiAccounts | undefined, userId: string | null | undefined): RoomAiAccount | undefined {
 	const id = authorAccountId(userId);

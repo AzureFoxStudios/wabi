@@ -60,3 +60,31 @@ test('what is left is reported before any AI may give orders, and an order is th
 	assert.equal(reports[1].updates[0].stage, 'refused');
 	assert(!t3.calls.some(([name]) => name === 't3_thread_send'));
 });
+test('the effort of the private chat is shown, changed for this thread and used for new ones', async () => {
+	const said = [];
+	let selection = { instanceId: 'claudeAgent', model: 'opus', options: [{ id: 'ultracode', value: false }] };
+	const t3 = door({
+		orchestrator_capabilities: () => ({ providers: [{ providerInstanceId: 'claudeAgent', models: [{ id: 'opus', options: [{ id: 'effort', values: ['low', 'medium', 'high', 'max'], default: 'medium' }] }] }] }),
+		t3_thread_configure: ({ modelSelection }) => { if (modelSelection) selection = modelSelection; return { modelSelection: selection }; },
+		t3_thread_read: () => ({ thread: { title: 'Beans', status: 'idle', model: 'opus', threadId: 't', link: '[Beans](t3-thread://v2/env-1/t)' }, items: [] }),
+		t3_thread_launch: () => ({ threadId: 't2', runId: 'r' }), t3_pending_request: () => ({ requestIds: [] }),
+	});
+	const bridge = new Bridge({ ...base(), model: { instanceId: 'claudeAgent', model: 'opus' }, thread: 't' }, door({}), t3); bridge.say = (text) => said.push(text);
+	await bridge.take('!effort'); assert.match(said.at(-1), /Effort is medium.*low, medium, high, max/, 'the usual one of the model');
+	await bridge.take('!effort enormous'); assert.match(said.at(-1), /Effort is medium/); assert.equal(bridge.state.effort, undefined);
+	await bridge.take('!effort High'); assert.deepEqual(selection.options, { ultracode: false, effort: 'high' });
+	await bridge.take('!status'); assert.match(said.at(-1), /Effort: high/); assert.match(said.at(-1), /https:\/\/app\.t3\.codes\/threads\/env-1\/t/);
+	await bridge.take('!new'); await bridge.take('!status'); assert.match(said.at(-1), /No thread yet[\s\S]*Effort: high/);
+	await bridge.take('Plant peas');
+	assert.deepEqual(t3.calls.find(([name]) => name === 't3_thread_launch')[1].modelSelection, { instanceId: 'claudeAgent', model: 'opus', options: { effort: 'high' } });
+	assert.equal(said.at(-1), 'New thread: https://app.t3.codes/threads/env-1/t2', 'the person can find the work again');
+});
+test('a T3 Code that does not tell about effort stops neither the status nor a new thread', async () => {
+	const said = [], no = () => { throw refused('not for you'); };
+	const t3 = door({ orchestrator_capabilities: no, t3_thread_configure: no, t3_thread_read: () => ({ thread: { title: 'Beans', status: 'idle', model: 'opus', threadId: 't', link: '[Beans](t3-thread://v2/env-1/t)' }, items: [] }), t3_thread_launch: () => ({ threadId: 't2', runId: 'r' }), t3_pending_request: () => ({ requestIds: [] }) });
+	const model = { instanceId: 'claudeAgent', model: 'opus' };
+	const bridge = new Bridge({ ...base(), model, effort: 'high', thread: 't' }, door({}), t3); bridge.say = (text) => said.push(text);
+	await bridge.take('!status'); assert.match(said.at(-1), /Now: idle/); assert(!said.at(-1).includes('Effort'));
+	await bridge.take('!new Plant peas');
+	assert.deepEqual(t3.calls.find(([name]) => name === 't3_thread_launch')[1].modelSelection, model);
+});

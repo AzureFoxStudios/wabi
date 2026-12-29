@@ -19,6 +19,7 @@ pub mod bot_delivery;
 pub mod ai_connections;
 pub(crate) mod ai_news;
 pub mod ai_dispatch;
+pub mod ai_seen;
 pub mod project_presence;
 pub mod project_rules;
 pub mod bot_conversation;
