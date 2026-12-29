@@ -17,7 +17,6 @@
 	import GalleryChannel from './GalleryChannel.svelte';
 	import LoreWorkspace from './LoreWorkspace.svelte';
     import ProjectConnections from './ProjectConnections.svelte';
-	import ProjectCommitStrip from './lore/ProjectCommitStrip.svelte';
 	import { projectChannelBar, toggleProjectChannelBar } from '$lib/projectChrome';
     import { fetchPluginInventory } from '$lib/addonInventory';
     import { getServerUrl } from '$lib/serverUrl';
@@ -196,7 +195,7 @@
 		{#if !discussionActive}<div class="project-content">
 			{#key selected.id}
 				{#if tab === 'plan'}
-					{#if selected.type === 'lore'}<ProjectCommitStrip channelId={selected.id} onOpen={() => openView('files')} />{/if}
+					<!-- Repository history belongs to Files, not a second strip above the Board. -->
 					<SharedProjectBoard channelId={selected.id} {openTaskId} onOpened={() => (openTaskId = null)} />
 				{:else if tab === 'briefing'}<ProjectBriefing channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 				{:else if tab === 'decisions'}<ProjectDecisions channelId={selected.id} onOpenCard={openCard} />
