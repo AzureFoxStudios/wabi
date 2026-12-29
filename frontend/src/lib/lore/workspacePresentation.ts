@@ -52,7 +52,7 @@ export function previewKind(path: string): PreviewKind {
 	if (audio.has(ext)) return 'audio';
 	if (video.has(ext)) return 'video';
 	// Render SVG as source, not an executable document. Unknown binaries are never fetched as text.
-	if (text.has(ext) || ['readme', 'license', 'copying', 'dockerfile', 'makefile'].includes(name)) return 'text';
+	if (name === 'project.redot' || text.has(ext) || ['readme', 'license', 'copying', 'dockerfile', 'makefile'].includes(name)) return 'text';
 	return 'download';
 }
 

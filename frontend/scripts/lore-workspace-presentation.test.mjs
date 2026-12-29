@@ -73,3 +73,8 @@ test('writes retain conditional requests and confirmations; metadata reads canno
   const readSection = source.slice(source.indexOf('async function reload()'), source.indexOf('async function run('));
   assert.doesNotMatch(readSection, /uploadLoreFile\(|deleteLoreFile\(|reviewLoreBranch\(/);
 });
+
+test('Redot project configs preview as source', () => {
+  for (const path of ['project.Redot', 'game/project.REDOT', 'game/project.godot']) assert.equal(previewKind(path), 'text');
+  assert.equal(previewKind('other.Redot'), 'download');
+});

@@ -15,7 +15,7 @@ export interface WorkspaceState {
 const INTERNAL = new Set([
 	'.git', '.lore', '.wabi-sync', '.wabi-workspace', '.wabi-sync.json',
 	'.wabiignore', '.loreignore', '.wabi-repo.json', '.ssh', '.gnupg',
-	'node_modules', 'target', '.svelte-kit', '.godot', 'build', 'dist', 'data', 'logs'
+	'node_modules', 'target', '.svelte-kit', 'build', 'dist', 'data', 'logs'
 ]);
 
 export function safePath(path: string): boolean {
@@ -24,8 +24,14 @@ export function safePath(path: string): boolean {
 			&& !/[. ]$/.test(part) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
 }
 
+// Cache directories and private export settings at any project depth.
+// Keep source sidecars (.import, .uid) and ordinary Redot/ folders.
+export function enginePrivatePath(path: string): boolean {
+	return path.split('/').some(part => ['.redot', '.godot', 'export_credentials.cfg'].includes(part.toLowerCase()));
+}
+
 export function internalPath(path: string): boolean {
-	return !safePath(path) || path.split('/').some((part) => INTERNAL.has(part)
+	return !safePath(path) || enginePrivatePath(path) || path.split('/').some((part) => INTERNAL.has(part)
 		|| part.startsWith('.env') || part === '.DS_Store' || part.includes('.wabi-conflict-'));
 }
 
@@ -79,6 +85,7 @@ export function parseState(raw: unknown, identity: string): WorkspaceState {
 		if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error('Invalid workspace index.');
 		for (const [path, value] of Object.entries(records)) {
 			if (!safePath(path) || !value || typeof value !== 'object') throw new Error('Invalid workspace path.');
+			if (enginePrivatePath(path)) continue; // Discard stale stages without publishing deletions.
 			const record = value as Record<string, unknown>;
 			if (!nullableString(record.localHash) || !nullableString(record.remoteEtag)) throw new Error('Invalid workspace baseline.');
 			if (name === 'staged') {

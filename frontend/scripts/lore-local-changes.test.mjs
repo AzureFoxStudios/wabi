@@ -44,3 +44,18 @@ test('explicit keep-local resolution stages against the observed server version'
 test('keep-local still conflicts when server moves again', async () => { const {keepLocal}=await import('../src/lib/loreLocalChanges.ts');const s=tracked();keepLocal(s,change([local('f.txt','B')],[remote('f.txt','C')],s)[0]);assert.equal(change([local('f.txt','B')],[remote('f.txt','D')],s)[0].kind,'conflict'); });
 test('no selection never publishes', async () => {let calls=0;await assert.rejects(publishStaged(state(),[],'update',{active:()=>true,save:async()=>{},publish:async()=>calls++}),/at least one/);assert.equal(calls,0);});
 test('state persistence failure halts before the next file', async () => {const s=state(),cs=change([local('a'),local('b')],[]);cs.forEach(c=>s.staged[c.path]=stageChange(c));let calls=0;await assert.rejects(publishStaged(s,cs,'update',{active:()=>true,save:async()=>{throw Error('disk full');},publish:async c=>{calls++;return {...c,remoteEtag:'R',pendingReview:false};}}),/disk full/);assert.equal(calls,1);assert.ok(s.staged.b);});
+
+test('engine caches and credentials stay private even for old stages and remote changes', () => {
+  const s = state();
+  for (const path of ['.Redot/editor/state', 'demo/.REDOT/cache', '.GODOT/imported/a', 'demo/export_credentials.cfg']) {
+    s.baselines[path] = { localHash: 'old', remoteEtag: 'old' };
+    s.staged[path] = { path, ...s.baselines[path] };
+    assert.ok(isIgnored(path, '!**'));
+    assert.deepEqual(change([local(path)], [remote(path, 'other')], s), []);
+    assert.deepEqual(change([], [remote(path)], s), []);
+  }
+  assert.deepEqual(parseState(s, s.identity), state());
+  for (const path of ['project.Redot', 'project.godot', 'Redot/a.gd', '.Redot-work/b.tscn', 'sprite.png.import', 'a.gd.uid', 'export_presets.cfg']) {
+    assert.equal(change([local(path)], [])[0].kind, 'added');
+  }
+});

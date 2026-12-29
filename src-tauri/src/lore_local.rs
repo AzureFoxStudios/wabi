@@ -51,7 +51,8 @@ fn valid_path(path: &str) -> bool {
         })
 }
 fn internal(path: &str) -> bool {
-    path.split('/').any(|p| [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", ".godot", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
+    path.split('/').any(|p| matches!(p.to_ascii_lowercase().as_str(), ".redot" | ".godot" | "export_credentials.cfg")
+        || [".git", ".lore", ".wabi-sync", META, ".wabi-sync.json", ".wabiignore", ".loreignore", ".wabi-repo.json", ".ssh", ".gnupg", "node_modules", "target", ".svelte-kit", "build", "dist", "data", "logs", ".DS_Store"].contains(&p)
         || p.starts_with(".env") || p.contains(".wabi-conflict-"))
 }
 fn grant(state: &LocalWorkspaceState, window: &WebviewWindow, handle: &str) -> Result<Grant> {
@@ -424,6 +425,9 @@ pub fn lore_local_open(window: WebviewWindow, state: State<'_, LocalWorkspaceSta
 /// Types whose default app views or edits them. Anything a desktop might *run*
 /// is left out: these files can come from other people's publishes.
 fn safe_to_open(path: &str) -> bool {
+    if Path::new(path).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("project.Redot")) {
+        return true;
+    }
     const SAFE: &[&str] = &["gd", "gdshader", "gdshaderinc", "tscn", "tres", "godot", "cfg", "import", "cut", "json",
         "toml", "yaml", "yml", "md", "txt", "csv", "rs", "ts", "svelte", "css", "c", "h", "cpp", "cs",
         "png", "jpg", "jpeg", "webp", "gif", "wav", "ogg", "mp3"];
@@ -595,6 +599,13 @@ mod tests {
         assert!(valid_path("characters/rynar.blend"));
     }
     #[test] fn protects_internal_and_secret_files() {
+        for path in ["game/.Redot/imported/x", ".GODOT/log", "game/EXPORT_CREDENTIALS.cfg"] {
+            assert!(internal(path));
+        }
+        for path in ["project.Redot", "game/project.godot", "Redot/player.gd"] {
+            assert!(!internal(path) && safe_to_open(path));
+        }
+        assert!(!safe_to_open("other.redot"));
         for p in [".env", "nested/.env.local", ".git/config", ".wabi-workspace/state.json", ".ssh/id_rsa", "target/bin"] { assert!(internal(p), "{p}"); }
     }
     #[test] fn weak_etag_names_the_same_version() {

@@ -566,3 +566,49 @@ async fn a_pending_file_that_cannot_be_read_for_a_round_stays_pending() {
     assert_eq!(h.server(|f| f.puts.clone()), vec!["new.txt"], "sent for review twice");
     assert_eq!(report.waiting_review, vec!["new.txt"]);
 }
+
+#[tokio::test]
+async fn engine_source_round_trips_without_caches_or_lost_edits() {
+    let a = Harness::start().await;
+    let b = tempfile::tempdir().unwrap();
+    let sync_b = || async {
+        SyncEngine::new(&a.client, b.path(), &a.link).unwrap().sync().await.unwrap()
+    };
+    for path in ["project.godot", "main.tscn", "player.gd", "sprite.png", "sprite.png.import"] {
+        a.write(path, "initial");
+    }
+    for dir in [".Redot", ".godot"] {
+        std::fs::create_dir(a.folder().join(dir)).unwrap();
+        a.write(&format!("{dir}/generated"), "cache");
+    }
+    a.write("export_credentials.cfg", "fixture");
+    a.sync().await.unwrap();
+    a.server(|f| {
+        assert_eq!(f.mainline.len(), 5);
+        f.puts.clear();
+        f.set_mainline(".REDOT/old-cache", b"legacy".to_vec());
+        f.set_mainline("export_credentials.cfg", b"legacy".to_vec());
+    });
+    sync_b().await;
+    assert!(!b.path().join(".REDOT").exists());
+    assert!(!b.path().join("export_credentials.cfg").exists());
+    let player = b.path().join("player.gd");
+    assert_eq!(std::fs::read(&player).unwrap(), b"initial");
+    a.write(".Redot/generated", "changed");
+    a.write("player.gd", "v2");
+    a.sync().await.unwrap();
+    sync_b().await;
+    assert_eq!(std::fs::read(&player).unwrap(), b"v2");
+    a.server(|f| {
+        assert_eq!(f.puts, ["player.gd"]);
+        assert!(f.deletes.is_empty());
+    });
+    a.write("player.gd", "from A");
+    std::fs::write(&player, "from B").unwrap();
+    a.sync().await.unwrap();
+    assert!(!sync_b().await.conflicts.is_empty());
+    let versions: Vec<_> = std::fs::read_dir(b.path()).unwrap()
+        .filter_map(|item| std::fs::read_to_string(item.ok()?.path()).ok()).collect();
+    assert!(versions.iter().any(|v| v == "from A"));
+    assert!(versions.iter().any(|v| v == "from B"));
+}

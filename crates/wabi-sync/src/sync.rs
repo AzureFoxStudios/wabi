@@ -57,7 +57,11 @@ fn is_conflict_copy(name: &str) -> bool {
 /// The directories never walked: a sync state directory (this folder's, or
 /// that of a folder linked inside it), and the ones the server refuses.
 fn is_internal_dir(rel: &str) -> bool {
-    rel.split('/').any(|component| component.eq_ignore_ascii_case(STATE_DIR) || server_refuses(component))
+    rel.split('/').any(|component| {
+        component.eq_ignore_ascii_case(STATE_DIR)
+            || server_refuses(component)
+            || matches!(component.to_ascii_lowercase().as_str(), ".redot" | ".godot" | "export_credentials.cfg")
+    })
 }
 
 /// Files never synced regardless of ignore files, in either direction:
@@ -1158,6 +1162,23 @@ mod tests {
         assert!(!ignored("src/main.rs", &patterns));
         assert!(ignored("debug.log", &patterns));
         assert!(!ignored("keep.log", &patterns)); // negated
+    }
+
+    #[test]
+    fn engine_cache_churn_never_enters_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sources = ["project.Redot", "demo/project.godot", "Redot/main.tscn", "hero.gd", "icon.png.import"];
+        for path in sources.into_iter().chain([".Redot/imported/x", "demo/.GODOT/editor/x", "demo/Export_Credentials.cfg"]) {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"one").unwrap();
+        }
+        let before = scan_local(root).unwrap();
+        assert_eq!(before.len(), sources.len());
+        assert!(sources.iter().all(|p| before.contains_key(*p)));
+        std::fs::write(root.join(".Redot/imported/x"), b"two").unwrap();
+        assert_eq!(before, scan_local(root).unwrap());
     }
 
     #[test]

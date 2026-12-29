@@ -17,6 +17,7 @@
 		type LoreRepo, type LoreFileInfo, type LoreRevision, type LoreBranch, type LoreChangeEntry
 	} from '$lib/api/lore';
 	import { findReadmePath } from '$lib/lore/readmeDefault';
+	import { enginePrivatePath } from '$lib/loreLocalChanges';
 	import { formatBytes, isMirror, previewKind, uploadPath, SelectionEpoch } from '$lib/lore/workspacePresentation';
 	import { confirmAction as ask } from '$lib/confirm';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -275,7 +276,7 @@
 	}
 	function queueFiles(event: Event, folder: boolean) {
 		const input = event.currentTarget as HTMLInputElement;
-		queue = Array.from(input.files ?? []); input.value = ''; queueFolder = folder;
+		queue = Array.from(input.files ?? []).filter(file => !enginePrivatePath(file.webkitRelativePath || file.name)); input.value = ''; queueFolder = folder;
 		uploadSummary = `Add ${queue.length} file${queue.length === 1 ? '' : 's'}`;
 	}
 	function plannedPath(file: File) { return uploadPath(file.name, queueFolder ? file.webkitRelativePath : '', destination); }
@@ -285,6 +286,7 @@
 		await run($_('lore_project.busy_uploading_files'), async auth => {
 			// Validate every destination before starting, and use preconditions for overwrites.
 			const planned = selected.map(file => ({ file, path: plannedPath(file) }));
+			if (planned.some(item => enginePrivatePath(item.path))) throw new Error($_('lore_project.upload_stopped'));
 			if (new Set(planned.map(item => item.path)).size !== planned.length) throw new Error($_('lore_project.same_destination'));
 			for (let index = 0; index < planned.length; index++) {
 				if (cancelUpload || !active()) break;

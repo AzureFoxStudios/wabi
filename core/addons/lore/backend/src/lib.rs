@@ -980,7 +980,9 @@ impl LoreService {
         // Reject ignored paths BEFORE touching the working tree — a late
         // rejection used to leave the uploaded bytes on disk.
         let filter = self.get_ignore_filter(channel_id, &repo.working_tree);
-        if filter.is_ignored(repo_path) {
+        // Reject new engine cache/credential writes. Keep old manifests intact:
+        // hiding tracked paths would signal deletions to older clients.
+        if engine_private_path(repo_path) || filter.is_ignored(repo_path) {
             return Err(LoreError::PathIgnored.into());
         }
         Ok(repo)
@@ -3352,6 +3354,20 @@ async fn working_tree_is_pristine(dir: &std::path::Path) -> bool {
 /// Returns the normalized relative path on success.
 pub(crate) fn sanitize_repo_path(repo_path: &str) -> anyhow::Result<std::path::PathBuf> {
     Ok(validate_repo_path(repo_path)?)
+}
+
+fn engine_private_path(path: &str) -> bool {
+    path.split('/').any(|p| matches!(p.to_ascii_lowercase().as_str(), ".redot" | ".godot" | "export_credentials.cfg"))
+}
+
+#[test]
+fn engine_private_paths_are_exact_components() {
+    for path in [".Redot/editor/state", "demo/.godot/uid_cache.bin", "game/EXPORT_CREDENTIALS.cfg"] {
+        assert!(engine_private_path(path));
+    }
+    for path in ["project.Redot", "project.godot", ".Redot-art/x", "Redot/main.tscn", "export_presets.cfg"] {
+        assert!(!engine_private_path(path));
+    }
 }
 
 /// Validate a revision-ish argument passed to the lore/git CLI (`from`,
