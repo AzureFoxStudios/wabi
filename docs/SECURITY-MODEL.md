@@ -1375,7 +1375,9 @@ Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
   that the server goes down for an update soon; `DELETE` takes it back. It stops nothing
   and is not stored. `scripts/going-down.sh` sends it. The owner can do the same in the app
   (`PUT` and `DELETE /api/downtime`). It takes two numbers and no text: the words reach
-  every AI on the server as the server's own, so nobody may write them.
+  every AI on the server as the server's own, so nobody may write them. While a notice
+  stands, answers under `/api` carry the two times in the header `x-wabi-notice`, also for
+  somebody who is not signed in.
 - `/api/operator/checkpoints/*` — checkpoint jobs
   (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 

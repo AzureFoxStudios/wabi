@@ -299,6 +299,8 @@ something long. Two ways, both only announce and stop nothing:
   docker exec wabi-server sh -c 'wget -qO- --header "x-operator-secret: $WABI_OPERATOR_SECRET" --header "content-type: application/json" --post-data "{\"inSeconds\":120,\"forSeconds\":300}" http://127.0.0.1:3091/api/operator/downtime'
   ```
 
+  Take it back in the app. The line was tried against a server without a container, not in Docker.
+
 Name a time you can keep: count the backup in, not only the restart. The notice is gone when the server has
 started again, or at the time it named. A version from before this change does not know it, so the first update to a
 version with it goes without.
