@@ -138,8 +138,12 @@ try {
 	await adminPage(page, 'channels');
 	await page.locator('.cc-row').filter({ has: page.getByText('#lounge', { exact: true }) }).getByRole('button', { name: 'Edit' }).click();
 	const roomSettings = page.getByRole('dialog').last();
+	// Deleting is folded away under "Danger zone" until somebody opens it.
+	const danger = roomSettings.locator('.cs-danger > summary');
 	const remove = roomSettings.locator('.cs-danger .w-btn--danger').last();
-	for (const part of await roomSettings.getByRole('tab').all()) { if (await remove.isVisible()) break; await part.click(); }
+	for (const part of await roomSettings.getByRole('tab').all()) { if (await danger.isVisible()) break; await part.click(); }
+	assert.equal(await remove.isVisible(), false);
+	await danger.click();
 	await remove.click();
 	const second_question = page.getByRole('alertdialog').filter({ hasText: 'Delete this voice room?' });
 	await second_question.getByText('“lounge” and the 1 room inside it', { exact: false }).waitFor();

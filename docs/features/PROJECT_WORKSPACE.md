@@ -30,7 +30,7 @@ The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a bounded card/wiki 
 
 ## Calendar
 
-**Maturity:** on the branch `claude/project-calendar` since 28 December 2026, not in `main`. Not compiled and not run in a browser yet; only its twelve unit tests have run.
+**Maturity:** in `main` since 29 December 2026. Tried in Chromium on Linux with a disposable server (`frontend/scripts/project-calendar-browser-smoke.mjs` and `project-board-toolbar-browser-smoke.mjs`), at computer and phone size. Not tried: a real phone, Safari, the desktop app, a project with real data. The Spanish and Thai words have had no native reader.
 
 The **Calendar** tab stands beside Board. It shows the Project's cards on the day they are due, by **Month** or **Week**, or as a **List** that ends with the cards without a date and can be copied as text. The list was the separate Schedule tab before. There is no second copy of a date: the calendar, the board and My Planner all show the card's own `dueDateMillis`.
 
