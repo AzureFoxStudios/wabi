@@ -25,6 +25,7 @@
 		refresh,
 		uploadGalleryImages,
 		setSpoiler,
+		removeWork,
 		refreshCreators,
 	} = galleryWorkspace;
 	import {
@@ -36,6 +37,8 @@
 	} from '$lib/galleryFilter';
 	import { _ } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
+	import { confirmAction } from '$lib/confirm';
+	import Menu from './ui/Menu.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
 	import Icon from './ui/Icon.svelte';
 	import LoadLine from './ui/LoadLine.svelte';
@@ -76,7 +79,16 @@
 	let lightboxIndex = 0;
 	let lightboxItems: GalleryItem[] = [];
 	/** The viewer keeps its order while others add works, and shows each one as it is now. */
-	$: viewerItems = lightboxVisible ? lightboxItems.map((item) => allItems.find((now) => now.id === item.id) ?? item) : lightboxItems;
+	$: syncViewer(allItems);
+	function syncViewer(works: GalleryItem[]) {
+		if (!lightboxVisible) return;
+		const selected = lightboxItems[lightboxIndex]?.id;
+		const latest = new Map(works.map((item) => [item.id, item]));
+		lightboxItems = lightboxItems.flatMap((item) => latest.get(item.id) ?? []);
+		const index = lightboxItems.findIndex((item) => item.id === selected);
+		if (index < 0) lightboxVisible = false;
+		lightboxIndex = Math.max(0, index);
+	}
 	let recentItems: GalleryItem[] = [];
 	let loadedChannelId: string | null = null;
 
@@ -101,6 +113,7 @@
 	function resetChannelState() {
 		lightboxVisible = false;
 		lightboxItems = [];
+		menuOpen = false;
 		lightboxIndex = 0;
 		searchQuery = '';
 		activeTypeFilter = 'all';
@@ -129,6 +142,36 @@
 
 	$: if (allItems.length > 0 && effectiveChannel) {
 		for (const item of allItems) registerObjectRef(galleryRef(item, effectiveChannel));
+	}
+
+	let menuAnchor: HTMLElement | null = null;
+	let menuOpen = false;
+	let menuId = '';
+	$: menuWork = menuOpen ? allItems.find((item) => item.id === menuId) : undefined;
+	let removing = false;
+
+	function actions(event: MouseEvent, item: GalleryItem) {
+		menuAnchor = event.currentTarget as HTMLElement;
+		menuId = item.id;
+		menuOpen = true;
+	}
+
+	async function requestRemoval(item: GalleryItem) {
+		if (removing || !mayCover(item)) return;
+		removing = true;
+		try {
+			await removeWork(item, async () => await confirmAction({
+				title: $_('gallery.remove_title', { values: { name: item.attachmentName } }),
+				body: $_('gallery.remove_body', { values: { album: item.albumName } }),
+				confirm: $_('gallery.remove'),
+				cancel: $_('common.cancel'),
+				danger: true
+			}) && mayCover(item));
+		} catch {
+			showToast($_('gallery.remove_failed'), 'error');
+		} finally {
+			removing = false;
+		}
 	}
 
 	function shareGalleryItem(item: GalleryItem) {
@@ -509,7 +552,7 @@
 			aria-label={covered ? $_('gallery.show_spoiler') : $_('gallery.open_work', { values: { name: item.attachmentName } })}
 			title={covered ? $_('gallery.show_spoiler') : undefined}
 			on:click={() => pressWork(index, items)}
-			on:contextmenu|stopPropagation={(event) => { event.preventDefault(); shareGalleryItem(item); }}
+			on:contextmenu|stopPropagation={(event) => { event.preventDefault(); actions(event, item); }}
 		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></button>
 		<div class="work__line">
 			{#if creator}
@@ -520,6 +563,9 @@
 				<span class="work__name" title={item.attachmentName}>{item.caption || item.attachmentName}</span>
 			{/if}
 			<time>{formatGalleryTime(item.uploadedAt)}</time>
+			<button type="button" class="w-ibtn work-more" aria-haspopup="menu" aria-expanded={menuWork?.id === item.id}
+				aria-label={$_('gallery.work_actions', { values: { name: covered ? $_('gallery.spoiler') : item.attachmentName } })}
+				title={$_('messages.viewer.more_actions')} on:click={(event) => actions(event, item)}><Icon name="more" /></button>
 		</div>
 	</li>
 {/snippet}
@@ -626,16 +672,28 @@
 
 	{#if isDragOver}<div class="gallery-drop" aria-hidden="true"><span><Icon name="upload" size={20} />{$_('gallery_drop_hint')}</span></div>{/if}
 
+	{#if menuWork}
+		{@const work = menuWork}
+		<Menu bind:open={menuOpen} anchor={menuAnchor} label={$_('messages.viewer.more_actions')} align="end"
+			heading={coveredNow(work) ? $_('gallery.spoiler') : work.attachmentName}
+			items={[
+				{ id: 'share', label: $_('gallery.share'), onSelect: () => shareGalleryItem(work) },
+				...(mayCover(work) ? [{ id: 'remove', label: $_('gallery.remove'), icon: 'trash' as const, danger: true, disabled: removing, onSelect: () => void requestRemoval(work) }] : [])
+			]} />
+	{/if}
+
 	<GalleryLightbox
 		bind:visible={lightboxVisible}
-		items={viewerItems}
+		items={lightboxItems}
 		bind:currentIndex={lightboxIndex}
 		creators={allCreators}
-		channelId={$currentChannel}
+		channelId={effectiveChannel}
 		workId={lightboxItems[lightboxIndex]?.id || null}
 		onFilterByCreator={handleLightboxFilterByCreator}
 		covered={coveredNow}
 		{mayCover}
+		onRemove={requestRemoval}
+		{removing}
 		onSpoiler={markSpoiler}
 	/>
 </div>
@@ -691,7 +749,9 @@
 	.work__open:hover::after { border-color: var(--w-text); }
 	.work__open:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.work__kind { position: absolute; inset-block-end: 8px; inset-inline-start: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--w-bg); color: var(--w-text); }
-	.work__line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
+	.work-more { flex: none; min-width: 32px; min-height: 32px; }
+	@media (pointer: coarse) { .work-more { min-width: 44px; min-height: 44px; } }
+	.work__line { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
 	.work__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.work__by { min-width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 	.work__by:hover { color: var(--w-text); text-decoration: underline; text-underline-offset: 3px; }

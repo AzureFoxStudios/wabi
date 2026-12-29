@@ -80,6 +80,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	};
 	const uploadCalls: string[] = [];
 
+	let deleteImpl: (albumId: number, itemId: number) => Promise<void>;
 	mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
 	mock.module('$lib/authSession', () => ({
 		getAuthToken: () => authToken,
@@ -112,6 +113,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			addedItems.push({ albumId, payload });
 			return { id: addedItems.length, albumId, ...payload, uploadedBy: 7, uploadedAt: Date.now() };
 		},
+		deleteMediaAlbumItem: (_token: string, albumId: number, itemId: number) => deleteImpl(albumId, itemId),
 		setMediaAlbumItemSpoiler: async (token: string, albumId: number, itemId: number, spoiler: boolean) => {
 			spoilerCalls.push([albumId, itemId, spoiler]);
 			return { id: itemId, albumId, spoiler };
@@ -331,6 +333,58 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			itemsImpl = async (albumId) => ({ album: album(albumId), items: [row(albumId, 1, `a${albumId}.png`)] });
 			await workspace.refresh('channel-a');
 			expect(covered()).toEqual([]);
+			workspace.dispose();
+		});
+
+		test('removal confirms once, targets only one album entry and fences earlier reads', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1), album(2)];
+			let removed = false;
+			let hold = false;
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => { release = resolve; });
+			itemsImpl = async (id) => {
+				const items = removed && id === 1 ? [] : [row(id, 4, 'shared.png')];
+				if (hold) await gate;
+				return { album: album(id), items };
+			};
+			const calls: number[][] = [];
+			deleteImpl = async (albumId, itemId) => { calls.push([albumId, itemId]); removed = true; };
+			await workspace.loadGallery('channel-a');
+			const item = get(workspace.galleryItemsStore).find((i) => i.albumId === 1)!;
+			expect(await workspace.removeWork(item, async () => false)).toBe(false);
+			expect(calls).toEqual([]);
+			hold = true;
+			const stale = workspace.refresh('channel-a');
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			hold = false;
+			const first = workspace.removeWork(item, async () => true);
+			expect(await workspace.removeWork(item, async () => true)).toBe(false);
+			expect(await first).toBe(true);
+			release();
+			expect(await stale).toBe(false);
+			expect(calls).toEqual([[1, 4]]);
+			expect(get(workspace.galleryItemsStore).map((i) => i.albumId)).toEqual([2]);
+			workspace.dispose();
+		});
+
+		test('server rejection preserves the work and a room switch cancels confirmation', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1)] });
+			await workspace.loadGallery('channel-a');
+			let calls = 0;
+			deleteImpl = async () => { calls++; throw new Error('Forbidden'); };
+			const item = get(workspace.galleryItemsStore)[0]!;
+			await expect(workspace.removeWork(item, async () => true)).rejects.toThrow('Forbidden');
+			expect(get(workspace.galleryItemsStore)).toHaveLength(1);
+			expect(await workspace.removeWork(item, async () => {
+				await workspace.loadGallery('channel-b');
+				return true;
+			})).toBe(false);
+			expect(calls).toBe(1);
 			workspace.dispose();
 		});
 
