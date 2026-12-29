@@ -6,7 +6,9 @@ import type { ReaderDocumentFormat } from '$lib/readerWorkspace';
 
 // A private parser instance avoids inheriting chat-only extensions and line-break rules.
 const readerMarkdown = new Marked({ gfm: true, breaks: false, async: false });
-readerMarkdown.use({
+/** In a chat a new line is a new line. */
+const postMarkdown = new Marked({ gfm: true, breaks: true, async: false });
+for (const markdown of [readerMarkdown, postMarkdown]) markdown.use({
 	renderer: {
 		code(token: Tokens.Code): string {
 			const language = normalizeReaderCodeLanguage(token.lang?.split(/\s+/)[0]);
@@ -47,6 +49,8 @@ export type ReaderRenderOptions = {
 	 * become links (privacy/remoteMedia.ts).
 	 */
 	remoteMedia?: boolean;
+	/** Keep the line breaks, as in a chat. */
+	breaks?: boolean;
 };
 
 export function renderReaderHtml(content: string, format: ReaderDocumentFormat, options: ReaderRenderOptions = {}): string {
@@ -55,7 +59,7 @@ export function renderReaderHtml(content: string, format: ReaderDocumentFormat, 
 	if (format === 'code') return renderReaderCode(content);
 	// DOMPurify is browser-only; never emit unsanitized HTML during SSR.
 	if (typeof DOMPurify.sanitize !== 'function') return renderReaderPlainText(content);
-	const html = format === 'markdown' ? readerMarkdown.parse(content, { async: false }) : content;
+	const html = format === 'markdown' ? (options.breaks ? postMarkdown : readerMarkdown).parse(content, { async: false }) : content;
 	const clean = DOMPurify.sanitize(html, SANITIZE_CONFIG);
 	return options.remoteMedia === false ? neutralizeRemoteMediaHtml(clean, { noAudioVideo: true }) : clean;
 }

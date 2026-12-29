@@ -29,6 +29,8 @@ const MAX_READER_HISTORY = 10;
 export type ReaderDocumentFormat = 'markdown' | 'html' | 'text' | 'code';
 export type ReaderDocumentSource = 'local-temp' | 'pasted' | 'generated' | 'chat' | 'notes' | 'document';
 export type ReaderTheme = 'auto' | 'paper' | 'sepia' | 'night';
+/** For a post out of a chat; `wabi` is the colours of the room it was written in. */
+export type ReaderPostTheme = 'wabi' | 'paper' | 'sepia' | 'night';
 export type ReaderFontFamily = 'serif' | 'sans';
 export type ReaderContentWidth = 'narrow' | 'medium' | 'wide';
 export type ReaderContentType = 'text' | 'images';
@@ -44,6 +46,16 @@ export interface ImagePage {
 	digest?: string;
 	/** Makes the picture when it is wanted, such as a page of a PDF; `url` is only its name then. */
 	draw?: (signal: AbortSignal) => Promise<string>;
+}
+
+/** Who wrote a post, when and where. Its pictures are in `images` of the selection. */
+export interface ReaderPost {
+	author: string;
+	at: number;
+	roomId: string;
+	room: string;
+	messageId: string;
+	pictures: { name: string; url: string; shown: string; alt: string; width?: number; height?: number }[];
 }
 
 export interface ReaderDocumentSelection {
@@ -63,6 +75,8 @@ export interface ReaderDocumentSelection {
 	sourceDocKey?: string;
 	/** false: opened from content kept on the device; media from other hosts render as links. */
 	remoteMedia?: boolean;
+	/** A message, shown as a post (posts/postHtml.ts). */
+	post?: ReaderPost;
 }
 
 export interface ReaderStableDocumentInput {
@@ -83,6 +97,8 @@ export interface ReaderPreferences {
 	contentType: ReaderContentType;
 	imageFit: ImageFitMode;
 	readingDirection: ReadingDirection;
+	postTheme: ReaderPostTheme;
+	postFont: ReaderFontFamily;
 }
 
 function makeReaderId(): string {
@@ -117,6 +133,11 @@ function normalizeTheme(value: string | undefined): ReaderTheme {
 	return value === 'paper' || value === 'sepia' || value === 'night' ? value : 'auto';
 }
 
+/** Somebody who had picked a page colour before posts had their own keeps it for them too. */
+function normalizePostTheme(value: string | undefined): ReaderPostTheme {
+	return value === 'paper' || value === 'sepia' || value === 'night' ? value : 'wabi';
+}
+
 function normalizeFontFamily(value: string | undefined): ReaderFontFamily {
 	return value === 'sans' ? 'sans' : 'serif';
 }
@@ -149,7 +170,9 @@ function normalizePreferences(input: Partial<ReaderPreferences> | null | undefin
 		contentWidth: normalizeContentWidth(input?.contentWidth),
 		contentType: normalizeContentType(input?.contentType),
 		imageFit: normalizeImageFit(input?.imageFit),
-		readingDirection: normalizeReadingDirection(input?.readingDirection)
+		readingDirection: normalizeReadingDirection(input?.readingDirection),
+		postTheme: normalizePostTheme(input?.postTheme ?? input?.theme),
+		postFont: input?.postFont === 'serif' ? 'serif' : 'sans'
 	};
 }
 
@@ -263,6 +286,25 @@ export function openReaderDocument(
 		...(options.remoteMedia === false ? { remoteMedia: false } : {})
 	};
 	openReaderSelection(entry);
+}
+
+export function openReaderPost(input: { title: string; keyTitle: string; content: string; messageId: string; remoteMedia: boolean; post: ReaderPost }): void {
+	const content = input.content.replace(/\r\n/g, '\n');
+	const docKey = computeDocumentKey(input.keyTitle, content, 'markdown');
+	openReaderSelection({
+		id: makeReaderId(),
+		docKey,
+		sourceDocKey: readerSourceDocumentKey('chat', input.messageId, docKey),
+		title: input.title,
+		content,
+		format: 'markdown',
+		updatedAt: Date.now(),
+		source: 'chat',
+		contentType: 'text',
+		images: input.post.pictures.map(({ url, alt, width, height }) => ({ url, alt, width, height })),
+		post: input.post,
+		...(input.remoteMedia ? {} : { remoteMedia: false })
+	});
 }
 
 export function openReaderStableDocument(input: ReaderStableDocumentInput): void {

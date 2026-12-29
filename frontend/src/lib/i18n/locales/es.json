@@ -7943,7 +7943,13 @@
     "book_too_large": "{name} es demasiado grande para el lector.",
     "book_opening": "Abriendo {name}…",
     "book_unreachable": "No se pudo cargar {name}. Inténtalo de nuevo.",
-    "open_in_reader": "Abrir {name} en el lector"
+    "open_in_reader": "Abrir {name} en el lector",
+    "back_to_message": "Volver al mensaje",
+    "like_wabi": "Como Wabi",
+    "work_on_post": "Editar, sugerir o comentar"
+  },
+  "announcement_post": {
+    "read_all": "Leer todo · {minutes} min"
   },
   "ucl": {
     "in_room": "En {name}",

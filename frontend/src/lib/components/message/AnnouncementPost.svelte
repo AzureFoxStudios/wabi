@@ -1,0 +1,118 @@
+<!--
+	A post in an announcement room (design contract §7.19): a large picture, the title, what it opens
+	with, and a way to the rest. It is an ordinary message; lib/posts/postParts.ts finds the parts.
+-->
+<script lang="ts">
+	import { _ } from '$lib/i18n';
+	import type { Message } from '$lib/socket';
+	import { parseMessage } from '$lib/markdown';
+	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
+	import { countEntries, groupEntries, placePictures, readPost, type PostBlock } from '$lib/posts/postParts';
+	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
+	import { createLongMessageExcerpt, getLongMessageStats, LONG_MESSAGE_READER_THRESHOLD } from './longMessagePreview';
+
+	let { message, text, pictures, room, onEnlarge, onPictureMenu, onWordsClick }: {
+		message: Message;
+		text: string;
+		pictures: readonly PostPicture[];
+		room: { id: string; label: string };
+		onEnlarge: (url: string, gallery?: string[]) => void;
+		onPictureMenu: (event: MouseEvent, message: Message) => void;
+		/** Mentions, rooms and links in the words. */
+		onWordsClick: (event: MouseEvent) => void;
+	} = $props();
+
+	/** Lines without a picture shown here; the Reader has them all. */
+	const ROWS = 6;
+
+	const post = $derived(readPost(text));
+	const placed = $derived(placePictures(post, pictures));
+	const lengthOf = (block: PostBlock) => (block.kind === 'text' ? block.text.length : block.entries.reduce((sum, entry) => sum + entry.text.length, 0));
+	const tooLong = $derived(post.lead.reduce((sum, block) => sum + lengthOf(block), 0) > LONG_MESSAGE_READER_THRESHOLD);
+	const words = $derived(post.lead.flatMap((block) => (block.kind === 'text' ? [tooLong ? createLongMessageExcerpt(block.text) : block.text] : [])).slice(0, tooLong ? 1 : undefined));
+	const opening = $derived(post.lead.flatMap((block) => (block.kind === 'entries' ? block.entries : [])));
+	const later = $derived(post.sections.flatMap((section) => section.blocks.flatMap((block) => (block.kind === 'entries' ? block.entries : []))));
+	const tiles = $derived([...opening, ...later].filter((entry) => placed.of.has(entry)));
+	const plainLines = $derived(opening.filter((entry) => !placed.of.has(entry)));
+	const rows = $derived(groupEntries(plainLines.slice(0, ROWS)));
+	const more = $derived(post.sections.length > 0 || tooLong || plainLines.length > ROWS);
+	const parts = $derived(post.sections.map((section) => ({ title: section.title, count: countEntries(section) })));
+	const minutes = $derived(getLongMessageStats(text).readMinutes);
+
+	const html = (markdown: string) => parseMessage(markdown, message.entities || []);
+	const enlarge = (picture: PostPicture) => onEnlarge(picture.url, pictures.length > 1 ? pictures.map((one) => one.url) : undefined);
+	const menu = (event: MouseEvent) => { if (pictures.length === 1) onPictureMenu(event, message); };
+</script>
+
+{#snippet key(picture: PostPicture, name: 'cover' | 'tile', alt: string)}
+	<button type="button" class={name} title={$_('messages.media.click_enlarge')} onclick={() => enlarge(picture)} oncontextmenu={menu}>
+		<img src={picture.shown} {alt} loading="lazy" decoding="async" use:loadWhenNear use:holdPhotoSpace={{ url: name === 'cover' ? withPhotoSize(picture.url, picture) : '', box: 'cover' }} />
+	</button>
+{/snippet}
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (clicks come from the links and mentions inside, which take keys themselves) -->
+<article class="post" onclick={onWordsClick}>
+	{#if placed.cover}{@render key(placed.cover, 'cover', placed.cover.alt)}{/if}
+	{#if post.title}<h3>{post.title}</h3>{/if}
+	{#each words as part, index (index)}<div class="markdown-content" class:under={index === 0 && post.title}>{@html html(part)}</div>{/each}
+	{#if tiles.length}
+		<ul class="tiles">
+			{#each tiles as entry (entry)}
+				{@const picture = placed.of.get(entry)}
+				<li>
+					{#if picture}{@render key(picture, 'tile', entry.label)}{/if}
+					<strong>{entry.label}</strong>
+					<div class="markdown-content">{@html html(entry.text)}</div>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+	{#if rows.length}
+		<dl>
+			{#each rows as row, index (index)}
+				<div><dt>{row.label}</dt><dd>{#each row.entries as entry (entry)}<div class="markdown-content">{@html html(entry.text)}</div>{/each}</dd></div>
+			{/each}
+		</dl>
+	{/if}
+	{#if placed.rest.length}
+		<div class="strip">{#each placed.rest as picture (picture)}{@render key(picture, 'tile', picture.alt)}{/each}</div>
+	{/if}
+	{#if parts.length}
+		<p class="parts">{#each parts as part, index (index)}<span>{part.title}{#if part.count > 1}{' '}<b>{part.count}</b>{/if}</span>{/each}</p>
+	{/if}
+	{#if more}
+		<button type="button" class="w-btn w-btn--sm" onclick={() => openPostInReader(message, text, room, { pictures })}>
+			{$_('announcement_post.read_all', { values: { minutes } })}
+		</button>
+	{/if}
+</article>
+
+<style>
+	.post { container: post / inline-size; margin-block: 6px 14px; }
+	h3 { margin: 0; color: var(--w-text); font: var(--w-t-title); letter-spacing: 0.005em; text-wrap: balance; overflow-wrap: anywhere; }
+	.under { margin-top: 2px; color: var(--w-mute); }
+	.post > :global(* + *) { margin-top: 14px; }
+	.post > :global(h3 + .under) { margin-top: 4px; }
+	.cover, .tile { display: block; padding: 0; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); overflow: hidden; cursor: pointer; }
+	:is(.cover, .tile):hover { border-color: var(--w-line-strong); }
+	:is(.cover, .tile):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.cover { max-width: 100%; }
+	/* Never cropped: a tall one is as high as a short screen, not as wide as the column. */
+	.cover img { display: block; width: auto; max-width: 100%; height: auto; max-height: 520px; }
+	.tile { width: 100%; }
+	.tile img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; }
+	.tiles, .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px 12px; padding: 0; list-style: none; }
+	.tiles strong { display: block; margin-top: 8px; color: var(--w-text); font: var(--w-t-label); }
+	.tiles .markdown-content { color: var(--w-mute); font: var(--w-t-small); }
+	dl { margin-bottom: 0; border-bottom: var(--w-bw) solid var(--w-line); }
+	dl > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 2px 16px; padding: 8px 0; border-top: var(--w-bw) solid var(--w-line); }
+	dt { color: var(--w-text); font: var(--w-t-label); line-height: calc(24px * var(--w-fs)); overflow-wrap: anywhere; }
+	dd { margin: 0; }
+	dd > div + div { margin-top: 6px; }
+	.parts { margin-bottom: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--w-mute); font: var(--w-t-small); }
+	.parts b { color: var(--w-text); font-weight: 500; font-variant-numeric: tabular-nums; }
+	@container post (max-width: 440px) {
+		.tiles, .strip { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+		dl > div { grid-template-columns: minmax(0, 1fr); }
+	}
+</style>

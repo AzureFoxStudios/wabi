@@ -33,6 +33,15 @@ test('a photo has a height before it loads, and exactly its own the next time', 
 	expect(photoBox('/uploads/b.jpg').known).toBe(false);
 });
 
+test('the cover of a post may take the whole column', () => {
+	const cover = image('/uploads/cover.png');
+	holdPhotoSpace(cover as unknown as HTMLImageElement, { url: '/uploads/cover.png', box: 'cover' });
+	expect(cover.shown.get('aspect-ratio')).toBe('960 / 540');
+	expect(cover.shown.get('width')).toBe('min(100%, 960px, calc(520px * 1.7778))');
+	cover.fire('load', 400, 800);
+	expect(photoBox('/uploads/cover.png', 'cover').width).toBe('min(100%, 400px, calc(520px * 0.5))');
+});
+
 test('the empty picture of a link on its way is not taken for the photo', () => {
 	const img = image(waitingUrl('https://wabi.test/uploads/c.jpg'));
 	hold(img, '/uploads/c.jpg');

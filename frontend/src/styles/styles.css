@@ -66,6 +66,7 @@
 @import './components/wiki.css';
 @import './components/model-viewer-3d.css';
 @import './components/reader-tab.css';
+@import './components/reader-post.css';
 @import './components/task-panel.css';
 @import './components/todo-list.css';
 @import './components/user-popout.css';

@@ -1,0 +1,67 @@
+/* A post out of a chat, in the Reader. lib/posts/postHtml.ts writes the markup, ReaderTabImpl.svelte the
+   frame around it. It starts in the colours and faces of the theme ("Like Wabi"); the Reader's own
+   Paper, Sepia and Night stay a press away. */
+.reader-shell.reader-redesign[data-reader-theme='wabi'] {
+	--reader-paper: var(--w-bg);
+	--reader-ink: var(--w-text);
+	--reader-muted: var(--w-mute);
+	--reader-rule: var(--w-line);
+	--reader-link: var(--w-accent);
+}
+.reader-post[data-reader-theme='wabi'] .reader-paper { border-color: transparent; color-scheme: inherit; }
+
+/* The room the post is in, where a document has its file name. */
+.reader-toolbar .reader-room { min-width: 0; flex-shrink: 1; margin: 0; overflow: hidden; color: var(--reader-chrome-text); }
+.reader-toolbar .reader-room span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.reader-post .reader-paper { display: grid; grid-template-columns: minmax(0, var(--reader-measure, 66ch)); justify-content: center; max-width: none; padding-top: 24px; }
+.reader-post .reader-paged .reader-paper { display: block; }
+.reader-post .reader-prose { width: 100%; }
+.reader-post .reader-document-header { margin-bottom: 1.4em; padding: 0; border: 0; }
+.reader-post .reader-prose :where(h1, h2, h3) { letter-spacing: 0.005em; text-wrap: balance; }
+.reader-post .reader-prose h2 { font-size: 1.5em; margin: 1.6em 0 0.5em; }
+.reader-post .reader-prose :is(h2, h3)[data-count]::after { content: attr(data-count); margin-inline-start: 0.5em; color: var(--reader-muted); font: 400 0.55em/1 var(--w-mono); letter-spacing: 0; }
+.reader-post[data-reader-theme='wabi'] .reader-prose :is(h1, h2, h3) { font-family: var(--w-serif); }
+.reader-post .reader-document-header h1 { margin-bottom: 0; }
+.reader-post .reader-document-meta { margin-top: 12px; }
+.reader-post .post-author { color: var(--reader-ink); font-weight: 700; }
+
+/* Pictures: a press opens them large. */
+.post-picture { display: block; width: 100%; padding: 0; border: var(--w-bw) solid var(--reader-rule); border-radius: var(--radius-md); background: transparent; overflow: hidden; }
+.post-picture:hover { border-color: var(--reader-muted); }
+.reader-post .reader-prose .post-picture img { width: 100%; margin: 0; border-radius: 0; }
+.post-cover { margin-bottom: 22px; }
+.post-cover .post-picture { width: fit-content; max-width: 100%; }
+.reader-post .reader-prose .post-cover img { width: auto; max-height: 70cqh; }
+.post-story { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: center; margin: 0 0 18px; break-inside: avoid; }
+.reader-post .reader-prose .post-story img, .reader-post .reader-prose .post-strip img { aspect-ratio: 4 / 3; object-fit: cover; object-position: top; }
+.reader-post .reader-prose .post-story__label { margin: 0 0 0.2em; font-size: 1.05em; }
+.post-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 1.6em; }
+
+/* "Chat: …" lines: the label in its own column, a rule between them. */
+.reader-prose .post-rows { margin: 0 0 1.2em; }
+.post-rows > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 0 18px; padding: 0.7em 0; border-top: var(--w-bw) solid var(--reader-rule); break-inside: avoid; }
+.post-rows dt { color: var(--reader-ink); font-weight: 700; overflow-wrap: break-word; }
+.post-rows dd { min-width: 0; margin: 0; }
+.reader-prose :is(.post-rows dd, .post-story) > :last-child, .reader-prose .post-story p:last-child { margin-bottom: 0; }
+.reader-prose .post-rows dd > * { margin-bottom: 0.55em; }
+
+/* The sections beside the text, when there is room. */
+.post-margin { display: none; }
+@container reader (min-width: 900px) {
+	.reader-post .reader-paper:has(> .post-margin) { grid-template-columns: minmax(0, var(--reader-measure, 66ch)) 160px; column-gap: 40px; }
+	.post-margin { position: sticky; top: 0; display: block; align-self: start; padding-top: 2px; }
+}
+.post-margin button { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 0 6px 12px; border: 0; border-inline-start: 2px solid var(--reader-rule); background: none; color: var(--reader-muted); font: var(--w-t-label); text-align: start; overflow-wrap: anywhere; }
+.post-margin button:hover { color: var(--reader-ink); }
+.post-margin button.active { border-color: var(--reader-link); color: var(--reader-ink); }
+.post-margin span { font-family: var(--w-mono); font-variant-numeric: tabular-nums; }
+.reader-outline-item small { margin-inline-start: auto; color: var(--w-faint); font: var(--w-t-small); }
+
+@container reader (max-width: 599px) {
+	.reader-post .reader-paper { padding-top: 16px; }
+	.post-story { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+	.reader-post .reader-prose .post-story img { aspect-ratio: 16 / 10; }
+	.post-rows > div { grid-template-columns: minmax(0, 1fr); }
+	.post-rows dt { margin-bottom: 0.1em; }
+}

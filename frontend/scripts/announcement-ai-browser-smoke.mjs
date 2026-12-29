@@ -157,8 +157,8 @@ try {
 	const message = memberPage.locator('.message', { hasText: 'The new shed is up.' }).first();
 	const seen = async (where) => {
 		await message.waitFor();
-		await memberPage.waitForFunction(() => [...document.querySelectorAll('.message .files-gallery img')].filter((image) => image.complete && image.naturalWidth > 0).length === 2);
-		assert.deepEqual(await message.locator('.files-gallery img').evaluateAll((all) => all.map((image) => image.alt)), ['shed-front.png', 'shed-shelves.png'], where);
+		await memberPage.waitForFunction(() => [...document.querySelectorAll('.message article.post img')].filter((image) => image.complete && image.naturalWidth > 0).length === 2);
+		assert.deepEqual(await message.locator('article.post img').evaluateAll((all) => all.map((image) => [image.closest('button').classList[0], image.alt])), [['cover', 'shed front'], ['tile', 'shed shelves']], where);
 		assert.match(await message.locator('.w-role').first().innerText(), /^bot$/i, `${where}: not marked`);
 		assert.equal(await message.locator('.ai-whose bdi').innerText(), 'server AI', where); // the words the settings promise
 		await noSideways(memberPage, where);
@@ -175,6 +175,73 @@ try {
 	await memberPage.waitForTimeout(800); // the start screen fades out
 	await memberPage.screenshot({ path: `${shots}/5-member-phone.png` });
 	ok('a member sees the post at once, marked as an AI, with both pictures: wide, after a reload and on a phone');
+
+	// ---- A longer post: a card in the channel, the whole of it in the Reader ----------------------
+	const update = ['# Six new themes', '33 changes', '- **Profile pages**: Up to 12 blocks, any theme.\n- **Uploads get color**: Five animations.',
+		'## New', '- **Chat**: Tables. Paste cells and they become one.\n- **Chat**: `/mute` and more. <img src=x onerror="window.postXss = 1">\n- **Forum**: Labels on threads.\n' + Array.from({ length: 12 }, (_, i) => `- **Room ${i + 1}**: Something that changed in this room, in a line or two of plain words.`).join('\n'),
+		'## Fixed', '- **Connection**: It reconnects by itself.\n- **Gallery**: The list stays where it was.'].join('\n\n');
+	const updatePictures = [];
+	for (const [name, words, color, width, height] of [['cover.png', 'Six themes', '#3a2b52', 1600, 1000], ['profile-pages.png', 'Profile', '#7a4a2b', 1000, 750], ['uploads-get-color.png', 'Uploads', '#2f6f5e', 1000, 750]]) updatePictures.push(await upload(claude, news, name, await picture(words, color, width, height)));
+	await resizeWindow(memberPage, wide);
+	const said = await claude.tool('post_in_chat', { roomId: news, text: update, pictures: updatePictures });
+	assert(said.messageId, JSON.stringify(said));
+	const card = memberPage.locator('article.post', { hasText: 'Six new themes' });
+	await card.waitFor();
+	assert.equal(await card.locator('h3').innerText(), 'Six new themes');
+	assert.deepEqual(await card.locator('.tiles strong').allInnerTexts(), ['Profile pages', 'Uploads get color']);
+	assert.deepEqual((await card.locator('.parts span').allInnerTexts()).map((words) => words.replace(/\s+/g, ' ')), ['New 15', 'Fixed 2']);
+	const loaded = (within) => memberPage.waitForFunction((within) => [...document.querySelectorAll(`${within} img`)].filter((image) => image.complete && image.naturalWidth > 0).length === 3, within);
+	await card.scrollIntoViewIfNeeded();
+	await card.getByRole('button', { name: /Read it all/ }).scrollIntoViewIfNeeded();
+	await memberPage.evaluate(() => { for (const image of document.querySelectorAll('article.post img')) image.loading = 'eager'; });
+	await memberPage.waitForTimeout(500);
+	await memberPage.screenshot({ path: `${shots}/5a-card-wide.png` });
+	await card.getByRole('button', { name: /Read it all/ }).click();
+
+	const reader = memberPage.locator('.reader-post');
+	await reader.locator('h1', { hasText: 'Six new themes' }).waitFor();
+	await loaded('.reader-post');
+	assert.match(await reader.locator('.reader-document-meta').innerText(), /^claude/);
+	assert.equal(await memberPage.locator('.reader-document-bar').count(), 0, 'the bar for editing waits behind the pencil');
+	assert.deepEqual(await reader.locator('h2').evaluateAll((all) => all.map((one) => [one.textContent, one.dataset.count])), [['New', '15'], ['Fixed', '2']]);
+	assert.equal(await reader.locator('.post-rows dt', { hasText: /^Chat$/ }).count(), 1);
+	assert.equal(await reader.locator('.post-rows code').first().innerText(), '/mute');
+	assert.equal(await memberPage.evaluate(() => window.postXss), undefined);
+	const color = (selector) => memberPage.evaluate((selector) => getComputedStyle(document.querySelector(selector)).color, selector);
+	assert.equal(await reader.getAttribute('data-reader-theme'), 'wabi');
+	assert.equal(await color('.reader-post h1'), await memberPage.evaluate(() => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--w-text)'; const { color } = getComputedStyle(probe); probe.remove(); return color; }), 'the page has the theme\'s own ink');
+	await noSideways(memberPage, 'the Reader');
+	await memberPage.screenshot({ path: `${shots}/5b-reader-wide.png` });
+	await reader.locator('.post-story button').first().click();
+	await memberPage.locator('.reader-lightbox[open] img[src*="profile"], .reader-lightbox[open] img[alt="profile pages"]').waitFor();
+	await memberPage.keyboard.press('Escape');
+	await memberPage.locator('.reader-lightbox[open]').waitFor({ state: 'detached' });
+	await reader.getByRole('button', { name: 'Cycle reader theme' }).click();
+	assert.equal(await reader.getAttribute('data-reader-theme'), 'paper');
+	for (let more = 0; more < 3; more++) await reader.getByRole('button', { name: 'Cycle reader theme' }).click();
+	assert.equal(await reader.getAttribute('data-reader-theme'), 'wabi');
+	await memberPage.setViewportSize({ width: 1900, height: 1000 });
+	const margin = reader.locator('.post-margin');
+	await margin.waitFor();
+	assert.deepEqual((await margin.locator('button').allInnerTexts()).map((words) => words.replace(/\s+/g, ' ')), ['New 15', 'Fixed 2']);
+	await margin.getByRole('button', { name: /Fixed/ }).click();
+	await memberPage.waitForTimeout(500);
+	assert(await margin.isVisible() && await reader.locator('h2', { hasText: 'Fixed' }).isVisible(), 'the sections stay beside the text');
+	await memberPage.screenshot({ path: `${shots}/5c-reader-sections.png` });
+	await reader.getByRole('button', { name: 'Edit, suggest or comment' }).click();
+	await memberPage.locator('.reader-document-bar').getByRole('button', { name: 'Edit', exact: true }).waitFor();
+	await resizeWindow(memberPage, phone);
+	await reader.locator('.reader-viewport').evaluate((view) => view.scrollTo(0, 0));
+	await memberPage.waitForTimeout(500);
+	assert.equal(await margin.isVisible(), false);
+	await noSideways(memberPage, 'the Reader on a phone');
+	await memberPage.screenshot({ path: `${shots}/5d-reader-phone.png` });
+	await reader.getByRole('button', { name: '#garden-news' }).click();
+	await card.waitFor();
+	await noSideways(memberPage, 'the card on a phone');
+	await memberPage.waitForTimeout(700);
+	await memberPage.screenshot({ path: `${shots}/5e-card-phone.png` });
+	ok('a longer post is a card with its pictures; the Reader shows all of it in the colours of the theme and leads back');
 
 	// ---- Only there, and nothing besides posting --------------------------------------------------
 	for (const [name, id] of Object.entries(room).filter(([name]) => name !== 'garden-news')) assert((await claude.tool('post_in_chat', { roomId: id, text })).refused, `it posted in ${name}`);

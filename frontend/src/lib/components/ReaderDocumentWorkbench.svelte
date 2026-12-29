@@ -50,6 +50,8 @@
 	let activeSuggestionId: string | null = null;
 	let commentDraft = '';
 	let documentsOpen = false;
+	/** A post is for reading first: the pencil brings the bar. A draft of it on this device shows the bar by itself. */
+	let toolsOpen = false;
 	let remoteNotice = '';
 	let online = typeof navigator === 'undefined' ? true : navigator.onLine;
 	let lastSelectionIdentity = '';
@@ -63,6 +65,7 @@
 	$: openSuggestionCount = activeDocument?.suggestions.filter((suggestion) => suggestion.status === 'open').length || 0;
 	$: unresolvedCommentCount = activeDocument?.comments.filter((comment) => !comment.resolved).length || 0;
 	$: canWork = Boolean(selection && selection.contentType !== 'images');
+	$: showBar = !selection?.post || toolsOpen || Boolean(activeDocument);
 	$: sourceNote = parseReaderNoteSource(selection?.sourceDocKey || activeDocument?.sourceDocKey);
 	$: canReturnToNote = sourceNote && sourceNote.scopeId === $notebookOwner.owner?.scopeId;
 	$: selectionIdentity = selection
@@ -75,6 +78,7 @@
 		activeSuggestionId = null;
 		commentDraft = '';
 		documentsOpen = false;
+		toolsOpen = false;
 		remoteNotice = '';
 		showingLocalDraft = selection?.source === 'document';
 		activeDocumentId = selection?.documentId || null;
@@ -318,6 +322,7 @@
 </script>
 
 <div class="reader-workbench" class:has-selection={Boolean(selection)}>
+	{#if showBar}
 	<div class="reader-document-bar" class:reader-document-bar--home={!selection}>
 		<div class="reader-document-identity">
 			{#if activeDocument}
@@ -389,6 +394,7 @@
 			</div>
 		</div>
 	</div>
+	{/if}
 	{#if $readerStorageError}
 		<div class="reader-storage-notice" role="alert"><span>{$readerStorageError}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => retryReaderDocumentStorage()}>{$_('reader_doc.retry_storage')}</button><button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={downloadRecovery}>{$_('reader_doc.download_recovery')}</button></div>
 	{/if}
@@ -457,7 +463,7 @@
 		{/if}
 
 		<div class="reader-workbench-reader">
-			<ReaderTabImpl />
+			<ReaderTabImpl onedit={showBar ? undefined : () => (toolsOpen = true)} />
 		</div>
 
 		{#if mode === 'comment' && activeDocument}

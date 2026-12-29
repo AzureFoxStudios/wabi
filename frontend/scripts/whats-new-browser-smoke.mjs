@@ -54,6 +54,25 @@ try {
 	assert.ok(await news.locator('.changes').count() > 1, 'the updates before the newest are there too');
 	assert.equal(await news.getByText('For hosts').count(), 0, 'a member does not get the part for hosts');
 	await app.picture(page, 'whats-new-settings');
+	// An update with headlines: they stand on top with their pictures, the rest is folded.
+	await news.getByRole('button', { name: /December 27, 2026/ }).click();
+	const update = news.locator('.changes').last();
+	await update.locator('.headlines h4', { hasText: 'Six new themes' }).waitFor();
+	await update.locator('.headlines').scrollIntoViewIfNeeded();
+	for (const image of await update.locator('.headlines img').all()) {
+		await image.scrollIntoViewIfNeeded();
+		await image.evaluate((node) => node.decode());
+	}
+	assert.equal(await update.locator('.headlines img').count(), 3);
+	assert.equal(await update.getByText('The old monitor (CRT) works again').isVisible(), false);
+	await update.locator('summary', { hasText: 'Fixed' }).click();
+	await update.getByText('The old monitor (CRT) works again').waitFor();
+	await app.picture(page, 'whats-new-headlines');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await update.locator('.headlines h4', { hasText: 'Profile pages' }).scrollIntoViewIfNeeded();
+	assert.equal(await update.evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'the headlines fit a phone');
+	await app.picture(page, 'whats-new-headlines-phone');
+	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Settings', exact: true }).waitFor();
 	ok('a dot leads to the notes of this build, once');

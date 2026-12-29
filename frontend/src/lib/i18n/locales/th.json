@@ -7943,7 +7943,13 @@
     "book_too_large": "{name} ใหญ่เกินไปสำหรับตัวอ่าน",
     "book_opening": "กำลังเปิด {name}…",
     "book_unreachable": "โหลด {name} ไม่ได้ โปรดลองอีกครั้ง",
-    "open_in_reader": "เปิด {name} ในตัวอ่าน"
+    "open_in_reader": "เปิด {name} ในตัวอ่าน",
+    "back_to_message": "กลับไปที่ข้อความ",
+    "like_wabi": "เหมือน Wabi",
+    "work_on_post": "แก้ไข เสนอ หรือแสดงความคิดเห็น"
+  },
+  "announcement_post": {
+    "read_all": "อ่านทั้งหมด · {minutes} นาที"
   },
   "ucl": {
     "in_room": "ใน {name}",

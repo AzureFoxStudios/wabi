@@ -13,6 +13,8 @@
 	import MessageFileContent from './MessageFileContent.svelte';
 	import MessageLinkEmbeds from './MessageLinkEmbeds.svelte';
 	import LongMessagePreview from './LongMessagePreview.svelte';
+	import AnnouncementPost from './AnnouncementPost.svelte';
+	import { postPictures, postWords } from '$lib/posts/openPost';
 	import { shouldPromoteLongMessage } from './longMessagePreview';
 	import {
 		formatDirectionsExpiry,
@@ -144,6 +146,12 @@
 	$: chatCitations = messageText.includes('^c/') ? parseCodeReferences(messageText, channels, currentChannel ?? '') : [];
 	$: isLongReaderMessage = shouldPromoteLongMessage(message.type, messageText);
 	$: longMessageContextLabel = currentChannelRecord?.name ? `#${currentChannelRecord.name}` : $_('places.chat');
+
+	// An announcement room shows a post with pictures, or a long one, as a card (§7.19). What is under a
+	// spoiler, kept on the device or translated stays an ordinary message, and so does any other file.
+	$: announced = (currentChannelRecord?.type as string | undefined) === 'announcement' && !effectiveSpoiler && !contentOnDevice && !showTranslation && !opening && !message.e2eeUnreadable && !albumAnnouncement;
+	$: announcedPictures = announced && (message.type === 'file' || isLongReaderMessage) ? postPictures(message) : null;
+	$: isAnnouncementPost = announcedPictures !== null && (announcedPictures.length > 0 || isLongReaderMessage);
 
 	// Long bodies (§7.18): a message taller than 22rem is clamped behind a quiet "Show more" on the
 	// wrapper, so the text itself is never a scroll container.
@@ -379,6 +387,16 @@
 		</div>
 			{/if}
 		</div>
+	{:else if isAnnouncementPost && announcedPictures}
+		<AnnouncementPost
+			{message}
+			text={postWords(message, messageText ?? '')}
+			pictures={announcedPictures}
+			room={{ id: currentChannel, label: longMessageContextLabel }}
+			onEnlarge={onEnlargeImage}
+			onPictureMenu={onImageContextMenu}
+			onWordsClick={onHandleMarkdownContentClick}
+		/>
 	{:else if message.type === 'file'}
 		{#if remoteAttachments.length > 0}
 			<!-- Kept content: an attachment on another host loads only after the member's click. -->
@@ -448,7 +466,7 @@
 		<LongMessagePreview
 			{message}
 			text={messageText}
-			contextLabel={longMessageContextLabel}
+			room={{ id: currentChannel, label: longMessageContextLabel }}
 			spoiler={effectiveSpoiler}
 			keepOnDevice={contentOnDevice}
 		/>

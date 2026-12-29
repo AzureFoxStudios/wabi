@@ -30,6 +30,7 @@ Only what whoever runs a server has to do or know: before updating, before going
 | `area` | Where in Wabi, in one or two words |
 | `pr` | Optional: `464` or `464, 473` |
 | `picture`, `picture-text` | Optional: a webp, png or jpg in the same folder, 400 KB at most, and what it shows |
+| `headline` | Optional, for up to four notes of an update: a few words, 40 characters at most. The note goes on top, large and with its picture. The text goes on from the headline and does not say it again |
 | `## Hosts` | Optional. Owners and admins see it in the app, and it is in the GitHub text. The room does not get it |
 
 **The words.** Say what somebody can do now, or what stopped being broken. Name the thing. One to three short sentences, no file names, no "improved" without what. Limits and privacy facts have to be true. A change only hosts notice has nothing above `## Hosts`.
@@ -41,10 +42,14 @@ Only what whoever runs a server has to do or know: before updating, before going
 Before the release build:
 
 ```bash
-node scripts/changes.mjs live 2026-12-28     # changes/next/ becomes changes/2026-12-28/
+node scripts/changes.mjs live 2026-12-28 --title "Six new themes"     # changes/next/ becomes changes/2026-12-28/
 git add -A changes && git commit
 ```
 
-A second update on one day is `2026-12-28-2`. `release.json` in the folder holds the commit the notes stop at. After the update, `node scripts/changes.mjs print --for room` prints the post and names its pictures. A person agrees before it is posted.
+A second update on one day is `2026-12-28-2`. `release.json` in the folder holds the commit the notes stop at, and the title. The title is optional; without one the post is called "What's new" and the date.
+
+Pick the headlines now, when it is clear what stands out, and give each a picture. A picture for the whole update is `cover.webp` (or png, jpg) in the folder.
+
+After the update, `node scripts/changes.mjs print --for room` prints the post and names its pictures. An announcement channel shows it as a card, and **Read it all** opens the rest in the Reader. Attach the pictures in the printed order and under the printed names: the card puts a picture at the line it is named after. A person agrees before it is posted.
 
 Notes start on 27 December 2026. Older changes are in the Git history.

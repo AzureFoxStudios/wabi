@@ -24,7 +24,8 @@ try {
         'src/lib/readerWorkspace.ts','src/lib/readerDocuments.ts','src/lib/readerDocumentScope.ts',
         'src/lib/readerLibrary.ts','src/lib/readerCode.ts','src/lib/prism.ts', 'src/lib/prismGrammars.ts','src/lib/privacy/remoteMedia.ts',
         'src/lib/workspaces/bridge.ts',
-        'src/styles/components/reader-tab.css',
+        'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
+		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts',
         // The Reader says its words through the catalog, so the fixture carries the real i18n module.
         'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
     ]) {
@@ -36,6 +37,7 @@ try {
     await writeFile(path.join(fixture,'tabQueue.js'),`import {writable} from 'svelte/store';const addonTabs=writable([]);export const mobileTabQueue={addonTabs,registerAddonTab(tab){addonTabs.update(tabs=>[...tabs,tab]);},openAddonTab(id){window.readerOpenedTab=id;}};`);
     await writeFile(path.join(fixture,'channelStore.js'),`import {writable} from 'svelte/store';export const currentChannel=writable('general');export const channels=writable([]);`);
     await writeFile(path.join(fixture,'loreWorkspace.js'),'export const openLoreSurface=()=>{};');
+    await writeFile(path.join(fixture,'messageLinks.js'),'export const openMessage=(room,message)=>{window.readerWentTo=[room,message];};');
     await writeFile(path.join(fixture,'serverUrl.js'),`import {writable,get} from 'svelte/store';export const activeServerUrl=writable('https://one.example');export const getServerUrl=()=>get(activeServerUrl);`);
     await writeFile(path.join(fixture,'presenceIdentity.js'),`import {writable} from 'svelte/store';export const currentUser=writable({dbUserId:7});`);
     await writeFile(path.join(fixture,'uploadLinkStore.js'),'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
@@ -52,9 +54,9 @@ try {
     await writeFile(path.join(fixture,'main.js'),`
         import {mount} from 'svelte';import {get} from 'svelte/store';
         import Reader from ${file('src/lib/components/ReaderTab.svelte')};
-        import ${file('src/styles/components/reader-tab.css')};
+        import ${file('src/styles/components/reader-tab.css')};import ${file('src/styles/components/reader-post.css')};
         import {initI18n} from ${file('src/lib/i18n/index.ts')};
-        import {openReaderDocument,readerSelection,updateReaderPreferences} from ${file('src/lib/readerWorkspace.ts')};
+        import {openReaderDocument,openReaderPost,readerSelection,updateReaderPreferences} from ${file('src/lib/readerWorkspace.ts')};
         import {readerDocuments,readerDocumentSaveState,readerDocumentConflicts,readerDocumentScope} from ${file('src/lib/readerDocuments.ts')};
         import {targets} from ${file('src/lib/workspaces/bridge.ts')};
         import {currentUser} from ${file('presenceIdentity.js')};import {activeServerUrl} from ${file('serverUrl.js')};import {setStoredTestDbUserId} from ${file('authSession.js')};
@@ -64,11 +66,12 @@ try {
         window.readerDocTest={
             state(){const selection=get(readerSelection),docs=Object.values(get(readerDocuments));const doc=selection?docs.find(candidate=>candidate.documentId===selection.documentId||candidate.sourceDocKey===selection.sourceDocKey)||null:null;
                 return {selection,doc,count:docs.length,docs,scope:get(readerDocumentScope),save:doc?get(readerDocumentSaveState)[doc.documentId]:null,conflict:doc?get(readerDocumentConflicts)[doc.documentId]||null:null,targets:get(targets)};},
+            openPost(content){openReaderPost({title:'Garden news',keyTitle:'Message from claude',content,messageId:'post-1',remoteMedia:true,post:{author:'claude',at:Date.UTC(2026,11,29),roomId:'news',room:'#garden-news',messageId:'post-1',pictures:[]}});},
             openSource,setUser(id){setStoredTestDbUserId(id);currentUser.set({dbUserId:id});},setServer(url){activeServerUrl.set(url);}
         };
     `);
     await writeFile(path.join(fixture,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#app{height:100%;width:100%;margin:0}body{background:#101221;font-family:system-ui}:root{--text-secondary:#d8dbea;--surface-base:#e7e1d2;--text-warning:#ffcc44;--font-sans:system-ui;--accent:#7774e7}</style></head><body><div id="app"></div><script type="module" src="/main.js"></script></body></html>');
-    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
+    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/messageLinks':'messageLinks.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
     server=await createServer({configFile:false,root:fixture,plugins:[svelte({configFile:false})],resolve:{dedupe:['svelte'],alias:[...Object.entries(overrides).map(([find,name])=>({find,replacement:path.join(fixture,name)})),{find:'$lib',replacement:path.join(fixture,'src/lib')}]},cacheDir:path.join(fixture,'.vite'),optimizeDeps:{entries:['main.js','src/**/*.{ts,svelte}'],rolldownOptions:{tsconfig:false}},server:{host:'127.0.0.1',port:0,fs:{allow:[frontend]}},logLevel:'warn'});
     await server.listen();const origin=server.resolvedUrls.local[0];
     browser=await chromium.launch({headless:false,executablePath:process.env.READER_CHROMIUM_PATH,args:['--no-sandbox']});
@@ -120,7 +123,15 @@ try {
     await contender.evaluate(()=>window.readerDocTest.openSource('race-message','Race notes','# Race\n\nOriginal race line.'));await contender.getByRole('button',{name:'Edit',exact:true}).click();await contender.getByLabel('Document content').waitFor();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByLabel('Document content').waitFor();
     await Promise.all([page.getByLabel('Document content').fill('# Race\n\nWriter A local edit.'),contender.getByLabel('Document content').fill('# Race\n\nWriter B local edit.')]);await page.waitForTimeout(550);
     const raceA=await page.evaluate(()=>window.readerDocTest.state()),raceB=await contender.evaluate(()=>window.readerDocTest.state());assert.deepEqual([raceA.save,raceB.save].sort(),['error','saved']);assert.match(raceA.doc.content,/Writer A local edit/);assert.match(raceB.doc.content,/Writer B local edit/);assert.ok((raceA.save==='error'?raceA:raceB).conflict>=1);
-    await contender.close();assert.deepEqual(pageErrors,[]);console.log('Reader local durability, source preservation, sharing handoff, account isolation and local CAS passed');
+    await contender.close();
+    // A post out of a chat is there to be read: the bar waits behind the pencil, and a draft of it brings the bar back.
+    await page.evaluate(()=>window.readerDocTest.openPost('# Garden news\n\nThe gate is open.\n\n## Fixed\n\n- **Gate**: Hung.'));
+    await page.locator('.reader-post h1',{hasText:'Garden news'}).waitFor();assert.equal(await page.locator('.reader-post h1').count(),1);assert.equal(await page.locator('.reader-document-bar').count(),0);
+    await page.getByRole('button',{name:'#garden-news'}).click();assert.deepEqual(await page.evaluate(()=>window.readerWentTo),['news','post-1']);
+    await page.getByRole('button',{name:'Edit, suggest or comment'}).click();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByLabel('Document content').fill('# Garden news\n\nThe gate is shut.');
+    await page.waitForFunction(()=>document.querySelector('.reader-document-body')?.textContent?.includes('The gate is shut.')&&window.readerDocTest.state().save==='saved');
+    assert.match((await page.evaluate(()=>window.readerDocTest.state())).doc.originalContent,/The gate is open/);
+    await page.evaluate(()=>window.readerDocTest.openPost('# Garden news\n\nThe gate is open.\n\n## Fixed\n\n- **Gate**: Hung.'));await page.waitForFunction(()=>document.querySelector('.reader-document-bar')?.textContent?.includes('Local draft'));assert.deepEqual(pageErrors,[]);console.log('Reader local durability, source preservation, sharing handoff, account isolation and local CAS passed');
 } finally {
     await browser?.close().catch(()=>{});await server?.close().catch(()=>{});await rm(fixture,{recursive:true,force:true}).catch(()=>{});
 }
