@@ -1,6 +1,6 @@
 import {
   distanceBetween, effectivelyVisible, finitePoint, frameDistance, sectionCoordinate, triangleEstimate,
-  VIEW_DIRECTIONS, type InspectorSnapshot, type ModelView, type SectionAxis
+  VIEW_DIRECTIONS, type Point3, type InspectorSnapshot, type ModelView, type SectionAxis
 } from './modelInspector';
 
 /** Three is injected by the EXISTING viewer; this module never fetches files, code, or credentials. */
@@ -14,6 +14,7 @@ export interface ModelInspectorOptions {
   canvas: HTMLCanvasElement;
   onChange: (snapshot: InspectorSnapshot) => void;
   onInspect: () => void;
+  onFrame?: (size: Point3) => void;
 }
 export interface ModelInspectorRuntime {
   select: (id: string | null) => void;
@@ -117,8 +118,6 @@ export function createModelInspectorRuntime(options: ModelInspectorOptions): Mod
     if (!box) return;
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const distance = frameDistance(size, camera.fov, camera.aspect);
-    if (distance === null) return;
     const direction = view ? new THREE.Vector3(VIEW_DIRECTIONS[view].x, VIEW_DIRECTIONS[view].y, VIEW_DIRECTIONS[view].z)
       : camera.position.clone().sub(controls.target);
     if (direction.lengthSq() < 1e-12) direction.set(1, 0.65, 1);
@@ -127,6 +126,9 @@ export function createModelInspectorRuntime(options: ModelInspectorOptions): Mod
     // OrbitControls caches the camera-up quaternion; keep Y-up stable and offset pole views slightly.
     if (Math.abs(direction.y) > 0.99999) direction.z = view === 'bottom' ? 0.00001 : -0.00001;
     direction.normalize();
+    const distance = frameDistance(size, camera.fov, camera.aspect, direction);
+    if (distance === null) return;
+    options.onFrame?.(size);
     const damping = controls.enableDamping;
     controls.enableDamping = false;
     controls.update();

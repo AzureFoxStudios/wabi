@@ -64,11 +64,33 @@ export function formatLength(value: number | null, source: ModelUnit, target: Mo
     : converted.toLocaleString('en-US', { maximumFractionDigits: 3 });
   return `${number} ${target === 'model' ? 'units' : target}`;
 }
-export function frameDistance(size: Point3, verticalFovDegrees: number, aspect: number): number | null {
+export function frameDistance(size: Point3, verticalFovDegrees: number, aspect: number, eye?: Point3): number | null {
   if (!finitePoint(size) || Math.min(size.x, size.y, size.z) < 0 || !Number.isFinite(aspect) || aspect <= 0 ||
       !Number.isFinite(verticalFovDegrees) || verticalFovDegrees <= 0 || verticalFovDegrees >= 180) return null;
   const radius = Math.max(Math.hypot(size.x, size.y, size.z) / 2, 1e-6);
   const vertical = verticalFovDegrees * Math.PI / 360;
+  // Fit the eight box corners in the camera basis. A bounding sphere wastes
+  // much of a tall phone viewport when viewing an upright character.
+  if (eye) {
+    const length = Math.hypot(eye.x, eye.y, eye.z);
+    if (!finitePoint(eye) || !length) return null;
+    const nx = eye.x / length, ny = eye.y / length, nz = eye.z / length;
+    const planar = Math.hypot(nx, nz);
+    const rx = planar ? nz / planar : 1, rz = planar ? -nx / planar : 0;
+    const slope = Math.tan(vertical) / 1.18;
+    let distance = radius * 1.2;
+    for (const x of [-size.x / 2, size.x / 2]) {
+      for (const y of [-size.y / 2, size.y / 2]) {
+        for (const z of [-size.z / 2, size.z / 2]) {
+          const depth = x * nx + y * ny + z * nz;
+          const right = x * rx + z * rz;
+          const up = y * planar + ny * (x * rz - z * rx);
+          distance = Math.max(distance, depth + Math.max(Math.abs(right) / aspect, Math.abs(up)) / slope);
+        }
+      }
+    }
+    return Number.isFinite(distance) ? distance : null;
+  }
   const horizontal = Math.atan(Math.tan(vertical) * aspect);
   const distance = radius / Math.sin(Math.min(vertical, horizontal)) * 1.15;
   return Number.isFinite(distance) ? distance : null;
