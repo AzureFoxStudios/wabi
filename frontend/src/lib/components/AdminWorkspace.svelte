@@ -2,6 +2,7 @@
 	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { dmRefusalKey } from '$lib/guestAccount';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
@@ -57,10 +58,9 @@
 	import RecoveryCodesPanel from './admin/RecoveryCodesPanel.svelte';
 	import BotLogPanel from './admin/BotLogPanel.svelte';
 	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
-	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
 	import AiLimitsPanel from './admin/AiLimitsPanel.svelte';
-	import ServerAiPanel from './admin/ServerAiPanel.svelte';
+	import AiTable from './admin/AiTable.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import MemberAiRequestsPanel from './admin/MemberAiRequestsPanel.svelte';
 	import MemberAiPlacementRow from './admin/MemberAiPlacementRow.svelte';
@@ -234,7 +234,7 @@
 	// Keep offline registered members visible. Online entries provide current presence.
 	const rosterUsers = $derived.by(() => {
 		const byId = new Map<string, User>();
-		for (const user of $serverMembers) byId.set(String(user.dbUserId ?? user.id), user);
+		for (const user of listedMembers($serverMembers)) byId.set(String(user.dbUserId ?? user.id), user);
 		for (const user of $users) byId.set(String(user.dbUserId ?? user.id), user);
 		return [...byId.values()];
 	});
@@ -952,15 +952,14 @@
 {:else if section === 'ai'}
 	{#if canManageRoles}
 		<BotKeysAfterHandover />
-		<AiLimitsPanel />
-		<ServerAiPanel />
-		<BotsPausedRow />
+		<AiTable />
 		<MemberAiRequestsPanel />
+		<BotsPausedRow />
+		<AiLimitsPanel />
 		<MemberAiPlacementRow />
 		<AiSpacesServerRow />
 		<AiTalkRow />
 		<BotSurfaceLimitsRow />
-		<BotRoomsPanel />
 		<BotLogPanel />
 	{/if}
 {:else if section === 'gates'}

@@ -41,8 +41,8 @@
     },
     {
       "package": "@sveltejs/kit",
-      "severity": "low",
-      "range": "*",
+      "severity": "high",
+      "range": "<=3.1.0",
       "fixAvailable": {
         "name": "@sveltejs/kit",
         "version": "3.1.1",
@@ -78,33 +78,6 @@
       },
       "via_ids": [
         "deepmerge"
-      ]
-    },
-    {
-      "package": "image-size",
-      "severity": "high",
-      "range": "0.6.3 - 2.0.2",
-      "fixAvailable": {
-        "name": "pptxgenjs",
-        "version": "4.0.0",
-        "isSemVerMajor": true
-      },
-      "via_ids": [
-        "image-size",
-        "image-size"
-      ]
-    },
-    {
-      "package": "pptxgenjs",
-      "severity": "high",
-      "range": ">=4.0.1-beta.0",
-      "fixAvailable": {
-        "name": "pptxgenjs",
-        "version": "4.0.0",
-        "isSemVerMajor": true
-      },
-      "via_ids": [
-        "image-size"
       ]
     },
     {

@@ -282,15 +282,6 @@ pub struct LoreFileLock {
     pub locked_at: Option<String>,
 }
 
-/// Diff between two revisions of a file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoreDiff {
-    pub path: String,
-    pub unified_diff: String,
-    pub lines_added: u32,
-    pub lines_removed: u32,
-}
-
 /// Operation mode for the Lore server connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoreMode {
@@ -2225,53 +2216,6 @@ impl LoreService {
         Ok(revisions)
     }
 
-    /// Get diff between current state and a revision.
-    pub async fn get_diff(
-        &self,
-        channel_id: i64,
-        repo_path: &str,
-    ) -> anyhow::Result<LoreDiff> {
-        let _io = self.io_gate.lock().await;
-        let repo = self
-            .get_repo(channel_id)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
-        sanitize_repo_path(repo_path)?;
-
-        // Mirror repos are read-only: the working tree IS the fetched upstream
-        // state, so there is never a local-vs-head diff. Report empty rather
-        // than refusing — diff is a read operation.
-        if repo.read_only() {
-            return Ok(LoreDiff {
-                path: repo_path.to_string(),
-                unified_diff: String::new(),
-                lines_added: 0,
-                lines_removed: 0,
-            });
-        }
-
-        let output = run_lore(
-            &self.config.lore_binary_path,
-            &repo.working_tree,
-            &["diff", repo_path],
-            self.config.mode
-        )
-        .await?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-
-        // Count additions/removals
-        let lines_added = stdout.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count() as u32;
-        let lines_removed = stdout.lines().filter(|l| l.starts_with('-') && !l.starts_with("---")).count() as u32;
-
-        Ok(LoreDiff {
-            path: repo_path.to_string(),
-            unified_diff: stdout,
-            lines_added,
-            lines_removed,
-        })
-    }
-
     // -- Branch operations --
 
     /// Create a branch using `lore branch create <name>`.
@@ -2743,29 +2687,15 @@ impl LoreService {
             return Ok(String::from_utf8_lossy(&output.stdout).to_string());
         }
 
-        // Lore diff: compare two revisions
-        // If from/to are revision hashes, use `lore diff <from> <to> <path>`
+        // Bare revisions would be taken for file names: no difference, and no error.
         let output = run_lore(
             &self.config.lore_binary_path,
             &repo.working_tree,
-            &["diff", from, to, repo_path],
+            &["diff", "--source", from, "--target", to, repo_path],
             self.config.mode
         )
-        .await;
-
-        // If that fails (e.g., from/to aren't valid revision args), fall back to current diff
-        match output {
-            Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).to_string()),
-            Err(_) => {
-                // Fall back to current working tree diff
-                drop(_io);
-                let diff_result = self.get_diff(channel_id, repo_path).await;
-                match diff_result {
-                    Ok(diff) => Ok(diff.unified_diff),
-                    Err(e) => Err(anyhow::anyhow!("Diff failed: {}", e)),
-                }
-            }
-        }
+        .await?;
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
     /// Health check — run `<lore_binary_path> --version` in every mode, and in
@@ -3932,6 +3862,21 @@ mod tests {
         assert!(service.commit_staged(42, "--help", 1).await.is_err());
         assert!(service.delete_file(42, "a.txt", "--help").await.is_err());
         assert!(!calls.exists(), "lore CLI must not run for a flag-shaped message");
+    }
+
+    /// Lore 0.8.6 takes bare revisions for file names and then answers nothing, so every text
+    /// change read as "no differences". A failure says so and never shows another difference.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_difference_names_both_revisions_and_a_failure_is_an_error() {
+        let data = tempfile::tempdir().unwrap();
+        let (service, calls) = stub_service(data.path(), "case \"$*\" in *gone*) exit 13 ;; *' diff '*) echo '+Beans.' ;; esac").await;
+        service.create_repo(42, 1, "r").await.unwrap();
+        std::fs::remove_file(&calls).ok();
+        assert_eq!(service.file_diff(42, "plan.md", "one", "two").await.unwrap(), "+Beans.\n");
+        assert!(service.file_diff(42, "plan.md", "gone", "two").await.is_err());
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(),
+            "--offline --local diff --source one --target two plan.md\n--offline --local diff --source gone --target two plan.md\n");
     }
 
     #[cfg(unix)]

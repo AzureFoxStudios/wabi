@@ -998,6 +998,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
     // task already runs, and until "/" exists every use of the handle panics.
     app_for_broadcast.set_socket_io(io);
     announce_room_changes(&app_for_broadcast);
+    announce_ai_changes(&app_for_broadcast);
 
     layer
 }

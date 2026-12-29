@@ -18,6 +18,7 @@
 	import { captureScope, openWorkspace, request, targets, presentationLink, WorkspaceError, OFFICE_TOOL_VIEW, type AudienceState, type AudienceSlide, type Scope } from './bridge';
 	import AudienceSlideView from './AudienceSlide.svelte';
 	import BaseModal from '$lib/components/BaseModal.svelte';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -56,7 +57,7 @@
 	const nextSlide = $derived(slides[selectedIndex + 1]);
 	const displayPointer = $derived(presenter && laser ? pointer : presentationState?.pointer);
 	const openQuestions = $derived(presentationState?.questions?.filter((question) => !question.resolved).length || 0);
-	const people = $derived($serverMembers.filter((user) => user.dbUserId && user.dbUserId !== $currentUser?.dbUserId));
+	const people = $derived(listedMembers($serverMembers).filter((user) => user.dbUserId && user.dbUserId !== $currentUser?.dbUserId));
 	/** The presenter always has the column; a viewer opens it for Questions. */
 	const column = $derived(presenter || columnOpen);
 	const tab = $derived(presenter ? columnTab : 'questions');

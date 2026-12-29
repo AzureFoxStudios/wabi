@@ -83,7 +83,7 @@ const headers = (place: Place) => ({ Authorization: `Bearer ${place.token}`, 'Co
 
 export async function loadOwnerAiRequests(place: Place): Promise<OwnerAiList> {
 	try {
-		const response = await (place.fetch ?? fetch)(`${place.server}/api/bot/member-ai/requests`, { headers: headers(place) });
+		const response = await (place.fetch ?? fetch)(`${place.server}/api/bot/member-ai/requests`, { headers: headers(place), signal: AbortSignal.timeout(30_000) });
 		const body = await response.json().catch(() => null);
 		if (response.ok) {
 			const requests = readOwnerAiRequests(body);

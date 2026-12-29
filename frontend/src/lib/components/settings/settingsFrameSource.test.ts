@@ -71,7 +71,7 @@ describe('Search settings', () => {
 		// Its words come from the English catalog (my_ai.*).
 		my_ai: ['./MyAiSettingsTab.svelte', '../../i18n/locales/en.json'],
 		admin: ['./AdminSettingsTab.svelte'],
-		about: ['./AboutSettingsTab.svelte']
+		about: ['./AboutSettingsTab.svelte', './WhatsNew.svelte']
 	};
 
 	test('every result names words that are on its page, so it never promises a setting that is not there', () => {

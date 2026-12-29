@@ -39,7 +39,11 @@ impl MemberAiUse {
     }
 
     pub fn note(&self, bot: u64) {
-        self.last_used.lock().unwrap_or_else(PoisonError::into_inner).insert(bot, chrono::Utc::now().timestamp_micros());
+        let now = chrono::Utc::now().timestamp_micros();
+        let before = self.last_used.lock().unwrap_or_else(PoisonError::into_inner).insert(bot, now);
+        if is_news(before, now) {
+            crate::ai_news::changed();
+        }
     }
 
     /// `None`: not since this server started.
@@ -48,9 +52,22 @@ impl MemberAiUse {
     }
 }
 
+/// The table of AIs says when each was used to the minute, so it hears of one use a minute.
+fn is_news(before: Option<i64>, now: i64) -> bool {
+    const MICROS: i64 = 60_000_000;
+    before.is_none_or(|before| before / MICROS != now / MICROS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_use_a_minute_is_news() {
+        let minute = 60_000_000;
+        assert!(is_news(None, minute) && is_news(Some(minute - 1), minute));
+        assert!(!is_news(Some(minute), minute) && !is_news(Some(minute), 2 * minute - 1));
+    }
 
     #[test]
     fn a_keeper_has_so_many_sign_ins_a_minute() {

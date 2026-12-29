@@ -54,10 +54,9 @@
   "devDependencies": {
     "@tauri-apps/cli": "2.10.1",
     "@types/node": "25.6.0",
-    "concurrently": "9.2.1",
     "typescript": "6.0.3"
   },
   "dependencies": {
-    "sharp": "0.34.5"
+    "sharp": "0.35.6"
   }
 }

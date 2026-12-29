@@ -17,6 +17,7 @@ pub mod blobs;
 pub mod bootstrap_guard;
 pub mod bot_delivery;
 pub mod ai_connections;
+pub(crate) mod ai_news;
 pub mod ai_dispatch;
 pub mod project_presence;
 pub mod project_rules;

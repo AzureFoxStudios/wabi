@@ -361,7 +361,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	{ tab: 'emojis', label: 'Custom emojis', keywords: ['emoji', 'stickers', 'upload emoji'] },
 	{ tab: 'my_ai', label: 'My AI', keywords: ['bot', 'assistant', 'artificial intelligence', 'connect', 'claude', 'codex', 'chatgpt', 'mcp'] },
 	{ tab: 'admin', label: 'Admin', keywords: ['administration', 'dashboard', 'roles', 'moderation', 'branding'] },
-	{ tab: 'about', label: 'About', keywords: ['version', 'build', 'licence', 'license'] }
+	{ tab: 'about', label: 'About', keywords: ['version', 'build', 'licence', 'license'] },
+	{ tab: 'about', label: "What's new", keywords: ['changelog', 'change log', 'changes', 'release notes', 'updates'] }
 ];
 
 export interface SettingsSearchResult extends SettingsSearchEntry {

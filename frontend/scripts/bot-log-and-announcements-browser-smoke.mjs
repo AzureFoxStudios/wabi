@@ -131,44 +131,44 @@ try {
 	await shot(ownerPage, 'bot-log');
 	await choice.selectOption({ label: 'finch_fixture (switched off)' });
 	await log.getByText('Was switched off · by you', { exact: false }).waitFor();
-	const rooms = ownerPage.locator('.bot-rooms');
-	await rooms.locator('summary').click();
-	await rooms.locator('option', { hasText: 'finch_fixture (switched off)' }).waitFor({ state: 'attached' });
+	// The table has the AIs that are there; one that was switched off is only in the log.
+	const table = ownerPage.locator('.ai-table'), question = ownerPage.getByRole('alertdialog');
+	await table.getByRole('button', { name: 'Settings of wren_fixture' }).click();
+	assert.equal(await table.getByText('finch_fixture').count(), 0);
 
 	// ---- Where it may post without being called ----------------------------------------------
 	const headline = (title) => ask(wren.key, 'POST', `/forum/${news.id}/threads`, { title, body: 'fixture' });
 	for (let n = 1; n <= 10; n++) assert.equal((await headline(`headline ${n}`)).status, 200, `headline ${n}`);
 	assert.equal((await headline('one more')).status, 403, 'a bot that writes alone does not wait');
-	const uncalled = async () => (await ok(owner.accessToken, 'GET', `/bot/channel-access?botUserId=${wren.id}`)).channels.filter((channel) => channel.unprompted).map((channel) => channel.name);
-	await rooms.locator('select').selectOption({ label: 'wren_fixture' });
-	const posting = (name) => rooms.getByRole('switch', { name: `#${name} May post here without being called` });
-	await posting('headlines-fixture').waitFor();
-	// Only for the rooms it is in, and not for its private chat.
-	assert.equal(await rooms.getByRole('switch').count(), 2);
-	assert.equal(await posting('headlines-fixture').getAttribute('aria-checked'), 'false');
-	const tick = rooms.getByRole('checkbox', { name: '#news-fixture' });
-	await tick.check(); // a tick that is not saved yet stays
-	await posting('headlines-fixture').click();
-	await rooms.locator('[role=switch][aria-checked=true]').waitFor();
+	const uncalled = async () => (await ok(owner.accessToken, 'GET', `/bot/channel-access?botUserId=${wren.id}`)).channels.filter((channel) => channel.rights === 'unasked').map((channel) => channel.name);
+	const right = (name) => table.getByRole('button', { name: new RegExp(`^#${name}: `) });
+	const choose = async (name, wanted) => { await right(name).click(); await ownerPage.getByRole('menuitemradio', { name: wanted }).click(); };
+	await right('news-fixture').click();
+	assert.deepEqual(await ownerPage.getByRole('menuitemradio').evaluateAll((all) => all.map((one) => one.innerText.split('\n')[0].trim())), ['Off', 'Read only', 'Can post'], 'nobody posts announcements on its own');
+	await ownerPage.keyboard.press('Escape');
+	await choose('headlines-fixture', /^Posts on its own/);
+	await table.getByRole('button', { name: 'Save 1 change' }).click();
+	await question.locator('input[type="password"]').fill(password);
+	await ownerPage.keyboard.press('Enter');
+	await table.getByText('Saved.', { exact: true }).waitFor();
 	assert.deepEqual(await uncalled(), ['headlines-fixture']);
-	assert.ok(await tick.isChecked() && await rooms.getByText('To add: #news-fixture').isVisible());
 	assert.equal((await headline('one more')).status, 200, 'the news go on');
-	await rooms.locator('.rooms').scrollIntoViewIfNeeded();
+	await table.locator('.rooms').scrollIntoViewIfNeeded();
 	await shot(ownerPage, 'bot-posting');
 	// By the keyboard, and with the focus still there for the way back.
-	await posting('porch-fixture').focus();
-	for (const expected of [['headlines-fixture', 'porch-fixture'], ['headlines-fixture']]) {
-		await ownerPage.keyboard.press('Space');
-		await ownerPage.waitForFunction((count) => document.querySelectorAll('.bot-rooms [role=switch][aria-checked=true]').length === count, expected.length);
-		assert.deepEqual((await uncalled()).sort(), expected);
-	}
-	// What the server does not take is said, and the switch stays as it is.
-	await ownerPage.route('**/api/bot/unprompted', (route) => route.fulfill({ status: 403, json: { error: 'fixture' } }));
-	await posting('porch-fixture').click();
-	await rooms.getByText('This was not changed for #porch-fixture. Only the server owner can do this.').waitFor();
-	assert.equal(await posting('porch-fixture').getAttribute('aria-checked'), 'false');
-	await ownerPage.unroute('**/api/bot/unprompted');
-	await tick.uncheck();
+	await right('porch-fixture').focus();
+	await ownerPage.keyboard.press('Enter');
+	await ownerPage.getByRole('menuitemradio', { name: /^Can post/ }).waitFor();
+	await ownerPage.keyboard.press('ArrowUp');
+	await ownerPage.keyboard.press('Enter');
+	await table.getByRole('button', { name: '#porch-fixture: Read only' }).waitFor();
+	assert.equal(await right('porch-fixture').evaluate((node) => node === document.activeElement), true, 'the keyboard keeps its place');
+	// What the server does not take is said, and the choice goes back to what is saved.
+	await ownerPage.route('**/api/bot/ais/rights', (route) => route.fulfill({ status: 403, json: { error: 'fixture' } }));
+	await table.getByRole('button', { name: 'Save 1 change' }).click();
+	await table.getByText('#porch-fixture: Only the server owner can do this.').waitFor();
+	await table.getByRole('button', { name: '#porch-fixture: Can post' }).waitFor();
+	await ownerPage.unroute('**/api/bot/ais/rights');
 
 	await ownerPage.setViewportSize({ width: 390, height: 780 });
 	for (const [code, title] of [['es', 'Qué hizo un bot'], ['th', 'บอตทำอะไรไปบ้าง'], ['en', 'What a bot did']]) {
@@ -177,7 +177,7 @@ try {
 		await noSideways(ownerPage, `the bot log in ${code}`);
 		await log.scrollIntoViewIfNeeded();
 		await shot(ownerPage, `bot-log-phone-${code}`);
-		await rooms.locator('.rooms').scrollIntoViewIfNeeded();
+		await table.locator('.rooms').scrollIntoViewIfNeeded();
 		await noSideways(ownerPage, `the rooms of a bot in ${code}`);
 		await shot(ownerPage, `bot-posting-phone-${code}`);
 	}
@@ -191,7 +191,7 @@ try {
 		await noSideways(ownerPage, `the new channel form in ${code}`);
 		await shot(ownerPage, `new-announcements-phone-${code}`);
 	}
-	console.log('Bot log and announcements: the owner reads what a bot did without learning which private chat it was in, sees which bot is switched off, lets a bot post in a room without being called, and makes a channel only staff post in.');
+	console.log('Bot log and announcements: the owner reads what a bot did without learning which private chat it was in, sees which bot is switched off, lets one post on its own in one channel, and makes a channel only staff post in.');
 } catch (error) {
 	for (const [index, page] of (browser?.contexts() ?? []).flatMap((context) => context.pages()).entries()) await shot(page, `failed-${index}`).catch(() => {});
 	throw error;

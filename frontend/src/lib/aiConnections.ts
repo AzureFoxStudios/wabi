@@ -1,10 +1,9 @@
 /**
  * Connecting an AI app to one Project, or to the whole server. The server names the connection,
  * makes its bot and keeps the bot's key; all that leaves this screen is an invitation with an
- * address and no secret. Which rooms a whole-server AI may use is saved like any bot's rooms,
- * by botRoomAccess.ts.
+ * address and no secret. What a whole-server AI may do in which room is saved by botRoomAccess.ts.
  */
-import { saveBotRooms, type BotRoomDeps, type BotRoomSave } from './botRoomAccess';
+import { saveBotRooms, type BotRoomDeps, type BotRoomSave, type RoomChange } from './botRoomAccess';
 
 export type AiApp = 'codex' | 'claude' | 'chatgpt' | 'other';
 export const AI_APPS: { id: AiApp; name: string }[] = [
@@ -83,12 +82,12 @@ async function send(origin: string, path: string, body: object, { token, proof }
 }
 
 /**
- * A connection for the whole server, and then the rooms the owner ticked for it. The one typed
- * password covers both. `rooms` is null when none were ticked or the connection is no longer
+ * A connection for the whole server, and then the rooms the owner chose for it. The one typed
+ * password covers both. `rooms` is null when none were chosen or the connection is no longer
  * wanted; otherwise it says what the server really saved.
  */
 export async function createServerAiConnection(
-	input: AiRequest & { name?: string; rooms: string[]; isCurrent: () => boolean },
+	input: AiRequest & { name?: string; rooms: RoomChange[]; isCurrent: () => boolean },
 	deps: AiSetupDeps & Pick<BotRoomDeps, 'wait' | 'now'>,
 	text: AiSetupText
 ): Promise<{ connection: AiConnection; rooms: BotRoomSave | null }> {
@@ -96,7 +95,7 @@ export async function createServerAiConnection(
 	const connection = await send(input.origin, '/server', { app: input.app, origin: input.origin, ...(input.name ? { name: input.name } : {}) }, proven, deps, text);
 	if (!connection.botUserId || !input.rooms.length || !input.isCurrent()) return { connection, rooms: null };
 	const rooms = await saveBotRooms(
-		{ origin: input.origin, botUserId: connection.botUserId, isCurrent: input.isCurrent, add: input.rooms, remove: [], password: '' },
+		{ origin: input.origin, botUserId: connection.botUserId, isCurrent: input.isCurrent, changes: input.rooms, password: '' },
 		{ ...deps, stepup: async () => proven.proof }
 	);
 	return { connection, rooms };
