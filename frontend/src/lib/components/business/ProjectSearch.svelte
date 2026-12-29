@@ -3,7 +3,7 @@
 	and when, and opens there. It looks for letters, not for meaning, and says when old chat was not read.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { openChannel } from '$lib/channelNavigation';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -19,13 +19,15 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 
-	let { channelId, onOpenCard, onOpenDecisions, onOpenReviews }: {
+	let { filters = $bindable(), onNavigate, channelId, onOpenCard, onOpenDecisions, onOpenReviews }: {
+		filters: { query: string; kind: string; span: string; everywhere: boolean };
+		onNavigate: () => void;
 		channelId: string; onOpenCard: (taskId: string) => void; onOpenDecisions: () => void; onOpenReviews: () => void;
 	} = $props();
-	let query = $state('');
-	let kind = $state('');
-	let span = $state<string>('any');
-	let everywhere = $state(false);
+	let query = $state(untrack(() => filters.query));
+	let kind = $state(untrack(() => filters.kind));
+	let span = $state(untrack(() => filters.span));
+	let everywhere = $state(untrack(() => filters.everywhere));
 	let loading = $state(false);
 	let error = $state('');
 	let found = $state<Found | null>(null);
@@ -66,10 +68,13 @@
 	}
 	onMount(() => {
 		field.focus();
+		if (longEnough(query)) void search();
 		void fetchMembers(channelId).then((members) => { names = Object.fromEntries(members.map((member) => [member.id, member.name])); }).catch(() => {});
 		return () => { epoch++; };
 	});
+	$effect(() => { filters = { query, kind, span, everywhere }; });
 	function open(hit: Hit): void {
+		onNavigate();
 		const here = hit.roomId === channelId;
 		if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
 		else if (hit.kind === 'file') { if (hit.link) void openUploadAndTell(mediaUrl(hit.link), { name: hit.title }); }

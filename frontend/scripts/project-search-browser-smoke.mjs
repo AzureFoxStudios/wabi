@@ -56,7 +56,7 @@ async function open(name, viewport = { width: 1280, height: 860 }) {
 	await tabs.waitFor();
 	return tab;
 }
-const view = (tab, name) => tab.locator('.project-tabs').getByRole('button', { name, exact: true }).click();
+import { view } from './project-view.mjs';
 const fits = async (tab, what) => {
 	const wide = await tab.locator(what).evaluate((node) => node.scrollWidth - node.clientWidth);
 	assert(wide <= 1, `${what} is ${wide}px wider than its place`);
@@ -71,9 +71,17 @@ try {
 	await api(`/api/projects/${secret}/tasks`, owner, { operationId: randomUUID(), title: 'Sage green cake for milo', status: 'todo', priority: 'medium' });
 
 	const hana = await open('hana');
-	await view(hana, 'Search');
+	await view(hana, 'Catch up');
+	const trigger = hana.getByRole('button', { name: 'Search project', exact: true });
+	assert.equal(await hana.locator('.project-tabs').getByText('Search', { exact: true }).count(), 0);
+	await trigger.click();
+	await hana.locator('.search input[type=search]:focus').waitFor();
+	await hana.keyboard.press('Escape');
+	await hana.locator('.project-tabs button.active').filter({ hasText: 'Catch up' }).waitFor();
+	await hana.locator('.search-project:focus').waitFor();
+	await trigger.click();
 	const place = hana.locator('.search');
-	await place.getByLabel('What are you looking for?').fill('sage GREEN');
+	await place.getByLabel('Search this project').fill('sage GREEN');
 	await hana.keyboard.press('Enter');
 	await place.getByText('Found: 4').waitFor();
 	const hit = (words) => place.locator('li').filter({ hasText: words });
@@ -92,8 +100,8 @@ try {
 	ok('a hit opens the card, and all rooms means the rooms this person is in');
 
 	const phone = await open('milo', { width: 390, height: 844 });
-	await view(phone, 'Search');
-	await phone.locator('.search').getByLabel('What are you looking for?').fill('sage green');
+	await phone.getByRole('button', { name: 'Search project', exact: true }).click();
+	await phone.locator('.search').getByLabel('Search this project').fill('sage green');
 	await phone.keyboard.press('Enter');
 	await phone.locator('.search').getByLabel('All rooms I am in').check();
 	await phone.locator('.search').getByText('Found: 4').waitFor();

@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { _ } from '$lib/i18n';
 	import { navigateToRef } from '$lib/navigateToRef';
@@ -63,6 +63,42 @@
 		if (item) row.scrollLeft = item.offsetLeft + item.offsetWidth - row.clientWidth + 24;
 	});
 
+	// Animate the face while the button keeps its final hit area.
+	let previous: string | undefined;
+	$effect.pre(() => {
+		const id = front?.taskId;
+		const list = row;
+		const changed = previous && previous !== id;
+		previous = id;
+		if (!list || !changed || $accessibilityReducedMotion ||
+			document.documentElement.dataset.motion === 'reduce' ||
+			matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+		const faces = Array.from(list.querySelectorAll<HTMLElement>('.paper'));
+		const before = faces.map(face => face.getBoundingClientRect());
+		let cancelled = false;
+		const playing: Animation[] = [];
+		void tick().then(() => {
+			if (cancelled || !list.isConnected) return;
+			const after = faces.map(face => face.getBoundingClientRect());
+			faces.forEach((face, i) => {
+				const to = after[i];
+				if (!to.width || !before[i].width) return;
+				const raised = face.parentElement?.dataset.card === id;
+				const x = Math.max(-64, Math.min(64, before[i].left - to.left));
+				if (!raised && !x && before[i].width === to.width) return;
+				const scale = Math.max(.84, Math.min(1.1, before[i].width / to.width));
+				const frames = [
+					{ transform: `translate(${x}px, ${before[i].top - to.top}px) scaleX(${scale})` },
+					...(raised ? [{ transform: 'translateY(-4px)', offset: .68 }] : []),
+					{ transform: 'none' }
+				];
+				playing.push(face.animate(frames, { duration: raised ? 200 : 155, easing: 'cubic-bezier(.2,.75,.3,1)' }));
+			});
+		});
+		return () => { cancelled = true; playing.forEach(animation => animation.cancel()); };
+	});
+
 	let hovering = $state(false);
 	// What a finger brought out goes back when something happens to a card; what the mouse or the keys are on stays.
 	$effect(() => {
@@ -105,18 +141,20 @@
 				aria-label={describe(card)} title={card === front ? undefined : card.title}
 				onpointerenter={(event) => { if (event.pointerType !== 'touch') { hovering = true; picked = card.taskId; } }}
 				onpointerdown={() => press(card)} onclick={(event) => activate(event, card)}>
-				<span class="title">{card.title}</span>
-				<span class="foot">
-					{#if worker}
-						{#key worker}
-							<span class="stamp" use:playOnce={{ name: 'press', id: `${surface}:${card.taskId}:${worker}:${card.updatedAtMicros}`, due: live.stamped.has(card.taskId) }} style={$inkFor(colorOf(worker))}>
-								<span class="disc">{(nameOf(worker).trim().charAt(0) || '?').toUpperCase()}</span>
-								<span class="who">{claimed(worker)}</span>
-							</span>
-						{/key}
-					{:else}
-						<span class="lane"><span class="dot"></span><span class="word">{column(card)}</span></span>
-					{/if}
+				<span class="paper">
+					<span class="title">{card.title}</span>
+					<span class="foot">
+						{#if worker}
+							{#key worker}
+								<span class="stamp" use:playOnce={{ name: 'press', id: `${surface}:${card.taskId}:${worker}:${card.updatedAtMicros}`, due: live.stamped.has(card.taskId) }} style={$inkFor(colorOf(worker))}>
+									<span class="disc">{(nameOf(worker).trim().charAt(0) || '?').toUpperCase()}</span>
+									<span class="who">{claimed(worker)}</span>
+								</span>
+							{/key}
+						{:else}
+							<span class="lane"><span class="dot"></span><span class="word">{column(card)}</span></span>
+						{/if}
+					</span>
 				</span>
 			</button>
 		</li>
@@ -133,7 +171,10 @@
 	li { container:held / inline-size; position:relative; flex:1 1 0; min-width:44px; max-width:132px; height:calc(80px * var(--w-fs)); }
 	li.front { flex:0 0 min(240px, 74%); max-width:none; }
 	.rest { flex:0 0 44px; }
-	.card, .rest button {
+	.card { position:absolute; inset:6px -18px 0 0; padding:0; background:none; border:0; pointer-events:auto; cursor:pointer; touch-action:pan-x pan-y; }
+	.after .card { inset:6px 0 0 -18px; }
+	.front .card { inset:0; }
+	.paper, .rest button {
 		position:absolute; inset:6px -18px 0 0; box-sizing:border-box; min-width:0; min-height:0; margin:0; padding:8px 24px 8px 10px;
 		display:flex; flex-direction:column; justify-content:space-between; gap:4px; text-align:start; cursor:pointer; pointer-events:auto;
 		border:var(--w-bw) solid var(--w-line-strong); border-radius:var(--radius-md); background:var(--w-lift);
@@ -141,9 +182,10 @@
 	}
 	.rest button { justify-content:center; font:var(--w-t-mono); }
 	/* Brought out from the middle: the newer ones slide under it from the other side. */
-	.after .card { inset:6px 0 0 -18px; padding-inline:26px 8px; }
-	.front .card { inset:0; padding:10px 12px; background:var(--w-raise); border-color:var(--w-accent); color:var(--w-text); }
-	.card:focus-visible, .rest button:focus-visible { outline:2px solid var(--w-accent); outline-offset:-2px; }
+	.paper { inset:0; pointer-events:none; transform-origin:left center; }
+	.after .paper { padding-inline:26px 8px; }
+	.front .paper { padding:10px 12px; background:var(--w-raise); border-color:var(--w-accent); color:var(--w-text); }
+	.card:focus-visible .paper, .rest button:focus-visible { outline:2px solid var(--w-accent); outline-offset:-2px; }
 	.title { font:var(--w-t-label); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 	.front .title {
 		white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow-wrap:anywhere; font-weight:600;
@@ -166,7 +208,7 @@
 	li:not(.front) .who { display:none; }
 	/* A sliver of a card: the start of its title and its colour. */
 	@container held (max-width: 72px) {
-		.card { padding-inline-end:20px; }
+		.paper { padding-inline-end:20px; }
 		.title { text-overflow:clip; }
 		.word { display:none; }
 	}

@@ -1,6 +1,6 @@
 # Shared Project workspace
 
-The Project view groups a shared Board, Wiki, Forum, Gallery and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary.
+The Project view groups a shared Board, Calendar, Wiki, Forum, Gallery and Discussion for a Planning channel. Discussion is the channel's ordinary message stream and composer, reached from the same top-level Project navigation; the broken bottom Project/Chat toggle has been removed. Existing Lore channels also open the Project view and retain their optional versioned Files tab. The separate **My Planner** remains private to the current device/account; opening a Project never uploads its tasks, calendar, or diary. It shows a person's own project cards beside them, see [Calendar](#calendar).
 
 **One kind called Project.** People make one kind of channel, Project. "Keep files in it, with version history" is a checkbox under it, on from the start when the server has the Lore add-on and greyed out with the reason when it does not. On the wire a project with files is still `lore` and one without is `planning`; both open the same page. There is no way yet to add files to a project that was made without them, or to take them away: the choice is made when the channel is made.
 
@@ -27,6 +27,19 @@ Statuses: `ideas`, `todo`, `in_progress`, `done`, `scrapped`, `archived`. Priori
 Human estimates are omitted from every bot card response and refused on bot writes, including explicit null. Bot edits and claims preserve the estimate. Missing notes/checklists/linked cards preserve them on update. Each checklist entry has a stable ID, title and completion flag. Separate cards are used when a step needs its own assignee, status or review; links must name cards in the same Project. The human burndown uses recorded revisions, shows remaining and total estimated scope, and identifies unestimated work instead of inventing effort.
 
 The optional [Project Assistant](PROJECT_ASSISTANT.md) adds a bounded card/wiki worker. Its page in the app is gone since December 2026. Its acceptance and current limits are separate from the initial one-shot bridge trials below.
+
+## Calendar
+
+**Maturity:** in `main` since 29 December 2026. Tried in Chromium on Linux with a disposable server (`frontend/scripts/project-calendar-browser-smoke.mjs` and `project-board-toolbar-browser-smoke.mjs`), at computer and phone size. Not tried: a real phone, Safari, the desktop app, a project with real data. The Spanish and Thai words have had no native reader.
+
+The **Calendar** tab stands beside Board. It shows the Project's cards on the day they are due, by **Month** or **Week**, or as a **List** that ends with the cards without a date and can be copied as text. The list was the separate Schedule tab before. There is no second copy of a date: the calendar, the board and My Planner all show the card's own `dueDateMillis`.
+
+- A press on a card opens it over the calendar. **+** on a day makes a card due that day. Dragging a card to another day changes its date and nothing else, with Undo; the save carries the card's revision, so a card somebody else changed first is refused (409) and shown anew.
+- Finished cards stay, struck through; archived and set-aside ones do not show. "2 overdue" and "5 without a date" beside the month open the list.
+- Below a 720px stage the month is small, with up to three marks a day, and the picked day's cards are listed under it.
+- A card has a due day, not a time of day. The view last used is kept on the device.
+
+**In My Planner** the open cards that have a date and the person's own name on them show in the Calendar, its Overdue and Upcoming lists and the Tasks panel, from every Project of this server that the person can open, each with its Project's name. Opening or ticking one off there changes the card in the Project, for everybody. They are drawn, never stored: the Planner's own data, its export and its Board do not hold them, and no Planner entry goes to a Project. "Show my project cards" in Planner options switches them off on that device. The personal workspace (`/personal`) belongs to no server and shows none. My Planner reads each Project once when it opens and again when the server announces a change; it never joins anybody to a Project.
 
 ## What waits for what, what was agreed, what waits for a look, who is at work, and Catch up
 
@@ -133,7 +146,7 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 
 ## Open pages update by themselves
 
-An open Board, Wiki, Forum or Gallery shows what somebody else wrote without a reload, in a Project's tabs and in a room of its own. The Schedule tab still reads the cards when it is opened.
+An open Board, Calendar, Wiki, Forum or Gallery shows what somebody else wrote without a reload, in a Project's tabs and in a room of its own.
 
 - **The announcement.** After a change is saved, the server sends the Socket.IO event `room-content-changed` with `{ "channelId", "kind" }`; `kind` is `forum`, `wiki`, `gallery` or `tasks`. It never carries a title, text, author or post ID. The page then reads again through the ordinary, access-checked API.
 - **Who gets it.** Only connected accounts that could open the room at that moment: the check is `channel_access::require_access`, the same one those reads pass. Somebody who is not in the room, is banned from it, lacks its role or is signed out gets nothing. A guest gets it only for a room the guest has joined.

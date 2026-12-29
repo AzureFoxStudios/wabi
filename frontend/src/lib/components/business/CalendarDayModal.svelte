@@ -5,6 +5,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
+	import { isProjectTask } from '$lib/business/projectCalendar';
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import {
 		plannerUserById,
@@ -79,7 +80,8 @@
 										<span class="event-title">{task.title}</span>
 										<div class="event-meta">
 											<span class="event-time priority-{task.priority}">{task.priority}</span>
-											{#if task.assignedTo && taskAssigneeId(task)}
+											{#if isProjectTask(task)}<span class="event-time">{task.projectName}</span>
+											{:else if task.assignedTo && taskAssigneeId(task)}
 												<span class="task-assignee" title={$_('day_modal.assigned_to', { values: { name: getPlannerUserName($plannerUserById, taskAssigneeId(task)) } })}>
 													<PlannerAvatar
 														name={getPlannerUserName($plannerUserById, taskAssigneeId(task))}
