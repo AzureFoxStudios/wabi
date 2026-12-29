@@ -39,6 +39,8 @@
 	/** Whether a work is still under its spoiler cover for this person. */
 	export let covered: (item: GalleryItem) => boolean = () => false;
 	export let mayCover: (item: GalleryItem) => boolean = () => false;
+	export let removing = false;
+	export let onRemove: ((item: GalleryItem) => void) | undefined = undefined;
 	export let onSpoiler: (item: GalleryItem, spoiler: boolean) => void = () => {};
 
 	// One session per mounted lightbox: its own items/loading/error stores,
@@ -142,7 +144,7 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (!visible) return;
+		if (!visible || removing) return;
 		// The arrows move the caret while someone is writing feedback, not the picture.
 		if (e.target instanceof HTMLElement && e.target.closest('input, textarea, video')) return;
 		if (e.key === 'ArrowLeft') navigate(-1);
@@ -249,7 +251,8 @@
 					items={[
 						{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => void copyToClipboard(buildShareLink(record)) },
 						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyToClipboard(buildShareRefText(record)) },
-						...(mayCover(item) ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => onSpoiler(item, !item.spoiler) }] : [])
+						...(mayCover(item) ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => onSpoiler(item, !item.spoiler) }] : []),
+						...(onRemove && mayCover(item) ? [{ id: 'remove', label: $_('gallery.remove'), icon: 'trash' as const, danger: true, disabled: removing, onSelect: () => onRemove?.(item) }] : [])
 					]}
 				><Icon name="more" /></Menu>
 			{/if}

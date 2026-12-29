@@ -1601,6 +1601,11 @@
     "upload_spoiler": "As spoiler",
     "upload_spoiler_hint": "What you add next stays covered until someone clicks it",
     "spoiler_hides": "The caption and comments show up once you open it.",
+    "work_actions": "Actions for {name}",
+    "remove": "Remove from Gallery",
+    "remove_title": "Remove “{name}” from Gallery?",
+    "remove_body": "Everyone will lose this entry in “{album}”. The uploaded file and links elsewhere stay intact.",
+    "remove_failed": "Couldn’t remove this work. Check your permissions and try again.",
     "spoiler_failed": "The spoiler mark was not changed"
   },
   "notebook": {

@@ -1601,6 +1601,11 @@
     "upload_spoiler": "Como spoiler",
     "upload_spoiler_hint": "Lo que añadas ahora queda tapado hasta que alguien haga clic",
     "spoiler_hides": "El texto y los comentarios aparecen cuando lo abras.",
+    "work_actions": "Acciones de {name}",
+    "remove": "Quitar de la galería",
+    "remove_title": "¿Quitar «{name}» de la galería?",
+    "remove_body": "Esta entrada desaparecerá de «{album}» para todos. El archivo y los enlaces externos se conservarán.",
+    "remove_failed": "No se pudo quitar la obra. Comprueba tus permisos e inténtalo de nuevo.",
     "spoiler_failed": "No se cambió la marca de spoiler"
   },
   "notebook": {

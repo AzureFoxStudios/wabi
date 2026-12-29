@@ -12,6 +12,7 @@ import {
 	createMediaAlbum,
 	addMediaAlbumItem,
 	setMediaAlbumItemSpoiler,
+	deleteMediaAlbumItem,
 	type MediaAlbum,
 	type MediaAlbumItem
 } from '$lib/api';
@@ -578,6 +579,41 @@ export function createGalleryWorkspace() {
 		return result;
 	}
 
+	// Capture the room and identity before confirmation. The server checks item
+	// rights again. This endpoint removes an album entry, never the upload.
+	const pendingRemovals = new Set<string>();
+	async function removeWork(work: GalleryItem, confirm: () => Promise<boolean>): Promise<boolean> {
+		const channelId = get(galleryChannelId);
+		if (!channelId || disposed || pendingRemovals.has(work.id)) return false;
+		const current = capture(channelId);
+		const hasAccess = channelLease(channelId);
+		const present = () => current() && hasAccess() && get(galleryItems).some((item) =>
+			item.id === work.id && item.attachmentUrl === work.attachmentUrl && item.attachmentName === work.attachmentName
+		);
+		if (!present()) return false;
+		pendingRemovals.add(work.id);
+		try {
+			if (!await confirm() || !present()) return false;
+			const token = getAuthToken();
+			if (!token) return false;
+			await deleteMediaAlbumItem(token, work.albumId, work.itemId);
+			if (!current() || !hasAccess()) return false;
+			// A list read started before DELETE must not put this entry back.
+			loadRequestId++;
+			galleryItems.update((items) => items.filter((item) => item.id !== work.id));
+			refreshCreators();
+			if (get(galleryLoading)) await loadGallery(channelId);
+			else void refresh(channelId);
+			return true;
+		} catch (error) {
+			if (!current() || !hasAccess()) return false;
+			void refresh(channelId);
+			throw error;
+		} finally {
+			pendingRemovals.delete(work.id);
+		}
+	}
+
 	/** Cover a work as a spoiler, or uncover it, for everybody. Throws what the server says against it. */
 	async function setSpoiler(work: GalleryItem, spoiler: boolean): Promise<void> {
 		const token = getAuthToken();
@@ -600,6 +636,7 @@ export function createGalleryWorkspace() {
 		refresh,
 		uploadGalleryImages,
 		setSpoiler,
+		removeWork,
 		refreshCreators,
 		dispose
 	};
