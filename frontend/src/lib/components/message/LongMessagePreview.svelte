@@ -7,7 +7,7 @@
 
 	export let message: Message;
 	export let text: string;
-	export let room: { id: string; label: string } = { id: '', label: '' };
+	export let room: { id: string; label: string; kind?: string } = { id: '', label: '' };
 	export let spoiler = false;
 	/** Kept content (privacy/contentEgress.ts): the Reader renders media from other hosts as links. */
 	export let keepOnDevice = false;

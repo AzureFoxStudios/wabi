@@ -89,7 +89,7 @@ test('the post for the room has the headlines on top, and every picture at its l
 	]);
 	const printed = printRelease(release, 'room', 'Six new themes');
 	assert.match(printed, /^# Six new themes\n\n28 December · 3 changes\n\n- \*\*Profile pages\*\*: Up to 12 blocks\.\n- \*\*It's in color now\*\*: While it uploads\.\n\n## New\n- \*\*Chat\*\*: Tables\.$/);
-	assert.match(printRelease(release, 'github', 'Six new themes'), /^## Six new themes\n\n28 December\n\n### New\n[\s\S]*\*\*Profile\*\*: Up to 12/);
+	assert.match(printRelease(release, 'github', 'Six new themes'), /^## Six new themes\n\n28 December\n\n### New\n[\s\S]*\*\*Profile\*\*: Profile pages\. Up to 12/);
 	const pictures = roomPictures(release, ['a.md', 'a.webp', 'b.png', 'cover.jpg']);
 	assert.deepEqual(pictures, [{ file: 'cover.jpg', as: 'cover.jpg' }, { file: 'a.webp', as: 'profile-pages.webp' }, { file: 'b.png', as: 'it-s-in-color-now.png' }]);
 });

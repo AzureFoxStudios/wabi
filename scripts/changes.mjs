@@ -112,7 +112,8 @@ export function printRelease(release, place, named = '') {
 		lines.push('', `${place === 'room' ? '##' : '###'} ${TITLES[kind]}`);
 		for (const note of notes) {
 			const links = place === 'github' && note.prs.length ? ` (${note.prs.map((pr) => `[#${pr}](${REPOSITORY}/pull/${pr})`).join(', ')})` : '';
-			lines.push(bullet(note, note.text) + links);
+			// The text goes on from the headline, so here it stands in front.
+			lines.push(bullet(note, note.headline ? `${note.headline}${/^[-*] /.test(note.text) ? ':\n' : '. '}${note.text}` : note.text) + links);
 		}
 	}
 	// Members of one server do not run it, so the room does not get the part for hosts.

@@ -13,7 +13,8 @@
 	--reader-muted: #59625c;
 	--reader-rule: #d8d9cf;
 	--reader-link: #2e684a;
-	--reader-reading-font: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, var(--w-serif);
+	/* Never --w-serif: that is the theme's face for titles, and nobody reads a book in Anton or VT323. */
+	--reader-reading-font: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, 'Wabi Ellipsis', 'Shippori Mincho', 'Noto Serif Thai', serif;
 	display: flex;
 	flex-direction: column;
 	position: relative;

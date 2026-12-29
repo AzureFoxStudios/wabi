@@ -518,7 +518,7 @@
 	<header class="reader-toolbar">
 		<div class="reader-breadcrumb">
 			{#if post}
-				<button type="button" class="reader-home-button reader-room" title={$_('rti.back_to_message')} onclick={() => openMessage(post.roomId, post.messageId)}><ReaderIcon name="left" /><span>{post.room}</span></button>
+				<button type="button" class="reader-home-button reader-room" title={$_('rti.back_to_message')} onclick={() => openMessage(post.roomId, post.messageId)}><ReaderIcon name="left" /><span>{post.room || $_('rti.back_to_message')}</span></button>
 			{:else}
 				<button type="button" class="reader-home-button" onclick={returnHome} title={$_('rti.reader_home')}><ReaderIcon name="book" /><span>{$_('places.reader')}</span></button>
 				<span class="reader-breadcrumb-slash" aria-hidden="true">/</span><span class="reader-filename" title={$readerSelection.title}>{$readerSelection.title}</span>

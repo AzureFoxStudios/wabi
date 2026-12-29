@@ -42,20 +42,23 @@ export function postWords(message: Message, text: string): string {
 	return text;
 }
 
-export function openPostInReader(message: Message, text: string, room: { id: string; label: string }, options: { keepOnDevice?: boolean; pictures?: readonly PostPicture[] } = {}): void {
+export function openPostInReader(message: Message, text: string, room: { id: string; label: string; kind?: string }, options: { keepOnDevice?: boolean; pictures?: readonly PostPicture[] } = {}): void {
 	const say = get(_);
-	const madeUp = room.label
-		? say('lmp.reader_title_ctx', { values: { user: message.user, context: room.label } })
+	const madeUp = (place: string) => place
+		? say('lmp.reader_title_ctx', { values: { user: message.user, context: place } })
 		: say('lmp.reader_title', { values: { user: message.user } });
+	// The stored name of a direct chat is "DM with …" as its first writer sees it, and a group is no #room.
+	const place = room.kind === 'dm' ? '' : room.kind === 'group' ? room.label.replace(/^#/, '') : room.label;
 	openReaderPost({
-		title: readPost(text).title || madeUp,
-		// Bookmarks and the place in the text were saved under this name before posts had their own title.
-		keyTitle: madeUp,
+		title: readPost(text).title || madeUp(place),
+		// Notes, bookmarks and the place in the text were saved under this name before posts had their own title.
+		// A place counts the paragraphs, so one from before then can be a few of them off.
+		keyTitle: madeUp(room.label),
 		content: text,
 		messageId: String(message.id),
 		remoteMedia: !options.keepOnDevice,
 		post: {
-			author: message.user, at: Number(new Date(message.timestamp)), roomId: room.id, room: room.label, messageId: String(message.id),
+			author: message.user, at: Number(new Date(message.timestamp)), roomId: room.id, room: place, messageId: String(message.id),
 			pictures: [...(options.pictures ?? [])]
 		}
 	});

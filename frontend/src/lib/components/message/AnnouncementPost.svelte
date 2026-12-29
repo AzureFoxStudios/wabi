@@ -15,7 +15,7 @@
 		message: Message;
 		text: string;
 		pictures: readonly PostPicture[];
-		room: { id: string; label: string };
+		room: { id: string; label: string; kind?: string };
 		onEnlarge: (url: string, gallery?: string[]) => void;
 		onPictureMenu: (event: MouseEvent, message: Message) => void;
 		/** Mentions, rooms and links in the words. */

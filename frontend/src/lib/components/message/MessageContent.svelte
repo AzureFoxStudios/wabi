@@ -392,7 +392,7 @@
 			{message}
 			text={postWords(message, messageText ?? '')}
 			pictures={announcedPictures}
-			room={{ id: currentChannel, label: longMessageContextLabel }}
+			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
 			onEnlarge={onEnlargeImage}
 			onPictureMenu={onImageContextMenu}
 			onWordsClick={onHandleMarkdownContentClick}
@@ -466,7 +466,7 @@
 		<LongMessagePreview
 			{message}
 			text={messageText}
-			room={{ id: currentChannel, label: longMessageContextLabel }}
+			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
 			spoiler={effectiveSpoiler}
 			keepOnDevice={contentOnDevice}
 		/>

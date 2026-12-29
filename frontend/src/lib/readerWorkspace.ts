@@ -133,7 +133,6 @@ function normalizeTheme(value: string | undefined): ReaderTheme {
 	return value === 'paper' || value === 'sepia' || value === 'night' ? value : 'auto';
 }
 
-/** Somebody who had picked a page colour before posts had their own keeps it for them too. */
 function normalizePostTheme(value: string | undefined): ReaderPostTheme {
 	return value === 'paper' || value === 'sepia' || value === 'night' ? value : 'wabi';
 }
@@ -171,7 +170,7 @@ function normalizePreferences(input: Partial<ReaderPreferences> | null | undefin
 		contentType: normalizeContentType(input?.contentType),
 		imageFit: normalizeImageFit(input?.imageFit),
 		readingDirection: normalizeReadingDirection(input?.readingDirection),
-		postTheme: normalizePostTheme(input?.postTheme ?? input?.theme),
+		postTheme: normalizePostTheme(input?.postTheme),
 		postFont: input?.postFont === 'serif' ? 'serif' : 'sans'
 	};
 }
