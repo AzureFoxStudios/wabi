@@ -56,7 +56,7 @@ async function signIn(name, viewport) {
 	return page;
 }
 const shot = (page, name) => page.screenshot({ path: `${shots}/${name}.png` });
-const notice = (page) => page.getByText(/^This server goes down for an update at \d/);
+const notice = (page) => page.getByText(/^Down for an update at \d/);
 const badge = (page) => page.locator('.badge-region .badge');
 const gone = (what) => what.waitFor({ state: 'detached' });
 
@@ -78,7 +78,7 @@ try {
 	await panel.getByText(/^Everyone was told: down at \d.*, back by \d/).waitFor();
 	await notice(owner).waitFor();
 	await notice(member).waitFor();
-	await member.getByText(/^Back by \d.*connects again by itself\.$/).waitFor();
+	await member.getByText(/^Back by \d.*reconnects by itself\.$/).waitFor();
 	const words = await notice(member).textContent();
 	for (const page of [owner, member]) {
 		const box = await page.locator('.downtime .w-notice').boundingBox();
@@ -119,6 +119,12 @@ try {
 			assert.equal(await page.locator('.offline-line').count(), 0, 'no red line');
 			assert.equal(await page.locator('.badge--loud').count(), 0, 'no red label');
 			await gone(notice(page));
+			// Not even for a moment when the server is back.
+			await page.evaluate(() => {
+				const place = document.querySelector('.downtime');
+				window.noticeCameBack = false;
+				new MutationObserver(() => { window.noticeCameBack ||= place.childElementCount > 0; }).observe(place, { childList: true });
+			});
 		}
 		await shot(owner, '3-owner-away');
 		await shot(member, '3-member-away');
@@ -129,11 +135,9 @@ try {
 	});
 	ok('while it is away the badge says that it is the update');
 
-	for (const page of [owner, member]) {
-		await gone(badge(page));
-		assert.equal(await notice(page).count(), 0);
-	}
+	for (const page of [owner, member]) await gone(badge(page));
 	await panel.getByRole('button', { name: 'Tell everyone' }).waitFor();
+	for (const page of [owner, member]) assert.equal(await page.evaluate(() => window.noticeCameBack), false, 'the old notice comes back');
 	ok('it is back, and nothing of it is left');
 
 	await goingDown('0', '1');

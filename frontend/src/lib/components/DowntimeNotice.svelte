@@ -1,12 +1,18 @@
 <script lang="ts">
 	/** Told while the server is still here. Once it is away, the connection badge says so (ConnectionBadge.svelte). */
 	import { _ } from '$lib/i18n';
-	import { clockTime, downtime } from '$lib/downtime';
+	import { clockTime, downtime, type Downtime } from '$lib/downtime';
 	import { connected } from '$lib/socketConnectionState';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
+	/** The `backBy` of the one that was closed. A new connection brings the same notice with this very minute. */
 	let closed = $state<number | null>(null);
-	const notice = $derived($connected && $downtime && $downtime.startsAt !== closed ? $downtime : null);
+	/** What was said before the connection went. The server is back before its `init` says whether it still holds. */
+	let before = $state.raw<Downtime | null>(null);
+	$effect(() => {
+		if (!$connected) before = $downtime;
+	});
+	const notice = $derived($connected && $downtime && $downtime !== before && $downtime.backBy !== closed ? $downtime : null);
 </script>
 
 <!-- Always here, so a screen reader hears the change and not a new region. -->
@@ -17,7 +23,7 @@
 			<p class="w-notice__title">{$_('downtime.title', { values: { time: clockTime(notice.startsAt) } })}</p>
 			<p class="w-notice__text">{$_('downtime.text', { values: { time: clockTime(notice.backBy) } })}</p>
 			<div class="w-notice__actions">
-				<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.close')} onclick={() => (closed = notice.startsAt)}><Icon name="x" /></button>
+				<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.close')} onclick={() => (closed = notice.backBy)}><Icon name="x" /></button>
 			</div>
 		</div>
 	{/if}

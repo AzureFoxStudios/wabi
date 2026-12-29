@@ -10761,8 +10761,8 @@
     "days_ago": "hace {count} días"
   },
   "downtime": {
-    "title": "Este servidor se apaga a las {time} para actualizarse",
-    "text": "Vuelve antes de las {time}. Wabi se conecta de nuevo solo.",
+    "title": "Se actualiza a las {time}",
+    "text": "Vuelve antes de las {time}. Wabi se reconecta solo.",
     "badge": "Actualizando · vuelve antes de las {time}",
     "heading": "Antes de una actualización",
     "hint": "Avisa a todos los que están aquí de cuándo se apaga el servidor y cuándo vuelve. Las IA se enteran con su próxima respuesta. No apaga el servidor; eso lo haces tú.",

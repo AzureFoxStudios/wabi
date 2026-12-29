@@ -1,5 +1,5 @@
 /**
- * "This server goes down for an update at 14:00, back by 14:05."
+ * "Down for an update at 14:00, back by 14:05."
  *
  * The server says it over the open connection (`init` and `server-downtime`) and forgets it when it
  * starts again; the next `init` then takes it away here. In between, a lost connection is the update

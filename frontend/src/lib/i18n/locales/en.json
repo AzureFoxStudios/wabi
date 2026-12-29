@@ -10761,8 +10761,8 @@
     "days_ago": "{count} days ago"
   },
   "downtime": {
-    "title": "This server goes down for an update at {time}",
-    "text": "Back by {time}. Wabi connects again by itself.",
+    "title": "Down for an update at {time}",
+    "text": "Back by {time}. Wabi reconnects by itself.",
     "badge": "Updating · back by {time}",
     "heading": "Before an update",
     "hint": "Tells everyone who is here when the server goes down and when it is back. AIs hear it with their next answer. It does not stop the server; you do that.",
