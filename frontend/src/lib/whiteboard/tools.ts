@@ -9,10 +9,13 @@ import {
 	getSelectionHandles,
 	getSelectionBBox,
 	getElementBBox,
+	movableOf,
 	normalizeRect,
 	type HandlePosition,
 	type BBox
 } from './coords';
+import { isFlowLink, placeFlowLinks } from './flowMap';
+import { createFlowTool } from './flowTool';
 import { resolveWritableWhiteboardLayerId } from './layers';
 import { beginRasterStroke, commitRasterLayer, paintRasterDab, paintRasterSegment } from './rasterLayers';
 import { measureMathElement, preloadMathElement } from './mathRender';
@@ -486,7 +489,7 @@ export function createSelectTool(): ToolHandler {
 
 					// Check if clicking a resize/rotate handle on current selection
 					if (state.selection.size > 0) {
-						const selectedEls = state.elements.filter((el) => { const layer = state.layers.find(layer => layer.id === el.layerId); return state.selection.has(el.id) && !layer?.locked && !layer?.lockPosition && !layer?.lockPixels; });
+						const selectedEls = movableOf(state.elements).filter((el) => { const layer = state.layers.find(layer => layer.id === el.layerId); return state.selection.has(el.id) && !layer?.locked && !layer?.lockPosition && !layer?.lockPixels; });
 						const selBBox = getSelectionBBox(selectedEls);
 						if (selBBox) {
 							const handles = getSelectionHandles(selBBox, vp, 12);
@@ -523,7 +526,7 @@ export function createSelectTool(): ToolHandler {
 	};
 }
 
-function createMoveInteraction(startEvent: ToolPointerEvent): ToolInteraction {
+export function createMoveInteraction(startEvent: ToolPointerEvent): ToolInteraction {
 	let didStartMove = false;
 	let baseline: Map<string, { type: string; x: number; y: number; points: Point[] | null }> | null = null;
 	let pending: Array<{ id: string; partial: Partial<BoardElement> }> = [];
@@ -548,7 +551,7 @@ function createMoveInteraction(startEvent: ToolPointerEvent): ToolInteraction {
 				baseline = new Map();
 				for (const id of state.selection) {
 					const el = state.elements.find((x) => x.id === id);
-					if (!el) continue;
+					if (!el || isFlowLink(el)) continue;
 					baseline.set(id, {
 						type: el.type,
 						x: el.x,
@@ -805,7 +808,7 @@ function createRubberBandInteraction(startEvent: ToolPointerEvent): ToolInteract
 			// Select all elements inside the rect
 			const state = get(boardStore);
 			const ids: string[] = [];
-			for (const el of state.elements) {
+			for (const el of placeFlowLinks(state.elements)) {
 				const layer = state.layers.find((candidate) => candidate.id === el.layerId);
 				if (el.locked || layer?.locked || layer?.lockPosition || layer?.lockPixels || layer?.visible === false) continue;
 				const bb = getElementBBox(el);
@@ -909,7 +912,7 @@ export function createEraserTool(): ToolHandler {
 					// hitTestElement covers every element type: stroke points,
 					// line/arrow segments, and bbox shapes (rect/ellipse/text/
 					// image/math). Touching a shape deletes the whole element.
-					for (const el of state.elements) {
+					for (const el of placeFlowLinks(state.elements)) {
 						if (el.locked) continue;
 						if (hitTestElement(el, eraserX, eraserY, ERASER_RADIUS)) {
 							toDelete.push(el.id);
@@ -941,6 +944,7 @@ export function getToolHandler(toolType: ToolType | 'math'): ToolHandler {
 		case 'arrow': return createArrowTool();
 		case 'text': return createTextTool();
 		case 'math': return createMathTool();
+		case 'flow': return createFlowTool(createMoveInteraction);
 		case 'eraser': return createEraserTool();
 		case 'select': return createSelectTool();
 		case 'pan': return createPanTool();

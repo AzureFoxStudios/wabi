@@ -1,8 +1,9 @@
+import { flowLinksTouching, isFlowLink } from './flowMap';
 import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
-import { resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
+import { resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
 import { cloneElement, cloneElements, estimateBytes, estimateLayerBytes, pushUndo, type UndoEntry } from './boardUndo';
 import { cloneWhiteboardLayers } from './layers';
 
@@ -50,6 +51,21 @@ export function addElement(
 	next.redoStack = [];
 	if (committed && patchListener) patchListener('create', committed);
 	return next;
+}
+
+/** A whole flow map at once: one step to take back. */
+export function addFlowMap(state: BoardState, els: BoardElement[], patchListener: PatchListener | null): BoardState {
+	const layerId = resolveFlowLayerId(state.layers, state.activeLayerId);
+	if (!els.length || !layerAllowsNewContent(state.layers.find((layer) => layer.id === layerId))) return state;
+	const added = els.map((el) => ({ ...el, layerId }) as BoardElement);
+	for (const el of added) patchListener?.('create', el);
+	return {
+		...state,
+		elements: [...state.elements, ...added],
+		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
+		redoStack: [],
+		isDirty: true
+	};
 }
 
 export interface UpdateElementOptions {
@@ -133,6 +149,8 @@ export function deleteElements(
 	if (ids.length === 0) return state;
 	ids = ids.filter(id => { const element = state.elements.find(element => element.id === id); const layer = state.layers.find(layer => layer.id === element?.layerId); return element && !element.locked && !layer?.locked && !layer?.lockPixels && !layer?.lockPosition; });
 	if (!ids.length) return state;
+	// A link is nothing without its part, so it goes in the same step.
+	ids = [...new Set([...ids, ...flowLinksTouching(state.elements, new Set(ids)).map((link) => link.id)])];
 	const idSet = new Set(ids);
 	const next: BoardState = {
 		...state,
@@ -188,9 +206,10 @@ export function duplicateElements(
 ): BoardState {
 	const newEls: BoardElement[] = [];
 	let offset = 1;
+	const copyOf = new Map<string, string>();
 	for (const id of ids) {
 		const src = state.elements.find((e) => e.id === id);
-		if (!src || !layerAllowsNewContent(state.layers.find(layer => layer.id === src.layerId))) continue;
+		if (!src || isFlowLink(src) || !layerAllowsNewContent(state.layers.find(layer => layer.id === src.layerId))) continue;
 		const maxZ = state.elements
 			.filter((element) => element.layerId === src.layerId)
 			.reduce((m, e) => Math.max(m, e.zIndex), 0);
@@ -207,8 +226,18 @@ export function duplicateElements(
 			? ({ ...baseDup, points: src.points.map((point) => ({ ...point, x: point.x + 20, y: point.y + 20 })) } as BoardElement)
 			: (baseDup as BoardElement);
 		newEls.push(dup);
+		copyOf.set(src.id, dup.id);
 		offset++;
 	}
+	// Links between two copied parts come along and join the copies.
+	for (const link of state.elements) {
+		if (!isFlowLink(link)) continue;
+		const fromId = copyOf.get(link.fromId);
+		const toId = copyOf.get(link.toId);
+		if (!fromId || !toId || !layerAllowsNewContent(state.layers.find((layer) => layer.id === link.layerId))) continue;
+		newEls.push({ ...link, id: generateElementId(), fromId, toId, x: link.x + 20, y: link.y + 20, zIndex: link.zIndex + offset, updatedAt: Date.now() });
+	}
+	if (!newEls.length) return state;
 
 	const next: BoardState = {
 		...state,
@@ -240,7 +269,9 @@ export function updateElementSilent(state: BoardState, id: string, partial: Part
 	els[idx] = {
 		...els[idx],
 		...partial,
-		layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId
+		layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId,
+		// The drawing of a layer is kept until this differs.
+		updatedAt: Math.max(partial.updatedAt ?? Date.now(), els[idx].updatedAt + 1)
 	} as BoardElement;
 	return { ...state, elements: els };
 }

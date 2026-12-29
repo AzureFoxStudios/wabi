@@ -347,6 +347,15 @@ Built on 2026-12-01: a 1:1 DM that uses experimental encryption offers "Talk dir
 
 See the [design](plans/2026-12-01-direct-dm-when-server-down.md) and the [encryption research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md).
 
+## Flow maps on whiteboards — on branch `feature/flow-maps`, not in `main`
+
+A new whiteboard tool draws how something flows: sources, stores, steps, exits and goals, joined by links that carry an amount per round. Everybody who may draw can play the map, pause it, go one round or reset it, and everybody on the board sees it run. Two hints stand on the parts: *Leads nowhere* and *Piling up* (a store that grew ten rounds in a row). Four ready-made maps come with it. It uses made-up numbers only, never those of the community, and nothing about people. How it works and what it leaves out: [Flow maps](architecture/FLOW_MAPS.md).
+
+- The parts are saved with the board like any drawing. A run is not: it changes no saved board and gives no undo step.
+- Shared runs need a server with this change. On an older one a run stays on the screen of whoever plays it, and the bar says so.
+- An older app keeps the parts of a map but does not draw them, and somebody using it can still select or erase what they cannot see. Accepted by the owner on 2026-12-28: update the app; undo brings erased parts back.
+- Tested with unit tests, one server contract test and a two-person browser check (`frontend/scripts/flow-map-browser-smoke.mjs`), which also covers a phone-sized screen, reduced motion, the keyboard and a view-only person. Not tried on a real phone or in the desktop app.
+
 ## Friends and direct message repair — deployed on Tim, pending phone acceptance
 
 The `codex/friends-dm-release-20260925` branch adds server-local friend requests

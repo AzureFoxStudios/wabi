@@ -7,9 +7,14 @@
 	import { renderPaperPattern } from '$lib/whiteboard/paperPattern';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
-	import { screenToBoard, getSelectionBBox, getSelectionHandles } from '$lib/whiteboard/coords';
+	import { screenToBoard, getSelectionBBox, getSelectionHandles, movableOf, pickElement } from '$lib/whiteboard/coords';
 	import type { BoardElement, CodeElement } from '$lib/whiteboard/elementTypes';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
+	import { drawFlowDots, drawFlowHandle, drawFlowHints, drawFlowLinkSelected, flowFigures, FLOW_COLORS, type FlowHint } from '$lib/whiteboard/flowDraw';
+	import { isFlowLink, isFlowNode, leadsNowhere, placeFlowLinks, readFlowMap } from '$lib/whiteboard/flowMap';
+	import { pilingUp } from '$lib/whiteboard/flowSim';
+	import { FLOW_TRAVEL_MS, type FlowView } from '$lib/whiteboard/flowPlayer';
+	import { flowHandleParts, flowNameWanted, setFlowNames } from '$lib/whiteboard/flowTool';
 	import { getToolHandler, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
 	import { broadcastCursor } from '$lib/whiteboard/boardSync';
 	import { getRasterStrokeDirtyBounds, rasterRedo, rasterUndo } from '$lib/whiteboard/rasterLayers';
@@ -19,6 +24,8 @@
 	import { planPaste, stripDangerousClipboardText, suggestPasteLayerName } from '$lib/whiteboard/codePaste';
 	import { buildCodeElement, buildTextElement } from '$lib/whiteboard/textMetrics';
 	import { loadFontsForBoard, onFontsLoaded, setActiveFontScope } from '$lib/whiteboard/fontAssets';
+	import { accessibilityReducedMotion } from '$lib/accessibility';
+	import { profileOsReducedMotion } from '$lib/profileAppearance';
 	import './WhiteboardCanvas.css';
 
 	export let remoteCursors: Array<{ userId: string; username: string; color: string; x: number; y: number }> = [];
@@ -35,8 +42,10 @@
 	export let paperColor = '';
 
 	export let readOnly = false;
+	/** The flow map that is being played on this board. */
+	export let flow: FlowView = { shown: null, playing: false, by: '', flight: null };
 
-	const drawingTools: ReadonlySet<string> = new Set(['pen', 'line', 'rect', 'ellipse', 'arrow', 'text']);
+	const drawingTools: ReadonlySet<string> = new Set(['pen', 'line', 'rect', 'ellipse', 'arrow', 'text', 'flow']);
 	const cursorDisplay = new Map<string, { userId: string; username: string; color: string; x: number; y: number; tx: number; ty: number }>();
 	let cursorAnimId = 0;
 
@@ -173,10 +182,11 @@
 		}
 		if (showGrid) renderPaperPattern(baseCtx, vp, canvasWidth, canvasHeight, paperPattern, paperColor === '#172326', { spacing: paperSpacing, color: paperGuideColor, opacity: paperGuideOpacity });
 		const currentLayers = get(layers);
+		const figures = flow.shown ? flowFigures(readFlowMap(els), flow.shown) : undefined;
 		if (currentLayers.length > 0) {
-			renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr);
+			renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr, figures);
 		} else {
-			renderElements(baseCtx, els, vp, currentLayers);
+			renderElements(baseCtx, els, vp, currentLayers, figures);
 		}
 		baseCtx.restore();
 		if (baseStartedAt > 0 && typeof window !== 'undefined' && window.localStorage.getItem('wabi.whiteboard.perf') === '1') {
@@ -205,13 +215,14 @@
 		if (sel.size > 0) {
 			const currentLayers = get(layers);
 			const selectedEls = els.filter((e) => sel.has(e.id) && currentLayers.find((layer) => layer.id === e.layerId)?.visible !== false);
-			const bbox = getSelectionBBox(selectedEls);
+			const bbox = getSelectionBBox(movableOf(selectedEls));
 			if (bbox) {
 				renderSelectionBox(intCtx, bbox, vp);
-				const handles = getSelectionHandles(bbox, vp, 12);
-				renderHandles(intCtx, handles);
+				// The flow tool does not size or turn; its own handles are there instead.
+				if (get(activeTool) !== 'flow') renderHandles(intCtx, getSelectionHandles(bbox, vp, 12));
 			}
 		}
+		renderFlowOverlay(intCtx, els, sel, vp);
 		if (remoteCursors.length > 0) {
 			const displayed = [...cursorDisplay.values()].map((cursor) => ({
 				userId: cursor.userId,
@@ -231,6 +242,41 @@
 			}
 		}
 	}
+
+	/** What is not part of the board: dots on their way, hints, the handles that pull out a link. */
+	function renderFlowOverlay(ctx: CanvasRenderingContext2D, els: BoardElement[], sel: Set<string>, vp: { x: number; y: number; zoom: number }): void {
+		if (!els.some(isFlowNode)) return;
+		const hidden = new Set(get(layers).filter((layer) => layer.visible === false).map((layer) => layer.id));
+		const nodes = els.filter(isFlowNode).filter((el) => !hidden.has(el.layerId));
+		const links = placeFlowLinks(els).filter(isFlowLink).filter((el) => !hidden.has(el.layerId));
+		ctx.save();
+		ctx.scale(vp.zoom, vp.zoom);
+		ctx.translate(-vp.x, -vp.y);
+		for (const link of links) if (sel.has(link.id)) drawFlowLinkSelected(ctx, link);
+		if (flow.flight && !still) {
+			const along = (performance.now() - flow.flight.at) / FLOW_TRAVEL_MS;
+			const colors = new Map(nodes.map((el) => [el.id, FLOW_COLORS[el.role]]));
+			drawFlowDots(ctx, links, flow.flight.moved, colors, along);
+		}
+		if (links.length) {
+			const nowhere = leadsNowhere(readFlowMap(els));
+			const piling = flow.shown ? pilingUp(flow.shown) : new Set<string>();
+			for (const el of nodes) {
+				const hints: FlowHint[] = [];
+				if (piling.has(el.id)) hints.push({ text: $_('wb.flow_piling'), tone: 'alert' });
+				if (nowhere.has(el.id)) hints.push({ text: $_('wb.flow_nowhere'), tone: 'warn' });
+				if (hints.length) drawFlowHints(ctx, el, hints, vp.zoom);
+			}
+		}
+		if (!readOnly && get(activeTool) === 'flow') for (const el of flowHandleParts(els)) drawFlowHandle(ctx, el, vp.zoom);
+		ctx.restore();
+		if (flow.flight && !still) requestAnimationFrame(requestOverlayRender);
+	}
+	$: still = $profileOsReducedMotion || $accessibilityReducedMotion;
+	// The numbers are in the drawing of the layer, the dots are above it.
+	$: flow.shown, requestRender();
+	$: flow.flight, still, readOnly, $activeTool, $_, requestOverlayRender();
+	$: setFlowNames({ source: $_('wb.flow_source'), store: $_('wb.flow_store'), step: $_('wb.flow_step'), exit: $_('wb.flow_exit'), goal: $_('wb.flow_goal') });
 
 	const unsubEls = elements.subscribe(() => requestRender());
 	const unsubVp = viewport.subscribe(() => requestRender());
@@ -448,7 +494,7 @@
 		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable || document.querySelector('[role=dialog]')) return;
 		const ctrl = e.ctrlKey || e.metaKey;
 		if (!ctrl && !e.altKey) {
-			const toolMap: Record<string, ToolType> = { v: 'select', s: 'select', p: 'pen', d: 'pen', e: 'eraser', l: 'line', r: 'rect', o: 'ellipse', a: 'arrow', t: 'text' };
+			const toolMap: Record<string, ToolType> = { v: 'select', s: 'select', p: 'pen', d: 'pen', e: 'eraser', l: 'line', r: 'rect', o: 'ellipse', a: 'arrow', t: 'text', f: 'flow' };
 			const key = e.key.toLowerCase();
 			if (toolMap[key]) {
 				if (readOnly && toolMap[key] !== 'select') return;
@@ -492,6 +538,12 @@
 		const board = screenToBoard(e.clientX - rect.left, e.clientY - rect.top, vp);
 		const state = get(boardStore);
 		const tolerance = 6 / vp.zoom;
+		const part = pickElement(state.elements, board.x, board.y, tolerance, state.layers);
+		if (isFlowNode(part)) {
+			boardStore.select([part.id]);
+			flowNameWanted.set(true);
+			return;
+		}
 		// Top-most first; layer lock does not block an explicit edit intent,
 		// element lock does.
 		const sorted = [...state.elements].sort((a, b) => b.zIndex - a.zIndex);
@@ -655,7 +707,7 @@
 		if (isSpacePanning) return 'grab';
 		if ($activeTool === 'select' && $selection.size > 0) {
 			// Check if pointer is over a resize/rotate handle
-			const selEls = $elements.filter((e) => $selection.has(e.id));
+			const selEls = movableOf($elements.filter((e) => $selection.has(e.id)));
 			const bbox = getSelectionBBox(selEls);
 			if (bbox) {
 				const handles = getSelectionHandles(bbox, $viewport, 12);

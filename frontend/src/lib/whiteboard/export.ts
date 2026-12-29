@@ -2,6 +2,8 @@ import type { BoardDocument } from './boardStore';
 import type { BoardElement, StrokeElement } from './elementTypes';
 import { getSelectionBBox } from './coords';
 import { preloadImage, renderLayersWithBlend } from './boardRenderer';
+import { flowElementToSvg, restingFigures } from './flowDraw';
+import { placeFlowLinks } from './flowMap';
 import { sortWhiteboardLayers } from './layers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR } from './textMetrics';
 import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor } from './codeHighlight';
@@ -55,7 +57,7 @@ async function ensureImagesReady(elements: BoardElement[]): Promise<void> {
 }
 
 function resolveExportBounds(boardDocument: BoardDocument): { x: number; y: number; width: number; height: number } {
-	const bbox = getSelectionBBox(boardDocument.elements);
+	const bbox = getSelectionBBox(placeFlowLinks(boardDocument.elements));
 	if (bbox && bbox.width > 0 && bbox.height > 0) {
 		return bbox;
 	}
@@ -146,6 +148,7 @@ function escapeXml(value: string): string {
 interface SvgContext {
 	vx: number;
 	vy: number;
+	figures: ReadonlyMap<string, string>;
 }
 
 function elementToSvg(el: BoardElement, ctx: SvgContext): string {
@@ -263,6 +266,10 @@ function elementToSvg(el: BoardElement, ctx: SvgContext): string {
 			body = `<text x="${fmtNum(dx(el.x))}" y="${fmtNum(dy(el.y + (me.fontSize || 16) * 0.8))}" font-size="${fontSize}" fill="${escapeXml(color)}" font-family="serif">${escapeXml(latex)}</text>`;
 			break;
 		}
+		case 'flow-node':
+		case 'flow-link':
+			body = flowElementToSvg(el, ctx.figures, ctx.vx, ctx.vy);
+			break;
 		default:
 			body = `<!-- unsupported element type: ${elType} -->`;
 			break;
@@ -280,7 +287,7 @@ function sortElementsForExport(boardDocument: BoardDocument): BoardElement[] {
 		layerOpacity.set(layer.id, layer.opacity);
 		if (layer.visible !== false) visibleLayerIds.add(layer.id);
 	}
-	return [...boardDocument.elements]
+	return [...placeFlowLinks(boardDocument.elements)]
 		.filter((el) => {
 			if (!el.layerId) return true;
 			if (!layerOrder.has(el.layerId)) return true; // orphaned → drawn bottom
@@ -302,7 +309,7 @@ export function exportBoardAsSvg(boardDocument: BoardDocument): void {
 	const width = Math.max(1, Math.ceil(Math.abs(bounds.width) + padding * 2));
 	const height = Math.max(1, Math.ceil(Math.abs(bounds.height) + padding * 2));
 
-	const ctx: SvgContext = { vx, vy };
+	const ctx: SvgContext = { vx, vy, figures: restingFigures(boardDocument.elements) };
 
 	const groups: string[] = [];
 	const layerOrder = new Map<string, number>();

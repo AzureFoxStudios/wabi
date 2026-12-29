@@ -7,8 +7,13 @@
 		getChannelBoardId,
 		type WhiteboardPresenceUser
 	} from '$lib/whiteboard/boardTypes';
-	import { createSyncSession, boardSyncError, boardSyncReady, type SyncSession } from '$lib/whiteboard/boardSync';
-	import { boardStore, boardState, policy, selection } from '$lib/whiteboard/boardStore';
+	import { boardFlowRuns, createSyncSession, boardSyncError, boardSyncReady, emitFlowRun, type SyncSession } from '$lib/whiteboard/boardSync';
+	import { boardStore, boardState, elements, policy, selection } from '$lib/whiteboard/boardStore';
+	import { generateElementId } from '$lib/whiteboard/elementTypes';
+	import { isFlowNode, readFlowMap } from '$lib/whiteboard/flowMap';
+	import { createFlowPlayer, type FlowPlayer } from '$lib/whiteboard/flowPlayer';
+	import { accessibilityReducedMotion } from '$lib/accessibility';
+	import { profileOsReducedMotion } from '$lib/profileAppearance';
 	import { commitUnsentLayers, paintHeld } from '$lib/whiteboard/rasterLayers';
 	import { composerPostingBlocked } from './chat/composerPrivacy';
 	import { boardRoleAllowsDrawing } from '$lib/whiteboard/boardRoleAccess';
@@ -27,6 +32,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import WhiteboardCanvas from './WhiteboardCanvas.svelte';
 	import WhiteboardToolbar from './WhiteboardToolbar.svelte';
+	import WhiteboardFlowBar from './WhiteboardFlowBar.svelte';
 	import WhiteboardMathRecognize from './WhiteboardMathRecognize.svelte';
 	import WhiteboardBoardSettings from './WhiteboardBoardSettings.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
@@ -146,6 +152,26 @@
 	$: boardVisibleParticipants = boardParticipants.slice(0, 5);
 	$: boardParticipantOverflow = Math.max(0, boardParticipants.length - 5);
 
+	/** One run belongs to one visit to a board. */
+	let player = newFlowPlayer('');
+	$: flowOnBoard = $elements.some(isFlowNode);
+	// What was played is gone, and everybody's app sees that for itself.
+	$: if (!flowOnBoard && $player.shown) player.forget();
+	// Somebody who may no longer draw runs nothing for the others.
+	$: if (readOnly && $player.playing && !$player.by) player.pause();
+	$: flowReady = flowOnBoard && readFlowMap($elements).links.length > 0;
+
+	function newFlowPlayer(board: string): FlowPlayer {
+		return createFlowPlayer({
+			map: () => readFlowMap(get(elements)),
+			id: generateElementId(),
+			still: () => get(profileOsReducedMotion) || get(accessibilityReducedMotion),
+			get send() {
+				return board && !readOnly && get(boardSyncReady) && get(boardFlowRuns) ? (message: Parameters<typeof emitFlowRun>[1]) => emitFlowRun(board, message) : null;
+			}
+		});
+	}
+
 	function resetSessionState(): void {
 		presence = [];
 		remoteCursors = [];
@@ -156,6 +182,8 @@
 
 	function destroySyncSession(): void {
 		if (activeChannelId) clearWhiteboardPresence(activeChannelId);
+		// While the board can still be told that it stands still now.
+		player.destroy();
 		if (syncSession) {
 			syncSession.destroy();
 			syncSession = null;
@@ -184,7 +212,11 @@
 		}
 
 		activeChannelId = nextChannelId;
+		player = newFlowPlayer(getChannelBoardId(nextChannelId));
 		syncSession = createSyncSession(nextChannelId, {
+			onRemotePatch(payload) {
+				player.receive(payload.patch);
+			},
 			onReady() {
 				syncReady = true;
 				errorMessage = '';
@@ -407,7 +439,7 @@
 				<p>{$_('wb.desktop_only_note')}</p>
 			</div>
 		{:else}
-			<div class="whiteboard-stage">
+			<div class="whiteboard-stage" class:has-flow={flowOnBoard}>
 				{#if errorMessage || syncErrorToShow}
 					<div class="wb-notice"><Notice title={errorMessage || syncErrorToShow || ''} ondismiss={errorMessage ? dismissError : undefined} dismissLabel={$_('wb.dismiss_error')} /></div>
 				{:else if readOnly}
@@ -428,8 +460,10 @@
 					{syncReady}
 					showGrid={paperPattern !== 'none'} {paperPattern} {paperColor} {paperSpacing} {paperGuideColor} {paperGuideOpacity}
 					{readOnly}
+					flow={$player}
 				/>
 				<WhiteboardToolbar {boardId} {readOnly} />
+				{#if flowOnBoard}<WhiteboardFlowBar {player} {readOnly} ready={flowReady} alone={!($boardSyncReady && $boardFlowRuns)} />{/if}
 			</div>
 		{/if}
 	{:else}
@@ -603,6 +637,9 @@
 	.wb-notice--drawing {
 		inset-block: auto 12px;
 	}
+	.has-flow .wb-notice--drawing {
+		inset-block-end: 68px;
+	}
 	.wb-notice > :global(*) {
 		background-color: var(--w-bg);
 		pointer-events: auto;
@@ -627,6 +664,9 @@
 		}
 		.wb-notice--drawing {
 			inset-block: 12px auto;
+		}
+		.has-flow .wb-notice {
+			inset-block: 70px auto;
 		}
 	}
 </style>
