@@ -397,7 +397,14 @@ Tests named here are `path::test_name`. Paths: `core/crates/wabi-server/src/api/
 |---|---|---|
 | `GET` | `/api/addons/lore/repos/{channel_id}/history` | Repo revision history. |
 | `GET` | `/api/addons/lore/repos/{channel_id}/history/{*path}` | File-level history (native repos filter the WDB commit log; mirrors use `git log -- <path>`). |
-| `GET` | `/api/addons/lore/repos/{channel_id}/diff/{*path}` | Diff (`?from=`/`?to=`). |
+| `GET` | `/api/addons/lore/repos/{channel_id}/diff/{*path}` | Unified diff of one file between two revisions (`?from=`/`?to=`): `lore diff --source <from> --target <to> <path>`, for mirrors `git diff`. An unknown revision is an error (test: `core/addons/lore/backend/src/lib.rs::tests::a_file_difference_names_both_revisions_and_a_failure_is_an_error`). |
+
+**What's new** is the page of a project that shows this to people: every publish by day with who made it and
+which files, newest first. What others published since this person's last visit on this device is marked, and
+counted beside the page's name. A file opens its diff in the commit log. When the project has a `changes/`
+folder in the format of [Wabi's own change notes](../../changes/README.md), the notes are shown on top, and a
+commit that brought a note reads as that note. A mirror has only the newest commit, so there the notes are
+most of the page. Check: `frontend/scripts/whats-new-browser-smoke.mjs` (`WABI_SMOKE_LORE` names a real Lore program).
 
 ### 8.4 Branch operations
 
@@ -441,7 +448,7 @@ Revision cache behaviour:
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/repos/{channel_id}/manifest` | One call: `{files: [{path, size, status, etag}], headRevision, readOnly}`. |
-| `GET` | `/repos/{channel_id}/changes?since=<seq>` | Cursor-ordered per-file feed: `{changes: [{seq, path, action, etag, revision, authorUserId, timestampMicros}], latestSeq}`. `seq` is the WabiDB commit_seq — monotonic, saved per write. |
+| `GET` | `/repos/{channel_id}/changes?since=<seq>` | Cursor-ordered per-file feed: `{changes: [{seq, path, action, etag, revision, authorUserId, timestampMicros}], latestSeq}`. `seq` is the WabiDB commit_seq — monotonic, saved per write. One answer holds the oldest 1,000 entries after `since`: ask again with its `latestSeq` until nothing comes. |
 
 Every wabi-mediated upload/delete/snapshot also appends a `lore_file_change`
 event (projection `lore_file_changes`) and emits **`lore:file-changed`** to

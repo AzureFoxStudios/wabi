@@ -2230,7 +2230,6 @@
     "tab_review": "Revisión",
     "local_folder": "Carpeta local",
     "download_copy": "Descargar una copia",
-    "activity_timeline": "Cronología de actividad",
     "command_connections": "Conexiones de línea de comandos",
     "incoming_summary": "{incoming} entrantes · {conflicts} conflictos. No se ha aplicado nada a tu carpeta.",
     "review_changes": "Revisar cambios",
@@ -11356,5 +11355,24 @@
     "private": "Steam oculta tus logros. En Steam, abre Editar perfil › Configuración de privacidad y pon Detalles de los juegos en Público.",
     "failed": "Steam no responde. Prueba otra vez en un minuto.",
     "link": "Conecta Steam para mostrar logros."
+  },
+  "whats_new": {
+    "title": "Novedades",
+    "failed": "No se pudieron cargar las notas.",
+    "none": "Esta versión no tiene notas.",
+    "kind_new": "Nuevo",
+    "kind_better": "Mejor",
+    "kind_fixed": "Arreglado",
+    "hosts": "Para quien lleva el servidor",
+    "next": "En esta versión, aún sin publicar",
+    "day_again": "{day}, actualización {count}",
+    "pull_request": "Pull request {number}",
+    "settings_waits": "Ajustes (hay novedades)",
+    "see_change": "Ver qué cambió",
+    "lore_next": "Aún sin publicar",
+    "lore_since": "Cambios nuevos desde tu última visita ({day}): {count}",
+    "lore_mirror": "Un espejo solo tiene la revisión más reciente.",
+    "more_files": "y {count} más",
+    "older": "Ver anteriores"
   }
 }

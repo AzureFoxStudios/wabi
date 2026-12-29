@@ -8,6 +8,7 @@ Written 2026-11-11. **First run 2026-12-27** with lore 0.8.6 on Linux: all 8 che
 - q7: the program writes in place on a branch switch, so the guard on running downloads is needed.
 - Uploading identical bytes again was an error ("Nothing staged for commit"). Fixed on 28 December: the answer is the newest revision with `unchanged`, and nothing new is recorded.
 - `lore status` names files with spaces; Wabi left those out. Fixed on 28 December.
+- `lore diff <from> <to> <path>` takes the revisions for file names and answers nothing, so no text difference had ever shown. Fixed on 28 December: `--source` and `--target`.
 
 ## Why
 
@@ -64,6 +65,7 @@ If `lore` only exists inside a container, run the same command inside it from a 
 | `q5_observe_a_restart_while_on_a_review_branch` | If the server stops while the tree is on a review branch, where does the next direct upload land? | Observation only. Known gap: nothing puts the tree back at startup. |
 | `q6_observe_a_review_upload_during_a_staged_batch` | A commit holder has staged a batch and not sealed it. A member without `lore.commit` uploads, which goes to a review branch. Is the staged file swept into the review commit, is the branch switch refused, or are the two kept apart? Does sealing the batch afterwards pick up the review bytes? | Observation only. Either of the first two is a way for one member to disturb another's work, and review bytes in the sealed batch would be a leak to the mainline. |
 | `q7_observe_how_a_branch_switch_changes_an_open_file` | When the lore program changes a file on a branch switch, does it write in place or replace the file? A handle opened before the switch is read again afterwards. | Observation only. Range downloads read from an open handle after the service's gate is released. If the program writes in place, a download in progress during a review upload could see the other branch's bytes; the server guards against that by stopping the response, and this says whether the guard is ever needed. |
+| `a_difference_shows_the_lines_that_changed` | Do two revisions of a file give the lines that changed, and an unknown revision an error? | People read "No text differences" for changes that are there. |
 | `basic_direct_operations_work` | Upload, second revision, identical bytes again, delete, health check. | The basics differ from what the stand-in pretends. |
 
 ## Checks in the running app (need a browser, not covered above)

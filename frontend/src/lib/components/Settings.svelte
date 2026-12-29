@@ -48,6 +48,7 @@
 	import SettingsPart from './settings/SettingsPart.svelte';
 	import SettingsParts from './settings/SettingsParts.svelte';
 	import SettingsSearch from './settings/SettingsSearch.svelte';
+	import { whatsNewWaits } from '$lib/whatsNew/seen';
 	import { askToReveal, openPart, pageSearch } from './settings/settingsParts';
 	import {
 		FOOT_PAGE,
@@ -465,6 +466,7 @@
 								>
 									<Icon name={page.icon} size={17} />
 									<span>{pageLabel(page, $t)}</span>
+									{#if page.id === 'about' && $whatsNewWaits}<i class="w-dot w-dot--accent" aria-hidden="true"></i><em class="sr-only">{$t('whats_new.title')}</em>{/if}
 									{#if $isMobile}<Icon name="chevRight" size={16} class="settings-nav__chev" />{/if}
 								</button>
 							{/each}

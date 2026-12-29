@@ -613,3 +613,19 @@ async fn a_new_branch_leaves_the_project_where_it_is() {
     repo.promote("d.txt", b"on feature", "feature", None).await.unwrap();
     assert!(repo.read("c.txt").is_some() && repo.read("d.txt").is_none());
 }
+
+/// Until 28 December 2026 this answered nothing, whatever had changed.
+#[tokio::test]
+#[ignore = "needs the real lore program: set WABI_LORE_REAL_BINARY"]
+async fn a_difference_shows_the_lines_that_changed() {
+    let repo = Repo::new().await;
+    let revision = |uploaded: anyhow::Result<wabi_lore::LoreUploadResult>| uploaded.unwrap().revision.hash;
+    let first = revision(repo.upload("beds/north bed.md", b"Tomatoes.\nHerbs.\n", "one").await);
+    let other = revision(repo.upload("b.txt", b"other", "two").await);
+    let last = revision(repo.upload("beds/north bed.md", b"Beans.\nHerbs.\n", "three").await);
+    let diff = |from: String, to: String| { let service = repo.service.clone(); async move { service.file_diff(CHANNEL, "beds/north bed.md", &from, &to).await } };
+    let changed = diff(first.clone(), last.clone()).await.unwrap();
+    assert!(changed.contains("@@") && changed.contains("\n-Tomatoes.\n") && changed.contains("\n+Beans.\n") && changed.contains("\n Herbs."), "{changed}");
+    assert_eq!(diff(first, other).await.unwrap().trim(), "");
+    assert!(diff("0".repeat(63) + "1", last).await.is_err(), "an unknown revision is not \"no differences\"");
+}

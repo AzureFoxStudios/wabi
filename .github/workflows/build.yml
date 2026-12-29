@@ -429,6 +429,8 @@ jobs:
           Linux and Windows are the first pilot targets. Existing Apple builds remain unvalidated.
           Review the source/build identity, SHA256SUMS, install/upgrade and calling evidence before publication.
           NOTES
+          # What changed, in words, from changes/.
+          { echo; node scripts/changes.mjs print --for github; } >> candidate-notes.md
           # The updater manifest joins the release only when this build was
           # signed. The desktop app reads it from the release marked Latest.
           EXTRA=()

@@ -27,6 +27,8 @@ RUN npm ci --no-audit --no-fund
 # Source + shared types (Vite resolves ../../../shared from src/lib).
 COPY frontend/ ./
 COPY shared /shared
+# The change notes that Settings shows (changes/README.md).
+COPY changes /changes
 
 # Fetch pinned OpenMoji assets used by the frontend runtime.
 RUN chmod +x ./scripts/fetch-openmoji.sh \

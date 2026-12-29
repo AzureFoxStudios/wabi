@@ -537,6 +537,17 @@ export async function getLoreChanges(
 	return await res.json();
 }
 
+/** Every change after `since`. The server gives the oldest 1,000 first, so one page leaves out the newest changes of a large project. */
+export async function getAllLoreChanges(token: string, channelId: number, since = 0): Promise<LoreChangeEntry[]> {
+	const all: LoreChangeEntry[] = [];
+	for (;;) {
+		const { changes, latestSeq } = await getLoreChanges(token, channelId, since);
+		all.push(...changes);
+		if (!changes.length || !(latestSeq > since)) return all;
+		since = latestSeq;
+	}
+}
+
 export interface LoreConnectTokenInfo {
 	/** Exact revocation identifier. Optional for older servers. Not a bearer secret. */
 	tokenHash?: string;

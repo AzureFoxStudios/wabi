@@ -44,7 +44,7 @@ lore branch delete feature-x
 lore history
 
 # Diff
-lore diff <from-rev> <to-rev> <path>
+lore diff --source <from-rev> --target <to-rev> <path>   # bare revisions are taken for file names: empty answer, exit 0
 
 # Lock/unlock
 lore lock <path>
@@ -74,8 +74,7 @@ lore unlock <path>
 | `lore.unlock_file()` | `unlock_file(channel_id, path)` | `lore unlock` |
 | `lore.file_history()` | `file_history(channel_id, path_filter)` | `lore history` |
 | `lore.file_level_history()` | `file_level_history(channel_id, path)` | `lore history <path>` |
-| `lore.file_diff()` | `file_diff(channel_id, path, from, to)` | `lore diff from to path` |
-| `lore.get_diff()` | `get_diff(channel_id, path)` | `lore diff path` |
+| `lore.file_diff()` | `file_diff(channel_id, path, from, to)` | `lore diff --source from --target to path` |
 | `lore.list_branches()` | `list_branches(channel_id)` | `lore branch list` |
 | `lore.create_branch()` | `create_branch(channel_id, name, base_rev)` | `lore branch create` |
 | `lore.merge_branch()` | `merge_branch(channel_id, name)` | `lore merge` |

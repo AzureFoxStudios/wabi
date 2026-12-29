@@ -2230,7 +2230,6 @@
     "tab_review": "Review",
     "local_folder": "Local folder",
     "download_copy": "Download a copy",
-    "activity_timeline": "Activity timeline",
     "command_connections": "Command-line connections",
     "incoming_summary": "{incoming} incoming · {conflicts} conflicts. Nothing has been applied to your folder.",
     "review_changes": "Review changes",
@@ -11356,5 +11355,24 @@
     "private": "Steam hides your achievements. In Steam, open Edit Profile › Privacy Settings and set Game details to Public.",
     "failed": "Steam isn't answering. Try again in a minute.",
     "link": "Connect Steam to show achievements."
+  },
+  "whats_new": {
+    "title": "What's new",
+    "failed": "Couldn't load the notes.",
+    "none": "This build has no notes.",
+    "kind_new": "New",
+    "kind_better": "Better",
+    "kind_fixed": "Fixed",
+    "hosts": "For hosts",
+    "next": "In this build, not released yet",
+    "day_again": "{day}, update {count}",
+    "pull_request": "Pull request {number}",
+    "settings_waits": "Settings (something's new)",
+    "see_change": "See what changed",
+    "lore_next": "Not out yet",
+    "lore_since": "{count} new since {day}",
+    "lore_mirror": "A mirror only has the newest commit.",
+    "more_files": "and {count} more",
+    "older": "Show older"
   }
 }
