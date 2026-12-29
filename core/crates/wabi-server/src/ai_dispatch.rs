@@ -114,6 +114,14 @@ pub enum Work {
     Start { project_id: String, title: String },
 }
 
+/// How hard the session should think, and why that: the person said so, or was in a hurry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Effort {
+    pub effort: String,
+    pub effort_from: String,
+}
+
 /// The post of the person that an order rests on, and where the outcome goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,6 +143,9 @@ pub struct Request {
     #[serde(flatten)]
     pub work: Work,
     pub instructions: String,
+    /// `None` leaves a session at the effort it has.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     pub origin: Origin,
     #[serde(skip)]
     pub made: i64,
@@ -151,7 +162,7 @@ pub struct Request {
 impl Request {
     pub fn view(&self) -> Value {
         json!({
-            "requestId": self.request_id, "stage": self.stage, "sessionId": self.session, "link": self.link, "text": self.text,
+            "requestId": self.request_id, "effort": self.effort.as_ref().map(|asked| &asked.effort), "stage": self.stage, "sessionId": self.session, "link": self.link, "text": self.text,
             "roomId": self.origin.room_id, "threadId": self.origin.thread_id, "askedAtMillis": self.made * 1000,
         })
     }
@@ -283,7 +294,7 @@ impl AiDispatch {
     pub fn ask(&self, member: i64, request: Request, now: i64) -> Result<Request, String> {
         self.with(member, now, |desk| {
             if let Some(same) = desk.requests.iter().find(|old| old.request_id == request.request_id) {
-                return if same.work == request.work && same.instructions == request.instructions && same.asked_by_id == request.asked_by_id {
+                return if same.work == request.work && same.instructions == request.instructions && same.effort == request.effort && same.asked_by_id == request.asked_by_id {
                     Ok(same.clone())
                 } else {
                     Err("This operationId was used for something else. Use a new one for a new order.".into())
@@ -371,7 +382,7 @@ mod tests {
     }
     fn order(id: &str, session: &str) -> Request {
         Request {
-            request_id: id.into(), asked_by: "chatgpt".into(), asked_by_id: 7, work: Work::Send { session_id: session.into() }, instructions: "Say hello".into(),
+            request_id: id.into(), asked_by: "chatgpt".into(), asked_by_id: 7, work: Work::Send { session_id: session.into() }, instructions: "Say hello".into(), effort: None,
             origin: Origin { room_id: "r".into(), thread_id: "t".into(), post_id: "o".into(), post_text: "please".into() },
             made: 10, stage: Stage::Waiting, session: None, link: None, text: String::new(),
         }
@@ -405,6 +416,20 @@ mod tests {
         desk.sync(1, 9, report("a", json!([{"requestId": "x", "stage": "working", "sessionId": null, "link": null}])), 14).unwrap();
         assert_eq!(desk.request(1, "x", 14).unwrap().view()["text"], "hello");
         assert!(desk.request(2, "x", 14).is_none());
+    }
+
+    #[test]
+    fn the_computer_hears_the_effort_and_a_changed_one_is_another_order() {
+        let desk = AiDispatch::default();
+        desk.sync(1, 9, report("a", json!([])), 10).unwrap();
+        let with = |id: &str, effort: &str| Request { effort: Some(Effort { effort: effort.into(), effort_from: "said".into() }), ..order(id, "mcp:launch:1") };
+        desk.ask(1, with("x", "high"), 10).unwrap();
+        assert!(desk.ask(1, with("x", "low"), 10).is_err());
+        desk.ask(1, order("y", "mcp:launch:1"), 10).unwrap();
+        let sent = json!(desk.sync(1, 9, report("a", json!([])), 11).unwrap());
+        assert_eq!((&sent[0]["effort"], &sent[0]["effortFrom"], &sent[0]["kind"]), (&json!("high"), &json!("said"), &json!("send")));
+        assert!(sent[1].get("effort").is_none(), "nothing is said about the effort of the second");
+        assert_eq!(desk.request(1, "x", 11).unwrap().view()["effort"], "high");
     }
 
     #[test]

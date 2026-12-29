@@ -52,7 +52,7 @@ Object.assign(state, { project: { id: project.id, title: project.title }, model,
 save(state);
 let stop = false; const running = new Bridge(state).run(() => stop); running.catch(() => {});
 const until = async (test, what, seconds = 60) => { for (const end = Date.now() + seconds * 1000; Date.now() < end; await wait(700)) { const found = await test(); if (found) return found; } throw new Error(`waited for: ${what}`); };
-const outcome = (thread, order) => until(async () => (await api(`/api/forum/${room}/threads/${thread}/posts`, owner)).posts.find((p) => p.body.includes(`Order ${order.slice(0, 8)}, `)), 'the outcome in the thread', 180);
+const outcome = (thread, order) => until(async () => (await api(`/api/forum/${room}/threads/${thread}/posts`, owner)).posts.find((p) => p.body.includes(`Order ${order.slice(0, 8)}, `) && !p.body.startsWith('**Started**')), 'the outcome in the thread', 180);
 try {
 	const seen = await until(async () => { const all = await dot.tool('list_coding_sessions'); return all.sessions.length && all; }, 'the session in the list');
 	const session = seen.sessions.find((s) => s.sessionId === made.threadId);
@@ -73,10 +73,10 @@ try {
 	const blocked = /usage limit|nothing left/i.test(answer.body);
 	if (!blocked) assert.match(answer.body, /ROUTE-OK/);
 	ok(`the order reached exactly that session; the thread has: ${answer.body.replaceAll('\n', ' ').slice(0, 260)}`);
-	const second = order(thread.post_id ?? thread.thread_id, { projectId: project.id, title: 'Peas (GPT)' });
+	const second = order(thread.post_id ?? thread.thread_id, { projectId: project.id, title: 'Peas (GPT)', effort: 'medium', effortFrom: 'said' });
 	const started = await dot.tool('start_coding_session', second);
 	await outcome(thread.thread_id, second.operationId);
-	if (started.sessionId) { const { thread: fresh } = await t3.tool('t3_thread_read', { threadId: started.sessionId, limit: 1 }); assert.equal(fresh.title, 'Peas (GPT)'); assert.equal(fresh.runtimeMode, 'approval-required'); ok(`a new named, supervised session: ${started.sessionId} ${started.link}`); }
+	if (started.sessionId) { const { thread: fresh } = await t3.tool('t3_thread_read', { threadId: started.sessionId, limit: 1 }); assert.equal(fresh.title, 'Peas (GPT)'); assert.equal(fresh.runtimeMode, 'approval-required'); const { modelSelection } = await t3.tool('t3_thread_configure', { threadId: started.sessionId }); assert.equal(modelSelection.options.find((o) => o.id === 'reasoningEffort')?.value, 'medium'); ok(`a new named, supervised session: ${started.sessionId} ${started.link}`); }
 	else { assert(blocked); ok('with nothing left no new session is started'); }
 	const posts = (await api(`/api/forum/${room}/threads/${thread.thread_id}/posts`, owner)).posts; await wait(8000);
 	assert.equal((await api(`/api/forum/${room}/threads/${thread.thread_id}/posts`, owner)).posts.length, posts.length); ok('each outcome is posted once');

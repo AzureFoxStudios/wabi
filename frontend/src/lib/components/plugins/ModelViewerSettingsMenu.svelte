@@ -4,18 +4,18 @@
   import type { AnimationLoopMode, ThreadMode } from './modelViewerHelpers';
   let {
     autoRotate = false, showGrid = true, showAxes = false, showRig = true, showDebugStats = false,
-    animationClipOptions = [], selectedAnimationIndex = $bindable(0), animationPlaying = true,
+    animationClipOptions = [],
     animationSpeed = 1, animationLoopMode = $bindable<AnimationLoopMode>('repeat'), threadMode = $bindable<ThreadMode>('auto'),
     onToggleAutoRotate, onResetView, onToggleGrid, onToggleAxes, onToggleRig, onToggleDebugStats,
-    onAnimationClipChange, onToggleAnimationPlayback, onAnimationLoopModeChange, onAnimationSpeedChange, onThreadModeChange
+    onAnimationLoopModeChange, onAnimationSpeedChange, onThreadModeChange
   }: {
     autoRotate?: boolean; showGrid?: boolean; showAxes?: boolean; showRig?: boolean; showDebugStats?: boolean;
     animationClipOptions?: Array<{ index: number; name: string; duration: number }>;
-    selectedAnimationIndex?: number; animationPlaying?: boolean; animationSpeed?: number;
+    animationSpeed?: number;
     animationLoopMode?: AnimationLoopMode; threadMode?: ThreadMode;
     onToggleAutoRotate: () => void; onResetView: () => void; onToggleGrid: () => void; onToggleAxes: () => void;
-    onToggleRig: () => void; onToggleDebugStats: () => void; onAnimationClipChange: (event: Event) => void;
-    onToggleAnimationPlayback: () => void; onAnimationLoopModeChange: (event: Event) => void;
+    onToggleRig: () => void; onToggleDebugStats: () => void;
+    onAnimationLoopModeChange: (event: Event) => void;
     onAnimationSpeedChange: (event: Event) => void; onThreadModeChange: (event: Event) => void;
   } = $props();
 </script>
@@ -34,8 +34,6 @@
 {#if animationClipOptions.length > 0}
   <section class="mv-panel-section">
     <h5>{$_('mv.animation')}</h5>
-    <label class="mv-field">{$_('mv.clip')}<select class="w-select" bind:value={selectedAnimationIndex} onchange={onAnimationClipChange}>{#each animationClipOptions as clip}<option value={clip.index}>{clip.name}</option>{/each}</select></label>
-    <div class="mv-inline-actions"><button type="button" class="w-btn w-btn--sm" aria-pressed={animationPlaying} onclick={onToggleAnimationPlayback}>{animationPlaying ? $_('mv.pause') : $_('mv.play')}</button></div>
     <label class="mv-field">{$_('mv.loop')}<select class="w-select" bind:value={animationLoopMode} onchange={onAnimationLoopModeChange}><option value="repeat">{$_('mv.repeat')}</option><option value="once">{$_('mv.once')}</option><option value="pingpong">{$_('mv.pingpong')}</option></select></label>
     <label class="mv-range-label">{$_('mv.speed')} <span>{animationSpeed.toFixed(1)}×</span><input class="w-range" type="range" min="0.1" max="2.5" step="0.1" value={animationSpeed} oninput={onAnimationSpeedChange} /></label>
     <p class="mv-note">{$_('mv.note_measure')}</p>

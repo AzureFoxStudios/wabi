@@ -1,6 +1,6 @@
 # Wabi Project Status
 
-**Updated:** 2026-12-28
+**Updated:** 2026-12-29
 
 **Purpose:** canonical product-status boundary for operators, contributors, reviewers, and AI agents.
 
@@ -13,7 +13,7 @@ Wabi moves quickly. Dated plans and old PR descriptions are useful history, but 
 - **Live before that, all on 28 December 2026:** `ac2ee5006`, the same files as `main` at `292402446`, the merge of pull request 477, since about 10:58 UTC; `673f3640a`, the same files as `main` at `37df570c8`, since about 08:57 UTC; `3804904ba` since about 03:23 UTC.
 - **What each update changed:** the [change notes](../changes/README.md), one folder for each update since 27 December 2026. They are also in the app, under Settings › About › What's new. Older updates are in the Git history of this page.
 - **Change notes and What's new (28 December, in the code this page comes with, not live yet):** the notes in the app and in Lore projects, the check that asks for one in a pull request, and line-by-line differences in Lore projects kept in Wabi, which never showed before because the server called the Lore program wrongly. Tried in Chromium with a real Lore program and made-up accounts, at computer and phone size. Not tried: Safari, a real phone, the desktop app. The Spanish and Thai words have had no native reader.
-- **Posts laid out, in the room and in the Reader (29 December, on the branch `feature/update-card`, not live):** an announcement channel shows a post with pictures, or a long one, as a card, and the Reader opens a long message with its own title, author, pictures and sections in the theme's colors. Change notes can have a headline and a picture, for that post and for the top of What's new. Only the page changed; nothing new is stored. Built by an AI agent and tried in Chromium on Linux with a disposable server and a scripted AI client, at computer and phone size. Not tried: Safari, Firefox, a real phone, the desktop app. The Spanish and Thai words have had no native reader.
+- **Posts laid out, in the room and in the Reader (29 December, in the code this page comes with, not live yet):** an announcement channel shows a post with pictures, or a long one, as a card, and the Reader opens a long message with its own title, author, pictures and sections in the theme's colors. Change notes can have a headline and a picture, for that post and for the top of What's new. Only the page changed; nothing new is stored. Built by an AI agent and tried in Chromium on Linux with a disposable server and a scripted AI client, at computer and phone size. Not tried: Safari, Firefox, a real phone, the desktop app. The Spanish and Thai words have had no native reader.
 - **In `main` since 28 December 2026, all at once:** every open pull request and every branch with finished work (457, 458, 460 to 465, 468 to 473, 442, 443, 399, 385 and the branches named in the sections below). They were made side by side and tested together only after they were joined. Most of it has had no check on a phone, and no human review.
 - **Building a community from a plan (28 December, nobody has looked at its screens yet):** a plan that a form, a file or an AI wrote, folders that can be closed, hidden roles, links for a group, members who wait for a role, and more than 16 listed roles. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md).
 - **Older sections on this page** were written before their work was merged. Where a section below was headed "candidate, not deployed" and its code is now in `main`, the heading says so. "In `main`" does not mean accepted: the browser, phone and desktop checks a section lists as open are still open unless it says otherwise, and what is off by default stays off.
@@ -265,6 +265,14 @@ opens the data. A room that was set to Read only stays so there, as a mute that 
 Tried on a disposable server with a small scripted AI client in Chromium on Linux, at desktop and phone width. Not tried: a real AI
 app, a real phone, and the Spanish and Thai words by a native reader. See [Which AIs are there](features/AI_CONNECTIONS.md#which-ais-are-there).
 
+**"Is reading", "nothing to add", and effort on orders (28 December, in `main` since 29 December 2026):**
+built by an AI agent. People see when an AI reads a message it may answer, when it has nothing to say, and, for the one who called
+it, that no answer came. A new coding session needs an effort, and the thread gets its link as soon as it starts. The tests of the
+server, the page and the bridge pass, and the lines were looked at with a disposable server and a small scripted AI client in Chromium
+on Linux, at desktop and phone width (`frontend/scripts/ai-seen-browser-smoke.mjs`). Not tried: a real AI app, a real phone, the
+bridge on a real T3 Code, and the Spanish and Thai words by a native reader. See
+[What an AI did with your message](features/AI_CONNECTIONS.md#what-an-ai-did-with-your-message).
+
 **An invite for the whole server (live since 22 December, in `main`
 since 24 December 2026):** the owner makes one
 invite in Server Center > AI and can leave rooms out. The AI can also write privately to the
@@ -346,7 +354,7 @@ Built on 2026-12-01: a 1:1 DM that uses experimental encryption offers "Talk dir
 
 See the [design](plans/2026-12-01-direct-dm-when-server-down.md) and the [encryption research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md).
 
-## Flow maps on whiteboards — on branch `feature/flow-maps`, not in `main`
+## Flow maps on whiteboards — in `main` since 29 December 2026
 
 A new whiteboard tool draws how something flows: sources, stores, steps, exits and goals, joined by links that carry an amount per round. Everybody who may draw can play the map, pause it, go one round or reset it, and everybody on the board sees it run. Two hints stand on the parts: *Leads nowhere* and *Piling up* (a store that grew ten rounds in a row). Four ready-made maps come with it. It uses made-up numbers only, never those of the community, and nothing about people. How it works and what it leaves out: [Flow maps](architecture/FLOW_MAPS.md).
 

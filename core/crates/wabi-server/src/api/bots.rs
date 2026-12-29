@@ -757,6 +757,17 @@ pub(super) async fn may_answer(
     if !state.bot_conversations.may_check(auth.user_id as u64, crate::bot_policy::now_micros()) {
         return Err(AppError::TooManyRequests("Too many checks; wait a minute".into()));
     }
+    may_answer_now(state, auth, channel_id, reply_to, member).await
+}
+
+/// The same without counting it as a check of the AI: for what Wabi itself wants to know.
+pub(super) async fn may_answer_now(
+    state: &AppState,
+    auth: &AuthUser,
+    channel_id: &str,
+    reply_to: &str,
+    member: Option<Member>,
+) -> Result<Option<String>> {
     let _membership = state.membership_gate.clone().read_owned().await;
     let answer = Answer { channel_id, reply_to: Some(reply_to), text: None };
     match authorize_bot_post(state, auth, answer, member).await {

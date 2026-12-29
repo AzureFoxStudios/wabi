@@ -3,6 +3,8 @@
   import { loadObjLoader, loadOrbitControls, loadStlLoader, loadThree, readGltf, readModel } from '$lib/threeEngine';
   import { onMount } from 'svelte';
   import { onThemeChange, sceneColours } from './model-viewer/sceneTheme';
+  import Icon from '$lib/components/ui/Icon.svelte';
+  import { studioEnvironment } from './model-viewer/studio';
   import ModelViewerShell from './ModelViewerShell.svelte';
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
   import ModelInspectorPanel from './model-viewer/ModelInspectorPanel.svelte';
@@ -46,7 +48,7 @@
   let viewMode = $state<ViewMode>('textured');
   let showGrid = $state(true);
   let showAxes = $state(false);
-  let showRig = $state(true);
+  let showRig = $state(false);
   let showDebugStats = $state(false);
   let debugStats = $state('');
   let rigStatusNote = $state('');
@@ -54,6 +56,9 @@
   let animationClipOptions = $state<Array<{ index: number; name: string; duration: number }>>([]);
   let selectedAnimationIndex = $state(0);
   let animationPlaying = $state(true);
+  let clipTime = $state(0);
+  const duration = $derived(animationClipOptions[selectedAnimationIndex]?.duration ?? 0);
+  let seekClip: ((seconds: number) => void) | null = null;
   let animationSpeed = $state(1);
   let animationLoopMode = $state<AnimationLoopMode>('repeat');
 
@@ -126,8 +131,10 @@
   function handleAnimationClipChange(event: Event): void {
     const value = Number.parseInt((event.target as HTMLSelectElement).value, 10);
     if (!Number.isFinite(value)) return;
+    const playing = animationPlaying;
     inspector?.clearMeasurement();
     inspector?.select(null);
+    animationPlaying = playing;
     selectedAnimationIndex = value;
     setAnimationClipRuntime?.(value);
   }
@@ -214,7 +221,7 @@
     let controls: any;
     let grid: any;
     /** The grid is a floor for this model: its cells and height follow the model's size. */
-    let floor = { scale: 1, y: -0.01 };
+    let floor = { scale: 1, y: -0.01, x: 0, z: 0 };
     let stopThemeWatch: (() => void) | undefined;
     let axes: any;
     let clock: any;
@@ -338,7 +345,7 @@
     };
 
     const updateRigOverlays = () => {
-      if (!THREE || rigOverlays.length === 0) return;
+      if (!showRig || !THREE || rigOverlays.length === 0) return;
       if (!tmpBonePosA) tmpBonePosA = new THREE.Vector3();
       if (!tmpBonePosB) tmpBonePosB = new THREE.Vector3();
       if (!tmpBoneMid) tmpBoneMid = new THREE.Vector3();
@@ -394,9 +401,8 @@
         if (mesh?.isSkinnedMesh && 'skinning' in material) {
           material.skinning = true;
         }
-        if ('side' in material && (mesh?.isSkinnedMesh || material.transparent)) {
-          material.side = THREE.DoubleSide;
-        }
+        // Preserve the source's sidedness, alpha test and depth settings.
+        if (material.map) material.map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
         for (const key of materialTextureKeys) {
           setColorTextureSpace((material as any)[key], THREE);
         }
@@ -534,6 +540,9 @@
       action.clampWhenFinished = false;
     };
 
+    // Three advances action.time forwards even on the return leg.
+    let returning = false;
+    const poseTime = () => returning ? duration - activeAction.time : activeAction.time;
     const playAnimationClip = (clipIndex: number) => {
       if (!mixer || animationClips.length === 0) return;
       const nextClip = animationClips[clipIndex];
@@ -550,6 +559,9 @@
       activeAction.setEffectiveTimeScale(animationSpeed);
       activeAction.play();
       activeAction.paused = !animationPlaying;
+      clipTime = 0;
+      returning = false;
+      mixer.update(0);
     };
 
     const dispose = () => {
@@ -579,7 +591,9 @@
       disposeMaterialLike(grid?.material);
       axes?.geometry?.dispose?.();
       disposeMaterialLike(axes?.material);
+      scene?.environment?.dispose();
       renderer?.dispose?.();
+      seekClip = null;
       worker?.terminate?.();
       mixer?.stopAllAction?.();
       applyViewModeRuntime = null;
@@ -594,6 +608,7 @@
       setAnimationLoopRuntime = null;
     };
 
+    let referenceSize = { x: 1, y: 1, z: 1 };
     const fitCameraToObject = (object: any, ThreeNs: any) => {
       const box = new ThreeNs.Box3().setFromObject(object);
       if (box.isEmpty()) return;
@@ -602,9 +617,10 @@
       const stage = canvas?.parentElement;
       const aspect = stage ? Math.max(stage.clientWidth, 1) / Math.max(stage.clientHeight, 1) : 1;
       camera.aspect = aspect;
-      const distance = frameDistance(size, camera.fov, aspect);
+      referenceSize = size;
+      const direction = new ThreeNs.Vector3(0.53, 0.31, 1).normalize();
+      const distance = frameDistance(size, camera.fov, aspect, direction);
       if (distance === null) throw new Error('This model has invalid or excessively large bounds.');
-      const direction = new ThreeNs.Vector3(1, 0.65, 1).normalize();
       camera.position.copy(center).addScaledVector(direction, distance);
       camera.near = Math.max(distance / 1000, 1e-7);
       camera.far = Math.max(distance * 100, 1);
@@ -632,25 +648,34 @@
         scene = new THREE.Scene();
 
         camera = new THREE.PerspectiveCamera(55, 1, 0.01, 2000);
-        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.0;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         clock = new THREE.Clock();
 
-        const hemi = new THREE.HemisphereLight(0xffffff, 0x263238, 1.2);
-        const key = new THREE.DirectionalLight(0xffffff, 1.1);
-        key.position.set(3, 5, 2);
-        scene.add(hemi, key);
+        // Keep the direct lights for OBJ/Phong and WebGL implementations without float targets.
+        if (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float')) {
+          scene.environment = studioEnvironment(THREE);
+        }
+        const hemi = new THREE.HemisphereLight(0xeaf3ff, 0xd7c6ba, scene.environment ? 0.47 : 1.45);
+        const key = new THREE.DirectionalLight(0xfff3e4, 2.35);
+        key.position.set(-3, 5, 4);
+        const rim = new THREE.DirectionalLight(0xc4e0ff, 2.7);
+        rim.position.set(3, 3, -4);
+        scene.add(hemi, key, rim);
 
-        const placeGrid = () => { grid.scale.setScalar(floor.scale); grid.position.y = floor.y; };
+        const placeGrid = () => {
+          grid.scale.setScalar(floor.scale);
+          grid.position.set(floor.x, floor.y, floor.z);
+        };
         const applyTheme = () => {
           if (disposed || !scene) return;
           const colours = sceneColours(host);
-          scene.background = new THREE.Color(colours.ground);
           if (grid) { scene.remove(grid); grid.geometry?.dispose?.(); disposeMaterialLike(grid.material); }
           grid = new THREE.GridHelper(20, 20, colours.lineStrong, colours.line);
+          Object.assign(grid.material, { transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false });
           placeGrid();
           grid.visible = showGrid;
           scene.add(grid);
@@ -679,7 +704,10 @@
           const objectBounds = new THREE.Box3().setFromObject(object);
           const objectSize = objectBounds.getSize(new THREE.Vector3());
           const maxObjectSize = Math.max(objectSize.x, objectSize.y, objectSize.z) || 1;
-          floor = { scale: niceStep(maxObjectSize / 10), y: objectBounds.min.y - maxObjectSize * 0.002 };
+          const scale = niceStep(maxObjectSize / 10);
+          const centre = objectBounds.getCenter(new THREE.Vector3());
+          floor = { scale, y: objectBounds.min.y - maxObjectSize * 0.002,
+            x: Math.round(centre.x / scale) * scale, z: Math.round(centre.z / scale) * scale };
           placeGrid();
           const jointRadius = Math.min(0.07, Math.max(0.009, maxObjectSize * 0.014));
           const seenMaterial = new Set<any>();
@@ -783,9 +811,24 @@
         setAnimationClipRuntime = (index: number) => {
           playAnimationClip(index);
         };
+        seekClip = (seconds) => {
+          if (!activeAction || !Number.isFinite(seconds)) return;
+          // Selecting or measuring recalculates exact skinned bounds. Clear
+          // stale pose markers once, not for every pixel of a scrub.
+          pauseForInspection();
+          if (inspectorSnapshot.measurePoints) inspector?.clearMeasurement();
+          if (inspectorSnapshot.selectedId !== null) inspector?.select(null);
+          returning = false;
+          activeAction.reset().play();
+          activeAction.paused = true;
+          activeAction.time = clipTime = Math.min(duration, Math.max(0, seconds));
+          mixer.update(0);
+        };
         setAnimationPlayingRuntime = (playing: boolean) => {
           if (!activeAction) return;
+          if (playing && activeAction.time >= duration) playAnimationClip(selectedAnimationIndex);
           activeAction.paused = !playing;
+          clipTime = poseTime();
         };
         setAnimationSpeedRuntime = (speed: number) => {
           if (!activeAction) return;
@@ -793,6 +836,11 @@
         };
         setAnimationLoopRuntime = (mode: AnimationLoopMode) => {
           if (!activeAction) return;
+          const time = poseTime();
+          returning = false;
+          activeAction.reset().play();
+          activeAction.time = time;
+          activeAction.paused = !animationPlaying;
           applyAnimationLoopModeToAction(activeAction, mode);
         };
 
@@ -817,7 +865,14 @@
           if (animationClipOptions.length > 0) {
             mixer = new THREE.AnimationMixer(gltf.scene);
             selectedAnimationIndex = 0;
-            animationPlaying = true;
+            animationPlaying = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            mixer.addEventListener('loop', ({ loopDelta }: { loopDelta: number }) => {
+              if (animationLoopMode === 'pingpong' && loopDelta % 2) returning = !returning;
+            });
+            mixer.addEventListener('finished', () => {
+              animationPlaying = false;
+              clipTime = duration;
+            });
             playAnimationClip(0);
           }
         } else if (ext === 'obj') {
@@ -868,14 +923,14 @@
               geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(workerResult.index), 1));
             }
 
-            const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+            const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0xbcc9d4, roughness: 0.54, metalness: 0.16 }));
             mesh.name = fileName;
             addLoadedObject(mesh);
           } else {
             const [STLLoader, bytes] = await Promise.all([loadStlLoader(), readModel(src, reading.signal)]);
             if (disposed) return;
             const geometry = new STLLoader().parse(bytes);
-            const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+            const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0xbcc9d4, roughness: 0.54, metalness: 0.16 }));
             mesh.name = fileName;
             addLoadedObject(mesh);
           }
@@ -888,6 +943,7 @@
         applyViewMode(viewMode);
         inspector = createModelInspectorRuntime({
           THREE, root: loadedRoot, scene, camera, controls, renderer, canvas,
+          onFrame: (size) => { referenceSize = size; },
           onChange: (snapshot) => { inspectorSnapshot = snapshot; }, onInspect: pauseForInspection
         });
 
@@ -897,9 +953,9 @@
           const width = Math.max(stage.clientWidth, 1);
           const nextHeight = Math.max(stage.clientHeight, 1);
           const nextAspect = width / nextHeight;
-          const referenceSize = { x: 1, y: 1, z: 1 };
-          const oldFit = frameDistance(referenceSize, camera.fov, camera.aspect);
-          const newFit = frameDistance(referenceSize, camera.fov, nextAspect);
+          const eye = camera.position.clone().sub(controls.target);
+          const oldFit = frameDistance(referenceSize, camera.fov, camera.aspect, eye);
+          const newFit = frameDistance(referenceSize, camera.fov, nextAspect, eye);
           if (oldFit && newFit && controls && Math.abs(camera.aspect - nextAspect) > 0.0001) {
             const ratio = newFit / oldFit;
             camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);
@@ -917,6 +973,9 @@
           if (mixer && clock) {
             const delta = clock.getDelta();
             mixer.update(delta);
+            if (activeAction && (!animationPlaying || Math.abs(poseTime() - clipTime) >= 1 / 30)) {
+              clipTime = poseTime();
+            }
           }
           loadedRoot?.updateMatrixWorld?.(true);
           updateRigOverlays();
@@ -1014,16 +1073,32 @@
   {#snippet canvasContent()}
     <canvas bind:this={canvas} tabindex="0" aria-label={`3D model ${fileName}. Drag to orbit. F fits the view. 0 isometric, 1 front, 3 right, 7 top.`}></canvas>
   {/snippet}
+  {#snippet transport()}
+    {#if animationClipOptions.length}
+      <div class="mv-transport" role="group" aria-label={$_('mv.animation')}>
+        <button type="button" class="w-ibtn" aria-label={animationPlaying ? $_('mv.pause') : $_('mv.play')}
+          title={animationPlaying ? $_('mv.pause') : $_('mv.play')} onclick={toggleAnimationPlayback}>
+          <Icon name={animationPlaying ? 'pause' : 'play'} size={17} />
+        </button>
+        <select class="w-select" aria-label={$_('mv.clip')} value={selectedAnimationIndex} onchange={handleAnimationClipChange}>
+          {#each animationClipOptions as clip}<option value={clip.index}>{clip.name}</option>{/each}
+        </select>
+        <input class="w-range" type="range" min="0" max={duration} step="0.001" value={clipTime}
+          disabled={!duration} aria-label={$_('mv.animation')} aria-valuetext={clipTime.toFixed(2) + ' s'}
+          oninput={(event) => seekClip?.(event.currentTarget.valueAsNumber)} />
+        <span>{clipTime.toFixed(2)} / {duration.toFixed(2)} s</span>
+      </div>
+    {/if}
+  {/snippet}
   {#snippet inspectorContent()}
     {#if inspector}<ModelInspectorPanel snapshot={inspectorSnapshot} runtime={inspector} {fileName} bind:sourceUnit bind:displayUnit />{/if}
   {/snippet}
   {#snippet settingsMenu()}
     <ModelViewerSettingsMenu
       {autoRotate} {showGrid} {showAxes} {showRig} {showDebugStats} {animationClipOptions}
-      bind:selectedAnimationIndex {animationPlaying} {animationSpeed} bind:animationLoopMode bind:threadMode
+      {animationSpeed} bind:animationLoopMode bind:threadMode
       onToggleAutoRotate={toggleAutoRotate} onResetView={resetView} onToggleGrid={toggleGrid}
       onToggleAxes={toggleAxes} onToggleRig={toggleRig} onToggleDebugStats={toggleDebugStats}
-      onAnimationClipChange={handleAnimationClipChange} onToggleAnimationPlayback={toggleAnimationPlayback}
       onAnimationLoopModeChange={handleAnimationLoopModeChange} onAnimationSpeedChange={handleAnimationSpeedChange}
       onThreadModeChange={handleThreadModeChange}
     />

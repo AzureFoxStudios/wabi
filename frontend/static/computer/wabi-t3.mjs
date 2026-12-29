@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { chooseDispatch, Desk, limitsText, noOrders, readLimits } from './dispatch.mjs';
+import { chooseDispatch, Desk, effortNow, effortOf, limitsText, noOrders, readLimits, setEffort, webLink, withEffort } from './dispatch.mjs';
 
 const FILE = process.env.WABI_T3_STATE || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wabi-t3', 'state.json');
 const UNIT = 'wabi-t3.service';
@@ -20,7 +20,7 @@ export const RUN = `node "${SELF}"`;
 const PART = 3500; // Wabi takes 4000 characters a message.
 const PARTS = 3; // Wabi takes 6 messages an hour without an answer.
 const ENDED = new Set(['completed', 'failed', 'cancelled', 'canceled', 'interrupted', 'stopped', 'rolled_back', 'idle']);
-const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!limits — how much of each AI is left\nPermission requests are answered in T3 Code only.';
+const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!effort low, medium or high — how hard it thinks, from the next message on\n!limits — how much of each AI is left\nPermission requests are answered in T3 Code only.';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (...words) => console.log(new Date().toISOString(), ...words);
 
@@ -212,7 +212,7 @@ export class Bridge {
 
 	async take(text) {
 		const { state } = this;
-		const [, command, rest = ''] = text.match(/^!(new|stop|status|limits|help)\b\s*([\s\S]*)$/i) ?? [];
+		const [, command, rest = ''] = text.match(/^!(new|stop|status|limits|effort|help)\b\s*([\s\S]*)$/i) ?? [];
 		switch (command?.toLowerCase()) {
 			case 'help': return this.say(HELP);
 			case 'limits': return this.say(limitsText(readLimits()));
@@ -221,9 +221,19 @@ export class Bridge {
 				await this.t3.tool('t3_thread_interrupt', { threadId: state.thread });
 				return;
 			case 'status': {
-				if (!state.thread) return this.say(`Project: ${state.project.title}. No thread yet; your next message starts one.`);
+				const { level } = await this.effortIfKnown();
+				if (!state.thread) return this.say(`Project: ${state.project.title}. No thread yet; your next message starts one.${level ? `\nEffort: ${level}` : ''}`);
 				const { thread } = await this.t3.tool('t3_thread_read', { threadId: state.thread, limit: 1 });
-				return this.say(`Project: ${state.project.title}\nThread: ${thread.title}\nNow: ${thread.pendingRequestCount ? 'waiting for you in T3 Code' : thread.status}\nModel: ${thread.model}`);
+				return this.say(`Project: ${state.project.title}\nThread: [${thread.title.replace(/[[\]\\\n]/g, ' ')}](${webLink(thread.link, thread.threadId)})\nNow: ${thread.pendingRequestCount ? 'waiting for you in T3 Code' : thread.status}\nModel: ${thread.model}${level ? `\nEffort: ${level}` : ''}`);
+			}
+			case 'effort': {
+				const { option, level } = await this.effort();
+				if (!option) return this.say('This model has no effort to set.');
+				const wanted = rest.trim().toLowerCase();
+				if (!option.values.includes(wanted)) return this.say(`Effort is ${level ?? 'unknown'}. To change it, write !effort and one of: ${option.values.join(', ')}.`);
+				if (state.thread) await setEffort(this.t3, state.thread, wanted);
+				state.effort = wanted; save(state);
+				return this.say(`Effort is ${wanted} from your next message on, also in new threads.${state.run ? ' What runs now is not changed.' : ''}`);
 			}
 			case 'new':
 				if (state.run) return this.say('The thread is still working. Send !stop first, or wait.');
@@ -238,10 +248,30 @@ export class Bridge {
 			const sent = await this.t3.tool('t3_thread_send', { threadId: state.thread, message: text, mode: 'auto' });
 			if (state.run !== sent.runId) Object.assign(state, { run: sent.runId, after: state.run ? state.after : items[0]?.position ?? -1 });
 		} else {
-			const made = await this.t3.tool('t3_thread_launch', { projectId: state.project.id, title: text.split('\n')[0].slice(0, 80), generateTitle: true, runtimeMode: 'approval-required', message: text, ...(state.model ? { modelSelection: state.model } : {}) });
-			Object.assign(state, { thread: made.threadId, run: made.runId, after: -1 });
+			const picked = state.effort ? await this.effortIfKnown() : {};
+			const modelSelection = picked.option?.values.includes(state.effort) ? withEffort(picked.selection, picked.option, state.effort) : state.model;
+			const made = await this.t3.tool('t3_thread_launch', { projectId: state.project.id, title: text.split('\n')[0].slice(0, 80), generateTitle: true, runtimeMode: 'approval-required', message: text, ...(modelSelection ? { modelSelection } : {}) });
+			Object.assign(state, { thread: made.threadId, run: made.runId, after: -1 }); save(state);
+			// Where this work can be found again. It has started, with or without this line.
+			const about = await this.t3.tool('t3_thread_read', { threadId: made.threadId, limit: 1 }).catch(() => null);
+			if (about?.thread?.link) this.say(`New thread: ${webLink(about.thread.link, made.threadId)}`);
 		}
 		state.asked = null; save(state);
+	}
+
+	/** As `effort`, for where it is a side matter: a T3 Code that refuses to tell stops nothing. */
+	async effortIfKnown() {
+		try { return await this.effort(); } catch (error) { if (error.refused) return {}; throw error; }
+	}
+	/** The effort of the thread, or of the next one: { selection, option, level }. */
+	async effort() {
+		const { state } = this;
+		const selection = state.thread ? (await this.t3.tool('t3_thread_configure', { threadId: state.thread })).modelSelection
+			: state.model ?? (await this.t3.tool('t3_project_list')).projects.find((project) => (project.projectId ?? project.id) === state.project.id)?.defaultModelSelection;
+		if (!selection) return {};
+		const option = await effortOf(this.t3, selection);
+		const wanted = !state.thread && option?.values.includes(state.effort) ? state.effort : null;
+		return { selection, option, level: wanted ?? effortNow(selection, option) };
 	}
 
 	// A question of the agent, when this text can answer it. Never a permission request: T3 Code has no tool for that.
