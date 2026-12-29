@@ -14,6 +14,7 @@ export interface ModelInspectorOptions {
   canvas: HTMLCanvasElement;
   onChange: (snapshot: InspectorSnapshot) => void;
   onInspect: () => void;
+  onSurface?: (hit: any) => boolean;
   onFrame?: (size: Point3) => void;
 }
 export interface ModelInspectorRuntime {
@@ -226,7 +227,7 @@ export function createModelInspectorRuntime(options: ModelInspectorOptions): Mod
       if (points.length >= 2) points = [];
       points.push(hit.point.clone());
       drawMeasurement(); emit();
-    } else select(ids.get(hit.object) ?? null);
+    } else if (!options.onSurface?.(hit)) select(ids.get(hit.object) ?? null);
   }
   function pointerCancel(): void { pointerStart = null; activePointers.clear(); multiPointerGesture = false; }
   canvas.addEventListener('pointerdown', pointerDown);

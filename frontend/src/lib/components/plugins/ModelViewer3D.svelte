@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { onThemeChange, sceneColours } from './model-viewer/sceneTheme';
   import Icon from '$lib/components/ui/Icon.svelte';
+  import { reviewSource, placePin, pinMarker, type ReviewPin } from './model-viewer/reviewPin';
   import { studioEnvironment } from './model-viewer/studio';
   import ModelViewerShell from './ModelViewerShell.svelte';
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
@@ -80,7 +81,33 @@
   let sourceUnit = $state<ModelUnit>('model');
   let displayUnit = $state<ModelUnit>('model');
   let fullscreenError = $state('');
-  const measurementLabel = $derived(inspectorSnapshot.measuring
+  // Development preview. No upload, local storage or changes to the source model.
+  let pinReady = $state(false);
+  let pinArmed = $state(false);
+  let pin = $state.raw<ReviewPin | null>(null);
+  let marker: ReturnType<typeof pinMarker> | undefined;
+  let feedback = $state('');
+  let pinNotice = $state('');
+  function clearPin() {
+    marker?.dispose();
+    marker = undefined;
+    pin = null;
+    pinArmed = false;
+    feedback = '';
+    pinNotice = '';
+  }
+  async function copyPin() {
+    if (!pin || !feedback.trim()) return;
+    const current = pin;
+    const note = feedback.trim();
+    try {
+      await navigator.clipboard.writeText(JSON.stringify({ ...current, note }, null, 2));
+      if (pin === current && note === feedback.trim()) pinNotice = 'Pin and note copied.';
+    } catch {
+      if (pin === current) pinNotice = 'Couldn’t copy. Check clipboard access.';
+    }
+  }
+  const measurementLabel = $derived(pinArmed ? 'Pick a surface · Esc to cancel' : inspectorSnapshot.measuring
     ? inspectorSnapshot.distance === null
       ? inspectorSnapshot.measurePoints ? 'Pick a second point on the mesh' : 'Pick a point on the mesh'
       : `Approx. ${formatLength(inspectorSnapshot.distance, sourceUnit, displayUnit)}`
@@ -184,10 +211,13 @@
   }
 
   function syncFullscreen(): void { isFullscreen = !!host && document.fullscreenElement === host; }
-  function toggleInspector(): void { inspectorOpen = !inspectorOpen; menuOpen = false; }
-  function toggleDisplay(): void { menuOpen = !menuOpen; inspectorOpen = false; }
+  function toggleInspector(): void { pinArmed = false; inspectorOpen = !inspectorOpen; menuOpen = false; }
+  function toggleDisplay(): void { pinArmed = false; menuOpen = !menuOpen; inspectorOpen = false; }
   function handleViewerKey(event: KeyboardEvent): void {
     if (!host?.contains(document.activeElement) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape' && pinArmed) {
+      pinArmed = false; inspectorOpen = true; event.preventDefault(); return;
+    }
     if (event.key === 'Escape' && (menuOpen || inspectorOpen)) {
       menuOpen = false; inspectorOpen = false; canvas?.focus(); event.preventDefault(); return;
     }
@@ -571,6 +601,7 @@
       stopThemeWatch?.();
       rejectWorker?.(new Error('Preview stopped'));
       rejectWorker = null;
+      clearPin();
       inspector?.dispose();
       inspector = null;
       frameLoop?.dispose();
@@ -695,6 +726,7 @@
         controls.autoRotate = autoRotate;
         controls.autoRotateSpeed = 1.0;
 
+        let source: Awaited<ReturnType<typeof reviewSource>> = null;
         const ext = extensionOf(fileName);
         threadingNotice = '';
         const addLoadedObject = (object: any) => {
@@ -855,6 +887,11 @@
             .catch((reason) => { throw partMissing ? new Error($_('model_viewer.part_elsewhere')) : reason; });
           if (partMissing) threadingNotice = $_('model_viewer.part_elsewhere');
           if (disposed) { releaseLateObject(gltf.scene); return; }
+          if (import.meta.env.DEV && ext === 'glb' && !partMissing) {
+            void reviewSource(gltf, bytes).then(result => {
+              if (!disposed) { source = result; pinReady = !!result; }
+            }).catch(() => { /* A local digest is optional for viewing. */ });
+          }
           addLoadedObject(gltf.scene);
           animationClips = Array.isArray(gltf.animations) ? gltf.animations : [];
           animationClipOptions = animationClips.map((clip: any, index: number) => ({
@@ -943,6 +980,16 @@
         applyViewMode(viewMode);
         inspector = createModelInspectorRuntime({
           THREE, root: loadedRoot, scene, camera, controls, renderer, canvas,
+          onSurface: (hit) => {
+            if (!pinArmed) return false;
+            pinArmed = false;
+            inspectorOpen = true;
+            const next = placePin(source, hit, camera, controls);
+            if (!next) { pinNotice = 'Choose a rigid mesh.'; return true; }
+            marker = pinMarker(THREE, scene, hit.object, next);
+            pin = next;
+            return true;
+          },
           onFrame: (size) => { referenceSize = size; },
           onChange: (snapshot) => { inspectorSnapshot = snapshot; }, onInspect: pauseForInspection
         });
@@ -978,6 +1025,7 @@
             }
           }
           loadedRoot?.updateMatrixWorld?.(true);
+          marker?.update();
           updateRigOverlays();
           controls?.update?.();
           renderer?.render?.(scene, camera);
@@ -1091,6 +1139,32 @@
     {/if}
   {/snippet}
   {#snippet inspectorContent()}
+    {#if import.meta.env.DEV && pinReady && inspector}
+      <section class="mv-panel-section">
+        <div class="mv-section-heading">
+          <h5>Review pin · local draft</h5>
+          {#if pin || pinArmed}
+            <button class="w-btn w-btn--sm" type="button" onclick={clearPin}>{pin ? 'Discard' : 'Cancel'}</button>
+          {:else}
+            <button class="w-btn w-btn--sm" type="button" onclick={() => {
+              inspector?.setMeasuring(false);
+              pinNotice = '';
+              pinArmed = true;
+              inspectorOpen = false;
+              canvas?.focus();
+            }}>Place pin</button>
+          {/if}
+        </div>
+        {#if pin}
+          <label>Feedback on node {pin.node}
+            <textarea class="pin-text" rows="3" maxlength="1000" bind:value={feedback} oninput={() => pinNotice = ''}></textarea>
+          </label>
+          <p class="mv-note">Copy includes your note, model hash, location and camera. Closing the viewer discards this draft.</p>
+          <button type="button" class="w-btn w-btn--sm" disabled={!feedback.trim()} onclick={copyPin}>Copy pin and note</button>
+        {/if}
+        <span role="status" class="mv-muted">{pinNotice}</span>
+      </section>
+    {/if}
     {#if inspector}<ModelInspectorPanel snapshot={inspectorSnapshot} runtime={inspector} {fileName} bind:sourceUnit bind:displayUnit />{/if}
   {/snippet}
   {#snippet settingsMenu()}
@@ -1113,3 +1187,19 @@
     {/if}
   {/snippet}
 </ModelViewerShell>
+
+<style>
+  .pin-text {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 8px;
+    resize: vertical;
+    font: inherit;
+    color: inherit;
+    background: var(--w-bg);
+    border: 1px solid var(--w-line);
+    border-radius: 6px;
+  }
+</style>
