@@ -79,7 +79,12 @@ try {
 
 	const boss = await app.tab(await app.device({ viewport: { width: 1440, height: 900 } }), owner);
 	boss.on('pageerror', (error) => errors.push(error.message));
-	await (await openSettings(boss, 'About')).locator('.whats-new').getByText('For hosts').first().waitFor();
+	// The newest update may have nothing for hosts; then it stands in one of the folded ones below.
+	const hosting = (await openSettings(boss, 'About')).locator('.whats-new');
+	const forHosts = hosting.getByText('For hosts', { exact: true }).first();
+	await forHosts.waitFor({ state: 'attached' });
+	if (!(await forHosts.isVisible())) await hosting.locator('.settings-fold').filter({ has: boss.getByText('For hosts', { exact: true }) }).first().getByRole('button').first().click();
+	await forHosts.waitFor();
 	await boss.keyboard.press('Escape');
 	ok('the owner also gets what hosts have to know');
 
