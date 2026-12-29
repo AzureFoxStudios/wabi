@@ -18,6 +18,7 @@ const noop = () => {};
 const news = { id: 'news', type: 'announcement', name: 'garden-news' };
 const file = (fileName: string, more = {}) => ({ fileUrl: `/uploads/${fileName}`, fileName, fileSize: 10, ...more });
 
+/** The HTML without the marks Svelte leaves in it. */
 function draw(text: string, message: Record<string, unknown> = {}, props: Record<string, unknown> = {}): string {
 	return render(MessageContent as any, {
 		props: {
@@ -31,7 +32,7 @@ function draw(text: string, message: Record<string, unknown> = {}, props: Record
 			LinkPreviewComponent: LinkPreviewMarker, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop,
 			...props
 		}
-	}).body;
+	}).body.split(/<!--[^>]*>/).join('');
 }
 const isPost = (html: string) => /<article class="post/.test(html);
 const LONG = `# The garden in winter\n\nWhat we did.\n\n## Beds\n\n- **North**: ${'Dug over. '.repeat(250)}\n- **South**: Covered.`;
@@ -56,10 +57,10 @@ describe('a post in an announcement room', () => {
 	test('the title, the picture on top, the line with its picture, and the way to the rest', () => {
 		const html = draw('**Winter**\n\nCold.\n\n- **North bed**: Dug over.\n- **Shed**: New roof.\n\n## Fixed\n\n- **Tap**: Shut.\n- **Gate**: Hung.', { files: pictures });
 		expect(html).toMatch(/<h3[^>]*>Winter<\/h3>/);
-		expect(html).toMatch(/class="cover[^>]*>\s*(<!--.*?-->)*<img src="[^"]*garden\.png[^"]*" alt="garden"/);
-		expect(html).toMatch(/<li[^>]*>(<!--.*?-->)*<button[^>]*class="tile[^>]*>\s*(<!--.*?-->)*<img src="[^"]*north-bed\.png[^"]*" alt="North bed"/);
+		expect(html).toMatch(/class="cover[^>]*>\s*<img src="[^"]*garden\.png[^"]*" alt="garden"/);
+		expect(html).toMatch(/<li[^>]*><button[^>]*class="tile[^>]*>\s*<img src="[^"]*north-bed\.png[^"]*" alt="North bed"/);
 		expect(html).toMatch(/<dt[^>]*>Shed<\/dt>/);
-		expect(html).toMatch(/Fixed\s*(<!--.*?-->)*\s*<b[^>]*>2<\/b>/);
+		expect(html).toMatch(/Fixed\s*<b[^>]*>2<\/b>/);
 		expect(html).toContain('Read it all');
 		expect(html).not.toContain('Tap');
 	});
