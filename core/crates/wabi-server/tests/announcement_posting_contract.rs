@@ -1204,7 +1204,7 @@ async fn a_member_is_told_the_board_is_read_only_and_labels_no_file_with_the_roo
         let mut client = Client::connect(&app, &token(&state, uid)).await;
         client.emit("whiteboard:join", json!({"boardId": format!("channel:{channel}")})).await;
         let joined = client.event("whiteboard:joined").await;
-        assert_eq!(joined["capability"], json!({"read": true, "write": may}), "{uid} {channel}");
+        assert_eq!(joined["capability"], json!({"read": true, "write": may, "flowRuns": true}), "{uid} {channel}");
         let (status, body) = request(
             &app, Method::POST, &format!("/blobs/upload?channelId={channel}"),
             &format!("Bearer {}", token(&state, uid)), None, json!({"canary": uid}),
