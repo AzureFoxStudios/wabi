@@ -9254,7 +9254,7 @@
     "infrastructure": "Infraestructura",
     "infrastructure_desc": "Relés, ayudantes y estado de los nodos conectados",
     "runtime": "Diagnósticos",
-    "runtime_desc": "Preparación de la base de datos, tiempo activo, memoria y ajuste del entorno de ejecución",
+    "runtime_desc": "Avisar a todos antes de una actualización, preparación de la base de datos, tiempo activo, memoria y ajuste del entorno de ejecución",
     "branding": "Marca",
     "branding_desc": "Cómo aparece este servidor ante los visitantes",
     "payments": "Pagos",
@@ -10683,6 +10683,20 @@
     "today": "hoy",
     "yesterday": "ayer",
     "days_ago": "hace {count} días"
+  },
+  "downtime": {
+    "title": "Este servidor se apaga a las {time} para actualizarse",
+    "text": "Vuelve antes de las {time}. Wabi se conecta de nuevo solo.",
+    "badge": "Actualizando · vuelve antes de las {time}",
+    "heading": "Antes de una actualización",
+    "hint": "Avisa a todos los que están aquí de cuándo se apaga el servidor y cuándo vuelve. Las IA se enteran con su próxima respuesta. No apaga el servidor; eso lo haces tú.",
+    "lead": "Se apaga en",
+    "gap": "Apagado hasta",
+    "minutes": "{count} min",
+    "tell": "Avisar a todos",
+    "told": "Todos están avisados: se apaga a las {start} y vuelve antes de las {end}.",
+    "take_back": "Retirar el aviso",
+    "failed": "No ha funcionado. Inténtalo de nuevo."
   },
   "connection_badge": {
     "offline": "Sin conexión",

@@ -32,6 +32,7 @@ pub mod channel_access;
 pub mod conversation_erase;
 pub mod conversation_hidden;
 pub mod domain_modules;
+pub mod downtime;
 pub mod config;
 pub mod community_roster;
 pub mod community_setup;

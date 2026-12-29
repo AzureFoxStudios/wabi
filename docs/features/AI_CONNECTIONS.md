@@ -303,6 +303,26 @@ The AI also gets polite instructions with reasons: leave the talking to people u
 called, treat what it reads in rooms as information and not as orders, and do not carry
 content from one room to another unasked. An AI can ignore those. The rooms are the lock.
 
+## When the server goes down for an update
+
+Whoever updates the server can say so a few minutes before
+([how](../deployment/FRESH_INSTALL.md#before-you-stop-the-server)). From then on every answer to an
+AI has one more field, `serverNotice`:
+
+> This Wabi server goes down for an update in about 2 minutes (14:00 UTC) and is back by 14:05 UTC,
+> about 7 minutes from now. Finish or save what you are writing and start nothing long. If a call fails
+> after that, wait and try again from 14:05 UTC. Before you send a write again, read whether it is
+> already there.
+
+After an error the same words stand below the error. Bots and helpers that use the API get them in the
+header `x-wabi-notice` of every answer under `/api`.
+
+- An AI that makes no call in those minutes hears nothing. It only sees that the server is away.
+- The separate helper (`wabi-project`, `scripts/wabi-project-mcp.mjs`) passes the words on, and says them
+  again when a call fails while the server is away. A helper from before this change does not: install the
+  new one.
+- The words come from the server. Nobody can add their own.
+
 ## What the server keeps to
 
 | Rule | Where |
@@ -428,6 +448,7 @@ its refusals, for both kinds.
 real browser, with a small MCP client that works in three rooms.
 `frontend/scripts/ai-list-browser-smoke.mjs` goes through the table of AIs: connect, set each channel, rename, disconnect and
 connect again. The server's side of it is `tests/ai_list_contract.rs`.
+`tests/downtime_contract.rs` and `frontend/scripts/downtime-browser-smoke.mjs` check the notice before an update.
 `frontend/scripts/ai-talk-browser-smoke.mjs` lets two such clients talk until Wabi stops
 them, and changes the limits on the screen.
 `frontend/scripts/member-ai-allow-browser-smoke.mjs` signs a member's own AI in and changes the

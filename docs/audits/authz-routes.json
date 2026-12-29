@@ -1389,6 +1389,20 @@
    "gate": null
   },
   {
+   "method": "DELETE",
+   "path": "/downtime",
+   "handler": "call_off",
+   "source": "core/crates/wabi-server/src/api/downtime.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/downtime",
+   "handler": "announce",
+   "source": "core/crates/wabi-server/src/api/downtime.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/e2ee/channels/{channel_id}",
    "handler": "room_status",
@@ -2044,6 +2058,20 @@
    "path": "/nodes/{node_id}/revoke",
    "handler": "revoke_node",
    "source": "core/crates/wabi-server/src/api/nodes.rs",
+   "gate": null
+  },
+  {
+   "method": "DELETE",
+   "path": "/operator/downtime",
+   "handler": "call_off_downtime",
+   "source": "core/crates/wabi-server/src/api/operator.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/operator/downtime",
+   "handler": "announce_downtime",
+   "source": "core/crates/wabi-server/src/api/operator.rs",
    "gate": null
   },
   {

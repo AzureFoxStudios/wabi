@@ -1362,7 +1362,7 @@ randomness: when the secret is too short or is an example, it warns at start
 and in the status reply, and it still starts. A word, a name or a patterned
 phrase can be guessed even when it is long, so a secret that passes the check
 is not safe for that reason alone. The door's commands (`status`,
-`reset-owner`, `revoke-all`) get a fixed 30 seconds, whatever
+`reset-owner`, `revoke-all`, `downtime`) get a fixed 30 seconds, whatever
 `WABI_HTTP_TIMEOUT_SECS` says. The checkpoint routes keep their own deadlines
 (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
@@ -1371,6 +1371,11 @@ Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation.
+- `POST /api/operator/downtime` `{ "inSeconds": 120, "forSeconds": 300 }`: tells everyone
+  that the server goes down for an update soon; `DELETE` takes it back. It stops nothing
+  and is not stored. `scripts/going-down.sh` sends it. The owner can do the same in the app
+  (`PUT` and `DELETE /api/downtime`). It takes two numbers and no text: the words reach
+  every AI on the server as the server's own, so nobody may write them.
 - `/api/operator/checkpoints/*` — checkpoint jobs
   (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 

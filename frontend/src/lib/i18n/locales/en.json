@@ -9254,7 +9254,7 @@
     "infrastructure": "Infrastructure",
     "infrastructure_desc": "Connected relays, helpers and node health",
     "runtime": "Diagnostics",
-    "runtime_desc": "Database readiness, uptime, memory and runtime tuning",
+    "runtime_desc": "Tell everyone before an update, database readiness, uptime, memory and runtime tuning",
     "branding": "Branding",
     "branding_desc": "How this server appears to visitors",
     "payments": "Payments",
@@ -10683,6 +10683,20 @@
     "today": "today",
     "yesterday": "yesterday",
     "days_ago": "{count} days ago"
+  },
+  "downtime": {
+    "title": "This server goes down for an update at {time}",
+    "text": "Back by {time}. Wabi connects again by itself.",
+    "badge": "Updating · back by {time}",
+    "heading": "Before an update",
+    "hint": "Tells everyone who is here when the server goes down and when it is back. AIs hear it with their next answer. It does not stop the server; you do that.",
+    "lead": "Down in",
+    "gap": "Down for up to",
+    "minutes": "{count} min",
+    "tell": "Tell everyone",
+    "told": "Everyone was told: down at {start}, back by {end}.",
+    "take_back": "Take it back",
+    "failed": "That did not work. Try again."
   },
   "connection_badge": {
     "offline": "Offline",

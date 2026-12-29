@@ -23,6 +23,12 @@ const SERVER_TOO_OLD_TO_READ_ON: &str = "This Wabi server is too old to read on 
 const SERVER_TOO_OLD_TO_ASK: &str = "This Wabi server is too old to say this in advance; use reply_in_chat, which says whether it takes the answer.";
 const TOO_MANY_QUESTIONS: &str = "Too many checks; wait a minute";
 const CARD_REFUSED: &str = "Wabi refused this card request (400). Cards live only in rooms of kind planning or lore; list_rooms gives each room’s kind.";
+/// With this header the server says that it goes down for an update soon (`HEADER` in
+/// `downtime.rs` of wabi-server). An AI finds the words in its next answer, as `NOTICE_FIELD`.
+const NOTICE_HEADER: &str = "x-wabi-notice";
+const NOTICE_FIELD: &str = "serverNotice";
+/// The last such words. They stay while the server is away: then they explain the failure.
+type Notice = std::sync::Arc<std::sync::Mutex<Option<String>>>;
 /// Word for word what the server answers a good bot key with while bots are paused
 /// (`BOTS_PAUSED_MESSAGE` in wabi-server). The Node connector and worker compare the same text.
 pub(crate) const BOTS_PAUSED_MESSAGE: &str = "Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.";
@@ -124,6 +130,7 @@ pub struct Connector {
     pub token: String,
     pub runtime: Value,
     pub http: reqwest::Client,
+    notice: Notice,
 }
 impl Connector {
     pub fn new(raw: Value) -> Result<Self> {
@@ -182,6 +189,7 @@ impl Connector {
             token,
             runtime,
             http,
+            notice: Notice::default(),
         })
     }
     /// The tools and instructions this connection offers.
@@ -231,6 +239,7 @@ impl Connector {
                 &PROJECT_WORDS
             }),
             meaning,
+            Some(&self.notice),
         )
         .await
     }
@@ -271,6 +280,24 @@ impl Connector {
         ))
     }
     pub async fn call(
+        &self,
+        name: &str,
+        args: Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value> {
+        let mut answer = self.answer(name, args, cancel).await;
+        if let Some(words) = self.notice.lock().unwrap().as_ref() {
+            match &mut answer {
+                Ok(Value::Object(parts)) => {
+                    parts.insert(NOTICE_FIELD.into(), json!(words));
+                }
+                Ok(_) => {}
+                Err(why) => *why = format!("{why}\n\nLast notice from this server: {words}"),
+            }
+        }
+        answer
+    }
+    async fn answer(
         &self,
         name: &str,
         mut args: Value,
@@ -613,7 +640,7 @@ pub async fn http_json(
 ) -> Result<Value> {
     let words = connector.then_some(&PROJECT_WORDS);
     send_json(
-        http, url, method, auth, body, timeout, limit, cancel, words, None,
+        http, url, method, auth, body, timeout, limit, cancel, words, None, None,
     )
     .await
 }
@@ -654,6 +681,7 @@ async fn send_json(
     cancel: &CancellationToken,
     words: Option<&Words>,
     meaning: Meaning,
+    notice: Option<&Notice>,
 ) -> Result<Value> {
     // Wabi may have stored a write whose answer was lost, cut off or replaced by a proxy on the way.
     let uncertain = words.filter(|_| method != "GET").map(|w| w.uncertain);
@@ -666,6 +694,14 @@ async fn send_json(
             req = req.json(&b)
         }
         let mut response=req.send().await.map_err(|_|match words{Some(_)=>uncertain.unwrap_or("Wabi is unavailable; no data was read."),None=>"Request unavailable; check durable checkpoint"})?;
+        if let Some(notice) = notice {
+            let said = response.headers().get(NOTICE_HEADER).and_then(|v| v.to_str().ok());
+            let said = said.filter(|s| (1..=600).contains(&s.len())).map(str::to_owned);
+            // A proxy answers for a server that is away, and takes nothing back.
+            if said.is_some() || response.status().as_u16() < 500 {
+                *notice.lock().unwrap() = said;
+            }
+        }
         if !response.status().is_success() {
             let status = response.status().as_u16();
             if matches!(status, 403 | 429) {
@@ -891,5 +927,32 @@ mod tests {
         assert_eq!(project.call("create_wiki", write, &cancel).await.unwrap_err(), BOTS_PAUSED, "a refused write is not uncertain");
         let closed = Connector::new(file("closed")).unwrap();
         assert_eq!(closed.call("project_brief", json!({}), &cancel).await.unwrap_err(), PROJECT_WORDS.refused);
+    }
+    #[tokio::test]
+    async fn an_ai_hears_that_the_server_goes_down_until_it_is_back() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let counter = Arc::new(AtomicUsize::new(0));
+        let app = axum::Router::new().fallback(move || {
+            let turn = counter.fetch_add(1, Ordering::SeqCst);
+            async move {
+                let mut answer = axum::response::IntoResponse::into_response(axum::Json(json!({"rooms":[]})));
+                match turn {
+                    0 => { answer.headers_mut().insert(NOTICE_HEADER, "Back by 07:05 UTC.".parse().unwrap()); }
+                    1 => *answer.status_mut() = axum::http::StatusCode::BAD_GATEWAY,
+                    _ => {}
+                }
+                answer
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let cancel = CancellationToken::new();
+        let whole = Connector::whole_server(json!({"version":1,"serverUrl":url,"channelId":"room","botToken":"fake-bot-key"})).unwrap();
+        let list = || whole.call("list_rooms", json!({}), &cancel);
+        assert_eq!(list().await.unwrap()[NOTICE_FIELD], "Back by 07:05 UTC.");
+        let away = list().await.unwrap_err();
+        assert!(away.ends_with("\n\nLast notice from this server: Back by 07:05 UTC."), "{away}");
+        assert!(list().await.unwrap().get(NOTICE_FIELD).is_none());
     }
 }
