@@ -152,7 +152,7 @@ try {
 	program = laptop.start(`exec ${unit}`); running.push(program);
 	await until(async () => (await claude.tool('list_coding_sessions')).sessions.some((one) => one.sessionId === session.threadId), 'the session in the list');
 	const sent = order(); await claude.tool('send_to_coding_session', sent);
-	const answer = await until(async () => (await api(`/api/forum/${room}/threads/${thread.thread_id}/posts`, joey.token)).posts.find((post) => post.body.includes(`Order ${sent.operationId.slice(0, 8)}, `)), `the outcome; the program said: ${program.said}`, 180);
+	const answer = await until(async () => (await api(`/api/forum/${room}/threads/${thread.thread_id}/posts`, joey.token)).posts.find((post) => post.body.includes(`Order ${sent.operationId.slice(0, 8)}, `) && !post.body.startsWith('**Started**')), `the outcome; the program said: ${program.said}`, 180);
 	const blocked = /usage limit|nothing left/i.test(answer.body); if (!blocked) assert.match(answer.body, /ROUTE-OK/);
 	ok(`the outcome is in Joey's thread, by ${answer.author_name ?? answer.username ?? answer.author_user_id}: ${answer.body.replaceAll('\n', ' ').slice(0, 160)}`);
 

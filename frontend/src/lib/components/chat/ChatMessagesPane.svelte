@@ -14,6 +14,7 @@
 	import { NO_CARDS, type ProjectCardsState } from '$lib/projectCards';
 	import { NO_NEWS, type ProjectNews } from '$lib/projectNews/news';
 	import { createTypingAnnouncer, typingSegments } from './typingRow';
+	import AiSeenLine from './AiSeenLine.svelte';
 
 	type PaneTransition = (node: Element, params: ChannelPaneAnimation) => unknown;
 
@@ -204,6 +205,7 @@
 				</div>
 			{/if}
 			<span class="sr-only" aria-live="polite">{typingAnnouncement}</span>
+			<AiSeenLine channelId={currentChannel} hidden={visibleTypingUsers.length > 0} />
 		</div>
 	</div>
 {/key}

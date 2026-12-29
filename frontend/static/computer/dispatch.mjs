@@ -56,6 +56,27 @@ export function limitsText(limits) {
 /** The window that is used up, of those that count for every model of this provider. */
 const spent = (limits, provider) => limits.find((l) => l.provider === provider)?.windows.filter((w) => /^(primary|secondary)$/.test(w.id) && live(w) && w.usedPercent >= 100).sort((a, b) => (b.resetsAtMillis ?? 0) - (a.resetsAtMillis ?? 0))[0];
 
+// ── Effort ──────────────────────────────────────────────────────────────────
+/** How hard this model can be told to think: the name its provider has for that, and the levels. */
+export async function effortOf(t3, { instanceId, model }) {
+	const { providers } = await t3.tool('orchestrator_capabilities', { search: model });
+	const options = providers.find((p) => p.providerInstanceId === instanceId)?.models?.find((m) => m.id === model)?.options;
+	return options?.find((option) => ['low', 'medium', 'high'].every((level) => option.values?.includes(level))) ?? null;
+}
+/** T3 Code lists the options of a model as pairs, and takes them as one object that replaces all of them. */
+const asObject = (options) => Array.isArray(options) ? Object.fromEntries(options.map((option) => [option.id, option.value])) : options ?? {};
+export const withEffort = (selection, option, level) => ({ instanceId: selection.instanceId, model: selection.model, options: { ...asObject(selection.options), [option.id]: level } });
+/** The effort a selection asks for, or the model's own. */
+export const effortNow = (selection, option) => option && (asObject(selection.options)[option.id] ?? option.default ?? null);
+/** Changes it for a thread, from its next turn on. */
+export async function setEffort(t3, threadId, level) {
+	const { modelSelection } = await t3.tool('t3_thread_configure', { threadId });
+	const option = await effortOf(t3, modelSelection);
+	if (!option?.values.includes(level)) return { option };
+	if (effortNow(modelSelection, option) !== level) await t3.tool('t3_thread_configure', { threadId, modelSelection: withEffort(modelSelection, option, level) });
+	return { option, set: true };
+}
+
 // ── Orders ──────────────────────────────────────────────────────────────────
 /** The last answer of one run, or its error. */
 export async function lastWords(t3, threadId, run, after) {
@@ -190,6 +211,7 @@ export class Desk {
 
 	async start(job, limits) {
 		const { request } = job;
+		let started = [];
 		const no = (text) => this.end(job, 'refused', 'Not sent', text);
 		// By account: a name can change hands, and several AIs can share an app.
 		if (!Number.isInteger(request.askedById) || !this.set.from.some((ai) => ai.id === request.askedById)) return no(`This computer takes no orders from ${request.askedBy}.`);
@@ -209,19 +231,34 @@ export class Desk {
 			if (!allowed(thread.projectId) || (thread.worktreePath && !this.inside(thread.worktreePath))) return no('This session works in a folder that is not approved on this computer.');
 			const empty = spent(limits, thread.providerInstanceId);
 			if (empty) return no(this.empty(empty));
+			// The order goes on when this fails: the post below says so.
+			const set = request.effort && await setEffort(this.t3, request.sessionId, request.effort).catch((error) => { if (error.refused) return {}; throw error; });
 			const sent = await this.t3.tool('t3_thread_send', { threadId: request.sessionId, message, mode: 'queue', clientRequestId: `wabi-${job.id}` });
 			Object.assign(job, { run: sent.runId, after: items[0]?.position ?? -1 });
+			started = [thread.activeRunId ? 'It is still busy with something else; this comes next.' : '', this.why(request, set?.set)];
 		} else if (request.kind === 'start') {
 			if (!allowed(request.projectId)) return no('This project is not approved on this computer.');
 			const empty = spent(limits, this.set.model.instanceId);
 			if (empty) return no(this.empty(empty));
-			const made = await this.t3.tool('t3_thread_launch', { projectId: request.projectId, title: request.title, runtimeMode: 'approval-required', modelSelection: this.set.model, message, clientRequestId: `wabi-${job.id}` });
+			const option = request.effort && await effortOf(this.t3, this.set.model).catch((error) => { if (error.refused) return null; throw error; });
+			const fits = !!option?.values.includes(request.effort);
+			const modelSelection = fits ? withEffort(this.set.model, option, request.effort) : this.set.model;
+			const made = await this.t3.tool('t3_thread_launch', { projectId: request.projectId, title: request.title, runtimeMode: 'approval-required', modelSelection, message, clientRequestId: `wabi-${job.id}` });
 			const { thread } = await this.t3.tool('t3_thread_read', { threadId: made.threadId, limit: 1 });
 			Object.assign(job, { thread: made.threadId, run: made.runId ?? thread.latestRunId, after: -1, title: request.title, link: webLink(thread.link, made.threadId) });
 			this.lookedAt = 0;
+			started = ['A new session. Everything it does is kept under this link.', this.why(request, fits)];
 		} else return no('This bridge does not know that kind of order.');
 		job.stage = 'working';
-		this.tell(job); this.save();
+		this.tell(job);
+		this.post(job, 'started', 'Started', started.filter(Boolean).join('\n'));
+		this.save();
+	}
+	/** Which effort it runs on and who chose it, for the person who wrote the order. */
+	why({ effort, effortFrom }, set) {
+		if (!effort) return '';
+		if (!set) return `Effort: I could not set it to ${effort}, so it runs on what it had.`;
+		return `Effort: ${effort}, ${effortFrom === 'hurry' ? 'because it sounded urgent. Say so if you want another' : 'as you said'}.`;
 	}
 	empty(w) { return `The GPT sessions have nothing left for this window (${label(w)}).${w.resetsAtMillis ? ` It starts anew ${clock(w.resetsAtMillis)}.` : ''} Nothing was sent; please give the work to another AI or ask again then.`; }
 

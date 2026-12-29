@@ -9,7 +9,7 @@
 use super::{ai_connect::Member, forum};
 use crate::{
     ai_connections::{now, AiApp, Connection, Reach},
-    ai_dispatch::{Origin, Report, Request, Stage, Work, AWAY, MAX_REPORT},
+    ai_dispatch::{Effort, Origin, Report, Request, Stage, Work, AWAY, MAX_REPORT},
     auth_extractor::AuthUser,
     error::{AppError, Result},
     state::AppState,
@@ -87,8 +87,13 @@ pub(super) async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, roo
             } else {
                 Work::Start { project_id: text("projectId"), title: text("title") }
             };
+            let effort = match (args["effort"].as_str(), args["effortFrom"].as_str()) {
+                (Some(effort), Some(from)) => Some(Effort { effort: effort.into(), effort_from: from.into() }),
+                (None, None) => None,
+                _ => return Err(AppError::BadRequest("Give effort and effortFrom together, or neither. Nothing was sent.".into())),
+            };
             let request = Request {
-                request_id: text("operationId").to_ascii_lowercase(), asked_by: bot.username.clone(), asked_by_id: bot.user_id, work, instructions: text("instructions"),
+                request_id: text("operationId").to_ascii_lowercase(), asked_by: bot.username.clone(), asked_by_id: bot.user_id, work, instructions: text("instructions"), effort,
                 origin, made: now(), stage: Stage::Waiting, session: None, link: None, text: String::new(),
             };
             let mut request = state.ai_dispatch.ask(member.id, request, now()).map_err(AppError::BadRequest)?;

@@ -17,13 +17,15 @@
   },
   {
     "name": "send_to_coding_session",
-    "description": "Pass instructions to one existing coding session, by its exact sessionId from list_coding_sessions. Only for what the person you work for asked in a forum post of their own from the last 24 hours: give that post’s roomId, threadId and postId. The outcome, or what blocks it, is posted in that thread. Use a new operationId UUID for each order, and the same one again if the outcome of this call is uncertain.",
+    "description": "Pass instructions to one existing coding session, by its exact sessionId from list_coding_sessions. Only for what the person you work for asked in a forum post of their own from the last 24 hours: give that post’s roomId, threadId and postId. The outcome, or what blocks it, is posted in that thread. Use a new operationId UUID for each order, and the same one again if the outcome of this call is uncertain. A session keeps the effort it has unless you give another; give one, with effortFrom, only if this person named it or presses for speed.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "operationId": { "type": "string", "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" },
         "sessionId": { "type": "string", "minLength": 1, "maxLength": 500 },
         "instructions": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "effort": { "type": "string", "enum": ["low", "medium", "high"] },
+        "effortFrom": { "type": "string", "enum": ["said", "hurry"] },
         "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
         "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
         "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
@@ -34,7 +36,7 @@
   },
   {
     "name": "start_coding_session",
-    "description": "Start a new, visible, named GPT coding session in an approved project, when list_coding_sessions shows none that fits. The answer has its sessionId and a link; if the computer was slow, read_coding_request has them. The same rules as for send_to_coding_session: it needs a forum post of the person you work for, and the outcome goes to that thread.",
+    "description": "Start a new, visible, named GPT coding session in an approved project, when list_coding_sessions shows none that fits. The answer has its sessionId and a link; if the computer was slow, read_coding_request has them. The same rules as for send_to_coding_session: it needs a forum post of the person you work for, and the outcome goes to that thread. How hard the session thinks is this person’s to say. If they named an effort, use it, with effortFrom said. If they named none and press for speed, do not ask: use high, or medium for a small thing, with effortFrom hurry, and tell them which. If they named none and are not in a hurry, send nothing yet: tell them that no effort was given, ask whether it should be low, medium or high, and start when they answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -42,11 +44,13 @@
         "projectId": { "type": "string", "minLength": 1, "maxLength": 500 },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "instructions": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "effort": { "type": "string", "enum": ["low", "medium", "high"] },
+        "effortFrom": { "type": "string", "enum": ["said", "hurry"] },
         "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
         "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
         "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
       },
-      "required": ["operationId", "projectId", "title", "instructions", "roomId", "threadId", "postId"], "additionalProperties": false
+      "required": ["operationId", "projectId", "title", "instructions", "effort", "effortFrom", "roomId", "threadId", "postId"], "additionalProperties": false
     },
     "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
   },

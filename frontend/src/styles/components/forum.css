@@ -1338,6 +1338,20 @@ button.forum-tile-open:hover {
 	font: var(--w-t-mono);
 }
 
+/* What an AI does with the newest post, over the reply dock and in line with it. No height of its
+   own: most of the time there is nothing to say. */
+.forum-ai-seen {
+	flex: none;
+	box-sizing: border-box;
+	padding: 0 var(--forum-gutter);
+	overflow: hidden;
+	scrollbar-gutter: stable both-edges;
+}
+.forum-ai-seen .ai-seen {
+	max-width: 720px;
+	margin: 0 auto;
+}
+
 /* ---------- reply dock: a field-button in the footer band, a composer when open ---------- */
 .forum-reply-dock {
 	flex: none;

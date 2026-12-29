@@ -54,6 +54,9 @@
 	import ForumReply from './ForumReply.svelte';
 	import ForumJumps from './ForumJumps.svelte';
 	import ForumComposer from './ForumComposer.svelte';
+	import AiSeenLine from './chat/AiSeenLine.svelte';
+	import { expectInThread } from '$lib/aiSeenLive';
+	import type { AiNote } from '$lib/aiSeen';
 	import ForumLabelBar from './ForumLabelBar.svelte';
 	import ForumLabelPicker from './ForumLabelPicker.svelte';
 	import ForumLabelTags from './ForumLabelTags.svelte';
@@ -519,6 +522,7 @@
 			if (!hasLabels(post, chosenLabels)) chosenLabels = [];
 			void selectThread(post);
 		}
+		if (post) expectInThread(submittingChannel, post.thread_id, post);
 		return post ? true : (failure ?? false);
 	}
 
@@ -528,8 +532,15 @@
 		const threadId = selectedThreadId;
 		// The reply dock says its own failure (the server's reason), beside the draft; no second notice above the article.
 		const { result, failure } = await runAction(() => createPost(channel, threadId, body), (done) => Boolean(done));
+		if (result) expectInThread(channel, threadId, result);
 		return result ? true : (failure ?? false);
 	}
+
+	/** An AI that wrote after the post in question has answered; its line goes. */
+	$: answeredInThread = (note: AiNote): boolean => {
+		const at = selectedPosts.find((post) => post.post_id === note.messageId)?.created_at_micros ?? Infinity;
+		return selectedPosts.some((post) => post.author_user_id === note.userId && post.created_at_micros > at);
+	};
 
 	async function handleVote(post: ForumPost, direction: 'up' | 'down') {
 		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || forumVoteState(direction, post.my_vote, Boolean(votingIds[post.post_id]), post.vote_final).locked) return;
@@ -970,6 +981,7 @@
 						{/key}
 					{/if}
 
+					<div class="forum-ai-seen"><AiSeenLine channelId={effectiveChannel ?? ''} threadId={selectedThreadId} answered={answeredInThread} /></div>
 					{#if canCurrentUserPost}
 						{#key `${effectiveChannel}:${selectedThreadId}`}
 						<ForumComposer
