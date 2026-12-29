@@ -16,6 +16,7 @@ import { toast } from '$lib/toast';
 import { _ } from '$lib/i18n';
 
 export type WabiNavTarget =
+	| { kind: 'gallery_work'; channelId: string; workId: string }
 	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
 	| { kind: 'channel'; channelId: string; messageId?: string }
@@ -28,6 +29,12 @@ export function parseWabiNavFromSearch(search: string): WabiNavTarget | null {
 	const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
 	const kind = q.get('wabiNav');
 	if (!kind) return null;
+	if (kind === 'gallery_work') {
+		const channelId = q.get('channelId'), workId = q.get('workId');
+		return channelId && /^[a-zA-Z0-9_-]{1,128}$/.test(channelId) && workId &&
+			/^album-[a-zA-Z0-9_-]{1,128}-item-[a-zA-Z0-9_-]{1,128}$/.test(workId)
+			? { kind, channelId, workId } : null;
+	}
 	if (kind === 'wiki_page') return wikiNavigation(q);
 	if (kind === 'lore_file') { const channelId = q.get('channelId'), filePath = q.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind, channelId, filePath, ...loreLineRange(q.get('lines'))} : null; }
 	if (kind === 'channel') {
@@ -78,7 +85,9 @@ export function parseWabiNavFromData(data: Record<string, unknown> | null | unde
 
 export function applyWabiNavTarget(target: WabiNavTarget): void {
 	if (!browser) return;
-	if (target.kind === 'lore_file' || target.kind === 'wiki_page') {
+	if (target.kind === 'gallery_work' || target.kind === 'lore_file' || target.kind === 'wiki_page') {
+  const kinds = target.kind === 'gallery_work' ? ['gallery', 'planning', 'lore']
+    : target.kind === 'wiki_page' ? ['wiki', 'planning', 'lore'] : ['lore'];
   // A copied link may arrive before the authenticated channel snapshot.
   const server = getServerUrl();
   let complete = false;
@@ -86,8 +95,7 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
   stop = channels.subscribe(list => {
    if (complete) return;
    if (getServerUrl() !== server) { complete = true; queueMicrotask(() => stop()); return; }
-   if (!list.some(channel => channel.id === target.channelId && (target.kind === 'wiki_page'
-     ? ['wiki', 'planning', 'lore'].includes(channel.type ?? '') : channel.type === 'lore'))) return;
+   if (!list.some(channel => channel.id === target.channelId && kinds.includes(channel.type ?? ''))) return;
    complete = true;
    queueMicrotask(() => { stop(); if (getServerUrl() === server) void navigateToRef(target).catch(() => {}); });
   });
@@ -167,7 +175,7 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	if (!target) return null;
 	try {
 		const url = new URL(window.location.href);
-		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId'].forEach((k) =>
+		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId', 'workId'].forEach((k) =>
 			url.searchParams.delete(k)
 		);
 		window.history.replaceState({}, '', url.pathname + url.search + url.hash);
