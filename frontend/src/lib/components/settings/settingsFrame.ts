@@ -366,6 +366,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 ];
 
 export interface SettingsSearchResult extends SettingsSearchEntry {
+	destination?: boolean;
 	/** Title of the page the result opens. */
 	pageLabel: string;
 	/** Found in the page's own search box: what to type there, and how many it finds (settingsLongLists.ts). */
@@ -430,4 +431,29 @@ export function textSizeOptions(current: number, keys: readonly number[]): TextS
 /** The key equal to `current` (within rounding), or `current` itself when it is extra. */
 export function textSizeValue(current: number, options: TextSizeOption[]): number {
 	return options.find((option) => Math.abs(option.value - current) < 0.005)?.value ?? current;
+}
+
+/** Find a page or part by the words on its tab, in the current language.
+ * Build from the same allowed pages as the rail so role changes apply immediately. */
+export function searchDestinations(
+	query: string, admin: boolean, extra: ExtraPages, translate: (key: string) => string
+): SettingsSearchResult[] {
+	const needle = normalize(query);
+	if (!needle) return [];
+	const hits: SettingsSearchResult[] = [];
+	for (const tab of settingsTabOrder(admin, extra)) {
+		const page = PAGES[tab];
+		const translated = translate(page.labelKey);
+		const pageLabel = translated && translated !== page.labelKey ? translated : page.label;
+		if (normalize(pageLabel).startsWith(needle)) {
+			hits.push({ tab, label: pageLabel, pageLabel, destination: true });
+		}
+		for (const part of SETTINGS_PARTS[tab] ?? []) {
+			const label = translate(part.labelKey);
+			if (label && label !== part.labelKey && normalize(label).startsWith(needle)) {
+				hits.push({ tab, label, part: part.id, pageLabel, destination: true });
+			}
+		}
+	}
+	return hits.sort((a, b) => Number(normalize(b.label) === needle) - Number(normalize(a.label) === needle)).slice(0, 3);
 }

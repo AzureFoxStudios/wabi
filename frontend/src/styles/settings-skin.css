@@ -2,7 +2,7 @@
    SETTINGS (design contract §8.9, §7.25, §5.2)
    The app Settings dialog: BaseModal size "settings" (1040 × min(808, 100dvh − 64)) with
    panelClass .wabi-settings-modal. A 236px nav (serif title, kicker groups, foot with About and
-   a quiet Sign out), a 64px page header (serif title, scope note, Search settings, close), and a
+   a quiet Sign out), a page header (serif title, scope note, close), and a
    scrolling page of hairline rows. Phones (the ≤768px shell) are list-first.
 
    Rows are the kit's .w-srow. The older tabs still write .settings-group-card / .setting-item /
@@ -323,7 +323,7 @@
 	display: none;
 }
 
-/* Search settings: a 220px chrome field with a "/" keycap; results drop under it. */
+/* Search settings stays above the scrolling list of pages. */
 .settings-search {
 	position: relative;
 	flex: none;
@@ -984,3 +984,65 @@
 		width: min(220px, 100%);
 	}
 }
+
+/* The search field stays within reach while the list and page scroll independently. */
+.settings-nav__head { height: 54px; }
+.settings-nav .settings-search { width: auto; margin: 0 4px 12px; }
+.settings-nav__kicker {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	overflow-wrap: anywhere;
+}
+.settings-nav__kicker::after {
+	content: '';
+	flex: 1;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+.settings-nav__item { scroll-margin-block: 8px 48px; }
+.wabi-settings-modal .settings-nav__item > span {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.wabi-settings-modal .settings-frame .settings-nav__item {
+	height: auto;
+	min-height: 33px;
+	padding-block: 5px;
+}
+.settings-head__icon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 38px;
+	height: 38px;
+	border-radius: var(--radius-md);
+	background: var(--w-accent-soft);
+	color: var(--w-accent);
+}
+.settings-head--admin .settings-head__icon { background: var(--w-lift); color: var(--w-warn); }
+.settings-head--admin .settings-head__note { color: var(--w-text); }
+.settings-head__title { display: grid; gap: 3px; }
+.settings-head__note { color: var(--w-mute); }
+@media (min-width: 769px) {
+	.settings-head { padding: 14px 16px 14px 30px; gap: 14px; }
+	.settings-head--parts { padding-bottom: 8px; }
+	.settings-parts { padding-inline: 30px; }
+	.wabi-settings-modal .settings-content { padding-inline: 30px; gap: 24px; }
+}
+.settings-frame--phone .settings-head__icon { display: none; }
+.settings-frame--phone .settings-nav { overflow: hidden; }
+.settings-frame--phone .settings-nav__list {
+	min-height: 0;
+	flex: 1 1 auto;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0 4px;
+}
+.settings-frame--phone .settings-nav__kicker { padding: 14px 8px 6px; }
+.wabi-settings-modal .settings-frame--phone .settings-nav__item {
+	min-height: 46px;
+	gap: 12px;
+}
+.settings-frame--phone .settings-nav__foot { margin: 12px 0 0; padding-inline: 0; }
+.settings-frame--phone .settings-signout { flex: none; }
+.settings-frame--phone .settings-nav__section { flex: none; }
