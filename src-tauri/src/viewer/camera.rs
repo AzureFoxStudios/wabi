@@ -16,8 +16,8 @@ impl Default for Camera {
         Self {
             target: Vec3::ZERO,
             distance: 3.0,
-            yaw: 0.7,
-            pitch: 0.45,
+            yaw: 0.49,
+            pitch: 0.26,
             fov: 50.0_f32.to_radians(),
             near: 0.01,
             far: 2000.0,

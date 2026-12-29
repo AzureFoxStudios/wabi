@@ -19,7 +19,9 @@ pub fn run_app(scene: Scene) -> anyhow::Result<()> {
 
     let mut camera = Camera::default();
     camera.target = Vec3::from(scene.center);
-    camera.distance = scene.radius * 3.0;
+    camera.distance = scene.radius * 2.5;
+    camera.near = scene.radius * 0.001;
+    camera.far = (scene.radius * 100.0).max(5000.0);
 
     crate::viewer::dlog("VIEWER: Renderer::new (wgpu init)");
     let mut renderer = pollster::block_on(Renderer::new(&window, &scene))?;

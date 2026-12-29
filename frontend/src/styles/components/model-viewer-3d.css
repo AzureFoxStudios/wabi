@@ -55,7 +55,8 @@
 }
 .mv-body {
 	display: grid;
-	flex: 1;
+	flex: none;
+	grid-template-rows: minmax(0, 1fr);
 	grid-template-columns: minmax(0, 1fr);
 	overflow: auto;
 	height: var(--mv-height, 320px);
@@ -66,6 +67,7 @@
 	grid-template-columns: minmax(0, 1fr) 290px;
 }
 .mv-shell:is(.full-bleed, :fullscreen) .mv-body {
+	flex: 1;
 	height: auto;
 	min-height: 0;
 }
@@ -74,7 +76,7 @@
 	overflow: hidden;
 	min-width: 0;
 	min-height: 180px;
-	background: var(--w-sink);
+	background: radial-gradient(ellipse at 50% 39%, color-mix(in srgb, var(--w-sink), #8093aa 34%), var(--w-sink) 85%);
 }
 .mv-stage > canvas {
 	display: block;
@@ -131,7 +133,8 @@
 	padding: 2px;
 	border: var(--w-bw) solid var(--w-line);
 	border-radius: var(--radius-md);
-	background: var(--w-bg);
+	background: color-mix(in srgb, var(--w-bg) 91%, transparent);
+	box-shadow: 0 3px 12px #0001;
 }
 .mv-view-presets .w-btn {
 	border-color: transparent;
@@ -355,6 +358,63 @@
 }
 .mv-feedback {
 	padding: 8px 16px;
+}
+.mv-transport {
+	display: grid;
+	grid-template-columns: auto minmax(86px, 22%) minmax(60px, 1fr) auto;
+	align-items: center;
+	gap: 4px 12px;
+	padding: 7px 16px;
+	border-top: var(--w-bw) solid var(--w-line);
+	font: var(--w-t-mono);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--w-mute);
+}
+.mv-transport .w-ibtn {
+	background: var(--w-raise);
+	color: var(--w-text);
+	border-radius: 50%;
+	width: 36px;
+	height: 36px;
+}
+.mv-transport .w-ibtn:hover {
+	color: var(--w-accent);
+}
+.mv-transport :is(select, input) {
+	min-width: 0;
+	width: 100%;
+}
+.mv-transport input {
+	height: 32px;
+	cursor: pointer;
+	accent-color: var(--w-accent);
+}
+.mv-transport :focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 2px;
+}
+@container wabi-model (max-width: 510px) {
+	.mv-transport {
+		grid-template-columns: auto 1fr auto;
+		padding: 6px 12px 0;
+		gap: 0 8px;
+	}
+	.mv-transport input {
+		grid-column: 1 / -1;
+		grid-row: 2;
+	}
+	.mv-toolbar, .mv-tool-group {
+		justify-content: center;
+	}
+	.mv-view-presets {
+		left: 50%;
+		transform: translateX(-50%);
+		width: max-content;
+	}
+	.mv-shell .mv-toolbar .w-btn, .mv-view-presets .w-btn {
+		min-height: 36px;
+	}
 }
 @container wabi-model (max-width: 720px) {
 	.mv-body.mv-with-panel {
