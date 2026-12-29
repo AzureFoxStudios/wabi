@@ -921,6 +921,34 @@
   },
   {
    "method": "GET",
+   "path": "/bot/ais",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/ai_list.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/ais/disconnect",
+   "handler": "disconnect_ai",
+   "source": "core/crates/wabi-server/src/api/ai_list.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/ais/name",
+   "handler": "rename",
+   "source": "core/crates/wabi-server/src/api/ai_list.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/ais/rights",
+   "handler": "set_rights",
+   "source": "core/crates/wabi-server/src/api/ai_list.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/bot/audit",
    "handler": "handle_audit",
    "source": "core/crates/wabi-server/src/api/bots.rs",

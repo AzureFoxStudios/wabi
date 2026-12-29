@@ -149,7 +149,7 @@ try {
 	await mine.getByLabel('Its name').fill('wren_fixture');
 	await mine.getByRole('button', { name: 'Send the request' }).click();
 	await mine.getByRole('heading', { name: 'Waiting for the owner' }).waitFor();
-	await panel.getByRole('button', { name: 'Check again' }).click();
+	// It is on the owner's page by itself.
 	await panel.getByRole('button', { name: 'Approve wren_fixture' }).click();
 	await question.locator('input[type="password"]').fill(app.password);
 	await ownerPage.keyboard.press('Enter');
@@ -305,8 +305,13 @@ try {
 	await computer.getByText(/^Program on my computer: connected since /).waitFor();
 	await mine.getByText('62% left').waitFor({ timeout: 40_000 });
 	await everywhere(page, '6-computer');
-	await panel.getByRole('button', { name: 'Check again' }).click();
-	await panel.getByText('their computer, which you are not asked about again').waitFor();
+	// The owner's table has it at once, as a computer and not as one more AI.
+	const table = ownerPage.locator('.ai-table');
+	await table.getByText('hana_fixture’s computer', { exact: true }).waitFor();
+	await table.locator('li', { hasText: 'hana_fixture’s own AI' }).getByText('Nobody is signed in').waitFor();
+	await table.getByRole('button', { name: 'Settings of hana_fixture-computer' }).click();
+	await table.getByText(/^This is a computer, not an AI\./).waitFor();
+	assert.equal(await table.getByText('People call it with').count(), 0, 'nobody calls a computer');
 	await app.picture(ownerPage, '6-owner-computer');
 	ok('the member connects their computer without a second approval, and sees what is left of their AI');
 

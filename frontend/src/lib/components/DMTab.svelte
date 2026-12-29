@@ -5,6 +5,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, deleteDM, leaveGroup, socket, joinChannel } from '$lib/socket';
 	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { layoutStore } from '$lib/layoutStore';
 	import { brandName } from '$lib/branding';
 	import { showToast } from '$lib/toast';
@@ -118,7 +119,7 @@
 
 	$: filteredUsers = buildDmDirectoryUsers({
 		onlineUsers: $users,
-		serverMembers: $serverMembers,
+		serverMembers: listedMembers($serverMembers),
 		currentUser: $currentUser,
 		searchQuery
 	});

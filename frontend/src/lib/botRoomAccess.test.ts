@@ -5,15 +5,14 @@ import th from './i18n/locales/th.json';
 import {
 	BOT_ROOM_REASONS,
 	NOT_SENT_REASONS,
-	botAccounts,
 	loadBotRooms,
 	readBotRoomAccess,
 	saveBotRooms,
-	saveUnprompted,
-	type BotRoomDeps
+	type BotRoomDeps,
+	type Rights
 } from './botRoomAccess';
 
-// The owner ticks which rooms a bot may use. The panel may only ever show what the server says
+// The owner chooses what an AI may do in which room. The panel may only ever show what the server says
 // is saved, one typed password covers one save, and nothing goes to a server or account that is
 // no longer the selected one.
 
@@ -24,15 +23,15 @@ type Fault = { status?: number; error?: string; throws?: boolean; appliesAnyway?
 
 /** A small stand-in for the server: it holds the bot's rooms and answers like api/bots.rs. */
 function rig(options: {
+	/** Rooms where it may answer. */
 	granted?: string[];
-	unprompted?: string[];
+	rights?: Record<string, Rights>;
 	refreshed?: boolean;
 	stepup?: { status?: number; throws?: boolean };
 	faults?: Record<string, Fault[]>;
 	reads?: Fault[];
 } = {}) {
-	const granted = new Set(options.granted ?? []);
-	const unprompted = new Set(options.unprompted ?? []);
+	const saved = new Map<string, Rights>([...(options.granted ?? []).map((id) => [id, 'answer'] as const), ...Object.entries(options.rights ?? {})]);
 	const faults: Record<string, Fault[]> = structuredClone(options.faults ?? {});
 	const reads = [...(options.reads ?? [])];
 	const sent: string[] = [];
@@ -53,44 +52,45 @@ function rig(options: {
 			return 'proof-1';
 		},
 		fetch: async (url, init) => {
-			const posting = url === `${origin}/api/bot/unprompted`;
-			expect(posting || url.startsWith(`${origin}/api/bot/channel-access`)).toBe(true);
 			const headers = init.headers as Record<string, string>;
 			bearers.push(headers.Authorization);
 			if (init.method === 'GET') {
 				sent.push('read');
 				world.onSend('read');
-				expect(url.endsWith(`?botUserId=${BOT}`)).toBe(true);
+				expect(url).toBe(`${origin}/api/bot/channel-access?botUserId=${BOT}`);
 				const fault = reads.shift();
 				if (fault?.throws) throw new TypeError('Failed to fetch');
 				if (fault?.status) return new Response(JSON.stringify({ error: fault.error ?? 'no' }), { status: fault.status });
 				return Response.json({
 					botUserId: BOT,
-					channels: [...granted].map((channelId) => ({ channelId, name: channelId, kind: 'Text', unprompted: unprompted.has(channelId) })),
+					channels: [...saved].map(([channelId, rights]) => ({ channelId, name: channelId, kind: 'Text', rights })),
 					privateChatCount: 2
 				});
 			}
-			const body = JSON.parse(String(init.body)) as { botUserId: number; channelId: string; allow: boolean };
+			expect(url).toBe(`${origin}/api/bot/ais/rights`);
+			const body = JSON.parse(String(init.body)) as { botUserId: number; channelId: string; rights: Rights };
 			expect(body.botUserId).toBe(BOT);
-			const step = `${posting ? 'posting ' : ''}${body.allow ? '+' : '-'}${body.channelId}`;
+			const step = `${body.channelId} ${body.rights}`;
 			sent.push(step);
 			proofs[step] = headers['X-Stepup-Token'];
 			world.onSend(step);
 			const fault = faults[body.channelId]?.shift();
-			const rooms = posting ? unprompted : granted;
-			const apply = () => { if (body.allow) rooms.add(body.channelId); else rooms.delete(body.channelId); };
+			const apply = () => { if (body.rights === 'none') saved.delete(body.channelId); else saved.set(body.channelId, body.rights); };
 			if (fault?.appliesAnyway) apply();
 			if (fault?.throws) throw new TypeError('Failed to fetch');
 			if (fault?.status) return new Response(JSON.stringify({ error: fault.error ?? 'no' }), { status: fault.status });
 			if (!fault?.ignored) apply();
-			return Response.json({ botUserId: BOT, channelId: body.channelId, allowed: body.allow });
+			return Response.json({ botUserId: BOT, channelId: body.channelId, rights: body.rights });
 		},
 		wait: async (ms) => { waits.push(ms); world.now += ms; },
 		now: () => world.now
 	};
-	const save = (add: string[], remove: string[], password = 'hunter2') =>
-		saveBotRooms({ origin, botUserId: BOT, add, remove, password, isCurrent: () => world.current }, deps);
-	return { deps, granted, sent, proofs, bearers, waits, world, passwords, save };
+	/** The rooms it is let into, and those it is taken out of. */
+	const save = (add: string[], remove: string[], password = 'hunter2') => saveBotRooms({
+		origin, botUserId: BOT, password, isCurrent: () => world.current,
+		changes: [...add.map((id) => ({ id, from: 'none' as const, to: 'answer' as const })), ...remove.map((id) => ({ id, from: 'answer' as const, to: 'none' as const }))]
+	}, deps);
+	return { deps, saved, sent, proofs, bearers, waits, world, passwords, save };
 }
 
 const savedIds = (result: Awaited<ReturnType<typeof saveBotRooms>>) =>
@@ -100,9 +100,9 @@ describe('saving a bot’s rooms', () => {
 	test('one password covers every room added; removals go first and carry no proof', async () => {
 		const r = rig({ granted: ['old'] });
 		const result = await r.save(['a', 'b'], ['old']);
-		expect(r.sent).toEqual(['stepup', '-old', '+a', '+b', 'read']);
+		expect(r.sent).toEqual(['stepup', 'old none', 'a answer', 'b answer', 'read']);
 		expect(r.passwords).toEqual(['hunter2']);
-		expect(r.proofs).toEqual({ '-old': undefined, '+a': 'proof-1', '+b': 'proof-1' });
+		expect(r.proofs).toEqual({ 'old none': undefined, 'a answer': 'proof-1', 'b answer': 'proof-1' });
 		expect(savedIds(result)).toEqual(['a', 'b']);
 		expect(result).toMatchObject({ kind: 'done', failed: [] });
 	});
@@ -110,7 +110,7 @@ describe('saving a bot’s rooms', () => {
 	test('removing rooms asks for no password at all', async () => {
 		const r = rig({ granted: ['a', 'b'] });
 		const result = await r.save([], ['a'], '');
-		expect(r.sent).toEqual(['-a', 'read']);
+		expect(r.sent).toEqual(['a none', 'read']);
 		expect(savedIds(result)).toEqual(['b']);
 	});
 
@@ -118,7 +118,7 @@ describe('saving a bot’s rooms', () => {
 		const r = rig({ granted: ['old'], stepup: { status: 401 } });
 		expect(await r.save(['a'], ['old'])).toEqual({ kind: 'notSent', reason: 'password' });
 		expect(r.sent).toEqual(['stepup']);
-		expect([...r.granted]).toEqual(['old']);
+		expect([...r.saved.keys()]).toEqual(['old']);
 	});
 
 	test('a refused step-up after a failed renewal is the sign-in, not the password', async () => {
@@ -136,7 +136,7 @@ describe('saving a bot’s rooms', () => {
 		const r = rig({ faults: { b: [{ status: 500 }], gone: [{ status: 404 }] } });
 		const result = await r.save(['a', 'b', 'gone', 'c'], []);
 		expect(savedIds(result)).toEqual(['a', 'c']);
-		expect(result).toMatchObject({ kind: 'done', failed: [{ id: 'b', wanted: true, reason: 'refused' }, { id: 'gone', wanted: true, reason: 'missing' }] });
+		expect(result).toMatchObject({ kind: 'done', failed: [{ id: 'b', wanted: 'answer', reason: 'refused' }, { id: 'gone', wanted: 'answer', reason: 'missing' }] });
 	});
 
 	test('a human space, or marks that cannot be read, is named as the reason', async () => {
@@ -154,7 +154,7 @@ describe('saving a bot’s rooms', () => {
 		const r = rig({ granted: ['old'], faults: { old: [{ status: 500 }] } });
 		const result = await r.save(['a'], ['old']);
 		expect(savedIds(result)).toEqual(['a', 'old']);
-		expect(result).toMatchObject({ failed: [{ id: 'old', wanted: false, reason: 'refused' }] });
+		expect(result).toMatchObject({ failed: [{ id: 'old', wanted: 'none', reason: 'refused' }] });
 	});
 
 	test('what the server shows afterwards decides, not the answer to the request', async () => {
@@ -163,7 +163,7 @@ describe('saving a bot’s rooms', () => {
 		expect(await lost.save(['a'], [])).toMatchObject({ kind: 'done', failed: [] });
 		// The answer said yes but the change is not there: a failure.
 		const hollow = rig({ faults: { a: [{ ignored: true }] } });
-		expect(await hollow.save(['a', 'b'], [])).toMatchObject({ kind: 'done', failed: [{ id: 'a', wanted: true, reason: 'refused' }] });
+		expect(await hollow.save(['a', 'b'], [])).toMatchObject({ kind: 'done', failed: [{ id: 'a', wanted: 'answer', reason: 'refused' }] });
 		// Also after another room failed: this one was tried, so it is not called "not tried".
 		const both = rig({ faults: { a: [{ throws: true }], b: [{ ignored: true }] } });
 		expect(await both.save(['a', 'b'], [])).toMatchObject({ failed: [{ id: 'a', reason: 'network' }, { id: 'b', reason: 'refused' }] });
@@ -172,15 +172,15 @@ describe('saving a bot’s rooms', () => {
 	test('a lost sign-in or lost ownership stops at once; the rest is named as not tried', async () => {
 		const signedOut = rig({ faults: { b: [{ status: 401 }] } });
 		const result = await signedOut.save(['a', 'b', 'c'], []);
-		expect(signedOut.sent).toEqual(['stepup', '+a', '+b', 'read']);
+		expect(signedOut.sent).toEqual(['stepup', 'a answer', 'b answer', 'read']);
 		expect(result).toMatchObject({ failed: [{ id: 'b', reason: 'signIn' }, { id: 'c', reason: 'notTried' }] });
 		const demoted = rig({ granted: ['old'], faults: { old: [{ status: 403 }] } });
-		expect(await demoted.save(['a'], ['old'])).toMatchObject({ failed: [{ id: 'old', wanted: false, reason: 'owner' }, { id: 'a', wanted: true, reason: 'notTried' }] });
+		expect(await demoted.save(['a'], ['old'])).toMatchObject({ failed: [{ id: 'old', wanted: 'none', reason: 'owner' }, { id: 'a', wanted: 'answer', reason: 'notTried' }] });
 	});
 
 	test('a password proof that ran out mid-save is named as that, not as a lost sign-in', async () => {
 		const r = rig({ faults: { b: [{ status: 401 }] } });
-		r.world.onSend = (step) => { if (step === '+b') r.world.now += 121_000; };
+		r.world.onSend = (step) => { if (step === 'b answer') r.world.now += 121_000; };
 		expect(await r.save(['a', 'b', 'c'], [])).toMatchObject({ failed: [{ id: 'b', reason: 'passwordExpired' }, { id: 'c', reason: 'notTried' }] });
 	});
 
@@ -189,7 +189,7 @@ describe('saving a bot’s rooms', () => {
 		expect(await once.save(['a', 'b'], [])).toMatchObject({ failed: [{ id: 'a', reason: 'network' }] });
 		const down = rig({ faults: { a: [{ throws: true }], b: [{ throws: true }] } });
 		expect(await down.save(['a', 'b', 'c'], [])).toMatchObject({ failed: [{ id: 'a', reason: 'network' }, { id: 'b', reason: 'network' }, { id: 'c', reason: 'notTried' }] });
-		expect(down.sent).not.toContain('+c');
+		expect(down.sent).not.toContain('c answer');
 	});
 
 	test('the server’s request limit is waited out, so a long list still saves', async () => {
@@ -212,7 +212,7 @@ describe('saving a bot’s rooms', () => {
 
 	test('a renewed sign-in token is used for the rest of the save', async () => {
 		const r = rig();
-		r.world.onSend = (step) => { if (step === '+a') r.world.token = 'access-2'; };
+		r.world.onSend = (step) => { if (step === 'a answer') r.world.token = 'access-2'; };
 		await r.save(['a', 'b'], []);
 		expect(r.bearers).toEqual(['Bearer access-1', 'Bearer access-2', 'Bearer access-2']);
 	});
@@ -224,9 +224,9 @@ describe('saving a bot’s rooms', () => {
 		expect(before.sent).toEqual([]);
 
 		const during = rig({ granted: ['old'] });
-		during.world.onSend = (step) => { if (step === '-old') during.world.current = false; };
+		during.world.onSend = (step) => { if (step === 'old none') during.world.current = false; };
 		expect(await during.save(['a', 'b'], ['old'])).toEqual({ kind: 'stopped' });
-		expect(during.sent).toEqual(['stepup', '-old']);
+		expect(during.sent).toEqual(['stepup', 'old none']);
 
 		const proven = rig({ granted: ['old'] });
 		proven.world.onSend = (step) => { if (step === 'stepup') proven.world.current = false; };
@@ -243,46 +243,35 @@ describe('saving a bot’s rooms', () => {
 	});
 });
 
-describe('posting without being called', () => {
-	const allow = (r: ReturnType<typeof rig>, channelId: string, wanted: boolean) =>
-		saveUnprompted({ origin, botUserId: BOT, channelId, allow: wanted, isCurrent: () => r.world.current }, r.deps);
+describe('less and more in a room the AI has', () => {
+	const change = (r: ReturnType<typeof rig>, ...changes: [string, Rights, Rights][]) =>
+		saveBotRooms({ origin, botUserId: BOT, changes: changes.map(([id, from, to]) => ({ id, from, to })), password: 'hunter2', isCurrent: () => r.world.current }, r.deps);
 
-	test('is sent for one room, with no password, and shown as the server lists it', async () => {
-		const r = rig({ granted: ['news', 'talk'], unprompted: ['talk'] });
-		const on = await allow(r, 'news', true);
-		if (on.kind !== 'done') throw new Error(on.kind);
-		expect([...on.access.rooms.values()].map((room) => [room.id, room.unprompted])).toEqual([['news', true], ['talk', true]]);
-		expect(on.failed).toEqual([]);
-		const off = await allow(r, 'talk', false);
-		expect(off).toMatchObject({ kind: 'done', failed: [] });
-		expect(r.sent).toEqual(['posting +news', 'read', 'posting -talk', 'read']);
-		expect(Object.values(r.proofs)).toEqual([undefined, undefined]);
+	test('only more asks for the password, and less goes first', async () => {
+		const r = rig({ rights: { news: 'answer', talk: 'read', shed: 'unasked' } });
+		const result = await change(r, ['talk', 'read', 'unasked'], ['news', 'answer', 'read'], ['shed', 'unasked', 'answer']);
+		expect(r.sent).toEqual(['stepup', 'news read', 'shed answer', 'talk unasked', 'read']);
+		expect(r.proofs).toEqual({ 'news read': undefined, 'shed answer': undefined, 'talk unasked': 'proof-1' });
+		expect(result.kind === 'done' && Object.fromEntries([...result.access.rooms.values()].map((room) => [room.id, room.rights]))).toEqual({ news: 'read', talk: 'unasked', shed: 'answer' });
+		const less = rig({ rights: { news: 'unasked' } });
+		await change(less, ['news', 'unasked', 'read']);
+		expect(less.sent).toEqual(['news read', 'read']);
 	});
 
-	test('what the server did not take is named, and a yes it does not list is one', async () => {
-		const refused = rig({ granted: ['news'], faults: { news: [{ status: 403 }, { ignored: true }, { throws: true, appliesAnyway: true }] } });
-		expect(await allow(refused, 'news', true)).toMatchObject({ kind: 'done', failed: [{ id: 'news', wanted: true, reason: 'owner' }] });
-		expect(await allow(refused, 'news', true)).toMatchObject({ kind: 'done', failed: [{ id: 'news', wanted: true, reason: 'refused' }] });
-		expect(await allow(refused, 'news', true)).toMatchObject({ kind: 'done', failed: [] });
-		expect(await allow(rig({ granted: ['news'], reads: [{ throws: true }] }), 'news', true)).toEqual({ kind: 'unread', reason: 'network' });
-	});
-
-	test('an answer for another server or account is dropped', async () => {
-		const r = rig({ granted: ['news'] });
-		r.world.onSend = () => { r.world.current = false; };
-		expect(await allow(r, 'news', true)).toEqual({ kind: 'stopped' });
-		expect(r.sent).toEqual(['posting +news']);
+	test('a yes for another right than the server then lists is a failure', async () => {
+		const r = rig({ rights: { news: 'answer' }, faults: { news: [{ ignored: true }] } });
+		expect(await change(r, ['news', 'answer', 'read'])).toMatchObject({ kind: 'done', failed: [{ id: 'news', wanted: 'read', reason: 'refused' }] });
 	});
 });
 
 describe('loading a bot’s rooms', () => {
 	const load = (r: ReturnType<typeof rig>) => loadBotRooms({ origin, botUserId: BOT, isCurrent: () => r.world.current }, r.deps);
 
-	test('gives the saved rooms, the unprompted ones and the private chat count', async () => {
-		const result = await load(rig({ granted: ['a', 'b'], unprompted: ['b'] }));
+	test('gives the saved rooms with the right in each, and the private chat count', async () => {
+		const result = await load(rig({ rights: { a: 'read', b: 'unasked' } }));
 		if (result.kind !== 'loaded') throw new Error(result.kind);
 		expect(result.access.privateChatCount).toBe(2);
-		expect([...result.access.rooms.values()].map((room) => [room.id, room.unprompted])).toEqual([['a', false], ['b', true]]);
+		expect([...result.access.rooms.values()].map((room) => [room.id, room.rights])).toEqual([['a', 'read'], ['b', 'unasked']]);
 	});
 
 	test('names each failure, and drops an answer for a server that is no longer selected', async () => {
@@ -300,19 +289,9 @@ describe('loading a bot’s rooms', () => {
 		expect(readBotRoomAccess({ botUserId: BOT }, BOT)).toBeNull();
 		expect(readBotRoomAccess({ botUserId: 8, channels: [], privateChatCount: 0 }, BOT)).toBeNull();
 		expect(readBotRoomAccess({ botUserId: BOT, channels: [{ name: 'x' }], privateChatCount: 0 }, BOT)).toBeNull();
+		// A right this app does not know, or none at all, is not shown as another one.
+		for (const rights of [undefined, 'everything']) expect(readBotRoomAccess({ botUserId: BOT, channels: [{ channelId: 'x', rights }], privateChatCount: 0 }, BOT)).toBeNull();
 		expect(readBotRoomAccess({ botUserId: BOT, channels: [], privateChatCount: 0 }, BOT)).toEqual({ rooms: new Map(), privateChatCount: 0 });
-	});
-});
-
-describe('the bot list', () => {
-	test('takes bot accounts from the member lists, each once', () => {
-		const members = [
-			{ id: 'user-1', username: 'rosa', dbUserId: 1, isBot: false },
-			{ id: 'user-9', username: 'zeta', dbUserId: 9, isBot: true },
-			{ id: 'user-7', username: 'codex', dbUserId: 7, isBot: true },
-			{ id: 'x', username: 'ghost', isBot: true }
-		];
-		expect(botAccounts([members, [members[1]]])).toEqual([{ id: 7, name: 'codex' }, { id: 9, name: 'zeta' }]);
 	});
 });
 

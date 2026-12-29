@@ -5,6 +5,8 @@ import type { Channel, User } from './socket-types';
 // The real one brings the whole app along.
 const channels = writable<Channel[]>([]);
 mock.module('./channelStore', () => ({ channels }));
+const accounts = [{ id: 7, name: 'gardener', kind: 'server_ai', keeperName: null, canRemove: false }];
+mock.module('./roomAiPlace', () => ({ roomAiListOf: writable(() => ({ state: 'ready', accounts })), refreshRoomAis: async () => {} }));
 const { _aiSeen, _aiSeenMessage, _clearAiSeen, aiNotes } = await import('./aiSeenLive');
 const { PATIENCE_MS } = await import('./aiSeen');
 const { currentUser, serverMembers } = await import('./presenceIdentity');
@@ -42,4 +44,21 @@ describe('the private chat with an AI', () => {
 		_aiSeen({ channelId: 'dm-1', threadId: null, messageId: 'm1', userId: 7, username: 'codex', seen: 'reading' });
 		expect(words('dm-1')).toEqual(['codex reading']);
 	});
+});
+
+describe('a room with an AI that was renamed', () => {
+	beforeEach(() => {
+		channels.set([{ id: 'ch-1', type: 'text', name: 'Kitchen' }] as unknown as Channel[]);
+		serverMembers.set([{ id: 'user-7', dbUserId: 7, username: 'gardener', handle: 'codex', isBot: true }] as unknown as User[]);
+	});
+	afterEach(() => { _clearAiSeen(); jest.useRealTimers(); channels.set([]); serverMembers.set([]); });
+
+	for (const [text, shown] of [['@gardener water?', true], ['@codex water?', true], ['@hana water?', false], ['codex, water?', false]] as const)
+		test(`"${text}" ${shown ? 'waits for it' : 'waits for nobody'}`, async () => {
+			jest.useFakeTimers();
+			_aiSeenMessage('ch-1', { ...mine(), text }, true);
+			for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+			jest.advanceTimersByTime(PATIENCE_MS.chat);
+			expect(words('ch-1')).toEqual(shown ? ['gardener silent'] : []);
+		});
 });

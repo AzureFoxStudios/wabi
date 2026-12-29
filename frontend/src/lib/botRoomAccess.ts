@@ -1,12 +1,12 @@
 /**
- * Which rooms a bot may use (Server Center › AI › Bot rooms, server owner only).
+ * What an AI may do in which room (Server Center › AI, the … of an AI; server owner only).
  *
  * The rules this file keeps:
  * - What the server lists after a save is the truth. A request that answered "ok", failed or
  *   got no answer only explains a difference; it never decides what is shown as saved.
  * - One typed password covers one save: the server takes one step-up for any number of rooms
- *   for two minutes (`owner_bot_operation_stepped_up` in auth_credentials.rs). Removing a bot
- *   from a room needs none.
+ *   for two minutes (`owner_bot_operation_stepped_up` in auth_credentials.rs). Taking away
+ *   needs none.
  * - Nothing is sent once the server, the account or the bot chosen in the panel has changed.
  * - DMs and groups never appear: the people in them decide who joins.
  */
@@ -22,7 +22,13 @@ export type BotRoomDeps = {
 	now: () => number;
 };
 
-export type SavedBotRoom = { id: string; name: string; type: string; unprompted: boolean };
+/** What an AI may do in a room, least first, as `POST /api/bot/ais/rights` says it. */
+export const RIGHTS = ['none', 'read', 'answer', 'unasked'] as const;
+export type Rights = (typeof RIGHTS)[number];
+export const isMore = (next: Rights, now: Rights): boolean => RIGHTS.indexOf(next) > RIGHTS.indexOf(now);
+
+export type SavedBotRoom = { id: string; name: string; type: string; rights: Rights };
+export type RoomChange = { id: string; from: Rights; to: Rights };
 export type BotRoomAccess = { rooms: Map<string, SavedBotRoom>; privateChatCount: number };
 
 /** Why a room was not changed, or why the rooms could not be read. Shown as `bot_rooms.r_<reason>`. */
@@ -44,7 +50,7 @@ export type BotRoomReason = (typeof BOT_ROOM_REASONS)[number];
 export const NOT_SENT_REASONS = ['password', 'signIn', 'busy', 'network', 'refused'] as const;
 export type NotSentReason = (typeof NOT_SENT_REASONS)[number];
 
-export type BotRoomFailure = { id: string; wanted: boolean; reason: BotRoomReason };
+export type BotRoomFailure = { id: string; wanted: Rights; reason: BotRoomReason };
 
 type Scope = { origin: string; botUserId: number; isCurrent: () => boolean };
 
@@ -74,13 +80,13 @@ export function readBotRoomAccess(data: unknown, botUserId: number): BotRoomAcce
 	const answer = data as { botUserId?: unknown; channels?: unknown; privateChatCount?: unknown } | null;
 	if (!answer || answer.botUserId !== botUserId || !Array.isArray(answer.channels) || typeof answer.privateChatCount !== 'number') return null;
 	const rooms = new Map<string, SavedBotRoom>();
-	for (const entry of answer.channels as { channelId?: unknown; name?: unknown; kind?: unknown; unprompted?: unknown }[]) {
-		if (typeof entry?.channelId !== 'string' || !entry.channelId) return null;
+	for (const entry of answer.channels as { channelId?: unknown; name?: unknown; kind?: unknown; rights?: unknown }[]) {
+		if (typeof entry?.channelId !== 'string' || !entry.channelId || !RIGHTS.includes(entry.rights as Rights)) return null;
 		rooms.set(entry.channelId, {
 			id: entry.channelId,
 			name: typeof entry.name === 'string' && entry.name ? entry.name : entry.channelId,
 			type: serverKindToType(entry.kind),
-			unprompted: entry.unprompted === true
+			rights: entry.rights as Rights
 		});
 	}
 	return { rooms, privateChatCount: answer.privateChatCount };
@@ -93,7 +99,7 @@ function serverKindToType(kind: unknown): string {
 
 type Sent = { status: 'ok'; body: unknown } | { status: 'failed'; reason: BotRoomReason } | { status: 'stopped' };
 
-async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: string; allow: boolean } | null, stepupToken?: string, route = 'channel-access'): Promise<Sent> {
+async function request(scope: Scope, deps: BotRoomDeps, change: RoomChange | null, stepupToken?: string): Promise<Sent> {
 	const { origin, botUserId, isCurrent } = scope;
 	for (let attempt = 1; ; attempt++) {
 		// Costs nothing until the sign-in token is about to expire; a long save can outlive one.
@@ -102,11 +108,11 @@ async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: str
 		if (!isCurrent()) return { status: 'stopped' };
 		if (!token) return { status: 'failed', reason: 'signIn' };
 		const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
-		if (change?.allow && stepupToken) headers['X-Stepup-Token'] = stepupToken;
+		if (change && isMore(change.to, change.from) && stepupToken) headers['X-Stepup-Token'] = stepupToken;
 		let response: Response;
 		try {
 			response = change
-				? await deps.fetch(`${origin}/api/bot/${route}`, { method: 'POST', headers, body: JSON.stringify({ botUserId, ...change }) })
+				? await deps.fetch(`${origin}/api/bot/ais/rights`, { method: 'POST', headers, body: JSON.stringify({ botUserId, channelId: change.id, rights: change.to }) })
 				: await deps.fetch(`${origin}/api/bot/channel-access?botUserId=${botUserId}`, { method: 'GET', headers });
 		} catch {
 			return isCurrent() ? { status: 'failed', reason: 'network' } : { status: 'stopped' };
@@ -122,7 +128,7 @@ async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: str
 	}
 }
 
-/** How the server's refusals about human spaces begin (`set_bot_channel_access` in api/bots.rs). */
+/** How the server's refusals about human spaces begin (`refuse_human_space` in api/bots.rs). */
 const HUMAN_SPACE_REFUSALS: [string, BotRoomReason][] = [
 	['This is a human space;', 'humanSpace'],
 	['The human space settings cannot be read', 'marksUnread']
@@ -144,13 +150,14 @@ export async function loadBotRooms(scope: Scope, deps: BotRoomDeps): Promise<Bot
 }
 
 export async function saveBotRooms(
-	input: Scope & { add: string[]; remove: string[]; password: string },
+	input: Scope & { changes: RoomChange[]; password: string },
 	deps: BotRoomDeps
 ): Promise<BotRoomSave> {
 	const { origin, isCurrent } = input;
+	const more = input.changes.filter((change) => isMore(change.to, change.from));
 	let stepupToken: string | undefined;
-	if (input.add.length) {
-		// The password comes before everything, removals too: a wrong one must change nothing.
+	if (more.length) {
+		// The password comes before everything, less rights too: a wrong one must change nothing.
 		// Renew the sign-in token first: only a 401 to a fresh one can mean the password.
 		const refreshed = await deps.refresh(origin).catch(() => false);
 		const token = deps.token(origin);
@@ -172,24 +179,21 @@ export async function saveBotRooms(
 	}
 	const provenAt = deps.now();
 
-	// Removals first: if the save is cut short, the bot is left with fewer rooms, not more.
-	const changes = [
-		...input.remove.map((channelId) => ({ channelId, allow: false })),
-		...input.add.map((channelId) => ({ channelId, allow: true }))
-	];
+	// What is taken away goes first: if the save is cut short, the AI is left with less, not more.
+	const changes = [...input.changes.filter((change) => !more.includes(change)), ...more];
 	const reasons = new Map<string, BotRoomReason>();
 	let unanswered = 0;
 	for (const [index, change] of changes.entries()) {
 		const answer = await request(input, deps, change, stepupToken);
 		if (answer.status === 'stopped') return { kind: 'stopped' };
 		if (answer.status === 'ok') { unanswered = 0; continue; }
-		const expired = answer.reason === 'signIn' && change.allow && deps.now() - provenAt >= PROOF_LIFETIME_MS - 5000;
-		reasons.set(change.channelId, expired ? 'passwordExpired' : answer.reason);
+		const expired = answer.reason === 'signIn' && more.includes(change) && deps.now() - provenAt >= PROOF_LIFETIME_MS - 5000;
+		reasons.set(change.id, expired ? 'passwordExpired' : answer.reason);
 		// No later room can succeed without a sign-in or as a non-owner. A lost request may be a
 		// one-off; two in a row (or a limit that never lifts) mean the rest would wait for nothing.
 		unanswered = answer.reason === 'network' || answer.reason === 'busy' ? unanswered + 1 : 0;
 		if (answer.reason === 'signIn' || answer.reason === 'owner' || unanswered === 2) {
-			for (const rest of changes.slice(index + 1)) reasons.set(rest.channelId, 'notTried');
+			for (const rest of changes.slice(index + 1)) reasons.set(rest.id, 'notTried');
 			break;
 		}
 	}
@@ -198,29 +202,7 @@ export async function saveBotRooms(
 	if (saved.kind === 'stopped') return saved;
 	if (saved.kind === 'failed') return { kind: 'unread', reason: saved.reason };
 	const failed = changes
-		.filter(({ channelId, allow }) => saved.access.rooms.has(channelId) !== allow)
-		.map(({ channelId, allow }) => ({ id: channelId, wanted: allow, reason: reasons.get(channelId) ?? 'refused' as const }));
+		.filter(({ id, to }) => (saved.access.rooms.get(id)?.rights ?? 'none') !== to)
+		.map(({ id, to }) => ({ id, wanted: to, reason: reasons.get(id) ?? 'refused' as const }));
 	return { kind: 'done', access: saved.access, failed };
-}
-
-/** Let the bot post in one of its rooms without being called, or no longer. The server asks for no password here. */
-export async function saveUnprompted(input: Scope & { channelId: string; allow: boolean }, deps: BotRoomDeps): Promise<BotRoomSave> {
-	const { channelId, allow } = input;
-	const answer = await request(input, deps, { channelId, allow }, undefined, 'unprompted');
-	if (answer.status === 'stopped') return { kind: 'stopped' };
-	const saved = await loadBotRooms(input, deps);
-	if (saved.kind === 'stopped') return saved;
-	if (saved.kind === 'failed') return { kind: 'unread', reason: saved.reason };
-	const asChosen = (saved.access.rooms.get(channelId)?.unprompted ?? false) === allow;
-	return { kind: 'done', access: saved.access, failed: asChosen ? [] : [{ id: channelId, wanted: allow, reason: answer.status === 'failed' ? answer.reason : 'refused' }] };
-}
-
-export type BotAccount = { id: number; name: string };
-type RosterEntry = { username: string; dbUserId?: number | null; isBot?: boolean };
-
-/** Bot accounts from the member lists. */
-export function botAccounts(rosters: readonly (readonly RosterEntry[])[]): BotAccount[] {
-	const bots = new Map<number, BotAccount>();
-	for (const user of rosters.flat()) if (user.isBot === true && user.dbUserId) bots.set(user.dbUserId, { id: user.dbUserId, name: user.username });
-	return [...bots.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 }

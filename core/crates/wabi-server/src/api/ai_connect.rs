@@ -11,7 +11,7 @@
 //! and only two kinds of return exist: a program on that person's own
 //! computer, or one of the fixed `WEB_RETURNS`.
 
-use super::{ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
+use super::{ai_list::{end, give_rights, holder, wake_up, Holder, Rights, Which}, ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
 use crate::{
     ai_connections::{now, AiApp, AiConnections, Approval, Connection, Reach, Session, Tokens, ACCESS_SECONDS},
     auth_extractor::{ensure_human_principal, AuthUser, STEPUP_HEADER},
@@ -275,36 +275,53 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                 state.bot_registry.disable(old.bot_user_id).await?;
                 state.ai_connections.remove(&old.id).await.map_err(internal)?;
             }
+            state.member_ais.refresh();
             let users = state.wdb.list_users().await?;
-            let taken = |name: &str| users.iter().any(|user| {
-                user.username.eq_ignore_ascii_case(name) || user.handle.as_deref().is_some_and(|handle| handle.eq_ignore_ascii_case(name))
-            });
             let project_name = project.as_ref().map(|channel| channel.name.as_str());
-            let name = match wanted {
-                Some(name) if taken(&name) => return Err(AppError::Conflict("Somebody here has this name already. Please choose another".into())),
-                Some(name) => name,
-                None => (0..50).map(|attempt| bot_name(app, project_name, attempt)).find(|name| !taken(name))
-                    .ok_or_else(|| AppError::Conflict("Too many AIs with this name".into()))?,
+            // The name of an AI that was disconnected is not taken: that one comes back.
+            let (name, gone) = match wanted {
+                Some(name) => match holder(&state, &users, &name).await {
+                    Holder::Somebody => return Err(AppError::Conflict("Somebody here has this name already. Please choose another".into())),
+                    Holder::Gone(bot) => (name, Some(bot)),
+                    Holder::Nobody => (name, None),
+                },
+                None => {
+                    let mut found = None;
+                    for attempt in 0..50 {
+                        let name = bot_name(app, project_name, attempt);
+                        found = match holder(&state, &users, &name).await {
+                            Holder::Somebody => continue,
+                            Holder::Gone(bot) => Some((name, Some(bot))),
+                            Holder::Nobody => Some((name, None)),
+                        };
+                        break;
+                    }
+                    found.ok_or_else(|| AppError::Conflict("Too many AIs with this name".into()))?
+                }
             };
             state.sync_name_rule().await;
-            let bot_user_id = state.wdb.create_user(&name, Some(&name.to_lowercase()), &dummy).await?;
-            // The key itself is dropped here. Only its fingerprint is used.
-            state.member_ais.forget_reused(bot_user_id);
-            let (_, record) = super::bots::first_key(&state, bot_user_id).await?;
+            let (bot_user_id, bot_key) = match gone {
+                Some(bot) => (bot, wake_up(&state, bot, &name).await?),
+                None => {
+                    let bot = state.wdb.create_user(&name, Some(&name.to_lowercase()), &dummy).await?;
+                    // The key itself is dropped here. Only its fingerprint is used.
+                    state.member_ais.forget_reused(bot);
+                    (bot, super::bots::first_key(&state, bot).await?.1.token_hash)
+                }
+            };
             let connection = Connection {
                 id: AiConnections::new_id(),
                 app,
                 reach,
                 bot_user_id,
-                bot_key: record.token_hash,
+                bot_key,
                 origin,
                 created_by: actor,
                 created_at: now(),
             };
             let made = async {
                 if let Some(channel) = &project {
-                    state.wdb.add_channel_member(&channel.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
-                    crate::socketio::announce_new_shared_members(&state, &channel.channel_id, bot_user_id as i64);
+                    give_rights(&state, actor, bot_user_id, channel, Rights::Answer).await?;
                 }
                 state.ai_connections.insert(connection.clone()).await.map_err(internal)
             }.await;
@@ -323,6 +340,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
         if let Reach::Project(channel) = &connection.reach {
             state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "channel_granted").channel(channel).actor(actor)).await;
         }
+        crate::socketio::announce_account(&state, connection.bot_user_id as i64).await;
     }
     Ok(Json(view(&connection)))
 }
@@ -402,17 +420,7 @@ async fn remove(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pa
     if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
-    let actor = auth.user_id;
-    let removed = state.owner_bot_operation(auth, move |state| async move {
-        let connection = state.ai_connections.connection(&id).await
-            .filter(|connection| connection.reach != Reach::OwnAi)
-            .ok_or_else(|| AppError::NotFound("AI connection not found".into()))?;
-        // The bot first: if the second write fails, access has still ended.
-        state.bot_registry.disable(connection.bot_user_id).await?;
-        state.ai_connections.remove(&id).await.map_err(internal)?;
-        Ok(connection)
-    }).await?;
-    state.bot_policy.record(about(&removed, "disabled", actor)).await;
+    end(&state, auth, Which::Connection(id)).await?;
     Ok(Json(json!({ "removed": true })))
 }
 
@@ -823,7 +831,7 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
     // Counted before a tool asks about the pause: a pause either refuses the
     // tool or waits for this answer.
     let _running = state.bot_requests.enter();
-    if member.keeps.is_some() && matches!(standing(&state, connection.bot_user_id, member.id).await?, Standing::Works) {
+    if member.keeps.is_none() || matches!(standing(&state, connection.bot_user_id, member.id).await?, Standing::Works) {
         state.member_ai_use.note(connection.bot_user_id);
     }
     // The tools act as the connection's bot, never as the member.

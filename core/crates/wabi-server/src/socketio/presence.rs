@@ -240,7 +240,22 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     }
 }
 
+/// Every account. A bot that is switched off is nobody to call: it is sent as a name only,
+/// which keeps it out of the lists of people and still says that a bot wrote its old
+/// messages. Asked each time, because no write to the store tells of it.
 async fn server_members_snapshot(state: &SioState) -> Vec<Value> {
+    let mut members = every_account_snapshot(state).await;
+    let off = state.app.bot_registry.switched_off_now();
+    for member in &mut members {
+        if member["dbUserId"].as_u64().is_some_and(|id| off.contains(&id)) {
+            member["nameOnly"] = json!(true);
+            member["status"] = json!("offline");
+        }
+    }
+    members
+}
+
+async fn every_account_snapshot(state: &SioState) -> Vec<Value> {
     let mut cache = state.roster_cache.lock().await;
     let revision = state.app.wdb.roster_revision();
     // One small read per list, not per person: the list shows guests the way

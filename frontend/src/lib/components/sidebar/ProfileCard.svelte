@@ -14,6 +14,7 @@
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
 	import ProfileDecoration from '$lib/components/ProfileDecoration.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { whatsNewWaits } from '$lib/whatsNew/seen';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
@@ -223,11 +224,11 @@
 				{#if inlineControls.has('settings')}
 					<button
 						type="button"
-						class="w-ibtn"
-						aria-label={$_('user.popout.settings')}
-						title={$_('user.popout.settings')}
+						class="w-ibtn sb-foot-settings"
+						aria-label={$whatsNewWaits ? $_('whats_new.settings_waits') : $_('user.popout.settings')}
+						title={$whatsNewWaits ? $_('whats_new.settings_waits') : $_('user.popout.settings')}
 						on:click={() => dispatch('openSettings')}
-					><Icon name="gear" size={18} /></button>
+					><Icon name="gear" size={18} />{#if $whatsNewWaits}<span class="w-dot w-dot--accent" aria-hidden="true"></span>{/if}</button>
 				{/if}
 			</div>
 		{/if}

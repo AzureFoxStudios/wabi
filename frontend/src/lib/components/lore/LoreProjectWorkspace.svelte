@@ -2,7 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
 	import { copyToClipboard } from '$lib/shareToChannel';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { currentUser, getSocket } from '$lib/socket';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { loreControls } from '$lib/lore/loreAccess';
@@ -10,11 +10,11 @@
 	import { getApiBase } from '$lib/api/utils';
 	import { getAuthToken, getStoredDbUserId, authSessionGeneration } from '$lib/authSession';
 	import {
-		getLoreRepo, listLoreFiles, getLoreRepoHistory, getLoreBranches, checkLoreHealth,
+		getAllLoreChanges, getLoreRepo, listLoreFiles, getLoreRepoHistory, getLoreBranches, checkLoreHealth,
 		getSignedLoreUrl, downloadLoreFileText, downloadLoreProject, uploadLoreFile,
 		createLoreRepo, createLoreBranch, deleteLoreRepo, deleteLoreFile, lockLoreFile, unlockLoreFile,
 		reviewLoreBranch, updateLoreRepoSettings, parseLoreChannelId,
-		type LoreRepo, type LoreFileInfo, type LoreRevision, type LoreBranch
+		type LoreRepo, type LoreFileInfo, type LoreRevision, type LoreBranch, type LoreChangeEntry
 	} from '$lib/api/lore';
 	import { findReadmePath } from '$lib/lore/readmeDefault';
 	import { formatBytes, isMirror, previewKind, uploadPath, SelectionEpoch } from '$lib/lore/workspacePresentation';
@@ -33,13 +33,13 @@
 	import LoreFileViewer from './LoreFileViewer.svelte';
 	import LoreLocalChanges from './LoreLocalChanges.svelte';
 	import LoreCommitLog from './LoreCommitLog.svelte';
-	import LorePushCalendar from './LorePushCalendar.svelte';
 	import LoreHistoryBrowser from './LoreHistoryBrowser.svelte';
 	import LoreRolesAdmin from './LoreRolesAdmin.svelte';
 	import LoreGitBackup from './LoreGitBackup.svelte';
 	import LoreConnectModal from './LoreConnectModal.svelte';
 	import LoreConnectPanel from '../sidebar/LoreConnectPanel.svelte';
-	import LoreActivityFeed from './LoreActivityFeed.svelte';
+	import LoreWhatsNew from './LoreWhatsNew.svelte';
+	import { changeRows, newestTime, readSeen, writeSeen, type ChangedFile } from '$lib/lore/whatsNew';
 	import './loreWorkspace.css';
 
 	let { channelKey, projectName, serverUrl, accountId, projects = [], onSelectProject, compactHeader = false, preview = false, initialFilePath }: {
@@ -76,6 +76,7 @@
 	let localOpened = $state(typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window);
 	let historyOpened = $state(true);
 	let historyPath = $state('');
+	let commitFocus = $state.raw<{ hash: string; file?: ChangedFile } | null>(null);
 	let pullRequest = $state(0);
 	let counts = $state({ outgoing: 0, incoming: 0, conflicts: 0 });
 	let showConnect = $state(false);
@@ -147,6 +148,36 @@
 	let changeCount = $derived(counts.outgoing + counts.incoming + counts.conflicts);
 	let reviewDirty = $derived(reviewDraft !== null && reviewDraft !== !!repo?.auto_branch_on_upload);
 
+	/** Which files each revision changed. After the first time only what came since is asked for, one request after the other. */
+	let feed = $state.raw<LoreChangeEntry[] | null>(null);
+	let feedError = $state('');
+	let feedTurn = Promise.resolve();
+	function loadFeed() {
+		feedTurn = feedTurn.then(async () => {
+			if (!active()) return;
+			try {
+				const more = await getAllLoreChanges(token(), channelId, feed?.at(-1)?.seq);
+				if (active()) { feed = [...(feed ?? []), ...more]; feedError = ''; }
+			} catch (e) { if (active()) { feed ??= []; feedError = e instanceof Error ? e.message : String(e); } }
+		});
+	}
+	$effect(() => { if (revisions.length) untrack(loadFeed); });
+
+	/** When this person last looked at What's new here; what came later is marked there and counted beside its name. */
+	let seen = $state(untrack(() => readSeen(serverUrl, accountId, channelKey)));
+	const me = $derived(Number(accountId) || 0);
+	const newCount = $derived(changeRows(revisions, [], seen, me).filter((row) => row.fresh).length);
+	function noteSeen() {
+		const newest = newestTime(revisions);
+		if (!preview && newest) writeSeen(serverUrl, accountId, channelKey, newest);
+		return newest;
+	}
+	// The first visit marks nothing: everything would be new.
+	$effect(() => { if (seen === null && revisions.length) untrack(() => { seen = noteSeen(); }); });
+	// Marks stay while the page is open. Leaving it, or closing the app there, counts as having looked.
+	$effect(() => { if (tab === 'timeline' && revisions.length) untrack(noteSeen); });
+	function openCommit(hash: string, file?: ChangedFile) { commitFocus = { hash, file }; historyPath = ''; navigate('history'); }
+
 	function active() {
 		return alive && getApiBase().replace(/\/+$/, '') === serverUrl.replace(/\/+$/, '') &&
 			authSessionGeneration(serverUrl) === session && String(getStoredDbUserId(serverUrl) ?? '') === accountId;
@@ -199,6 +230,7 @@
 	}
 	function starterLabel(name: string) { return ({ 'Document': $_('lore_project.starter_document'), 'Rust module': $_('lore_project.starter_rust'), 'TypeScript module': $_('lore_project.starter_typescript'), 'Python script': $_('lore_project.starter_python'), 'Cargo manifest': $_('lore_project.starter_cargo'), 'Package manifest': $_('lore_project.starter_package') } as Record<string, string>)[name] ?? name; }
 	function navigate(next: string) {
+		if (tab === 'timeline' && next !== tab) seen = newestTime(revisions) || seen;
 		tab = next;
 		if (next === 'changes') localOpened = true;
 		if (next === 'history') historyOpened = true;
@@ -305,9 +337,9 @@
 	const SECTIONS = $derived<{ id: string; label: string; icon: IconName; count?: number }[]>([
 		{ id: 'changes', label: $_('lore_project.tab_changes'), icon: 'transfers', count: changeCount },
 		{ id: 'history', label: $_('lore_project.side_all_commits'), icon: 'history' },
+		{ id: 'timeline', label: $_('whats_new.title'), icon: 'pulse', count: newCount },
 		{ id: 'files', label: $_('places.files'), icon: 'file' },
 		{ id: 'review', label: $_('lore_project.tab_review'), icon: 'checkSquare', count: reviewQueue.length },
-		{ id: 'timeline', label: $_('lore_project.activity_timeline'), icon: 'pulse' },
 		{ id: 'settings', label: $_('settings.title'), icon: 'gear' }
 	]);
 
@@ -414,7 +446,7 @@
 			</div>
 		</section>
 		{#if localOpened}<section class="lw-panel lw-scroll" hidden={tab !== 'changes'} aria-label={$_('lore_project.local_changes')}>{#if accountId}<LoreLocalChanges channelId={channelKey} {projectName} {serverUrl} {accountId} onCounts={(value) => counts = value} {pullRequest} onView={(path) => void openFile(path)} canCommit={may.canCommit} mayPublish={may.canStage} />{:else}<p class="lw-note">{$_('lore_project.sign_in_local')}</p>{/if}</section>{/if}
-		{#if historyOpened}<section class="lw-panel" hidden={tab !== 'history'} aria-label={$_('lore_project.repository_history')}>{#if historyPath}<LoreHistoryBrowser {revisions} {files} {channelId} getToken={token} isActive={active} initialPath={historyPath} onBack={() => historyPath = ''} />{:else}<LoreCommitLog {revisions} branch={currentBranch} {channelId} getToken={token} isActive={active} onOpenFile={(path) => void openFile(path)} onFileHistory={comparePath} />{/if}</section>{/if}
+		{#if historyOpened}<section class="lw-panel" hidden={tab !== 'history'} aria-label={$_('lore_project.repository_history')}>{#if historyPath}<LoreHistoryBrowser {revisions} {files} {channelId} getToken={token} isActive={active} initialPath={historyPath} onBack={() => historyPath = ''} />{:else}<LoreCommitLog {revisions} {feed} {feedError} focus={commitFocus} branch={currentBranch} {channelId} getToken={token} isActive={active} onOpenFile={(path) => void openFile(path)} onFileHistory={comparePath} />{/if}</section>{/if}
 
 		<section class="lw-panel lw-scroll" hidden={tab !== 'review'} aria-label={$_('lore_project.review_queue')}><div class="lw-page">
 			<h2>{$_('lore_project.tab_review')}</h2>
@@ -446,7 +478,7 @@
 				{#if may.canManage}<section class="lw-set"><h3>{$_('lore_project.danger_zone')}</h3><div><p>{$_('lore_project.danger_body')}</p><div class="lw-acts"><button type="button" class="w-btn w-btn--sm" disabled={!!busy} onclick={() => askToRemove('detach', repo!.repoName)}>{$_('lore_project.detach_repo')}</button><button type="button" class="w-btn w-btn--sm w-btn--danger" disabled={!!busy} onclick={() => askToRemove('delete', repo!.repoName)}>{$_('lore_project.delete_repo')}</button></div></div></section>{/if}
 			{/if}
 		</div></section>
-		{#if tab === 'timeline'}<section class="lw-panel lw-scroll"><div class="lw-page"><h2>{$_('lore_project.activity_timeline')}</h2><LorePushCalendar {revisions} /><LoreActivityFeed {revisions} /></div></section>{/if}
+		{#if tab === 'timeline'}<section class="lw-panel lw-scroll"><div class="lw-page"><h2>{$_('whats_new.title')}</h2><LoreWhatsNew {revisions} feed={feed ?? []} {feedError} {files} {channelId} {seen} {me} mirror={readOnly} getToken={token} isActive={active} onOpenCommit={openCommit} /></div></section>{/if}
 	</div>
 	</div>
 	{/if}

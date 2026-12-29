@@ -9,17 +9,22 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { revisionAuthor } from '$lib/lore/revisionAuthor';
 	import { copyToClipboard } from '$lib/shareToChannel';
-	import { getLoreChanges, getLoreFileHistory, getLoreFileDiff, getSignedLoreUrl, type LoreRevision, type LoreChangeEntry } from '$lib/api/lore';
+	import { getLoreFileHistory, getLoreFileDiff, getSignedLoreUrl, type LoreRevision, type LoreChangeEntry } from '$lib/api/lore';
 	import { newestFirst, revisionSummary, revisionTime, formatRevisionTime, previewKind, SelectionEpoch } from '$lib/lore/workspacePresentation';
+	import { filesByRevision, type ChangedFile } from '$lib/lore/whatsNew';
 	import LoreDiffViewer from './LoreDiffViewer.svelte';
 	import LoreImageCompare from './LoreImageCompare.svelte';
 
-	let { revisions, branch = 'main', channelId, getToken, isActive, onOpenFile, onFileHistory }: {
+	let { revisions, feed, feedError, branch = 'main', channelId, focus = null, getToken, isActive, onOpenFile, onFileHistory }: {
 		revisions: LoreRevision[]; branch?: string; channelId: number;
+		/** Which files each revision changed; null while it loads. */
+		feed: readonly LoreChangeEntry[] | null; feedError: string;
+		/** A commit asked for from elsewhere, with one of its files or without. */
+		focus?: { hash: string; file?: ChangedFile } | null;
 		getToken: () => string; isActive: () => boolean;
 		onOpenFile?: (path: string) => void; onFileHistory?: (path: string) => void;
 	} = $props();
@@ -27,8 +32,6 @@
 	let query = $state('');
 	let selectedHash = $state<string | null>(null);
 	let pane = $state<'commit' | 'changes'>('commit');
-	let feed = $state<LoreChangeEntry[] | null>(null);
-	let feedError = $state('');
 	let selectedPath = $state<string | null>(null);
 	let diffBusy = $state(false);
 	let diffError = $state('');
@@ -45,28 +48,19 @@
 	let visible = $derived(ordered.filter((r) => `${r.message} ${r.hash} ${author(r)}`.toLowerCase().includes(query.trim().toLowerCase())));
 	let selected = $derived(ordered.find((r) => r.hash === selectedHash) ?? null);
 	let summary = $derived(selected ? revisionSummary(selected.message) : null);
-	let byRevision = $derived.by(() => {
-		const map = new Map<string, { path: string; action: string }[]>();
-		for (const entry of feed ?? []) {
-			if (!entry.revision || !entry.path || entry.action === 'snapshot' || entry.path.startsWith('*')) continue;
-			const list = map.get(entry.revision) ?? [];
-			if (!list.some((item) => item.path === entry.path)) list.push({ path: entry.path, action: entry.action });
-			map.set(entry.revision, list);
-		}
-		return map;
-	});
+	let byRevision = $derived(filesByRevision(feed ?? []));
 	let changed = $derived(selected ? byRevision.get(selected.hash) ?? null : null);
 
 	$effect(() => { if (!selectedHash && ordered.length) selectedHash = ordered[0].hash; });
-	$effect(() => { void channelId; void loadFeed(); });
+	$effect(() => { const wanted = focus; if (wanted) untrack(() => void openFocus(wanted)); });
 
-	async function loadFeed() {
-		feedError = '';
-		try {
-			const result = await getLoreChanges(getToken(), channelId, 0);
-			if (isActive()) feed = result.changes;
-		} catch (e) { if (isActive()) { feed = []; feedError = e instanceof Error ? e.message : String(e); } }
+	async function openFocus({ hash, file }: { hash: string; file?: ChangedFile }) {
+		query = ''; pane = 'commit'; select(hash);
+		if (file) void showFile(file.path, file.action);
+		await tick();
+		listEl?.querySelector<HTMLElement>(`[data-hash="${hash}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
+
 	const author = $derived($revisionAuthor);
 	function initial(name: string) { return (name.trim()[0] ?? '?').toUpperCase(); }
 	function shortTime(value: number) {

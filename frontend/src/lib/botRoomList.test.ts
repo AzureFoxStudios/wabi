@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readBotRoomAccess } from './botRoomAccess';
-import { botRoomGroups, botRoomLabel, botRoomList, chooseRoom, plannedChanges } from './botRoomList';
+import { botRoomGroups, botRoomLabel, botRoomList, chooseAll, chooseRoom, plannedChanges, rightsFor, rightsInAll, sameInAll, type BotRoom } from './botRoomList';
 
-// The rooms an owner can tick for a bot. Used by Bot rooms, and free of any request so that
-// another screen can ask the same question.
+// The rooms an owner can give an AI, and what it may do in each. Free of any request, so that the
+// settings of an AI and the form that connects a new one ask the same question.
 
 const BOT = 7;
 
@@ -11,10 +11,10 @@ describe('the room list', () => {
 	const access = readBotRoomAccess({
 		botUserId: BOT,
 		channels: [
-			{ channelId: 'ch_plan', name: 'plan', kind: 'Planning', unprompted: false },
-			{ channelId: 'ch_desk', name: 'desk', kind: 'Reception', unprompted: false },
-			{ channelId: 'ch_hidden', name: 'hidden', kind: 'Forum', unprompted: true },
-			{ channelId: 'ch_dm', name: 'leak', kind: 'Dm', unprompted: false }
+			{ channelId: 'ch_plan', name: 'plan', kind: 'Planning', rights: 'answer' },
+			{ channelId: 'ch_desk', name: 'desk', kind: 'Reception', rights: 'answer' },
+			{ channelId: 'ch_hidden', name: 'hidden', kind: 'Forum', rights: 'unasked' },
+			{ channelId: 'ch_dm', name: 'leak', kind: 'Dm', rights: 'answer' }
 		],
 		privateChatCount: 3
 	}, BOT)!;
@@ -40,9 +40,9 @@ describe('the room list', () => {
 	});
 
 	test('every room the bot really has is listed, also one the app would not offer or does not know', () => {
-		const have = rooms.filter((room) => room.granted).map((room) => room.id).sort();
+		const have = rooms.filter((room) => room.rights !== 'none').map((room) => room.id).sort();
 		expect(have).toEqual(['ch_desk', 'ch_hidden', 'ch_plan']);
-		expect(rooms.find((room) => room.id === 'ch_hidden')).toMatchObject({ name: 'hidden', type: 'forum', unprompted: true });
+		expect(rooms.find((room) => room.id === 'ch_hidden')).toMatchObject({ name: 'hidden', type: 'forum', rights: 'unasked' });
 		expect(rooms.find((room) => room.id === 'ch_plan')!.name).toBe('plan renamed');
 		expect(rooms.map((room) => room.id)).not.toContain('ch_other_desk');
 	});
@@ -60,25 +60,51 @@ describe('the room list', () => {
 
 	test('choices are kept only where they differ from what is saved', () => {
 		const talk = rooms.find((room) => room.id === 'ch_talk')!, plan = rooms.find((room) => room.id === 'ch_plan')!;
-		let choices = chooseRoom({}, talk, true);
-		choices = chooseRoom(choices, plan, false);
-		expect(plannedChanges(rooms, choices)).toMatchObject({ add: [{ id: 'ch_talk' }], remove: [{ id: 'ch_plan' }] });
-		choices = chooseRoom(chooseRoom(choices, talk, false), plan, true);
+		let choices = chooseRoom({}, talk, 'read');
+		choices = chooseRoom(choices, plan, 'none');
+		expect(plannedChanges(rooms, choices)).toEqual([{ id: 'ch_plan', from: 'answer', to: 'none' }, { id: 'ch_talk', from: 'none', to: 'read' }]);
+		choices = chooseRoom(chooseRoom(choices, talk, 'none'), plan, 'answer');
 		expect(choices).toEqual({});
 		// A room that was deleted while the panel was open is not sent.
-		expect(plannedChanges(rooms, { ch_deleted: true })).toEqual({ add: [], remove: [] });
+		expect(plannedChanges(rooms, { ch_deleted: 'answer' })).toEqual([]);
 	});
 
-	test('a bot that has no rooms yet, or does not exist yet, starts with every room unticked', () => {
+	test('a bot that has no rooms yet, or does not exist yet, starts with every room off', () => {
 		const fresh = botRoomList(channels, null);
 		expect(fresh.map((room) => room.id)).toEqual(['ch_code', 'ch_plan', 'ch_talk']);
-		expect(fresh.some((room) => room.granted || room.unprompted)).toBe(false);
+		expect(fresh.every((room) => room.rights === 'none')).toBe(true);
 	});
 });
 
 test('a room is named with its kind only when another room has the same name', () => {
-	const room = (id: string, name: string, type: string) => ({ id, name, type, unprompted: false, granted: false });
+	const room = (id: string, name: string, type: string) => ({ id, name, type, rights: 'none' as const });
 	const rooms = [room('a', 'general', 'text'), room('b', 'general', 'voice'), room('c', 'plans', 'planning')];
 	const say = (key: string) => key.split('.').at(-1)!;
 	expect(rooms.map((one) => botRoomLabel(one, rooms, say))).toEqual(['#general (text)', '#general (voice)', '#plans']);
+});
+
+describe('one choice for all channels', () => {
+	const room = (id: string, type: string): BotRoom => ({ id, name: id, type, rights: 'none' });
+	const rooms = [room('talk', 'text'), room('news', 'announcement'), room('table', 'voice'), room('ideas', 'forum')];
+
+	test('gives no channel more than was chosen, and picks nobody to post announcements', () => {
+		expect(chooseAll(rooms, 'answer')).toEqual({ talk: 'answer', news: 'read', table: 'answer', ideas: 'answer' });
+		// A voice room has no read only.
+		expect(chooseAll(rooms, 'read')).toEqual({ talk: 'read', news: 'read', ideas: 'read' });
+		expect(rightsInAll(room('table', 'voice'), 'read')).toBe('none');
+		expect(chooseAll(rooms, 'none')).toEqual({});
+	});
+
+	test('says which one it is, and nothing when they differ', () => {
+		for (const rights of ['none', 'read', 'answer', 'unasked'] as const) expect(sameInAll(rooms, chooseAll(rooms, rights))).toBe(rights);
+		expect(sameInAll(rooms, { ...chooseAll(rooms, 'answer'), talk: 'read' })).toBeNull();
+		expect(sameInAll(rooms, { ...chooseAll(rooms, 'answer'), news: 'answer' })).toBeNull();
+	});
+
+	test('each kind of channel offers only what the server takes there', () => {
+		expect(rightsFor('text')).toEqual(['none', 'read', 'answer', 'unasked']);
+		expect(rightsFor('voice')).toEqual(['none', 'answer', 'unasked']);
+		expect(rightsFor('announcement')).toEqual(['none', 'read', 'answer']);
+		expect(rightsFor('announcement', true)).toEqual(['none', 'read']);
+	});
 });

@@ -8,6 +8,7 @@
 	import { directoryNavigation } from '$lib/suggestions/directory';
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, createGroup } from '$lib/socket';
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import type { Channel, User } from '$lib/socket';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
 	import { overlayStyle } from '$lib/overlayStyle';
@@ -47,7 +48,7 @@
 
 	let filteredUsers = $derived(buildDmDirectoryUsers({
 		onlineUsers: $users,
-		serverMembers: $serverMembers,
+		serverMembers: listedMembers($serverMembers),
 		currentUser: $currentUser,
 		searchQuery
 	}).filter((user) => /^user-[1-9][0-9]*$/.test(getDmDirectoryKey(user)) &&

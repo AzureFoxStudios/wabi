@@ -125,7 +125,7 @@ async fn request(State(state): State<Arc<AppState>>, auth: AuthUser, Json(ask): 
 async fn mine(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
     require_member(&state, &auth).await?;
     let switched_off = state.bot_registry.switched_off().await;
-    let own: Vec<Value> = all(&state)?.iter()
+    let mut own: Vec<Value> = all(&state)?.iter()
         .filter(|request| request.member_user_id == auth.user_id as u64)
         .map(|request| {
             let mut row = view(request);
@@ -134,6 +134,9 @@ async fn mine(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
             row
         })
         .collect();
+    for row in &mut own {
+        name_as_it_is(&state, row).await?;
+    }
     Ok(Json(json!({
         "requests": own,
         // What the owner set for every AI and a member cannot read elsewhere.
@@ -160,6 +163,17 @@ fn view(request: &Request) -> Value {
     })
 }
 
+/// The owner can rename an AI: the request keeps the name that was asked for, and a
+/// list shows the one it has.
+async fn name_as_it_is(state: &AppState, row: &mut Value) -> Result<()> {
+    if let Some(bot) = row["botUserId"].as_u64() {
+        if let Some(user) = state.wdb.get_user(bot).await? {
+            row["username"] = json!(user.username);
+        }
+    }
+    Ok(())
+}
+
 async fn requests(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
     require_owner(&state, &auth).await?;
     let all = all(&state)?;
@@ -168,6 +182,7 @@ async fn requests(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<
     for request in &all {
         let member = request.member_user_id;
         let mut row = view(request);
+        name_as_it_is(&state, &mut row).await?;
         row["memberUserId"] = json!(member);
         row["memberName"] = json!(state.wdb.get_user(member).await?.map(|user| user.username));
         // Its key was switched off with `/bot/disable`. No new one is given for it.
@@ -176,7 +191,7 @@ async fn requests(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<
         row["memberInGoodStanding"] = json!(is_member_in_good_standing(&state, member).await?);
         row["keptByMember"] = json!(all.iter().filter(|other| other.member_user_id == member && other.status == Status::Approved && !other.is_computer()).count());
         // A letter of another alphabet can look like a plain one.
-        row["nonAsciiCodepoints"] = json!(request.username.chars().filter(|c| !c.is_ascii()).map(|c| format!("U+{:04X}", c as u32)).collect::<Vec<_>>());
+        row["nonAsciiCodepoints"] = json!(row["username"].as_str().unwrap_or_default().chars().filter(|c| !c.is_ascii()).map(|c| format!("U+{:04X}", c as u32)).collect::<Vec<_>>());
         rows.push(row);
     }
     Ok(Json(json!({ "requests": rows })))
@@ -238,6 +253,7 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
     drop(grants);
     let (request_id, bot, name) = made?;
     state.bot_policy.record(AuditEvent::new(bot, "member_ai_approved").actor(actor)).await;
+    crate::socketio::announce_account(&state, bot as i64).await;
     Ok(Json(json!({ "requestId": request_id, "botUserId": bot, "username": name })))
 }
 
@@ -348,12 +364,7 @@ async fn end(state: &Arc<AppState>, bot: u64, known: bool) -> Result<Vec<String>
     // First its key, so that it has stopped whatever happens next.
     state.bot_registry.disable(bot).await?;
     super::member_ai_connect::forget(state, bot).await;
-    let mut rooms = Vec::new();
-    for channel in state.wdb.list_channels(Some(bot)).await? {
-        if !crate::channel_access::is_conversation(channel.channel_kind) && take_out(state, bot, &channel.channel_id).await? {
-            rooms.push(channel.channel_id);
-        }
-    }
+    let rooms = super::ai_list::leave_every_room(state, bot).await?;
     if known {
         state.member_ais.retire(bot).map_err(not_changed)?.map_err(|_| AppError::Conflict("This AI was already retired".into()))?;
     }
@@ -382,7 +393,7 @@ async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which):
         };
         // The member's computer was let in on the word for their AIs. It ends with the last
         // of them, and first: if it cannot, the owner can try again.
-        let computer = if known { state.member_ais.computer_ending_with(bot) } else { None };
+        let computer = if known { state.member_ais.computer_ending_with(bot, &state.bot_registry.switched_off_now()) } else { None };
         let mut rooms = Vec::new();
         if let Some(computer) = computer {
             rooms.extend(end(&state, computer, true).await?.into_iter().map(|room| (computer, room)));
@@ -394,6 +405,9 @@ async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which):
     state.bot_policy.record(AuditEvent::new(bot, event).actor(actor)).await;
     if let Some(computer) = computer {
         state.bot_policy.record(AuditEvent::new(computer, "member_ai_retired").actor(actor)).await;
+    }
+    for gone in computer.into_iter().chain([bot]) {
+        super::ai_list::tell_gone(&state, gone).await;
     }
     for (bot, room) in &rooms {
         state.bot_policy.record(AuditEvent::new(*bot, "channel_revoked").channel(room).actor(actor)).await;

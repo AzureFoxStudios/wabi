@@ -2361,7 +2361,7 @@ async fn save_policy(
 // ─── Compression Handlers ───────────────────────────────────────────────────
 
 /// Whether this bot could take a request in this Project if bots were running:
-/// its account and key are on, it is not banned, and it may open the room.
+/// its account and key are on, it is not banned, and it may write in the room.
 async fn bot_can_work_in(state: &AppState, bot: u64, channel: &str) -> bool {
     let active = matches!(state.wdb.get_user(bot).await, Ok(Some(user)) if user.is_active);
     let banned = match state.get_blacklist().await {
@@ -2371,7 +2371,7 @@ async fn bot_can_work_in(state: &AppState, bot: u64, channel: &str) -> bool {
     active
         && !banned
         && state.bot_registry.is_enabled(bot).await
-        && crate::channel_access::require_access(state, bot as i64, channel).await.is_ok()
+        && crate::channel_access::require_participation(state, bot as i64, channel).await.is_ok()
 }
 
 /// What `claim` asks besides the bot: the member who asked still takes part,

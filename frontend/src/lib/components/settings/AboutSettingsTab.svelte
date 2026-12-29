@@ -12,6 +12,8 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { parseServerBuildIdentity, type ServerBuildIdentity } from '$lib/buildIdentity';
 	import { isShowcaseMode } from '$lib/showcase/mode';
+	import { currentUser } from '$lib/socket';
+	import WhatsNew from './WhatsNew.svelte';
 
 	const isDevBuild = import.meta.env.DEV;
 	/** Developer instruments stay out of member UI and out of the showcase (§9.4). */
@@ -145,6 +147,8 @@
 	</dl>
 	{#if aboutFooter}<p class="about__footer">{aboutFooter}</p>{/if}
 </section>
+
+<WhatsNew hosts={$currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin'} />
 
 <section class="settings-block about" aria-labelledby="about-server-title">
 	<h3 class="settings-block__title" id="about-server-title">{$_('about_settings.connected_server')}</h3>

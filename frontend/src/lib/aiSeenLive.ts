@@ -26,7 +26,9 @@ function calledIn(channelId: string, text: string): CalledAi[] {
 		const ai = get(serverMembers).find((member) => member.isBot === true && member.dbUserId === other);
 		return ai?.dbUserId ? [{ id: ai.dbUserId, name: ai.username }] : [];
 	}
-	return ((rooms && get(rooms.roomAiListOf)(channelId)?.accounts) ?? []).filter((account) => account.kind !== 'unknown' && callsAi(text, account.name));
+	// A renamed AI still answers to its first name.
+	const firstName = (id: number) => get(serverMembers).find((member) => member.dbUserId === id)?.handle ?? '';
+	return ((rooms && get(rooms.roomAiListOf)(channelId)?.accounts) ?? []).filter((account) => account.kind !== 'unknown' && (callsAi(text, account.name) || callsAi(text, firstName(account.id))));
 }
 
 function expect(channelId: string, threadId: string | null, messageId: string, text: string): void {

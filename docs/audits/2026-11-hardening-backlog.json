@@ -8,7 +8,7 @@
       "rank": 1, "id": "B-01", "severity": "P0 / High",
       "title": "Refresh reachable Rust TLS chain (rustls, rustls-webpki, webpki-root-certs)",
       "owner": "Backend lead (Rust)", "ifs": "not-filed", "tracker": null,
-      "evidence": "11 RustSec rows; outbound link previews via preview.rs, webhooks, Lore mirror, Tauri reqwest",
+      "evidence": "Fixed by 2026-12-28 in the server, the desktop app, wabi-voice and the wabi-project helper: rustls 0.23.46, rustls-webpki 0.103.16 or newer. 11 RustSec rows; outbound link previews via preview.rs, webhooks, Lore mirror, Tauri reqwest",
       "fix": "cargo update -p rustls --precise 0.23.46 plus webpki/root-certs; regenerate Cargo.lock",
       "proof_gate": "cargo check/test full workspace + server contract suites + cargo audit clean",
       "target": "before launch"
@@ -26,7 +26,7 @@
       "rank": 3, "id": "B-04", "severity": "P1 / High",
       "title": "Resolve reachable pptxgenjs 4.0.1 / image-size 2.0.2 DoS on PPTX export",
       "owner": "Frontend / Office lead", "ifs": "not-filed", "tracker": null,
-      "evidence": "present/files.ts exports user-authored slides; npm fix suggests downgrade to pptxgenjs 4.0.0",
+      "evidence": "Fixed on 2026-12-28: image-size is forced to 2.0.3 (overrides). Not reachable after all: pptxgenjs 4.0.1 lists it, but none of its shipped files use it",
       "fix": "owner-approved downgrade or vendored patched image-size; regenerate lock",
       "proof_gate": "full bun test + office acceptance suite + vite build",
       "target": "sprint +1"

@@ -69,6 +69,16 @@ fn waiting(rows: &[Row], bot: i64, now: i64) -> Vec<&str> {
     new.into_iter().take(TRIED).map(|row| row.0.as_str()).collect()
 }
 
+/// What a forum post by the AI is held to. One that is set to read only there has no answer to wait for.
+async fn may_post(state: &AppState, bot: &AuthUser, member: Member, channel: &str) -> Result<()> {
+    // The check of a member's own AI asks for its keeper too.
+    if member.keeps.is_none() {
+        crate::channel_access::require_chat_participation(state, member.id, channel).await?;
+    }
+    crate::channel_access::require_chat_participation(state, bot.user_id, channel).await?;
+    Ok(())
+}
+
 /// After `read_chat` or `read_thread` gave `out` to the AI.
 pub(super) async fn reading(state: Arc<AppState>, bot: AuthUser, member: Member, channel: String, out: Value) {
     let thread = out["threadId"].as_str();
@@ -87,7 +97,11 @@ pub(super) async fn reading(state: Arc<AppState>, bot: AuthUser, member: Member,
         if state.ai_seen.known(bot.user_id, message).is_some() {
             return;
         }
-        if thread.is_none() {
+        if thread.is_some() {
+            if may_post(&state, &bot, member, &channel).await.is_err() {
+                return;
+            }
+        } else {
             if state.ai_seen.refused(bot.user_id, message, now) {
                 continue;
             }
@@ -136,6 +150,7 @@ pub(super) async fn nothing(state: Arc<AppState>, bot: AuthUser, member: Member,
                 _ => return Err(AppError::BadRequest("There is no such post of a person in this thread.".into())),
             }
             member.require_allowed(&state).await?;
+            may_post(&state, &bot, member, &channel).await?;
             tell(&state, &bot, &channel, Place::Thread(thread), post, Seen::Nothing).await;
         }
         _ => return Err(AppError::BadRequest(WHICH.into())),

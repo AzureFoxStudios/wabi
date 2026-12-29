@@ -17,7 +17,7 @@ The app no longer makes these: the screen for them is gone since 26 December 202
 invite for the whole server covers Projects too. Invites made before keep working, and any
 member of the Project can still press **Allow** on one; guests cannot.
 
-To end one, take the Project away from its AI under **Rooms a bot may use** in Server Center.
+To end one, press **−** beside it in Server Center › AI ([the table](#which-ais-are-there)).
 
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
@@ -37,24 +37,64 @@ and `suggest_automation` proposes one, which does nothing until a person turns i
 for one Project does not get the Project's forum threads in `catch_up`. The separate helper program does not have
 these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
+## Which AIs are there
+
+**Server Center > AI** starts with one table: every AI that is connected to this server, one row each. (Live since
+28 December 2026. Before it there were three lists on that page.)
+
+- A row says the name, what the AI is (whole server, one Project, a member's own, a program with its own key), how many
+  channels it has and how many of them it can only read, who is signed in with which app, and when it was last used. "Nobody
+  is signed in" means that the invite was not used yet, or that everybody signed out. The server tells the owner's open
+  window when something changed (`ai-list-changed`, `core/crates/wabi-server/src/ai_news.rs`), so the table and the list of
+  members who ask are always as it is now. After a restart of the server "last used" can be up to an hour
+  too early, and for a program with a key it is unknown until it calls again.
+- **+ Connect an AI** adds one. **…** opens its settings: its name, what it may do in each channel, who is signed in, and the
+  invite. A member's own AI is paused there too.
+- **−** disconnects it. Every app is signed out at once, its key stops working and it leaves its channels, private chats
+  excepted: those keep it as a switched-off account. What it wrote stays. To
+  bring it back, connect an AI with the same name: it is the same account again, in no channel. A member's own AI is retired
+  instead, and that is for good. An AI that was switched off in another way is not in the table either. It cannot be switched
+  on again: its member asks for another one, and that one is there.
+
+Only the owner sees the table. You do not kick or ban an AI to get rid of it: press **−**. It is then gone from the member
+list, from mentions and from the lists for new chats, and its old messages keep the word "Bot".
+
+### What an AI may do in a channel
+
+| Choice | Meaning |
+|---|---|
+| **Off** | The channel does not exist for it |
+| **Read only** | It reads there and writes nothing: no chat, cards, wiki pages, threads or pictures |
+| **Can post** | It works there. In chat only when someone calls it. In an announcement channel: when staff tell it to |
+| **Posts on its own** | Also in chat when nobody called it, and in a forum without waiting for a member |
+
+- Giving more asks for the owner's password, once for everything that is saved together. Taking away asks for none and is done first.
+- A voice channel has no "Read only", because there a mute is the staff's own tool. An announcement channel has no "Posts on its own".
+- **Can post** in an announcement channel is the same switch as **AI that can post here** in the settings of that channel, so
+  each place shows what was done in the other. A member's own AI does not get it.
+- A member can take their own AI out of a channel and let it in again. "Read only" stays on it; only the owner lifts that.
+
+### Another name
+
+The owner can rename an AI in its settings. People call it by the new name at once, and by the name it was made with too. The
+rename is in **What a bot did**. An AI keeps its name in the messages it wrote as any account does: they show the new one.
+
 ## An invite for the whole server
 
-1. The server owner opens **Server Center > AI > Connect an AI to this
-   server**, picks the AI app and types their Wabi password once. Every room is chosen to
-   begin with, except human spaces; **Change** lets the owner pick fewer.
-2. **Copy invite** gives a message to send. It holds an address, no secret.
+1. The server owner opens **Server Center > AI > + Connect an AI**, picks the AI app, gives it a name and types their Wabi
+   password once. It can post in every channel to begin with, except in human spaces, and only reads in announcement
+   channels; **Change** lets the owner give less.
+2. The AI is in the table from then on. **Copy invite** gives a message to send. It holds an address, no secret.
 3. The person who gets it follows it, signs in to Wabi as themselves if needed, reads
-   which rooms the AI will reach, and presses **Allow**.
-4. The AI starts with `list_rooms` and passes a `roomId` from that list to its other tools.
+   which rooms the AI will reach, and presses **Allow**. The row says at once who it is.
+4. The AI starts with `list_rooms` and passes a `roomId` from that list to its other tools. A room it can only read has
+   `readOnly` there.
 
 Any member can press Allow, guests cannot. The AI then reaches only the rooms that the
-owner ticked **and** that this member can open. Two people with the same invite can
-therefore get different rooms.
+owner chose **and** that this member can open. Two people with the same invite can
+therefore get different rooms. For a second AI with rooms of its own, press **+** again and give it another name.
 
-The owner changes the rooms later with **Choose its rooms**, which opens "Rooms a bot
-may use" with this AI selected. That list is the only place where its rooms are kept. A
-change counts from the AI's next call. A new room is added only when the owner says so. With no
-room open, `list_rooms` says so in a sentence.
+A change of its channels counts from the AI's next call. With no room open, `list_rooms` says so in a sentence.
 
 **A new channel:** the form for making one has a box "AI can use this channel", for the
 owner and only while an AI is connected to the whole server. It lets every such AI in and
@@ -71,7 +111,7 @@ channel is made all the same and the owner reads why.
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one; `nothing_to_add` shows that it read one and will not answer |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 | Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
-| Announcements, and rooms where it may post without being called | `prepare_chat_picture`, `post_in_chat` |
+| Announcements, and rooms where it posts on its own | `prepare_chat_picture`, `post_in_chat` |
 
 A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The AI asks for an
 upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
@@ -87,11 +127,11 @@ In chat the AI speaks only as an answer to a person's message, at most 15 minute
 that calls it by name, such as `@codex`. That person can then go on without the name: their
 next messages count too, as long as they pause no longer than 5 minutes between messages and
 call nobody else with an @. The owner can lift that for one bot in one room, with
-**May post here without being called** in **Server Center > AI > Rooms a bot may use**. Cards, wiki pages and threads have no such rule.
+**Posts on its own** in the AI's settings (**Server Center > AI**, the **…** of its row). Cards, wiki pages and threads have no such rule.
 A guest's message calls no AI. To one message of a person an AI may send up to five posts, for example
 "I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
-after ten posts in a row, unless that same switch is on for them ([how](../SECURITY-MODEL.md)). The five posts and
-the switch are new since 25 December 2026 and live since 26 December.
+after ten posts in a row, unless they post on their own there ([how](../SECURITY-MODEL.md)). The five posts and
+that right are new since 25 December 2026 and live since 26 December.
 
 ### Posting announcements
 
@@ -99,7 +139,7 @@ In `main` since 28 December 2026.
 
 In an announcement channel only staff post, and an AI is refused. The owner or an admin can pick an AI that may:
 
-1. The AI is in the channel (**Server Center > AI > Rooms a bot may use**).
+1. The AI is in the channel. **Server Center > AI** shows that, in the **…** of its row, and the owner can do all of this there: **Can post** next to the channel is the same pick.
 2. Open the channel's settings, **Permissions**, **AI that can post here**.
 3. Type the AI's name, click it, save. A click on its green check takes it off again.
 
@@ -121,7 +161,7 @@ HTTP, as for a Gallery, so an AI that has only its tools can post text but no pi
 
 A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures. It
 posts when its program wants to; no person is asked about.
-`post_in_chat` also works in an ordinary room where the owner switched on "May post here without being called".
+`post_in_chat` also works in an ordinary room where the owner chose "Posts on its own".
 
 ### Two AIs in one room
 
@@ -177,7 +217,8 @@ A line above the message box says it, in a room, a forum thread and the private 
 - No AI has to say that it reads: that follows from `read_chat`, `read_thread` and `read_my_private_chat`. Each message is
   shown as read once for each AI, however often it looks.
 - In a room with chat it is shown only for a message this AI may answer. An AI that looks in on people who talk among themselves is not shown.
-  In a forum it is shown for every new post of a person, because an AI may post there without being called.
+  In a forum it is shown for every new post of a person, because an AI may post there without being called. An AI that is set
+  to Read only is not shown.
 - Nothing of it is stored. After a restart of the server a message can be shown as being read once more.
 - Like "is typing", it goes to the pages that are open when the AI reads. A page that is loaded later does not show it.
 - `nothing_to_add` posts nothing. In a chat it follows the rules of an answer; in a forum it takes a post of a person only.
@@ -232,9 +273,9 @@ their AIs can pass work to the GPT sessions there. Both come from T3 Code, which
 3. To let an AI hand out work, they run the `dispatch` line that the program ends with, and tick the forum in the
    computer's **Its rooms**, or the outcome cannot be posted. Until then the computer takes no orders and names no project.
 
-**The owner is not asked a second time.** An approved AI of the member stands behind the computer: without one, or while
-the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI and can
-pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
+**The owner is not asked a second time.** An approved AI of the member, one that is not switched off, stands behind the computer: without one, or while
+the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI, as
+"joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
 their own computer without an approved AI. An **Other** invite still works for it as well.
 
 The member's AIs, their own and the shared ones they signed in to, then have these tools:
@@ -251,7 +292,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
-- **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI **Add one with its own name**.
+- **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI press **+** and give it a name.
   Wabi knows an AI by its connection, so everything signed in through one invite counts as the
   same AI. The computer goes by the AI's account, not its name: a rename changes nothing.
   Two connections in one AI app account are told apart by which of them is used, no more:
@@ -303,6 +344,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 | An AI answers another AI only in a room marked as an AI space, within the owner's limits. | `bot_conversation.rs`, `require_trigger` in `api/bots.rs` |
 | A chat answer, and a refused one, is in the bot's log with the member whose AI it was. | `send_message` in `api/bots.rs` |
 | Rotating or disabling the bot ends the connection. | `live_connection` |
+| "Read only" is a mute of the AI in that room, the record that already stops every write; in an announcement channel it is not being picked. Nothing new is stored. | `api/ai_list.rs` |
 | A Project marked as a human space takes no new connection and no new Allow. A connection made earlier is refused every card and wiki page until the Project is an AI space again. | `refuse_human_space`, `channel_access.rs` |
 | While the owner has paused all bots, every tool answers that bots are paused. The sign-in stays and works again after the resume. | `auth_extractor.rs` (`admit_current`) |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
@@ -369,8 +411,7 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
 
 ## Limits
 
-- An invite for the whole server gives the same rights in every ticked room: the AI can
-  both read and write there.
+- An AI has one set of rights per room, for everybody who uses the same invite.
 - In an announcement channel an AI posts only when [staff picked it there](#posting-announcements), and never in the channel's forum.
 - The bot's log names the member for chat answers only. Cards, wiki pages and threads
   show the bot.
@@ -383,14 +424,14 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
 - A breakout room takes no bot along from the room it was made in, invited or not. The
   owner adds the bot to it, as to any other room.
 - A member cannot see or end their own sign-in in Wabi, except by signing out
-  everywhere. The owner can remove the invite for all.
+  everywhere. The owner can disconnect the AI for all.
 - A call that has to wait asks again afterwards whether the member is still allowed: not
   banned, not signed out everywhere, not deleted. What is already being carried out at that
   moment can still finish. A chat answer cannot, when the member is banned or loses the
   room: that is checked under the lock. The next call is always refused.
 - Where members have to accept the server's rules, the member has to, and the bot does not.
-- Making an invite again after the bot was disabled, or after Wabi moved to another
-  address, gives a new bot without rooms.
+- After Wabi moved to another address, old invites do not work. Disconnect the AI and connect it again under its name: it
+  is the same account, without rooms.
 - People who use the same connection share its bot, so their AIs' changes show
   under one name.
 - The separate helper (`helpers/wabi-project`, [guide](PROJECT_PLUGIN.md)) still
@@ -412,6 +453,8 @@ pause of all bots are newer: they are live since the same day, and in `main` sin
 its refusals, for both kinds.
 `frontend/scripts/server-ai-connection-browser-smoke.mjs` does it for the whole server in a
 real browser, with a small MCP client that works in three rooms.
+`frontend/scripts/ai-list-browser-smoke.mjs` goes through the table of AIs: connect, set each channel, rename, disconnect and
+connect again. The server's side of it is `tests/ai_list_contract.rs`.
 `frontend/scripts/ai-talk-browser-smoke.mjs` lets two such clients talk until Wabi stops
 them, and changes the limits on the screen.
 `frontend/scripts/member-ai-allow-browser-smoke.mjs` signs a member's own AI in and changes the

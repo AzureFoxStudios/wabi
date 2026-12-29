@@ -16,7 +16,7 @@ LoreChannelShell
 │   ├── History: LoreHistoryPanel (main) + LorePushCalendar (right sidebar 320px)
 │   ├── Diff: LoreDiffViewer (unified | side-by-side)
 │   ├── Review: LoreReviewPanel (placeholder — needs review API data)
-│   ├── Timeline: LoreActivityFeed (derived from $loreRevisions)
+│   ├── What's new: LoreWhatsNew (change notes, then every publish by day)
 │   └── Governance: LoreAuditViewer (placeholder — needs audit API data)
 ├── Bottom bar: LoreCitationRegistry (conditional on citations.length > 0)
 └── Overlays:
@@ -42,7 +42,7 @@ All state flows from `loreStore.ts` Svelte writable stores:
 - **LoreCitationRegistry**: `citations[]`, `onCitationClick(id)`, `onPin(id)`, `onUpdate(id)`
 - **LoreTemplatePicker**: `templates[]`, `onSelect(template)` — template shape: `{ id, name, file_path, language, category }`
 - **LoreReviewPanel**: `review`, `onApprove`, `onRequestChanges`, `onMerge`, `onClose`
-- **LoreActivityFeed**: `activity[]` (type: commit/review/merge/lock/release, author_id, message, timestamp)
+- **LoreWhatsNew**: `revisions`, `files`, `channelId`, `seen` (last visit), `me`, `mirror`, `onOpenCommit(hash, file?)`
 - **LorePushCalendar**: `commits[]` (date, count)
 - **LoreAuditViewer**: `events[]` (id, type, author_id, description, timestamp, details)
 - **LoreConnectModal**: `channelId`, `onConnected`, `onClose` — calls `POST /api/addons/lore/repos` with `{ channelId, repoName, loreServerUrl }`

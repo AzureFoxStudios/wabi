@@ -10,6 +10,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { whatsNewWaits } from '$lib/whatsNew/seen';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import ProfileName from '$lib/components/ProfileName.svelte';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
@@ -197,6 +198,7 @@
 				<button type="button" class="you-row" onclick={() => onopensettings(null)}>
 					<Icon name="gear" size={18} />
 					<span class="you-row__label">{allSettingsWord}</span>
+					{#if $whatsNewWaits}<span class="you-row__value"><span class="w-dot w-dot--accent" aria-hidden="true"></span> {word('whats_new.title', "What's new")}</span>{/if}
 					<Icon name="chevRight" size={16} class="you-row__chev" />
 				</button>
 			</li>
