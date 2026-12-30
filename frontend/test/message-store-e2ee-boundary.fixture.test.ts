@@ -20,7 +20,7 @@ mock.module('../src/lib/socketConnection', () => ({
 	getSocket: () => socket,
 	connected: connection
 }));
-mock.module('$lib/wabidb', () => ({ getWabiDB: () => localQueue }));
+mock.module('$lib/wabidb', () => ({ getWabiDB: () => localQueue && { noteAttempt: async () => {}, ...localQueue } }));
 mock.module('../src/lib/groupAccess', () => ({
 	groupMembership: {
 		acceptsContent: () => true,
