@@ -3,7 +3,6 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 
 let asked: [string, any][] = [];
-mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 mock.module('$lib/tauri-platform', () => ({ getTauriPlatform: () => 'android', isDesktopTauri: () => false, isMobileTauri: () => true, isTauriRuntime: () => true, isMainWindow: () => true }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: unknown) => { asked.push([command, args]); return command === 'phone_share_begin' ? 'one' : null; } }));
 (globalThis as any).FileReader ??= class {
