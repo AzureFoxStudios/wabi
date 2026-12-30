@@ -547,6 +547,83 @@ if (process.env[FILES_WORKSPACE_FIXTURE] !== '1') {
 			session.dispose();
 		});
 
+		test('a second drop leaves the first one running: every file goes up, three at a time', async () => {
+			const harness = makeHarness();
+			const session = createFilesWorkspaceSession(harness.deps);
+			const gates: Array<() => void> = [];
+			let running = 0;
+			let most = 0;
+			harness.uploadHandler(async () => {
+				harness.calls.uploads += 1;
+				most = Math.max(most, (running += 1));
+				await new Promise<void>((open) => gates.push(open));
+				running -= 1;
+				return {};
+			});
+			const drops = [
+				session.startUploads(1, '', ['a', 'b', 'c', 'd'].map((name) => blobFile(name))),
+				session.startUploads(1, '', [blobFile('e')])
+			];
+			for (let turn = 0; turn < 20; turn += 1) {
+				for (const open of gates.splice(0)) open();
+				await new Promise((next) => setTimeout(next, 1));
+			}
+			await Promise.all(drops);
+			expect(get(session.uploadJobs).map((job) => job.status)).toEqual(['done', 'done', 'done', 'done', 'done']);
+			expect(harness.calls.uploads).toBe(5);
+			expect(most).toBe(3);
+			// Both drops went to one space: its list is asked for once, when the last file is up.
+			expect(harness.calls.lists).toBe(1);
+			session.dispose();
+		});
+
+		test('losing another channel leaves a running upload alone', async () => {
+			const harness = makeHarness();
+			const session = createFilesWorkspaceSession(harness.deps);
+			const gate = deferred<{ pending_review?: boolean }>();
+			harness.uploadHandler(() => gate.promise);
+			const pending = session.startUploads(1, '', [blobFile('a.txt')]);
+			harness.revoke('ch_2');
+			gate.resolve({});
+			await pending;
+			expect(get(session.uploadJobs).map((job) => job.status)).toEqual(['done']);
+			session.dispose();
+		});
+
+		test('an upload that ends never swaps the list on screen for the one of its own space', async () => {
+			const harness = makeHarness();
+			const session = createFilesWorkspaceSession(harness.deps);
+			harness.listHandler(async (_token, id) => [{ path: `space-${id}.txt`, size: 1 }]);
+			let gate = deferred<{ pending_review?: boolean }>();
+			harness.uploadHandler(() => gate.promise);
+			await session.loadFiles(1);
+			const pending = session.startUploads(1, '', [blobFile('a.txt')]);
+			await session.loadFiles(2);
+			gate.reject(new Error('cut off'));
+			await pending;
+			expect(get(session.files).map((file) => file.path)).toEqual(['space-2.txt']);
+
+			gate = deferred();
+			const again = session.retryUpload(get(session.uploadJobs)[0].id);
+			gate.resolve({});
+			await again;
+			expect(get(session.uploadJobs).map((job) => job.status)).toEqual(['done']);
+			expect(get(session.files).map((file) => file.path)).toEqual(['space-2.txt']);
+			session.dispose();
+		});
+
+		test('uploads a new session cut off do not keep the next ones waiting', async () => {
+			const harness = makeHarness();
+			const session = createFilesWorkspaceSession(harness.deps);
+			harness.uploadHandler(() => new Promise(() => {}));
+			void session.startUploads(1, '', ['a', 'b', 'c', 'd'].map((name) => blobFile(name)));
+			harness.contextChanged();
+			harness.uploadHandler(async () => ({}));
+			await session.startUploads(1, '', [blobFile('e')]);
+			expect(get(session.uploadJobs).map((job) => job.status)).toEqual(['cancelled', 'cancelled', 'cancelled', 'cancelled', 'done']);
+			session.dispose();
+		});
+
 		test('two mounted instances never share mutable state', async () => {
 			const harness = makeHarness();
 			harness.listHandler(async (_t, id) => [{ path: id === 1 ? 'one.txt' : 'two.txt', size: 1 }]);
