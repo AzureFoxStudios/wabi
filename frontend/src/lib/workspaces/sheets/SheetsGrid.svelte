@@ -296,7 +296,12 @@
         if(dragPoint.x<left+edge)dx=-speed(dragPoint.x-left);else if(dragPoint.x>box.right-edge)dx=speed(box.right-dragPoint.x);
         if(dragPoint.y<top+edge)dy=-speed(dragPoint.y-top);else if(dragPoint.y>box.bottom-edge)dy=speed(box.bottom-dragPoint.y);
         if(dx||dy){grid.scrollLeft+=dx;grid.scrollTop+=dy;}
-        const x=Math.min(Math.max(dragPoint.x,left+2),box.right-14),y=Math.min(Math.max(dragPoint.y,top+2),box.bottom-14);
+        dragTo(dragPoint);
+        dragFrame=requestAnimationFrame(dragLoop);
+    }
+    /** The range reaches to the cell under this point. */
+    function dragTo(point:{x:number;y:number}){
+        const box=grid.getBoundingClientRect(),x=Math.min(Math.max(point.x,box.left+54),box.right-14),y=Math.min(Math.max(point.y,box.top+rowHeight+2),box.bottom-14);
         const cell=document.elementFromPoint(x,y)?.closest<HTMLElement>('td[data-row]');
         if(cell){
             const rowId=cell.dataset.row!,columnId=cell.dataset.col!,r=rowIndex.get(rowId),c=colIndex.get(columnId);
@@ -306,9 +311,10 @@
                 else if(endRow!==rowId||endColumn!==columnId){endRow=rowId;endColumn=columnId;}
             }
         }
-        dragFrame=requestAnimationFrame(dragLoop);
     }
-    function endDrag(){
+    function endDrag(event?:PointerEvent){
+        // A quick drag is over before a frame came: the cell somebody let go on still belongs to it.
+        if(event?.type==='pointerup'&&dragPoint&&grid&&(dragSelecting||pointDragging||fillDragging))dragTo({x:event.clientX,y:event.clientY});
         if(fillDragging)finishFill();
         dragSelecting=false;pointDragging=false;fillDragging=false;dragPoint=null;
         if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
