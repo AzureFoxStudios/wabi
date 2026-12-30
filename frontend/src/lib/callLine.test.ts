@@ -5,15 +5,16 @@ const VOICE = 620; // bytes of one piece, every 40 ms
 
 /** A made-up line, in made-up time: so many bytes a second and `delay` ms each way, everything in the order it came. */
 function world(line: { rate: number; delay: number; answers?: boolean }) {
-	let now = 0, free = 0;
+	let now = 0, free = 0, held = 0;
 	const later: { at: number; run: () => void }[] = [];
 	const heard = new Map<string, (data?: unknown) => void>();
 	const at = (time: number, run: () => void) => { later.push({ at: time, run }); };
 	/** Says how long this will take to the other end. */
 	const send = (bytes: number, arrived = () => {}) => {
 		free = Math.max(free, now) + bytes * 1000 / line.rate;
-		at(free + line.delay, arrived);
-		return free + line.delay - now;
+		const comes = Math.max(free + line.delay, held);
+		at(comes, arrived);
+		return comes - now;
 	};
 	const socket = {
 		connected: true,
@@ -27,10 +28,12 @@ function world(line: { rate: number; delay: number; answers?: boolean }) {
 		calls, line, stop, heard,
 		/** The page did nothing for so long. */
 		sleep(ms: number) { now += ms; },
-		/** Somebody talks and there is always more of a picture: how late the voice came at worst, and the bytes of pictures a second. */
-		talk(ms: number, pictures = true) {
+		/** Somebody talks and there is always more of a picture: how late the voice came at worst, and the bytes of pictures a second.
+		 *  Every `lostEvery` ms a packet gets lost, and what is behind it waits until it has been sent again. */
+		talk(ms: number, pictures = true, lostEvery = Infinity) {
 			let late = 0, sent = 0;
 			for (const end = now + ms; now < end; now += 5) {
+				if (now % lostEvery === 0) held = now + 3 * line.delay;
 				for (const one of later.filter((entry) => entry.at <= now).sort((a, b) => a.at - b.at)) { later.splice(later.indexOf(one), 1); one.run(); }
 				if (now % 40 === 0) late = Math.max(late, send(VOICE) - line.delay);
 				if (now % 200 === 0) calls.tick();
@@ -63,6 +66,34 @@ test('a quick line that is far away carries everything', () => {
 	const { talk, stop } = world({ rate: 5_000_000, delay: 125 });
 	talk(4_000);
 	expect(talk(4_000).perSecond).toBeGreaterThan(270_000);
+	stop();
+});
+
+test('a lost packet now and then is no full line: the pictures go on, with a short stop each time', () => {
+	const { talk, stop } = world({ rate: 2_500_000, delay: 125 });
+	talk(10_000);
+	const whole = talk(10_000).perSecond;
+	expect(talk(60_000, true, 900).perSecond).toBeGreaterThan(whole * 0.4);
+	stop();
+});
+
+test('when the way gets longer for good, the pictures go on after a moment', () => {
+	const { talk, line, stop } = world({ rate: 1_000_000, delay: 50 });
+	talk(10_000);
+	line.delay = 300;
+	talk(15_000);
+	expect(talk(10_000).perSecond).toBeGreaterThan(100_000);
+	stop();
+});
+
+test('a line that has less room than the voices need gets nothing of a picture, and nobody gets used to words that come later and later', () => {
+	const { talk, line, calls, stop } = world({ rate: 100_000, delay: 50 });
+	talk(5_000, false);
+	line.rate = 15_450; // the voices and the marks need 15,620
+	talk(20_000);
+	expect(talk(10_000).perSecond).toBe(0);
+	talk(60_000, false);
+	expect(calls.voicesLate()).toBeGreaterThan(400);
 	stop();
 });
 

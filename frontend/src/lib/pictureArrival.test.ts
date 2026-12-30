@@ -18,7 +18,7 @@ function call(ms: number, trip: (sent: number) => number, arrival = new PictureA
 const known = () => { const arrival = new PictureArrival(); arrival.knows(); return arrival; };
 
 test('when nothing is said to have come for half a second, no more goes out until it has', () => {
-	const { went, waited } = call(12_000, (sent) => sent < 5_000 ? 200 : sent < 5_100 ? 3_000 : 200, known());
+	const { went, waited } = call(12_000, (sent) => sent < 5_000 ? 200 : Math.max(200, 8_000 - sent), known());
 	expect(waited(0, 5_000)).toBe(0);
 	expect(went(5_700, 8_000)).toBe(0);
 	expect(went(8_200, 12_000)).toBeGreaterThan(70);
