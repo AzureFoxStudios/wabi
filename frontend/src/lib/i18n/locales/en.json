@@ -11574,7 +11574,7 @@
     "kind_better": "Better",
     "kind_fixed": "Fixed",
     "hosts": "For hosts",
-    "next": "In this build, not released yet",
+    "next": "The newest, already in this version",
     "day_again": "{day}, update {count}",
     "pull_request": "Pull request {number}",
     "settings_waits": "Settings (something's new)",
