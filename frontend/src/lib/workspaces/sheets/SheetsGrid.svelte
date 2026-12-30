@@ -40,7 +40,8 @@
     let draft=$state(''),editing=$state(false),error=$state(''),chart=$state<'none'|'bar'|'line'|'pie'>('none');
     // The cell editor lives in the cell (Excel's Enter/Edit modes); the formula bar is a second view of the same draft.
     let editMode=$state<EditMode>('enter'),editSurface=$state<'cell'|'bar'>('bar'),caret=$state(0),suggestHidden=$state(false);
-    let pointSpan:PointSpan|null=null,pointAnchor:Pos|null=null,pointCursor:Pos|null=null,pointDragging=false,dragSelecting=false,pointerHandled=false;
+    let pointSpan:PointSpan|null=null,pointAnchor:Pos|null=null,pointCursor:Pos|null=null,pointDragging=false,dragSelecting=false,pointerHandled=false,dragTop=0;
+    let dragging=$state(false);
     let pointCells=$state<{r0:number;r1:number;c0:number;c1:number}|null>(null),popup=$state<{left:number;top:number}|null>(null);
     const suggestId='sheet-suggest-'+crypto.randomUUID();
     let nameText=$state(''),nameFocused=false,liveWidth=$state<{id:string;width:number}|null>(null);
@@ -285,7 +286,7 @@
     // One animation-frame loop serves every drag in the grid (selecting, writing a formula's range, the fill handle): it
     // scrolls when the pointer nears an edge, then reads the cell under the pointer, so the range keeps growing while the
     // mouse is held still at the edge, as in Excel.
-    function startDragLoop(event:PointerEvent){dragPoint={x:event.clientX,y:event.clientY};if(!dragFrame)dragFrame=requestAnimationFrame(dragLoop);}
+    function startDragLoop(event:PointerEvent){dragPoint={x:event.clientX,y:event.clientY};dragTop=grid.getBoundingClientRect().top;dragging=true;if(!dragFrame)dragFrame=requestAnimationFrame(dragLoop);}
     function dragTrack(event:PointerEvent){if(dragSelecting||pointDragging||fillDragging)dragPoint={x:event.clientX,y:event.clientY};}
     function dragLoop(){
         dragFrame=0;
@@ -299,9 +300,12 @@
         dragTo(dragPoint);
         dragFrame=requestAnimationFrame(dragLoop);
     }
-    /** The range reaches to the cell under this point. */
+    /**
+     * The range reaches to the cell under this point. A message above the grid can push it down in the middle of a
+     * drag; the drag stays with the cells it is on.
+     */
     function dragTo(point:{x:number;y:number}){
-        const box=grid.getBoundingClientRect(),x=Math.min(Math.max(point.x,box.left+54),box.right-14),y=Math.min(Math.max(point.y,box.top+rowHeight+2),box.bottom-14);
+        const box=grid.getBoundingClientRect(),x=Math.min(Math.max(point.x,box.left+54),box.right-14),y=Math.min(Math.max(point.y+box.top-dragTop,box.top+rowHeight+2),box.bottom-14);
         const cell=document.elementFromPoint(x,y)?.closest<HTMLElement>('td[data-row]');
         if(cell){
             const rowId=cell.dataset.row!,columnId=cell.dataset.col!,r=rowIndex.get(rowId),c=colIndex.get(columnId);
@@ -316,7 +320,7 @@
         // A quick drag is over before a frame came: the cell somebody let go on still belongs to it.
         if(event?.type==='pointerup'&&dragPoint&&grid&&(dragSelecting||pointDragging||fillDragging))dragTo({x:event.clientX,y:event.clientY});
         if(fillDragging)finishFill();
-        dragSelecting=false;pointDragging=false;fillDragging=false;dragPoint=null;
+        dragSelecting=false;pointDragging=false;fillDragging=false;dragPoint=null;dragging=false;
         if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
     }
     // ---- the fill handle: drag the selection's corner down or across to repeat or continue it ----
@@ -970,7 +974,7 @@
             <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfBold} disabled={!editable} /><span class="w-label">Bold</span></label>
             </div>
             <p class="sheet-panel__text"><span class="sheet-cf-swatch" style:background-color={cfUseFill?cfFill:'transparent'} style:color={cfUseColor?cfColor:'inherit'} style:font-weight={cfBold?'700':undefined}>Preview 1,234</span></p>
-            {#if selectionOwnersOnly}<p class="sheet-panel__text">{$_('office.sheets.rule_protected')}</p>{:else if selectionApart}<p class="sheet-panel__text">{$_('office.sheets.rule_rows_apart')}</p>{/if}
+            {#if selectionOwnersOnly}<p class="sheet-panel__text">{$_('office.sheets.rule_protected')}</p>{:else if selectionApart&&!dragging}<p class="sheet-panel__text">{$_('office.sheets.rule_rows_apart')}</p>{/if}
             <div><button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={!editable||!bounds||selectionOwnersOnly||selectionApart} onclick={addRule}>Add rule</button></div>
         </section>
     {/if}
