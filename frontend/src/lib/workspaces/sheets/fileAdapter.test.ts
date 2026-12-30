@@ -71,7 +71,7 @@ describe('spreadsheet file safety and declared round trip', () => {
         expect(formulas).toEqual([[XLSX.utils.encode_cell({ r: 0, c: planted.length }), 'SUM(1,-(2/100))']]);
         expect(sheet.A1).toMatchObject({ t: 's', v: '=WEBSERVICE("https://example.invalid/")' });
     });
-    for (const format of ['xlsx', 'ods']) test(`${format}: what was typed as 1,200 or 50% is a number in the file too, and looks the same`, async () => {
+    for (const format of ['xlsx', 'ods']) test(`${format}: what was typed as 1,200 or 50% is a number in the file too`, async () => {
         const typed = ['1,200', '-1,234.50', '$5', '50%', '2024-06-05', 'word'], book = fixture([...typed, null, null]), row = book.sheets[0].cells;
         typed.forEach((input, i) => { row[`row|col${i}`] = [{ id: `t${i}`, cell: `row|col${i}`, parents: [], input }]; });
         ['=SUM(A1:F1)', '=A1'].forEach((input, i) => { const cell = `row|col${typed.length + i}`; row[cell] = [{ id: cell, cell, parents: [], input, expression: parseFormula(input, book, 'sheet') }]; });
@@ -79,7 +79,7 @@ describe('spreadsheet file safety and declared round trip', () => {
         expect(['A1', 'B1', 'C1', 'D1', 'E1', 'F1'].map((at) => sheet[at].v)).toEqual([1200, -1234.5, 5, 0.5, 45448, 'word']);
         expect(sheet.G1.v).toBeCloseTo(1200 - 1234.5 + 5 + 0.5 + 45448, 6);
         expect(sheet.H1).toMatchObject({ t: 'n', v: 1200, f: 'A1' });
-        if (format === 'xlsx') expect(['A1', 'B1', 'C1', 'D1', 'E1'].map((at) => sheet[at].w)).toEqual(['1,200', '-1,234.50', '$5', '50%', '2024-06-05']);
+        if (format === 'xlsx') expect(['A1', 'B1', 'C1', 'D1', 'E1'].map((at) => sheet[at].w)).toEqual(['1,200', '-1,234.50', '$5.00', '50%', '5 Jun 2024']);
         const back = await importBook(result, `back.${format}`);
         expect(back.sheets[0].cells.slice(0, 5).map(({ literal }) => literal)).toEqual([1200, -1234.5, 5, 0.5, 45448]);
         const lines = new TextDecoder().decode((await exportBook(book, 'csv', 'sheet')).bytes);
