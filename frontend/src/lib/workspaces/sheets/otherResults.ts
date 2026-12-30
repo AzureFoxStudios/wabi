@@ -33,7 +33,9 @@ export function otherResults({ before, after, from, to }: Move, now = new Date()
 		const versions = heads(all), key = `${sheet.id}/${cell}`, went = moved.get(key), [row, column] = cell.split('|'), expression = versions[0]?.expression;
 		if (versions.length !== 1 || !expression || (targets.has(key) && !went) || (went && placed(expression))) continue;
 		const place = went ?? { sheet: sheet.id, row, column }, shows = result(is, keyOf(place));
-		if (!was.some((then) => alike(result(then, key), shows))) found.push(place);
+		// A circle is news even where writing over the cell would have made it as well.
+		const known = shows === '#CYCLE!' ? was.slice(0, 1) : was;
+		if (!known.some((then) => alike(result(then, key), shows))) found.push(place);
 	}
 	return found;
 }
