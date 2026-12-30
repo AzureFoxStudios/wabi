@@ -157,14 +157,14 @@ test('while not even the voices have room as they are, no picture comes, unless 
 	const viewer = new PictureViewer();
 	viewer.stops = false;
 	viewer.offers = [{ need: 31_000, without: [] }];
-	const seen = call(() => 25_000, 60_000, { pictures: [THREE[0]], viewer, before: (now) => {
+	const seen = call(() => 25_000, 90_000, { pictures: [THREE[0]], viewer, before: (now) => {
 		viewer.noRoom = now < 50_000;
 		if (now === 20_000) viewer.comeBack(now);
 	} });
 	expect(seen.pictures(1_000, 20_000)).toBe(0);
 	expect(seen.pictures(20_000, 25_000)).toBeGreaterThan(5_000);
-	expect(seen.pictures(32_000, 50_000)).toBe(0); // it was too much again
-	expect(seen.pictures(50_000, 52_000)).toBeGreaterThan(5_000); // and by itself as soon as there may be room
+	expect(seen.pictures(32_000, 69_000)).toBe(0); // it was too much again
+	expect(seen.pictures(70_000, 75_000)).toBeGreaterThan(5_000); // and by itself when the voices have had room for a while
 });
 
 test('a good line gets everything, however many people there are', () => {

@@ -561,9 +561,10 @@ and then, then there is none, and it comes back by itself.
 marks go along between the pieces of a picture (`wabidb-ping` with a number, the
 Authority answers `wabidb-pong` with the same one). An answered mark says that
 everything before it has arrived, and one that comes later than on a quiet moment
-says how long a word waits now. Above 120 ms no piece goes out, and when every
-answer of a moment was that late, fewer bytes may be under way from then on. A
-lost packet makes one answer late and the next ones not, so it changes nothing. A
+says how long a word waits now. Above 120 ms no piece goes out. When the answers
+stay that late, three moments one after the other,
+fewer bytes may be under way from then on. A lost packet holds everything up for one
+trip, and then it comes in one go: that is one moment, and it changes nothing. A
 line that is late now and then without any picture on it may be a little later
 than that. An Authority that never answers leaves only the queue of the browser
 to look at.

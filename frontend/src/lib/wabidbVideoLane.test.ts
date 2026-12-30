@@ -270,10 +270,10 @@ describe('wabidb video lane receiver display path', () => {
 		expect(stream?.__fromCanvas).toBe(true);
 		expect(stream.getTracks().length).toBeGreaterThan(0);
 
-		// The decode canvas received the frame and was captured at lane fps.
+		// The decode canvas received the frame. A shared screen and a camera may both have 24 a second, and none may be passed over.
 		const canvas = createdCanvases.at(-1)!;
 		expect(canvas.drawCount).toBeGreaterThan(0);
-		expect(canvas.capturedFps).toBe(15);
+		expect(canvas.capturedFps).toBeGreaterThan(24);
 
 		lane.stopAll();
 		setWabidbRemoteVideoStream('user-3:screen', null);

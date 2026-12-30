@@ -230,7 +230,6 @@ export class CallLine {
 		// One cut for each trip: what is under way already cannot be taken back.
 		if (this.behind <= TOO_LATE_MS || last!.at <= this.cutAt || now - this.cutAt <= Math.max(MARK_EVERY_MS, trip)) return;
 		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
-		if (ahead <= 0) return; // no picture was in its way
 		// When it was full, what got through says how much may be under way without anybody waiting for it.
 		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
 		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));

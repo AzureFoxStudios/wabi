@@ -191,10 +191,11 @@ async function call(says: (at: number) => number) {
 	};
 }
 
-/** How long each stretch of sound was, and of silence between them, in ms. */
+/** How long each stretch of sound was, and of silence between them, in ms. A hole of 5 ms is none: Opus itself leaves
+ *  one now and then in a thin voice, and the shortest piece that can be missing is much longer. */
 function stretches(heard: boolean[]) {
 	const all: { loud: boolean; ms: number }[] = [];
-	for (const loud of heard) { if (all.at(-1)?.loud === loud) all.at(-1)!.ms += 5; else all.push({ loud, ms: 5 }); }
+	for (const loud of heard.map((loud, i) => loud || !!(heard[i - 1] && heard[i + 1]))) { if (all.at(-1)?.loud === loud) all.at(-1)!.ms += 5; else all.push({ loud, ms: 5 }); }
 	return { words: all.filter(({ loud }) => loud).map(({ ms }) => ms), silences: all.filter(({ loud }) => !loud).map(({ ms }) => ms) };
 }
 
