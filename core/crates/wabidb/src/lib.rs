@@ -31,6 +31,7 @@ pub mod engine;
 pub mod error;
 pub mod fingerprint;
 pub mod format;
+mod import;
 pub mod projections;
 pub mod storage;
 pub mod store;

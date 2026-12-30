@@ -246,24 +246,29 @@ impl Projection for DomainHandler {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        state.write(|sql| {
-            sql.prepare_cached(
-                "INSERT INTO module_events (module, seq, stream, type, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![
-                    self.module.id,
-                    event.commit_seq as i64,
-                    event.stream_id,
-                    event.event_type,
-                    event.payload
-                ])
-            })
-            .map(drop)
-            .map_err(store::sql_error)
-        })?;
+        keep_event(state, self.module.id, event)?;
         self.module.projection.apply(event, &DomainIndexes { state, id: self.module.id })
     }
+}
+
+/// Keep an event of a module, so that its indexes can be made again.
+pub(crate) fn keep_event(state: &ProjectionState, module: &str, event: &DurableEvent) -> Result<()> {
+    state.write(|sql| {
+        sql.prepare_cached(
+            "INSERT INTO module_events (module, seq, stream, type, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .and_then(|mut statement| {
+            statement.execute(params![
+                module,
+                event.commit_seq as i64,
+                event.stream_id,
+                event.event_type,
+                event.payload
+            ])
+        })
+        .map(drop)
+        .map_err(store::sql_error)
+    })
 }
 
 /// The events of all modules, in the order they were written. Only a server
@@ -280,13 +285,18 @@ CREATE TABLE IF NOT EXISTS module_events (
 CREATE INDEX IF NOT EXISTS module_events_by_module ON module_events (module, id);
 ";
 
-/// Build the indexes of every module again that the database holds at another
-/// version, or not at all. Runs before anybody else is let in, as one change.
-pub(crate) fn bring_up_to_date(state: &ProjectionState, modules: &[DomainModule]) -> Result<()> {
+/// Make room for the events of modules, when there are any modules.
+pub(crate) fn prepare(state: &ProjectionState, modules: &[DomainModule]) -> Result<()> {
     if modules.is_empty() {
         return Ok(());
     }
-    state.write(|sql| sql.execute_batch(EVENTS_TABLE).map_err(store::sql_error))?;
+    state.write(|sql| sql.execute_batch(EVENTS_TABLE).map_err(store::sql_error))
+}
+
+/// Build the indexes of every module again that the database holds at another
+/// version, or not at all. Runs before anybody else is let in, as one change.
+pub(crate) fn bring_up_to_date(state: &ProjectionState, modules: &[DomainModule]) -> Result<()> {
+    prepare(state, modules)?;
     for module in modules {
         let name = format!("module.{}", module.id);
         let built_by = state.read(|sql| store::schema::read_about::<i64>(sql, &name))?;

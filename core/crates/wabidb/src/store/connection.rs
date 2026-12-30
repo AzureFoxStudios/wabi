@@ -20,6 +20,8 @@ const STATEMENTS: usize = 128;
 /// something else needs the memory.
 const WRITER_CACHE_KIB: i64 = 4096;
 const READER_CACHE_KIB: i64 = 1024;
+/// Only while the data of an older version comes over.
+const FILLING_CACHE_KIB: i64 = 64 * 1024;
 
 /// What SQLite reports, as an error of the engine.
 pub(crate) fn sql_error(error: rusqlite::Error) -> WabiError {
@@ -63,6 +65,25 @@ pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
     let sql = Connection::open_with_flags(path, flags).map_err(sql_error)?;
     prepare_writer(&sql).map_err(sql_error)?;
     Ok(sql)
+}
+
+/// For filling a new file. Nothing can be taken back and nothing waits for the
+/// disk, which makes it many times faster: when something goes wrong, the file is
+/// thrown away. Another database can be attached by a name with options (a URI).
+pub(super) fn open_to_fill(path: &Path) -> Result<Connection> {
+    prepare_sqlite();
+    make_new_private(path)?;
+    let flags =
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
+    Connection::open_with_flags(path, flags)
+        .and_then(|sql| {
+            prepare_writer(&sql)?;
+            sql.pragma_update(None, "journal_mode", "OFF")?;
+            sql.pragma_update(None, "synchronous", "OFF")?;
+            sql.pragma_update(None, "cache_size", -FILLING_CACHE_KIB)?;
+            Ok(sql)
+        })
+        .map_err(sql_error)
 }
 
 /// Save changes in a log beside the file, so that reading and writing do not

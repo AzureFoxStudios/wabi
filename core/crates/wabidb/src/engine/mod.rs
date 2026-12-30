@@ -21,6 +21,7 @@ use crate::command::{CommandCommit, CommandOutcome, EventToWrite};
 use crate::domain_modules::{self, DomainEvent, DomainModule, DomainReader};
 use crate::error::{Result, WabiError};
 use crate::fingerprint::root_key_name;
+use crate::import;
 use crate::storage::fsync::fsync_dir;
 use crate::store::writer::{Job, Work};
 use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SEQ};
@@ -151,6 +152,13 @@ impl WabiDbEngine {
         let (database, domain_modules) = tokio::task::spawn_blocking({
             let (fence, node_id) = (Arc::clone(&fence), local_node_id.clone());
             move || -> Result<(Running, Vec<DomainModule>)> {
+                import::run(&import::Start {
+                    data_dir: &config.data_dir,
+                    root_key: &root_key,
+                    accept_unmatched_root_key: config.accept_unmatched_root_key,
+                    modules: &modules,
+                    handlers: &handlers,
+                })?;
                 let opened = store::open(&config.data_dir)?;
                 check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
@@ -369,6 +377,13 @@ impl WabiDbEngine {
     pub async fn copy_to(self: &Arc<Self>, target: PathBuf) -> Result<u64> {
         let engine = Arc::clone(self);
         tokio::task::spawn_blocking(move || engine.database.copy_to(&target)).await?
+    }
+
+    /// Delete the files of a version from before SQLite, when their data moved into
+    /// the database longer ago than `after`. Returns whether that happened now.
+    pub async fn forget_older_files(self: &Arc<Self>, after: std::time::Duration) -> Result<bool> {
+        let engine = Arc::clone(self);
+        tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state(), after)).await?
     }
 
     /// For an ordinary end: take no more changes, save the ones that are

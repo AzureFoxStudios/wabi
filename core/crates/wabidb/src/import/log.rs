@@ -1,0 +1,495 @@
+//! The log of older versions: every change they saved, encrypted, in one file
+//! per stream, and an index that names the changes. Only for reading.
+//!
+//! - `global/commit-index/00000000.widx`, `00000001.widx`, …: one entry for each
+//!   change, with its number and the places of its events.
+//! - `streams/<kind>/<stream>/events/00000000.wseg`, …: the events. Each record
+//!   has a header of 48 bytes, the encrypted event, and zeros up to a multiple of
+//!   16 bytes. The key is made from the stream's id and the root key.
+//!
+//! An event that no entry names was never confirmed to anybody: the server
+//! stopped before the change was saved. It is not read.
+
+use crate::error::{Result, WabiError};
+use crate::projections::handler::DurableEvent;
+use crate::stream_identity::stream_id_hash;
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use std::collections::{BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+pub(super) struct Log {
+    /// Every change, by number.
+    commits: Vec<Commit>,
+    /// The places of all their events, one change after the other.
+    places: Vec<Place>,
+    streams: HashMap<[u8; 16], Vec<Stream>>,
+    /// Changes that the operator told the server to leave out
+    /// (`global/quarantine.json`).
+    left_out: BTreeSet<u64>,
+    root_key: [u8; 32],
+    open: HashMap<PathBuf, File>,
+}
+
+#[derive(Clone, Copy)]
+struct Commit {
+    seq: u64,
+    first: usize,
+    events: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Place {
+    /// The first 16 bytes of the hash of the stream's id.
+    stream: [u8; 16],
+    segment: u64,
+    offset: u32,
+    length: u32,
+    /// The first 8 bytes of the hash of the encrypted event.
+    hash: Option<[u8; 8]>,
+}
+
+struct Stream {
+    id: String,
+    folder: PathBuf,
+}
+
+/// Whether the root key is the one the log was written with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyFits {
+    Yes,
+    No,
+    /// There is nothing to try it on, or too little of it can be read.
+    Unknown,
+}
+
+impl Log {
+    pub(super) fn open(data_dir: &Path, root_key: &[u8; 32]) -> Result<Self> {
+        let (mut commits, mut places) = (Vec::new(), Vec::new());
+        read_index(&data_dir.join("global").join("commit-index"), |entry| {
+            let (seq, named) = read_entry(entry)?;
+            commits.push(Commit { seq, first: places.len(), events: named.len() });
+            places.extend(named);
+            Ok(())
+        })?;
+        // They are in order already. If a number is there twice, the later entry
+        // counts, as it always did.
+        commits.sort_by_key(|commit| commit.seq);
+        commits.dedup_by(|later, kept| later.seq == kept.seq && {
+            *kept = *later;
+            true
+        });
+        Ok(Self {
+            commits,
+            places,
+            streams: find_streams(&data_dir.join("streams"))?,
+            left_out: read_left_out(data_dir)?,
+            root_key: *root_key,
+            open: HashMap::new(),
+        })
+    }
+
+    /// The number of the first change, when there is one.
+    pub(super) fn first(&self) -> Option<u64> {
+        self.commits.first().map(|commit| commit.seq)
+    }
+
+    /// The number of the last change; 0 when there is none.
+    pub(super) fn newest(&self) -> u64 {
+        self.commits.last().map_or(0, |commit| commit.seq)
+    }
+
+    /// Every change, in order, with its number and its events. An event that is
+    /// missing or damaged is an error.
+    pub(super) fn each_commit(&mut self, mut each: impl FnMut(u64, Vec<DurableEvent>) -> Result<()>) -> Result<()> {
+        for index in 0..self.commits.len() {
+            let Commit { seq, first, events: count } = self.commits[index];
+            if self.left_out.contains(&seq) {
+                tracing::warn!("change {seq} is left out, as global/quarantine.json says");
+                continue;
+            }
+            let mut events = Vec::with_capacity(count);
+            for place in first..first + count {
+                events.push(self.event_at(seq, self.places[place])?);
+            }
+            each(seq, events)?;
+        }
+        Ok(())
+    }
+
+    fn event_at(&mut self, seq: u64, place: Place) -> Result<DurableEvent> {
+        #[derive(serde::Deserialize)]
+        struct Envelope {
+            event_type: String,
+            stream_id: String,
+            payload: Vec<u8>,
+        }
+        let mut found = self.records_at(seq, &place)?;
+        let (Some((id, record)), true) = (found.pop(), found.is_empty()) else {
+            return Err(unreadable(seq, "one of its events is missing, or is there twice"));
+        };
+        let text = record
+            .decrypt(&self.root_key, &id, seq)
+            .ok_or_else(|| unreadable(seq, "one of its events does not open with the root key"))?;
+        let Envelope { event_type, stream_id, payload } = serde_json::from_slice(&text)
+            .map_err(|error| unreadable(seq, &format!("one of its events cannot be read: {error}")))?;
+        Ok(DurableEvent { commit_seq: seq, stream_id, event_type, payload })
+    }
+
+    /// The records at a place that belong to change `seq`, each with the id of
+    /// its stream. There is one, unless something is wrong: a stream can have
+    /// two folders, but an event is only in one of them.
+    fn records_at(&mut self, seq: u64, place: &Place) -> Result<Vec<(String, Record)>> {
+        let mut found = Vec::new();
+        for stream in self.streams.get(&place.stream).into_iter().flatten() {
+            let path = stream.folder.join(format!("{:08}.wseg", place.segment));
+            if let Some(record) = read_record(&mut self.open, path, place)? {
+                if record.seq() == seq && record.stream() == place.stream {
+                    found.push((stream.id.clone(), record));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether the root key opens this log. It looks at the newest, a middle and
+    /// the first change, and at some more when none of them says yes. One that
+    /// opens is enough. "No" needs three that do not open, or no other that could
+    /// not be read: a damaged change says nothing about the key, and must not
+    /// lock anybody out of the data.
+    pub(super) fn key_fits(&mut self) -> Result<KeyFits> {
+        let with_events: Vec<Commit> = self.commits.iter().filter(|commit| commit.events > 0).copied().collect();
+        let Some(last) = with_events.len().checked_sub(1) else { return Ok(KeyFits::Unknown) };
+        let mut look_at = vec![last, last / 2, 0];
+        look_at.extend((0..32).filter_map(|back| last.checked_sub(back)));
+        look_at.extend((1..=32).map(|part| last * part / 33));
+        let mut looked = BTreeSet::new();
+        let (mut refused, mut unreadable) = (0, 0);
+        for index in look_at {
+            let commit = with_events[index];
+            if !looked.insert(index) || self.left_out.contains(&commit.seq) {
+                continue;
+            }
+            match self.key_opens(commit)? {
+                Some(true) => return Ok(KeyFits::Yes),
+                Some(false) => refused += 1,
+                None => unreadable += 1,
+            }
+        }
+        let sure = refused >= 3 || (refused > 0 && unreadable == 0);
+        Ok(if sure { KeyFits::No } else { KeyFits::Unknown })
+    }
+
+    /// Whether the root key opens a change. `None`: nothing of it can be read as
+    /// it was written.
+    fn key_opens(&mut self, commit: Commit) -> Result<Option<bool>> {
+        let mut answer = None;
+        for index in (commit.first..commit.first + commit.events).take(4) {
+            let place = self.places[index];
+            for (id, record) in self.records_at(commit.seq, &place)? {
+                let hash = blake3::hash(record.locked());
+                // Damaged, or from before there was encryption.
+                if place.hash.is_none_or(|expected| hash.as_bytes()[..8] != expected)
+                    || serde_json::from_slice::<serde::de::IgnoredAny>(record.locked()).is_ok()
+                {
+                    continue;
+                }
+                if record.decrypt(&self.root_key, &id, commit.seq).is_some() {
+                    return Ok(Some(true));
+                }
+                answer = Some(false);
+            }
+        }
+        Ok(answer)
+    }
+}
+
+fn unreadable(seq: u64, why: &str) -> WabiError {
+    WabiError::Corrupt { location: format!("the log, change {seq}"), detail: why.into() }
+}
+
+// ---- Records ------------------------------------------------------------
+
+const HEADER: usize = 48;
+const TAG: usize = 16;
+/// The longest event is 16 MiB.
+const LONGEST_RECORD: u32 = (16 << 20) + 64;
+/// Segment files that stay open while others are read.
+const MOST_OPEN: usize = 128;
+
+/// One record, whole: header, encrypted event, padding.
+struct Record {
+    bytes: Vec<u8>,
+    /// Where the encrypted event ends.
+    end: usize,
+}
+
+impl Record {
+    fn seq(&self) -> u64 {
+        u64::from_le_bytes(field(&self.bytes, 12))
+    }
+
+    fn stream(&self) -> [u8; 16] {
+        field(&self.bytes, 20)
+    }
+
+    fn locked(&self) -> &[u8] {
+        &self.bytes[HEADER..self.end]
+    }
+
+    fn decrypt(&self, root_key: &[u8; 32], stream_id: &str, seq: u64) -> Option<Vec<u8>> {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"wabi-stream-key-v1");
+        hasher.update(stream_id.as_bytes());
+        hasher.update(root_key);
+        let key = *hasher.finalize().as_bytes();
+        let mut nonce = [0u8; 12];
+        nonce[..8].copy_from_slice(&seq.to_le_bytes());
+        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key))
+            .decrypt(Nonce::from_slice(&nonce), Payload { msg: self.locked(), aad: &self.bytes[..HEADER] })
+            .ok()
+    }
+}
+
+/// Bytes of a fixed length out of longer ones. The callers have checked that
+/// they are there.
+fn field<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    let mut out = [0; N];
+    out.copy_from_slice(&bytes[at..at + N]);
+    out
+}
+
+/// `None`: there is no whole record at that place.
+fn read_record(open: &mut HashMap<PathBuf, File>, path: PathBuf, place: &Place) -> Result<Option<Record>> {
+    if place.length < HEADER as u32 || place.length > LONGEST_RECORD {
+        return Ok(None);
+    }
+    if !open.contains_key(&path) {
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if open.len() == MOST_OPEN {
+            open.clear();
+        }
+        open.insert(path.clone(), file);
+    }
+    let file = open.get_mut(&path).expect("it was put there above");
+    let mut bytes = vec![0; place.length as usize];
+    file.seek(SeekFrom::Start(u64::from(place.offset)))?;
+    match file.read_exact(&mut bytes) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let header_is_whole = &bytes[..4] == b"WABI"
+        && field(&bytes, 4) == 1u16.to_le_bytes()
+        && field(&bytes, 6) == (HEADER as u16).to_le_bytes()
+        && field(&bytes, 10) == [0u8; 2]
+        && field(&bytes, 40) == crc32c::crc32c(&bytes[..40]).to_le_bytes();
+    let end = HEADER + u32::from_le_bytes(field(&bytes, 36)) as usize;
+    let whole = header_is_whole
+        && end.checked_next_multiple_of(16) == Some(bytes.len())
+        && end >= HEADER + TAG
+        && bytes[end..].iter().all(|byte| *byte == 0);
+    Ok(whole.then_some(Record { bytes, end }))
+}
+
+/// The folders of all streams, by the hash the index names them with.
+fn find_streams(root: &Path) -> Result<HashMap<[u8; 16], Vec<Stream>>> {
+    let mut streams: HashMap<_, Vec<Stream>> = HashMap::new();
+    for kind in folders_in(root)? {
+        for folder in folders_in(&kind)? {
+            let Some(name) = folder.file_name().and_then(|name| name.to_str()) else { continue };
+            // A folder has the id as its name, or the id with some characters
+            // written as %XX. The hash tells which one it is.
+            let written_out = percent_decoded(name).filter(|id| id != name);
+            for id in std::iter::once(name.to_owned()).chain(written_out) {
+                let stream = Stream { folder: folder.join("events"), id };
+                streams.entry(stream_id_hash(&stream.id)).or_default().push(stream);
+            }
+        }
+    }
+    Ok(streams)
+}
+
+fn folders_in(folder: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut folders = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.is_dir() {
+            folders.push(path);
+        }
+    }
+    Ok(folders)
+}
+
+fn percent_decoded(name: &str) -> Option<String> {
+    let mut bytes = name.bytes();
+    let mut decoded = Vec::with_capacity(name.len());
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            decoded.push(byte);
+            continue;
+        }
+        let hex = [bytes.next()?, bytes.next()?];
+        decoded.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+    }
+    String::from_utf8(decoded).ok()
+}
+
+// ---- The index ----------------------------------------------------------
+
+const FILE_HEADER: usize = 16;
+/// The shortest entry: no request key, no events.
+const SHORTEST_ENTRY: usize = 65;
+const LONGEST_ENTRY: usize = 1 << 20;
+/// What a disk writes at once.
+const SECTOR: usize = 512;
+/// The file was finished: nothing in it can be half written.
+const SEALED: u16 = 1;
+/// The number of entries in the header is what was on the disk before the last
+/// write began.
+const COUNT_IS_SAVED: u16 = 2;
+
+/// Hands every entry of the index to `each`, without its length and checksum.
+fn read_index(folder: &Path, mut each: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    for number in 0u32.. {
+        let path = folder.join(format!("{number:08}.widx"));
+        match std::fs::read(&path) {
+            Ok(data) => read_index_file(&path, &data, &mut each)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn read_index_file(path: &Path, data: &[u8], each: &mut impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    if data.len() < FILE_HEADER {
+        return Ok(());
+    }
+    // A header that is damaged itself is not believed when it says that the file
+    // was not finished.
+    let flags = u16::from_le_bytes(field(data, 6));
+    let unfinished = crc32c::crc32c(&data[..12]).to_le_bytes() == field(data, 12) && flags & SEALED == 0;
+    let saved = (unfinished && flags & COUNT_IS_SAVED != 0).then(|| u32::from_le_bytes(field(data, 8)) as usize);
+    let (mut at, mut entries) = (FILE_HEADER, 0);
+    // A finished file ends with 32 bytes that are shorter than any entry.
+    while at + 4 + SHORTEST_ENTRY + 4 <= data.len() {
+        let length = u32::from_le_bytes(field(data, at)) as usize;
+        let end = at + 4 + length;
+        let whole = length >= SHORTEST_ENTRY
+            && end + 4 <= data.len()
+            && crc32c::crc32c(&data[at + 4..end]).to_le_bytes() == field(data, end);
+        if whole {
+            each(&data[at + 4..end])?;
+            entries += 1;
+            at = end + 4;
+            continue;
+        }
+        // What a power cut leaves behind was never confirmed to anybody. It is
+        // empty space, an entry that goes on past the end of the file, or one with
+        // a piece that never reached the disk.
+        let empty = data[at..].iter().all(|byte| *byte == 0);
+        let plausible = (SHORTEST_ENTRY..=LONGEST_ENTRY).contains(&length);
+        let cut_off = unfinished && plausible && end + 4 > data.len();
+        let half_written = saved.is_some_and(|saved| entries >= saved)
+            && has_empty_sector(data, at, if plausible { end + 4 } else { at + 4 });
+        if empty || cut_off || half_written {
+            tracing::warn!("{}: the last write was not finished; it is left out", path.display());
+            return Ok(());
+        }
+        return Err(WabiError::Corrupt {
+            location: path.display().to_string(),
+            detail: format!("the entry at {at} is damaged"),
+        });
+    }
+    Ok(())
+}
+
+/// Whether a part of `from..to` was never written: new space in a file is zeros
+/// until something is written there, one sector at a time.
+fn has_empty_sector(data: &[u8], from: usize, to: usize) -> bool {
+    (from / SECTOR..to.min(data.len()).div_ceil(SECTOR)).any(|sector| {
+        let start = from.max(sector * SECTOR);
+        let end = data.len().min((sector + 1) * SECTOR);
+        data[start..end].iter().all(|byte| *byte == 0)
+    })
+}
+
+/// The number of a change and the places of its events.
+fn read_entry(entry: &[u8]) -> Result<(u64, Vec<Place>)> {
+    read_entry_or_none(entry).ok_or_else(|| WabiError::Corrupt {
+        location: "the index of the log".into(),
+        detail: "an entry does not have the length it says".into(),
+    })
+}
+
+fn read_entry_or_none(entry: &[u8]) -> Option<(u64, Vec<Place>)> {
+    fn take<'a>(rest: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
+        let (taken, left) = rest.split_at_checked(length)?;
+        *rest = left;
+        Some(taken)
+    }
+    fn count(rest: &mut &[u8]) -> Option<usize> {
+        take(rest, 4).map(|bytes| u32::from_le_bytes(field(bytes, 0)) as usize)
+    }
+    let mut rest = entry;
+    let seq = u64::from_le_bytes(field(take(&mut rest, 8)?, 0));
+    // When it was, who it was, on which device, and what was asked for.
+    take(&mut rest, 8 + 8 + 16 + 16)?;
+    if take(&mut rest, 1)? != [0] {
+        take(&mut rest, 32)?;
+    }
+    let events = count(&mut rest)?;
+    let mut places = Vec::with_capacity(events.min(rest.len() / 33));
+    for _ in 0..events {
+        let place = take(&mut rest, 33)?;
+        places.push(Place {
+            stream: field(place, 0),
+            segment: u64::from_le_bytes(field(place, 17)),
+            offset: u32::from_le_bytes(field(place, 25)),
+            length: u32::from_le_bytes(field(place, 29)),
+            hash: None,
+        });
+    }
+    for index in 0..count(&mut rest)? {
+        let hash = field(take(&mut rest, 32)?, 0);
+        if let Some(place) = places.get_mut(index) {
+            place.hash = Some(hash);
+        }
+    }
+    rest.is_empty().then_some((seq, places))
+}
+
+/// `global/quarantine.json`: changes an operator told the server to leave out.
+/// A list that cannot be read is an error; without it they would come back.
+fn read_left_out(data_dir: &Path) -> Result<BTreeSet<u64>> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct List {
+        version: u32,
+        commit_seqs: BTreeSet<u64>,
+    }
+    let path = data_dir.join("global").join("quarantine.json");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => return Err(error.into()),
+    };
+    match serde_json::from_slice::<List>(&bytes) {
+        Ok(List { version: 1, commit_seqs }) => Ok(commit_seqs),
+        Ok(List { version, .. }) => Err(format!("version {version} is not known")),
+        Err(error) => Err(error.to_string()),
+    }
+    .map_err(|detail| WabiError::Corrupt { location: path.display().to_string(), detail })
+}

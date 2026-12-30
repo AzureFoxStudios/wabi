@@ -1,0 +1,59 @@
+//! The files of an older version: whether they are there, and where they go when
+//! their data is in the new database.
+
+use super::KEPT;
+use crate::error::Result;
+use crate::storage::fsync::fsync_dir_sync;
+use std::io::Write;
+use std::path::Path;
+
+/// In the order in which they are put away. The index of the log is in `global`:
+/// as long as it is there, a start can tell whether these are the files that the
+/// database was made from.
+const OLD: [&str; 4] = ["projections", "streams", "storage-manifest.json", "global"];
+
+/// An older version looks for a folder with this name. It finds a file, and does
+/// not start: it would begin an empty server beside the database.
+const SIGN: &str = "projections";
+const SIGN_TEXT: &str = "\
+The data of this server is in the file wabi.sqlite3 now. A version of Wabi that
+looks for a folder with the name \"projections\" is older than that file and
+cannot read it.
+";
+
+/// The files and folders of an older version that are in `data_dir`.
+pub(super) fn old_files(data_dir: &Path) -> Vec<&'static str> {
+    OLD.into_iter()
+        .filter(|name| {
+            let path = data_dir.join(name);
+            if name.ends_with(".json") { path.is_file() } else { path.is_dir() }
+        })
+        .collect()
+}
+
+/// Whether one of them is there that only holds data. An older version that
+/// was started by mistake leaves a manifest and nothing else.
+pub(super) fn holds_data(old: &[&str]) -> bool {
+    old.iter().any(|name| !name.ends_with(".json"))
+}
+
+/// Names that are taken already in the folder where the old files go.
+pub(super) fn in_the_way(data_dir: &Path) -> Vec<&'static str> {
+    OLD.into_iter().filter(|name| data_dir.join(KEPT).join(name).symlink_metadata().is_ok()).collect()
+}
+
+/// Put the old files into a folder of their own. When this is cut off, the next
+/// start goes on with it.
+pub(super) fn put_away(data_dir: &Path) -> Result<()> {
+    let kept = data_dir.join(KEPT);
+    std::fs::create_dir_all(&kept)?;
+    for name in old_files(data_dir) {
+        std::fs::rename(data_dir.join(name), kept.join(name))?;
+        fsync_dir_sync(&kept)?;
+        fsync_dir_sync(data_dir)?;
+    }
+    let mut sign = std::fs::File::create(data_dir.join(SIGN))?;
+    sign.write_all(SIGN_TEXT.as_bytes())?;
+    sign.sync_all()?;
+    fsync_dir_sync(data_dir)
+}

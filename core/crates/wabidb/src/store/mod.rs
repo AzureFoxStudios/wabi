@@ -174,6 +174,22 @@ pub(crate) fn open_file(path: &Path) -> Result<Opened> {
     Ok(Opened { path: path.to_path_buf(), writer, readers, shared })
 }
 
+/// An empty database in a new file, for filling it before anybody else knows
+/// it. Until the caller has synced the file, a power cut leaves nothing of it.
+pub(crate) fn make(path: &Path) -> Result<Opened> {
+    let sql = connection::open_to_fill(path)?;
+    schema::create(&sql)?;
+    let shared = Shared::new(0);
+    let writer = ProjectionState::writer(sql, Arc::clone(&shared));
+    let readers = ProjectionState::readers(path.to_path_buf(), Arc::clone(&shared));
+    Ok(Opened { path: path.to_path_buf(), writer, readers, shared })
+}
+
+/// What a database that is not open says about itself (`schema::read_about`).
+pub(crate) fn read_about_of<T: rusqlite::types::FromSql>(path: &Path, name: &str) -> Result<Option<T>> {
+    schema::read_about(&connection::open_for_reading(path)?, name)
+}
+
 impl Opened {
     /// A change of the start itself: all of it, or nothing. `seq` is the number
     /// of the last change that the tables hold then.
