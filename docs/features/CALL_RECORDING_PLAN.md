@@ -67,8 +67,11 @@ the recording and becomes a download.
 ## Sound and picture
 
 The own voice and camera go into the file as they are. The others are in it the way the call plays them, and
-on a rough line the call keeps up to a third of a second more of the voices in hand than of the pictures: what
-is late in the call is just as late in the file.
+on a rough line or a busy computer the call keeps more of the voices in hand than of the pictures. What is late
+in the call is just as late in the file. Measured over two minutes on a busy machine, over the server: the own
+voice within 0.2 s of the own camera; the other person's mostly 0 to 0.5 s behind their picture, more towards the
+end, with a few single measurements of up to 0.8 s. Directly between two browsers: within 0.15 s. The browser
+check allows the other person's voice half a second for that reason.
 
 ## Formats
 

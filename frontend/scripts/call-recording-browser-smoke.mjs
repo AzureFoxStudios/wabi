@@ -5,7 +5,7 @@
 // at 3000 Hz: her voice and camera reach the file without a line in between, his the way the call plays them. Then what can go wrong around it: a
 // dropped line, a hang-up by the other side, a page that dies.
 //   node scripts/call-recording-browser-smoke.mjs
-// WABI_RECORDING_SECONDS: how long (default 12). WABI_RECORDING_OUT: put a few small pictures of the files there.
+// WABI_RECORDING_SECONDS: how long (default 12). WABI_RECORDING_LONG=1: only the long one with everything in it. WABI_RECORDING_OUT: put a few small pictures of the files there.
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -103,7 +103,9 @@ try {
 			const picture = await colours(path, [RED, GREEN, BLUE, WHITE, YELLOW]);
 			Object.assign(about, { picture: picture.seconds, red: share(picture.rows.map(([red, , , , yellow]) => [red + yellow]), 0, 0.02), green: share(picture.rows.map(([, green, , white]) => [green + white]), 0, 0.02), blue: share(picture.rows, 2, 0.1) });
 			const apart = async (beep, flash) => {
-				const beeps = starts((await tones(path, [beep], 0.02)).rows, 0, 0.03, 0.02), flashes = starts((await colours(path, [flash], 50)).rows, 0, 0.02, 0.02);
+				// Of a long one the last two minutes: by then the two would have come apart.
+				const from = Math.max(0, seconds - 120);
+				const beeps = starts((await tones(path, [beep], 0.02, from)).rows, 0, 0.03, 0.02), flashes = starts((await colours(path, [flash], 50, from)).rows, 0, 0.02, 0.02);
 				return flashes.map((at) => beeps.map((beep) => beep - at).sort((a, b) => Math.abs(a) - Math.abs(b))[0]).filter((gap) => gap !== undefined && Math.abs(gap) < 1).map((gap) => Number(gap.toFixed(2)));
 			};
 			Object.assign(about, { own: await apart(OWN_BEEP, YELLOW), others: await apart(BEEP, WHITE) });
@@ -114,10 +116,10 @@ try {
 	};
 
 	const whole = (about, video) => {
-		assert.ok(Math.abs(about.sound - seconds) < 2, `the sound is ${about.sound} s of ${seconds}`);
+		assert.ok(Math.abs(about.sound - seconds) < 2 + seconds / 500, `the sound is ${about.sound} s of ${seconds}`);
 		assert.ok(about.ann > 0.9, 'the voice of the one who records'); assert.ok(about.bob > 0.9, 'the voice of the other one');
 		if (!video) return;
-		assert.ok(Math.abs(about.picture - seconds) < 2, `the picture is ${about.picture} s of ${seconds}`);
+		assert.ok(Math.abs(about.picture - seconds) < 2 + seconds / 500, `the picture is ${about.picture} s of ${seconds}`);
 		assert.ok(about.red > 0.9, 'the camera of the one who records'); assert.ok(about.green > 0.9, 'the camera of the other one'); assert.ok(about.blue > 0.9, 'the shared screen');
 		// How late the voice of the other one is against his picture is up to the call: it keeps more of the voice in
 		// hand on a rough line. The page that beeps and flashes can stumble too, so a single stray one says nothing.
@@ -135,6 +137,17 @@ try {
 	};
 	const shares = async (sharer) => { await sharer.call('startScreenShare'); await pause(5000); };
 
+	const long = Boolean(process.env.WABI_RECORDING_LONG);
+	if (long) await step(`${seconds} seconds with both cameras and a shared screen`, async () => {
+		await start();
+		for (const one of [ann, bob]) await one.camera();
+		await shares(bob);
+		const heap = () => ann.page.evaluate(async () => { globalThis.gc?.(); return Math.round(performance.memory.usedJSHeapSize / 2 ** 20); }).catch(() => null);
+		const heaps = [], every = setInterval(async () => { const mb = await heap(), now = await recording(ann).catch(() => null); heaps.push(mb); console.log(`${Math.round((now?.elapsedMs ?? 0) / 1000)} s, ${now?.status}, page ${mb} MB`); }, 300_000);
+		try { whole(await look(await record(ann, bob, 'long', 'Record with pictures'), true), true); } finally { clearInterval(every); }
+		assert.ok(heaps.length < 3 || heaps.at(-1) < heaps[1] + 100, `the page grew: ${heaps} MB`);
+	});
+	else {
 	await step('a call over the server, sound only', async () => {
 		await start();
 		whole(await look(await record(ann, bob, 'sound', 'Record sound only'), false));
@@ -221,6 +234,10 @@ try {
 		} finally { await ann.page.evaluate(() => window.__emit()); }
 	}, { fresh: false });
 
+	await step('the one who was called records', async () => {
+		whole(await look(await record(bob, ann, 'called', 'Record sound only'), false));
+	}, { fresh: false });
+
 	await step('the line of the one who records drops, which ends a direct call for the other one: it is saved', async () => {
 		await recorder(ann, 'startCallRecording', { mode: 'audio' });
 		const about = await look(await untilSaved(ann, bob, 'drop', () => reconnects(ann), 6), false);
@@ -256,6 +273,18 @@ try {
 		await lab.ended(ann, bob);
 	});
 
+	await step('in a voice room', async () => {
+		const room = await ann.page.evaluate(async () => { let list; (await import('/src/lib/channelStore.ts')).channels.subscribe((next) => { list = next; })(); return list.find((channel) => channel.type === 'voice'); });
+		for (const one of [ann, bob]) await one.call('joinVoiceChannel', room.id);
+		for (const one of [ann, bob]) await state(one, { inCall: true, mode: 'channel' }, 'in the voice room');
+		await pause(3000);
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		const about = await look(await untilSaved(ann, bob, 'room', () => recorder(ann, 'stopCallRecording'), 6, `in ${room.name}`), false);
+		assert.ok(about.sound > 5 && about.ann > 0.9 && about.bob > 0.9, 'both voices');
+		for (const one of [ann, bob]) await one.call('leaveVoiceChannel', room.id);
+		await lab.ended(ann, bob);
+	});
+
 	await step('the other one hangs up: what was recorded is saved', async () => {
 		if (!(await ann.state()).inCall) await start();
 		await recorder(ann, 'startCallRecording', { mode: 'audio' });
@@ -282,6 +311,7 @@ try {
 		const about = await look(path, false);
 		assert.ok(about.sound > 4 && about.ann > 0.9 && about.bob > 0.9, 'both voices until the end');
 	}, { fresh: false });
+	}
 } finally {
 	await lab.stop();
 	await rm(out, { recursive: true, force: true });

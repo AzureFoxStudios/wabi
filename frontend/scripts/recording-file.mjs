@@ -19,18 +19,18 @@ function tone(samples, hertz) {
 	return 2 * Math.hypot(a, b) / samples.length;
 }
 
-/** The loudness of each tone in every `step` seconds of the file. */
-export async function tones(file, hertz, step = 0.5) {
-	const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', '-'], { encoding: 'buffer', maxBuffer: 2 ** 30 });
+/** The loudness of each tone in every `step` seconds of the file, from second `from` on. */
+export async function tones(file, hertz, step = 0.5, from = 0) {
+	const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', String(RATE), '-ss', String(from), '-f', 'f32le', '-'], { encoding: 'buffer', maxBuffer: 2 ** 30 });
 	const all = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength - stdout.byteLength % 4));
 	const size = Math.round(RATE * step), out = [];
 	for (let at = 0; at + size <= all.length; at += size) out.push(hertz.map((one) => tone(all.subarray(at, at + size), one)));
 	return { seconds: all.length / RATE, rows: out };
 }
 
-/** How much of the picture each colour fills, `fps` times a second. A colour is [r, g, b]. */
-export async function colours(file, wanted, fps = 2) {
-	const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v:0', '-vf', `fps=${fps}:start_time=0,scale=${WIDE}:${HIGH}:flags=area`, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { encoding: 'buffer', maxBuffer: 2 ** 30 });
+/** How much of the picture each colour fills, `fps` times a second, from second `from` on. A colour is [r, g, b]. */
+export async function colours(file, wanted, fps = 2, from = 0) {
+	const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v:0', '-vf', `fps=${fps}:start_time=0,scale=${WIDE}:${HIGH}:flags=area`, '-pix_fmt', 'rgb24', '-ss', String(from), '-f', 'rawvideo', '-'], { encoding: 'buffer', maxBuffer: 2 ** 30 });
 	const size = WIDE * HIGH * 3, rows = [];
 	for (let at = 0; at + size <= stdout.length; at += size) {
 		const count = wanted.map(() => 0);
