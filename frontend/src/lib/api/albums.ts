@@ -118,7 +118,7 @@ export async function listMediaAlbums(
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to list media albums');
+		throw new MediaAlbumApiError(error.error || 'Failed to list media albums', { status: res.status });
 	}
 	let data: unknown;
 	try {
@@ -128,7 +128,22 @@ export async function listMediaAlbums(
 		console.error('[listMediaAlbums] Server returned non-JSON:', res.status, text.slice(0, 500));
 		throw new Error(`Server returned invalid JSON (${res.status}). Check console for details.`);
 	}
-	return Array.isArray((data as any)?.albums) ? (data as any).albums.map(normalizeAlbum) : [];
+	// An answer without a list is not a room without albums.
+	if (!Array.isArray((data as any)?.albums)) throw new Error('Invalid response from server while listing media albums');
+	return (data as any).albums.map(normalizeAlbum);
+}
+
+/** The room an album is in, or null when this account finds no such album. Throws when nobody could say. */
+export async function findAlbumRoom(token: string, albumId: string): Promise<string | null> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${encodeURIComponent(albumId)}`, {
+		headers: {
+			Authorization: `Bearer ${token}`
+		}
+	});
+	if (res.status === 403 || res.status === 404) return null;
+	if (!res.ok) throw new MediaAlbumApiError('Failed to find the media album', { status: res.status });
+	const album = normalizeAlbum((await res.json())?.album);
+	return album.scopeType === 'channel' && album.scopeId ? album.scopeId : null;
 }
 
 export async function createMediaAlbum(
@@ -145,7 +160,7 @@ export async function createMediaAlbum(
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to create media album');
+		throw new MediaAlbumApiError(error.error || 'Failed to create media album', { status: res.status });
 	}
 	try {
 		const data = await res.json();
@@ -175,7 +190,7 @@ export async function listMediaAlbumItems(
 		const data = await res.json();
 		return {
 			album: normalizeAlbum(data.album),
-			items: Array.isArray(data.items) ? data.items.map(normalizeAlbumItem) : []
+			items: data.items.map(normalizeAlbumItem)
 		};
 	} catch {
 		throw new Error('Invalid response from server while listing media album items');
@@ -263,6 +278,23 @@ export async function setMediaAlbumItemSpoiler(token: string, albumId: number, i
 	return normalizeAlbumItem((await res.json()).item);
 }
 
+/** Another name and caption for an entry of one's own. An empty caption takes it away. */
+export async function setMediaAlbumItemWords(token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }): Promise<MediaAlbumItem> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}/words`, {
+		method: 'PUT',
+		headers: {
+			Authorization: `Bearer ${token}`,
+			'Content-Type': 'application/json'
+		},
+		body: JSON.stringify({ attachmentName: words.name, caption: words.caption })
+	});
+	if (!res.ok) {
+		const error = (await safeJsonParse(res)) as Record<string, any>;
+		throw new MediaAlbumApiError(error.error || 'Failed to change the title and caption', { status: res.status });
+	}
+	return normalizeAlbumItem((await res.json()).item);
+}
+
 export async function reorderMediaAlbumItems(token: string, albumId: number, itemIds: number[]): Promise<MediaAlbumItem[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/reorder`, {
 		method: 'PUT',
@@ -302,6 +334,6 @@ export async function deleteMediaAlbumItem(token: string, albumId: number, itemI
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to delete media album item');
+		throw new MediaAlbumApiError(error.error || 'Failed to delete media album item', { status: res.status });
 	}
 }

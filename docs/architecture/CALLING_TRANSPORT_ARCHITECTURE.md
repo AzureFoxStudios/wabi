@@ -325,28 +325,34 @@ the account's other devices only. A group call refused as `busy` does not.
 One bar of signal is about 50 kbit/s from a phone, 100 to it and 0.6 seconds there
 and back. A voice between two browsers takes up to 64 kbit/s, in the desktop and
 Android app up to 96, and the words around its 50 packets a second take some 25
-more. The browsers do not make it smaller by themselves. So `optimizeSender`
-(`callingWebrtcHelpers.ts`) sets `adaptivePtime` on it: while the line is weak the
-voice goes out smaller and in longer pieces, and 10 to 20 seconds after the line
-got better all of it is back.
+more. Left alone, the browsers do not make it smaller. So `optimizeSender`
+(`callingWebrtcHelpers.ts`) sets `adaptivePtime` on it, also on the sound of a
+shared screen. Then Chromium lets the voice follow what the line carries: on one
+bar it goes down to 6 to 13 kbit/s for half a minute, which sounds like an old
+telephone, and when that is not enough its packets get longer. 10 to 20 seconds
+after the line got better all of it is back.
 
 Voices only, one person on that line, the other on a good one, as they heard each
-other (`direct-line-browser-smoke.mjs`, Chromium 151):
+other, first the one on that line (`direct-line-browser-smoke.mjs`, Chromium 151,
+the middle of two runs without and three with it; the way itself takes 0.3 s):
 
 | | without | with it |
 |---|---|---|
-| How late, in the middle | 0.9 and 3.0 s | 0.3 and 0.8 s, later 0.1 and 0.3 s |
-| Tones of 35 to 41 that never came | 10 and 8 | 3 and 0 |
-| When the line is good again | still 1.2 and 2.8 s late | on time |
+| Half a minute after the line got weak | 0.7 and 3.7 s late | 0.7 and 0.8 s late |
+| When the line is good again | still 0.5 and 3.2 s late | 0.3 and 0.3 s late |
+
+In that half minute the one on the good line hears words 2.5 to 3 seconds late with
+it, too: they pile up before the voice gets smaller, and the browser that plays
+them keeps the longer reserve for a while.
 
 What this does not do:
 
-- Firefox knows no `adaptivePtime` and passes over `maxBitrate` for a voice
-  ([1573726](https://bugzilla.mozilla.org/show_bug.cgi?id=1573726)). There the
-  voice stays as it is. Chrome, Edge, the desktop app on Windows and the Android
-  app have it. For Safari nobody has tried.
+- Whoever speaks decides: it is their browser that makes the voice smaller. Firefox
+  153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime` (asked in
+  the test box). Chrome, Edge, the desktop app on Windows and the Android app have it.
 - A camera on that line takes the room of the voice. The browser makes the picture
-  smaller, but never gives it up.
+  smaller, but never gives it up: with both cameras on, voices came 3 to 4 seconds
+  late and with holes for as long as the line was weak.
 
 ## Leaving pictures out (2026-12-30)
 
@@ -542,8 +548,12 @@ and then, then there is none, and it comes back by itself.
 | `callLine.ts` | How much is on its way to the server, for all calls of a connection |
 | `pictureBrake.ts` | The sizes of a picture, and how much room it gets |
 | `pictureSender.ts`, `pictureClock.ts` | Take the pictures of a camera or screen and encode them |
+| `pictureArrival.ts` | Notices at the sender that nothing comes through at the other end any more |
 | `pictureReceiver.ts` | Puts the pictures of somebody else in order and paints them |
 | `pictureViewer.ts` | Notices that the pictures of the others are too much for this line |
+| `pieceDelay.ts` | How much later than usual the pictures and words of the others come |
+| `pictureWish.ts` | Asks the Authority to leave some out for this connection |
+| `thinVoice.ts` | Notices that the voices are too much for this line (next section) |
 | `wabidbVideoLane.ts` | One lane for each call; puts all of this together |
 | `pictureWire.ts` | The messages |
 
@@ -551,38 +561,72 @@ and then, then there is none, and it comes back by itself.
 marks go along between the pieces of a picture (`wabidb-ping` with a number, the
 Authority answers `wabidb-pong` with the same one). An answered mark says that
 everything before it has arrived, and one that comes later than on a quiet moment
-says how long a word waits now. Above 120 ms fewer bytes may be under way. An
-Authority that never answers leaves only the queue of the browser to look at.
+says how long a word waits now. Above 120 ms no piece goes out. When the answers
+stay that late, three moments one after the other,
+fewer bytes may be under way from then on. A lost packet holds everything up for one
+trip, and then it comes in one go: that is one moment, and it changes nothing. A
+line that is late now and then without any picture on it may be a little later
+than that. An Authority that never answers leaves only the queue of the browser
+to look at.
 
 **The line of whoever watches.** Every piece carries the clock of its sender
 (`at`). When the pieces take longer than the quickest one did, and the Authority
-answers late as well, it is this person's own line. Their app then says 0 (`room`), until
-what is under way has come through. How fast it came says what the line carries;
-the voices keep their part of that, and `room` says what is left for pictures, in
-bytes a second. When the smallest picture has no room either, there is none for 30
-seconds, then one more try, then none for twice as long, two minutes at most.
+answers late as well, it is this person's own line. Their app then says 0 (`room`),
+until what is under way has come through. How fast it came says what the line
+carries; the voices keep their part of that, and `room` says what is left for
+pictures, in bytes a second. When the smallest picture has no room either, there
+is none for 30 seconds, then one more try, then none for twice as long, two
+minutes at most.
+
+**From one moment to the next.** On a line that has just got weak those words come
+as late as everything else, and all that goes out until then stands in line in
+front of the voice. So in a call of two the app of whoever watches says about six
+times a second which piece has come (`got`). When that is 0.4 seconds late no more
+pieces go out until it comes. Pictures also begin slowly, with 12 kB a second and
+twice that every half a second. In a room neither end can do that: there it takes
+some seconds until the voices are on time again.
 
 In a call of two the picture gives way as far as it takes. In a voice room or
-group everybody gets the same picture, so there it stops at a floor: a camera of
-320x180 with 6 pictures a second, a shared screen with 4 in full size, because
-text has to stay readable for the others. Below that floor the voices of the
-weak one still come late; `wabidb-pictures` (an Authority that can leave pictures
-out for one connection) is there for that, and no page uses it yet.
+group everybody gets the same pictures. There the Authority leaves out what one
+line has no room for ("Leaving pictures out" above), the cameras first, then the
+screens. For the others a camera stays at 480x270 with 20 pictures a second at
+least, and a screen at 8 in full size. The app of the weak one says why there are
+no pictures, with a button to try it all the same (`WeakLineNote.svelte`). By
+itself it tries again after half a minute, and after each try that was too much
+it waits twice as long, 8 minutes at most, because each such try holds up the
+voices for some seconds. The screens come first, the cameras 20 seconds later.
+While the line has no room for the usual voices either (next section) there are no
+pictures at all, unless the person asks for them.
+
+An older Authority never answers `wabidb-pictures`. There the pictures get smaller
+for everybody, down to a floor: a camera of 320x180 with 6 pictures a second, a
+screen with 4 in full size, because text has to stay readable for the others.
+Below that floor the voices of the weak one still come late.
+
+**The sound of a shared screen** is as much as a voice and counts as a part of the
+picture: it stops while there is no room for it beside the smallest picture, and
+for somebody who does without pictures the Authority leaves it out as well.
 
 **Words in `wabidb-media`** that the Authority passes on as they are. An older app
 passes over them; one from late December 2026 reads the last two as "switched off":
 
 | Word | |
 |---|---|
+| `at` on a piece of a picture or voice | When it was sent, by the clock of its sender. Not on the first two of a voice, which the Authority keeps |
 | `ended: true`, no `source`, `ask: 'full'` | I have nothing to build on, send a full picture. `of` names one |
 | the same with `room` | So many bytes a second may your pictures take on my line, 0 is none for now |
+| the same with `room` and `without: [...]` | I do not get these at all, the Authority leaves them out: `room` is for the rest |
+| the same with `got` | Your pieces up to this `at` have come. Only in a call of two |
+| the same with `shows: [...]` | These pictures of mine are on. For somebody with a thin voice, who may never have seen one |
+| the same with `voice: 'thin'` or `'full'` | There is room for thin voices only on my line, or for usual ones again |
 | `weak: 'small'` or `'still'` on a picture | Why it is not what it should be |
 | `again: true` on a picture | Nothing new in it, only for somebody who has none yet |
 | `ended: true` with `source` and `goesOn` | It goes on in another shape: a phone was turned |
 | `ended: true` with `source` and `why: 'line'` | No room for it for now |
 
 A full picture goes out when somebody asks, and for apps that cannot ask every 3
-seconds (camera), 8 (screen) or 30 (a screen on which nothing moves).
+seconds (camera), 8 (screen) or 30 (a screen on which nothing moves). On a weak
+line that takes longer, ten times as long as one full picture needs there.
 
 **Behind another tab** a page gets no animation frames and its timers come once a
 second. A worker gives the beat instead.
@@ -590,9 +634,71 @@ second. A worker gives the beat instead.
 What people see is in `wabidbPictureTrouble`: small, still, off, or nothing comes
 although the camera is on. Every tile of a call shows it in a few words.
 
-Checks in real browser pages: `picture-holds-browser-smoke.mjs` and
+Checks: `madeUpCall.test.ts` holds whole calls over many lines in made-up time
+(`frontend/test/madeUpCall.ts`), with the real lane, line, brakes and thin voice.
+In real browser pages: `picture-holds-browser-smoke.mjs` and
 `weak-line-browser-smoke.mjs` in `frontend/scripts/`. `slow-line.mjs` gives one
 person a slow, long or dead line.
+
+## The voice on one bar of signal (2026-12-30)
+
+One bar of signal is about 50 kbit/s from a phone, 100 to it and 0.6 seconds there
+and back. The usual voice takes about 120 kbit/s in `wabidb-media`, so it does not
+fit, whatever the pictures do. There the voices are packed **thin**:
+
+| | usual | thin |
+|---|---|---|
+| Opus | the encoder's own choice, 20 ms frames | 13 kbit/s, for speech, 60 ms frames |
+| One packet | 40 ms | 120 ms |
+| With all its words on the line | about 15 kB a second | about 4 kB a second |
+| Pauses | go out like words | one packet a second |
+
+`thinVoice.ts` decides that for a whole device, because all voices on its line wait
+in the same row: its own, and those of the others.
+
+- A call begins thin when the Authority needed more than half a second to let this
+  person in.
+- Words are late when the marks of `callLine.ts` come back 250 ms later than on a
+  quiet moment. A second late for 0.6 seconds is too much, or a third of a second
+  late for two. While there are pictures on the line these get more time, because
+  they give way first; but 0.7 seconds late is too much at once.
+- Then the own voice goes out thin, and the others are asked for thin ones
+  (`voice: 'thin'`), again every two seconds while it holds, because somebody may
+  have come later. Who hears that sends thin for 8 seconds from then on.
+- As soon as words are on time one larger mark (3 kB) tries whether the line takes
+  more. When it comes back about as fast as a small one, all voices are full again.
+  When it does not, the next try comes a minute later, then two, four and eight.
+- The own words are not kept while nothing at all has come for 1.5 seconds, or while
+  they would wait that long on the way out. The call then says "No signal right now",
+  after three seconds when nothing comes and at once when nothing gets out. Whoever
+  comes back is heard with what they say then. What the others said meanwhile waits at
+  the Authority (128 packets) and comes first.
+
+No word is lost at the change. The new encoder stands ready while the old one still
+sends, and takes over at the end of one of its pieces: on the own weak line at once,
+for somebody else's line in the next pause, after two seconds at the latest. Its first
+packet says `goesOn: true`, and the listener's decoder goes on with the same player.
+The numbers start at 0 again, and `pieceMs` in that packet says how long each one is.
+The player keeps a larger reserve for thin voices.
+
+An older app passes over `voice` and `pieceMs` and begins its player anew at the
+change, which is a short gap. Its own voice stays as it is, and with the usual voice
+of one other person one bar is full.
+
+What this does not do:
+
+- With two voices to hear at the same time one bar is full. More of them come late.
+- One listener with a weak line makes the voices thin for everybody in the call. The
+  Authority would need two sizes of a voice to choose from.
+- Whoever only listens in a voice room cannot ask for thin voices: the Authority
+  passes on nothing they say. It leaves the pictures out for them all the same.
+- The Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) sends the usual voice
+  only. It plays thin ones.
+- A call from browser to browser has its own way ("The voice of a direct call on one
+  bar of signal" above).
+
+`weak-line-browser-smoke.mjs` holds a call of two on such a line, takes the signal
+away and gives it back.
 
 ## Socket replacement and group readmission (2026-09-08)
 

@@ -4,7 +4,9 @@ import type { PictureWeakness } from './pictureBrake';
 
 /** Small, one now and then or none because a line is weak, or nothing comes although the camera is on. */
 export type PictureTrouble = PictureWeakness | 'gone';
-/** Session id → videoStreamKey, `own:camera` and `own:screen` for one's own. */
+/** Session id → videoStreamKey, `own:camera` and `own:screen` for one's own. `own:voice` is 'gone' while there is no signal:
+ *  nothing gets out, and nothing comes. `own:view`: this person's own line is why there is no picture ('off'), or only the
+ *  screens ('small'). */
 export const wabidbPictureTrouble = writable<Map<string, Map<string, PictureTrouble>>>(new Map());
 
 /** Whoever carries pictures: a lane over the server, or a direct connection. */

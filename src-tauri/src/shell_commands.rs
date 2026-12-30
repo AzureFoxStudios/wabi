@@ -83,21 +83,21 @@ fn phone_link(link: &url::Url) -> Result<url::Url, String> {
     url::Url::parse(&format!("tel:{written}")).map_err(|e| format!("invalid URL: {e}"))
 }
 
+#[cfg(not(mobile))]
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     let url = allowed_external_url(&url)?;
-    #[cfg(not(mobile))]
-    {
-        // Detached: when no browser runs yet the opener can become the browser
-        // itself, and waiting for it would freeze Wabi until it is closed.
-        open::that_detached(url.as_str()).map_err(|e| e.to_string())
-    }
-    #[cfg(mobile)]
-    {
-        let _ = url;
-        // This command was desktop-only before entrypoint consolidation.
-        Err("Opening an external URL through this command is desktop-only".into())
-    }
+    // Detached: when no browser runs yet the opener can become the browser
+    // itself, and waiting for it would freeze Wabi until it is closed.
+    open::that_detached(url.as_str()).map_err(|e| e.to_string())
+}
+
+/// On Android the phone picks the app: its browser, mail program or dialler.
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let url = allowed_external_url(&url)?;
+    crate::phone_share::visit(&app, url.as_str()).await
 }
 
 #[cfg(test)]

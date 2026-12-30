@@ -7,7 +7,7 @@ import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
 import { hasWebCodecs, type ReassembledFrame } from './pictureWire';
 
 export interface PictureReceiverHost {
-	/** How long a picture waits before it is shown: it evens out what comes in bursts. 0: not at all. */
+	/** How long a picture waits before it is shown. 0: not at all. */
 	readonly waitMs: number;
 	/** After this long without a full picture the ones that wait for it are thrown away. */
 	readonly giveUpMs: number;
@@ -155,7 +155,7 @@ export class PictureReceiver {
 		try { picture.close(); } catch { /* closed already */ }
 		// Always the canvas itself. A MediaStreamTrackGenerator that nobody writes to stays black (field reports of August 2026).
 		if (canvas && !this.stream && typeof canvas.captureStream === 'function') {
-			this.stream = canvas.captureStream(15);
+			this.stream = canvas.captureStream(30);
 			this.host.show(this.stream);
 		}
 	}

@@ -91,29 +91,32 @@ export async function slowLine(target, first = {}) {
 		const name = `${at.address}:${at.port}`, kept = doors[whose].get(name);
 		if (kept) return kept;
 		const socket = dgram.createSocket('udp4'), [through, beyond] = whose === 'mine' ? [ways.down, 'theirs'] : [ways.up, 'mine'];
-		socket.on('error', () => {});
 		socket.on('message', async (data, from) => {
 			const out = await door(beyond, from);
-			through.packet(data.length + HEADERS, () => { if (!stopped) out.send(data, at.port, at.address, () => {}); });
+			if (out) through.packet(data.length + HEADERS, () => { if (!stopped) out.send(data, at.port, at.address, () => {}); });
 		});
-		const open = new Promise((resolve) => socket.bind(0, at.address, () => resolve(socket)));
+		const open = new Promise((resolve) => {
+			socket.on('error', () => resolve(null)); // an address of another machine, as a STUN or TURN server names one
+			socket.bind(0, at.address, () => resolve(socket));
+		});
 		doors[whose].set(name, open);
 		return open;
 	}
 	return {
 		origin: `http://127.0.0.1:${between.address().port}`,
 		change(next) { Object.assign(line, next); ways.up.send(); ways.down.send(); },
-		/** The address in an ICE candidate, exchanged for its door. Only UDP goes through: '' for any other. */
+		/** The address in an ICE candidate, exchanged for its door. Only UDP on this machine goes through: '' for any other. */
 		async candidate(whose, text) {
 			const words = text.split(' ');
 			if (words[2]?.toLowerCase() !== 'udp' || !net.isIPv4(words[4])) return '';
 			const socket = await door(whose, { address: words[4], port: Number(words[5]) });
+			if (!socket) return '';
 			words[5] = socket.address().port;
 			return words.join(' ');
 		},
 		async stop() {
 			stopped = true;
-			for (const all of Object.values(doors)) for (const open of all.values()) (await open).close();
+			for (const all of Object.values(doors)) for (const open of all.values()) (await open)?.close();
 			await new Promise((resolve) => { between.close(resolve); for (const socket of sockets) socket.destroy(); });
 		}
 	};

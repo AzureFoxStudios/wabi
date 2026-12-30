@@ -31,7 +31,7 @@ export interface WabidbMediaEnvelope {
   ended?: boolean;
   /** With `ended`: only for now, the line has no room for it. */
   why?: 'line';
-  /** With `ended`: it goes on in another shape. Only older apps have to begin anew for that. */
+  /** With `ended`, or with the first piece of a voice: it goes on in another shape. Only older apps have to begin anew for that. */
   goesOn?: boolean;
   /** With `ended` and no source, which older apps pass over: words to whoever sends pictures.
    * `ask`: send a full one, there is nothing to build on; `of` names one picture (see videoStreamKey), without it all
@@ -39,15 +39,28 @@ export interface WabidbMediaEnvelope {
   ask?: 'full';
   of?: string;
   room?: number;
+  /** With `room`: the server leaves these out for me, and nobody has to do without for my sake. So it means the others, and
+   *  they get only a little smaller. */
+  without?: WabidbVideoSource[];
+  /** Whoever says this has these on. For somebody who gets no pictures and would not know. */
+  shows?: WabidbVideoSource[];
+  /** Like `room`, for the voices: the line of whoever says this is weak, so they come thin for a while (thinVoice.ts). */
+  voice?: 'thin' | 'full';
+  /** With the first piece of a voice: how many ms of it there are in each one, when they are not the usual 40. */
+  pieceMs?: number;
+  /** Your pictures have come here up to the piece with this `at`. In a call of two only: with more people nobody waits for it. */
+  got?: number;
   /** This picture is smaller, or only one now and then, because a line is weak. */
   weak?: 'small' | 'still';
   /** Nothing new: sent once more for somebody who has none yet, and at first less sharp than what the others have. */
   again?: boolean;
-  /** The sender's own clock in ms when this piece went out: so the other end sees whether pieces take longer than before. */
+  /** The sender's own clock in ms when this piece of a picture or a voice went out: so the other end sees whether they take
+   *  longer than before (pieceDelay.ts). */
   at?: number;
 }
 
 export type WabidbVideoSource = 'camera' | 'screen';
+const sourcesIn = (some: unknown[]) => (['camera', 'screen'] as const).filter(one => some.includes(one));
 
 const VIDEO_CHUNK_RAW_BYTES = 16 * 1024; // 16 KiB raw → ~21 KiB base64
 const MOST_CHUNKS = 4096;
@@ -87,9 +100,14 @@ export function parseWabidbMediaEnvelope(raw: any): WabidbMediaEnvelope | null {
     ...(raw.ask === 'full' && { ask: 'full' as const }),
     ...(typeof raw.of === 'string' && { of: raw.of }),
     ...(typeof raw.room === 'number' && raw.room >= 0 && { room: raw.room }),
+    ...(Array.isArray(raw.without) && { without: sourcesIn(raw.without) }),
+    ...(Array.isArray(raw.shows) && { shows: sourcesIn(raw.shows) }),
+    ...((raw.voice === 'thin' || raw.voice === 'full') && { voice: raw.voice as 'thin' | 'full' }),
+    ...(typeof raw.pieceMs === 'number' && raw.pieceMs >= 20 && raw.pieceMs <= 1_000 && { pieceMs: raw.pieceMs }),
     ...((raw.weak === 'small' || raw.weak === 'still') && { weak: raw.weak as 'small' | 'still' }),
     ...(raw.again === true && { again: true }),
-    ...(typeof raw.at === 'number' && { at: raw.at })
+    ...(typeof raw.at === 'number' && { at: raw.at }),
+    ...(typeof raw.got === 'number' && { got: raw.got })
   };
 }
 

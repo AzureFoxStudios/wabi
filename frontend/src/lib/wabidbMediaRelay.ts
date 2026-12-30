@@ -9,13 +9,13 @@
  * (handler never fires); strings relay fine. See the audio integrity plan.
  */
 
-import { RelayAudioCapture } from './relayAudioCapture';
+import { pieceMsOf, RelayAudioCapture, type VoiceShape } from './relayAudioCapture';
 import { NativeRelayCapture, NativeRelayPlayback, nativeVoiceEnabled } from './nativeVoice';
 // Decoder worker + its sibling wasm, resolved through the bundler so the
 // build actually ships them (see opus-assets.d.ts for the full story).
 import decoderWorkerSource from 'opus-recorder/dist/decoderWorker.min.js?raw';
 import decoderWasmUrl from 'opus-recorder/dist/decoderWorker.min.wasm?url';
-import { parseWabidbMediaEnvelope, type WabidbVideoLane } from './wabidbVideoLane';
+import { parseWabidbMediaEnvelope, type WabidbMediaEnvelope, type WabidbVideoLane } from './wabidbVideoLane';
 import { attachSessionSource, ensureCallAudioGraph, resumeCallAudioGraph } from './callAudioGraph';
 import { SPEAKING_RMS_THRESHOLD } from './callingTypes';
 
@@ -111,6 +111,9 @@ function base64ToUint8Array(base64: string): Uint8Array {
   }
   return bytes;
 }
+
+const USUAL_PIECE_MS = pieceMsOf('full');
+const CHANGE_AGAIN_MS = 10_000;
 
 /** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
 const ASK_PEER_MS = 10_000;
@@ -295,6 +298,9 @@ export class WabidbMediaRelay {
   private onIncomingMediaHandler: ((msg: any) => void) | null = null;
   private isActive = false;
   private captureEnabled = true;
+  private voiceShape: VoiceShape = 'full';
+  private voiceHeld = false;
+  private voiceTimer: ReturnType<typeof setTimeout> | undefined;
   private playbackTimer: number | null = null;
   private videoLane: WabidbVideoLane | null = null;
   private counters = {
@@ -316,6 +322,8 @@ export class WabidbMediaRelay {
   };
   /** Last forwarded sequence number per remote user (audio gap detection). */
   private lastSeqByUser = new Map<string, number>();
+  /** How many ms there are in each piece of a voice, when they are not the usual ones. */
+  private pieceMs = new Map<string, number>();
   private lastArrivalMs = 0;
   private avgInterArrivalMs = 0;
   private firstRecvLogged = false;
@@ -456,7 +464,6 @@ export class WabidbMediaRelay {
           this.videoLane?.handleRemoteEnvelope(msg);
           return;
         }
-        this.videoLane?.voiceCame(env.payload);
         // Screen-share audio (2026-09-04) is a SECOND opus stream from the
         // same sender. Key the whole audio path (seq accounting, jitter,
         // per-stream decoder, BOS gating) by a composite id so the two
@@ -464,7 +471,10 @@ export class WabidbMediaRelay {
         // sound is not the sharer talking.
         const isScreenAudio = env.source === 'screen';
         const streamKey = JSON.stringify([env.userId, msg.senderSocket ?? '', isScreenAudio]);
-        if (env.seq === 0) this.lastSeqByUser.delete(streamKey);
+        if (env.seq === 0) {
+          this.lastSeqByUser.delete(streamKey);
+          this.pieceMs.set(streamKey, env.pieceMs ?? USUAL_PIECE_MS);
+        }
         if (env.seq > 0) { // 0 = legacy sender without seq — gaps unmeasurable
           const last = this.lastSeqByUser.get(streamKey);
           if (last != null && env.seq > last + 1) {
@@ -472,7 +482,8 @@ export class WabidbMediaRelay {
           }
           if (last == null || env.seq > last) this.lastSeqByUser.set(streamKey, env.seq);
         }
-        this.handleIncomingMedia(streamKey, env.payload, env.userId, isScreenAudio);
+        this.handleIncomingMedia(streamKey, env, isScreenAudio);
+        this.videoLane?.voiceCame(env, String(msg.senderSocket ?? env.userId));
       };
       this.socket.on('wabidb-media', this.onIncomingMediaHandler);
       this.socket.on('disconnect', this.onSocketDisconnect);
@@ -504,6 +515,26 @@ export class WabidbMediaRelay {
       this.micCapture.stop();
     }
   }
+
+  /** On a weak line the own voice goes out thin (thinVoice.ts). It goes on without a gap; `inAPause`: when nobody speaks, if that
+   *  comes soon. The sound engine of the Linux app knows one shape. */
+  useVoice(shape: VoiceShape, inAPause = false): void {
+    if (this.nativePlayback || shape === this.voiceShape) return;
+    this.voiceShape = shape;
+    this.changeVoice(inAPause);
+  }
+
+  /** When the other shape does not come about, the voice goes on as it was and this tries again. */
+  private changeVoice(inAPause: boolean): void {
+    clearTimeout(this.voiceTimer);
+    void this.startCapture(inAPause).catch(error => {
+      this.onError?.(error instanceof Error ? error : new Error(String(error)));
+      if (this.isActive) this.voiceTimer = setTimeout(() => this.changeVoice(inAPause), CHANGE_AGAIN_MS);
+    });
+  }
+
+  /** Nothing gets out just now: what is said meanwhile is not kept. */
+  holdVoice(held: boolean): void { this.voiceHeld = held; }
 
   private hearPeer(here: unknown): void {
     this.heardEver = true;
@@ -575,23 +606,26 @@ export class WabidbMediaRelay {
     this.videoLane = lane;
   }
 
-  private async startCapture(): Promise<void> {
+  private async startCapture(inAPause = false): Promise<void> {
     const track = this.localStream?.getAudioTracks().find(t => t.readyState === 'live');
     if (!this.isActive || !this.roomReady || !this.captureEnabled || !this.audioContext || !track) {
       this.micCapture.stop();
       return;
     }
-    await this.micCapture.start(this.audioContext, track, (data, seq) => {
-      if (this.captureEnabled) this.emitAudio(data, seq);
-    });
+    const shape = this.voiceShape, pieceMs = pieceMsOf(shape);
+    await this.micCapture.start(this.audioContext, track, (data, seq, goesOn) => {
+      if (this.captureEnabled) this.emitAudio(data, seq, seq ? {} : { ...(goesOn && { goesOn }), ...(pieceMs !== USUAL_PIECE_MS && { pieceMs }) });
+    }, shape, inAPause);
   }
 
-  private emitAudio(data: Uint8Array, seq: number, source?: 'screen'): void {
-    if (!this.isActive || !this.roomReady || this.socket.connected === false || (source && this.screenAudioPaused)) return;
-    this.socket.emit('wabidb-media', {
-      sessionId: this.sessionId, userId: this.userId, kind: 'audio',
-      ...(source ? { source } : {}), seq, payload: arrayBufferToBase64(data)
-    });
+  private emitAudio(data: Uint8Array, seq: number, words: Partial<WabidbMediaEnvelope> = {}): void {
+    if (!this.isActive || !this.roomReady || this.socket.connected === false) return;
+    if (seq > 1 && (words.source ? this.screenAudioPaused : this.voiceHeld)) return; // the first two are the header: nothing can be heard without it
+    const payload = arrayBufferToBase64(data);
+    // When it was sent. Not with the header, because the server keeps that for whoever comes later.
+    const at = seq > 1 ? { at: Math.round(performance.now()) } : {};
+    this.socket.emit('wabidb-media', { sessionId: this.sessionId, userId: this.userId, kind: 'audio', ...words, ...at, seq, payload });
+    if (words.source) this.videoLane?.soundWent(payload);
     this.counters.sentEnvelopes++;
     this.counters.sentBytes += data.byteLength;
   }
@@ -614,7 +648,7 @@ export class WabidbMediaRelay {
       this.screenCapture.stop();
       return;
     }
-    await this.screenCapture.start(this.audioContext, track, (data, seq) => this.emitAudio(data, seq, 'screen'));
+    await this.screenCapture.start(this.audioContext, track, (data, seq) => this.emitAudio(data, seq, { source: 'screen' }));
   }
 
   /** The sound of a shared screen is as much as a voice: it waits while the line has no room for the screen itself. */
@@ -627,7 +661,7 @@ export class WabidbMediaRelay {
     this.screenCapture.stop();
   }
 
-  private handleIncomingMedia(key: string, payload: string, userId: string, screen: boolean): void {
+  private handleIncomingMedia(key: string, { payload, userId, goesOn }: WabidbMediaEnvelope, screen: boolean): void {
     if (!this.isActive) return;
     if (this.nativePlayback) {
       this.nativePlayback.push(key, payload, userId, screen);
@@ -637,12 +671,18 @@ export class WabidbMediaRelay {
       const pages = base64ToUint8Array(payload);
       let state = this.userDecoders.get(key);
       if (oggHasBosPage(pages)) {
+        const playback = this.userPlaybackChains.get(key)?.worklet.port;
         // Every encoder restart creates a new stream. Ignore late messages
         // from the retired worker and discard PCM from the previous stream.
-        state?.worker.terminate();
-        this.renderedMicSamples.delete(key);
-        this.userPlaybackChains.get(key)?.worklet.port.postMessage({ type: 'reset' });
-        state = this.initializeUserDecoder(key, userId, screen);
+        // The same voice in another shape goes on: this decoder begins anew with
+        // such a page by itself, and what is still to be heard is heard.
+        if (!state || !goesOn) {
+          state?.worker.terminate();
+          this.renderedMicSamples.delete(key);
+          playback?.postMessage({ type: 'reset' });
+          state = this.initializeUserDecoder(key, userId, screen);
+        }
+        playback?.postMessage({ type: 'pieces', ms: this.pieceMs.get(key) });
       }
       if (!state) { this.counters.droppedHeaderless++; return; }
       state.worker.postMessage({ command: 'decode', pages });
@@ -812,6 +852,8 @@ export class WabidbMediaRelay {
         }
         chain = { worklet, panner, gain, position: { x: 0, y: 0, z: 2 } };
         this.userPlaybackChains.set(fromUserId, chain);
+        const pieceMs = this.pieceMs.get(fromUserId);
+        if (pieceMs !== USUAL_PIECE_MS) worklet.port.postMessage({ type: 'pieces', ms: pieceMs });
         // Seat set before this user first spoke — apply it immediately.
         const pending = !decoder.screen ? this.pendingPositions.get(decoder.userId) : undefined;
         if (pending) {
@@ -871,6 +913,7 @@ export class WabidbMediaRelay {
   stop(): void {
     this.isActive = false;
     clearInterval(this.askTimer);
+    clearTimeout(this.voiceTimer);
     for (const user of this.readyUsers) this.markAudioUnavailable(user);
     this.renderedMicSamples.clear();
     this.playbackHealth.clear();
@@ -912,6 +955,7 @@ export class WabidbMediaRelay {
     }
     this.userDecoders.clear();
     this.lastSeqByUser.clear();
+    this.pieceMs.clear();
     if (this.videoLane) {
       // The host owns the shared video lane, not an individual relay.
       this.videoLane = null;

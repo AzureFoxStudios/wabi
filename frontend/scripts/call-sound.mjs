@@ -61,6 +61,7 @@ export async function hearTones({ every, long, pitches, ms }) {
 		ear.connect(at.destination); // silent, and it runs only when it goes somewhere
 		return () => { for (const node of from) node.disconnect(ear); ear.disconnect(); ear.port.onmessage = null; };
 	};
+	// Straight between two people a voice plays in an <audio>, through the server it comes out of the graph.
 	const voices = [...document.querySelectorAll('.remote-audio-sink audio')].filter((audio) => !audio.muted && !audio.paused && audio.srcObject?.getAudioTracks().length);
 	const graph = voices.length ? null : (await import('/src/lib/callAudioGraph.ts')).ensureCallAudioGraph();
 	const stop = voices.length ? await attach(context, ...voices.map((audio) => context.createMediaStreamSource(audio.srcObject))) : await attach(graph.ctx, graph.master);
@@ -69,12 +70,14 @@ export async function hearTones({ every, long, pitches, ms }) {
 	void context.close();
 	if (!pieces.length) return { heard: 0 };
 
-	// The clock of the sound against the clock of the page: the piece that was handed over fastest says it best.
-	const RATE = 8000, HOP = 80, WINDOW = 200;
-	const ahead = Math.max(...pieces.map(({ until, came }) => until - came / 1000));
-	const sound = new Float32Array(pieces.length * 400);
-	pieces.forEach((piece, i) => sound.set(piece.sound, i * 400));
-	const began = (pieces.at(-1).until - ahead) * 1000 - sound.length / RATE * 1000;
+	// The clock of the sound against the clock of the page: the piece that was handed over fastest says it best. Asked for every
+	// piece anew, half a second around it: on a busy machine the sound stops for a moment, and all that comes later is later.
+	const RATE = 8000, HOP = 80, WINDOW = 200, PIECE = 400;
+	const sound = new Float32Array(pieces.length * PIECE);
+	pieces.forEach((piece, i) => sound.set(piece.sound, i * PIECE));
+	const ahead = pieces.map((piece) => Math.max(...pieces.filter(({ came }) => Math.abs(came - piece.came) <= 500).map(({ until, came }) => until - came / 1000)));
+	const timeOf = (sample) => { const i = Math.min(pieces.length - 1, Math.floor(sample / PIECE)); return (pieces[i].until - ((i + 1) * PIECE - sample) / RATE - ahead[i]) * 1000; };
+	const began = timeOf(0);
 	const turns = Array.from({ length: pitches }, (_, pitch) => 2 * Math.cos(2 * Math.PI * (500 + 45 * pitch) / RATE));
 	const frames = [];
 	for (let from = 0; from + WINDOW <= sound.length; from += HOP) {
@@ -87,20 +90,20 @@ export async function hearTones({ every, long, pitches, ms }) {
 			const power = one * one + two * two - turns[pitch] * one * two;
 			if (power > most) [best, most] = [pitch, power];
 		}
-		frames.push({ at: began + (from + WINDOW / 2) / RATE * 1000, pitch: most * 2 / WINDOW > 0.4 * energy ? best : -1 });
+		frames.push({ from, at: timeOf(from + WINDOW / 2), pitch: most * 2 / WINDOW > 0.4 * energy ? best : -1 });
 	}
 	const all = [], ofPitch = Map.groupBy(frames.filter(({ pitch }) => pitch >= 0), ({ pitch }) => pitch);
 	// On a busy machine the sound cards that a browser makes up for itself do not keep time: a tone can seem to come early.
 	const around = pitches * every, EARLY = 1000;
 	for (let number = Math.floor((began - around) / every); number * every < frames.at(-1).at; number++) {
 		const at = number * every, seen = (ofPitch.get(number * 19 % pitches) ?? []).filter((frame) => frame.at >= at - EARLY && frame.at < at + around - EARLY);
-		if (seen.length * HOP / RATE * 1000 >= long * 0.4) all.push({ number, late: Math.round(seen[0].at - at), ends: seen.at(-1).at });
+		if (seen.length * HOP / RATE * 1000 >= long * 0.4) all.push({ number, late: Math.round(seen[0].at - at) });
 	}
 	const late = all.map((one) => one.late).sort((a, b) => a - b), part = (share) => late[Math.min(late.length - 1, Math.floor(late.length * share))] ?? null;
-	const loud = [began, ...frames.filter(({ pitch }) => pitch >= 0).map(({ at }) => at), frames.at(-1).at];
+	const loud = [0, ...frames.filter(({ pitch }) => pitch >= 0).map(({ from }) => from), frames.at(-1).from]; // by the clock of the sound: a pause of the machine is none of the voice
 	return {
 		heard: all.length, middle: part(0.5), worst5: part(0.95), worst: part(1),
 		missing: all.length ? Math.round(100 * (1 - all.length / (all.at(-1).number - all[0].number + 1))) : 100,
-		silence: Math.round(Math.max(...loud.slice(1).map((at, i) => at - loud[i])))
+		silence: Math.round(Math.max(...loud.slice(1).map((from, i) => from - loud[i])) / RATE * 1000)
 	};
 }

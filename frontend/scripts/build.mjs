@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -67,9 +67,19 @@ if (env.STATIC_BUILD) {
 	const visitMarker = '/*__WABI_VISIT_FILES__*/null';
 	const visitPath = join(output, 'wabi-first-visit.json');
 	const visit = JSON.parse(await readFile(visitPath, 'utf8'));
-	visit.door = visit.door.filter((file) => !page.includes(file)); // the page names these itself
+	const named = files.filter((file) => page.includes(file)); // the page asks for these itself
+	const bytes = async (list) => (await Promise.all(list.map((file) => stat(join(output, file))))).reduce((sum, { size }) => sum + size, 0);
+	for (const part of ['door', 'join']) visit[part] = visit[part].filter((file) => !named.includes(file));
+	// For the lines that show how much is still missing.
+	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), app: await bytes(visit.app) };
+	for (const words of Object.values(visit.languages)) words.size = await bytes(words.app);
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
-	await writeFile(pagePath, page.replace(visitMarker, () => JSON.stringify(visit)));
+	// The start screen shows before the app's stylesheets are here (the script in src/app.html).
+	const sheet = /<link href="(\/_app\/immutable\/[^"]+\.css)" rel="stylesheet">/g;
+	if (!sheet.test(page)) throw new Error('[build] index.html names its stylesheets in another way now: they would keep the start screen empty');
+	await writeFile(pagePath, page
+		.replace(sheet, '<link href="$1" rel="preload" as="style"><link href="$1" rel="stylesheet" media="print" data-wabi-look>')
+		.replace(visitMarker, () => JSON.stringify(visit)));
 	await rm(visitPath);
 
 	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.

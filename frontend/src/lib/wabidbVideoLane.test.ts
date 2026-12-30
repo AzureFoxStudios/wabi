@@ -1,5 +1,6 @@
-import { describe, expect, test, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test, beforeAll, afterAll, beforeEach } from 'bun:test';
 import { get } from 'svelte/store';
+import { STEPS } from './pictureBrake';
 import {
 	WabidbVideoLane,
 	splitFrameIntoChunks,
@@ -269,10 +270,10 @@ describe('wabidb video lane receiver display path', () => {
 		expect(stream?.__fromCanvas).toBe(true);
 		expect(stream.getTracks().length).toBeGreaterThan(0);
 
-		// The decode canvas received the frame and was captured at lane fps.
+		// The decode canvas received the frame. A shared screen and a camera may both have 24 a second, and none may be passed over.
 		const canvas = createdCanvases.at(-1)!;
 		expect(canvas.drawCount).toBeGreaterThan(0);
-		expect(canvas.capturedFps).toBe(15);
+		expect(canvas.capturedFps).toBeGreaterThan(24);
 
 		lane.stopAll();
 		setWabidbRemoteVideoStream('user-3:screen', null);
@@ -326,6 +327,70 @@ describe('wabidb video lane receiver display path', () => {
 		lane.stopAll();
 	});
 
+	test('voices go out thin for whoever asked, and this end asks for thin ones when its own line is weak', async () => {
+		const told: any[] = [], sent: any[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
+		let silent = 0;
+		const laneFor = (shared: boolean) => {
+			const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, voices: voices as any,
+				socket: { id: 'sock-self', emit: (_event: string, { voice }: any) => { if (voice) sent.push(voice); } },
+				onVoice: (shape, inAPause) => told.push(inAPause ? `${shape} in a pause` : shape), onVoiceStuck: (stuck) => told.push({ stuck }) });
+			Object.assign((lane as any).line, { silent: () => silent, heard: () => { silent = 0; } });
+			return lane;
+		};
+		const lane = laneFor(false), begun = performance.now();
+		const look = (seconds: number) => { told.length = sent.length = 0; (lane as any).lookAtVoices(begun + seconds * 1000); return { told: [...told], sent: [...sent] }; };
+		const say = (voice: string) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '3', kind: 'video', seq: 0, payload: '', ended: true, voice, senderSocket: 'peer' });
+		expect(look(0)).toEqual({ told: [], sent: [] });
+		say('thin');
+		expect(look(1).told).toEqual(['thin in a pause']); // it is somebody else's line
+		expect(look(7).told).toEqual([]);
+		expect(look(9).told).toEqual(['full']); // nothing was said for eight seconds: they may be gone
+		say('thin'); look(1); say('full');
+		expect(look(2).told).toEqual(['full']);
+
+		voices.thin = true;
+		expect(look(10)).toEqual({ told: ['thin'], sent: ['thin'] });
+		expect(look(11).sent).toEqual([]);
+		expect(look(12).sent).toEqual(['thin']);
+		voices.stuck = true;
+		silent = 2_000;
+		expect(look(15)).toEqual({ told: [{ stuck: true }], sent: [] });
+		const trouble = () => get(wabidbPictureTrouble).get('channel:c1')?.get('own:voice');
+		expect(trouble()).toBeUndefined();
+		silent = 4_000;
+		look(17);
+		expect(trouble()).toBe('gone');
+		Object.assign(voices, { thin: false, stuck: false });
+		expect(look(18)).toEqual({ told: ['full', { stuck: false }], sent: ['full'] });
+		expect(look(20)).toEqual({ told: [], sent: [] });
+		for (const anything of [() => lane.voiceCame({ payload: '', userId: '3', source: undefined }), () => say('full')]) {
+			silent = 4_000;
+			look(21);
+			expect(trouble()).toBe('gone');
+			anything(); // whatever comes in: the line is alive
+			look(22);
+			expect(trouble()).toBeUndefined();
+		}
+		silent = 4_000;
+		look(23);
+		lane.stopAll();
+		expect(trouble()).toBeUndefined();
+	});
+
+	test('the sound of the own screen goes on while there is room for it and a picture, and nobody else loses it for one weak line', async () => {
+		const lane = (shared: boolean) => {
+			const told: boolean[] = [];
+			const one = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, socket: { id: 'sock-self', emit() {} }, onScreenSound: (paused) => told.push(paused) });
+			return { one, told, look(own: number, theirs: number | null) { Object.assign((one as any).room, { value: own }); (one as any).limit = theirs; (one as any).lookAtSound(); return told.at(-1); } };
+		};
+		const two = lane(false), room = lane(true), sound = 'x'.repeat(620);
+		expect(two.look(10_000, null)).toBeUndefined(); // there is none yet
+		for (const { one } of [two, room]) one.soundWent(sound);
+		expect([two.look(60_000, null), two.look(10_000, null), two.look(60_000, null), two.look(60_000, 10_000)]).toEqual([undefined, true, false, true]);
+		expect([room.look(60_000, 10_000), room.look(10_000, null)]).toEqual([undefined, true]);
+		for (const { one } of [two, room]) one.stopAll();
+	});
+
 	test('stopAll tears the exposed stream back out of the store', async () => {
 		const lane = makeLane();
 		const envelopes = screenEnvelopeFrom('4', 0, new Uint8Array([7, 8, 9]));
@@ -334,6 +399,189 @@ describe('wabidb video lane receiver display path', () => {
 		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(true);
 		lane.stopAll();
 		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(false);
+	});
+});
+
+/** A call, seen from the one connection of user 2, whose server leaves pictures out for whoever asks. Its clock is this one. */
+describe('a weak line in a call', () => {
+	let clock = 0;
+	const lanes: WabidbVideoLane[] = [];
+	const time = () => spyOn(performance, 'now').mockImplementation(() => clock);
+	afterEach(() => { for (const lane of lanes.splice(0)) lane.stopAll(); (performance.now as any).mockRestore?.(); });
+
+	function inTheRoom({ olderServer = false, shared = true, begun = true } = {}) {
+		clock = 10_000;
+		time();
+		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
+		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, voices: voices as any, jitterBufferTargetMs: 0, socket: {
+			id: 'sock-self',
+			emit: (_event: string, words: any) => said.push(words),
+			timeout: () => ({ emit: (_event: string, { leaveOut }: any, answer: any) => {
+				asked.push(leaveOut.join());
+				answer(olderServer ? new Error('operation has timed out') : null, { ok: true, leaveOut });
+			} })
+		} });
+		lanes.push(lane);
+		if (begun) lane.begin();
+		return {
+			lane, voices, said, asked,
+			comes(user: string, source: 'camera' | 'screen', at = clock) {
+				const [piece] = splitFrameIntoChunks('channel:c1', user, 0, new Uint8Array([1, 2]), { codec: 'vp8', width: 640, height: 360, keyFrame: true, source });
+				lane.handleRemoteEnvelope({ ...piece, at, senderSocket: `sock-${user}` });
+			},
+			hears: (user: string, words: object) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: user, kind: 'video', seq: 0, payload: '', ended: true, ...words, senderSocket: `sock-${user}` }),
+			during(seconds: number) { for (const end = clock + seconds * 1000; clock < end; clock += 200) (lane as any).goOn(); },
+			word: (key: string) => get(wabidbPictureTrouble).get('channel:c1')?.get(key),
+			step: (source: 'camera' | 'screen') => (lane as any).senders.get(source).step
+		};
+	}
+
+	test('with room for thin voices only, the pictures are left out for that person alone, until they ask for them', () => {
+		const { lane, voices, said, asked, comes, during, word } = inTheRoom();
+		comes('3', 'camera'); comes('4', 'camera'); comes('4', 'screen');
+		during(1);
+		expect([asked.at(-1), word('own:view'), word('user-3:camera')]).toEqual(['', undefined, undefined]);
+		voices.thin = true;
+		during(2);
+		expect(asked.at(-1)).toBe('camera,screen,screen-sound');
+		expect(['own:view', 'user-3:camera', 'user-4:screen'].map(word)).toEqual(['off', 'still', 'still']);
+		for (let i = 0; i < 6; i++) { comes('3', 'camera'); during(1); } // these were still under way; an old face says nothing any more, an old text still does
+		expect(['own:view', 'user-3:camera', 'user-4:screen'].map(word)).toEqual(['off', 'off', 'still']);
+		expect(said.some(({ room }) => room === 0)).toBe(false);
+
+		said.length = 0;
+		lane.showAgain();
+		expect([asked.at(-1), said.some(({ ask }) => ask === 'full'), word('own:view')]).toEqual(['screen-sound', true, undefined]);
+		comes('3', 'camera');
+		expect(word('user-3:camera')).toBe(undefined);
+	});
+
+	test('whoever has no room from the beginning hears which pictures there are, and nobody hears it all the time', async () => {
+		const viewer = inTheRoom();
+		viewer.voices.thin = true;
+		viewer.during(1);
+		expect(viewer.word('own:view')).toBe(undefined); // nothing is on
+		viewer.hears('3', { shows: ['camera'] });
+		viewer.during(2);
+		expect([viewer.word('user-3:camera'), viewer.word('own:view')]).toEqual(['off', 'off']);
+		viewer.hears('3', { source: 'camera' }); // switched off
+		viewer.during(1);
+		expect([viewer.word('user-3:camera'), viewer.word('own:view')]).toEqual([undefined, undefined]);
+
+		const { lane, said, hears, during } = inTheRoom(), shows = () => said.filter((one) => one.shows).map((one) => one.shows);
+		hears('5', { voice: 'thin' });
+		expect(shows()).toEqual([]);
+		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);
+		for (let i = 0; i < 4; i++) { hears('5', { voice: 'thin' }); during(2); }
+		expect(shows()).toEqual([['camera']]);
+		during(4);
+		hears('5', { voice: 'thin' });
+		expect(shows()).toHaveLength(2);
+	});
+
+	test('for a weak line in the room a screen gets smaller for everybody, but stays readable, and hardly smaller when the server helps', async () => {
+		const { lane, hears, during, step } = inTheRoom();
+		await lane.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		during(60);
+		expect(step('screen').fps).toBe(12);
+		hears('5', { room: 2_000 }); // an older app
+		during(1);
+		expect([step('screen').fps, step('screen').width]).toEqual([4, 1280]);
+		hears('5', { room: 2_000, without: ['camera'] });
+		during(1);
+		expect(step('screen').fps).toBe(8);
+		hears('5', { room: 2_000, without: ['screen'] }); // they do not get it at all
+		during(1);
+		expect(step('screen').fps).toBe(12);
+	});
+
+	test('with two in the call this end says at once which pieces have come, also when two came the wrong way round', () => {
+		const { said, comes, during, hears } = inTheRoom({ shared: false }), got = () => said.filter((one) => one.got).map((one) => one.got);
+		comes('3', 'camera', 500);
+		expect(got()).toEqual([500]);
+		clock += 20;
+		comes('3', 'camera', 540); comes('3', 'camera', 520);
+		during(1);
+		expect(got()).toEqual([500, 540]);
+		hears('3', { ask: 'full' }); // their page was loaded again, and its clock begins anew
+		clock += 200;
+		comes('3', 'camera', 40);
+		expect(got()).toEqual([500, 540, 40]);
+
+		const room = inTheRoom();
+		room.comes('3', 'camera');
+		room.during(1);
+		expect(room.said.some((one) => one.got)).toBe(false);
+	});
+
+	test('with two in the call no piece goes out while word of the last ones is overdue, and what waited too long is not sent', async () => {
+		const { lane, said, hears, during } = inTheRoom({ shared: false }), sent = () => said.filter((one) => one.payload);
+		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);
+		const encoder = FakeVideoEncoder.instances.at(-1)!;
+		const picture = (type = 'key') => encoder.output({ byteLength: 1, type, copyTo(bytes: Uint8Array) { bytes[0] = 1; } });
+		picture(); during(3); picture();
+		expect(sent()).toHaveLength(2); // an app that says nothing about it holds nothing up
+
+		lane.voiceCame({ payload: '', userId: '3', source: undefined, at: 1 }, 'sock-3');
+		picture(); clock += 100; hears('3', { got: sent().at(-1).at });
+		picture(); during(0.4); picture();
+		expect(sent()).toHaveLength(5);
+		during(0.4); picture();
+		expect(sent()).toHaveLength(5);
+		hears('3', { got: sent().at(-1).at }); during(0.2);
+		expect(sent()).toHaveLength(6);
+
+		during(0.8); picture(); during(1.6);
+		hears('3', { got: sent().at(-1).at }); during(0.4);
+		expect(sent()).toHaveLength(6);
+		picture('delta');
+		expect(sent()).toHaveLength(6); // it builds on one that nobody has
+		picture();
+		expect(sent()).toHaveLength(7);
+	});
+
+	test('whoever comes into a room with a line that is known to be weak asks for none of the pictures, before anybody knows whether the server can', () => {
+		const { voices, asked, lane } = inTheRoom({ begun: false });
+		voices.thin = true;
+		lane.begin();
+		expect(asked[0]).toBe('camera,screen,screen-sound');
+	});
+
+	test('the weak line of somebody else makes a picture small, but only the own line takes it away', async () => {
+		const { lane, hears, during, step } = inTheRoom({ shared: false });
+		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);
+		during(10);
+		hears('3', { room: 300 });
+		during(1);
+		expect(step('camera')).toBe(STEPS.camera[STEPS.camera.length - 1]);
+	});
+
+	test('after a stop the pictures begin slowly again, because nobody knows what the line takes now', async () => {
+		const { lane, said, hears, during } = inTheRoom({ shared: false });
+		await lane.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		const encoder = FakeVideoEncoder.instances.at(-1)!;
+		/** How much of a large picture goes out in a second. */
+		const second = () => {
+			said.length = 0;
+			encoder.output({ byteLength: 150_000, type: 'key', copyTo() {} });
+			during(1);
+			return said.reduce((sum, { payload }) => sum + (payload?.length ?? 0), 0);
+		};
+		during(10);
+		const quick = second();
+		hears('3', { room: 0 });
+		during(2);
+		hears('3', { room: 260_000 });
+		expect(second()).toBeWithin(1, quick / 3);
+	});
+
+	test('an older server leaves nothing out, and is not asked forever', () => {
+		const { voices, asked, comes, during, word } = inTheRoom({ olderServer: true });
+		comes('3', 'camera');
+		during(1);
+		voices.thin = true;
+		during(2);
+		expect([asked.length, word('own:view')]).toEqual([3, undefined]);
 	});
 });
 

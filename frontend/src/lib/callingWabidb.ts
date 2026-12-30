@@ -22,6 +22,7 @@ import { tryRefresh } from './api/authRefresh';
 import { transportWatchdog } from './callingWatchdog';
 import { getStoredCallTransportMode } from './mediaRuntime';
 import { bindCallSessionAudio, callSessionManager } from './callSessionManager';
+import { voiceChannelMembers } from './presenceStore';
 import {
 	setSessionVolume as graphSetSessionVolume,
 	detachSession as graphDetachSession,
@@ -30,6 +31,7 @@ import {
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
 import { hasWebCodecs } from './wabidbVideoLane';
 import { joinRelayRoom } from './relayRoom';
+import { voiceRoom } from './thinVoice';
 import { selectRelayAudio } from './peerAudioPlayback';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { noteRelayCallLive } from './callingDiagnostics';
@@ -260,6 +262,11 @@ export function wabidbStopRemoteVideo(userId: string, channelId?: string): void 
 	for (const session of videoSessions.values()) {
 		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId);
 	}
+}
+
+/** The person wants to see the pictures of this call that their line has no room for. `callId` as in callSessionManager. */
+export function showPicturesAgain(callId: string): void {
+	for (const { lane } of videoSessions.values()) if (lane.viewSessionId === callId) lane.showAgain();
 }
 
 function teardownWabidbVideoLane(channelId?: string): void {
@@ -670,8 +677,12 @@ async function doConnectWabidbCall(
 		}
 		relay = wabidbMediaRelays.get(targetChannelId);
 		sessionIds.set(targetChannelId, newSessionId);
+		const asked = performance.now();
 		await joinRelayRoom(socket, newSessionId, targetChannelId, signal);
 		check();
+		// On a weak line the first words go out thin already.
+		voiceRoom.begin(performance.now(), performance.now() - asked);
+		relay.useVoice(voiceRoom.thin ? 'thin' : 'full');
 		// Read CURRENT intent after all async setup, not the mute/routing
 		// snapshot from before permissions/HTTP/room authorization completed.
 		const { shouldSendAudioToChannel } = await import('./calling_impl_core');
@@ -692,10 +703,13 @@ async function doConnectWabidbCall(
 			lane: new Lane({
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
-				shared: !isDirectCall,
-				onPaused: (source, paused) => {
-					// A line that has no room for the screen has none for its sound either: the voice needs it.
-					if (source === 'screen') relay.pauseScreenAudio(paused);
+				// A room has its people from the server, a group knows the others it has met. Whoever only listens is in no list.
+				shared: () => !isDirectCall && (get(voiceChannelMembers)[targetChannelId]?.length ?? 1 + (callSessionManager.get(audioSessionId)?.participants.length ?? 2)) > 2,
+				listens: listenOnly,
+				onVoice: (shape, inAPause) => relay.useVoice(shape, inAPause),
+				onVoiceStuck: stuck => relay.holdVoice(stuck),
+				onScreenSound: paused => relay.pauseScreenAudio(paused),
+				onPaused: (_source, paused) => {
 					if (paused && Date.now() - toldPictureOffAt > 60_000) {
 						toldPictureOffAt = Date.now();
 						toast(get(_)('calls.picture_off_own'), { tone: 'warning' });

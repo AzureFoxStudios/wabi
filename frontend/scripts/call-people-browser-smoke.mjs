@@ -21,11 +21,14 @@ try {
 		return shown.speaking === true && !shown.muted;
 	});
 
-	/** The mark stays between two words. One gap of the machine's own is allowed: it goes and comes back. */
+	/**
+	 * The mark stays between two words. When two sides switched it off for each other it came or went 18 to 33 times.
+	 * A busy machine swallows a word of the made-up voice now and then, and the mark goes and comes back: up to 4 times so far.
+	 */
 	const steady = async (one, other) => {
 		const changes = await one.markChanges(other);
 		console.log(`        the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
-		assert.ok(changes <= 2, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+		assert.ok(changes < 10, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
 	};
 
 	await step('a call of two: each sees the other, by name, and who speaks', async () => {
