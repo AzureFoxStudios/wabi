@@ -61,7 +61,7 @@ describe('slides from a document', () => {
 	});
 	test('a list that goes on on the next slide keeps its indent', () => {
 		expect(parts('- one\n\n  - two', 8)).toEqual(['- one', '  - two']);
-		expect(parts('- one\n    two', 9)).toEqual(['- one', '    two']);
+		expect(parts('- one\n    two', 7)).toEqual(['- one', '    two']);
 		expect(parts('one two', 5)).toEqual(['one', 'two']);
 	});
 	test('a heading as long as a page stands whole in the text', () => {
