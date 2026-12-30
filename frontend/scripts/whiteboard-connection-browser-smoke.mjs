@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const board = (page) => page.evaluate(async () => {
@@ -55,7 +55,6 @@ const setConnected = async (page, on) => {
 try {
 	const people = [await app.api.register('owner_fixture'), await app.api.register('member_fixture')];
 	const [ann, ben] = await Promise.all(people.map(async (person) => app.tab(await app.device({ deviceScaleFactor: 1 }), person)));
-	await skipOwnerSetup(ann);
 	for (const page of [ann, ben]) {
 		await openWorkspace(page, WORKSPACES.whiteboard);
 		await page.locator('.whiteboard-stage').waitFor();

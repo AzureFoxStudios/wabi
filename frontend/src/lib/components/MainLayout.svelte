@@ -8,7 +8,7 @@
 	import GamesHost from '$lib/games/GamesHost.svelte';
 	import OwnPageHost from '$lib/components/profile/OwnPageHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
-	import { openOwnerSetup } from '$lib/adminNavigationState';
+	import { setupWaits } from '$lib/adminNavigationState';
 	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
@@ -32,6 +32,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
+	import OwnerReminder from '$lib/components/OwnerReminder.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
 	import { accountTokenSubject } from '$lib/apiRequest';
@@ -914,53 +915,22 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const noticeInput = () => { busy = true; };
 		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
 		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
-		let awaitingOwner = false;
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
+			// Only the owner is told about the set-up. It waits in Admin, and Welcome is for the people who join them.
+			const owner = 'ownerSetupPending' in guide;
+			if (owner) setupWaits.set(guide.ownerSetupPending === true ? server : null);
 			const undisturbed = !busy && !placeWasAsked() && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
-			// Only the owner of a new server is told this: first the set-up, then Welcome.
-			if (guide.ownerSetupPending === true && undisturbed) {
-				const welcomeNext = guide.welcomePending === true || serverHubWelcome;
-				// The rank can take a while on a slow connection: keep noticing until it is here.
-				awaitingOwner = true;
-				stopAwaitingOwner = whenOwnerIsKnown(server, () => {
-					stopNoticing();
-					if (busy || placeWasAsked() || activeView !== entryView) return;
-					welcomeAfterSetup = welcomeNext;
-					openOwnerSetup('first');
-				});
-			} else if (guide.welcomePending && undisturbed && !openedByLink) {
+			if (guide.welcomePending && !owner && undisturbed && !openedByLink) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(() => { if (!awaitingOwner) stopNoticing(); });
-		return () => { stopNoticing(); stopAwaitingOwner(); forgetAskedPlace(); };
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(stopNoticing);
+		return () => { stopNoticing(); forgetAskedPlace(); };
 	});
-
-	let welcomeAfterSetup = false;
-	let stopAwaitingOwner = () => {};
-	/** The account's rank arrives with the live connection, a moment after the page. */
-	function whenOwnerIsKnown(server: string, then: () => void): () => void {
-		let done = false;
-		const stop = currentUser.subscribe((user) => {
-			if (done || user?.highestRole !== 'owner' || getServerUrl() !== server) return;
-			done = true;
-			then();
-		});
-		return () => { done = true; stop(); };
-	}
-
-	/** The owner finished or skipped the set-up that opened by itself: on to the server. */
-	function leaveFirstSetup(): void {
-		layoutStore.setCenterPanelView('chat');
-		if (!welcomeAfterSetup) return;
-		welcomeAfterSetup = false;
-		serverHubWelcome = true;
-		activeView = 'server';
-	}
 
 	onMount(() => {
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
@@ -1502,7 +1472,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 {#if $centerPanelView === 'admin'}
 	{#if AdminCenterStageCmp}
-		<svelte:component this={AdminCenterStageCmp} onFirstSetupClosed={leaveFirstSetup} />
+		<svelte:component this={AdminCenterStageCmp} />
 	{:else}
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
@@ -1854,6 +1824,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
 	<GuestClosingNotice onregister={signOutFromYou} />
+	<OwnerReminder />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
 		<button

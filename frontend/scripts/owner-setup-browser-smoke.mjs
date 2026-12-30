@@ -63,6 +63,14 @@ try {
 	const picture = async (page, name) => { if (pictures) await page.screenshot({ path: join(pictures, `${name}.png`), animations: 'disabled' }); };
 	const setLanguage = (page, code) => page.evaluate(async (code) => (await import('/src/lib/i18n/index.ts')).setAppLocale(code), code);
 	const setup = (page) => page.locator('.owner-setup');
+	const offer = (page) => page.locator('.admin-setup-waits');
+	/** After a reload: back through the line in Admin, as the owner would. */
+	const startAgain = async (page) => {
+		await waitForAppShell(page);
+		await adminOverview(page);
+		await offer(page).getByRole('button', { name: 'Start set-up' }).click({ timeout: 60_000 });
+	};
+	const adminOverview = (page) => page.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('overview'));
 	const tab = (page, id) => setup(page).locator(`[role=tab][id$="-tab-${id}"]`);
 	const panel = (page) => setup(page).locator('[role=tabpanel]:not([hidden])');
 	const rule = (page, name) => panel(page).getByRole('group', { name });
@@ -81,7 +89,18 @@ try {
 	await page.locator('.wizard button[type=submit]').click();
 	await page.locator('.join-policy-options').waitFor();
 	await page.locator('.login-submit').click();
-	await setup(page).getByRole('heading', { name: 'First-time set-up' }).waitFor({ timeout: 90_000 });
+	// It never opens by itself: the owner lands in the first room, and Admin offers it.
+	await waitForAppShell(page, { timeout: 90_000 });
+	await page.locator('.composer__input').waitFor();
+	await page.waitForTimeout(2000);
+	assert.equal(await setup(page).count(), 0, 'nothing jumps up');
+	assert.equal(await page.locator('.server-hub').count(), 0, 'Welcome is for the people who join the owner');
+	await picture(page, 'desktop-0-first-room');
+	await adminOverview(page);
+	await offer(page).getByText('the server works either way', { exact: false }).waitFor({ timeout: 60_000 });
+	await picture(page, 'desktop-0-offered-in-admin');
+	await offer(page).getByRole('button', { name: 'Start set-up' }).click();
+	await setup(page).getByRole('heading', { name: 'First-time set-up' }).waitFor();
 	await setup(page).getByRole('tab').first().waitFor();
 	assert.equal(await setup(page).getByRole('tab').count(), 8);
 	await setup(page).getByText('8 parts.', { exact: false }).waitFor();
@@ -151,11 +170,13 @@ try {
 
 	// ---- A reload in the middle, and a second device ----------------------------------------------
 	await page.reload({ waitUntil: 'networkidle' });
+	await startAgain(page);
 	await tab(page, 'admins').click({ timeout: 60_000 });
 	await rule(page, 'Who may delete channels').waitFor();
 	assert.ok(await rule(page, 'Who may delete channels').getByLabel('The owner and admins').isChecked(), 'the choices start on what holds now');
 	const second = await signedIn(owner);
 	await second.goto(address, { waitUntil: 'networkidle' });
+	await startAgain(second);
 	await tab(second, 'guests').click();
 	await rule(second, 'Guests may use their own picture and banner').getByLabel('Off').check();
 	await tab(page, 'guests').click();
@@ -265,23 +286,28 @@ try {
 	// ---- Closing works when the server cannot note it, and once it can, it stays closed --------------
 	await page.route('**/owner-setup/done', (route) => route.abort());
 	await button(page, 'Close set-up').click();
-	await page.locator('.server-hub').waitFor();
-	await page.getByText('so it may open once more', { exact: false }).waitFor();
+	await page.locator('.admin-center-stage nav').waitFor();
+	await page.getByText('so Admin may offer it once more', { exact: false }).waitFor();
+	assert.equal(await offer(page).count(), 0);
 	await page.unroute('**/owner-setup/done');
 	await page.reload({ waitUntil: 'networkidle' });
-	await setup(page).getByRole('tab').first().waitFor({ timeout: 60_000 });
+	await waitForAppShell(page);
+	await adminOverview(page);
+	await offer(page).waitFor({ timeout: 60_000 });
+	assert.equal(await setup(page).count(), 0);
 	const noted = page.waitForResponse((response) => response.url().endsWith('/owner-setup/done'));
-	await button(page, 'Skip set-up').click();
-	await page.locator('.server-hub').waitFor();
+	await offer(page).getByRole('button', { name: 'Skip set-up' }).click();
+	await offer(page).waitFor({ state: 'detached' });
 	assert.equal((await noted).status(), 200);
-	await picture(page, 'desktop-6-welcome-afterwards');
+	await picture(page, 'desktop-6-skipped');
 	// The other device finishes too, without harm.
 	await button(second, 'Close set-up').click();
 	await setup(second).waitFor({ state: 'detached' });
 	await page.reload({ waitUntil: 'networkidle' });
 	await waitForAppShell(page);
+	await adminOverview(page);
 	await page.waitForTimeout(1500);
-	assert.equal(await setup(page).count(), 0, 'it opens by itself only until it is finished or skipped');
+	assert.equal(await offer(page).count(), 0, 'offered only until it is finished or skipped');
 
 	// ---- Back to it from the Rules overview ---------------------------------------------------------
 	const rulesPage = (target) => target.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('rules'));
@@ -397,29 +423,18 @@ try {
 	await older.evaluate(async (origin) => (await import('/src/lib/serverUrl.ts')).setConfiguredServerUrl(origin, false), other.origin);
 	await downloads.locator('input[type=password]').waitFor({ state: 'detached' });
 
-	// ---- Somebody who is already typing keeps the screen, however slow the connection is --------------
-	const slow = await signedIn(elsewhere, undefined, other.origin);
-	await slow.addInitScript((origin) => sessionStorage.setItem('wabi.serverUrlSession', origin), other.origin);
-	let connect;
-	const connected = new Promise((resolve) => { connect = resolve; });
-	await slow.route('**/socket.io/**', async (route) => { await connected; await route.continue().catch(() => {}); });
-	await slow.routeWebSocket(/socket\.io/, async (socket) => { await connected; socket.connectToServer(); });
-	const reception = slow.waitForResponse((response) => response.url() === `${other.origin}/api/server-center/reception`);
-	await slow.goto(address, { waitUntil: 'domcontentloaded' });
-	assert.equal((await (await reception).json()).ownerSetupPending, true);
-	await slow.locator('.main-content').waitFor({ timeout: 60_000 });
-	await slow.waitForTimeout(500);
-	await slow.keyboard.press('Shift');
-	connect();
-	const ownerKnown = () => slow.evaluate(async () => {
-		const { currentUser } = await import('/src/lib/socket.ts');
-		return new Promise((resolve) => { let stop = () => {}; stop = currentUser.subscribe((user) => { if (user?.highestRole === 'owner') { queueMicrotask(() => stop()); resolve(true); } }); });
-	});
-	await ownerKnown();
-	await slow.waitForTimeout(1000);
-	assert.equal(await setup(slow).count(), 0, 'somebody who is doing something is not taken away from it');
-	await slow.reload({ waitUntil: 'domcontentloaded' });
-	await setup(slow).getByRole('tab').first().waitFor({ timeout: 60_000 });
+	// ---- "Plan them first": no rooms, and the plan for them comes next, as the sign-in page said --------
+	const planner = await signedIn(elsewhere, undefined, other.origin);
+	await planner.addInitScript((origin) => {
+		sessionStorage.setItem('wabi.serverUrlSession', origin);
+		if (!sessionStorage.getItem('planned-once')) { sessionStorage.setItem('planned-once', '1'); sessionStorage.setItem('wabi.planRooms', origin); }
+	}, other.origin);
+	await planner.goto(address, { waitUntil: 'domcontentloaded' });
+	await setup(planner).getByRole('tab').first().waitFor({ timeout: 60_000 });
+	await planner.reload({ waitUntil: 'domcontentloaded' });
+	await planner.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 });
+	await planner.waitForTimeout(2000);
+	assert.equal(await setup(planner).count(), 0, 'it comes once');
 	console.log('First-time set-up: every part, keyboard, languages, phone width, failures and other people passed.');
 } finally {
 	await browser?.close();

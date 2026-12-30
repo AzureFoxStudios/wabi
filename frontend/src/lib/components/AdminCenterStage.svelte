@@ -8,9 +8,11 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { tryRefresh } from '$lib/api/authRefresh';
 	import { adminSectionsFor, canManageServer, resolveAdminSection, type AdminSection } from '$lib/adminNavigation';
-	import { adminSection, openOwnerSetup, ownerSetup } from '$lib/adminNavigationState';
+	import { adminSection, openOwnerSetup, ownerSetup, setupWaits } from '$lib/adminNavigationState';
 	import { createAdminDashboardResource, emptyAdminSnapshot, AdminDashboardAccessError } from '$lib/adminDashboardResource';
+	import { finishOwnerSetup } from '$lib/api/ownerSetup';
 	import Icon from './ui/Icon.svelte';
+	import Notice from './ui/Notice.svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { closeOnBack } from '$lib/actions/closeOnBack';
 	import type { IconName } from './ui/icons';
@@ -33,9 +35,6 @@
 	import StorageCenter from './admin/StorageCenter.svelte';
 	import InfrastructureCenter from './admin/InfrastructureCenter.svelte';
 	import AdminWorkspace from './AdminWorkspace.svelte';
-
-	/** `onFirstSetupClosed`: the owner of a new server finished or skipped the set-up that opened by itself. */
-	let { onFirstSetupClosed }: { onFirstSetupClosed?: () => void } = $props();
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
 		overview: 'home', rules: 'listOrdered', moderation: 'flag', safety: 'filter', privacy: 'shield', runtime: 'pulse', users: 'users', roles: 'key',
@@ -120,7 +119,16 @@
 		const first = $ownerSetup === 'first';
 		ownerSetup.set('closed');
 		if (moved) { layoutStore.setCenterPanelView('chat'); showToast($_('owner_setup.moved'), 'info', 10_000); }
-		else if (first) onFirstSetupClosed?.();
+		else {
+			setupWaits.set(null);
+			if (first) navigate('overview');
+		}
+	}
+
+	/** The owner does not want the set-up: the server notes it, and the line that offers it goes. */
+	function skipSetup(): void {
+		setupWaits.set(null);
+		void finishOwnerSetup($activeServerUrl).then((noted) => { if (!noted) showToast($_('owner_setup.done_failed'), 'info', 10_000); });
 	}
 
 	async function back(): Promise<void> {
@@ -132,7 +140,7 @@
 
 	onMount(() => {
 		document.querySelector<HTMLButtonElement>('.admin-back-btn')?.focus();
-		// Leaving Admin any other way ends it here; on a new server it is offered again next time.
+		// Leaving Admin any other way ends it here; on a new server Admin still offers it.
 		return () => ownerSetup.set('closed');
 	});
 </script>
@@ -176,6 +184,14 @@
 				<div class="admin-read-error" role="alert"><strong>{$_('admin_stage.status_unavailable')}</strong><p>{snapshot.error} {snapshot.stats ? $_('admin_stage.last_shown_below') : ''}</p></div>
 			{/if}
 			<div class="admin-content-inner">
+				{#if section === 'overview' && role === 'owner' && $setupWaits === $activeServerUrl}
+					<Notice tone="info" icon="listOrdered" title={$_('owner_setup.title')} text={$_('owner_setup.waits')} class="admin-setup-waits">
+						{#snippet actions()}
+							<button type="button" class="w-btn w-btn--sm" onclick={() => openOwnerSetup('first')}>{$_('owner_setup.waits_open')}</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={skipSetup}>{$_('owner_setup.skip')}</button>
+						{/snippet}
+					</Notice>
+				{/if}
 				{#if section === 'overview'}
 					<OverviewSection stats={snapshot.stats} loading={snapshot.loading} {stale} onNavigate={navigate} />
 				{:else if section === 'rules'}

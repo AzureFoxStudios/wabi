@@ -1,0 +1,124 @@
+<script lang="ts">
+	/** One line for the owner of a place, at most one at a time: what it is about and when is in ownerReminder.ts. */
+	import type { Component } from 'svelte';
+	import { _ } from '$lib/i18n';
+	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+	import { getAuthToken } from '$lib/authSession';
+	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
+	import { openOwnerSetup, setupWaits } from '$lib/adminNavigationState';
+	import { askForCodesLater, codesAreDue, ownPlaceShut, type OwnPlace } from '$lib/ownerReminder';
+	import { countRecoveryCodes } from '$lib/recoveryCodes';
+	import { activeServerUrl } from '$lib/serverUrl';
+	import { currentUser } from '$lib/socket';
+	import { connected } from '$lib/socketConnectionState';
+	import { showToast } from '$lib/toast';
+	import BaseModal from './BaseModal.svelte';
+	import Notice from './ui/Notice.svelte';
+
+	const NOT_NOW = 'wabi.ownPlace.notNow';
+	/** Set by the sign-in page, with the server's address. */
+	const PLAN_ROOMS = 'wabi.planRooms';
+	const owner = $derived($currentUser?.highestRole === 'owner' ? ($currentUser.dbUserId ?? null) : null);
+
+	let place = $state.raw<{ state: OwnPlace; name: string } | null>(null);
+	let codes = $state(false);
+	/** The panel with the codes, while its window is open. */
+	let Panel = $state.raw<Component<{ heading?: boolean; ondirtychange?: (dirty: boolean) => void }> | null>(null);
+	let unsaved = $state(false);
+
+	$effect(() => {
+		const server = $activeServerUrl;
+		place = null;
+		void (async () => {
+			if (sessionStorage.getItem(NOT_NOW) || !(await canUseDesktopHosting())) return;
+			const host = await hostCommand<HostStatus>('host_status');
+			const state = ownPlaceShut(localStorage, host, server, !!host.localUrl && !!getAuthToken(host.localUrl));
+			if (state && server === $activeServerUrl) place = { state, name: host.communityName || $_('host_page.community_on_computer') };
+		})().catch(() => { /* the app can't say how it stands: then nothing is said */ });
+	});
+
+	$effect(() => {
+		const server = $activeServerUrl, account = owner;
+		codes = false;
+		if (!account || !$connected || !codesAreDue(localStorage, server, account)) return;
+		void (async () => {
+			await ensureFreshAccessToken(server).catch(() => undefined);
+			const left = await countRecoveryCodes({ server, token: getAuthToken(server) ?? '' });
+			if (server === $activeServerUrl && account === owner) codes = left.view === 'ready' && left.unused === 0;
+		})();
+	});
+
+	// "Plan them first" at the very start: the plan for the rooms is the first part of the set-up.
+	$effect(() => {
+		if (!owner || $setupWaits !== $activeServerUrl || sessionStorage.getItem(PLAN_ROOMS) !== $activeServerUrl) return;
+		sessionStorage.removeItem(PLAN_ROOMS);
+		openOwnerSetup('first');
+	});
+
+	function notNow(): void {
+		place = null;
+		try { sessionStorage.setItem(NOT_NOW, '1'); } catch { /* it is said again after the next loading */ }
+	}
+	function later(): void {
+		codes = false;
+		if (owner) askForCodesLater(localStorage, $activeServerUrl, owner);
+	}
+	async function openCodes(): Promise<void> {
+		try { Panel = (await import('./admin/RecoveryCodesPanel.svelte')).default; }
+		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
+	}
+	/** Codes on the screen are never shown again, so only their own button puts them away. */
+	function closeCodes(): void {
+		if (unsaved) return;
+		Panel = null;
+		later();
+	}
+</script>
+
+{#if place || codes}
+	<div class="owner-reminder">
+		{#if place}
+			<Notice tone="info" icon="server" title={$_(`owner_reminder.${place.state}_title`, { values: { name: place.name } })} text={$_(`owner_reminder.${place.state}_text`)}>
+				{#snippet actions()}
+					<a class="w-btn w-btn--sm" href="/host#invite">{$_('host_page.let_in_again')}</a>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={notNow}>{$_('owner_reminder.not_now')}</button>
+				{/snippet}
+			</Notice>
+		{:else}
+			<Notice tone="info" icon="key" title={$_('owner_reminder.codes_title')} text={$_('owner_reminder.codes_text')}>
+				{#snippet actions()}
+					<button type="button" class="w-btn w-btn--sm" onclick={() => void openCodes()}>{$_('recovery_codes.make')}</button>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={later}>{$_('owner_reminder.later')}</button>
+				{/snippet}
+			</Notice>
+		{/if}
+	</div>
+{/if}
+<BaseModal isOpen={Panel !== null} onClose={closeCodes} title={$_('recovery_codes.title')} size="md" padded showCloseButton={!unsaved} closeLabel={$_('common.close')}>
+	{#if Panel}<Panel heading={false} ondirtychange={(dirty) => { unsaved = dirty; }} />{/if}
+</BaseModal>
+
+<style>
+	.owner-reminder {
+		position: fixed;
+		z-index: 59;
+		/* Under the masthead: two bars on a desktop, one on a phone. */
+		top: calc(var(--desktop-titlebar-height, 0px) + env(safe-area-inset-top, 0px) + 104px);
+		left: 50%;
+		width: min(520px, calc(100vw - 32px));
+		transform: translateX(-50%);
+		border-radius: var(--radius-lg);
+		background: var(--w-raise);
+		box-shadow: var(--w-shadow);
+	}
+	.owner-reminder :global(.w-notice__actions) {
+		grid-column: 2;
+		grid-row: auto;
+		margin-top: 8px;
+	}
+	@media (max-width: 767px) {
+		.owner-reminder {
+			top: calc(env(safe-area-inset-top, 0px) + 60px);
+		}
+	}
+</style>

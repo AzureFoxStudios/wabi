@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { skipOwnerSetup } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const FILE = { name: 'kiln-plan.txt', mimeType: 'text/plain', buffer: Buffer.from('shelf one') };
@@ -12,7 +11,6 @@ try {
 	const owner = await app.api.register('owner_fixture');
 	assert.equal((await app.api('/channels', { token: owner.token, body: { name: 'handbook', channel_type: 'wiki' } })).status, 200);
 	const page = await app.tab(await app.device(), owner);
-	await skipOwnerSetup(page);
 	const dock = page.locator('.right-panel');
 	const field = (place) => place.locator('.composer__input');
 	const channel = await page.evaluate(async () => {

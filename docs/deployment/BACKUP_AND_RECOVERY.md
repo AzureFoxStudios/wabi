@@ -128,7 +128,7 @@ Include `channel_retention.json` in the stopped data-directory backup. It distin
 
 Include `server_center.json` in the stopped Authority data-directory backup. It stores community rules and acknowledgments, community role choices, moderation reports and actions, raid posture, and the minimal per-member pending-welcome marker. Restoring a stale copy can roll back rules acknowledgments, role access, moderation state, or first-visit progress. Restore it with the matching WabiDB and policy files; do not delete a damaged copy to make the server start.
 
-In `main` since 24 December 2026 (built 23 December 2026): the file also holds `ownerSetupPending`, whether the owner of a new server has not yet finished or skipped the first-time set-up. A copy made before that offers the set-up to the owner once more after a restore; skipping it changes nothing. A copy made afterwards, or by an older version, does not. **Going back to an older version:** it ignores the field and leaves it out at its next save, so after the next upgrade the set-up does not open by itself; the owner still finds it on Admin › Rules overview. No rule depends on it.
+In `main` since 24 December 2026 (built 23 December 2026): the file also holds `ownerSetupPending`, whether the owner of a new server has not yet finished or skipped the first-time set-up. A copy made before that offers the set-up to the owner once more after a restore; skipping it changes nothing. A copy made afterwards, or by an older version, does not. **Going back to an older version:** it ignores the field and leaves it out at its next save, so after the next upgrade Admin does not offer the set-up; the owner still finds it on Admin › Rules overview. No rule depends on it.
 
 ## Admins-on-admins switch
 
