@@ -13,6 +13,9 @@ test('a line that failed is not "no games": the next @game asks again', async ()
 	await expect(loadSharedGamesForMentions()).rejects.toThrow();
 	answers(() => new Response('<html>', { status: 502 }));
 	await expect(loadSharedGamesForMentions()).rejects.toThrow();
+	// The sign-in has run out and is being renewed.
+	answers(() => Response.json({ error: 'Token expired' }, { status: 401 }));
+	await expect(loadSharedGamesForMentions()).rejects.toThrow();
 });
 
 test('an account without games of its own gets an empty list', async () => {
