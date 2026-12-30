@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 type Entry = { id: string; albumId: string; attachmentUrl: string; attachmentName: string; caption: string | null; spoiler: boolean };
 type Album = { id: string; name: string; createdBy: number; entries: Entry[] };
 let albums: Album[] = [];
+/** Like the server's, a number is never given twice, also not after an album was deleted. */
+let given = 0;
 /** What went up, and what the server was asked about albums. */
 let sent: string[] = [];
 let asked: string[] = [];
@@ -52,7 +54,7 @@ mock.module('./uploadResumable', () => ({
 mock.module('$lib/api', () => ({
 	MediaAlbumApiError,
 	createMediaAlbum: (_token: string, wish: { name: string }) => server('make', () => {
-		const made = { id: `alb_${albums.length + 1}`, name: wish.name, createdBy: 1, entries: [] };
+		const made = { id: `alb_${++given}`, name: wish.name, createdBy: 1, entries: [] };
 		albums.push(made);
 		return made;
 	}),
@@ -86,7 +88,7 @@ type Sent = { fileUrl: string; attachmentEncryption?: { epoch: number; fileId: s
 
 beforeEach(() => {
 	files = ['lake.png', 'boat.png', 'pier.png'].map((name) => new File([name], name, { type: 'image/png' }));
-	albums = []; sent = []; asked = []; made = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira';
+	albums = []; given = 0; sent = []; asked = []; made = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira';
 	photoPlaceOut.set(true);
 });
 
@@ -150,7 +152,7 @@ describe('the album of pictures that did not get through at once', () => {
 	});
 
 	test('the answer to the new album got lost: it is looked for before a second one is made', async () => {
-		albums = [{ id: 'alb_1', name: 'Summer', createdBy: 2, entries: [] }];
+		albums = [{ id: 'alb_theirs', name: 'Summer', createdBy: 2, entries: [] }];
 		lost = new Set(['make']);
 		await press(summer);
 		expect(albums.map(pictures)).toEqual([[], ['/uploads/1-lake.png', '/uploads/2-boat.png', '/uploads/3-pier.png']]);
