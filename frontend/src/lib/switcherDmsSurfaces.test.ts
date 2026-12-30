@@ -50,6 +50,16 @@ describe('DMs hub', () => {
 	});
 });
 
+describe('starting a conversation: a failure is said in words, not in the server’s own text', () => {
+	for (const name of ['DMTab', 'DmHub', 'UserListTabImpl']) {
+		test(name, () => {
+			const source = read(`../lib/components/${name}.svelte`);
+			expect(source).toMatch(/\$_\(dmRefusalKey\([\w.]+\) \?\? 'dm_hub\.pending_failed'\)/);
+			expect(source).not.toMatch(/\$_\(refusal\) : /);
+		});
+	}
+});
+
 describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 	for (const file of ['../lib/components/DmConversationView.svelte', '../lib/components/DMMessageView.svelte']) {
 		const source = read(file);

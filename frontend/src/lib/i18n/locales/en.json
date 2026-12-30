@@ -3822,6 +3822,8 @@
     "menu_set_nickname": "Set local nickname",
     "menu_clear_nickname": "Clear local nickname",
     "menu_reset_member": "Reset to member",
+    "menu_make_role": "Make {name}",
+    "menu_unban": "Unban",
     "prompt_nickname": "Set local nickname",
     "confirm_remove_friend": "Remove {name} from your friends?",
     "toast_removed": "Removed {name} from friends.",

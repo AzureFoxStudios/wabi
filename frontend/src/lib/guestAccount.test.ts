@@ -12,10 +12,10 @@ const { buildRolePriority, buildUserMenuItems } = await import('./components/use
 
 const person = (dbUserId: number, highestRole: string) =>
 	({ id: `user-${dbUserId}`, dbUserId, username: `u${dbUserId}`, highestRole, roles: [highestRole], isRegistered: highestRole !== 'guest' }) as unknown as User;
-const menu = (viewer: User, target: User) =>
+const menu = (viewer: User, target: User, paymentsWork = true) =>
 	buildUserMenuItems({
 		contextMenuUser: target, currentUser: viewer, rolePriority: buildRolePriority([]), localNicknamesEnabled: false,
-		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null
+		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null, paymentsWork
 	}).map((item) => item.id);
 
 describe('guests and private conversations', () => {
@@ -37,6 +37,11 @@ describe('guests and private conversations', () => {
 		const items = menu(person(5, 'member'), person(9, 'guest'));
 		for (const id of ['message', 'request-payment']) expect(items).not.toContain(id);
 		for (const id of ['voice', 'video', 'profile']) expect(items).toContain(id);
+	});
+
+	test('asking for money is offered only where payments work', () => {
+		expect(menu(person(5, 'member'), person(4, 'member'))).toContain('request-payment');
+		expect(menu(person(5, 'member'), person(4, 'member'), false)).not.toContain('request-payment');
 	});
 
 	test('a refused group call says why, not "check your microphone"', () => {

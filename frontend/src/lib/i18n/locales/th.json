@@ -3822,6 +3822,8 @@
     "menu_set_nickname": "ตั้งชื่อเล่นในเครื่อง",
     "menu_clear_nickname": "ล้างชื่อเล่นในเครื่อง",
     "menu_reset_member": "รีเซ็ตเป็นสมาชิก",
+    "menu_make_role": "ตั้งเป็น {name}",
+    "menu_unban": "ยกเลิกการแบน",
     "prompt_nickname": "ตั้งชื่อเล่นในเครื่อง",
     "confirm_remove_friend": "ลบ {name} ออกจากเพื่อนของคุณหรือไม่?",
     "toast_removed": "ลบ {name} ออกจากเพื่อนแล้ว",

@@ -3822,6 +3822,8 @@
     "menu_set_nickname": "Definir apodo local",
     "menu_clear_nickname": "Borrar apodo local",
     "menu_reset_member": "Restablecer a miembro",
+    "menu_make_role": "Hacer {name}",
+    "menu_unban": "Quitar veto",
     "prompt_nickname": "Definir apodo local",
     "confirm_remove_friend": "¿Quitar a {name} de tus amigos?",
     "toast_removed": "Se quitó a {name} de tus amigos.",
