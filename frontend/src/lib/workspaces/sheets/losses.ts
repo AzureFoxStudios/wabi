@@ -61,8 +61,8 @@ function filledFormulas(rows: string): Map<string, string> {
 /** Texts beside their own cell, by cell, where the package would undo the signs of the file twice: &lt;b> written down would come back as <b>. */
 function textsReadOnce(rows: string): Map<string, string> {
 	const found = new Map<string, string>();
-	for (const [, tag, words] of rows.matchAll(/<(?:\w+:)?c(\s[^<>]*\bt="str"[^<>]*)>\s*(?:<(?:\w+:)?f\b[^<>]*(?:\/>|>[^<]*<\/(?:\w+:)?f>)\s*)?<(?:\w+:)?v\b[^<>]*>([^<]*)</g)) {
-		if (/&amp;|_x005f_/i.test(words)) found.set(attribute(tag, 'r') ?? '', plain(words).replace(/_x([0-9a-f]{4})_/gi, (_, sign) => String.fromCharCode(parseInt(sign, 16))).replaceAll('\r\n', '\n'));
+	for (const [, tag, words] of rows.matchAll(/<(?:\w+:)?c(\s[^<>]*)>\s*(?:<(?:\w+:)?f\b[^<>]*(?:\/>|>[^<]*<\/(?:\w+:)?f>)\s*)?<(?:\w+:)?v\b[^<>]*>([^<]*)</g)) {
+		if (/&amp;|_x005f_/i.test(words) && attribute(tag, 't') === 'str') found.set(attribute(tag, 'r') ?? '', plain(words).replace(/_x([0-9a-f]{4})_/gi, (_, sign) => String.fromCharCode(parseInt(sign, 16))).replaceAll('\r\n', '\n'));
 	}
 	return found;
 }

@@ -17,8 +17,8 @@ export class Marks {
 	hideIn(xml: string): string {
 		return xml.replace(/(\stable:formula=)(?:"([^"]*)"|'([^']*)')/g, (_, name, double, single) => `${name}"of:=${this.formula(fromOpenFormula(plain(double ?? single)))}"`)
 			.replace(/(<number:currency-symbol\s[^>]*>)([^<]+)(?=<)/g, (all, tag: string, sign: string) => { const country = attribute(tag, 'number:country'); return country && /^[A-Z]{2}$/.test(country) && !/[\]"-]/.test(sign) ? `${tag}[$${sign}-${attribute(tag, 'number:language') ?? 'en'}-${country}]` : all; })
-			// The package reads _x0041_ as the letter A, as Excel would. Here it is what somebody wrote. Only a sign below the blank it writes that way itself.
-			.replace(/>[^<]+/g, (words) => words.replace(/_(x)(?=(?!00[01])[0-9a-f]{4}_)/gi, '_x005F_$1'));
+			// The package reads _x0041_ as the letter A, as Excel would. Here it is what somebody wrote. Only a sign below the blank it writes that way itself, and the words of a number format it takes as they are.
+			.replace(/(<number:[^<>]*)?>[^<]+/g, (words, format) => (format ? words : words.replace(/_x00[01][0-9a-f]_|_(x)(?=[0-9a-f]{4}_)/gi, (code, x) => (x ? `_x005F_${x}` : code))));
 	}
 	private formula(text: string): string { return `\ue000${this.formulas.push(text) - 1}\ue001`; }
 	/** The formula or the format that was hidden. */

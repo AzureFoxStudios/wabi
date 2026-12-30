@@ -68,7 +68,7 @@ test('days a month apart go on month by month', () => {
 test('a day kept as text stays a day', () => {
 	expect(inputs(['2026-12-30'], 3)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02']);
 	const filled = (text: string, tag = 'en-US') => fillValues([text], 2, false, (one) => saysMoment(one, wayOf(tag))).map((cell) => cell.input);
-	for (const text of ['08:59', '23:59', '08:59:59', '30/12/2026', '30.12.2026', '30/12/26', '30 Dec 2026', '30 Dec 26', 'Dec 30 2026', 'Dec 30, 2026', '2026/12/30']) expect(filled(text)).toEqual([text, text]);
+	for (const text of ['08:59', '23:59', '08:59:59', '30/12/2026', '30.12.2026', '30/12/26', '30 Dec 2026', '30 Dec 26', 'Dec 30 2026', 'Dec 30, 2026', '2026/12/30', "'08:59", "'30/12/2026", 'Mon 08:59', '09:00-17:00']) expect(filled(text)).toEqual([text, text]);
 	expect(filled('30 de diciembre de 2026', 'es')).toEqual(Array(2).fill('30 de diciembre de 2026'));
 	expect(filled('30 ธ.ค. 2569', 'th')).toEqual(Array(2).fill('30 ธ.ค. 2569'));
 	for (const [text, next] of [['Room 12/3', 'Room 12/4'], ['Week 9', 'Week 10'], ['Week 5 Report 2026', 'Week 5 Report 2027'], ['Building 3 Room 1001', 'Building 3 Room 1002'], ['12-A-1001', '12-A-1002'], ['Shelf 3, 1001', 'Shelf 3, 1002'], ['John 3:16', 'John 3:17']]) expect(filled(text)[0]).toBe(next);

@@ -325,6 +325,22 @@ describe('nothing goes missing without a word', () => {
 			expect(String(again.shown.value('A3')).replace('\r', '')).toBe('a\nb');
 		}
 	});
+	test('a sheet named like such a code gets another name, and its formulas know it', async () => {
+		for (const format of ['xlsx', 'ods']) {
+			const book = fresh();
+			addSheet(book.data, 'Photo_x1024_', 3, 3);
+			at(book.data, 1).type('A1', '7');
+			book.type('A1', "='Photo_x1024_'!A1*2");
+			const { bytes, left } = await save(book, format), read = await importBook(bytes, `x.${format}`), again = opened(read);
+			expect(read.sheets[1].name).toBe('Photo x1024_');
+			expect(left.map(({ what }) => what)).toEqual(['sheetNames']);
+			at(again.data, 1).type('A1', '8');
+			expect(again.shown.value('A1')).toBe(16);
+		}
+	});
+	test('codes of an OpenDocument text that share a sign, and those of a number format', () => {
+		expect(new Marks().hideIn('<text:p>_x0041_x0042_ _x000d_x0041_</text:p><number:text>_x0041_</number:text>')).toBe('<text:p>_x005F_x0041_x005F_x0042_ _x000d_x0041_</text:p><number:text>_x0041_</number:text>');
+	});
 	test('a file that never ends a text is no reason to wait', () => {
 		const since = performance.now();
 		new Marks().hideIn('<text:p '.repeat(100000));

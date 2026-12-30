@@ -217,9 +217,9 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	if (!['csv', 'tsv', 'xlsx', 'ods'].includes(format)) throw new Error('Unsupported export format');
 	const XLSX = await import('xlsx'), calculated = calculate(source), output = XLSX.utils.book_new(), flat = format === 'csv' || format === 'tsv';
 	// The names a file allows, given first: formulas have to use them too.
-	// Excel keeps "History" for itself.
+	// Excel keeps "History" for itself, and reads _x1024_ in a name as one letter.
 	const taken = new Set(['history']), safeNames = source.sheets.map((sheet) => {
-		const name = sheet.name.replace(/[\\/?*[\]:\u0000-\u001f]/g, ' ').replace(/^[\s']+/, '').slice(0, 31).replace(/[\s']+$/, '') || 'Sheet';
+		const name = sheet.name.replace(/[\\/?*[\]:\u0000-\u001f]|_(?=x[0-9a-f]{4}_)/gi, ' ').replace(/^[\s']+/, '').slice(0, 31).replace(/[\s']+$/, '') || 'Sheet';
 		let safe = name, number = 1;
 		while (taken.has(safe.toLowerCase())) safe = `${name.slice(0, 26).trimEnd()} ${number++}`;
 		taken.add(safe.toLowerCase());
