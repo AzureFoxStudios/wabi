@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
 import { spoilerKeepsClick } from './spoilerClick';
 
@@ -23,4 +24,10 @@ test('a link, a mention or a button in opened words takes its own press', () => 
 		expect(spoilerKeepsClick(spoiler('SPAN', false), false, on(what))).toBe(false);
 	}
 	expect(spoilerKeepsClick(words, false, on('em'))).toBe(false);
+});
+
+test('hidden words cannot be marked, or they would take the color of a selection', () => {
+	const css = readFileSync(new URL('../../../styles/components/ml-spoiler.css', import.meta.url), 'utf8');
+	expect(css).toMatch(/\.spoiler:not\(img, video\) \{[^}]*[^-]user-select: none;/);
+	expect(css).toMatch(/\.spoiler\.spoiler\.revealed \{[^}]*[^-]user-select: auto;/);
 });

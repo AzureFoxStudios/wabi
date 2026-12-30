@@ -42,6 +42,19 @@ export function readableText(part: Element): string {
 	return copy.textContent ?? '';
 }
 
+/** What somebody marked in a part of a page, to quote it: '' for nothing, ••• for what nobody opened there. */
+export function markedWords(part: Element): string {
+	const marked = getSelection();
+	const range = marked?.rangeCount ? marked.getRangeAt(0) : null;
+	const at = range?.commonAncestorContainer;
+	if (!marked || !range || !at || !part.contains(at) || (at instanceof Element ? at : at.parentElement)?.closest(CLOSED)) return '';
+	const copy = document.createElement('div');
+	copy.append(range.cloneContents());
+	if (!copy.querySelector(CLOSED)) return marked.toString().trim();
+	for (const line of copy.querySelectorAll('br, p, li, pre, tr, blockquote, h1, h2, h3, h4, h5, h6')) line.after('\n');
+	return readableText(copy).trim();
+}
+
 /**
  * Hidden words outside a conversation: a wiki page, a journal entry, a forum post, a post in the
  * Reader. A press or a key opens them where they stand and hides them again, and nobody remembers it.

@@ -11,6 +11,9 @@
 		background: var(--w-line-strong);
 		color: transparent;
 		cursor: pointer;
+		/* Marked with the mouse, they would take the color of a selection and could be read and copied. */
+		-webkit-user-select: none;
+		user-select: none;
 	}
 	.spoiler:not(img, video) * {
 		visibility: hidden;
@@ -26,6 +29,8 @@
 		background: var(--w-sink);
 		color: inherit;
 		cursor: default;
+		-webkit-user-select: auto;
+		user-select: auto;
 	}
 	.spoiler.spoiler.revealed * {
 		visibility: visible;
@@ -36,6 +41,18 @@
 		width: fit-content;
 		max-width: 100%;
 		border-radius: var(--radius-md);
+	}
+	/* A picture on a page is a block of its own. Its cover takes the same room, and a press on it reaches the cover. */
+	span.spoiler:has(img:not(.emote, .emoji-inline)) {
+		display: inline-block;
+		min-width: 48px;
+		max-width: 100%;
+		min-height: 48px;
+		border-radius: var(--radius-md);
+		vertical-align: top;
+	}
+	span.spoiler img:not(.emote, .emoji-inline) {
+		margin: 0;
 	}
 	/* Colors forced by the system would write the hidden words in plain text color. */
 	@media (forced-colors: active) {

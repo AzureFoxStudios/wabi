@@ -17,6 +17,7 @@
 	import { inkFor } from '$lib/theme/identity';
 	import { confirmAction } from '$lib/confirm';
 	import { clip, plainWords } from '$lib/forumPreview';
+	import { markedWords } from './message/spoilerClick';
 	import { forumReadChanges, forumReadMarks, markForumRead } from '$lib/forumRead';
 	import {
 		forumActionCopy,
@@ -421,8 +422,7 @@
 
 	/** Answers one point: the words selected in that post, or else how it begins. */
 	function quotePost(post: ForumPost, body: HTMLElement | null) {
-		const selection = window.getSelection();
-		const picked = body && selection?.rangeCount && body.contains(selection.getRangeAt(0).commonAncestorContainer) ? selection.toString().trim() : '';
+		const picked = body ? markedWords(body) : '';
 		const words = picked ? clip(picked, 1200) : clip(plainWords(stripForumImageMarkdown(post.body)), 280);
 		const name = $forumAuthors.get(post.author_user_id)?.username ?? $_('forum_channel.member_number', { values: { id: post.author_user_id } });
 		void replyComposer?.quote(forumQuote(name, words || '…'));
