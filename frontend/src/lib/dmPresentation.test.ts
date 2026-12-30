@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
-import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel, missingDeviceParticipantNames } from './dmPresentation';
-import type { Channel, User } from './socket-types';
+import en from './i18n/locales/en.json';
+import es from './i18n/locales/es.json';
+import { conversationRowWords, groupRecipientSummary, lastMessageWords, livePresenceForUser, missingDeviceParticipantLabel, missingDeviceParticipantNames } from './dmPresentation';
+import type { Translate } from './i18n/translate';
+import type { Channel, Message, User } from './socket-types';
 
 const self = { id: 'user-1', dbUserId: 1, username: 'Me' } as User;
 const other = { id: 'user-2', dbUserId: 2, username: 'Tim', status: 'active' } as User;
@@ -24,4 +27,43 @@ test('missing device IDs become recipient names when the roster knows them', () 
 	expect(missingDeviceParticipantNames([2, 3], [other, { id: 'user-3', username: 'Ana' } as User])).toEqual(['Tim', 'Ana']);
 	expect(missingDeviceParticipantNames([4], [other])).toEqual([]);
 	expect(missingDeviceParticipantLabel([2, 4], [other])).toBe('Tim, 1 other participant');
+});
+
+/** The words of one language file, with the values filled in. */
+const speak = (words: object): Translate => (key, options) =>
+	Object.entries(options?.values ?? {}).reduce(
+		(text, [name, value]) => text.replace(`{${name}}`, String(value)),
+		key.split('.').reduce((node: any, part) => node[part], words) as string
+	);
+
+test('a row says its members, unread messages and pin in the language of the app', () => {
+	const kitchen = { name: 'Equipo', isGroup: true, presence: 'unavailable', memberCount: 3, unread: 2, pinned: true, preview: 'hola' } as const;
+	expect(conversationRowWords(kitchen, speak(es))).toEqual({
+		preview: '3 miembros · hola',
+		ariaLabel: 'Equipo, grupo, 2 sin leer, Conversación fijada, hola'
+	});
+	expect(conversationRowWords({ ...kitchen, name: 'Tim', isGroup: false, presence: 'away', unread: 0, pinned: false }, speak(en))).toEqual({
+		preview: 'hola',
+		ariaLabel: 'Tim, Away, hola'
+	});
+});
+
+test('the last message in a few words: never the envelope, never what a spoiler hides', () => {
+	const uncovered = (_id: string, marked: boolean, room = false) => marked || room;
+	const words = (message: Partial<Message> | null, room = {}) =>
+		lastMessageWords(message ? [{ id: 'm', userId: 'user-2', type: 'text', text: '', ...message } as Message] : [], room, self, uncovered, speak(en));
+	expect(words({ text: 'soup\n at   seven' })).toBe('soup at seven');
+	expect(words({ text: 'soup at seven', userId: 'user-1' })).toBe('You: soup at seven');
+	expect(words({ text: 'it was ||the butler||' })).toBe('it was •••');
+	expect(words({ text: 'the butler', isSpoiler: true })).toBe('Spoiler');
+	expect(words({ text: 'the butler' }, { forceSpoiler: true })).toBe('Spoiler');
+	// Encrypted and not opened yet, or this device could not open it.
+	expect(words({ text: 'wabi-e2ee-v1:{"c":"x"}', encrypted: true })).toBe('Open to read the latest message');
+	expect(words({ text: 'This device doesn’t have the key', encrypted: true, e2eeUnreadable: 'no-key' })).toBe('Open to read the latest message');
+	// Encrypted and opened on this device: its words, like in the conversation itself.
+	expect(words({ text: 'soup at seven', encrypted: true, e2ee: true })).toBe('soup at seven');
+	expect(words({ type: 'file', text: 'Shared: menu.pdf', fileName: 'menu.pdf' })).toBe('menu.pdf');
+	expect(words({ type: 'file', text: 'Shared 3 files', files: [{}, {}, {}] as Message['files'] })).toBe('3 files');
+	expect(words(null)).toBe('No messages yet');
+	expect(lastMessageWords(undefined, {}, self, uncovered, speak(en))).toBe('Open to load the conversation');
 });

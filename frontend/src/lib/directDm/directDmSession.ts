@@ -118,12 +118,16 @@ interface Session {
 	channelUp: boolean;
 	sentHello: boolean;
 	peerHello: boolean;
+	/** A reply is being checked: a second press on Connect changes nothing. */
+	completing: boolean;
 	inbox: Promise<void>;
 	outbox: Promise<void>;
 	timers: ReturnType<typeof setTimeout>[];
 }
 
 let current: Session | null = null;
+/** Goes up when a chat is started or ended, so that one still being prepared notices it was left behind. */
+let attempt = 0;
 
 function patch(session: Session, update: Partial<DirectDmView>): void {
 	if (current === session) directDm.update((view) => ({ ...view, ...update }));
@@ -162,6 +166,7 @@ function problemOf(error: unknown): DirectDmProblem {
 export function endDirectDm(): void {
 	const session = current;
 	current = null;
+	attempt += 1;
 	if (session) closeTransport(session);
 	directDm.set(IDLE);
 }
@@ -183,8 +188,10 @@ async function gathered(pc: RTCPeerConnection): Promise<void> {
 /** Everything that must hold before any code is made or read on this device. */
 async function begin(target: DirectDmTarget, role: DirectRole): Promise<Session | null> {
 	endDirectDm();
+	const mine = attempt;
 	directDm.set({ ...IDLE, phase: 'preparing', channelId: target.channelId, peerUserId: target.peerUserId, role });
 	const refuse = (problem: DirectDmProblem) => {
+		if (attempt !== mine) return null;
 		directDm.set({ ...IDLE, phase: 'failed', channelId: target.channelId, peerUserId: target.peerUserId, role, problem });
 		return null;
 	};
@@ -197,14 +204,22 @@ async function begin(target: DirectDmTarget, role: DirectRole): Promise<Session 
 	}
 	if (!local) return refuse('no-identity');
 	const localPq = await directKemSupported();
-	// The DTLS certificate is explicitly ECDSA P-256: never RSA.
-	const certificate = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' } as EcKeyGenParams);
-	if (get(directDm).channelId !== target.channelId || get(directDm).phase !== 'preparing') return null;
-	const pc = new RTCPeerConnection({ iceServers: getStunServers(), certificates: [certificate] });
+	let problem: DirectDmProblem = 'no-webrtc';
+	let pc: RTCPeerConnection;
+	try {
+		// The DTLS certificate is explicitly ECDSA P-256: never RSA.
+		const certificate = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' } as EcKeyGenParams);
+		if (attempt !== mine) return null;
+		problem = 'connect-failed';
+		pc = new RTCPeerConnection({ iceServers: getStunServers(), certificates: [certificate] });
+	} catch (error) {
+		console.warn('[Direct DM] The connection could not be prepared:', error);
+		return refuse(problem);
+	}
 	const session: Session = {
 		channelId: target.channelId, me: local.userId, myDevice: local.deviceId, peer: target.peerUserId, role, pc, dc: null,
 		localPq, pq: false, offerJson: null, answerJson: null, offerHash: null, kem: null, sealed: null,
-		channelUp: false, sentHello: false, peerHello: false, inbox: Promise.resolve(), outbox: Promise.resolve(), timers: []
+		channelUp: false, sentHello: false, peerHello: false, completing: false, inbox: Promise.resolve(), outbox: Promise.resolve(), timers: []
 	};
 	current = session;
 	patch(session, { myFingerprint: local.fingerprint });
@@ -244,11 +259,20 @@ export async function startDirectOffer(target: DirectDmTarget): Promise<void> {
  */
 export async function completeDirectOffer(code: string): Promise<void> {
 	const session = current;
-	if (!session || session.role !== 'offer' || get(directDm).phase !== 'offer-ready' || !session.offerHash) return;
+	if (!session || session.completing || session.role !== 'offer' || get(directDm).phase !== 'offer-ready' || !session.offerHash) return;
+	session.completing = true;
+	try {
+		await takeReply(session, session.offerHash, code);
+	} finally {
+		session.completing = false;
+	}
+}
+
+async function takeReply(session: Session, offerHash: string, code: string): Promise<void> {
 	let read: Awaited<ReturnType<typeof readDirectCode>>;
 	try {
 		read = await readDirectCode(code, {
-			kind: 'answer', dm: session.channelId, me: session.me, peer: session.peer, offerHash: session.offerHash
+			kind: 'answer', dm: session.channelId, me: session.me, peer: session.peer, offerHash
 		}, verifyDirectLinkPayload);
 	} catch (error) {
 		patch(session, { problem: problemOf(error) });
@@ -258,11 +282,11 @@ export async function completeDirectOffer(code: string): Promise<void> {
 	session.answerJson = read.payloadJson;
 	session.pq = read.payload.pq && session.localPq;
 	clearTimers(session);
-	patch(session, {
-		phase: 'connecting', problem: null, myCode: null, pq: session.pq,
-		peerFingerprint: await pinnedDeviceFingerprint(session.peer, read.payload.from.d)
-	});
 	try {
+		patch(session, {
+			phase: 'connecting', problem: null, myCode: null, pq: session.pq,
+			peerFingerprint: await pinnedDeviceFingerprint(session.peer, read.payload.from.d)
+		});
 		await session.pc.setRemoteDescription({ type: 'answer', sdp: read.payload.sdp });
 		arm(session, CONNECT_TIMEOUT_MS, 'connect-timeout');
 	} catch (error) {

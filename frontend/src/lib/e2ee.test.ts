@@ -37,7 +37,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage } = await import('./e2ee');
+const { E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, encryptAttachmentForChannel, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 
 const subtle = globalThis.crypto.subtle;
@@ -327,4 +327,28 @@ test('a browser with no room left goes on with what it knows, and never forgets 
 		setStatus({});
 		await expect(getE2eeRoomStatus(`${channel}-new`, false)).rejects.toThrow('persist');
 	} finally { localStorage.setItem = setItem; }
+});
+
+// ---- files ---------------------------------------------------------------------------------
+
+test('a file with nothing in it opens as an empty file; a missing or impossible size is still refused', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	const sent = (await encryptAttachmentForChannel(channel, new File([], 'empty.zip', { type: 'application/zip' })))!;
+	expect(sent.metadata.originalSize).toBe(0);
+	const opened = await decryptAttachmentBlob(channel, sent.file, sent.metadata);
+	expect([opened.size, opened.type]).toEqual([0, 'application/zip']);
+	for (const originalSize of [undefined, null, -1, 1.5, Number.NaN]) {
+		await expect(decryptAttachmentBlob(channel, sent.file, { ...sent.metadata, originalSize } as any)).rejects.toThrow('incomplete');
+	}
+	// No part of it can be checked, so an empty file has to arrive empty.
+	await expect(decryptAttachmentBlob(channel, new Blob(['something']), sent.metadata)).rejects.toThrow('incomplete');
+});
+
+test('a file opens with its own bytes only: one changed byte is refused', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	const sent = (await encryptAttachmentForChannel(channel, new File(['soup'], 'menu.txt', { type: 'text/plain' })))!;
+	expect(await (await decryptAttachmentBlob(channel, sent.file, sent.metadata)).text()).toBe('soup');
+	const changed = new Uint8Array(await sent.file.arrayBuffer());
+	changed[0] ^= 1;
+	await expect(decryptAttachmentBlob(channel, new Blob([changed]), sent.metadata)).rejects.toThrow();
 });
