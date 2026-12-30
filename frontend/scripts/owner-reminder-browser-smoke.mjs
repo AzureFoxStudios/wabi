@@ -98,6 +98,7 @@ try {
 	await sheet.locator('input[readonly]').waitFor();
 	assert.match(await sheet.locator('input[readonly]').inputValue(), new RegExp(`^${HOME.replaceAll('.', '\\.')}/join#.*[0-9a-f]{64}`));
 	await inside(small, sheet.locator('.w-srow'), 'the invitation');
+	assert.ok((await sheet.locator('input[readonly]').boundingBox()).width > 180, 'the link is readable, not three letters of it');
 	await app.picture(small, 'invite-phone');
 	await small.context().close();
 

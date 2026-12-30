@@ -32,5 +32,20 @@
 <BaseModal isOpen onClose={onclose} title={$_('host_page.invite_friend')} size="md" padded closeLabel={$_('common.close')}>
 	{#if !asked}<p role="status">{$_('host_page.moment')}</p>
 	{:else if shut}<p>{$_('owner_reminder.invite_shut')}</p>
-	{:else}<InviteLinkRow role={$currentUser?.highestRole} />{/if}
+	{:else}<div class="invite-friend"><InviteLinkRow role={$currentUser?.highestRole} /></div>{/if}
 </BaseModal>
+
+<style>
+	/* In Settings the button stands beside the text. Here the link needs the width. */
+	.invite-friend :global(.w-srow) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		justify-items: stretch;
+		gap: 16px;
+		padding: 0;
+		border: 0;
+	}
+	.invite-friend :global(.w-srow__control) {
+		justify-self: start;
+	}
+</style>

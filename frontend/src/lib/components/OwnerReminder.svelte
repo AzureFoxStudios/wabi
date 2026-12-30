@@ -119,7 +119,7 @@
 	}
 	@media (max-width: 767px) {
 		.owner-reminder {
-			top: calc(env(safe-area-inset-top, 0px) + 60px);
+			top: calc(env(safe-area-inset-top, 0px) + 72px);
 		}
 	}
 </style>
