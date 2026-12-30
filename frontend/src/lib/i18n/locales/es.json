@@ -6256,6 +6256,7 @@
     "why_withdrawn": "{name} lo retiró.",
     "why_stopped": "{name} lo detuvo.",
     "why_no_answer": "{name} no respondió.",
+    "why_offline": "{name} se desconectó.",
     "why_lost": "Se perdió la conexión con {name}.",
     "why_refused": "Ahora mismo no se pueden enviar archivos directos a {name}. Súbelo al chat.",
     "why_unreadable": "No se pudo leer el archivo. Elígelo otra vez.",

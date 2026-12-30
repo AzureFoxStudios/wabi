@@ -12,6 +12,7 @@
 import { get, writable } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { onAuthSessionCleared } from './authSession';
+import { livePresenceForUser } from './dmPresentation';
 import {
 	activeTransfers,
 	incomingFileOffers,
@@ -28,7 +29,9 @@ import {
 import { openRightPanel } from './layoutStoreRightPanel';
 import { hasPeerConnection } from './mediaCapabilities';
 import { gathered } from './peerConnectionReady';
-import { socket } from './socketConnectionState';
+import { users } from './presenceIdentity';
+import type { User } from './socket-types';
+import { connected, socket } from './socketConnectionState';
 import { expressionScope } from './stickers/preferences';
 import { toast, type ToastHandle } from './toast';
 import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
@@ -78,6 +81,8 @@ const CHUNKS_PER_BLOCK = 256;
 /** People need time to look. After that nobody waits any longer. */
 const ANSWER_LIMIT_MS = 10 * 60_000;
 const CONNECT_LIMIT_MS = 45_000;
+/** Somebody away for this long has left; a page that loads again is back sooner. */
+const GONE_MS = 30_000;
 /** How long an ended row stays in the list it ran in. */
 const ENDED_STAYS_MS = 10_000;
 /** What the server is told instead of a name it should not see. */
@@ -133,6 +138,8 @@ const runs = new Map<string, Run>();
 const announced = new Map<string, ToastHandle>();
 /** Offers made on this device, also those that are over. */
 const mine = new Set<string>();
+/** Offers this device said no to: one that is said again gets the same answer. */
+const refused = new Set<string>();
 
 const named = (key: string, person: TransferPerson): TransferNote => ({ key, values: { name: person.name } });
 
@@ -173,11 +180,69 @@ function tell(run: Run, action: 'pause' | 'resume' | 'cancel' | 'received' | 'br
 /** Nobody waits for ever. */
 function limit(run: Run, ms: number, note: TransferNote): void {
 	clearTimeout(run.limit);
-	run.limit = setTimeout(() => {
-		if (run.way === 'send' && !run.answered) reply(run, { type: 'withdrawn' });
-		finish(run, 'failed', note);
-	}, ms);
+	run.limit = setTimeout(() => giveUp(run, note), ms);
 }
+function giveUp(run: Run, note: TransferNote): void {
+	if (run.way === 'send' && !run.answered) reply(run, { type: 'withdrawn' });
+	finish(run, 'failed', note);
+}
+
+// ---- who is there while somebody has to answer
+
+/** An offer lives in the page that made it and in the one that got it, so it goes with either. */
+interface Wait {
+	person: TransferPerson;
+	here: boolean;
+	left: () => void;
+	/** Says it again, when it is mine. */
+	again?: () => void;
+	timer?: ReturnType<typeof setTimeout>;
+}
+const waits = new Map<string, Wait>();
+const isHere = ({ id }: TransferPerson): boolean => livePresenceForUser({ id } as User, get(users), true) !== 'offline';
+
+function waitFor(id: string, what: Omit<Wait, 'here'>): void {
+	waitNoMore(id);
+	const wait: Wait = { ...what, here: isHere(what.person) };
+	waits.set(id, wait);
+	if (wait.again && !wait.here) wait.timer = setTimeout(wait.left, GONE_MS);
+}
+function waitNoMore(id: string): void {
+	clearTimeout(waits.get(id)?.timer);
+	waits.delete(id);
+}
+
+/** They went or came back: mine is said again when they are back, theirs counts once they say it again. */
+users.subscribe(() => {
+	// Without a line of its own this device cannot tell who is there.
+	if (!get(connected)) return;
+	for (const wait of waits.values()) {
+		const here = isHere(wait.person);
+		if (here === wait.here) continue;
+		wait.here = here;
+		if (here && !wait.again) continue;
+		clearTimeout(wait.timer);
+		if (here) wait.again?.();
+		else wait.timer = setTimeout(wait.left, GONE_MS);
+	}
+});
+
+/** A new line to the server. An answer may have got lost with the old one, and a server that was restarted knows no offer any more. */
+let heard: unknown;
+socket.subscribe((next) => {
+	if (next === heard) return;
+	heard = next;
+	// Its first word once it knows this device: said earlier, an offer would have no name on it.
+	next?.on?.('init', () => { for (const wait of waits.values()) wait.again?.(); });
+});
+
+/** On another server, or as somebody else, there is nobody to answer. What is connected goes on. */
+expressionScope.subscribe((scope) => {
+	if (!scope) return;
+	// What came a moment before this device knew who it is belongs here.
+	for (const offer of get(incomingFileOffers)) if ((offer.scope ||= scope) !== scope) unlist(offer.id);
+	for (const run of [...runs.values()]) if ((run.scope ||= scope) !== scope && !run.open) finish(run, 'cancelled');
+});
 
 // ---- how it ends
 
@@ -204,6 +269,7 @@ function hangUp(run: Run, afterWord = false): void {
 function end(run: Run, afterWord = false): void {
 	run.over = true;
 	runs.delete(run.id);
+	waitNoMore(run.id);
 	clearTimeout(run.limit);
 	run.wake?.();
 	hangUp(run, afterWord);
@@ -397,19 +463,24 @@ function rest(run: Run, paused: boolean): void {
 export async function sendFileP2P(person: TransferPerson, file: File, { nameless = false }: { nameless?: boolean } = {}): Promise<string> {
 	const id = `p2p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	mine.add(id);
-	const run = begin({ id, way: 'send', person, name: file.name, size: file.size, file }, { status: 'preparing', source: { file, nameless } });
+	const run = begin({ id, way: 'send', person, name: file.name, size: file.size, file }, { status: 'preparing', source: { file, nameless, scope: get(expressionScope) } });
 	await connect(run, async (pc) => {
 		attach(run, pc.createDataChannel('file-transfer', { ordered: true }));
 		await pc.setLocalDescription(await pc.createOffer());
 		await gathered(pc);
 		if (run.over) return;
-		run.out = say(run, 'p2p-offer', { offer: { type: 'offer', sdp: pc.localDescription?.sdp }, fileName: nameless ? NAMELESS : file.name, fileSize: file.size });
+		const offer = () => say(run, 'p2p-offer', { offer: { type: 'offer', sdp: pc.localDescription?.sdp }, fileName: nameless ? NAMELESS : file.name, fileSize: file.size });
+		run.out = offer();
 		if (!run.out) return finish(run, 'failed', { key: 'wb.away' });
 		change(id, { status: 'requesting', note: named('transfer.waiting_for', person) });
 		limit(run, ANSWER_LIMIT_MS, named('transfer.why_no_answer', person));
+		waitFor(id, { person, left: () => giveUp(run, named('transfer.why_offline', person)), again: offer });
 	});
 	return id;
 }
+
+/** Also when they offer it once more after this: then it got lost. */
+const sayYes = (run: Run): boolean => reply(run, { type: 'answer', sdp: run.pc?.localDescription?.sdp ?? '', by: run.by });
 
 export async function acceptFileTransfer(id: string): Promise<void> {
 	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
@@ -426,7 +497,7 @@ export async function acceptFileTransfer(id: string): Promise<void> {
 		await pc.setLocalDescription(await pc.createAnswer());
 		await gathered(pc);
 		if (run.over) return;
-		run.out = reply(run, { type: 'answer', sdp: pc.localDescription?.sdp ?? '', by: run.by });
+		run.out = sayYes(run);
 		if (!run.out) return finish(run, 'failed', { key: 'wb.away' });
 		limit(run, CONNECT_LIMIT_MS, UNREACHABLE);
 	});
@@ -434,7 +505,9 @@ export async function acceptFileTransfer(id: string): Promise<void> {
 
 export function rejectFileTransfer(id: string): void {
 	const offer = unlist(id);
-	if (offer) reply(offer, { type: 'declined' });
+	if (!offer) return;
+	refused.add(id);
+	reply(offer, { type: 'declined' });
 }
 
 export function cancelTransfer(id: string): void {
@@ -456,10 +529,10 @@ export function resumeTransfer(id: string): void {
 	if (run && tell(run, 'resume')) rest(run, false);
 }
 
-/** The same file to the same person, as a new offer. The row of the last try goes. */
+/** The same file to the same person, as a new offer. The row of the last try goes. On another server that number is somebody else. */
 export function restartTransfer(id: string): void {
 	const row = [...get(activeTransfers), ...get(transferHistory).map(({ transfer }) => transfer)].find((transfer) => transfer.id === id);
-	if (!row?.source || !isTerminalStatus(row.status)) return;
+	if (!row?.source || row.source.scope !== get(expressionScope) || !isTerminalStatus(row.status)) return;
 	activeTransfers.update((rows) => rows.filter((transfer) => transfer.id !== id));
 	transferHistory.update((entries) => entries.filter(({ transfer }) => transfer.id !== id));
 	transfersTab.set('outgoing');
@@ -469,9 +542,7 @@ export function restartTransfer(id: string): void {
 /** Names of files and people are not for the next person on this device, and nothing goes on without them. */
 onAuthSessionCleared(() => {
 	for (const id of [...runs.keys()]) cancelTransfer(id);
-	for (const line of announced.values()) line.dismiss();
-	announced.clear();
-	incomingFileOffers.set([]);
+	for (const { id } of get(incomingFileOffers)) unlist(id);
 	activeTransfers.set([]);
 	transferHistory.set([]);
 });
@@ -483,15 +554,30 @@ function unlist(id: string): IncomingFileOffer | undefined {
 	if (offer) incomingFileOffers.update((offers) => offers.filter((listed) => listed.id !== id));
 	announced.get(id)?.dismiss();
 	announced.delete(id);
+	waitNoMore(id);
 	return offer;
+}
+
+/** An offer nobody can accept any more: it is said, and stays to be read in the history. */
+function offerGone(id: string, why: string): void {
+	const offer = unlist(id);
+	if (!offer) return;
+	const { person, fileName, fileSize } = offer;
+	fileAway({
+		id, person, fileName, fileSize, transferredBytes: 0, direction: 'receive', progress: 0, status: 'cancelled',
+		totalChunks: 0, completedChunks: 0, note: named(why, person)
+	});
 }
 
 export function handleP2PIncomingOffer(data: { transferId: string; senderId: string; senderUsername: string; offer: RTCSessionDescriptionInit; fileName: string; fileSize: number }): void {
 	const id = data.transferId;
 	const known = get(incomingFileOffers).find((listed) => listed.id === id);
+	const run = runs.get(id);
+	if (run?.way === 'receive' && run.person.id === data.senderId && run.out && !run.open) return void sayYes(run);
 	// My own offer comes back when it goes to another device of mine; nobody else may use a number that is taken.
-	if (mine.has(id) || runs.has(id) || (known && known.person.id !== data.senderId)) return;
-	const offer: IncomingFileOffer = {
+	if (mine.has(id) || run || (known && known.person.id !== data.senderId)) return;
+	// Said again it is still the one that is listed, with every way to reach them that came since.
+	const offer: IncomingFileOffer = known ?? {
 		id,
 		person: { id: data.senderId, name: data.senderUsername },
 		fileName: !data.fileName || data.fileName === NAMELESS ? '' : exportFileName(data.fileName),
@@ -500,8 +586,15 @@ export function handleP2PIncomingOffer(data: { transferId: string; senderId: str
 		late: [],
 		scope: get(expressionScope)
 	};
-	incomingFileOffers.update((offers) => (known ? offers.map((listed) => (listed === known ? offer : listed)) : [...offers, offer]));
+	if (refused.has(id)) return void reply(offer, { type: 'declined' });
+	waitFor(id, {
+		person: offer.person,
+		left: () => offerGone(id, 'transfer.why_offline'),
+		// They do not wait any longer than this; that it is over may not have been heard here.
+		timer: setTimeout(() => offerGone(id, 'transfer.why_withdrawn'), ANSWER_LIMIT_MS + GONE_MS)
+	});
 	if (known) return;
+	incomingFileOffers.update((offers) => [...offers, offer]);
 	whenSeen(
 		() => get(incomingFileOffers).some((listed) => listed.id === id),
 		() => announced.set(id, toast(get(_)('transfer.offered', { values: { name: offer.person.name, size: transferSize(offer.fileSize) } }), {
@@ -531,14 +624,8 @@ export async function handleP2PAnswer({ transferId: id, senderId, answer }: { tr
 		return;
 	}
 	if (offer) {
-		if (word.type !== 'withdrawn' && word.type !== 'settled') return;
-		unlist(id);
-		if (word.type === 'withdrawn') {
-			fileAway({
-				id, fileName: offer.fileName, fileSize: offer.fileSize, transferredBytes: 0, person: offer.person, direction: 'receive', progress: 0,
-				status: 'cancelled', totalChunks: 0, completedChunks: 0, note: named('transfer.why_withdrawn', offer.person)
-			});
-		}
+		if (word.type === 'withdrawn') offerGone(id, 'transfer.why_withdrawn');
+		else if (word.type === 'settled') unlist(id);
 	} else if (run?.way === 'receive') {
 		if (word.type === 'withdrawn') finish(run, 'cancelled', named('transfer.why_withdrawn', run.person));
 		else if (word.type === 'settled' && word.by !== run.by) {
@@ -550,6 +637,7 @@ export async function handleP2PAnswer({ transferId: id, senderId, answer }: { tr
 		if (!run.answered) reply(run, { type: 'settled' });
 		finish(run, 'cancelled', named(run.answered ? 'transfer.why_stopped' : 'transfer.why_declined', run.person));
 	} else if (run?.pc && word.type === 'answer' && !run.answered) {
+		waitNoMore(id);
 		run.answered = true;
 		run.by = word.by;
 		reply(run, { type: 'settled', by: word.by });

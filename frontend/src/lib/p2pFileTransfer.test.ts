@@ -16,18 +16,35 @@ installFakeLine();
 
 (await import('$lib/i18n')).initI18n();
 const { clearAuthSession } = await import('./authSession');
-const { socket } = await import('./socketConnectionState');
+const { connected, socket } = await import('./socketConnectionState');
+const { currentUser, users } = await import('./presenceIdentity');
 const { activeTransfers, incomingFileOffers, transferHistory } = await import('./fileTransfers');
 const transport = await import('./p2pFileTransfer');
 const { cancelTransfer, handleP2PAnswer, handleP2PIceCandidate, handleP2PIncomingOffer, handleP2PRefused, restartTransfer } = transport;
 
 const KAI = { id: 'user-2', name: 'kai' };
+const MIRA = { id: 'socket-1', dbUserId: 1, username: 'mira' } as never;
+const kaiIsHere = () => users.set([{ id: 'socket-2', dbUserId: 2, username: 'kai', status: 'active' } as never]);
 const send = (file: File, options?: { nameless?: boolean }) => transport.sendFileP2P(KAI, file, options);
 const accept = (id: string) => transport.acceptFileTransfer(id);
 const reject = (id: string) => transport.rejectFileTransfer(id);
 
 /** What this device said to the server. */
 let said: { event: string; data: any }[] = [];
+/** A line to the server. What comes back gives the server's first word on it: it knows this device and tells who is there. */
+function newLine(): () => void {
+	const heard = new Map<string, () => void>();
+	socket.set({
+		id: 'socket-1',
+		connected: true,
+		emit: (event: string, data: any) => void said.push({ event, data }),
+		on: (event: string, run: () => void) => void heard.set(event, run)
+	});
+	return () => {
+		kaiIsHere();
+		heard.get('init')?.();
+	};
+}
 const offers = () => said.filter(({ event }) => event === 'p2p-offer').map(({ data }) => data);
 /** The short words that travel in place of an answer. */
 const words = () => said.filter(({ event }) => event === 'p2p-answer').map(({ data }) => [data.targetId, data.answer.type]);
@@ -42,6 +59,10 @@ const peer = () => FakePeer.made.at(-1)!;
 async function until(good: () => unknown): Promise<void> {
 	for (let turn = 0; turn < 200 && !good(); turn += 1) await settled();
 }
+/** Lets things run on while the clock stands still. */
+async function turns(): Promise<void> {
+	for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+}
 
 /** kai offers a file. */
 function offer(id: string, change: Partial<{ fileName: string; fileSize: number; senderId: string; senderUsername: string }> = {}): void {
@@ -50,9 +71,9 @@ function offer(id: string, change: Partial<{ fileName: string; fileSize: number;
 const answer = (id: string, content: object, senderId = KAI.id) => handleP2PAnswer({ transferId: id, senderId, answer: content as RTCSessionDescriptionInit });
 
 /** An offer that is on its way to kai: nobody has answered yet. */
-async function offered(what: File, options?: { nameless?: boolean }): Promise<string> {
+async function offered(what: File, options?: { nameless?: boolean }, runOn: () => Promise<void> = settled): Promise<string> {
 	const going = send(what, options);
-	await settled();
+	await runOn();
 	peer().gathered();
 	return going;
 }
@@ -85,9 +106,16 @@ beforeEach(() => {
 	activeTransfers.set([]);
 	transferHistory.set([]);
 	incomingFileOffers.set([]);
-	socket.set({ id: 'socket-1', connected: true, emit: (event: string, data: any) => void said.push({ event, data }) });
+	newLine();
+	connected.set(true);
+	kaiIsHere();
+	currentUser.set(MIRA);
 });
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+	// Nothing of one test is still on its way in the next.
+	clearAuthSession();
+	jest.useRealTimers();
+});
 
 describe('a file sent straight to another device', () => {
 	test('is offered once every way to reach this device is known, not before', async () => {
@@ -167,13 +195,9 @@ describe('a file sent straight to another device', () => {
 	});
 
 	test('does not wait for ever: ten minutes for an answer, 45 seconds for a connection', async () => {
-		const unanswered = await offered(file('hello'));
-		const unreachable = await offered(file('hello'));
 		jest.useFakeTimers();
-		const late = await (async () => { cancelTransfer(unanswered); cancelTransfer(unreachable); return [send(file('hello')), send(file('hello'))]; })();
-		for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-		for (const pc of FakePeer.made.slice(-2)) pc.gathered();
-		const [first, second] = await Promise.all(late);
+		const first = await offered(file('hello'), {}, turns);
+		const second = await offered(file('hello'), {}, turns);
 		await answer(second, { type: 'answer', sdp: 'his answer' });
 		jest.advanceTimersByTime(46_000);
 		expect(row(second)).toMatchObject({ status: 'failed', note: { key: 'direct_dm.problem.connect_failed' } });
@@ -203,15 +227,12 @@ describe('a file sent straight to another device', () => {
 
 	test('sent again is a new one with the same file, and the old row does not come back for it', async () => {
 		jest.useFakeTimers();
-		const going = send(file('hello'));
-		for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-		peer().gathered();
-		const id = await going;
+		const id = await offered(file('hello'), {}, turns);
 		await answer(id, { type: 'declined' });
 		restartTransfer(id);
-		for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+		await turns();
 		peer().gathered();
-		for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+		await turns();
 		expect(offers().map((sent) => sent.fileName)).toEqual(['plan.txt', 'plan.txt']);
 		expect(offers()[1].transferId).not.toBe(id);
 		expect(get(transferHistory)).toEqual([]);
@@ -235,6 +256,12 @@ describe('a file that comes straight from another device', () => {
 		reject('no');
 		expect(listed()).toEqual([]);
 		expect(words()).toEqual([['user-2', 'declined']]);
+		// One that came before this device knew who it is, right after a start.
+		currentUser.set(null);
+		offer('early');
+		currentUser.set(MIRA);
+		reject('early');
+		expect(words()).toEqual([['user-2', 'declined'], ['user-2', 'declined']]);
 	});
 
 	test('answered on another device goes from this one; taken back, it is said', async () => {
@@ -253,6 +280,8 @@ describe('a file that comes straight from another device', () => {
 	test('is answered once every way to reach this device is known; ways of the other side that come early are kept', async () => {
 		offer('ways');
 		handleP2PIceCandidate({ transferId: 'ways', senderId: KAI.id, candidate: { candidate: 'a late way' } });
+		offer('ways', { senderUsername: 'User' });
+		expect(get(incomingFileOffers)[0].person.name).toBe('kai');
 		const accepted = accept('ways');
 		await settled();
 		expect(peer().candidates).toMatchObject([{ candidate: 'a late way' }]);
@@ -260,6 +289,10 @@ describe('a file that comes straight from another device', () => {
 		peer().gathered();
 		await accepted;
 		expect(words()).toEqual([['user-2', 'answer']]);
+		// Offered again after a yes: the yes got lost.
+		offer('ways');
+		expect(words()).toEqual([['user-2', 'answer'], ['user-2', 'answer']]);
+		expect(listed()).toEqual([]);
 	});
 
 	test('has the name and the size that were offered, and nothing beyond', async () => {
@@ -333,6 +366,87 @@ describe('a file that comes straight from another device', () => {
 		channel.receive({ type: 'file-complete' });
 		await settled();
 		expect(row('unsaved')).toMatchObject({ status: 'failed', note: { key: 'transfer.why_not_saved' } });
+	});
+});
+
+describe('somebody who goes away while an offer waits', () => {
+	test('hears it again when they come back, and has left after half a minute', async () => {
+		const id = await offered(file('hello'));
+		jest.useFakeTimers();
+		users.set([]);
+		jest.advanceTimersByTime(20_000);
+		kaiIsHere();
+		expect(offers().map((sent) => [sent.transferId, sent.offer.sdp])).toEqual([[id, 'my offer'], [id, 'my offer']]);
+		jest.advanceTimersByTime(60_000);
+		expect(row(id)?.status).toBe('requesting');
+		users.set([]);
+		jest.advanceTimersByTime(31_000);
+		expect(filed(id)).toMatchObject({ status: 'failed', note: { key: 'transfer.why_offline', values: { name: 'kai' } } });
+		expect(words()).toEqual([['user-2', 'withdrawn']]);
+	});
+
+	test('or was not there in the first place, is not waited for either', async () => {
+		jest.useFakeTimers();
+		users.set([]);
+		const id = await offered(file('hello'), {}, turns);
+		jest.advanceTimersByTime(31_000);
+		expect(filed(id)).toMatchObject({ status: 'failed', note: { key: 'transfer.why_offline', values: { name: 'kai' } } });
+	});
+
+	test('takes their offer along, unless they say it again', () => {
+		jest.useFakeTimers();
+		offer('gone');
+		offer('again');
+		users.set([]);
+		kaiIsHere();
+		offer('again');
+		jest.advanceTimersByTime(31_000);
+		expect(get(incomingFileOffers).map(({ id }) => id)).toEqual(['again']);
+		expect(filed('gone')).toMatchObject({ status: 'cancelled', note: { key: 'transfer.why_offline' } });
+		// Nobody waits longer than ten minutes for an answer, so after that it is over, heard or not.
+		jest.advanceTimersByTime(9 * 60_000);
+		expect(listed()).toHaveLength(1);
+		jest.advanceTimersByTime(60_000);
+		expect(listed()).toEqual([]);
+		expect(filed('again')).toMatchObject({ status: 'cancelled', note: { key: 'transfer.why_withdrawn' } });
+	});
+
+	test('a gap in my own line is not theirs: my offer is said again once the server knows me, and a no stays a no', async () => {
+		const id = await offered(file('hello'));
+		connected.set(false);
+		users.set([]);
+		const known = newLine();
+		connected.set(true);
+		expect(offers()).toHaveLength(1);
+		known();
+		expect(offers().map((sent) => sent.transferId)).toEqual([id, id]);
+		offer('refused');
+		reject('refused');
+		offer('refused');
+		expect(listed()).toEqual([]);
+		expect(words()).toEqual([['user-2', 'declined'], ['user-2', 'declined']]);
+	});
+
+	test('on another server nobody can answer any more; what is connected goes on', async () => {
+		const running = await sending(file('hello'));
+		const waiting = await offered(file('hello'));
+		offer('listed');
+		currentUser.set({ id: 'socket-9', dbUserId: 9, username: 'mira' } as never);
+		expect(listed()).toEqual([]);
+		expect(row(waiting)?.status).toBe('cancelled');
+		await until(() => row(running.id)?.status === 'verifying');
+		running.channel.receive({ type: 'transfer-control', action: 'received' });
+		expect(row(running.id)?.status).toBe('complete');
+		cancelTransfer(waiting);
+		expect(words()).toEqual([['user-2', 'settled']]);
+		// Somebody else has that number here: the file is not for them.
+		restartTransfer(waiting);
+		await settled();
+		expect(FakePeer.made).toHaveLength(2);
+		currentUser.set(MIRA);
+		restartTransfer(waiting);
+		await settled();
+		expect(FakePeer.made).toHaveLength(3);
 	});
 });
 

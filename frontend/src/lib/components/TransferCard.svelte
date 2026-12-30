@@ -2,6 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
 	import { isTerminalStatus, transferSize, type FileTransfer } from '$lib/fileTransfers';
+	import { expressionScope } from '$lib/stickers/preferences';
 	import Icon from './ui/Icon.svelte';
 
 	export let transfer: FileTransfer;
@@ -58,7 +59,7 @@
 	<div class="acts">
 		{#if running}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('pause')} title={$_('transfer.pause_title')} aria-label={$_('transfer.pause_title')}><Icon name="pause" size={16} /></button>{/if}
 		{#if transfer.status === 'paused'}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('resume')} title={$_('transfer.resume_title')} aria-label={$_('transfer.resume_title')}><Icon name="play" size={16} /></button>{/if}
-		{#if ended && transfer.source}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('restart')} title={$_('transfer.retry_title')} aria-label={$_('transfer.retry_title')}><Icon name="refresh" size={16} /></button>{/if}
+		{#if ended && transfer.source?.scope === $expressionScope}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('restart')} title={$_('transfer.retry_title')} aria-label={$_('transfer.retry_title')}><Icon name="refresh" size={16} /></button>{/if}
 		{#if !ended}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('cancel')} title={$_('transfer.cancel_title')} aria-label={$_('transfer.cancel_title')}><Icon name="x" size={16} /></button>{/if}
 	</div>
 	{#if note}<p class="note" role={transfer.status === 'failed' ? 'alert' : undefined}>{note}</p>{/if}

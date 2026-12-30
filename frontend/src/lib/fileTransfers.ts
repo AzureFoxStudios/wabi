@@ -46,8 +46,8 @@ export interface FileTransfer {
 	speedBytesPerSec?: number;
 	/** What it waits for, or how it ended. */
 	note?: TransferNote;
-	/** What is being sent, for as long as it can be sent again. */
-	source?: { file: File; nameless: boolean };
+	/** What is being sent, for as long as it can be sent again: from the server and account it was sent from. */
+	source?: { file: File; nameless: boolean; scope: string };
 }
 
 export interface IncomingFileOffer {

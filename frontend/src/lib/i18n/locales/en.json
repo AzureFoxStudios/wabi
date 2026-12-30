@@ -6256,6 +6256,7 @@
     "why_withdrawn": "{name} took it back.",
     "why_stopped": "{name} stopped it.",
     "why_no_answer": "{name} did not answer.",
+    "why_offline": "{name} went offline.",
     "why_lost": "The connection to {name} was lost.",
     "why_refused": "Direct files to {name} are not possible right now. Upload it instead.",
     "why_unreadable": "The file could not be read. Pick it again.",

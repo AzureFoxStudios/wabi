@@ -33,7 +33,7 @@ const buttons = (change: Partial<FileTransfer>) => [...html(TransferCard, { tran
 /** What a row or the panel says, without the marks around it. */
 const text = (markup: string) => markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const said = (change: Partial<FileTransfer>) => text(html(TransferCard, { transfer: transfer(change) }));
-const source = { file: new File(['x'], 'plan.txt'), nameless: false };
+const source = { file: new File(['x'], 'plan.txt'), nameless: false, scope: '' };
 
 beforeEach(() => {
 	activeTransfers.set([]);
@@ -53,6 +53,8 @@ describe('Transfers', () => {
 		expect(buttons({ status: 'paused' })).toEqual(['Resume transfer', 'Cancel transfer']);
 		expect(buttons({ status: 'connecting' })).toEqual(['Cancel transfer']);
 		expect(buttons({ status: 'failed', direction: 'send', source })).toEqual(['Retry transfer']);
+		// On another server, or signed in as somebody else, the same number is another person.
+		expect(buttons({ status: 'failed', direction: 'send', source: { ...source, scope: 'elsewhere' } })).toEqual([]);
 		expect(buttons({ status: 'failed' })).toEqual([]);
 		expect(buttons({ status: 'complete' })).toEqual([]);
 	});
