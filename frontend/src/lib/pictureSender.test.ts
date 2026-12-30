@@ -128,6 +128,23 @@ test('behind another tab nobody may count what is new on a screen: it is looked 
 	expect(sent.at(-1)!.again).toBeUndefined(); // there may be something new in it
 });
 
+test('behind another tab a film that comes slowly does not stand still after a full picture', async () => {
+	(globalThis as any).document.hidden = true;
+	const { one, sent, pass } = await sender('screen');
+	source.frames = 1;
+	pass(4000, false);
+	one.use({ step: STEPS.screen.at(-1)!, kilobits: 60 });
+	pass(20_000, false);
+	sent.length = 0;
+	one.askedForFull();
+	pass(20_000, false);
+	(globalThis as any).document.hidden = false;
+	expect(sent[0]).toMatchObject({ keyFrame: true, again: true });
+	expect(sent.length).toBeGreaterThan(8);
+	// Whoever has the picture before it does not look at those that only make it sharp.
+	expect(sent.filter(({ again }) => again).length).toBeLessThan(4);
+});
+
 test('a picture that has no room is taken away with a word, and comes back whole', async () => {
 	const { one, sent, said, pass } = await sender('camera');
 	pass(500);

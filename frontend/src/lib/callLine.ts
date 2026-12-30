@@ -18,7 +18,7 @@ const TOO_LATE_MS = 120;
 /** Below this there is room for more. */
 const EASY_MS = 60;
 /** Some lines are late now and then although nothing of a picture is on them. A picture that gave way to that would never
- *  come back, so there a word may wait longer, but no more than this. */
+ *  come back, so there a word may wait longer, but no more than this; and not at all once the voices are packed thin. */
 const AT_MOST_LATE_MS = 250;
 const UNEVEN_FOR_MS = 300_000;
 /** Bytes under way: on a line that is nearly full of voice alone, each of them waits for a long time. */
@@ -60,7 +60,7 @@ interface Mark {
 	/** Told how much longer than a small one it took. */
 	tried?: (longer: number, now: number) => void;
 }
-interface Answer { at: number; trip: number; ahead: number }
+interface Answer { at: number; trip: number }
 const quickestOf = (answers: Answer[]): number => Math.min(...answers.map(({ trip }) => trip));
 
 export class CallLine {
@@ -87,6 +87,8 @@ export class CallLine {
 	private cutAt = -Infinity;
 	/** So much later than usual were the last moments, all of them, in ms. */
 	behind = 0;
+	/** The voices are packed thin. A line that needs that has nothing to give away for a picture. */
+	wordsFirst = false;
 	private firstMarkAt = Infinity;
 	private answered = false;
 	private readUntil = -Infinity;
@@ -147,6 +149,10 @@ export class CallLine {
 	/** The same for the voices. */
 	voicesLate(): number { return this.late(this.quietForVoices); }
 
+	/** The same for the last answer. When nothing got through for a while everything comes in one go, and the quickest of it
+	 *  counts: so this says only that a line is full, and not that it stood still. */
+	lastLate(): number { return Math.max(0, (this.moments.at(-1)?.trip ?? 0) - this.quietForVoices); }
+
 	private get quietForVoices(): number { return Math.min(this.quiet, this.quickest + VOICES_SLOWER_AT_MOST_MS); }
 
 	/** For how long nothing at all has come, although an answer is due. On a line that is only full they come late, one after the other. */
@@ -165,7 +171,7 @@ export class CallLine {
 	}
 
 	/** How late the line is now and then without any picture on it. */
-	private get uneven(): number { return this.now() - this.itself.at < UNEVEN_FOR_MS ? this.itself.late : 0; }
+	private get uneven(): number { return !this.wordsFirst && this.now() - this.itself.at < UNEVEN_FOR_MS ? this.itself.late : 0; }
 
 	/** Bytes of pictures a second that the line carries, when it is tight. */
 	get carries(): number | undefined { return this.rates.length ? Math.max(...this.rates) : undefined; }
@@ -211,7 +217,7 @@ export class CallLine {
 		const id = (data as { mark?: unknown } | null)?.mark;
 		const index = this.marks.findIndex((mark) => mark.id === id);
 		if (index < 0) return;
-		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at), answer = { at: now, trip, ahead: mark.ahead };
+		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at), answer = { at: now, trip };
 		this.marks.splice(0, index + 1);
 		mark.tried?.(trip - this.quietForVoices, now);
 		this.answered = true;
@@ -240,10 +246,7 @@ export class CallLine {
 		const last = this.moments.at(-1), trip = quickestOf(this.moments);
 		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
 		if (this.behind <= TOO_LATE_MS) return;
-		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
-		// When it was full, what got through says how much may be under way without anybody waiting for it.
-		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
-		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));
+		this.window = Math.max(SMALLEST, this.window * 0.6);
 		this.cutAt = now;
 	}
 

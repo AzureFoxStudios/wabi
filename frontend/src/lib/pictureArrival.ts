@@ -31,7 +31,6 @@ export class PictureArrival {
 	/** Everything up to this piece has come. */
 	came(at: number, now: number): void {
 		this.answers = true;
-		this.silent = false;
 		this.underWay = this.underWay.filter((one) => one > at);
 		this.usual = Math.min(now - at, this.usual + SLOWER_MS);
 	}

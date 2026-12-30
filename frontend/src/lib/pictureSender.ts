@@ -31,6 +31,7 @@ const FULL_EVERY_MS: Record<PictureKind, number> = { camera: 3_000, screen: 8_00
 const STILL_FULL_EVERY_MS = 30_000;
 /** A screen that stands still is blurry at first and gets sharp with this many more pictures of it. */
 const SHARP_AFTER = 14;
+const SHARP_SOON_MS = 1_500;
 const NEW_ENCODER_AFTER_MS = 10_000;
 
 /** The size for a source: its own shape, as many points as the step has, never made bigger. */
@@ -227,7 +228,8 @@ export class PictureSender {
 		if (isNew === 'maybe' && this.source === 'screen') {
 			// Worth a look. But it does not begin anew to get sharp, and is no reason for a full picture.
 			this.sharpen = Math.max(this.sharpen, 1);
-			if (this.sharpen === 1) this.again = false;
+			// Right after a full one the next ones make it sharp. After that whoever watches has to see them.
+			if (this.sharpen === 1 || now - this.fullAt > SHARP_SOON_MS) this.again = false;
 		} else if (isNew) {
 			this.fresh = true;
 			if (this.source === 'screen') this.sharpen = SHARP_AFTER;

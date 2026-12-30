@@ -270,4 +270,9 @@ test('it takes a while of late answers, and with pictures on the line longer, be
 	// The next call is an hour later: nothing of that hour counts.
 	room.begin(now += 3_600_000, 80);
 	expect(lateFor(true)).toBeGreaterThan(alone * 2);
+	// Nothing else can help in time when words are nearly a second late.
+	room.begin(now += 3_600_000, 80);
+	room.look(now += 200, 0, 0, true);
+	room.look(now += 200, 800, 0, true);
+	expect(room.thin).toBe(true);
 });

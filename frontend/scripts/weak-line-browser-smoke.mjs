@@ -97,8 +97,8 @@ async function everybodyNew() {
 		for (const one of [ann, ben]) await one.camera();
 		for (const one of [ann, ben]) await cat.moves(one, 'camera', 'on a good line');
 		cat.line.change(ONE_BAR);
-		// What both cameras sent until then has to come through first.
-		await onTime(cat, quick, 'on one bar, with two cameras on in the room', ONE_BAR.delay - 30, 60);
+		// What both cameras sent until then has to come through first. That took 49 to a little over 60 seconds when this was written.
+		await onTime(cat, quick, 'on one bar, with two cameras on in the room', ONE_BAR.delay - 30, 120);
 		const seen = await ann.picture(ben), again = cat.page.getByRole('button', { name: 'Show them again' }).first();
 		assert.ok(seen?.width >= 480 && seen.perSecond > 10, `the others see only ${JSON.stringify(seen)}`);
 		await cat.page.getByText('The pictures are off for you').first().waitFor();

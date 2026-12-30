@@ -348,9 +348,12 @@ describe('wabidb video lane receiver display path', () => {
 		expect(look(9).told).toEqual(['full']); // nothing was said for eight seconds: they may be gone
 		say('thin'); look(1); say('full');
 		expect(look(2).told).toEqual(['full']);
+		const patient = () => !(lane as any).line.wordsFirst;
+		expect(patient()).toBe(true); // a line that is late now and then still carries pictures
 
 		voices.thin = true;
 		expect(look(10)).toEqual({ told: ['thin'], sent: ['thin'] });
+		expect(patient()).toBe(false);
 		expect(look(11).sent).toEqual([]);
 		expect(look(12).sent).toEqual(['thin']);
 		voices.stuck = true;
@@ -363,6 +366,7 @@ describe('wabidb video lane receiver display path', () => {
 		expect(trouble()).toBe('gone');
 		Object.assign(voices, { thin: false, stuck: false });
 		expect(look(18)).toEqual({ told: ['full', { stuck: false }], sent: ['full'] });
+		expect(patient()).toBe(true);
 		expect(look(20)).toEqual({ told: [], sent: [] });
 		for (const anything of [() => lane.voiceCame({ payload: '', userId: '3', source: undefined }), () => say('full')]) {
 			silent = 4_000;
@@ -576,6 +580,15 @@ describe('a weak line in a call', () => {
 		room.comes('3', 'camera');
 		room.during(1);
 		expect(room.said.some((one) => one.got)).toBe(false);
+	});
+
+	test('a piece that comes behind the word that its picture ends has come all the same: the other end does not wait for it', () => {
+		const { said, comes, hears, during } = inTheRoom({ shared: false });
+		comes('3', 'camera', 500);
+		hears('3', { source: 'camera', at: 540 });
+		comes('3', 'camera', 530);
+		during(1);
+		expect(said.filter((one) => one.got).map((one) => one.got)).toEqual([500, 530]);
 	});
 
 	test('with two in the call no piece goes out while word of the last ones is overdue, and what waited too long is not sent', async () => {

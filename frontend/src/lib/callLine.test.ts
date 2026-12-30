@@ -20,7 +20,7 @@ function world(line: { rate: number; delay: number; answers?: boolean }) {
 		connected: true,
 		on: (event: string, run: (data?: unknown) => void) => heard.set(event, run),
 		off: (event: string) => heard.delete(event),
-		emit: (_event: string, data: unknown) => { send(60, () => { if (line.answers !== false) at(now + line.delay, () => heard.get('wabidb-pong')?.(data)); }); }
+		emit: (_event: string, data: { fill?: string }) => { send(60 + (data.fill?.length ?? 0), () => { if (line.answers !== false) at(now + line.delay, () => heard.get('wabidb-pong')?.(data)); }); }
 	};
 	const calls = new CallLine(socket, () => now);
 	const stop = calls.listen(() => {});
@@ -84,6 +84,59 @@ test('when the way gets longer for good, the pictures go on after a moment', () 
 	talk(15_000);
 	expect(talk(10_000).perSecond).toBeGreaterThan(100_000);
 	stop();
+});
+
+/** For so long somebody else's picture comes in ten times a second, `late` ms late; null: nobody has one. Here nobody sends any. */
+function watch({ calls, talk }: ReturnType<typeof world>, ms: number, late: number | null): void {
+	for (let i = 0; i < ms / 100; i++) {
+		if (late !== null) calls.heard(late);
+		talk(100, false);
+	}
+}
+
+test.each([[20, true], [400, false]])('answers are slow from now on, and pictures of the others come %i ms late: the way has become longer: %p', (late, longer) => {
+	const all = world({ rate: 1_000_000, delay: 50 });
+	watch(all, 5_000, 20);
+	all.line.delay = 300;
+	watch(all, 10_000, late);
+	expect(all.calls.late() < 60).toBe(longer);
+	all.stop();
+});
+
+test.each([[null, true], [20, false]])('answers are late now and then, and pictures of the others come (%p): that is how this line is, so own pictures still go: %p', (late, go) => {
+	const all = world({ rate: 1_000_000, delay: 50 });
+	for (let i = 0; i < 4; i++) for (const [delay, ms] of [[50, 3_000], [150, 2_400]]) {
+		all.line.delay = delay;
+		watch(all, ms, late);
+	}
+	expect(all.calls.late()).toBeWithin(150, 250);
+	expect(all.calls.hasRoom(1_000)).toBe(go);
+	all.calls.wordsFirst = true;
+	expect(all.calls.hasRoom(1_000)).toBe(false);
+	all.stop();
+});
+
+test('a try with something big says nothing about how late this line is by itself', () => {
+	const all = world({ rate: 20_000, delay: 50 });
+	let longer = 0;
+	watch(all, 3_000, null);
+	all.calls.tryWith(3_000, (one) => { longer = one; });
+	watch(all, 2_000, null);
+	expect(longer).toBeGreaterThan(100);
+	all.line.delay = 150;
+	watch(all, 2_400, 20);
+	expect(all.calls.hasRoom(1_000)).toBe(false);
+	all.stop();
+});
+
+test('the pictures get used to a way that became much longer, and the voices only to a part of that', () => {
+	const all = world({ rate: 1_000_000, delay: 50 });
+	watch(all, 5_000, null);
+	all.line.delay = 450;
+	watch(all, 10_000, null);
+	expect(all.calls.late()).toBeLessThan(60);
+	expect(all.calls.voicesLate()).toBeGreaterThan(400);
+	all.stop();
 });
 
 test('a line that has less room than the voices need gets nothing of a picture, and nobody gets used to words that come later and later', () => {
