@@ -348,7 +348,7 @@ export async function requestCameraStream(): Promise<MediaStream> {
 		} catch (error) {
 			lastError = error;
 			if (!isRecoverableMediaDeviceError(error)) {
-				throw error;
+				throw Object.assign(error as Error, { device: 'camera' });
 			}
 			if (attempt.clearPreferredDevice && !notThere(error)) { // one that is only unplugged stays the choice
 				console.warn('[WebRTC] Preferred camera failed, clearing saved camera preference:', error);

@@ -9,7 +9,7 @@
 export const DOOR_SECTIONS = [
 	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'delivery', 'desktop', 'device_keys', 'downtime', 'error_page', 'follow_level', 'guest_closing',
 	'host_page', 'jump', 'layout', 'limit_refusal', 'login', 'login_connection', 'lore_viewer', 'main_layout', 'messages', 'outside_link',
-	'owner_recovery', 'panels', 'password_wait', 'privacy', 'recovery_codes', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
+	'owner_recovery', 'panels', 'password_wait', 'phone_share', 'privacy', 'recovery_codes', 'refused_on_phone', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
 ] as const;
 
 export function doorPart<Messages extends object>(all: Messages): Messages {

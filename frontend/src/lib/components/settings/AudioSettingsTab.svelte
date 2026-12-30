@@ -24,6 +24,7 @@
 	import { AudioCaptureOwner } from '$lib/audioCaptureOwner';
 	import { createAudioCaptureSession, disposeAudioCaptureSession } from '$lib/audioCapture';
 	import { getSupportedMimeType } from '$lib/components/audioRecorderEngine';
+	import { refusedOnPhone } from '$lib/refusedOnPhone';
 	import { isTauriRuntime, loadEffectiveMediaSettingsSnapshot, setAudioProcessingMode, setCallMuteBehavior, setCallRecordingStemMode, setCallTransportMode, setMediaQualityMode, setScreenShareQualityPreset, setScreenShareBitrateKbps, setSpatialAudioDistanceScale, setSpatialAudioEnabled, setSpatialAudioMasterStrength, setSpatialAudioMode, setSpatialAudioQuickToggleVisible, setSpatialAudioWarningMuted, setSrtGatewayEnabled, getPreferredMicDeviceId, getPreferredCameraDeviceId, setPreferredCameraDeviceId, type AudioProcessingMode, type CallMuteBehavior, type CallRecordingStemMode, type CallTransportMode, type MediaQualityMode, type ServerMediaRuntimeResponse, type ScreenShareQualityPreset, type SpatialAudioMode } from '$lib/mediaRuntime';
 
 	let audioInputDevices = $state<MediaDeviceInfo[]>([]);
@@ -215,7 +216,7 @@
 		} catch (error) {
 			if (generation !== micTestGeneration) return;
 			console.error('Mic test failed:', error); micTestState = 'idle'; cleanupMicTest();
-			micTestError = $_('audio_settings.mic_failed', { values: { brand: brandName } });
+			micTestError = ((error as Error)?.name === 'NotAllowedError' && refusedOnPhone('microphone')) || $_('audio_settings.mic_failed', { values: { brand: brandName } });
 		}
 	}
 
