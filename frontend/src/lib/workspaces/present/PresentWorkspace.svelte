@@ -36,7 +36,7 @@
 	import type { OfficeHeaderModes } from '../OfficeEditorHeader.svelte';
 	import { ArtifactSession, createArtifact, openArtifact, editText, download, readPrivateNotes, savePrivateNote, from64, Y } from '../session';
 	import { captureScope, request, targets, openWorkspace, presentationLink, registerWorkspaceDisposer, WorkspaceError, type Scope, type AudienceState, type AudienceSlide } from '../bridge';
-	import { initialize, readSlides, collection, addSlide, moveSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
+	import { initialize, readSlides, collection, addSlide, moveSlide, removeSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -176,7 +176,7 @@
 	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
 	let counts = $state<Counts>('characters');
 	const near = $derived.by(() => { tick; return !!active?.record.meta && tooLong(slides, 'bytes').length > 0; });
-	$effect(() => { if (near && active) void askCounts(active.scope).then((answer) => { counts = answer; }, () => {}); });
+	$effect(() => { void tick; if (near && active) void askCounts(active.scope).then((answer) => { counts = answer; }, () => {}); });
 	const long = $derived(near ? tooLong(slides, counts) : []);
 	const cause = $derived(long.length ? $_('office.limits.slide', { values: long[0] }) : null);
 	async function obstacle(): Promise<string | null> {
@@ -205,7 +205,8 @@
 		if (!active || !id || !editable) return;
 		if (slides.length <= 1) throw new Error('Keep at least one slide.');
 		const at = slides.findIndex((s) => s.id === id);
-		set('removed', true, id);
+		const session = active;
+		session.doc.transact(() => removeSlide(session.data, id), session.origin);
 		const next = readSlides(active.data);
 		const neighbour = next[Math.min(at, next.length - 1)];
 		if (neighbour) select(neighbour.id);

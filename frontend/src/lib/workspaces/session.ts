@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { writable, get } from 'svelte/store';
 import { request, WorkspaceError, registerWorkspaceDisposer, type Scope, type ArtifactKind, type Meta, type Review } from './bridge';
+import { inPieces, load, room } from './pieces';
 import { noteWaiting, OFFICE_DATABASE, sendSoon, waitingFiles } from './waiting';
 
 export interface PrivateDraft {kind:'cell'|'review';text:string;context:Record<string,unknown>;updatedAt:number;}
@@ -93,26 +94,18 @@ export interface SessionState {tick:number;status:string;waiting:Waiting|null;tr
 interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;}
 /** Only the owner writes in a frozen file, and they decide when the others see it. */
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
-/** A weak line carries this much in the seconds a server waits for it. */
-const PORTION=96*1024;
-/**
- * The changes that go out next, in the order they were made. `whole`: all of them. The server takes or refuses
- * them as one, so when it said no, an undo has to travel with what it undoes.
- */
-function portion({pending}:LocalArtifact,whole:boolean):string[]{
-    let bytes=0;
-    return Object.keys(pending).filter((id,index)=>{bytes+=pending[id].length;return whole||!index||bytes<=PORTION;});
-}
-/** One question to the server: what is new there? With `send`, the changes in `ids` go along. */
-function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;ids:string[]}|null,signal?:AbortSignal):Promise<SyncResponse>{
+/** One question to the server: what is new there? With `send`, changes go along. */
+function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
     const meta=record.meta!;
-    return request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...(send?{update:to64(Y.mergeUpdates(send.ids.map(id=>record.pending[id]))),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence}:{})},undefined,signal);
+    return request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...(send?{update:to64(send.update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence}:{})},undefined,signal);
 }
 function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.id!==record.id||response.meta.kind!==record.kind)throw new WorkspaceError(502,'Server returned a different workspace.');}
 /** What would go out, and under which rules. */
 const offerOf=({pending,meta}:LocalArtifact)=>JSON.stringify([Object.keys(pending),meta!.role,meta!.generation,meta!.protectedRanges]);
 /** The server understood and said no. Asking the same again changes nothing. */
 const answered=(error:unknown)=>error instanceof WorkspaceError&&error.status>=400&&error.status<500&&![408,425,429].includes(error.status);
+/** It read these changes and doesn't want them. */
+const refused=(error:unknown)=>answered(error)&&![401,404,409].includes((error as WorkspaceError).status);
 const tooLate=(error:unknown)=>error instanceof WorkspaceError&&error.status===409;
 /** Pauses between two questions to the server, in milliseconds. */
 const SOON=1200,HIDDEN=6000,LONGEST=30_000,SAME_AGAIN=5*60_000;
@@ -183,7 +176,7 @@ export class ArtifactSession {
     private changed=(update:Uint8Array,origin:unknown)=>{
         if(this.closed)return;
         if(origin!=='storage')this.localEpoch++;
-        if(!['initial','remote','storage'].includes(String(origin)))this.added[crypto.randomUUID()]=update;
+        if(!['initial','remote','storage'].includes(String(origin)))for(const piece of inPieces(update))this.added[crypto.randomUUID()]=piece;
         this.state.update(value=>({...value,tick:value.tick+1,status:Object.keys(this.added).length?'Saving on this device…':value.status}));this.scheduleSave();
     };
     /** `notSaved`: why this device could not keep the work just now. */
@@ -251,13 +244,16 @@ export class ArtifactSession {
             await this.flush();
             const ready=()=>Object.keys(this.record.pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
             // `look`: somebody froze the file, opened it up again or published from another device. How it stands now comes first.
-            let sending=false,look=false;
+            // `together`: a piece was refused, and what makes it right may be in the next one.
+            let sending=false,look=false,together=!!this.refusal;
             for(let late=0;;){
-                const offer=offerOf(this.record),ids=portion(this.record,publish||!!this.refusal),more=ids.length<Object.keys(this.record.pending).length;
+                const offer=offerOf(this.record);
                 const held=!asked&&!!this.refusal&&Date.now()<(offer===this.refusal.offer?this.refusal.again:this.refusal.next);
                 sending=ready()&&!held&&!look;
-                try{this.accept(await converse(this.scope,this.record,Y.encodeStateVector(this.doc),sending?{publish,ids}:null,this.abort.signal),sending?ids:[]);this.more=sending&&more;}
+                const next=sending?load(this.record,together||this.record.meta.mode!=='live',await room(this.scope,this.record.pending)):null,more=!!next&&next.ids.length<Object.keys(this.record.pending).length;
+                try{this.accept(await converse(this.scope,this.record,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
                 catch(error){
+                    if(more&&!together&&refused(error)){together=true;continue;}
                     if(sending&&tooLate(error)&&late++<3){look=true;continue;}
                     this.failed(error,asked,sending?offer:null);throw error;
                 }
@@ -266,7 +262,7 @@ export class ArtifactSession {
             }
             // It was away and is back, perhaps as a newer one that takes what the old one refused. One lost question isn't that.
             if(this.refusal&&this.failures>1)this.refusal.next=this.refusal.again=0;
-            if(sending||!ready())this.refusal=null;
+            if(sending||!ready()){this.refusal=null;turnedDown.delete(this.record.key);}
             this.problem=null;this.failures=0;await this.flush();this.show();
         };
         return this.syncing=action().finally(()=>{this.syncing=null;});
@@ -374,19 +370,22 @@ async function deliver(scope:Scope,id:string):Promise<void>{
     let record=await readLocal(scope,id);
     if(!record||waits(record)!=='unsent'){noteWaiting(scope.scopeId,id,false);return;}
     // After a no, or in a frozen file, how things stand now comes first: the owner may have changed their mind.
-    for(let look=!maySend(record.meta!)||turnedDown.has(k),late=0;;){
-        const offer=offerOf(record),known=turnedDown.get(k),ids=portion(record,!!known);
+    let together=turnedDown.has(k);
+    for(let look=!maySend(record.meta!)||together,late=0;;){
+        const offer=offerOf(record),known=turnedDown.get(k);
         if(!look&&known?.offer===offer&&Date.now()<known.until)return;
+        const next=look?null:load(record,together,await room(scope,record.pending)),more=!!next&&next.ids.length<Object.keys(record.pending).length;
         let response:SyncResponse;
-        try{response=await converse(scope,record,Y.encodeStateVectorFromUpdate(record.update),look?null:{publish:false,ids});sameFile(record,response);}
+        try{response=await converse(scope,record,Y.encodeStateVectorFromUpdate(record.update),next&&{publish:false,update:next.update});sameFile(record,response);}
         catch(error){
             if(!look&&tooLate(error)&&late++<3){look=true;continue;}
+            if(more&&!together&&refused(error)){together=true;continue;}
             if(!look&&answered(error)&&(error as WorkspaceError).status!==401)turnedDown.set(k,{offer,until:Date.now()+SAME_AGAIN});
             throw error;
         }
-        record=await persist({...record,title:look?record.title:response.meta.title,update:Y.mergeUpdates([record.update,from64(response.delta)]),meta:response.meta,reviews:response.reviews},{},look?[]:ids);
+        record=await persist({...record,title:look||more?record.title:response.meta.title,update:Y.mergeUpdates([record.update,from64(response.delta)]),meta:response.meta,reviews:response.reviews},{},next?.ids??[]);
         const bus=channel();bus?.postMessage(k);bus?.close();
-        if(!look)turnedDown.delete(k);
+        if(!look){turnedDown.delete(k);together=false;}
         if(waits(record)!=='unsent'||!maySend(response.meta)||liveSessions.has(k)||openings.has(k))return;
         look=false;
     }
