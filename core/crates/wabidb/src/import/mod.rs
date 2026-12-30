@@ -333,7 +333,7 @@ fn remove_database(file: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn now_micros() -> i64 {
+pub(crate) fn now_micros() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |now| i64::try_from(now.as_micros()).unwrap_or(i64::MAX))

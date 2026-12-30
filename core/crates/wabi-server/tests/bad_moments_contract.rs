@@ -72,7 +72,8 @@ fn copy_of(from: &Path) -> tempfile::TempDir {
 const TIMES: &str = "channel_retention.json";
 
 /// Make this data what such a version left: the times are in the file only, and the list
-/// of files that were there names it. For a next start on a copy of it.
+/// of files that were there names it. For a next start on a copy of it. Only messages that
+/// are written after this have no end, as they had none then.
 async fn times_in_the_file(s: &Server, text: &str) {
     s.state.wdb.engine().change_tables(|tables| tables.clear_table("keep_times")).await.unwrap();
     std::fs::write(s.file(TIMES), text).unwrap();
@@ -633,8 +634,8 @@ async fn sign_up(s: &Server, path: &str, body: Value) -> StatusCode {
 async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
     let s = Server::start().await;
     let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
-    let before = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
     times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
+    let before = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
     let dir = copy_of(s.dir.path());
     std::fs::remove_file(dir.path().join(TIMES)).unwrap();
     let s = s.on(dir).await;

@@ -22,6 +22,7 @@ use crate::domain_modules::{self, DomainEvent, DomainModule, DomainReader};
 use crate::error::{Result, WabiError};
 use crate::fingerprint::root_key_name;
 use crate::import;
+use crate::projections::keep_times;
 use crate::storage::fsync::fsync_dir;
 use crate::store::writer::{Job, Work};
 use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SEQ};
@@ -167,6 +168,9 @@ impl WabiDbEngine {
                 import::note_the_end(&config.data_dir, &opened)?;
                 check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
+                if saved == 0 && !keep_times::are_here(&opened.readers)? {
+                    opened.change(saved, |state| keep_times::begin(state, import::now_micros()))?;
+                }
                 if !modules.is_empty() {
                     opened.change(saved, |state| domain_modules::bring_up_to_date(state, &modules))?;
                 }

@@ -296,6 +296,12 @@ fn put(state: &ProjectionState, room: &str, row: &RoomTimes) -> Result<()> {
     state.insert(TABLE, room, serde_json::to_vec(row).expect("texts and numbers"))
 }
 
+/// In a database that never had a change there is no room, and so no time that somebody
+/// chose for one: they are here from the beginning.
+pub(crate) fn begin(state: &ProjectionState, at_micros: i64) -> Result<()> {
+    state.insert(TABLE, HERE_SINCE, at_micros.to_string())
+}
+
 fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, at_micros: i64) -> Result<()> {
     if are_here(state)? {
         return Err(refuse("the times of the rooms are here already"));
@@ -324,7 +330,7 @@ fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, a
         Ok(())
     })?;
     rooms.iter().try_for_each(|(room, row)| put(state, room, row))?;
-    state.insert(TABLE, HERE_SINCE, at_micros.to_string())
+    begin(state, at_micros)
 }
 
 /// A room was deleted. The ones that followed it keep the time they have.
