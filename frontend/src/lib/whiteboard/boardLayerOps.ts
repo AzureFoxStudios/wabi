@@ -4,7 +4,7 @@ import type { BoardElement } from './elementTypes';
 import { createDefaultWhiteboardLayer, createLayerId, createRasterWhiteboardLayer, normalizeWhiteboardLayer, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 import { pushUndo, type UndoEntry } from './boardUndo';
 
-type PatchType = 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'layer:select' | 'replace';
+type PatchType = 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
 
 export interface BoardState {
@@ -242,17 +242,6 @@ export function reorderLayerSilent(state: BoardState, id: string, dir: 'front' |
 		...state,
 		layers: sorted.map((candidate, order) => ({ ...candidate, order, updatedAt: Date.now() }))
 	};
-}
-
-export function setActiveLayerId(state: BoardState, id: string, patchListener: PatchListener | null): BoardState {
-	const nextLayerId = resolveWhiteboardLayerId(state.layers, id);
-	const next = { ...state, activeLayerId: nextLayerId };
-	if (patchListener) patchListener('layer:select', { id });
-	return next;
-}
-
-export function setActiveLayerIdSilent(state: BoardState, id: string): BoardState {
-	return { ...state, activeLayerId: resolveWhiteboardLayerId(state.layers, id) };
 }
 
 export function assignSelectionToLayer(

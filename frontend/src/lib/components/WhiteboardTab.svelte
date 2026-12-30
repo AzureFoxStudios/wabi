@@ -388,7 +388,8 @@
 			</span>
 			{#if !syncReady && !desktopRequired}
 				<span role="status">{$_('wb.joining')}</span>
-			{:else}
+			{:else if presence.length > 0}
+				<!-- No server tells who is on a board yet, and "0 active" with three people on it is wrong. -->
 				<span>{$_('wb.active_count', { values: { count: presence.length } })}</span>
 			{/if}
 		</div>

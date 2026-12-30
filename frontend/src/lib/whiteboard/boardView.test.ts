@@ -1,0 +1,116 @@
+import { describe, expect, test } from 'bun:test';
+import { BOARD, BoardPeople, type Person } from './boardPeople.fixture';
+
+// Where somebody looks, the layer they draw on and what they have selected are theirs alone. A saved board says where
+// the person who saved it was, and that must not move anybody else, whatever app it comes from.
+
+type Any = any;
+const rect = (id: string, more = {}) => ({ id, type: 'rect', x: 0, y: 0, width: 10, height: 10, zIndex: 0, layerId: 'main', updatedAt: 1, ...more });
+const HERS = { x: 300, y: -40, zoom: 0.5 };
+
+/** A board that was left at one place, and Ann and Ben who have opened it. Ann has gone elsewhere on it since. */
+async function annAndBen() {
+	const all = new BoardPeople(1, { message: 50, upload: 50 });
+	all.board = {
+		boardId: BOARD, version: 1, elements: [rect('a'), rect('b'), rect('c')],
+		layers: [{ id: 'main', name: 'Main', order: 0 }, { id: 'notes', name: 'Notes', order: 1 }, { id: 'extra', name: 'Extra', order: 2 }],
+		activeLayerId: 'notes', viewport: { x: 10, y: 20, zoom: 2 }
+	};
+	const ann = await all.person('ann'), ben = await all.person('ben');
+	for (const one of [ann, ben]) one.open();
+	await all.pass();
+	ann.app.boardStore.setViewport(HERS);
+	ann.app.boardStore.setActiveLayerId('main');
+	ann.app.boardStore.select(['a', 'b']);
+	await all.pass();
+	return { all, ann, ben };
+}
+const hers = { viewport: HERS, layer: 'main', selected: ['a', 'b'] };
+const draw = (person: Person, id: string) => person.app.boardStore.addElement(rect(id, { layerId: 'extra' }));
+const ids = (person: Person) => person.board().elements.map(({ id }: Any) => id).sort();
+
+describe('the view, the layer and the selection of a person', () => {
+	test('a board opens where it was left', async () => {
+		const { ben } = await annAndBen();
+		expect(ben.place()).toEqual({ viewport: { x: 10, y: 20, zoom: 2 }, layer: 'notes', selected: [] });
+	});
+
+	test('stay when somebody else saves', async () => {
+		const { all, ann, ben } = await annAndBen();
+		ben.app.boardStore.setViewport({ x: 900, y: 900, zoom: 4 });
+		draw(ben, 'theirs');
+		await all.pass();
+		expect(all.board).toMatchObject({ viewport: { x: 900, y: 900, zoom: 4 }, activeLayerId: 'notes' });
+		expect(ids(ann)).toContain('theirs');
+		expect(ann.place()).toEqual(hers);
+	});
+
+	test('stay when somebody else picks a layer, and nobody is told of it', async () => {
+		const { all, ann, ben } = await annAndBen();
+		ben.app.boardStore.setActiveLayerId('extra');
+		await all.pass();
+		expect(ann.place()).toEqual(hers);
+		expect([...ann.sent, ...ben.sent].filter(({ payload }) => payload.patch?.op === 'layer:select')).toEqual([]);
+		// An older app does tell.
+		ann.line!.say('whiteboard:patch', { patch: { op: 'layer:select', id: 'extra' } });
+		await all.pass();
+		expect(ann.place()).toEqual(hers);
+	});
+
+	test('stay when both save at once and one of them has to put the changes on the other board', async () => {
+		const { all, ann, ben } = await annAndBen();
+		draw(ann, 'hers');
+		draw(ben, 'theirs');
+		await all.pass();
+		expect(ids(ann)).toEqual(['a', 'b', 'c', 'hers', 'theirs']);
+		expect(ann.place()).toEqual(hers);
+		expect(ben.place()).toEqual({ viewport: { x: 10, y: 20, zoom: 2 }, layer: 'notes', selected: [] });
+	});
+
+	test('stay when the connection goes away and comes back', async () => {
+		const { all, ann, ben } = await annAndBen();
+		ann.disconnect();
+		draw(ben, 'theirs');
+		await all.pass();
+		await ann.connect();
+		await all.pass();
+		expect(ids(ann)).toContain('theirs');
+		expect(ann.place()).toEqual(hers);
+	});
+
+	test('stay when somebody draws before the board has arrived', async () => {
+		const { all, ann } = await annAndBen();
+		await ann.reload();
+		ann.app.boardStore.setViewport(HERS);
+		ann.app.boardStore.addElement(rect('early', { layerId: undefined }));
+		await all.pass();
+		expect(ids(ann)).toEqual(['a', 'b', 'c', 'early']);
+		expect(ann.place().viewport).toEqual(HERS);
+	});
+
+	test('what somebody else erased is not selected any more, and a layer they erased is not drawn on', async () => {
+		const { all, ann, ben } = await annAndBen();
+		ben.app.boardStore.deleteElements(['a']);
+		ben.app.boardStore.deleteLayer('main');
+		await all.pass();
+		expect(ann.place()).toEqual({ viewport: HERS, layer: 'notes', selected: ['b'] });
+		draw(ben, 'theirs');
+		await all.pass();
+		expect(ann.place()).toEqual({ viewport: HERS, layer: 'notes', selected: ['b'] });
+	});
+
+	test('are there again when the board is opened a second time on the same page', async () => {
+		const { all, ann, ben } = await annAndBen();
+		ann.leave();
+		draw(ben, 'theirs');
+		await all.pass();
+		ann.open();
+		await all.pass();
+		expect(ids(ann)).toContain('theirs');
+		expect(ann.place()).toEqual({ ...hers, selected: [] });
+		// A new page knows nothing of it and starts where the board was left.
+		await ann.reload();
+		await all.pass();
+		expect(ann.place().viewport).toEqual({ x: 10, y: 20, zoom: 2 });
+	});
+});

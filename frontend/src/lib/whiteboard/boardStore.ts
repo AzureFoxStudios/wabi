@@ -71,6 +71,8 @@ export interface BoardState {
 	ownAt: number;
 	/** The layers of the saved board this one goes on from, which is that of `version`. */
 	saved: WhiteboardLayer[];
+	/** The server has given this board. From then on the view, the layer drawn on and the selection are this person's. */
+	opened: boolean;
 	canvasBgColor?: string;
 }
 
@@ -97,11 +99,14 @@ function defaultState(): BoardState {
 		own: new Map(),
 		ownAt: 0,
 		saved: [],
+		opened: false,
 		canvasBgColor: '#e6e6e6'
 	};
 }
 
 const _boards = new Map<string, ReturnType<typeof writable<BoardState>>>();
+/** Where this person was on a board they left. */
+const _places = new Map<string, Pick<BoardState, 'viewport' | 'activeLayerId'>>();
 let _activeBoardId = '';
 const activeBoardStore = writable<ReturnType<typeof writable<BoardState>>>(getStore(_activeBoardId));
 
@@ -132,7 +137,7 @@ function deriveActiveStore<T>(selector: (state: BoardState) => T) {
 	return readable(selector(get(activeStore())), (set) => subscribeActiveStore((state) => set(selector(state))));
 }
 
-type PatchType = 'create' | 'update' | 'delete' | 'reorder' | 'replace' | 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'layer:select';
+type PatchType = 'create' | 'update' | 'delete' | 'reorder' | 'replace' | 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder';
 type PatchListener = (type: PatchType, payload: unknown) => void;
 const _patchListeners = new Map<string, PatchListener>();
 
@@ -179,10 +184,20 @@ function setDocument(doc: WhiteboardDocument): void {
 	takeDocument(doc);
 }
 
+/** Where whoever saved a board was: where it opens. */
+function placeIn(doc: WhiteboardDocument): Pick<BoardState, 'viewport' | 'activeLayerId'> {
+	const { x, y, zoom } = doc.viewport ?? {};
+	return {
+		viewport: { x: Number.isFinite(x) ? x! : 0, y: Number.isFinite(y) ? y! : 0, zoom: Number.isFinite(zoom) ? zoom! : 1 },
+		activeLayerId: typeof doc.activeLayerId === 'string' ? doc.activeLayerId : ''
+	};
+}
+
 /**
  * The board as the server has it. What this person did and the server has not confirmed is put back
  * on. `away`: the connection was gone, so the others did not see it. The answer is how many things
  * both had changed, of which both versions are now there.
+ * Where this person looks, their layer and what they selected stay: the board says that of whoever saved it.
  */
 function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false): number {
 	let both = 0;
@@ -203,8 +218,11 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const { canvasBgColor, policy } = merged;
 		const own = unsaved ? noteOwn(new Map(), theirs, { elements, layers, canvasBgColor, policy }, s.ownAt + 1) : new Map();
 		showPictures(boardId, layers);
+		// Somebody who drew while the board was still on its way stays where that is.
+		const { viewport, activeLayerId } = unsaved || (sameBoard && s.opened) ? s : _places.get(boardId) ?? placeIn(doc);
 		return {
 			...s,
+			opened: true,
 			boardId: doc.boardId || s.boardId,
 			version: typeof doc.version === 'number' ? doc.version : 0,
 			policy,
@@ -212,14 +230,9 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			canvasBgColor,
 			elements,
 			layers,
-			activeLayerId: resolveWhiteboardLayerId(layers, unsaved ? s.activeLayerId : typeof doc.activeLayerId === 'string' ? doc.activeLayerId : layers[0]?.id || ''),
-			// Somebody in the middle of drawing stays where they are.
-			viewport: unsaved ? s.viewport : {
-				x: Number.isFinite(doc.viewport?.x) ? doc.viewport!.x : 0,
-				y: Number.isFinite(doc.viewport?.y) ? doc.viewport!.y : 0,
-				zoom: Number.isFinite(doc.viewport?.zoom) ? doc.viewport!.zoom : 1
-			},
-			selection: new Set<string>(unsaved ? elements.filter((one) => s.selection.has(one.id)).map((one) => one.id) : []),
+			activeLayerId: resolveWhiteboardLayerId(layers, activeLayerId),
+			viewport,
+			selection: new Set<string>(sameBoard ? elements.filter((one) => s.selection.has(one.id)).map((one) => one.id) : []),
 			// The same board as others left it: this person's own steps can still be taken back.
 			undoStack: sameBoard ? carryOthersChanges(s.undoStack, s, { elements, layers }) : [],
 			redoStack: sameBoard ? carryOthersChanges(s.redoStack, s, { elements, layers }) : [],
@@ -243,7 +256,11 @@ function reset(): void {
 	activeStore().set(defaultState());
 }
 
-function forget(boardId: string): void {
+/** `left`: only for now. When this person comes back they are where they were. */
+function forget(boardId: string, left = false): void {
+	const { opened, viewport, activeLayerId } = get(getStore(boardId));
+	if (!left) _places.delete(boardId);
+	else if (opened) _places.set(boardId, { viewport, activeLayerId });
 	getStore(boardId).set({ ...defaultState(), boardId });
 }
 
@@ -427,12 +444,9 @@ function reorderLayerSilent(id: string, dir: 'front' | 'back' | 'forward' | 'bac
 	activeStore().update((s) => fromOthers(s, layerOps.reorderLayerSilent(toState(s), id, dir)));
 }
 
+/** Which layer somebody draws on is no change of the board, and nobody is told. */
 function setActiveLayerId(id: string): void {
-	activeStore().update((s) => fromState(s, layerOps.setActiveLayerId(toState(s), id, notifyPatch)));
-}
-
-function setActiveLayerIdSilent(id: string): void {
-	activeStore().update((s) => fromState(s, layerOps.setActiveLayerIdSilent(toState(s), id)));
+	activeStore().update((s) => ({ ...s, activeLayerId: resolveWhiteboardLayerId(s.layers, id) }));
 }
 
 function setLayerVisible(id: string, visible: boolean): void {
@@ -651,7 +665,6 @@ export const boardStore = {
 	moveLayerToIndex,
 	reorderLayerSilent,
 	setActiveLayerId,
-	setActiveLayerIdSilent,
 	setLayerVisible,
 	setLayerLocked,
 	setLayerOpacity,

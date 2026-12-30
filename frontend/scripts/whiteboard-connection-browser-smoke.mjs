@@ -1,5 +1,6 @@
 // A whiteboard while the connection goes away and comes back: what is drawn meanwhile stays on screen, is
-// saved on top of what somebody else drew in between, and does not bring back what they erased.
+// saved on top of what somebody else drew in between, and does not bring back what they erased. Where somebody
+// looks stays theirs through all of it.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
@@ -35,6 +36,11 @@ const draw = async (page, x, y) => {
 	const { ids } = await until(page, ({ ids }) => ids.length > before.length, 'a stroke is on the board');
 	return ids.find((id) => !before.includes(id));
 };
+const HERS = { x: 40, y: 30, zoom: 1.25 };
+const place = (page) => page.evaluate(async () => {
+	const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts');
+	return boardStore.getSnapshotDocument().viewport;
+});
 const setConnected = async (page, on) => {
 	await page.context().setOffline(!on);
 	if (!on) await page.evaluate(async () => (await import('/src/lib/socket-manager.ts')).getSocket().io.engine.close());
@@ -50,6 +56,7 @@ try {
 		await page.getByText('Joining board').waitFor({ state: 'detached' });
 		await page.evaluate(async () => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.setTool('pen'));
 	}
+	await ann.evaluate(async (hers) => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.setViewport(hers), HERS);
 	const stays = await draw(ann, 300, 200), erased = await draw(ann, 300, 300);
 	await until(ben, ({ ids }) => ids.includes(stays) && ids.includes(erased), 'the other sees both');
 	await until(ann, ({ unsaved }) => !unsaved, 'both are saved');
@@ -72,6 +79,7 @@ try {
 	await until(ben, complete, 'the other has it too');
 	await notice.waitFor({ state: 'detached' });
 	await app.picture(ann, 'whiteboard-back');
+	assert.deepEqual(await place(ann), HERS, 'saves of both and a lost connection did not move her');
 
 	// The server has it: a new page shows the same.
 	await ben.reload();
@@ -88,6 +96,7 @@ try {
 	await until(ben, complete, 'saved although the board was left');
 	await openWorkspace(ann, WORKSPACES.whiteboard);
 	await until(ann, complete, 'and there on opening the board again');
+	assert.deepEqual(await place(ann), HERS, 'she is where she was before she went to the chat');
 
 	// A painted layer is a picture; one that could not be sent goes when the connection is back.
 	await setConnected(ann, false);
