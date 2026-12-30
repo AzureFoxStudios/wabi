@@ -2757,14 +2757,15 @@ struct UploadRecordingQuery {
 /// which one it is and who can open it. `asSeen` stands for all of that.
 async fn recordings_room_facts(state: &AppState, lore: &wabi_lore::LoreService, lore_channel_id: i64) -> serde_json::Value {
     let channel_id = format!("ch_{lore_channel_id:x}");
-    let (min_role, roles) = crate::api::server_center::who_opens_room(state, &channel_id).await;
+    let (min_role, roles, role_ids) = crate::api::server_center::who_opens_room(state, &channel_id).await;
     let mut facts = serde_json::json!({
         "channelId": channel_id,
         "name": lore.recordings_channel_name(),
         "minRole": min_role,
         "roles": roles,
     });
-    facts["asSeen"] = wabi_lore::etag_for_bytes(facts.to_string().as_bytes()).into();
+    // Two hidden roles look the same to the page, and are not.
+    facts["asSeen"] = wabi_lore::etag_for_bytes(format!("{facts}{role_ids:?}").as_bytes()).into();
     facts
 }
 

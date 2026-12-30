@@ -289,6 +289,7 @@ async fn emit_voice_self_moved(io: &SocketIo, moved: &MovedParticipant, to_chann
         target.leave(format!("wabidb-call-channel:{}", moved.from_channel_id));
         wabidb_header_cache_forget_session_socket(&format!("channel:{}", moved.from_channel_id), &moved.participant.socket_id);
     }
+    withdraw_channel_recording(io, &moved.from_channel_id, &moved.participant.socket_id, false).await;
     let _ = io
         .to(moved.participant.socket_id.clone())
         .emit(

@@ -652,6 +652,24 @@ async fn the_recordings_room_is_named_only_to_somebody_who_may_send_there() {
     let (status, taken) = send(&f.app, put("now.webm", &now, &pulled)).await;
     assert_eq!(status, StatusCode::OK, "{taken}");
     assert!(f.recordings_tree.join("recordings/now.webm").exists());
+
+    // Hidden roles have no name on the button, but one is not the other.
+    let staff = |method: Method, path: &str, body: Value| Request::builder().method(method).uri(format!("/server-center{path}"))
+        .header("authorization", format!("Bearer {}", f.owner_token)).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    let secret = |id: &str| json!({"id": id, "name": id, "selfAssignable": false, "hidden": true});
+    let (status, listed) = send(&f.app, staff(Method::GET, "/community-roles", Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let (status, saved) = send(&f.app, staff(Method::PUT, "/community-roles", json!({"expectedRevision": listed["revision"], "roles": [secret("moon"), secret("sun")]}))).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let mut shown = Vec::new();
+    for role in ["moon", "sun"] {
+        let (status, gated) = send(&f.app, staff(Method::PUT, &format!("/channel-gates/{}", now["channelId"].as_str().unwrap()), json!({"minRole": null, "roleIds": [role]}))).await;
+        assert_eq!(status, StatusCode::OK, "{gated}");
+        let (status, room) = send(&f.app, ask(&f.owner_token)).await;
+        assert_eq!((status, &room["roles"]), (StatusCode::OK, &json!([null])), "{room}");
+        shown.push(room["asSeen"].clone());
+    }
+    assert_ne!(shown[0], shown[1]);
 }
 
 /// The filename is a single path component: separators are refused with 400

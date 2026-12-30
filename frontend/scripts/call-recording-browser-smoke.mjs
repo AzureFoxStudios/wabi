@@ -225,7 +225,8 @@ try {
 		await recorder(ann, 'startCallRecording', { mode: 'audio' });
 		const about = await look(await untilSaved(ann, bob, 'drop', () => reconnects(ann), 6), false);
 		assert.ok(about.sound > 5 && about.sound < 20, `${about.sound} s`);
-		await card(ann).getByText('The call ended').waitFor();
+		await card(ann).getByText('It ended early').waitFor();
+		await state(bob, { inCall: false }, 'the server has ended the call for him');
 	});
 
 	await step('the same in a group call, which goes on: the recording goes on too', async () => {

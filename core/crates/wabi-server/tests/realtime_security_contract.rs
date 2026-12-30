@@ -3398,6 +3398,14 @@ async fn a_recording_sign_is_per_room_and_stays_for_a_second_device() {
         assert!(!client.events.iter().any(|event| event[0] == CHANGED), "told about the other room");
     }
 
+    // An earlier recording is over, and the word of it comes late.
+    computer.emit("call-recording-set-active", record("the one before", false)).await;
+    computer.barrier().await;
+    for client in [&mut first, &mut second] {
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED), "the sign of the new recording stays");
+    }
+
     phone.emit("call-recording-set-active", record("phone", true)).await;
     assert_eq!(first.event(CHANGED).await["active"], true);
     computer.emit("call-recording-set-active", record("computer", false)).await;
@@ -3409,6 +3417,40 @@ async fn a_recording_sign_is_per_room_and_stays_for_a_second_device() {
     phone.emit("voice-channel-unsubscribe", json!({"channelId": rooms[0]})).await;
     let ended = first.event(CHANGED).await;
     assert_eq!((&ended["active"], &ended["channelIds"]), (&json!(false), &json!([rooms[0]])), "{ended}");
+}
+
+/// One person has a direct call on each of two devices. Only the one that is recorded is told, also on
+/// a device that connects while it runs.
+#[tokio::test]
+async fn a_direct_recording_is_told_to_the_person_in_that_call() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let other = state.wdb.create_user("in the other call", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let token = jwt(&state, &claims(member, false));
+    let mut computer = SocketClient::connect(&app, &token).await;
+    let mut phone = SocketClient::connect(&app, &token).await;
+    let recorded_token = jwt(&state, &claims(owner, false));
+    let mut recorded = SocketClient::connect(&app, &recorded_token).await;
+    let mut elsewhere = SocketClient::connect(&app, &jwt(&state, &claims(other, false))).await;
+    const CHANGED: &str = "call-recording-presence-changed";
+    for (device, peer, uid) in [(&mut computer, &mut recorded, owner), (&mut phone, &mut elsewhere, other)] {
+        device.emit("call-initiate", json!({"targetUserId": format!("user-{uid}"), "requestId": format!("to-{uid}")})).await;
+        device.event("call-ringing").await;
+        peer.event("call-incoming").await;
+        peer.emit("call-answer", json!({"callerId": format!("user-{member}")})).await;
+        device.event("call-accepted").await;
+    }
+    computer.emit("call-recording-set-active", json!({"active": true, "scope": "direct", "recordingId": "one", "peerId": format!("user-{owner}")})).await;
+    assert_eq!(recorded.event(CHANGED).await["active"], true);
+    let mut second_device = SocketClient::connect(&app, &recorded_token).await;
+    assert_eq!(second_device.event(CHANGED).await["active"], true, "a device that connects meanwhile");
+    computer.emit("call-recording-set-active", json!({"active": false, "recordingId": "one"})).await;
+    for told in [&mut recorded, &mut second_device] { assert_eq!(told.event(CHANGED).await["active"], false); }
+    elsewhere.barrier().await;
+    assert!(!elsewhere.events.iter().any(|event| event[0] == CHANGED), "told of a call they are not in");
 }
 
 /// Which recordings run is remembered once per process, and every test server calls its first room

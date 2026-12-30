@@ -39,16 +39,16 @@ class NoSign extends Error {}
 class OldServer extends Error {}
 
 /** Everybody in the call sees who records. Counts only when the server has said so. */
-function sign(on: RecordedCall | null, recordingId: string): Promise<void> {
+function sign(on: RecordedCall | null, recordingId: string): Promise<string[] | void> {
 	return new Promise((resolve, reject) => {
 		const socket = getSocket();
 		// Without a connection it would wait in line and go out at some later time.
 		if (!socket?.connected) return reject(new NoSign('no connection'));
 		const timer = setTimeout(() => reject(new NoSign('no answer')), SIGN_ANSWER_MS);
-		socket.emit('call-recording-set-active', on ? { active: true, scope: on.scope, channelId: on.channelId, recordingId } : { active: false, recordingId }, (answer?: { ok?: boolean; error?: string; signLastsMs?: number }) => {
+		socket.emit('call-recording-set-active', on ? { active: true, scope: on.scope, channelId: on.channelId, peerId: on.scope === 'direct' ? on.key.replace(/^direct:/, '') : undefined, recordingId } : { active: false, recordingId }, (answer?: { ok?: boolean; error?: string; signLastsMs?: number; rooms?: string[] }) => {
 			clearTimeout(timer);
 			if (answer?.ok && on && !answer.signLastsMs) reject(new OldServer('an older server'));
-			else if (answer?.ok) resolve(); else reject(answer?.error === 'not in this call' ? new NotInCall(answer.error) : new NoSign(answer?.error ?? 'refused'));
+			else if (answer?.ok) resolve(on?.scope === 'channel' ? answer.rooms : undefined); else reject(answer?.error === 'not in this call' ? new NotInCall(answer.error) : new NoSign(answer?.error ?? 'refused'));
 		});
 	});
 }
@@ -207,20 +207,27 @@ async function keep(saving: Promise<SavedRecording | null>, problem: CallRecordi
 /** A download the browser has only begun is lost when the page closes now: until it is surely through, the next page offers the recording. */
 const DOWNLOAD_MS = 60_000;
 
+const downloading = new Set<string>();
+
 function handedOver(id: string, asDownload: boolean): void {
-	const mark = () => void markSaved(id).catch(() => undefined);
-	if (asDownload) setTimeout(mark, DOWNLOAD_MS); else mark();
+	if (!asDownload) return void markSaved(id).catch(() => undefined);
+	downloading.add(id);
+	setTimeout(() => {
+		downloading.delete(id);
+		const shown = get(allFinished).some((one) => one.files.some((file) => file.id === id));
+		void (shown ? markSaved(id) : dropKept(id)).catch(() => undefined);
+	}, DOWNLOAD_MS);
 }
 
 /** Saved ones are only here for "save again" and for the recordings room. */
 function letGoOfSaved(): void {
-	for (const one of get(allFinished)) if (one.files.every((file) => file.saved)) void forgetRecording(one);
+	for (const one of get(finishedRecordings)) if (one.files.every((file) => file.saved)) void forgetRecording(one);
 }
 
 /** Takes it off the card and out of the browser's storage. A file that was saved stays where it is. */
 export async function forgetRecording(recording: FinishedRecording): Promise<void> {
 	allFinished.update((all) => all.filter((one) => one !== recording));
-	for (const file of recording.files) await dropKept(file.id).catch(() => undefined);
+	for (const file of recording.files) if (!downloading.has(file.id)) await dropKept(file.id).catch(() => undefined);
 }
 
 /** The person has the files now. */

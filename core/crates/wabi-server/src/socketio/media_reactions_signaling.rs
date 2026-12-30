@@ -808,7 +808,7 @@ async fn on_call_recording_set_active(
     if !active {
         let socket_id = socket.id.to_string();
         let earlier = recording_presence_take_over(&socket_id, &stable_id, &recording_id);
-        for mut entry in recording_presence_remove(&socket_id).into_iter().chain(earlier) {
+        for mut entry in recording_presence_stop(&socket_id, &recording_id).into_iter().chain(earlier) {
             let told = std::mem::take(&mut entry.told);
             broadcast_recording_presence(&io, &entry, false, told).await;
         }
@@ -878,8 +878,17 @@ async fn on_call_recording_set_active(
     // Remembered before the people are looked up: somebody who comes in at this
     // moment is either among them, or finds this entry (`tell_who_records`).
     let socket_id = socket.id.to_string();
-    let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, told: RecordingTold::new(), recording_id };
+    let peer = data.get("peerId").and_then(|v| v.as_str()).map(str::to_string);
+    let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, told: RecordingTold::new(), recording_id, peer };
     let previous = recording_presence_upsert(&socket_id, entry.clone());
+    // Out of a room, or disconnected, before the entry was there: what clears up
+    // after that has found nothing.
+    for channel_id in &entry.channel_ids {
+        let here = state.voice_channels.read().await.get(channel_id).is_some_and(|members| members.iter().any(|p| p.socket_id == socket_id))
+            || state.group_call_sessions.read().await.get(channel_id).is_some_and(|group| group.connected_participants.contains_socket(&entry.stable_id, &socket_id));
+        if !here { recording_presence_drop_channel(&socket_id, channel_id, true); }
+    }
+    if !socket.connected() { end_recording_later(&io, &socket_id); }
     let audience = recording_presence_audience(&state, &entry).await;
     // A recording nobody could be told about is refused. The page takes the
     // answer as "everybody sees it now" and starts to record. Being alone in a
@@ -930,7 +939,8 @@ async fn on_call_recording_set_active(
     }
     // The page goes by this: a server that doesn't say it takes the sign down as
     // soon as the connection drops, and tells nobody who comes in later.
-    let _ = ack.send(&json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64}));
+    // The rooms are those whose people were told: the page may know of one more.
+    let _ = ack.send(&json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64, "rooms": now.map(|now| now.channel_ids)}));
 }
 
 /// Tell somebody who has just come into a voice room or group call who is
@@ -940,6 +950,16 @@ async fn tell_who_records(io: &SocketIo, channel_id: &str, socket_id: &str, stab
     let Some(target) = io.sockets().into_iter().find(|socket| socket.id.to_string() == socket_id) else { return; };
     recording_presence_enter(channel_id, stable_id, |entry| {
         let _ = target.emit("call-recording-presence-changed", &recording_presence_payload(entry, Some(channel_id), true));
+    });
+}
+
+/// The page records on for a while when its connection is lost, so its sign stays
+/// up a little longer than that.
+fn end_recording_later(io: &SocketIo, socket_id: &str) {
+    let (io, socket_id) = (io.clone(), socket_id.to_string());
+    tokio::spawn(async move {
+        tokio::time::sleep(recording_sign_outlives_connection()).await;
+        end_lost_recording(&io, &socket_id).await;
     });
 }
 
@@ -1003,7 +1023,10 @@ async fn broadcast_recording_presence(
 async fn recording_presence_audience(state: &SioState, entry: &RecordingPresenceEntry) -> RecordingTold {
     let mut audience = RecordingTold::new();
     if entry.scope == "direct" {
-        audience.insert(String::new(), dm_link_peers(&entry.stable_id).into_iter().collect());
+        let mut peers = dm_link_peers(&entry.stable_id);
+        // With a second call on another device: only the one that is recorded.
+        if let Some(peer) = entry.peer.as_ref().filter(|peer| peers.contains(peer)) { peers = vec![peer.clone()]; }
+        audience.insert(String::new(), peers.into_iter().collect());
     } else {
         let voice = state.voice_channels.read().await;
         let groups = state.group_call_sessions.read().await;

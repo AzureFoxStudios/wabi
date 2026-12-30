@@ -749,19 +749,12 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // well. An older page cannot take its recording up again and is taken off
     // now.
     if let Some(entry) = recording_presence_get(&socket_id) {
-        let mut audience = recording_presence_audience(&state, &entry).await;
-        if entry.scope == "direct" && !account_still_connected {
-            audience.entry(String::new()).or_default().extend(direct_call_peers.iter().cloned());
-        }
+        let audience = recording_presence_audience(&state, &entry).await;
         recording_presence_keep_told(&socket_id, audience);
         if entry.recording_id.is_empty() {
             end_lost_recording(&io, &socket_id).await;
         } else {
-            let (io, socket_id) = (io.clone(), socket_id.clone());
-            tokio::spawn(async move {
-                tokio::time::sleep(recording_sign_outlives_connection()).await;
-                end_lost_recording(&io, &socket_id).await;
-            });
+            end_recording_later(&io, &socket_id);
         }
     }
 

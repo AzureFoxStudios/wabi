@@ -5,7 +5,8 @@ rooms they are in. The file is made on their device and stays there. The server 
 
 ## What a person gets
 
-- **Record** in the call bar (on a phone: at the top of More), with pictures or sound only. A device
+- **Record** in the call bar, also when the call is minimized (on a phone: open the call, at the top of
+  More), with pictures or sound only. A device
   or an account that can't record sees why, before it tries. The Calls page has the button too.
 - One file: everybody's voice and, with pictures, every camera, every shared screen and the names. If
   chosen in Settings › Audio, extra files with single voices. Over the server the others arrive mixed,
@@ -25,17 +26,19 @@ Nothing is recorded while the others can't see who records.
 - The server tells everybody in the call, and whoever comes in later as they come in. The recorder has
   to be in that call; the page can't choose who is told. Somebody hears only of the rooms they are in
   themselves.
-- Whoever reads a chat meanwhile sees the sign at the top of the screen (`CallRecordingSign.svelte`).
+- Whoever reads a chat meanwhile sees the sign under the header of the page (`CallRecordingSign.svelte`).
 - It names people, not devices: if two devices of one person record, it stays until the second stops.
 - The sign comes down after the recorder has stopped, never before.
 - **A dropped connection.** The server leaves the sign up for 90 seconds after the recorder's connection
   is lost, and the recording goes on for 60. Back in time, the page confirms the sign again. After 60
   seconds it pauses, and goes on when the sign is confirmed again. If the call itself doesn't come back
   it ends, and what was recorded is saved. A direct call ends for the other person as soon as the server
-  notices the loss, so from then on nothing of them is recorded.
+  notices the loss and is not taken up again, so there the recording ends when the connection is back.
 - Leaving a room or a group call takes the sign there down, whatever the page says.
 - A server from before this can't keep the sign up or tell people who come in later. There the page
   records nothing and says why (it goes by `signLastsMs` in the server's answer).
+- The server's answer names the rooms it told (`rooms`). One it has not let this person into yet is left
+  out of the recording and asked for again.
 - Somebody in a voice room who joins a second one while recording: the recording pauses until the people
   in the second room see the sign too, and takes nothing from there before.
 - A call that is only heard beside the recorded one isn't in the file: its people see no sign.
@@ -57,7 +60,14 @@ recording, so its sign comes down at once when its connection drops.
 | `callRecording.ts` | Puts these together, and is what the rest of the app uses |
 
 `src-tauri/src/recording.rs` is the desktop side: it makes a new file in one folder, never over one that
-is there, and adds to it.
+is there, and adds to it. If the disk can't keep up (100 MB waiting), the copy in the browser's storage is
+the recording and becomes a download.
+
+## Sound and picture
+
+The own voice and camera go into the file as they are. The others are in it the way the call plays them, and
+on a rough line the call keeps up to a third of a second more of the voices in hand than of the pictures: what
+is late in the call is just as late in the file.
 
 ## Formats
 

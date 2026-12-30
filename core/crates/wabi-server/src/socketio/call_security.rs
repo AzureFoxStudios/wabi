@@ -191,6 +191,8 @@ pub struct RecordingPresenceEntry {
     /// The page's own name for this recording, so that it can take it up again
     /// over a new connection. Empty from an older page.
     pub recording_id: String,
+    /// direct: the other person of the call, when this person has several.
+    pub peer: Option<String>,
 }
 
 /// How long a recording stays announced after its recorder's connection is lost
@@ -288,6 +290,25 @@ pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEnt
         .write()
         .expect("recording presence lock")
         .remove(socket_id)
+}
+
+/// Forget the recording `recording_id` of a socket. One the page began meanwhile
+/// stays: the word that an earlier one is over may come after it. An older page
+/// names none and means the one there is.
+pub fn recording_presence_stop(socket_id: &str, recording_id: &str) -> Option<RecordingPresenceEntry> {
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    let entry = map.get(socket_id)?;
+    if !recording_id.is_empty() && !entry.recording_id.is_empty() && entry.recording_id != recording_id { return None; }
+    map.remove(socket_id)
+}
+
+/// The recordings of direct calls that this person is in and was told of, for a
+/// device of theirs that connects while they run.
+pub fn recording_presence_direct(stable_id: &str) -> Vec<RecordingPresenceEntry> {
+    recording_presence_map().read().expect("recording presence lock").values()
+        .filter(|entry| entry.scope == "direct" && dm_link_exists(&entry.stable_id, stable_id)
+            && entry.told.values().any(|people| people.contains(stable_id)))
+        .cloned().collect()
 }
 
 /// Stop addressing `channel_id` in a socket's recording (its slot in that room
@@ -1112,6 +1133,7 @@ mod call_security_tests {
             channel_ids: vec!["ch-1".to_string()],
             told: RecordingTold::new(),
             recording_id: String::new(),
+            peer: None,
         };
         assert!(recording_presence_upsert(socket, entry.clone()).is_none());
         // A scope switch returns the previous entry so its deactivation can
@@ -1123,6 +1145,7 @@ mod call_security_tests {
             channel_ids: vec![],
             told: RecordingTold::new(),
             recording_id: String::new(),
+            peer: None,
         };
         assert_eq!(recording_presence_upsert(socket, next.clone()), Some(entry));
         assert_eq!(recording_presence_remove(socket), Some(next));
@@ -1139,6 +1162,7 @@ mod call_security_tests {
             channel_ids: vec!["ch-a".to_string(), "ch-b".to_string()],
             told: RecordingTold::new(),
             recording_id: String::new(),
+            peer: None,
         };
         recording_presence_upsert(socket, entry.clone());
         assert!(recording_presence_drop_channel(socket, "ch-c", false).is_none());

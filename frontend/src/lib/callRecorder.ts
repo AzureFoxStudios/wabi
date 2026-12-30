@@ -34,8 +34,11 @@ export interface RecorderSession<Saved> {
 export interface RecorderParts<Options, Saved> {
 	call(): RecordedCall | null;
 	connected(): boolean;
-	/** Puts the sign up for everybody in the call, or takes it down. Rejects unless the server confirms it. */
-	sign(on: RecordedCall | null, recordingId: string): Promise<void>;
+	/**
+	 * Puts the sign up for everybody in the call, or takes it down. Rejects unless the server confirms it.
+	 * Gives back the voice rooms whose people were told, where the server names them.
+	 */
+	sign(on: RecordedCall | null, recordingId: string): Promise<string[] | void>;
 	open(options: Options, call: RecordedCall): Promise<RecorderSession<Saved>>;
 	now(): number;
 	newId(): string;
@@ -63,6 +66,8 @@ interface Run<Options, Saved> {
 	id: string;
 	options: Options;
 	call: RecordedCall;
+	/** The server hasn't taken this person into one of the rooms yet. It is not recorded, and is asked for again. */
+	short: boolean;
 	session: RecorderSession<Saved> | null;
 	/** When the connection was lost; the sign has to be confirmed again after that. */
 	lostAt: number | null;
@@ -84,7 +89,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 	let signs: Promise<unknown> = Promise.resolve();
 
 	/** One after the other, so that taking an old sign down can never take a new one with it. */
-	function sign(on: RecordedCall | null, id: string): Promise<void> {
+	function sign(on: RecordedCall | null, id: string): Promise<string[] | void> {
 		const next = signs.then(() => parts.sign(on, id));
 		signs = next.catch(() => undefined);
 		return next;
@@ -112,13 +117,14 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 		if (run) throw new Error('A call recording is already active.');
 		const call = parts.call();
 		if (!call) throw new Error('Join a call before starting a recording.');
-		const it: Run<Options, Saved> = { id: parts.newId(), options, call, session: null, lostAt: null, backAt: null, paused: false, pausedAt: 0, asking: false, askedAt: 0, recordedMs: 0, since: 0 };
+		const it: Run<Options, Saved> = { id: parts.newId(), options, call, short: false, session: null, lostAt: null, backAt: null, paused: false, pausedAt: 0, asking: false, askedAt: 0, recordedMs: 0, since: 0 };
 		run = it;
 		tell.phase('starting');
 		try {
-			await sign(call, it.id);
+			const told = only(call, await sign(call, it.id));
+			it.short = told !== call;
 			if (run !== it || parts.call()?.key !== call.key) throw new RecordingCancelled('Stopped before it began.');
-			const session = await parts.open(options, call);
+			const session = await parts.open(options, told);
 			if (run !== it) { session.discard(); throw new RecordingCancelled('Stopped before it began.'); }
 			it.session = session;
 			it.since = parts.now();
@@ -150,18 +156,20 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 		if (it.asking || parts.now() - it.askedAt < ASK_AGAIN_MS) return;
 		it.asking = true;
 		it.askedAt = parts.now();
-		sign(call, it.id).then(() => {
+		sign(call, it.id).then((rooms) => {
 			it.asking = false;
 			if (run !== it) return;
+			const told = only(call, rooms);
 			it.call = call;
-			it.session?.told(call);
+			it.short = told !== call;
+			it.session?.told(told);
 			it.lostAt = it.backAt = null;
 			look(); // it may have changed again meanwhile
 			if (run === it && it.lostAt === null && sameRooms(it.call, parts.call())) goOn(it);
 		}, (error) => {
 			it.asking = false;
-			// Rooms and groups are joined again after a lost connection. A direct call is over then.
-			if (run === it && it.session && call.scope === 'direct' && error instanceof NotInCall) end('call-ended');
+			// Rooms and groups are joined again after a lost connection. The server never takes up a direct call again.
+			if (run === it && it.session && call.scope === 'direct' && error instanceof NotInCall) end('sign-refused');
 		});
 	}
 
@@ -182,7 +190,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 				if (call!.rooms.some((room) => !it.call.rooms.includes(room))) pause(it);
 				confirm(it, call!);
 				if (it.paused && now - it.pausedAt >= BACK_IN_CALL_MS) end('sign-refused');
-			}
+			} else if (it.session && it.short) confirm(it, call!);
 			return;
 		}
 		if (!it.session) return; // the start is waiting for the server and hears for itself
@@ -201,6 +209,12 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 		/** Without the pauses. */
 		elapsedMs: () => run?.session ? run.recordedMs + (run.paused ? 0 : parts.now() - run.since) : 0
 	};
+}
+
+/** The call itself, or with only those of its rooms whose people were told. */
+function only(call: RecordedCall, told: string[] | void): RecordedCall {
+	const rooms = told ? call.rooms.filter((room) => told.includes(room)) : call.rooms;
+	return rooms.length === call.rooms.length ? call : { ...call, rooms };
 }
 
 function sameRooms(a: RecordedCall, b: RecordedCall | null): boolean {

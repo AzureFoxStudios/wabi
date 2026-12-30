@@ -16,6 +16,8 @@ function world() {
 		opened: [] as string[],
 		/** The rooms that may be recorded. */
 		told: [] as string[],
+		/** The rooms the server has this person in; null: it doesn't say. */
+		admitted: null as string[] | null,
 		phases: [] as string[],
 		ended: [] as string[],
 		held: null as null | (() => void),
@@ -34,6 +36,7 @@ function world() {
 			if (on && w.out) throw new NotInCall('not in this call');
 			if (on) w.signs.add(id); else w.signs.delete(id);
 			check();
+			if (on && w.admitted) return w.admitted;
 		},
 		async open({ file }, call) {
 			w.opened.push(file);
@@ -85,6 +88,18 @@ describe('nothing is recorded without the sign', () => {
 		await wait(3000);
 		expect([w.running, w.told]).toEqual([null, ['a']]);
 		await release(); await settle();
+		expect([w.running, w.told]).toEqual(['a', ['a', 'b']]);
+	});
+
+	test('the server has not let them into the second room yet: it records the first, and the second once it is in', async () => {
+		const { w, recorder, wait } = world();
+		w.call = { key: 'voice', scope: 'channel', rooms: ['a', 'b'] };
+		w.admitted = ['a'];
+		await recorder.start({ file: 'a' });
+		await wait(40_000);
+		expect([w.running, w.told, w.ended]).toEqual(['a', ['a'], []]);
+		w.admitted = ['a', 'b'];
+		await wait(3000);
 		expect([w.running, w.told]).toEqual(['a', ['a', 'b']]);
 	});
 
@@ -162,7 +177,7 @@ describe('a lost connection', () => {
 	});
 
 	test('the call did not outlive the lost connection: a direct one ends at once, a group is joined again', async () => {
-		for (const [scope, ended] of [['direct', ['call-ended']], ['group', []]] as const) {
+		for (const [scope, ended] of [['direct', ['sign-refused']], ['group', []]] as const) {
 			const { w, recorder, wait } = world();
 			w.call = { key: 'it', scope, rooms: [] };
 			await recorder.start({ file: 'a' });

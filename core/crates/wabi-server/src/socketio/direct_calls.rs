@@ -414,6 +414,9 @@ async fn emit_init(socket: &SocketRef, state: &SioState, stable_id: &str, rooms:
     if let Err(e) = socket.emit("init", &init) {
         warn!("[sio] init emit failed: {}", e);
     }
+    for entry in recording_presence_direct(stable_id) {
+        let _ = socket.emit("call-recording-presence-changed", &recording_presence_payload(&entry, None, true));
+    }
 }
 
 /// Whom this device rang last.

@@ -439,12 +439,12 @@ pub async fn channel_min_role(state: &AppState, channel_id: &str) -> Option<Stri
 
 /// Who can open a room, in the words of its settings: the lowest rank, and the
 /// roles of which one is enough. A hidden role has no name here (`None`). Both
-/// empty: everybody.
-pub async fn who_opens_room(state: &AppState, channel_id: &str) -> (Option<String>, Vec<Option<String>>) {
+/// empty: everybody. Third, the ids of all those roles: not for anybody to see.
+pub async fn who_opens_room(state: &AppState, channel_id: &str) -> (Option<String>, Vec<Option<String>>, Vec<String>) {
     let guard = state.server_center.read().await;
     let roles = guard.data.room_roles(channel_id)
         .map(|id| guard.data.community_roles.iter().find(|role| role.id == *id && !role.hidden).map(|role| role.name.clone())).collect();
-    (guard.data.channel_min_roles.get(channel_id).cloned(), roles)
+    (guard.data.channel_min_roles.get(channel_id).cloned(), roles, guard.data.room_roles(channel_id).cloned().collect())
 }
 
 /// Breakouts are created under the shared membership writer. Save their
