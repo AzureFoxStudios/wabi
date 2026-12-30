@@ -27,7 +27,9 @@ mock.module('./e2ee', () => ({
 		sealed.push({ text, type, options });
 		return encryptResult;
 	},
-	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => message
+	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => message,
+	forgetReadable: () => {},
+	storedE2eeRoomStatus: () => null
 }));
 const channels = writable<any[]>([]);
 mock.module('./channelStore', () => ({ channels, joinChannel: () => {} }));
