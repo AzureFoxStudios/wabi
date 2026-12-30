@@ -94,7 +94,8 @@
 					</span>
 					<span class="cstage-person__name">{nameOf(tile)}</span>
 					<span class="cstage-person__state">
-						{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else if away}{$_('call_tile.disconnected')}{:else if speaking}<Icon name="voice" size={12} />{$_('call_tile.speaking')}{:else if muted}{$_('call_stage.muted')}{/if}
+						{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else if speaking && !away}<Icon name="voice" size={12} />{/if}
+						{#if away || speaking || muted}<span class:sr-only={!!trouble}>{$_(away ? 'call_tile.disconnected' : speaking ? 'call_tile.speaking' : 'call_stage.muted')}</span>{/if}
 					</span>
 				</li>
 			{/each}

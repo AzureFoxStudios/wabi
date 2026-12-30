@@ -205,7 +205,7 @@ export const FLORIDA: Line = { delay: 125, loss: 0.01 };
 
 interface Choice extends Line {
 	talks?: boolean;
-	/** The server passes on none of their words about pictures. */
+	/** They only listen, or were silenced: the server passes on neither their voice nor their words about pictures. */
 	listens?: boolean;
 	/** An app from before all this: it sends what it wants and says nothing. */
 	older?: boolean;
@@ -230,7 +230,8 @@ export class Person {
 	private sounded = false;
 	private gone = false;
 
-	constructor(private readonly others: Person[], readonly id: number, private readonly call: CallOf, readonly choice: Choice) {
+	/** `comes`: into a call that goes on already. Then everybody's pictures are there before their app can say a word. */
+	constructor(private readonly others: Person[], readonly id: number, private readonly call: CallOf, readonly choice: Choice, comes = false) {
 		const { up = GOOD, down = GOOD, delay = 30, loss = 0 } = choice;
 		this.up = new Way(up * 125, delay, loss);
 		this.down = new Way(down * 125, delay, loss, KEPT);
@@ -251,7 +252,7 @@ export class Person {
 		whose = this;
 		this.voices.begin(now, 2 * delay + 50);
 		this.lane = new WabidbVideoLane({
-			sessionId: 'channel:one', viewSessionId: this.view, userId: String(id), socket, shared: () => call.shared, listens: choice.listens, voices: this.voices,
+			sessionId: 'channel:one', viewSessionId: this.view, userId: String(id), socket, shared: () => call.shared, listens: () => !!choice.listens, voices: this.voices,
 			onVoice: (shape) => { this.shape = shape; },
 			onVoiceStuck: (stuck) => { this.stuck = stuck; },
 			onScreenSound: (paused) => { if (this.sound !== 'none') this.sound = paused ? 'paused' : 'on'; },
@@ -259,7 +260,7 @@ export class Person {
 			onError: (error) => { throw error; }
 		});
 		this.shape = this.voices.thin ? 'thin' : 'full';
-		if (!choice.older) this.lane.begin();
+		if (!choice.older) { if (comes) at(now + 2 * delay + 300, () => this.lane.begin()); else this.lane.begin(); }
 		at(now + 7 * id, () => this.speak());
 		whose = mine;
 	}
@@ -345,8 +346,17 @@ export class Person {
 		this.lane.stopLocalVideoSource(kind);
 	}
 
-	/** What stands on their screen about their own picture, or about that of somebody else. */
-	word(kind: WabidbVideoSource | 'view' | 'voice', of?: Person): string | null {
+	/** Somebody else comes into the call that this person is in. */
+	brings(choice: Choice): Person {
+		const one = new Person(this.others, Math.max(...this.others.map(({ id }) => id)) + 1, this.call, choice, true);
+		for (const other of this.others) at(now + other.down.delay, () => other.does(() => other.lane.somebodyCame()));
+		this.others.push(one);
+		inCall.push(one);
+		return one;
+	}
+
+	/** What stands on their screen about their own picture, what they do without because of their own line, or about somebody else's. */
+	word(kind: WabidbVideoSource | 'pictures' | 'cameras' | 'sound' | 'voice', of?: Person): string | null {
 		return get(wabidbPictureTrouble).get(this.view)?.get(of ? `user-${of.id}:${kind}` : `own:${kind}`) ?? null;
 	}
 	get voice(): Shape { return this.shape; }

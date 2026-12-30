@@ -72,8 +72,9 @@ export class PictureViewer {
 	private wentOnAt = -Infinity;
 	private holdFor = HOLD_AT_MOST_MS;
 	private freeSince: number | null = null;
-	/** Which of the offers it is now, and when to try the better one. */
+	/** Which of the offers it is now, which it was before the voices had no room, and when to try the better one. */
 	private at = 0;
+	private before = 0;
 	private tryAt = Infinity;
 	private awayFor = AWAY_MS;
 	private failedAt = -Infinity;
@@ -144,10 +145,12 @@ export class PictureViewer {
 		this.lookedAt = now;
 		if (this.noRoom) {
 			if (!this.wished && !this.away) {
+				this.before = this.at;
 				this.hold(now);
 				this.at = NONE;
 			}
-			this.tryAt = now + HELD_UP_MS; // when the voices have had room for a while, there may be some for a picture
+			// When the voices have had room for as long as they had none, there may be some for a picture.
+			this.tryAt = now + Math.min(HELD_UP_MS, now - this.heldAt);
 			this.awayFor = AWAY_MS;
 		}
 		this.lineLateSince = (lineLate ?? 0) < LATE_MS ? null : this.lineLateSince ?? now;
@@ -194,7 +197,9 @@ export class PictureViewer {
 	private wait(now: number, lineLate: number | null): void {
 		const free = (lineLate ?? 0) < FREE_MS;
 		if (this.away) {
-			if (!this.noRoom && now >= this.tryAt && (free || now >= this.tryAt + AWAY_MS)) this.goOn(now, this.choice.length - 1);
+			if (this.noRoom || now < this.tryAt || (!free && now < this.tryAt + AWAY_MS)) return;
+			// The line stood still for a moment, and that was all: then it is what it was before.
+			this.goOn(now, now - this.heldAt < HELD_UP_MS ? this.before : this.choice.length - 1);
 			return;
 		}
 		this.freeSince = free ? this.freeSince ?? now : null;

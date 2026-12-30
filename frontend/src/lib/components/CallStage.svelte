@@ -276,7 +276,7 @@
 						</span>
 						<span class="cstage-person__name">{p.username || p.userId}</span>
 						<span class="cstage-person__state">
-							{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else}{#if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{state ? $_(STATE_WORDS[state]) : ''}{/if}
+							{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{#if state}<span class:sr-only={!!trouble}>{$_(STATE_WORDS[state])}</span>{/if}
 						</span>
 					</li>
 				{/each}

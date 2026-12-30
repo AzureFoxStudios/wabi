@@ -84,6 +84,7 @@ export class CallLine {
 	behind = 0;
 	private firstMarkAt = Infinity;
 	private answered = false;
+	private readUntil = -Infinity;
 	private heardAt = -Infinity;
 	private readonly waiting = new Set<() => void>();
 	private timer: ReturnType<typeof setInterval> | null = null;
@@ -95,6 +96,9 @@ export class CallLine {
 
 	/** The marks come back, so what this says is measured. */
 	get measured(): boolean { return this.answered; }
+
+	/** The server has answered a mark that went out after this moment, so it has read everything from before. */
+	hasRead(at: number): boolean { return this.readUntil > at; }
 
 	/** No answers at all: an older server. Then only the browser's own queue says that the line is full. */
 	private get blind(): boolean { return !this.answered && this.now() - this.firstMarkAt > NO_ANSWER_MS; }
@@ -204,6 +208,7 @@ export class CallLine {
 		this.marks.splice(0, index + 1);
 		mark.tried?.(trip - this.quietForVoices, now);
 		this.answered = true;
+		this.readUntil = mark.at;
 		this.heard();
 		const came = Math.max(0, mark.handed - this.arrived), quiet = mark.ahead <= 0 && this.othersAt < mark.at;
 		this.arrived += came;
@@ -229,6 +234,7 @@ export class CallLine {
 		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
 		if (this.behind <= TOO_LATE_MS) return;
 		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
+		if (ahead <= 0) return; // no picture is to blame
 		// When it was full, what got through says how much may be under way without anybody waiting for it.
 		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
 		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));
@@ -267,7 +273,7 @@ export class CallLine {
 	private readonly reset = (): void => {
 		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], moments: [],
 			quiet: Infinity, quickest: Infinity, slower: [], itself: { late: 0, at: -Infinity }, alone: false, othersAt: -Infinity, behind: 0,
-			refusedAt: -Infinity, cutAt: -Infinity, firstMarkAt: Infinity, heardAt: -Infinity });
+			refusedAt: -Infinity, cutAt: -Infinity, firstMarkAt: Infinity, readUntil: -Infinity, heardAt: -Infinity });
 	};
 
 	private start(): void {
